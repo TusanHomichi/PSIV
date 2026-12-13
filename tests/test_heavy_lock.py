@@ -128,6 +128,32 @@ class SharedLockCase(unittest.TestCase):
         lock = self.assert_one_file(lambda start: heavy_lock_path(start, environ={}))
         self.assertEqual(lock, self.main / "build" / "continuation-heavy.lock")
 
+    def test_check_parent_is_read_only_and_refuses_both_raw_modes_across_worktrees(self):
+        def check(**env):
+            return subprocess.run([sys.executable, TOOLS / "heavy_lock.py", "check-parent"],
+                                  cwd=self.nested, env={**os.environ, **env}, capture_output=True,
+                                  text=True, timeout=TIMEOUT)
+
+        lock = heavy_lock_path(self.main)
+        done = check()
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+        self.assertFalse(lock.parent.exists())
+        lock.parent.mkdir()
+        for mode in (fcntl.LOCK_SH, fcntl.LOCK_EX):
+            with self.subTest(mode=mode), lock.open("a") as held:
+                fcntl.flock(held, mode | fcntl.LOCK_NB)
+                done = check()
+                self.assertEqual((done.returncode, done.stdout), (EXIT_HELD_BY_PARENT, ""))
+                message = heavy_lock_module.refuse_message(lock, os.getpid())
+                self.assertEqual(done.stderr.strip(), message)
+                other = check(**{HEAVY_LOCK_ENV: str(self.worktree / "other.lock")})
+                self.assertEqual((other.returncode, other.stdout, other.stderr), (0, "", ""))
+                self.assertEqual(list(lock.parent.iterdir()), [lock])
+        # Negative control: the same lock held through the marked API is safe.
+        with hold_heavy_lock(lock, lock_class="build"):
+            done = check()
+            self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+
     def test_gate_lock_is_one_file_for_every_checkout(self):
         lock = self.assert_one_file(gate_lock_path)
         self.assertEqual(lock, self.main / "build" / "gate" / ".lock")
@@ -410,6 +436,79 @@ class LockProcesses(unittest.TestCase):
              sys.executable, "-c", APPEND, str(self.order), name],
             capture_output=True, text=True, timeout=TIMEOUT, env={**self.env, **(env or {})})
         return done.returncode, done.stderr
+
+
+class LockCliCase(LockProcesses):
+    """CLI diagnostics stay separate from the wrapped command's output."""
+
+    def run_build(self, *command, log=None):
+        flags = [] if log is None else ["--log", log]
+        return subprocess.run([sys.executable, TOOLS / "heavy_lock.py", "run", "--class",
+                               "build", *flags, "--", *command], env=self.env,
+                              capture_output=True, text=True, timeout=TIMEOUT)
+
+    def test_logged_build_waits_live_and_holds_the_lock_only_during_the_child(self):
+        holder = self.holder()
+        log = self.lock.with_name("build log")
+        log.write_text("previous run")
+        probe = f"""
+import os, sys
+sys.path.insert(0, {str(TOOLS)!r})
+from heavy_lock import HELD_ENV, HELD_CLASS_ENV, lock_modes
+path = os.environ[HELD_ENV]
+print(path, os.environ[HELD_CLASS_ENV], flush=True)
+print(lock_modes(path), file=sys.stderr)
+sys.exit(23)
+"""
+        child = self.spawn([TOOLS / "heavy_lock.py", "run", "--class", "build", "--log",
+                            log, "--", sys.executable, "-c", probe])
+        self.assertIn(f"waiting for {self.lock}", read_until(child.stderr, "\n"))
+        self.assertEqual(log.read_text(), "previous run")
+        self.release(holder)
+        out, err = child.communicate(timeout=TIMEOUT)
+        self.assertEqual((child.returncode, out, err), (23, b"", b""))
+        self.assertEqual(log.read_text(), f"{self.lock} build\n[({child.pid}, 'build')]\n")
+        self.assertEqual(lock_holders(self.lock), [])
+
+    def test_refused_build_leaves_the_log_untouched(self):
+        log = self.lock.with_name("build.log")
+        with hold_heavy_lock(self.lock, environ=self.env, lock_class="python"):
+            done = self.run_build(sys.executable, "-c", "print('ran')", log=log)
+        self.assertEqual(done.returncode, EXIT_HELD_BY_PARENT)
+        self.assertIn("python-class holder", done.stderr)
+        self.assertFalse(log.exists())
+
+    def test_log_open_failure_is_not_a_command_spawn_failure(self):
+        log = self.lock.parent / "absent" / "build.log"
+        done = self.run_build(sys.executable, "-c", APPEND, self.order, "ran", log=log)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(str(log), done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+        self.assertEqual(self.granted(), [])
+        self.assertEqual(lock_holders(self.lock), [])
+
+    def test_without_log_the_child_keeps_both_streams_and_its_exit_code(self):
+        done = self.run_build(sys.executable, "-c",
+                              "import sys; print('out'); print('err', file=sys.stderr); sys.exit(7)")
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (7, "out\n", "err\n"))
+
+    def test_signal_and_spawn_errors_use_shell_exit_codes(self):
+        missing = self.lock.with_name("missing")
+        denied = self.lock.with_name("nonexecutable")
+        denied.touch()
+        for log in (None, self.lock.with_name("build.log")):
+            with self.subTest(log=log):
+                done = self.run_build(sys.executable, "-c",
+                                      "import os, signal; os.kill(os.getpid(), signal.SIGTERM)",
+                                      log=log)
+                self.assertEqual(done.returncode, 128 + signal.SIGTERM, done.stderr)
+            for command, code in ((missing, 127), (denied, 126)):
+                with self.subTest(command=command, log=log):
+                    done = self.run_build(command, log=log)
+                    self.assertEqual(done.returncode, code, done.stderr)
+                    self.assertIn(str(command), done.stderr)
+                    self.assertNotIn("Traceback", done.stderr)
+                    self.assertEqual(lock_holders(self.lock), [])
 
 
 class QueueCase(LockProcesses):
