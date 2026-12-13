@@ -138,7 +138,8 @@ pub use battle::{
     AttackView, BATTLE_DWELL_FRAMES, BattleBeat, BattleFrame, BattleStart, BattleView, BeatView,
     CommandMenuView, CursorMemory, DamageView, EnemyStatus, Fusion, FusionPiece, GrowingWindow,
     MacroEntryView, MacroSlotState, MacroSlotView, MenuPage, MenuRow, MenuView, MessageKind,
-    PartyStatus, SkillEntry, SkillSlotView, TargetKind, TechniqueEntry, battle_dwell_frames,
+    PartyStatus, SkillEntry, SkillSlotView, StripView, TargetKind, TechniqueEntry,
+    battle_dwell_frames,
 };
 pub use debug::{camp_fixture, camp_travel_fixture, encounter_entry_fixture, scene_fixture};
 pub use destination::{DestinationPhase, DestinationView};

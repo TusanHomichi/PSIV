@@ -11,13 +11,13 @@
 //! `$E197`/`$E196` cursor ([`CursorWords::MOUNTED`]), over the main options
 //! the routine leaves open under it.
 
-use godot::prelude::godot_error;
 use psiv_runtime::SkillSlotView;
 
-use super::chrome::{BattleChrome, Quad, WindowRect};
+use super::Composer;
 use super::command_window::entry_line;
 use super::layout::tile_dest;
 use super::window_lines::CursorWords;
+use crate::Rect;
 
 /// `VehicleAttackNames`, `ps4.asm:321193-321201`.
 ///
@@ -151,29 +151,24 @@ pub(super) fn cells(
 
 /// Draws the window and its [`cells`].
 pub(super) fn draw(
-    chrome: &BattleChrome,
+    out: &mut Composer,
     slots: &[SkillSlotView],
     cursor: usize,
     visited: [bool; 2],
     red: bool,
-    quads: &mut Vec<Quad>,
 ) {
-    let cell = chrome.cell;
-    let Some(frame) = chrome.frame(WindowRect {
-        x: WINDOW_COLUMN as f32 * cell,
-        y: WINDOW_ROW as f32 * cell,
-        w: WINDOW_WIDTH as f32 * cell,
-        h: WINDOW_HEIGHT as f32 * cell,
-    }) else {
+    let cell = out.layout.cell;
+    if !out.frame(Rect {
+        x: WINDOW_COLUMN * cell,
+        y: WINDOW_ROW * cell,
+        width: WINDOW_WIDTH * cell,
+        height: WINDOW_HEIGHT * cell,
+    }) {
         return;
-    };
-    quads.extend(frame);
+    }
     for slot in slots.iter().take(ENTRY_ROWS.len()) {
         if skill_name(slot.id).is_none() {
-            godot_error!(
-                "vehicle skill id {} has no VehicleAttackNames entry",
-                slot.id
-            );
+            out.list.unknown_skills.push(slot.id);
         }
     }
     for Cell {
@@ -185,18 +180,9 @@ pub(super) fn draw(
     {
         let dest = tile_dest(column, row);
         match word {
-            Word::Window(pattern) => quads.extend(chrome.window_word_on(line, pattern, dest)),
-            Word::Font(pattern) => quads.extend(chrome.font_word_on(line, pattern, dest)),
-            Word::Glyph(letter) => quads.extend(chrome.text_on(
-                line,
-                letter.encode_utf8(&mut [0; 4]),
-                WindowRect {
-                    x: dest.position.x,
-                    y: dest.position.y,
-                    w: dest.size.x,
-                    h: dest.size.y,
-                },
-            )),
+            Word::Window(pattern) => out.window_word_on(line, pattern, dest),
+            Word::Font(pattern) => out.font_word_on(line, pattern, dest),
+            Word::Glyph(letter) => out.text_on(line, letter.encode_utf8(&mut [0; 4]), dest),
         }
     }
 }

@@ -5,6 +5,9 @@
 //! The extraction is staged. What this crate owns is shared with the Godot
 //! shell, which supplies the textures:
 //!
+//! - [`battle`]: the battle plane, its windows, status strip, cursor and
+//!   mounted panel as an ordered list of blits for the shell;
+//! - [`menu_font`]: glyph positions shared by the retail menus;
 //! - [`credits`]: the ending credits planes composited into an RGBA8 buffer
 //!   for the shell to upload, separate from [`software`];
 //! - [`window`]: the window strip's nine roles, their flips, the cell order and
@@ -38,12 +41,14 @@
 //! software frame stands for a native capture only where none of it is active.
 
 pub mod animation;
+pub mod battle;
 pub mod credits;
 pub mod dialogue;
 pub mod field;
 mod frame;
 mod indexed;
 pub mod map;
+pub mod menu_font;
 pub mod scene;
 pub mod software;
 pub mod sprites;

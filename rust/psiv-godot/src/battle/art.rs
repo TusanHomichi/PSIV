@@ -17,8 +17,8 @@ use psiv_data::{
 };
 
 use super::enemy_overlay::{AnimationPiece, AttackAnimation, EnemyAnimation};
-use super::window_lines::WindowLines;
 use crate::pack_assets::PackAssets;
+use psiv_frame::battle::window_lines::WindowLines;
 
 /// Parsed battle art, with no Godot objects retained between battles.
 pub(crate) struct BattleArt {
@@ -506,11 +506,6 @@ fn recolor_enemy_rgba(
     unresolved
 }
 
-pub(crate) fn cram_color(word: u16) -> Color {
-    let [r, g, b] = psiv_data::color::cram_rgb(word);
-    Color::from_rgba8(r, g, b, 255)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -579,21 +574,25 @@ mod tests {
 
     #[test]
     fn cram_color_uses_the_gpgx_rgb565_ramps() {
+        let mut rows = [[0; 8]; 8];
+        rows[0][0] = 1;
+        rows[0][1] = 2;
+        let words = [0x0AAA, 0x0620];
+        let rgba = psiv_frame::battle::tile_rgba(
+            &rows,
+            |index| {
+                words
+                    .get(index - 1)
+                    .copied()
+                    .map(psiv_data::color::cram_rgb)
+            },
+            false,
+            false,
+        )
+        .unwrap();
         assert_eq!(
-            (
-                cram_color(0x0AAA).r8(),
-                cram_color(0x0AAA).g8(),
-                cram_color(0x0AAA).b8()
-            ),
-            (172, 170, 172)
-        );
-        assert_eq!(
-            (
-                cram_color(0x0620).r8(),
-                cram_color(0x0620).g8(),
-                cram_color(0x0620).b8()
-            ),
-            (0, 32, 98)
+            &rgba[..12],
+            &[172, 170, 172, 255, 0, 32, 98, 255, 0, 0, 0, 0]
         );
     }
 

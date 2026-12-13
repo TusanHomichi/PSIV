@@ -9,11 +9,12 @@ use godot::prelude::*;
 
 use psiv_core::battle::FighterId;
 
-use super::super::attack::{EnemySprite, enemy_sprite_origin};
+use super::super::attack::EnemySprite;
 use super::super::enemy_overlay::EnemyAnimation;
-use super::super::layout::{ENEMY_PLANE_Z, PARTY_PLANE_Z};
 use super::{BATTLE_BACKGROUND_HEIGHT, BATTLE_BACKGROUND_WIDTH, BATTLE_CELL_PIXELS, BattleScreen};
 use crate::battle::{BattleSetup, EnemyPlacement};
+use psiv_frame::battle::geometry::enemy_sprite_origin;
+use psiv_frame::battle::layout::{ENEMY_PLANE_Z, PARTY_PLANE_Z};
 
 impl BattleScreen {
     /// Releases the stage a closed battle drew (#92): its background, enemy
@@ -283,7 +284,7 @@ impl BattleScreen {
                 .unwrap_or(0);
             node.set_position(Vector2::new(
                 column as f32 * BATTLE_CELL_PIXELS as f32,
-                super::PARTY_ROW_Y,
+                super::PARTY_ROW_Y as f32,
             ));
             node.set_texture(&idle);
             self.base_mut().add_child(&node);

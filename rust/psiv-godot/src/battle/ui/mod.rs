@@ -9,7 +9,7 @@
 //! The split from `psiv-godot/src/battle/`'s single 1,000-line file:
 //!
 //! - `build.rs` builds the background, enemy and party sprites for a setup;
-//! - `draw.rs` composes one frame of plane-A quads from the view;
+//! - `draw.rs` uploads the battle draw list from `psiv-frame`;
 //! - this file owns the node, its art, and the idle overlay clock.
 
 mod build;
@@ -31,135 +31,13 @@ use super::attack::EnemySprite;
 use super::chrome::{BattleChrome, WindowArt};
 use crate::pack_assets::PackAssets;
 
-/// Plane cells are 8x8 pixels, per `docs/battle/BATTLE_GEOMETRY.md` §1.
-pub(super) const BATTLE_CELL_PIXELS: i32 = 8;
+use psiv_frame::battle::geometry::{BATTLE_CELL_PIXELS, PARTY_COLUMNS, PARTY_ROW_Y};
+use psiv_frame::battle::window_lines::WindowLines;
 
-/// Party columns in fighter-id order. The retail layout is center-out, so the
-/// visible order is slot 4, 2, 1, 3, 5. These are the §3 table verbatim.
-pub(crate) const PARTY_COLUMNS: [i32; 5] = [17, 11, 23, 5, 29];
-/// Party art starts at plane row 15 / screen y120, and is 6x6 cells (§3).
-const PARTY_ROW_Y: f32 = 120.0;
-
-/// §4 places enemy damage three columns left of the enemy's position byte.
-const ENEMY_DAMAGE_COLUMN_OFFSET: i32 = 3;
-pub(super) const ENEMY_DAMAGE_Y: f32 = 40.0;
-pub(super) const PARTY_DAMAGE_Y: f32 = 144.0;
-pub(super) const DAMAGE_WIDTH: f32 = 40.0;
-pub(super) const DAMAGE_HEIGHT: f32 = 16.0;
-
-/// The authentic Genesis battle frame, `docs/battle/BATTLE_GEOMETRY.md` §1.
-pub(crate) const BATTLE_FRAME_WIDTH: f32 = 320.0;
-pub(crate) const BATTLE_FRAME_HEIGHT: f32 = 224.0;
+pub(crate) const BATTLE_FRAME_WIDTH: f32 = psiv_frame::WIDTH as f32;
+pub(crate) const BATTLE_FRAME_HEIGHT: f32 = psiv_frame::HEIGHT as f32;
 const BATTLE_BACKGROUND_WIDTH: i32 = 512;
 const BATTLE_BACKGROUND_HEIGHT: i32 = 192;
-
-/// `oracle/layouts/battle_command_idle.json`: `planes.plane_a.chrome_rectangles`
-/// entry `kind=enemy_name_window`, `pixel_rect`.
-pub(super) const ENEMY_NAME_RECT: super::chrome::WindowRect = super::chrome::WindowRect {
-    x: 16.0,
-    y: 8.0,
-    w: 96.0,
-    h: 24.0,
-};
-/// `oracle/layouts/battle_command_idle.json`: `planes.plane_a.text_runs` run
-/// `text=ZORAN BULT`, cell `(3,2)`, pixel `(24,16)`. The same interior origin
-/// is used for the runtime enemy name in every command-idle/return capture.
-pub(super) const ENEMY_NAME_TEXT_RECT: super::chrome::WindowRect = super::chrome::WindowRect {
-    x: 24.0,
-    y: 16.0,
-    w: 80.0,
-    h: 8.0,
-};
-
-/// `oracle/layouts/battle_command_idle.json`: `planes.plane_a.chrome_rectangles`
-/// entry `kind=command_window`, `pixel_rect`.
-pub(super) const COMMAND_RECT: super::chrome::WindowRect = super::chrome::WindowRect {
-    x: 24.0,
-    y: 40.0,
-    w: 64.0,
-    h: 56.0,
-};
-/// The mounted main options: `Battle_VehOpenMainOptions` (`ps4.asm:1972`)
-/// opens a `moveq #9, d1` by `moveq #7, d2` window at `$FFFF8286`, the cell
-/// of [`COMMAND_RECT`], one cell wider for `ATTAC` and `OPTIN`.
-pub(super) const MOUNTED_COMMAND_RECT: super::chrome::WindowRect = super::chrome::WindowRect {
-    w: 72.0,
-    ..COMMAND_RECT
-};
-/// `oracle/layouts/battle_command_idle.json`: `planes.plane_a.text_runs` runs
-/// `COMD`, `MACR`, and `RUN`, beginning at cell `(6,6)` / pixel `(48,48)`;
-/// the decoded line pitch is 16 pixels. The mounted labels start at the same
-/// cell: `Battle_VehOpenMainOptions` writes `$E196` at `$FFFF0308` and the
-/// label four bytes on.
-pub(super) const COMMAND_TEXT_RECT: super::chrome::WindowRect = super::chrome::WindowRect {
-    x: 48.0,
-    y: 48.0,
-    w: 40.0,
-    h: 48.0,
-};
-
-/// `oracle/layouts/battle_victory.json`: `planes.plane_a.chrome_rectangles`
-/// entry `kind=victory_window`, `pixel_rect`.
-pub(super) const VICTORY_RECT: super::chrome::WindowRect = super::chrome::WindowRect {
-    x: 80.0,
-    y: 128.0,
-    w: 160.0,
-    h: 40.0,
-};
-/// `oracle/layouts/battle_victory.json`: `planes.plane_a.text_runs` run
-/// `Victory!`, cell `(11,17)` / pixel `(88,136)`.
-pub(super) const VICTORY_TEXT_RECT: super::chrome::WindowRect = super::chrome::WindowRect {
-    x: 88.0,
-    y: 136.0,
-    w: 144.0,
-    h: 8.0,
-};
-
-/// Non-capture narration uses the decoded transient/wide placements; attack
-/// and effect captures have no message rectangle.
-pub(super) const TRANSIENT_MESSAGE_RECT: super::chrome::WindowRect = super::chrome::WindowRect {
-    x: 88.0,
-    y: 144.0,
-    w: 96.0,
-    h: 24.0,
-};
-pub(super) const LONG_TRANSIENT_MESSAGE_RECT: super::chrome::WindowRect =
-    super::chrome::WindowRect {
-        x: 88.0,
-        y: 144.0,
-        w: 144.0,
-        h: 24.0,
-    };
-pub(super) const WIDE_MESSAGE_RECT: super::chrome::WindowRect = super::chrome::WindowRect {
-    x: 80.0,
-    y: 128.0,
-    w: 160.0,
-    h: 40.0,
-};
-
-/// `oracle/layouts/battle_command_idle.json`: `planes.plane_a.chrome_rectangles`
-/// entry `kind=status_strip`, `pixel_rect`.
-pub(super) const STATUS_RECT: super::chrome::WindowRect = super::chrome::WindowRect {
-    x: 16.0,
-    y: 168.0,
-    w: 288.0,
-    h: 48.0,
-};
-/// `oracle/layouts/battle_command_idle.json`: `planes.plane_a.chrome_rectangles`
-/// `status_strip.interior` begins at cell `(3,22)` and the decoded tile runs
-/// place pane starts at cells 2, 9, 16, 23, and 30 (56-pixel pitch).
-pub(super) const STATUS_PANE_START_CELLS: [i32; 5] = [2, 9, 16, 23, 30];
-pub(super) const STATUS_NAME_Y: f32 = 176.0;
-pub(super) const STATUS_HP_Y: f32 = 192.0;
-pub(super) const STATUS_TP_Y: f32 = 200.0;
-
-/// `oracle/layouts/battle_command_idle.json`: selected/disabled command cursor
-/// tile runs at row 6/8/10, local command cell x=1 (screen x=32).
-pub(super) const COMMAND_CURSOR_CELLS: [(i32, i32); 3] = [(4, 6), (4, 8), (4, 10)];
-/// `oracle/layouts/battle_command_idle.json`: separator special cells at
-/// global columns 9,16,23,30, rows 21..26, with patterns 0x6f4/0x6f5 and the
-/// bottom vertical flip. These holes belong to one status window, not five.
-pub(super) const STATUS_SEPARATOR_COLUMNS: [i32; 4] = [9, 16, 23, 30];
 
 pub(super) struct PartySprite {
     fighter: FighterId,
@@ -264,7 +142,7 @@ impl BattleScreen {
         };
         // Without the art tables the inks are unknown: lines 0-2 draw black.
         let lines = self.art.as_ref().map_or_else(
-            || super::window_lines::WindowLines::on_foot(0x0600, [0; 3]),
+            || WindowLines::on_foot(0x0600, [0; 3]),
             BattleArt::window_lines,
         );
         self.chrome = BattleChrome::build(assets, set, &lines, WindowArt::OnFoot);
@@ -374,7 +252,7 @@ impl BattleScreen {
                 // The party sheet's pivot is its centre (48-pixel canvas).
                 party
                     .node
-                    .set_position(Vector2::new(f32::from(pivot_x) - 24.0, PARTY_ROW_Y));
+                    .set_position(Vector2::new(f32::from(pivot_x) - 24.0, PARTY_ROW_Y as f32));
             }
         }
         self.draw_fusion(&view.fusion);
@@ -461,7 +339,7 @@ impl BattleScreen {
             let column = PARTY_COLUMNS[usize::from(party.fighter.get() - 1)];
             party.node.set_position(Vector2::new(
                 column as f32 * BATTLE_CELL_PIXELS as f32,
-                PARTY_ROW_Y,
+                PARTY_ROW_Y as f32,
             ));
         }
     }
@@ -485,18 +363,6 @@ impl BattleScreen {
             party.node.set_texture(&party.idle);
         }
     }
-
-    fn damage_column(&self, target: FighterId) -> Option<i32> {
-        if target.side() == psiv_core::battle::Side::Enemy {
-            return self
-                .enemy_positions
-                .get(&target.get())
-                .map(|position| i32::from(position & 0x7f) - ENEMY_DAMAGE_COLUMN_OFFSET);
-        }
-        PARTY_COLUMNS
-            .get(target.get().checked_sub(1)? as usize)
-            .copied()
-    }
 }
 
 /// The windows of each vehicle `art` has a CRAM line 3 for: `lines` with that
@@ -506,7 +372,7 @@ fn mounted_chromes(
     assets: &PackAssets,
     set: &DialogueSet,
     art: &BattleArt,
-    lines: &super::window_lines::WindowLines,
+    lines: &WindowLines,
     command_art: &psiv_data::CommandUiArt,
 ) -> BTreeMap<u16, BattleChrome> {
     let Some(mounted) = command_art.mounted_window.as_ref() else {

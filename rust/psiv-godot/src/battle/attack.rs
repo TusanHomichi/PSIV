@@ -13,7 +13,7 @@ use psiv_core::battle::FighterId;
 use psiv_runtime::{AttackView, BattleAnimationEvent};
 
 use super::enemy_overlay::EnemyAnimation;
-use super::layout::attack_layer_offset;
+use psiv_frame::battle::layout::attack_layer_offset;
 
 /// One enemy body and its already-decoded idle overlay animation.
 pub(super) struct EnemySprite {
@@ -230,21 +230,6 @@ fn motion_offset(
         }
     }
     Vector2i::new(x, y)
-}
-
-/// Converts the formation position byte and the art record's half-width into
-/// a top-left pixel. The position byte is the body's centre anchor; the
-/// rendered body is `2 * half_width_cells` wide.
-pub(super) fn enemy_sprite_origin(
-    position: u8,
-    half_width_cells: u16,
-    height_cells: u16,
-) -> (i32, i32) {
-    let column = i32::from(position & 0x7F);
-    (
-        (column - i32::from(half_width_cells)) * 8,
-        (15 - i32::from(height_cells)) * 8,
-    )
 }
 
 #[cfg(test)]

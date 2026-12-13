@@ -1,24 +1,25 @@
 //! Plane-A layout helpers shared by the battle node and oracle assertions.
 
-use super::chrome::{BattleChrome, FlippedWord, Quad, WindowRect};
 use super::status::append_pane_icon;
-use super::tiles::CommandTiles;
-use super::ui::{
+use super::{Composer, FlippedWord};
+use crate::Rect;
+
+use super::geometry::{
     BATTLE_CELL_PIXELS, STATUS_HP_Y, STATUS_NAME_Y, STATUS_PANE_START_CELLS, STATUS_RECT,
     STATUS_SEPARATOR_COLUMNS, STATUS_TP_Y,
 };
-use godot::prelude::*;
+
 use psiv_core::battle::FighterId;
 use psiv_runtime::{BattleView, PartyStatus};
 
 // Distinct global groups preserve VDP plane priority for every enemy,
 // independently of the scene-tree order of their sibling bodies.
-pub(super) const ENEMY_PLANE_Z: i32 = -12;
+pub const ENEMY_PLANE_Z: i32 = -12;
 pub(super) const LOW_ATTACK_Z: i32 = -11;
-pub(super) const PARTY_PLANE_Z: i32 = -10;
+pub const PARTY_PLANE_Z: i32 = -10;
 pub(super) const HIGH_ATTACK_Z: i32 = -9;
 
-pub(super) const fn attack_layer_offset(high_priority: bool) -> i32 {
+pub const fn attack_layer_offset(high_priority: bool) -> i32 {
     let layer = if high_priority {
         HIGH_ATTACK_Z
     } else {
@@ -43,12 +44,12 @@ pub(super) const MOUNTED_MESSAGE_RISE: i32 = 6;
 
 /// Where the battle opens the narration window `rect`: as given on foot, and
 /// [`MOUNTED_MESSAGE_RISE`] rows higher when `mounted`.
-pub(super) fn message_rect(rect: WindowRect, mounted: bool) -> WindowRect {
+pub(super) fn message_rect(rect: Rect, mounted: bool) -> Rect {
     if !mounted {
         return rect;
     }
-    WindowRect {
-        y: rect.y - (MOUNTED_MESSAGE_RISE * BATTLE_CELL_PIXELS) as f32,
+    Rect {
+        y: rect.y - (MOUNTED_MESSAGE_RISE * BATTLE_CELL_PIXELS),
         ..rect
     }
 }
@@ -70,104 +71,92 @@ pub(super) fn transient_column(fighter: FighterId) -> i32 {
     }
 }
 
-pub(super) fn tile_dest(x_cell: i32, y_cell: i32) -> Rect2 {
-    Rect2::new(
-        Vector2::new(
-            x_cell as f32 * BATTLE_CELL_PIXELS as f32,
-            y_cell as f32 * BATTLE_CELL_PIXELS as f32,
-        ),
-        Vector2::new(BATTLE_CELL_PIXELS as f32, BATTLE_CELL_PIXELS as f32),
+pub(super) const fn tile_dest(x_cell: i32, y_cell: i32) -> Rect {
+    Rect::new(
+        x_cell * BATTLE_CELL_PIXELS,
+        y_cell * BATTLE_CELL_PIXELS,
+        BATTLE_CELL_PIXELS,
+        BATTLE_CELL_PIXELS,
     )
 }
 
-pub(super) fn append_status_quads(
-    chrome: &BattleChrome,
-    tiles: &mut CommandTiles,
-    view: &BattleView,
-    quads: &mut Vec<Quad>,
-) {
+pub(super) fn draw_status(out: &mut Composer, view: &BattleView) {
     let party_status = view.party.as_slice();
     let excluded: Vec<(i32, i32)> = STATUS_SEPARATOR_COLUMNS
         .iter()
         .flat_map(|column| {
-            let local_column = *column - STATUS_RECT.x as i32 / BATTLE_CELL_PIXELS;
+            let local_column = *column - STATUS_RECT.x / BATTLE_CELL_PIXELS;
             (0..6).map(move |row| (local_column, row))
         })
         .collect();
-    if let Some(frame) = chrome.frame_excluding(STATUS_RECT, &excluded) {
-        quads.extend(frame);
-    }
+    out.frame_excluding(STATUS_RECT, &excluded);
 
     for column in STATUS_SEPARATOR_COLUMNS {
         for row in 0..6 {
             let dest = tile_dest(column, 21 + row);
-            let quad = match row {
-                0 => chrome.window_word(0x6f4, dest),
-                5 => chrome.flipped_word(FlippedWord::SeparatorFoot, dest),
-                _ => chrome.window_word(0x6f5, dest),
+            match row {
+                0 => out.window_word(0x6f4, dest),
+                5 => out.flipped_word(FlippedWord::SeparatorFoot, dest),
+                _ => out.window_word(0x6f5, dest),
             };
-            quads.extend(quad);
         }
     }
 
     for (pane, start) in STATUS_PANE_START_CELLS.iter().copied().enumerate() {
         let member = status_member(party_status, pane);
-        let line = append_pane_icon(tiles, view, member, STATUS_FIGHTERS[pane], start, quads);
+        let line = append_pane_icon(out, view, member, STATUS_FIGHTERS[pane], start);
         if let Some(member) = member {
-            quads.extend(chrome.text_on(
+            out.text_on(
                 line,
                 &member.name,
-                WindowRect {
-                    x: (start + 1) as f32 * BATTLE_CELL_PIXELS as f32,
+                Rect {
+                    x: (start + 1) * BATTLE_CELL_PIXELS,
                     y: STATUS_NAME_Y,
-                    w: 32.0,
-                    h: 8.0,
+                    width: 32,
+                    height: 8,
                 },
-            ));
-            quads.extend(chrome.battle_number_on(
+            );
+            out.battle_number_on(
                 line,
                 &format!("{:>3}", member.hp),
-                WindowRect {
-                    x: (start + 4) as f32 * BATTLE_CELL_PIXELS as f32,
+                Rect {
+                    x: (start + 4) * BATTLE_CELL_PIXELS,
                     y: STATUS_HP_Y,
-                    w: 24.0,
-                    h: 8.0,
+                    width: 24,
+                    height: 8,
                 },
-            ));
-            quads.extend(chrome.battle_number_on(
+            );
+            out.battle_number_on(
                 line,
                 &format!("{:>3}", member.tp),
-                WindowRect {
-                    x: (start + 4) as f32 * BATTLE_CELL_PIXELS as f32,
+                Rect {
+                    x: (start + 4) * BATTLE_CELL_PIXELS,
                     y: STATUS_TP_Y,
-                    w: 24.0,
-                    h: 8.0,
+                    width: 24,
+                    height: 8,
                 },
-            ));
+            );
         }
 
         // `oracle/layouts/battle_command_idle.json` tile runs rows 24/25:
         // HP is 0x6f8,0x6f9,0x7f3 and TP is 0x6fa,0x6f9,0x7f3 at pane+1.
         for (row, first) in [(24, 0x6f8), (25, 0x6fa)] {
             for (offset, pattern) in [(0, first), (1, 0x6f9)] {
-                if let Some(quad) =
-                    chrome.window_word_on(line, pattern, tile_dest(start + 1 + offset, row))
-                {
-                    quads.push(quad);
-                }
+                out.window_word_on(line, pattern, tile_dest(start + 1 + offset, row));
             }
-            if let Some(quad) = chrome.font_word_on(line, 0x7f3, tile_dest(start + 3, row)) {
-                quads.push(quad);
-            }
+            out.font_word_on(line, 0x7f3, tile_dest(start + 3, row));
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::attack::enemy_sprite_origin;
+    use super::super::geometry::enemy_sprite_origin;
     use super::*;
-    use crate::test_support::oracle_layout as oracle;
+    fn oracle(name: &str) -> Option<Value> {
+        psiv_testkit::oracle_layout(name)
+            .map(|text| serde_json::from_str(&text).expect("decoded layout JSON"))
+    }
     use serde_json::Value;
 
     #[test]
@@ -226,17 +215,17 @@ mod tests {
             .unwrap_or_else(|| panic!("missing decoded {kind} rectangle"))
     }
 
-    fn assert_rect(doc: &Value, kind: &str, rect: WindowRect) {
+    fn assert_rect(doc: &Value, kind: &str, rect: Rect) {
         let decoded = chrome_rect(doc, kind);
-        assert_eq!(integer(decoded, "x_cell"), rect.x as i32 / 8);
-        assert_eq!(integer(decoded, "y_cell"), rect.y as i32 / 8);
-        assert_eq!(integer(decoded, "width_cells"), rect.w as i32 / 8);
-        assert_eq!(integer(decoded, "height_cells"), rect.h as i32 / 8);
+        assert_eq!(integer(decoded, "x_cell"), rect.x / 8);
+        assert_eq!(integer(decoded, "y_cell"), rect.y / 8);
+        assert_eq!(integer(decoded, "width_cells"), rect.width / 8);
+        assert_eq!(integer(decoded, "height_cells"), rect.height / 8);
         let pixels = &decoded["pixel_rect"];
-        assert_eq!(integer(pixels, "x"), rect.x as i32);
-        assert_eq!(integer(pixels, "y"), rect.y as i32);
-        assert_eq!(integer(pixels, "width"), rect.w as i32);
-        assert_eq!(integer(pixels, "height"), rect.h as i32);
+        assert_eq!(integer(pixels, "x"), rect.x);
+        assert_eq!(integer(pixels, "y"), rect.y);
+        assert_eq!(integer(pixels, "width"), rect.width);
+        assert_eq!(integer(pixels, "height"), rect.height);
     }
 
     fn assert_text(doc: &Value, text: &str, cell_x: i32, cell_y: i32, pixel_x: i32, pixel_y: i32) {
@@ -292,9 +281,13 @@ mod tests {
         assert_rect(
             &idle,
             "enemy_name_window",
-            super::super::ui::ENEMY_NAME_RECT,
+            super::super::geometry::ENEMY_NAME_RECT,
         );
-        assert_rect(&idle, "command_window", super::super::ui::COMMAND_RECT);
+        assert_rect(
+            &idle,
+            "command_window",
+            super::super::geometry::COMMAND_RECT,
+        );
         assert_rect(&idle, "status_strip", STATUS_RECT);
         assert_text(&idle, "ZORAN BULT", 3, 2, 24, 16);
         assert_text(&idle, "COMD", 6, 6, 48, 48);
@@ -332,14 +325,22 @@ mod tests {
         let Some(victory) = oracle("battle_victory.json") else {
             return;
         };
-        assert_rect(&victory, "victory_window", super::super::ui::VICTORY_RECT);
+        assert_rect(
+            &victory,
+            "victory_window",
+            super::super::geometry::VICTORY_RECT,
+        );
         assert_rect(&victory, "status_strip", STATUS_RECT);
         assert_text(&victory, "Victory!", 11, 17, 88, 136);
 
         let Some(rewards) = oracle("battle_victory_rewards.json") else {
             return;
         };
-        assert_rect(&rewards, "victory_window", super::super::ui::VICTORY_RECT);
+        assert_rect(
+            &rewards,
+            "victory_window",
+            super::super::geometry::VICTORY_RECT,
+        );
         assert_text(&rewards, "Each got", 11, 17, 88, 136);
         assert_text(&rewards, "EXP", 22, 17, 176, 136);
         assert_text(&rewards, "meseta!", 13, 19, 104, 152);

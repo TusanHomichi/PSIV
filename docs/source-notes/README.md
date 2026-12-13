@@ -142,7 +142,7 @@ agility and dexterity, and enemy paralysis clearing each turn.
   `loc_29B4` (`ps4.asm:4180`) for the block's cell, and while an enemy acts
   (`$FFFF4142` above 5) it answers `loc_29E8` (`ps4.asm:4199`): `$FFFF87A4`,
   row 15 column 18, over the machine's panel, whoever the target is. The
-  port's view names only the target, so `rust/psiv-godot/src/battle/ui/draw.rs`
+  port's view names only the target, so `rust/psiv-frame/src/battle/draw.rs`
   draws a hit on the machine where an on-foot hit on fighter 1 goes, row 18
   column 17 (`PARTY_DAMAGE_Y`, `PARTY_COLUMNS`), and an enemy's hit on an
   enemy over that enemy. The panel itself, its HP readout and the narration
@@ -156,7 +156,7 @@ agility and dexterity, and enemy paralysis clearing each turn.
   battle shows those indices changing from frame to frame (RAM dumps at
   frames 8229 to 9440) while `Palette_Table_Buffer_2` keeps `loc_7634`'s
   table. The port draws the panel, and the mounted windows, in that table's
-  colours alone (`rust/psiv-godot/src/battle/vehicle_panel.rs`).
+  colours alone (`rust/psiv-frame/src/battle/vehicle_panel.rs`).
 
 - **A key-item handover with an empty bag writes nothing.** The story scenes
   that take a key item (`SceneOp::RemoveItem`: the Control Key, the Eclipse

@@ -63,6 +63,32 @@ The software field layer still withholds it.
 The choice window has no oracle pair. Its menu font draws an opaque colour
 0, which the slice refuses on a lit window line.
 
+## The battle plane
+
+`psiv_frame::battle::Layout` takes the sheet dimensions once. Each
+`draw` reads a `BattleView`, the mounted state and the formation’s enemy
+anchors. It returns the source art and source and destination rectangles
+for each draw in order. The first upload can cover only part of a cell.
+The mounted panel goes below the windows, the HP readout or status panes
+go over them, damage comes next and the priority cursor draws last.
+See the [decoded placements](../battle/BATTLE_COMMAND_UI.md#the-layout-authority)
+and the [mounted damage exception](../source-notes/README.md#other-recorded-deviations).
+
+The bridge caches textures and submits the list. The frame crate decodes
+the tile number, flips and transparent index for command and mounted art.
+Godot still presents the stage, actors and attack effects. The list alone
+makes no claim about coverage in a composited battle frame.
+
+```sh
+cargo test --manifest-path rust/Cargo.toml -p psiv-frame --lib battle::
+cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test battle
+```
+
+The first command includes comparisons with the local decoded layouts when
+present. The second uses synthetic runtime views to test first-upload
+scanlines, separator holes, name selection, command and cursor tile order,
+the six-tick cursor delay between poses, damage anchors and panel layering.
+
 ## The map layer
 
 `psiv_frame::map` draws the field map as a `Layer`, not a frame. It reads the

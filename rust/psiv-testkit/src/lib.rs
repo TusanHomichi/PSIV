@@ -225,3 +225,15 @@ pub fn runtime_pack(marker: &str) -> Option<PathBuf> {
 pub fn sandbox_pack() -> PathBuf {
     repo_root().join("packs/sandbox")
 }
+
+/// Reads a decoded layout where local oracle inputs are available.
+/// A present file must be readable so a damaged receipt cannot look absent.
+#[must_use]
+pub fn oracle_layout(name: &str) -> Option<String> {
+    let path = repo_root().join("oracle/layouts").join(name);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == ErrorKind::NotFound && !path.is_symlink() => None,
+        Err(error) => panic!("cannot read {}: {error}", path.display()),
+    }
+}

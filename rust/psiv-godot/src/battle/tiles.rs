@@ -22,20 +22,14 @@ use godot::prelude::*;
 
 use psiv_data::CommandUiArt;
 
-use super::art::cram_color;
-use super::chrome::Quad;
-
-/// VRAM tile of the first cursor sprite tile (`ps4.asm:10985`).
-pub(super) const CURSOR_FIRST_TILE: u16 = 0x17C;
-
-const FLIP_H: u16 = 0x0800;
-const FLIP_V: u16 = 0x1000;
+use psiv_data::color::cram_rgb;
+use psiv_frame::battle::{Pattern, tile_rgba};
 
 /// The command art's textures, built on first use.
 #[derive(Default)]
 pub(super) struct CommandTiles {
     art: Option<CommandUiArt>,
-    cache: BTreeMap<(u16, bool, bool), Gd<ImageTexture>>,
+    cache: BTreeMap<Pattern, Gd<ImageTexture>>,
 }
 
 impl CommandTiles {
@@ -45,35 +39,6 @@ impl CommandTiles {
             art: Some(art),
             cache: BTreeMap::new(),
         }
-    }
-
-    /// The quad for one plane word that names a command-art tile, or `None`
-    /// when the word is outside that art.
-    pub(super) fn word(&mut self, word: u16, dest: Rect2) -> Option<Quad> {
-        let tile = word & 0x07FF;
-        let (flip_h, flip_v) = (word & FLIP_H != 0, word & FLIP_V != 0);
-        let texture = self.texture(tile, flip_h, flip_v)?;
-        Some(Quad {
-            texture,
-            dest,
-            src: Rect2::new(Vector2::ZERO, Vector2::new(8.0, 8.0)),
-        })
-    }
-
-    /// The cursor sprite's four quads. A sprite's tiles run down each column
-    /// (`size $05` is two columns of two), so tile `n+1` is under tile `n`.
-    pub(super) fn sprite_2x2(&mut self, first_tile: u16, x: i32, y: i32) -> Vec<Quad> {
-        let mut quads = Vec::new();
-        for (index, (dx, dy)) in [(0, 0), (0, 8), (8, 0), (8, 8)].into_iter().enumerate() {
-            let dest = Rect2::new(
-                Vector2::new((x + dx) as f32, (y + dy) as f32),
-                Vector2::new(8.0, 8.0),
-            );
-            if let Some(quad) = self.word(first_tile + index as u16, dest) {
-                quads.push(quad);
-            }
-        }
-        quads
     }
 
     /// The cache's size: at most every tile of the art in each of its four
@@ -86,29 +51,27 @@ impl CommandTiles {
         )
     }
 
-    fn texture(&mut self, tile: u16, flip_h: bool, flip_v: bool) -> Option<Gd<ImageTexture>> {
-        if let Some(texture) = self.cache.get(&(tile, flip_h, flip_v)) {
+    pub(super) fn texture(&mut self, pattern: Pattern) -> Option<Gd<ImageTexture>> {
+        if let Some(texture) = self.cache.get(&pattern) {
             return Some(texture.clone());
         }
         let art = self.art.as_ref()?;
-        let rows = art.tile(tile)?;
-        let mut bytes = Vec::with_capacity(8 * 8 * 4);
-        for y in 0..8 {
-            let row = rows[if flip_v { 7 - y } else { y }];
-            for x in 0..8 {
-                let index = usize::from(row[if flip_h { 7 - x } else { x }]);
-                if index == 0 {
-                    bytes.extend_from_slice(&[0, 0, 0, 0]);
-                    continue;
-                }
-                let color = cram_color(*art.palette_line_3.get(index - 1)?);
-                bytes.extend_from_slice(&[color.r8(), color.g8(), color.b8(), 255]);
-            }
-        }
-        let image =
-            Image::create_from_data(8, 8, false, Format::RGBA8, &PackedByteArray::from(bytes))?;
+        let rows = art.tile(pattern.tile)?;
+        let bytes = tile_rgba(
+            &rows,
+            |index| art.palette_line_3.get(index - 1).copied().map(cram_rgb),
+            pattern.flip_h,
+            pattern.flip_v,
+        )?;
+        let image = Image::create_from_data(
+            8,
+            8,
+            false,
+            Format::RGBA8,
+            &PackedByteArray::from(bytes.as_slice()),
+        )?;
         let texture = ImageTexture::create_from_image(&image)?;
-        self.cache.insert((tile, flip_h, flip_v), texture.clone());
+        self.cache.insert(pattern, texture.clone());
         Some(texture)
     }
 }

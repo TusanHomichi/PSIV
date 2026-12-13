@@ -288,7 +288,7 @@ use pair from the saved battle record. A zero-current entry remains visible but
 is drawn with the disabled cursor word (`$C000`) and cannot be accepted; an
 available entry uses the normal cursor word (`$E000`).
 
-`rust/psiv-godot/src/battle/vehicle_ui.rs` and the battle screen now reproduce
+`rust/psiv-frame/src/battle/vehicle_ui.rs` and the battle screen now reproduce
 that surface. The menu is mask-driven, keeps the current/max pair visible,
 supports the two-column cursor, disables zero-use entries, and decrements the
 screen copy on acceptance. `Command::VehicleSkill` validates the same mask and

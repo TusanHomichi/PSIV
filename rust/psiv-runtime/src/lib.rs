@@ -109,9 +109,9 @@ pub use session::{
     MenuPage, MenuRow, MenuView, MessageKind, OrderDraft, PartyStatus, RETAIL_DISMISS_HOLD_FRAMES,
     ROOT_OPTIONS, RetailPace, Routed, SHOP_CONFIRM_ROWS, SHOP_MENU_ROWS, SYSTEM_OPTIONS,
     SceneStart, Session, ShopCounterView, ShopOwnedItem, ShopPage, ShopStock, ShopView, SkillEntry,
-    SkillSlotView, Start, TOWN_PAGE_ROWS, TargetKind, TeardownView, TechniqueEntry, TitleEntry,
-    TitleErase, TitleFailure, TitleFrame, TitlePhase, TitleView, TitleWindow, WindowRecord,
-    WindowRect, WindowTeardown, WorldMapView, battle_dwell_frames, camp_fixture,
+    SkillSlotView, Start, StripView, TOWN_PAGE_ROWS, TargetKind, TeardownView, TechniqueEntry,
+    TitleEntry, TitleErase, TitleFailure, TitleFrame, TitlePhase, TitleView, TitleWindow,
+    WindowRecord, WindowRect, WindowTeardown, WorldMapView, battle_dwell_frames, camp_fixture,
     camp_travel_fixture, encounter_entry_fixture, scene_fixture, town_page_rows,
 };
 pub use shop::{InnOpening, ShopBuyResult, ShopSellResult};

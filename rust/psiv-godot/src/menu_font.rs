@@ -5,53 +5,15 @@ use std::collections::BTreeMap;
 
 use godot::prelude::Vector2;
 
-/// One glyph cell on the sheet.
-const CELL: f32 = 8.0;
+#[cfg(test)]
+const CELL: f32 = psiv_frame::menu_font::CELL as f32;
 
-/// Where each character's glyph sits on the window-font sheet.
+/// The shared sheet positions converted to the shell's coordinates.
 pub(crate) fn retail_glyphs() -> BTreeMap<char, Vector2> {
-    let mut glyphs = BTreeMap::new();
-    for (index, ch) in ('A'..='Z').enumerate() {
-        glyphs.insert(
-            ch,
-            Vector2::new((index % 16) as f32 * CELL, (index / 16) as f32 * CELL),
-        );
-    }
-    for (index, ch) in ('0'..='9').enumerate() {
-        let index = index + 26;
-        glyphs.insert(
-            ch,
-            Vector2::new((index % 16) as f32 * CELL, (index / 16) as f32 * CELL),
-        );
-    }
-    for (index, ch) in ('a'..='z').enumerate() {
-        let index = index + 56;
-        glyphs.insert(
-            ch,
-            Vector2::new((index % 16) as f32 * CELL, (index / 16) as f32 * CELL),
-        );
-    }
-    // The sheet is the window font from VRAM tile `$681`, so a glyph's index
-    // is its window-charset byte less one (see `rust/psiv-pack/src/text.rs`, `WINDOW`):
-    // `-` `$31`, `!` `$32`, `?` `$33`, `:` `$34`, `.` `$53`, `'` `$54`,
-    // `,` `$55` (#128: `.` and `,` were read from two other glyphs).
-    for (index, ch) in [
-        (48, '-'),
-        (49, '!'),
-        (50, '?'),
-        (51, ':'),
-        (54, '<'),
-        (55, '>'),
-        (82, '.'),
-        (83, '\''),
-        (84, ','),
-    ] {
-        glyphs.insert(
-            ch,
-            Vector2::new((index % 16) as f32 * CELL, (index / 16) as f32 * CELL),
-        );
-    }
-    glyphs
+    psiv_frame::menu_font::retail_glyphs()
+        .into_iter()
+        .map(|(ch, (x, y))| (ch, Vector2::new(x as f32, y as f32)))
+        .collect()
 }
 
 #[cfg(test)]

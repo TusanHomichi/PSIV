@@ -3,14 +3,17 @@
 
 use psiv_runtime::MenuView;
 
-use super::chrome::{BattleChrome, Quad, WindowRect};
+use super::Composer;
+use super::geometry::{
+    COMMAND_CURSOR_CELLS, COMMAND_RECT, COMMAND_TEXT_RECT, MOUNTED_COMMAND_RECT,
+};
 use super::layout::tile_dest;
-use super::ui::{COMMAND_CURSOR_CELLS, COMMAND_RECT, COMMAND_TEXT_RECT, MOUNTED_COMMAND_RECT};
 use super::window_lines::CursorWords;
+use crate::Rect;
 
 /// The window whole: `Battle_OpenMainOptions`' 8x7 on foot,
 /// `Battle_VehOpenMainOptions`' 9x7 mounted, both at `$FFFF8286`.
-pub(super) const fn rect(mounted: bool) -> WindowRect {
+pub(super) const fn rect(mounted: bool) -> Rect {
     if mounted {
         MOUNTED_COMMAND_RECT
     } else {
@@ -42,12 +45,12 @@ pub(super) const fn cursor_words(mounted: bool, cursor: usize, red: bool) -> [u1
 /// The window while it grows open or closes: `width` cells of the whole
 /// window's `full_width`, centred on it (`Battle_CreateWindow` adds
 /// `(d1 - width) & ~1` bytes to `$FFFF8286`), `cell` pixels a cell.
-pub(super) fn growing_rect(mounted: bool, width: u8, full_width: u8, cell: f32) -> WindowRect {
+pub(super) fn growing_rect(mounted: bool, width: u8, full_width: u8, cell: i32) -> Rect {
     let whole = rect(mounted);
-    let offset = f32::from((full_width.saturating_sub(width) & !1) / 2);
-    WindowRect {
+    let offset = i32::from((full_width.saturating_sub(width) & !1) / 2);
+    Rect {
         x: whole.x + offset * cell,
-        w: f32::from(width) * cell,
+        width: i32::from(width) * cell,
         ..whole
     }
 }
@@ -78,22 +81,15 @@ pub(super) fn whole(
 }
 
 /// Draws the window whole, its labels and its cursor words.
-pub(super) fn draw(
-    chrome: &BattleChrome,
-    mounted: bool,
-    cursor: usize,
-    red: bool,
-    quads: &mut Vec<Quad>,
-) {
-    if let Some(frame) = chrome.frame(rect(mounted)) {
-        quads.extend(frame);
-        quads.extend(chrome.text_with_pitch(labels(mounted), COMMAND_TEXT_RECT, 16.0));
+pub(super) fn draw(out: &mut Composer, mounted: bool, cursor: usize, red: bool) {
+    if out.frame(rect(mounted)) {
+        out.text_with_pitch(labels(mounted), COMMAND_TEXT_RECT, 16);
     }
     for ((column, row), word) in COMMAND_CURSOR_CELLS
         .into_iter()
         .zip(cursor_words(mounted, cursor, red))
     {
-        quads.extend(chrome.window_word(word, tile_dest(column, row)));
+        out.window_word(word, tile_dest(column, row));
     }
 }
 
