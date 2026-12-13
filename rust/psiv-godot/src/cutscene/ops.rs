@@ -215,7 +215,7 @@ impl Field {
             // place-name window has a drawable yet.
             PresentationOp::PlaceNameWindow => {}
             // `ReloadMapChunks` also replaced a scene's plane-A picture
-            // (`picture_plane.rs`): the map is what shows again.
+            // (`PicturePlane`): the map is what shows again.
             PresentationOp::ReloadMapChunks | PresentationOp::RebuildSprites => {
                 self.load_map_visuals();
             }
@@ -228,7 +228,7 @@ impl Field {
                 }
                 self.set_field_map_visible(false);
             }
-            // A picture's cells are `picture_plane.rs`'s.
+            // `PicturePlane` already consumed the picture's cells.
             PresentationOp::LoadSceneAsset { .. }
             | PresentationOp::SetGameMode { .. }
             | PresentationOp::ClearHeldInput

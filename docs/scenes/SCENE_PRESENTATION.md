@@ -12,10 +12,16 @@ later dialogue close or scene end from the completed frame.
 The ordering contract is covered by
 `presentation_events_keep_scene_order_and_tick_boundaries` in
 `rust/psiv-runtime/src/suites/presentation_order.rs`.
-The ROM-free renderer snapshot regression is
-`rust/psiv-godot/tests/scene_visibility.rs`, run with
-`cargo test --manifest-path rust/Cargo.toml -p psiv-godot --test scene_visibility`
-under the [extension lock](../DEVELOPMENT.md#heavy-run-lock).
+[Scene planes](../../rust/psiv-frame/src/scene/planes.rs) keep staged
+pictures and panel backups separate from what the last DMA made visible.
+The dialogue flash clock advances once per client tick, including the redraw
+that removes the overlay. Godot selects its tint and applies the reduced-flash
+setting. These operations determine visibility and duration. The client
+still draws the pixels.
+
+Run the ROM-free snapshot and transfer tests with
+`cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test scene_visibility --test scene_picture`
+under the [build lock](../DEVELOPMENT.md#heavy-run-lock).
 
 ## Certified pairs
 

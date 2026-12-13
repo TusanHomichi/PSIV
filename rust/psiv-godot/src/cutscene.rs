@@ -1,26 +1,14 @@
-//! Godot-side consumer for the scene presentation stream.
-//!
-//! `psiv-runtime` deliberately stops at typed, ordered `SceneOp`s.  This
-//! module is the other half of that seam: it owns staged panel planes,
-//! opening-image text and the music bridge. It applies the shared scene
-//! visuals without advancing a scene or mutating scene flags.
-//!
-//! [`CutsceneLayer`] is the node the field shell drives. This file owns the
-//! node, the assets it holds and the per-frame step; the submodules own one
-//! concern each - [`state`] the renderer state, [`manifest`] the pack decode,
-//! [`panels`] the panel-plane stack, [`picture_plane`] and [`picture`] a
-//! scene's own plane-A picture, [`opening`] the opening image and text,
-//! [`window`] the generic window, and [`ops`] the shell that consumes the op
-//! stream.
+//! Godot consumer for the scene presentation stream. The runtime supplies
+//! ordered scene operations. The frame crate stages panels and pictures.
+//! This node binds their textures, draws the opening and generic window,
+//! and applies the shared scene visuals alongside the music cues.
 
 mod credits;
 mod manifest;
 mod opening;
 mod ops;
-mod panel_stack;
 mod panels;
 mod picture;
-mod picture_plane;
 mod state;
 mod window;
 
@@ -35,6 +23,7 @@ use godot::classes::{INode2D, ImageTexture, Node2D, Sprite2D};
 use godot::prelude::*;
 use psiv_data::DialogueSet;
 use psiv_data::color::IndexLayout;
+use psiv_frame::scene::planes::{PanelStack, PicturePlane, RedFlash};
 
 use crate::cram_art::{IndexedArt, SharedCram};
 use crate::pack_assets::PackAssets;
@@ -64,7 +53,7 @@ pub(crate) struct CutsceneLayer {
     /// The field's live palette; `None` until the field hands it over.
     cram: Option<SharedCram>,
     temporary_assets: BTreeMap<(u16, u16), Rc<TemporarySpriteAsset>>,
-    panels: panel_stack::PanelStack,
+    panels: PanelStack,
     opening_background: Option<Gd<ImageTexture>>,
     /// The background's indexed PNG, and its indices once first drawn in the
     /// live palette (`None` inside: the load failed, so the baked one draws).
@@ -80,13 +69,13 @@ pub(crate) struct CutsceneLayer {
     generic_window_visible: bool,
     generic_portrait: Option<Gd<ImageTexture>>,
     generic_portrait_rect: Option<Rect2>,
-    red_flash_frames: u8,
+    flash: RedFlash,
     reduce_flashes: bool,
     /// The plane-A pictures the pack decoded, by the ROM address of their
     /// cells, and each one's indices once first drawn.
     pictures: BTreeMap<u32, picture::PictureAsset>,
     picture_art: BTreeMap<u32, Option<IndexedArt>>,
-    picture: picture_plane::PicturePlane,
+    picture: PicturePlane,
     /// Drawn under the sprites; created on first use.
     picture_sprite: Option<Gd<Sprite2D>>,
     /// `Cutscene_Ending`'s 320×224 indexed credits plane surface.
@@ -104,7 +93,7 @@ impl INode2D for CutsceneLayer {
             panel_art: BTreeMap::new(),
             cram: None,
             temporary_assets: BTreeMap::new(),
-            panels: panel_stack::PanelStack::default(),
+            panels: PanelStack::default(),
             opening_background: None,
             opening_background_path: None,
             opening_art: None,
@@ -116,11 +105,11 @@ impl INode2D for CutsceneLayer {
             generic_window_visible: false,
             generic_portrait: None,
             generic_portrait_rect: None,
-            red_flash_frames: 0,
+            flash: RedFlash::default(),
             reduce_flashes: false,
             pictures: BTreeMap::new(),
             picture_art: BTreeMap::new(),
-            picture: picture_plane::PicturePlane::default(),
+            picture: PicturePlane::default(),
             picture_sprite: None,
             credits: None,
         }
@@ -181,13 +170,12 @@ impl CutsceneLayer {
     }
 
     pub(crate) fn tick(&mut self) {
-        let had_flash = self.red_flash_frames > 0;
-        self.red_flash_frames = self.red_flash_frames.saturating_sub(1);
+        let had_flash = self.flash.tick();
         self.tick_opening_text();
         if had_flash {
             // The last frame's redraw takes the flash down; the layer hides
             // with it when nothing else is up.
-            if self.red_flash_frames == 0 {
+            if !self.flash.active() {
                 let visible = self.shows_anything();
                 self.base_mut().set_visible(visible);
             }

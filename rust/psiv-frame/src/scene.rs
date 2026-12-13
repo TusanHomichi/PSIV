@@ -2,6 +2,8 @@
 //! supplies the activity once per presentation tick. Drawing or inspecting
 //! an object never advances its motion.
 
+pub mod planes;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]

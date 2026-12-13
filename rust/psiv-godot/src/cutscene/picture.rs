@@ -19,7 +19,7 @@ use psiv_core::SceneOp;
 use crate::cram_art::IndexedArt;
 
 use super::CutsceneLayer;
-use super::picture_plane::{PictureChange, PicturePlane};
+use psiv_frame::scene::planes::{PictureChange, PicturePlane};
 
 /// Above the field map (z 0), below the party, vehicle and NPCs (z 5) and
 /// the map's high-priority overlay (z 20), which the picture hides anyway.
@@ -63,7 +63,7 @@ impl CutsceneLayer {
             }
             _ => {}
         }
-        if self.picture.visible != before.visible {
+        if self.picture.visible() != before.visible() {
             self.sync_picture();
         }
         change
@@ -71,7 +71,7 @@ impl CutsceneLayer {
 
     /// Whether plane A shows a picture.
     pub(crate) fn picture_visible(&self) -> bool {
-        self.picture.visible.is_some()
+        self.picture.visible().is_some()
     }
 
     /// The planes are replaced outside the scene's own ops (the scene's
@@ -95,10 +95,10 @@ impl CutsceneLayer {
     pub(super) fn sync_picture(&mut self) {
         let screen_pos = self
             .picture
-            .visible
+            .visible()
             .and_then(|source| self.pictures.get(&source))
             .map(|picture| picture.screen_pos);
-        let texture = self.picture.visible.and_then(|source| {
+        let texture = self.picture.visible().and_then(|source| {
             self.live_picture(source)
                 .or_else(|| self.pictures.get(&source)?.baked.clone())
         });

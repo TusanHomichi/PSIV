@@ -3,16 +3,9 @@
 //! registered scene records. Imports the production plane state without
 //! starting Godot or loading a ROM.
 
-#[expect(
-    dead_code,
-    reason = "imports production picture_plane source without starting Godot"
-)]
-#[path = "../src/cutscene/picture_plane.rs"]
-mod picture_plane;
-
-use picture_plane::{PictureChange, PicturePlane};
 use psiv_core::{EventIndex, PresentationOp, SceneOp, scene_for};
 use psiv_frame::scene::SceneVisuals;
+use psiv_frame::scene::planes::{PictureChange, PicturePlane};
 
 /// `loc_1DDE0A`, the galaxy's cells, and the `LoadArt` they index.
 const GALAXY: u32 = 0x001D_DE0A;
@@ -37,7 +30,7 @@ fn run(ops: &[SceneOp]) -> Vec<(PictureChange, Option<u32>)> {
             if let SceneOp::LoadArt { rom_addr, tile } = op {
                 presentation.load_art(*rom_addr, *tile);
             }
-            (change, plane.visible)
+            (change, plane.visible())
         })
         .collect()
 }
@@ -174,28 +167,72 @@ fn a_teardown_drops_a_staged_and_a_shown_picture_for_good() {
         plane.consume(&cells, picture_art, loaded);
         if shown {
             plane.consume(&SceneOp::DmaPlanes, picture_art, loaded);
-            assert_eq!(plane.visible, Some(GALAXY));
+            assert_eq!(plane.visible(), Some(GALAXY));
         }
         plane.clear();
         assert_eq!(plane, PicturePlane::default());
         plane.consume(&SceneOp::DmaPlanes, picture_art, loaded);
-        assert_eq!(plane.visible, None, "shown before the teardown: {shown}");
+        assert_eq!(plane.visible(), None, "shown before the teardown: {shown}");
     }
 }
 
 #[test]
 fn a_buffer_clear_keeps_the_picture_until_its_dma_then_removes_it() {
-    let mut plane = PicturePlane {
-        staged: Some(GALAXY),
-        visible: Some(GALAXY),
-    };
+    let mut plane = PicturePlane::default();
+    let cells = SceneOp::Presentation(PresentationOp::LoadSceneAsset {
+        source_rom_addr: GALAXY,
+        destination_ram: 0xFFFF_0000,
+    });
+    plane.consume(&cells, picture_art, |_, _| true);
+    plane.consume(&SceneOp::DmaPlanes, picture_art, |_, _| true);
+    assert_eq!(plane.staged(), Some(GALAXY));
     plane.consume(
         &SceneOp::Presentation(PresentationOp::ClearPlanes),
         picture_art,
         |_, _| true,
     );
-    assert_eq!(plane.staged, None);
-    assert_eq!(plane.visible, Some(GALAXY));
+    assert_eq!(plane.staged(), None);
+    assert_eq!(plane.visible(), Some(GALAXY));
     plane.consume(&SceneOp::DmaPlanes, picture_art, |_, _| true);
-    assert_eq!(plane.visible, None);
+    assert_eq!(plane.visible(), None);
+}
+
+#[test]
+fn missing_art_does_not_replace_a_pending_picture_or_the_visible_one() {
+    let cells = |source_rom_addr| {
+        SceneOp::Presentation(PresentationOp::LoadSceneAsset {
+            source_rom_addr,
+            destination_ram: 0xFFFF_0000,
+        })
+    };
+    let mut plane = PicturePlane::default();
+    let mut consume = |op: SceneOp| {
+        let change = plane.consume(&op, |source| Some((source + 10, 4)), |art, _| art != 13);
+        (change, plane.staged(), plane.visible())
+    };
+    assert_eq!(consume(cells(1)), (PictureChange::Staged(1), Some(1), None));
+    assert_eq!(
+        consume(SceneOp::DmaPlanes),
+        (PictureChange::Dma, Some(1), Some(1))
+    );
+    assert_eq!(
+        consume(cells(2)),
+        (PictureChange::Staged(2), Some(2), Some(1))
+    );
+    assert_eq!(
+        consume(cells(3)),
+        (
+            PictureChange::ArtMissing {
+                source: 3,
+                art: 13,
+                tile: 4
+            },
+            Some(2),
+            Some(1)
+        )
+    );
+    assert_eq!(
+        consume(SceneOp::DmaPlanes),
+        (PictureChange::Dma, Some(2), Some(2))
+    );
 }
