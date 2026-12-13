@@ -226,6 +226,16 @@ struct PresentationViewport {
 }
 
 impl Field {
+    /// Only the widescreen field can expand the game surface. Scaling
+    /// and spare space around the viewport leave its size unchanged.
+    pub(super) fn wipe_surface(&self) -> [f32; 2] {
+        if self.settings_store.is_verification_neutral() {
+            return [BASE_WIDTH, BASE_HEIGHT];
+        }
+        let plan = self.resolve_presentation_viewport().plan;
+        [plan.mask_world_w, plan.mask_world_h]
+    }
+
     fn resolve_presentation_viewport(&self) -> PresentationViewport {
         let viewport_size = self.base().get_viewport_rect().size;
         let is_full_field = self.is_full_field_presentation();

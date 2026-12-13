@@ -93,14 +93,44 @@ checks the following:
 On the field, `Renderer::render` leaves pixels outside the dialogue
 uncovered. It refuses battles, field menus, the world map and panel
 scenes. The field map and sprites have separate layer checks
-([below](#the-map-layer)). A full field frame still
-needs the shell's active fades, cutscene cover, letterbox and VRAM blank,
-along with sprite ordering and any missing animation history. In particular,
-the camp receipt's wanderer holds a walk frame absent from the session.
-The software field layer still withholds it.
+([below](#the-map-layer)). For the composed game surface,
+[`render_field`](#the-observed-field) also needs presentation history.
 
 The choice window has no oracle pair. Its menu font draws an opaque colour
 0, which the slice refuses on a lit window line.
+
+## The observed field
+
+`Renderer::render_field` takes the [observed field](#animation-at-session-ticks)
+and the same pack used to load the renderer. It draws the map, sprites,
+priority tiles, [field covers](../field/TRANSITIONS_DECODED.md#implementation)
+and dialogue in order. With the display off and live CRAM, the backdrop
+hides those planes. The red poison flash lasts one presentation tick.
+
+Check `Frame::covered` before comparing. Solid covers can hide a gap in
+the field. A partial black cover carries gaps through and rounds each RGB
+channel once to the nearest byte. The renderer refuses active scenes, retained
+scene windows, battle entry and other modes with their own planes. Poison
+and dialogue together are ambiguous because their client nodes share a
+z-index. A refusal preserves the option to check an exposed layer separately.
+
+The sandbox tests check all eight reveal steps, the teleport fade and
+reload, poison, repeated and skipped draws, and the window over black.
+For a client comparison, boot `packs/sandbox` with neutral input, the
+default verification camera and a 60 Hz fixed step. Capture before input
+at ticks 2–16 and 29–40. The 320×224 centre at both 960×672 and 1280×800
+matched all 27 draws after one fewer session step. Advancing one extra
+step changed all seven partially open frames. This checks the client and
+software against each other. Tape 01 supplies only the timing of the handoff.
+
+On a separate fresh sandbox boot at 1280×800, hold Up for steps 20–59
+inclusive. Step 59 reaches the town door. For captures 19–152, compare
+against the previous completed step. The full 320×224 was covered in
+town and under solid black. The hall picture occupies only the top-left
+192×160, so compare that rectangle while any of it shows. All 134 samples
+matched with zero tolerance, including 24 partial fade samples that failed
+with fixed-function blending. The walk test also checks that a partial
+fade does not grant coverage outside the hall.
 
 ## The generic scene window
 
@@ -398,10 +428,11 @@ let frame = session.frame(pad);
 if let Some(field) = animation.observe(&session, &frame) {
     let sprites = field.field_sprites()?;
     let layer = field.field_layer(&pack)?;
+    let pixels = renderer.render_field(&field, &pack)?;
 }
 ```
 
-The two reads are optional and repeatable. Keep observing every frame even
+All three reads are optional and repeatable. Keep observing every frame even
 when skipping a draw. A shell pause runs neither clock. The presentation
 tick advances through title, battle and menus, independently of
 `main_frame_count`. The pre-input activity gates temporary actor movement

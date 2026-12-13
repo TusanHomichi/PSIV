@@ -9,21 +9,12 @@
 
 use godot::classes::ColorRect;
 use godot::prelude::*;
-use psiv_runtime::CramView;
+use psiv_frame::display::display_off_colour;
 
 use crate::Field;
 
 /// Above the dialogue window and the menus (z 1000).
 const DISPLAY_OFF_Z: i32 = 1001;
-
-/// The colour the whole screen is while the display is off, or `None` while
-/// it is on. Off a palette that is not live the fades are the shell's covers
-/// (`transitions.rs`), which stand in for the dark frames too, so nothing is
-/// drawn here.
-pub(crate) fn display_off_colour(view: &CramView) -> Option<[u8; 3]> {
-    let word = view.shown_backdrop().filter(|_| view.live)?;
-    Some(psiv_data::color::cram_rgb(word))
-}
 
 impl Field {
     /// Shows or hides the display-off rect for this frame. `field` is false
@@ -57,38 +48,5 @@ impl Field {
             node.set_size(frame);
             node.set_visible(true);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::display_off_colour;
-    use psiv_runtime::CramView;
-
-    fn view(display: bool, live: bool, backdrop: u16) -> CramView {
-        let mut view = CramView {
-            display,
-            live,
-            ..CramView::default()
-        };
-        view.words[0] = backdrop;
-        // A lit line the screen must not show while the display is off.
-        view.words[33] = 0x0EEE;
-        view
-    }
-
-    /// Off: the backdrop's colour, whatever the other words hold. On, or off
-    /// a palette that is not live: nothing.
-    #[test]
-    fn the_display_off_rect_is_the_backdrop_alone() {
-        assert_eq!(display_off_colour(&view(false, true, 0)), Some([0, 0, 0]));
-        assert_eq!(
-            display_off_colour(&view(false, true, 0x000E)),
-            Some(psiv_data::color::cram_rgb(0x000E))
-        );
-        assert_ne!(psiv_data::color::cram_rgb(0x000E), [0, 0, 0]);
-        assert_eq!(display_off_colour(&view(false, false, 0x000E)), None);
-        assert_eq!(display_off_colour(&view(true, true, 0)), None);
-        assert_eq!(display_off_colour(&view(true, false, 0x000E)), None);
     }
 }

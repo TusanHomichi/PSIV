@@ -135,6 +135,8 @@ impl NpcPlayback {
 /// a draw. A shell pause makes neither call.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct FieldAnimation {
+    /// Screen effects that advance on the same clock as field sprites.
+    pub display: crate::display::FieldDisplay,
     tick: u64,
     party: [Playback; PARTY_SLOTS],
     member_count: usize,
@@ -145,6 +147,8 @@ pub struct FieldAnimation {
     field_reloaded: bool,
     /// Faults leave the shell's scene visibility in place.
     pub(crate) faulted: bool,
+    /// WindowCreate and DrawPortrait survive the normal scene reset.
+    pub(crate) scene_window: bool,
 }
 
 /// A software draw borrows the session and the history sampled together.
@@ -162,6 +166,7 @@ impl FieldAnimation {
     /// Once per unpaused presentation step, before debug hooks or input.
     /// Sessionless fixtures tick their scene actors unconditionally.
     pub fn begin_tick(&mut self, scene: &mut SceneVisuals, activity: Option<Activity>) {
+        self.display.begin_tick();
         self.tick += 1;
         self.stepped = false;
         scene.tick(activity);
@@ -170,7 +175,16 @@ impl FieldAnimation {
     /// Initial field or a new runtime. The shell's clock and party nodes
     /// survive a title handoff or hot reload.
     pub fn enter_field<'a>(&'a mut self, session: &'a Session) -> AnimatedField<'a> {
+        if session.title().is_none() {
+            self.display.game_start();
+        }
+        self.reload_field(session)
+    }
+
+    /// A mod reload replaces the runtime without replaying the title wipe.
+    pub fn reload_field<'a>(&'a mut self, session: &'a Session) -> AnimatedField<'a> {
         self.field_reloaded = false;
+        self.scene_window = false;
         self.faulted = false;
         self.rebuild(session.runtime());
         self.sample(session, None)
@@ -211,9 +225,17 @@ impl FieldAnimation {
                 .map(|_| self.enter_field(session));
         }
         if frame.mode == FrameMode::GameOver {
+            if let Some(fade) = &frame.game_over {
+                self.display.game_over(fade);
+            }
             return None;
         }
         let runtime = session.runtime();
+        if let Some(start) = &frame.scene_started
+            && start.started
+        {
+            self.display.scene_start(start.event, runtime.cram().live);
+        }
         for event in &frame.menu_events {
             self.event(runtime, event);
         }
@@ -221,10 +243,12 @@ impl FieldAnimation {
         for event in &frame.events {
             self.event(runtime, event);
         }
-        if session.battle_active()
-            || runtime.battle_load_view().is_some()
-            || session.game_over_active()
-        {
+        let loading = if matches!(frame.mode, FrameMode::Field | FrameMode::Battle) {
+            self.display.battle_entry(runtime).is_some()
+        } else {
+            runtime.battle_load_view().is_some()
+        };
+        if session.battle_active() || loading || session.game_over_active() {
             return None;
         }
         Some(self.sample(session, frame.field_input))
@@ -233,6 +257,7 @@ impl FieldAnimation {
     /// Returns whether the shell should rebuild its map nodes. A zero-return
     /// scene already reloaded under black before SceneEnded.
     pub fn event(&mut self, runtime: &Runtime, event: &RuntimeEvent) -> bool {
+        self.display.event(runtime.cram().live, event);
         let rebuild = match event {
             RuntimeEvent::StepCompleted { .. } => {
                 self.stepped = true;
@@ -259,6 +284,14 @@ impl FieldAnimation {
                     self.field_reloaded = true;
                     self.faulted = false;
                     true
+                }
+                PresentationOp::WindowCreate { .. } | PresentationOp::DrawPortrait { .. } => {
+                    self.scene_window = true;
+                    false
+                }
+                PresentationOp::WindowDestroy { .. } => {
+                    self.scene_window = false;
+                    false
                 }
                 PresentationOp::ReloadMapChunks | PresentationOp::RebuildSprites => true,
                 _ => false,

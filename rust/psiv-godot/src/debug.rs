@@ -294,7 +294,7 @@ impl Field {
             "field_notice": rt.field_notice().map(|notice| format!("{notice:?}")),
             "party_resources": rt.game().party_members().into_iter().filter_map(|who| rt.game().roster().get(who).map(|stats| serde_json::json!({"id":who.0,"level":stats.level,"tp":stats.curr_tp,"max_tp":stats.max_tp,"techniques":stats.techniques,"skills":stats.skills,"skill_uses":stats.curr_skill_uses,"max_skill_uses":stats.max_skill_uses}))).collect::<Vec<_>>(),
             "party_status": rt.game().party_members().into_iter().filter_map(|who| rt.game().roster().get(who).map(|stats| serde_json::json!({"id":who.0,"hp":stats.curr_hp,"max_hp":stats.max_hp,"status":stats.status}))).collect::<Vec<_>>(),
-            "transition": self.transition.is_some(), "money": rt.game().money(),
+            "transition": self.animation.display.transition().is_some(), "money": rt.game().money(),
             "camp": self.camp_menu.as_ref().filter(|menu| menu.bind().is_open()).map(|menu| menu.bind().debug_menu()),
             "shop": self.shop.as_ref().filter(|menu| menu.bind().is_open()).map(|menu| menu.bind().debug_menu()),
             "job_board": self.session.as_ref().and_then(Session::job_board_view).map(|view| serde_json::json!({
@@ -497,10 +497,7 @@ impl Field {
                         .is_some_and(|session| session.debug_start_event(event));
                     if started {
                         self.presentation.reset_scene();
-                        self.set_letterbox(true);
-                        if event & 0x8000 != 0 {
-                            self.start_cutscene_cover();
-                        }
+                        self.start_scene_display(event);
                         godot_print!("debug: starting scene event {event:#06x}");
                     } else {
                         godot_error!("debug event {value} has no transcribed scene");

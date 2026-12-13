@@ -5,10 +5,7 @@
 
 use godot::classes::ColorRect;
 use godot::prelude::*;
-use psiv_frame::transitions::{
-    PALETTE_LEVELS, Transition, TransitionColor, TransitionGeometry, TransitionKind,
-    after_palette_fade_in,
-};
+use psiv_frame::transitions::{TransitionColor, TransitionGeometry};
 
 use super::battle::{BATTLE_FRAME_HEIGHT, BATTLE_FRAME_WIDTH};
 use super::{Field, LETTERBOX_BARS};
@@ -23,24 +20,18 @@ pub(crate) fn world_view_size(viewport: Vector2, zoom: Vector2) -> Vector2 {
     Vector2::new(viewport.x / zoom.x.max(0.01), viewport.y / zoom.y.max(0.01))
 }
 
+/// Control rounds its position and size independently. Extend the outside
+/// edges symmetrically to whole world pixels, keeping the aperture centred.
+/// At 3x zoom a 1280x800 viewport otherwise loses one device pixel along
+/// both the left and the top of the opening.
+fn wipe_bounds(origin: Vector2, view: Vector2) -> [f32; 4] {
+    let half = view / 2.0;
+    let extent = half.ceil();
+    let start = origin + half - extent;
+    [start.x, start.y, extent.x * 2.0, extent.y * 2.0]
+}
+
 impl Field {
-    /// Starts one retail-timed transition. The caller owns the semantic
-    /// trigger. The field ticks the shared cover at the start of each step.
-    pub(super) fn start_transition(&mut self, kind: TransitionKind) {
-        self.show_transition(Transition::new(kind));
-    }
-
-    /// The runtime supplies the length of a teleport or cutscene reload.
-    pub(super) fn start_reload_fade_in(&mut self, frames: u16) {
-        self.show_transition(Transition::reload_fade_in(frames));
-    }
-
-    fn show_transition(&mut self, transition: Transition) {
-        self.transition = Some(transition);
-        self.ensure_transition_nodes();
-        self.sync_transition();
-    }
-
     /// The top-left of the retail surface the camera centres, in world
     /// pixels: where the modal screens (camp, shop, job board, destination,
     /// world map) put themselves.
@@ -49,36 +40,12 @@ impl Field {
         Some(camera.get_position() - super::retail_surface::SURFACE / 2.0)
     }
 
-    /// Whether the runtime's CRAM is the cartridge's, so its fades draw
-    /// themselves ([`psiv_runtime::CramView::live`]).
-    pub(super) fn cram_live(&self) -> bool {
-        self.session
-            .as_ref()
-            .is_some_and(|session| session.runtime().cram().live)
-    }
-
-    /// A cutscene (event `$8000` and up) starts. `FieldRoutine_Cutscene`
-    /// fades nothing itself (`ps4.asm:120738-120758`): the scene's own
-    /// `InitVRAMAndCRAM` does, on the CRAM when it is live (#637). Off a
-    /// palette that is not live the shell's cover stands in for it.
-    pub(super) fn start_cutscene_cover(&mut self) {
-        if !self.cram_live() {
-            self.start_transition(TransitionKind::SceneStart);
-        }
-    }
-
-    /// A scene's `Pal_FadeIn` on a live CRAM draws its own reveal from black,
-    /// so whatever cover is up ends now, as the shell's own fade-in used to
-    /// replace it.
-    pub(super) fn palette_fade_in_ends_cover(&mut self) {
-        self.transition = None;
-        self.sync_transition();
-    }
-
-    /// A runtime-owned palette fade-in starts: a cover it replaces ends now
-    /// ([`after_palette_fade_in`]).
-    pub(super) fn palette_fade_in_takes_over(&mut self) {
-        self.transition = after_palette_fade_in(self.transition);
+    /// The dialogue and debug entry points can start a scene without
+    /// emitting a separate interaction event.
+    pub(super) fn start_scene_display(&mut self, event: u16) {
+        self.set_letterbox(true);
+        let live = self.runtime().is_some_and(|rt| rt.cram().live);
+        self.animation.display.scene_start(event, live);
         self.sync_transition();
     }
 
@@ -100,37 +67,12 @@ impl Field {
     /// Draw the runtime's loaded stage, or its band and uniform hold before setup.
     /// A loaded stage replaces the cover and retains its own stepped palette.
     pub(super) fn sync_battle_entry_screen(&mut self) {
-        if let Some(view) = self
-            .runtime()
-            .and_then(psiv_runtime::Runtime::battle_load_view)
-        {
+        let stage = self
+            .session
+            .as_ref()
+            .and_then(|session| self.animation.display.battle_entry(session.runtime()));
+        if let Some(view) = stage {
             self.present_battle_load(view);
-            self.transition = None;
-            self.sync_transition();
-            return;
-        }
-        let screen = self
-            .runtime()
-            .and_then(psiv_runtime::Runtime::battle_entry_screen);
-        if let Some(word) = screen {
-            self.start_transition(TransitionKind::Screen(word));
-        } else if let Some(band) = self
-            .runtime()
-            .and_then(psiv_runtime::Runtime::event_battle_entry_band)
-        {
-            self.start_transition(TransitionKind::Band(band));
-        }
-    }
-
-    /// Advances transitions even while the battle presentation owns the
-    /// normal runtime tick.
-    pub(super) fn tick_transition(&mut self) {
-        let finished = self
-            .transition
-            .as_mut()
-            .is_some_and(|transition| transition.tick());
-        if finished {
-            self.transition = None;
         }
         self.sync_transition();
     }
@@ -237,12 +179,13 @@ impl Field {
     }
 
     pub(super) fn sync_transition(&mut self) {
-        let Some(transition) = self.transition else {
+        let Some(transition) = self.animation.display.transition() else {
             for node in &mut self.transition_nodes {
                 node.set_visible(false);
             }
             return;
         };
+        self.ensure_transition_nodes();
         let Some(visual) = transition.visual() else {
             for node in &mut self.transition_nodes {
                 node.set_visible(false);
@@ -252,9 +195,9 @@ impl Field {
         let Some((top_left, view)) = self.transition_view() else {
             return;
         };
-        let alpha = f32::from(visual.level) / f32::from(PALETTE_LEVELS);
+        self.fade.apply(&mut self.transition_nodes[0], visual);
         let color = match visual.color {
-            TransitionColor::Black => Color::from_rgba(0.0, 0.0, 0.0, alpha),
+            TransitionColor::Black => Color::from_rgb(0.0, 0.0, 0.0),
             TransitionColor::Cram(word) => {
                 let rgb = psiv_data::color::cram_rgb(word);
                 super::transitions::cram_transition_color(
@@ -270,7 +213,7 @@ impl Field {
             node.set_z_index(z);
             node.set_visible(false);
         }
-        if alpha <= 0.0 {
+        if visual.level == 0 {
             return;
         }
 
@@ -289,7 +232,7 @@ impl Field {
                 node.set_visible(true);
             }
             TransitionGeometry::Wipe(wipe) => {
-                let rects = wipe.rects_in([top_left.x, top_left.y, view.x, view.y]);
+                let rects = wipe.rects_over(wipe_bounds(top_left, view), self.wipe_surface());
                 for (node, [x, y, width, height]) in self.transition_nodes.iter_mut().zip(rects) {
                     node.set_position(Vector2::new(x, y));
                     node.set_size(Vector2::new(width, height));
@@ -310,6 +253,18 @@ impl Field {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_game_start_mask_keeps_fractional_view_margins_outside_the_opening() {
+        let centre = Vector2::new(192.0, 144.0);
+        for (window, expected) in [
+            (Vector2::new(1280.0, 800.0), [-22., 10., 428., 268.]),
+            (Vector2::new(960.0, 672.0), [32., 32., 320., 224.]),
+        ] {
+            let view = world_view_size(window, Vector2::splat(3.0));
+            assert_eq!(wipe_bounds(centre - view / 2.0, view), expected);
+        }
+    }
 
     #[test]
     fn world_view_size_divides_anisotropic_zoom_component_wise() {

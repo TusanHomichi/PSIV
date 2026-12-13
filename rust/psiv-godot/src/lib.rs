@@ -89,7 +89,6 @@ use world_map::WorldMapScreen;
 
 use psiv_core::StepFrames;
 use psiv_data::GameData;
-use psiv_frame::transitions::{Transition, TransitionKind};
 use psiv_runtime::{FrameMode, Pad, SaveStore, Session};
 use psiv_sound::SAMPLE_RATE;
 
@@ -316,10 +315,9 @@ struct Field {
     /// 320x224 frame. Four bars are needed in the wide field viewport: the
     /// extra horizontal margins are just as real as the top and bottom ones.
     letterbox: Vec<Gd<godot::classes::ColorRect>>,
-    /// Active palette/cover transition, driven by the field visual seam.
-    transition: Option<Transition>,
     /// ColorRect pieces used by the active transition cover.
     transition_nodes: Vec<Gd<ColorRect>>,
+    fade: transitions::FadeMaterial,
     /// The rect drawn while the display bit is off (`display.rs`).
     display_off: Option<Gd<ColorRect>>,
     /// The character id whose sheet the leader sprite currently uses.
@@ -456,8 +454,8 @@ impl INode2D for Field {
             retail_pace_logged: false,
             dialogue_pad: Pad::NEUTRAL,
             letterbox: Vec::new(),
-            transition: None,
             transition_nodes: Vec::new(),
+            fade: Default::default(),
             display_off: None,
             leader_char: 0,
             audio: None,
@@ -758,7 +756,7 @@ impl INode2D for Field {
         self.sync_visuals();
         self.snap_smooth_camera();
         self.sync_viewport();
-        self.start_transition(TransitionKind::GameStart);
+        self.sync_transition();
         self.init_dev_hot_reload();
         godot_print!(
             "PSIV field ready: map {:#05x}, party at ({}, {})",
@@ -845,7 +843,7 @@ impl Field {
             self.session.as_ref().map(Session::activity),
         );
         self.clear_poison_flash();
-        self.tick_transition();
+        self.sync_transition();
         self.tick_cutscene_presentation();
     }
 

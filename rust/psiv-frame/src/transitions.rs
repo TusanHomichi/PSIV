@@ -61,6 +61,53 @@ pub struct TransitionVisual {
     pub geometry: TransitionGeometry,
 }
 
+impl TransitionVisual {
+    /// Intermediate *cover* steps on an already rendered picture. Live
+    /// cartridge palette writes happen separately in the runtime. For a
+    /// stand-in black cover use the same nearest-byte transfer in software
+    /// and on the GPU, independent of fixed-function blending precision.
+    #[must_use]
+    pub fn black_ramp(self) -> Option<[u8; 256]> {
+        if self.color != TransitionColor::Black || !(1..PALETTE_LEVELS).contains(&self.level) {
+            return None;
+        }
+        let levels = u16::from(PALETTE_LEVELS);
+        let keep = levels - u16::from(self.level);
+        Some(std::array::from_fn(|byte| {
+            ((byte as u16 * keep + levels / 2) / levels) as u8
+        }))
+    }
+
+    /// The geometry and palette level on an unscaled retail surface.
+    pub(crate) fn draw(self, frame: &mut crate::Frame) {
+        let colour = match self.color {
+            TransitionColor::Black => [0; 3],
+            TransitionColor::Cram(word) => psiv_data::color::cram_rgb(word),
+        };
+        let draw = |frame: &mut crate::Frame, rect: Rect| {
+            for y in rect.y..rect.y + rect.height {
+                for x in rect.x..rect.x + rect.width {
+                    frame.put(x, y, colour);
+                }
+            }
+        };
+        match self.geometry {
+            TransitionGeometry::Full if self.level == PALETTE_LEVELS => frame.fill(colour),
+            TransitionGeometry::Full => {
+                if let Some(channels) = self.black_ramp() {
+                    frame.darken(&channels);
+                }
+            }
+            TransitionGeometry::Band(rect) => draw(frame, rect),
+            TransitionGeometry::Wipe(wipe) => {
+                for rect in wipe.retail_rects() {
+                    draw(frame, rect);
+                }
+            }
+        }
+    }
+}
+
 /// The area covered by a transition. Only the battle band stays fixed to
 /// the retail surface when the presentation extends beyond it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,10 +142,22 @@ impl Wipe {
     /// Each rectangle is `[x, y, width, height]`. Keep fractional coordinates so
     /// the shell can use the same edges on a wider, subpixel surface.
     #[must_use]
-    pub fn rects_in(self, [x, y, width, height]: [f32; 4]) -> [[f32; 4]; WIPE_RECTS] {
+    pub fn rects_in(self, surface: [f32; 4]) -> [[f32; 4]; WIPE_RECTS] {
+        self.rects_over(surface, [surface[2], surface[3]])
+    }
+
+    /// The aperture opens over the centred game surface. Black extends
+    /// through the rest of the camera view. Window margins must not make
+    /// the first step larger than 40 x 28 on a 320 x 224 field.
+    #[must_use]
+    pub fn rects_over(
+        self,
+        [x, y, width, height]: [f32; 4],
+        field: [f32; 2],
+    ) -> [[f32; 4]; WIPE_RECTS] {
         let opening = f32::from(self.age) / f32::from(Self::FRAMES);
-        let w = width * opening;
-        let h = height * opening;
+        let w = (field[0] * opening).min(width);
+        let h = (field[1] * opening).min(height);
         let left = x + (width - w) / 2.0;
         let top = y + (height - h) / 2.0;
         let right = left + w;

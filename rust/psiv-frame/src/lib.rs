@@ -16,13 +16,13 @@
 //! - [`dialogue`]: the message box as a draw list (frame, glyphs, portrait,
 //!   YES/NO window, scroll arrow);
 //! - [`title`]: the title art, menus, replay keyframes and fade levels,
-//! - [`software`]: the rasterizer for complete title frames and dialogue,
+//! - [`software`]: the rasterizer for the title, observed field and dialogue,
 //!   with explicit coverage for the parts it can draw,
 //! - [`scene`]: temporary actors, scene visibility, art and dialogue selection;
 //! - [`map`]: the field map layer, the map's pictures at the camera through
 //!   the field's CRAM lines, with the picture and palette rules the shell's
 //!   map shader uses;
-//! - [`transitions`]: cover timing, quantized levels and geometry;
+//! - [`transitions`] and [`display`]: timing, order, colours and cover geometry,
 //! - [`animation`]: the field clock, sequence starts and NPC turns observed
 //!   between draws;
 //! - [`sprites`]: which field object the shell draws, with which sheet,
@@ -31,21 +31,18 @@
 //!   whose frame the session or its observed history determines, then the
 //!   priority overlay.
 //!
-//! Scene panels, transitions and the other windows are not drawn here yet,
-//! nor are sprites in a [`Frame`]: it leaves their pixels uncovered, and
-//! [`Frame::covered`] refuses a comparison that reaches them. The map and
-//! field layers are [`Layer`]s, not part of the frame: anything not drawn may
-//! sit above them, so their coverage is the layer's alone, and a check
-//! compares them only where the oracle's own state shows nothing else there.
-//! The shell's own presentation state (its active [`transitions`], the
-//! cutscene cover and letterbox) is absent from the runtime snapshot. A
-//! software frame stands for a native capture only where none of it is active.
+//! [`software::Renderer::render_field`] draws an observed field, its
+//! covers and dialogue. A [`Frame`] reports final pixels only where all
+//! visible planes are known. Check [`Frame::covered`] before comparing.
+//! A [`Layer`] only reports its own pixels. The layer comparisons require
+//! independent evidence that no other plane obscures the chosen area.
 
 pub mod animation;
 pub mod battle;
 pub mod camp;
 pub mod credits;
 pub mod dialogue;
+pub mod display;
 pub mod field;
 mod frame;
 mod indexed;

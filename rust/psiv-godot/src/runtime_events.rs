@@ -9,7 +9,6 @@ use crate::view::NpcNode;
 use crate::{Field, retail_pace_enabled};
 use godot::prelude::*;
 use psiv_core::WarpTrigger;
-use psiv_frame::transitions::TransitionKind;
 use psiv_runtime::{
     DialogueAction, DialogueSignal, Frame, NpcDialogueOpen, Routed, RuntimeEvent, SceneDialogueOpen,
 };
@@ -18,12 +17,20 @@ impl Field {
     /// Applies a batch of runtime events in presentation order.
     pub(super) fn process_events(&mut self, events: Vec<RuntimeEvent>) {
         for event in events {
+            let previous = self.animation.display;
             let rebuild = self
                 .session
                 .as_ref()
                 .is_some_and(|session| self.animation.event(session.runtime(), &event));
+            let display = self.animation.display;
+            if display.transition() != previous.transition() {
+                self.sync_transition();
+            }
+            if display.poison_flash() && !previous.poison_flash() {
+                self.flash_field_poison();
+            }
             match event {
-                RuntimeEvent::FieldPoisonFlash => self.flash_field_poison(),
+                RuntimeEvent::FieldPoisonFlash => {}
                 RuntimeEvent::StepCompleted { .. } => {}
                 RuntimeEvent::EncounterRolled { formation, music } => {
                     // Entry has begun: its runtime screens precede the battle
@@ -60,22 +67,8 @@ impl Field {
                         self.play_sound(id);
                         godot_print!("map music change: {id:#04x}");
                     }
-                    if matches!(trigger, WarpTrigger::MapChange) {
-                        self.start_transition(TransitionKind::Doorway);
-                    }
                 }
-                // `MenuExit_Teleport`'s `PalFadeOut_ClrSpriteTbl`, over the
-                // field being left: the destination loads only once it is
-                // black.
-                RuntimeEvent::TeleportFadeOut => {
-                    self.start_transition(TransitionKind::SceneFadeOut);
-                }
-                RuntimeEvent::Teleported { reload_frames } => {
-                    // The load's rows under black, then its `Pal_FadeIn`: the
-                    // ramp a cutscene's field reload draws. It replaces the
-                    // doorway the map change before it started.
-                    self.start_reload_fade_in(reload_frames);
-                }
+                RuntimeEvent::TeleportFadeOut | RuntimeEvent::Teleported { .. } => {}
                 RuntimeEvent::MapRefreshed => {
                     godot_print!("field map refreshed");
                     self.load_map_visuals();
@@ -96,9 +89,6 @@ impl Field {
                 RuntimeEvent::SceneStartedFromInteraction { area, event } => {
                     godot_print!("scene started (interaction area {area}, event {event:#x})");
                     self.set_letterbox(true);
-                    if event & 0x8000 != 0 {
-                        self.start_cutscene_cover();
-                    }
                 }
                 RuntimeEvent::ScenePresentation {
                     op,
@@ -386,10 +376,7 @@ impl Field {
         if let Some(start) = frame.scene_started {
             if start.started {
                 godot_print!("dialogue event {:#x} starts its scene", start.event);
-                self.set_letterbox(true);
-                if start.event & 0x8000 != 0 {
-                    self.start_cutscene_cover();
-                }
+                self.start_scene_display(start.event);
             } else {
                 godot_error!(
                     "dialogue fired event {:#x} with no transcribed scene",
