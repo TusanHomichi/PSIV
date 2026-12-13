@@ -214,6 +214,12 @@ file-time freshness sound, which a target dir shared between worktrees does not
 partial gate is recorded as a failure: green takes the full tier, on a clean
 tree, with every command exiting 0 and no input missing.
 
+To build just the gate executable from a trusted checkout, use
+`nix build --no-link --print-out-paths .#psiv-gate`. The output contains
+`bin/psiv-gate`, the same executable used by the gate, platform and
+certification test sandboxes. The development shell leaves
+`PSIV_GATE_BINARY` unset so local changes still reach the gate.
+
 The Linux entry point `tools/gate.py` reads `rust/psiv-gate/commands.json`
 for `--list` without building anything. For either tier it probes the toolchain
 first (exit 126 if missing). The lock helper must be available before admission.
