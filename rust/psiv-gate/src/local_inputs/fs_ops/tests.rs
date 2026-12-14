@@ -188,3 +188,14 @@ fn symlink_entry_repoints_loops_and_refuses_symlinked_parents() {
     let err = symlink_entry(&wt, Path::new("../escape"), &target, false).unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
 }
+
+#[test]
+fn zero_report_period_cannot_start_a_busy_wait() {
+    let root = psiv_testkit::scratch_dir("zero-report");
+    let path = root.join("cache.lock");
+    let result = lock_file(&path, "pack", Duration::ZERO, &|_| {
+        panic!("unexpected report")
+    });
+    assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::InvalidInput));
+    assert!(!path.exists());
+}

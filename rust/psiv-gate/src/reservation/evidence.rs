@@ -5,7 +5,7 @@
 //! device matching, and recorded-class parsing have one source of truth.
 
 use crate::admission::{
-    CLASS_FILE_KIND, GODOT_FILE_KIND, LockClass, MAX_CLASS_UNITS, UNIT_FILE_KIND,
+    CLASS_FILE_KIND, GODOT_FILE_KIND, LockClass, MAX_CLASS_UNITS, RecordedFile, UNIT_FILE_KIND,
     parse_numbered_index, read_recorded,
 };
 use crate::flock::{DeviceId, HeldLock, ProcEnv};
@@ -113,25 +113,6 @@ fn parse_canonical_index(raw: &str) -> Option<usize> {
     raw.parse::<usize>().ok()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct RecordedSidecar {
-    cap: Option<usize>,
-    class: Option<LockClass>,
-}
-
-fn read_recorded_sidecar(path: &Path) -> Option<RecordedSidecar> {
-    let record = read_recorded(path).ok()?;
-    let class = record
-        .lock_class
-        .as_deref()
-        .and_then(|label| label.parse::<LockClass>().ok())
-        .filter(|label| !label.is_exclusive());
-    Some(RecordedSidecar {
-        cap: record.cap,
-        class,
-    })
-}
-
 #[derive(Debug, Default)]
 pub(super) struct PidEvidence {
     pub(super) main_read: bool,
@@ -231,7 +212,7 @@ impl LockEvidence {
     #[must_use]
     pub(super) fn collect(inventory: &LockInventory, held: &[HeldLock]) -> Self {
         let mut evidence = Self::default();
-        let mut recorded_cache: BTreeMap<u64, Option<RecordedSidecar>> = BTreeMap::new();
+        let mut recorded_cache: BTreeMap<u64, Option<RecordedFile>> = BTreeMap::new();
 
         for lock in held {
             if lock.inode == inventory.main_inode && inventory.file_devices.contains(&lock.device) {
@@ -258,15 +239,14 @@ impl LockEvidence {
             let entry = evidence.by_pid.entry(pid).or_default();
             let recorded = *recorded_cache
                 .entry(lock.inode)
-                .or_insert_with(|| read_recorded_sidecar(&sidecar.path));
+                .or_insert_with(|| read_recorded(&sidecar.path).ok());
 
             match sidecar.kind {
                 NumberedKind::Godot => {
                     entry.godot_slots_any = true;
                     if lock.mode.is_write()
                         && let Some(index) = sidecar.canonical_index
-                        && let Some(rec) = recorded
-                        && let Some(cap) = rec.cap
+                        && let Some(RecordedFile::Slot { cap }) = recorded
                         && cap >= 1
                         && index < cap
                     {
@@ -278,13 +258,10 @@ impl LockEvidence {
                     }
                 }
                 NumberedKind::Unit => {
-                    if let Some(rec) = recorded
-                        && let Some(label) = rec.class
-                    {
+                    if let Some(RecordedFile::Unit { cap, class: label }) = recorded {
                         entry.shared_class = Some(label);
                         if lock.mode.is_write()
                             && let Some(index) = sidecar.canonical_index
-                            && let Some(cap) = rec.cap
                             && cap >= MAX_CLASS_UNITS
                             && index < cap
                         {
@@ -297,14 +274,9 @@ impl LockEvidence {
                     }
                 }
                 NumberedKind::Class => {
-                    if let Some(rec) = recorded
-                        && let Some(label) = rec.class
-                    {
+                    if let Some(RecordedFile::Class(label)) = recorded {
                         entry.shared_class = Some(label);
-                        if lock.mode.is_write()
-                            && sidecar.canonical_index.is_some()
-                            && rec.cap.is_none()
-                        {
+                        if lock.mode.is_write() && sidecar.canonical_index.is_some() {
                             entry.exclusive_class_files.insert(label);
                         }
                     }

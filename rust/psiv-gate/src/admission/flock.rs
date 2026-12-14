@@ -82,9 +82,11 @@ pub(super) fn overwrite_from_zero(file: &File, bytes: &[u8]) -> io::Result<()> {
     file.write_all_at(bytes, 0)
 }
 
+pub(super) const HEADER_BYTES: usize = 64;
+
 /// Read up to 64 bytes from offset 0 (`pread(fd, 64, 0)`), retrying `EINTR`.
 pub(super) fn read_header_bytes(file: &File) -> io::Result<Vec<u8>> {
-    let mut buf = [0u8; 64];
+    let mut buf = [0u8; HEADER_BYTES];
     let mut filled = 0;
     while filled < buf.len() {
         match file.read_at(&mut buf[filled..], filled as u64) {

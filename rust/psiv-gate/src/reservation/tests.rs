@@ -257,6 +257,24 @@ fn nested_ancestor_class_and_budget_enforced_against_forgeries_and_siblings() {
         Box::new(|| false),
     ));
     assert!(msg.contains("PSIV_LOCK_UNITS=12"), "{msg}");
+    // A numeric overflow or unrecognized cap is never proof of "none".
+    for invalid in [
+        "bogus build",
+        "18446744073709551616 build",
+        "none build other",
+        "12 build",
+    ] {
+        fs::write(&build_class, invalid).unwrap();
+        let _ = expect_refused(Reservation::obtain_with_proc_env(
+            &lock,
+            build_req,
+            Client::LocalBuild,
+            &EnvView::new(&build_nobudget_env),
+            &proc_env,
+            Box::new(|| false),
+        ));
+    }
+    fs::write(&build_class, "none build").unwrap();
     // Same unbudgeted build ancestor under unbudgeted child -> ADMITTED.
     let ok = Reservation::obtain_with_proc_env(
         &lock,

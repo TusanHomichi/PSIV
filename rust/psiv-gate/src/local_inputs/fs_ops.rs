@@ -597,6 +597,12 @@ pub(crate) fn lock_file(
     wait_report: Duration,
     say: &dyn Fn(&str),
 ) -> io::Result<FileLock> {
+    if wait_report.is_zero() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected a positive cache wait reporting interval",
+        ));
+    }
     let file = open_private_file(path, true)?;
     let started = Instant::now();
     let mut reported = started;
@@ -617,9 +623,7 @@ pub(crate) fn lock_file(
             ));
             reported = now;
         }
-        if !sleep_step.is_zero() {
-            thread::sleep(sleep_step);
-        }
+        thread::sleep(sleep_step);
     }
 }
 

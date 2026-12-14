@@ -745,16 +745,13 @@ fn on_disk_flock_fdinfo_and_filename_compatibility() {
     assert_eq!(fs::read_to_string(&unit_path).unwrap(), "16 godot");
     assert_eq!(
         read_recorded(&slot_path).unwrap(),
-        RecordedFile {
-            cap: Some(3),
-            lock_class: None
-        }
+        RecordedFile::Slot { cap: 3 }
     );
     assert_eq!(
         read_recorded(&unit_path).unwrap(),
-        RecordedFile {
-            cap: Some(16),
-            lock_class: Some("godot".to_owned())
+        RecordedFile::Unit {
+            cap: 16,
+            class: LockClass::Godot
         }
     );
     // Queue entry uses `<rank>-<seq:012>-<pid>-<class>`.
@@ -878,4 +875,55 @@ fn killed_holder_helper_entrypoint() {
     fs::write(&ready_path, "held").unwrap();
     // Stay alive holding the grant until the parent sends SIGKILL.
     thread::sleep(Duration::from_secs(60));
+}
+
+#[test]
+fn recorded_headers_reject_garbage_and_oversized_or_redirected_records() {
+    let fx = LockFixture::new("recorded-headers");
+    let path = numbered_path(&fx.lock, CLASS_FILE_KIND, 0);
+    for invalid in [
+        "garbage build",
+        "none",
+        "2 exclusive",
+        "none build extra",
+        "+9 build",
+        "",
+        "18446744073709551616 build",
+    ] {
+        fs::write(&path, invalid).unwrap();
+        assert_eq!(
+            read_recorded(&path).unwrap_err().kind(),
+            io::ErrorKind::InvalidData,
+            "{invalid:?}"
+        );
+    }
+    fs::write(&path, b"none build\xff").unwrap();
+    assert_eq!(
+        read_recorded(&path).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+    fs::write(&path, "none build").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(64 * 1024)
+        .unwrap();
+    assert_eq!(
+        read_recorded(&path).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+    fs::write(&fx.lock, "none build").unwrap();
+    fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink(&fx.lock, &path).unwrap();
+    assert!(read_recorded(&path).is_err());
+    fs::remove_file(&path).unwrap();
+    nix::unistd::mkfifo(&path, nix::sys::stat::Mode::S_IRWXU).unwrap();
+    // open the other end nonblocking so a regressed reader cannot hang the suite
+    let _peer = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    assert!(read_recorded(&path).is_err());
 }

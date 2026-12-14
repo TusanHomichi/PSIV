@@ -291,6 +291,7 @@ impl Default for BuildOptions {
 /// Configuration for [`link_with`] and [`ensure_entry`].
 #[derive(Clone)]
 pub struct LinkOptions {
+    /// Positive interval between cache contention notices.
     pub wait_report: Duration,
     pub prune_after: Duration,
     pub build_options: BuildOptions,
