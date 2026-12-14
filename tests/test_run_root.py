@@ -346,7 +346,7 @@ def python_problems(name, text):
     import ast
     problems = []
     tree = ast.parse(text)
-    # A tool's own `--path` flag (oracle/host_binary.py) is not Godot's.
+    # A tool's own `--path` flag is not Godot's.
     own_flags = {id(arg) for node in ast.walk(tree) if isinstance(node, ast.Call)
                  and getattr(node.func, "attr", None) == "add_argument" for arg in node.args}
     # A docstring is prose, like a comment: a tool's own help says `--path`.
@@ -407,7 +407,7 @@ SHELL_RULES = (
     (re.compile(r"""tools/godot\.py["']?(?=\s*(?:\)|$|[;&|>]))""", re.M),
      "prints the Godot executable (bare tools/godot.py)"),
     (re.compile(r"PSIV_GODOT"), "reads PSIV_GODOT"),
-    (re.compile(r"--path(?![-\w])(?!.*host_binary)"), "names Godot's --path"),
+    (re.compile(r"--path(?![-\w])(?!.*psiv-oracle)"), "names Godot's --path"),
     (re.compile(r"project\.godot"), "names a project.godot"),
     (re.compile(r"""(?<![\w.$-])godot(?![\w.-])(?!/)"""), "names a bare godot"),
 )
@@ -424,7 +424,7 @@ def shell_problems(name, text):
     problems = []
     for number, line in enumerate(code.splitlines(), 1):
         for rule, what in SHELL_RULES:
-            if rule.search(line) and not ("host_binary" in line and "--path" in what):
+            if rule.search(line) and not ("psiv-oracle" in line and "--path" in what):
                 problems.append(f"{name}:{number}: {what}: {line.strip()}")
     return problems
 
@@ -494,7 +494,7 @@ class Census(unittest.TestCase):
     def test_the_builder_its_callers_and_other_path_flags_pass(self):
         for name, text in (
                 ("oracle/x.py", 'parser.add_argument("--path", action="store_true")\n'),
-                ("oracle/x.sh", "BIN=$(python3 -m oracle.host_binary --path)\n"),
+                ("oracle/x.sh", "BIN=$(psiv-oracle --path)\n"),
                 ("tools/j.py", 'git("rev-parse", "--path-format=absolute", "--git-common-dir")\n'),
                 ("tools/g.py", 'from godot import godot_command, require\n'
                                'command = godot_command(run_root, "--headless", prefix=("timeout", "9s"))\n'),

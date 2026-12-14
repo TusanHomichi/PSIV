@@ -15,7 +15,7 @@ talk and the "nothing here" whiff open a window.
 import pathlib
 import subprocess
 
-from oracle import host_binary
+from tools import oracle_host
 from oracle.checks import load as load_rows
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -53,7 +53,7 @@ def run(gap):
     tape = O / "tmp_anim.tape"
     tape.write_text(HEAD + body)
     out = O / "logs" / "anim_sweep.csv"
-    subprocess.run([str(host_binary.ensure_once()), "--core", str(CORE),
+    subprocess.run([str(oracle_host.ensure_once()), "--core", str(CORE),
                     "--rom", str(ROM),
                     "--map", str(PROBE_MAP), "--tape", str(tape),
                     "--out", str(out)], check=True, capture_output=True)

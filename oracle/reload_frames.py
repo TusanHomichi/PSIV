@@ -40,7 +40,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
-from oracle import host_binary
+from tools import oracle_host
 from tools.certify import ROM, TAPE_35
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -137,7 +137,7 @@ def run_one(map_id: int, saved: int, tape: Path, out: Path, bits: int = 0,
     if bits:
         patches.append(f"{CUTSCENE_FRAME - 1}:FFFFEC4E:{bits:02X}")
     command = [
-        str(host_binary.ensure()),
+        str(oracle_host.ensure().path),
         "--core", CORE, "--rom", ROM, "--map", "oracle/ram_map.tsv",
         "--tape", str(retained_tape), "--groups", "core", "--out", str(log),
     ]
@@ -298,7 +298,7 @@ def main(argv=None) -> int:
         "failures": failures,
     }
     receipt = {
-        "host_build_id": host_binary.reported_build_id(host_binary.ensure()),
+        "host_build_id": oracle_host.ensure().build_id,
         "tape": TAPE_35["tape"],
         **merged,
     }

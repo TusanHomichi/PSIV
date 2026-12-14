@@ -71,7 +71,6 @@ PATTERN = "test*.py"
 #: rename cannot leave a stale entry here.
 SLOW_PYTHON_MODULES = {
     "test_oracle_battle_fixture_reload": 32.0,
-    "test_oracle_host_binary": 12.3,
 }
 
 #: Seconds each module of 3 s or more took in one full Python suite, plus every
@@ -90,7 +89,6 @@ SCHEDULE_SECONDS = {
     "test_gate_heavy_lock": 9.0,
     "test_heavy_lock": 8.7,
     "test_gate_lanes": 8.4,
-    "test_oracle_host_binary": 7.7,
     "test_oracle_battle_fixture_reload": 7.7,
     "test_gate": 7.3,
     "test_run_root": 6.0,
@@ -351,15 +349,16 @@ def _spawn_pool(workers, start, cwd):
 def prepare_helpers():
     """Resolve the lock client once, then the helpers under its reservation."""
     try:
-        from tools import gate_binary, godot, native_verifier, rust_helper
+        from tools import gate_binary, godot, native_verifier, oracle_host, rust_helper
     except ModuleNotFoundError:
         import gate_binary
         import godot
         import native_verifier
+        import oracle_host
         import rust_helper
     gate = gate_binary.gate_binary()
     helpers = rust_helper.provision(Path(TOOLS_DIR).parent, (
-        native_verifier.HELPER, godot.EXIT_LEAKS, rust_helper.SCENE_LOADS))
+        native_verifier.HELPER, godot.EXIT_LEAKS, rust_helper.SCENE_LOADS, oracle_host.HELPER))
     return {gate_binary.GATE_BINARY_ENV: str(gate), **helpers}
 
 

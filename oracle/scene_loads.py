@@ -15,7 +15,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from oracle import host_binary
+from tools import oracle_host
 
 ROOT = Path(__file__).resolve().parents[1]
 ROM = ROOT / "Phantasy Star IV (USA).md"
@@ -55,7 +55,7 @@ def capture(scene: int, recipe: dict, out: Path, config: dict) -> None:
     ram_map.write_text((ROOT / "oracle/ram_map.tsv").read_text()
                        + "\npanel_index\tFFFFED00\t2\tscene_load\thex\n")
     trace, frames = directory / "pc.csv", directory / "frames.csv"
-    command = [str(host_binary.ensure()), "--core", str(CORE), "--rom", str(ROM),
+    command = [str(oracle_host.ensure().path), "--core", str(CORE), "--rom", str(ROM),
                "--map", str(ram_map), "--tape", str(tape), "--groups", "core,rng,scene_load",
                "--out", str(frames), "--pc-trace", str(trace), "--pc-trace-from", "7200"]
     for pc in config["watches"]:

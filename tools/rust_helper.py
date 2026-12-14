@@ -1,10 +1,12 @@
 """The glue between Python tools and the small Rust helpers they run.
 
-Python uses three executables. The native verifier and memory policy share
+Python uses four executables. The native verifier and memory policy share
 `psiv-native-verify` (`tools/native_verifier.py` and `tools/memory_policy.py`).
 `tools/godot.py` calls the exit-leak scanner. The scene registry reader
 (`SCENE_LOADS` here) calls `psiv-compare`'s `psiv-scene-loads` for the
 `scene-scope` data that `oracle/sweep/route_abilities.py` reads.
+`tools/oracle_host.py` calls `psiv-oracle` for headless oracle host builds
+and freshness checks.
 
 Each caller declares its `Helper`. This module reads a helper's source inputs for its
 identity handshake, finds or builds its executable, and runs one JSON

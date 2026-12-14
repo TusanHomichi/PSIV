@@ -17,7 +17,7 @@ import pathlib
 import subprocess
 from collections import defaultdict
 
-from oracle import host_binary
+from tools import oracle_host
 from oracle.checks import load as load_rows
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -51,7 +51,7 @@ def run(shift, tag, head, tail):
     tape = O / 'tmp_census.tape'
     tape.write_text(f"{head}{120 + shift} . battle_start{tail}")
     out = O / 'logs' / 'census.csv'
-    subprocess.run([str(host_binary.ensure_once()), '--core', str(CORE),
+    subprocess.run([str(oracle_host.ensure_once()), '--core', str(CORE),
                     '--rom', str(ROM),
                     '--map', str(MAP), '--tape', str(tape),
                     '--groups', 'core,battle,bhit,enemy,chars', '--out', str(out)],

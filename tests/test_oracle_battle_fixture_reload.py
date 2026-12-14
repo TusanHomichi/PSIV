@@ -128,7 +128,11 @@ class MethodCase(unittest.TestCase):
                   patch.object(reload_frames, "ROM", "rom"),
                   patch.object(reload_frames, "CORE", "core"),
                   patch.object(reload_frames, "PACK", root),
-                  patch.object(reload_frames.host_binary, "ensure", return_value=root / "host"),
+                  patch.object(
+                      reload_frames.oracle_host,
+                      "ensure",
+                      return_value=reload_frames.oracle_host.ResolvedHost(root / "host", "0" * 64),
+                  ),
                   patch.object(reload_frames.subprocess, "run", side_effect=run) as runner):
                 for at in (None, (1, 2), (3, 4), None):
                     self.assertEqual(reload_frames.run_one(0x14, 1, root / "source.tape", out,
@@ -266,7 +270,7 @@ class OracleCase(unittest.TestCase):
         print(f"reload fixture evidence: {out}", flush=True)
         tape = reload_frames.reload_tape(out)
         # Build or check the host once, before the captures share it.
-        reload_frames.host_binary.ensure()
+        reload_frames.oracle_host.ensure()
         music = {map_id: reload_frames.raw_music(map_id) for map_id in ANCHORS}
         # The captures are independent host runs, each in its own attempt
         # directory: run them side by side.

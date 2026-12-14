@@ -60,13 +60,12 @@ from heavy_lock import (EXTENSION, GODOT as GODOT_CLASS, godot_slots,  # noqa: E
                         hold_heavy_lock)
 from native_verifier import display_path, git_info, utc_stamp  # noqa: E402
 
-# `oracle` is a package of the repository root, not of `tools/`, so the root
-# goes on the path too. The one thing this module takes from there is the host
-# it regenerates a frame with: `oracle/host_binary.py` hands back a binary
-# built from `oracle/host/` as it stands, so certification cannot compare
-# against frames a stale host produced (issue #61).
+# `tools` is a package of the repository root, so the root goes on the path too.
+# `tools/oracle_host.py` calls `psiv-oracle` for a host binary built from
+# `oracle/host/` as it stands, so certification cannot compare against frames a
+# stale host produced (issue #61).
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from oracle import host_binary  # noqa: E402
+from tools import oracle_host  # noqa: E402
 
 from godot import (RUN_ROOT_PACK, GodotError, create_run_root, exit_leaks_binary,  # noqa: E402
                    godot_command, logged_exit_leaks, require as require_godot)
@@ -671,7 +670,7 @@ def sha256(path):
 def regenerate(recipe, frame_path, log):
     out_dir = frame_path.parent
     out_dir.mkdir(parents=True, exist_ok=True)
-    command = [str(host_binary.ensure()),
+    command = [str(oracle_host.ensure().path),
                "--core", "oracle/core/genesis_plus_gx_libretro.so",
                "--rom", ROM, "--map", "oracle/ram_map.tsv", "--tape", recipe["tape"],
                "--out", "/dev/null", "--dump-frames", ",".join(str(f) for f in recipe["frames"]),
@@ -864,6 +863,9 @@ def main(argv=None):
                                     "--manifest-path", "rust/Cargo.toml"])
         if built.returncode != 0:
             return built.returncode
+    if any(recipe is not None and not Path(frame).exists()
+           for _, _, _, frame, _, recipe in pairs):
+        oracle_host.prepare()
     info = git_info(root)
     receipt = receipt_dir(root, info)
     receipt.mkdir(parents=True, exist_ok=True)

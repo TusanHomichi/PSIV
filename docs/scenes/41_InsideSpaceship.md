@@ -62,7 +62,7 @@ Three tables, each six rows (`ps4.asm:134540-134610`, `scenes/flight.rs`):
 All durations below include the initiating frame and exclude the next step's
 first frame. The reference is **US retail**, ROM SHA-256
 `511f35cc11f88316f8b8940e28ab298bd75a4da193672a80172884d6eb913b6a`.
-`oracle/ship_flight.py` runs tape 35 through `oracle/host_binary.py`'s host,
+`oracle/ship_flight.py` runs tape 35 through `tools/oracle_host.py`'s `psiv-oracle` host,
 with frame-end CPU registers/return stacks (`--cpu-trace`) and RAM. For the
 return leg it changes only the origin map/world of the frame-7000 fixture;
 the tape's Speak remains frame **7401**. Source line citations here refer to
