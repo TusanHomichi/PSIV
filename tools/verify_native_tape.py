@@ -27,16 +27,16 @@ from contextlib import contextmanager
 
 try:  # imported as `tools.verify_native_tape` by tests
     from tools.heavy_lock import GODOT as GODOT_CLASS, heavy_lock_path, hold_heavy_lock
-    from tools import native_rss, tape_observations
-    from tools.native_rss import cadence_error, rss_verdict
+    from tools import memory_policy, tape_observations
+    from tools.memory_policy import cadence_error, rss_verdict
     from tools.repo_files import repo_files
     from tools.godot import (GodotError, create_run_root, exit_leaks_binary, godot_command,
                              logged_exit_leaks, require as require_godot)
 except ModuleNotFoundError:  # direct `python3 tools/verify_native_tape.py`
     from heavy_lock import GODOT as GODOT_CLASS, heavy_lock_path, hold_heavy_lock
-    import native_rss
+    import memory_policy
     import tape_observations
-    from native_rss import cadence_error, rss_verdict
+    from memory_policy import cadence_error, rss_verdict
     from repo_files import repo_files
     from godot import (GodotError, create_run_root, exit_leaks_binary, godot_command,
                        logged_exit_leaks, require as require_godot)
@@ -269,13 +269,13 @@ def parser() -> argparse.ArgumentParser:
                          help="fail when memory grows more than this past warm-up (needs "
                               "--rss-every; see rss_verdict for what is measured)")
     command.add_argument("--rss-object-bound", type=int,
-                         default=native_rss.DEFAULT_OBJECT_BOUND,
+                         default=None,
                          help="Godot object-count bound outside the named caches "
-                              "(tools/native_rss.py; measured default)")
+                              "(psiv-native-verify measured default when omitted)")
     command.add_argument("--rss-probe-save", type=Path,
                          help="the save the memory bracket loads through the title's CONTINUE "
-                              "before and after the tape (copied into the isolated slot "
-                              f"{native_rss.PROBE_SLOT + 1}); required with --rss-bound-mb")
+                              "before and after the tape (copied into the isolated probe slot); "
+                              "required with --rss-bound-mb")
     command.add_argument("--observations", type=Path,
                          help="JSON list of {frame, label, capture?}; state after frame pads, optional PNG")
     command.add_argument("--render-capture", action="store_true")
@@ -285,14 +285,15 @@ def parser() -> argparse.ArgumentParser:
 
 def prepare_memory_policy() -> None:
     """Resolve/build the policy before reserving a Godot-only slot."""
-    policy = native_rss.memory_policy({"operation": "prepare"})
-    if "error" in policy:
-        parser().error(policy["error"])
+    try:
+        memory_policy.rss_config()
+    except (OSError, ValueError, KeyError) as error:
+        parser().error(str(error))
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
-    if args.rss_bound_mb is not None:
+    if args.rss_bound_mb is not None or args.rss_probe_save is not None:
         prepare_memory_policy()
     with hold_heavy_lock(heavy_lock_path(ROOT), lock_class=GODOT_CLASS):
         return replay(args)
@@ -325,8 +326,13 @@ def replay(args: argparse.Namespace) -> int:
         parser().error("--rss-bound-mb needs --rss-warmup-frames of at least --rss-every: "
                        "the verdict needs a warm-up sample, and memory grows while the first "
                        "maps and battles load")
-    if args.rss_bound_mb is not None and cadence_error(args.rss_every):
-        parser().error(f"--rss-every: {cadence_error(args.rss_every)}")
+    if args.rss_bound_mb is not None:
+        try:
+            problem = cadence_error(args.rss_every)
+        except (OSError, ValueError) as error:
+            parser().error(str(error))
+        if problem:
+            parser().error(f"--rss-every: {problem}")
     if args.rss_bound_mb is not None and args.rss_probe_save is None:
         parser().error("--rss-bound-mb needs --rss-probe-save: the memory bracket closes the check")
     probe_save = args.rss_probe_save.resolve(strict=True) if args.rss_probe_save else None
@@ -378,9 +384,10 @@ def replay_from(args, run_root, tape, source, expected, written, pack, probe_sav
     rendered = args.render_capture or any(item.get("capture", False) for item in observations)
     source_before = sha256(source) if source else None
     probe_sha = sha256(probe_save) if probe_save else None
+    rss_cfg = memory_policy.rss_config() if probe_save else None
     if probe_save:
         # A copy: the source save is never opened for writing.
-        (saves / f"slot_{native_rss.PROBE_SLOT + 1}.sram").write_bytes(probe_save.read_bytes())
+        (saves / f"slot_{rss_cfg['probe_slot'] + 1}.sram").write_bytes(probe_save.read_bytes())
     expected_sha = sha256(expected) if expected else None
     written_sha = sha256(written) if written else None
     # No inherited selector, autostart, retail-pace or load-slot override may
@@ -408,13 +415,13 @@ def replay_from(args, run_root, tape, source, expected, written, pack, probe_sav
         "PSIV_TAPE_OBSERVATION_DIR": str(observation_dir),
         "PSIV_TAPE_STOP_AT": str(args.stop_at) if args.stop_at is not None else "",
         "PSIV_TAPE_RSS_EVERY": str(args.rss_every) if args.rss_every is not None else "",
-        **({"PSIV_TAPE_PROBE_SLOT": str(native_rss.PROBE_SLOT), "PSIV_TAPE_PROBE_SHA256": probe_sha,
+        **({"PSIV_TAPE_PROBE_SLOT": str(rss_cfg["probe_slot"]), "PSIV_TAPE_PROBE_SHA256": probe_sha,
             "PSIV_TAPE_PROBE_SAVE": str(probe_save),
-            "PSIV_TAPE_PROBE_RUN_SLOT": native_rss.RUN_SLOT_FILE,
-            "PSIV_TAPE_PROBE_SETTLE": str(native_rss.PROBE_SETTLE_FRAMES),
-            "PSIV_TAPE_PROBE_SAMPLES": str(native_rss.PROBE_SAMPLES),
-            "PSIV_TAPE_PROBE_EVERY": str(native_rss.PROBE_SAMPLE_EVERY),
-            "PSIV_TAPE_PROBE_TIMEOUT": str(native_rss.PROBE_TIMEOUT_FRAMES)}
+            "PSIV_TAPE_PROBE_RUN_SLOT": rss_cfg["run_slot_file"],
+            "PSIV_TAPE_PROBE_SETTLE": str(rss_cfg["probe_settle_frames"]),
+            "PSIV_TAPE_PROBE_SAMPLES": str(rss_cfg["probe_samples"]),
+            "PSIV_TAPE_PROBE_EVERY": str(rss_cfg["probe_sample_every"]),
+            "PSIV_TAPE_PROBE_TIMEOUT": str(rss_cfg["probe_timeout_frames"])}
            if probe_save else {}),
         "LIBGL_ALWAYS_SOFTWARE": "1",
     })
@@ -484,7 +491,7 @@ def replay_from(args, run_root, tape, source, expected, written, pack, probe_sav
     source_after = sha256(source) if source else None
     # With the bracket, slot 1 holds the probe save again after the run; the
     # driver kept the run's own slot file beside it.
-    live_slot = saves / (native_rss.RUN_SLOT_FILE if probe_save else "slot_1.sram")
+    live_slot = saves / (rss_cfg["run_slot_file"] if probe_save else "slot_1.sram")
     result = read_json_report(native_report, run_log)
     save_acks = result.get("camp_save_acks") if isinstance(result, dict) else None
     acknowledged = (isinstance(save_acks, list) and len(save_acks) == 3

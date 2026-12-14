@@ -13,6 +13,7 @@ pub mod ending_credits;
 pub mod ending_staff;
 pub mod identity;
 pub mod memory_verdict;
+pub mod native_rss;
 
 /// What the staff and credits endings share: pinned oracle frames, ordered
 /// observations, exact comparisons and the verdict that records them. Each
@@ -718,6 +719,8 @@ pub fn exchange(request: &Value) -> Result<Value> {
                 ending_staff::STAFF.exchange(rest, request)
             } else if let Some(rest) = operation.strip_prefix("ending-credits") {
                 ending_credits::CREDITS.exchange(rest, request)
+            } else if let Some(rest) = operation.strip_prefix("rss") {
+                native_rss::exchange(rest, request)
             } else {
                 Err("unknown native verification operation".into())
             }

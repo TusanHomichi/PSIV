@@ -1,5 +1,5 @@
 //! The places the shell deliberately keeps Godot objects that it fills while
-//! the game runs, for the #92 memory check (`tools/native_rss.py`).
+//! the game runs, for the #92 memory check (`rust/psiv-native-verify/src/native_rss.rs`).
 //!
 //! Everything the shell loads at start-up (chrome, fonts, battle art tables,
 //! scene panels, camp portraits) is in memory before the check's first probe

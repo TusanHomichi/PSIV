@@ -5,7 +5,7 @@
 //! allocator, which forwards to the system allocator and keeps three relaxed
 //! atomic counters: live bytes, live allocations and allocations ever made.
 //! RSS cannot stand in for live bytes, because the system allocator keeps
-//! freed pages; the memory check (`tools/native_rss.py`) judges these
+//! freed pages; the memory check (`rust/psiv-native-verify/src/native_rss.rs`) judges these
 //! counters instead.
 //!
 //! Not counted: Godot's own allocator (reported by Godot's static-memory

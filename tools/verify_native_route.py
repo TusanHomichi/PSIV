@@ -18,7 +18,7 @@ from New Game is the route's evidence, so only a prefix of it can be replayed
 the #92 memory check: the driver samples memory every N frames, and before and
 after the replay loads the route's first chapter save through the title's
 CONTINUE to bracket the run; the receipt fails when memory grows beyond B (what
-is measured, and how, is `tools/native_rss.py`). The check's coverage is set
+is measured, and how, is `rust/psiv-native-verify/src/native_rss.rs`). The check's coverage is set
 in frames, so every run plays the same maps and battles whatever the host's
 speed; the bound is judged over that window of frames. Growth is not normalized per frame:
 audio is rendered on the wall clock, so a slower host renders more of it per
@@ -251,7 +251,7 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument("--rss-warmup-frames", type=int,
                          help="frames before the RSS baseline")
     command.add_argument("--rss-bound-mb", type=float,
-                         help="memory bound in MB past warm-up (tools/native_rss.py)")
+                         help="memory bound in MB past warm-up (psiv-native-verify)")
     command.add_argument("--drop-pad-at", type=int,
                          help="negative control: replace one pad byte with neutral")
     command.add_argument("--continue-probes", action="store_true",
@@ -286,8 +286,13 @@ def verify_route(args: argparse.Namespace) -> int:
             or args.rss_warmup_frames < args.rss_every):
         parser().error("--rss-bound-mb needs --rss-every and --rss-warmup-frames of at least "
                        "--rss-every")
-    if args.rss_bound_mb is not None and verify_native_tape.cadence_error(args.rss_every):
-        parser().error(f"--rss-every: {verify_native_tape.cadence_error(args.rss_every)}")
+    if args.rss_bound_mb is not None:
+        try:
+            problem = verify_native_tape.cadence_error(args.rss_every)
+        except (OSError, ValueError) as error:
+            parser().error(str(error))
+        if problem:
+            parser().error(f"--rss-every: {problem}")
     run_dir = args.run_dir.resolve(strict=True)
     try:
         report, chapters, chapters_in_run = load_chapters(run_dir, args.until_chapter)

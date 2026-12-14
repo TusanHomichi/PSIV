@@ -272,7 +272,7 @@ binary under its build reservation:
 
 ```bash
 python3 tools/heavy_lock.py run --class build -- cargo build --locked --manifest-path rust/Cargo.toml -p psiv-native-verify
-python3 tools/heavy_lock.py run --class python -- python3 -m unittest tests.test_native_rss tests.test_memory_policy_startup
+python3 tools/heavy_lock.py run --class python -- python3 -m unittest tests.test_verify_native_tape tests.test_memory_policy_startup
 ```
 
 The verifier checks an existing binary's embedded source identity before
