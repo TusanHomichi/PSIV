@@ -786,6 +786,15 @@ class CaptureEnvironmentTest(unittest.TestCase):
         self.assertEqual(command[command.index("--quit-after") + 1], str(526 + certify.QUIT_MARGIN))
         self.assertEqual(command[command.index("--log-file") + 1], str(godot_log))
 
+    def test_capture_keeps_scripted_settings_even_with_a_caller_override(self):
+        # Even a nonexistent explicit path opts out of verification-neutral mode.
+        caller = {"PSIV_SETTINGS": "/caller/preferences.json", "XAUTHORITY": "/caller/auth",
+                  "LANG": "C"}
+        _, _, ran, _ = self.launch((("title", 60),), caller=caller)
+        self.assertIsNone(ran["env"].get("PSIV_SETTINGS"))
+        self.assertIsNone(ran["env"].get("XAUTHORITY"))
+        self.assertEqual(ran["env"]["LANG"], caller["LANG"])
+
     def test_a_callers_single_shot_selectors_never_reach_a_launch(self):
         single = {"PSIV_DEBUG_SHOT", "PSIV_DEBUG_SHOT_FRAME", "PSIV_DEBUG_SHOT_LAST",
                   "PSIV_DEBUG_STATE"}
