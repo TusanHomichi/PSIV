@@ -36,6 +36,51 @@ pub(crate) fn upload(
     texture.clone()
 }
 
+/// Reusable GPU texture paired with a software-composited scene plane.
+/// Skips re-uploading when the plane reports no pixel changes and the last
+/// upload succeeded; invalidates on hide or upload error so stale pixels are
+/// never returned.
+#[derive(Default)]
+pub(crate) struct PlaneTexture {
+    texture: Option<Gd<ImageTexture>>,
+    valid: bool,
+}
+
+impl PlaneTexture {
+    /// Marks any previously uploaded GPU texture stale so the next `Ready`
+    /// status uploads fresh pixels even if the plane reports `changed: false`.
+    pub(crate) fn invalidate(&mut self) {
+        self.valid = false;
+    }
+
+    pub(crate) fn sync(
+        &mut self,
+        status: psiv_frame::scene::planes::PlaneStatus<'_>,
+        label: &str,
+    ) -> Option<Gd<ImageTexture>> {
+        match status {
+            psiv_frame::scene::planes::PlaneStatus::Hidden => {
+                self.valid = false;
+                None
+            }
+            psiv_frame::scene::planes::PlaneStatus::Ready { surface, changed } => {
+                if !changed
+                    && self.valid
+                    && let Some(texture) = self.texture.as_ref()
+                {
+                    return Some(texture.clone());
+                }
+                let texture = upload(surface, &mut self.texture);
+                self.valid = texture.is_some();
+                if texture.is_none() {
+                    godot_error!("{label}: cannot upload its scene plane");
+                }
+                texture
+            }
+        }
+    }
+}
+
 /// Each window layer keeps its own texture and therefore its own CRAM
 /// material. Only redraws allocate the temporary CPU buffer.
 #[derive(Default)]

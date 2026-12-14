@@ -1,39 +1,22 @@
-//! Drawing the plane-A picture a scene draws itself, outside `Panel_Create`.
+//! Presenting the plane-A picture a scene draws itself, outside `Panel_Create`.
 //!
-//! `Event_MeetingLeRoof` and `Cutscene_LeRoofAgain` decompress the galaxy
-//! (`LoadArt` of its patterns, `LoadSceneAsset` of its Enigma cells), copy the
-//! cells to plane A at (0,0), clear plane B and DMA both: the party then
-//! walks on the picture, not the room. The pack decodes each such picture
-//! (`presentation/panels.json`, `scene_pictures`) with its pixels as CRAM
-//! slots, so it draws from the live palette like the map does, and a colour
-//! cycle reaches it on the frame the runtime's CRAM model applies it.
-//!
-//! Which picture shows is [`PicturePlane`]'s, from the ordered ops. It sits
-//! where the field map does, under the sprites: a child of the scene layer
-//! drawn at an absolute z between the map and the party.
+//! [`psiv_frame::scene::planes::ScenePictureLayer`] owns staging, DMA
+//! visibility, screen-offset placement, clipping and live-CRAM vs baked
+//! selection on a reusable 320×224 plane. This module uploads that single plane
+//! onto a child `Sprite2D` drawn at an absolute z between the map and the
+//! party.
 
-use godot::classes::{ImageTexture, Sprite2D};
+use godot::classes::Sprite2D;
 use godot::prelude::*;
 use psiv_core::SceneOp;
-
-use crate::cram_art::IndexedArt;
+use psiv_frame::scene::planes::PictureChange;
 
 use super::CutsceneLayer;
-use psiv_frame::scene::planes::{PictureChange, PicturePlane};
 
 /// Below the single `FieldCanvas` sprite (`FIELD_CANVAS_Z = 5`), which clears
 /// its map planes to transparent alpha while a scene picture is shown so
 /// field sprites still composite over the picture.
 const PICTURE_Z: i32 = 1;
-
-/// One decoded picture: its PNG, the `LoadArt` its cells index into, its
-/// screen offset in pixels, and its texture in the file's baked colours.
-pub(super) struct PictureAsset {
-    pub(super) path: String,
-    pub(super) art: (u32, u16),
-    pub(super) screen_pos: (i32, i32),
-    pub(super) baked: Option<Gd<ImageTexture>>,
-}
 
 impl CutsceneLayer {
     /// Applies one scene op to the picture plane, before the op's other
@@ -43,13 +26,9 @@ impl CutsceneLayer {
         op: &SceneOp,
         art_loaded: impl Fn(u32, u16) -> bool,
     ) -> PictureChange {
-        let before = self.picture;
-        let pictures = &self.pictures;
-        let change = self.picture.consume(
-            op,
-            |source| pictures.get(&source).map(|picture| picture.art),
-            art_loaded,
-        );
+        let had_state = self.picture.has_state();
+        let before_visible = self.picture.visible();
+        let change = self.picture.consume(op, art_loaded);
         match change {
             PictureChange::Staged(source) => {
                 godot_print!("scene picture staged: {source:#08x}");
@@ -59,12 +38,12 @@ impl CutsceneLayer {
                     "scene picture {source:#08x} needs LoadArt {art:#08x} at tile {tile:#05x} first"
                 );
             }
-            PictureChange::Cleared if before != PicturePlane::default() => {
+            PictureChange::Cleared if had_state => {
                 godot_print!("scene picture cleared");
             }
             _ => {}
         }
-        if self.picture.visible() != before.visible() {
+        if self.picture.visible() != before_visible {
             self.sync_picture();
         }
         change
@@ -81,7 +60,7 @@ impl CutsceneLayer {
     /// Every such teardown takes this one call, so none can drop the panels
     /// and keep the picture.
     pub(crate) fn clear_planes(&mut self) {
-        if self.picture != PicturePlane::default() {
+        if self.picture.has_state() {
             godot_print!("scene picture cleared");
         }
         if let Some(text) = self.text_layer.as_mut() {
@@ -92,27 +71,34 @@ impl CutsceneLayer {
         self.panel_destroy_all();
     }
 
-    /// Puts the visible picture, in the live palette, on the picture sprite.
+    /// Uploads the composed plane-A picture onto the picture sprite.
     pub(super) fn sync_picture(&mut self) {
-        let screen_pos = self
-            .picture
-            .visible()
-            .and_then(|source| self.pictures.get(&source))
-            .map(|picture| picture.screen_pos);
-        let texture = self.picture.visible().and_then(|source| {
-            self.live_picture(source)
-                .or_else(|| self.pictures.get(&source)?.baked.clone())
-        });
-        let sprite = self.picture_sprite();
+        let texture = {
+            let cram = self.cram.as_ref().map(|c| c.borrow());
+            let status = match self.picture.sync(cram.as_deref(), &self.pack_assets) {
+                Ok(status) => status,
+                Err(error) => {
+                    godot_error!("scene picture: {error}");
+                    self.picture_texture.invalidate();
+                    if let Some(sprite) = self.picture_sprite.as_mut() {
+                        sprite.set_visible(false);
+                    }
+                    return;
+                }
+            };
+            self.picture_texture.sync(status, "scene picture")
+        };
         match texture {
             Some(texture) => {
-                if let Some((x, y)) = screen_pos {
-                    sprite.set_position(Vector2::new(x as f32, y as f32));
-                }
+                let sprite = self.picture_sprite();
                 sprite.set_texture(&texture);
                 sprite.set_visible(true);
             }
-            None => sprite.set_visible(false),
+            None => {
+                if let Some(sprite) = self.picture_sprite.as_mut() {
+                    sprite.set_visible(false);
+                }
+            }
         }
     }
 
@@ -127,26 +113,5 @@ impl CutsceneLayer {
             self.picture_sprite = Some(sprite);
         }
         self.picture_sprite.as_mut().expect("created above")
-    }
-
-    /// Picture `source` in the live palette, its indices read on its first
-    /// draw; `None` while no live palette is known or the file did not load.
-    fn live_picture(&mut self, source: u32) -> Option<Gd<ImageTexture>> {
-        let cram = self.cram.clone()?;
-        let cram = cram.borrow();
-        if !cram.live() {
-            return None;
-        }
-        if !self.picture_art.contains_key(&source) {
-            let art = self.pictures.get(&source).and_then(|picture| {
-                IndexedArt::load(
-                    &self.pack_assets,
-                    &picture.path,
-                    psiv_data::color::IndexLayout::Plane,
-                )
-            });
-            self.picture_art.insert(source, art);
-        }
-        self.picture_art.get_mut(&source)?.as_mut()?.texture(&cram)
     }
 }

@@ -4,6 +4,18 @@ use psiv_data::color::IndexLayout;
 
 use super::{CramState, IndexedPixels};
 
+fn image(layout: IndexLayout, indices: Vec<u8>, alpha: Vec<u8>) -> IndexedPixels {
+    assert_eq!(indices.len(), alpha.len());
+    IndexedPixels::new(layout, indices.into_iter().zip(alpha).map(|(i, a)| [i, a]))
+}
+
+impl IndexedPixels {
+    fn recolor(&mut self, cram: &CramState) -> Option<Vec<u8>> {
+        let mut out = vec![0; self.byte_len()];
+        self.recolor_into(cram, &mut out).unwrap().then_some(out)
+    }
+}
+
 fn words(fill: u16) -> [u16; 64] {
     [fill; 64]
 }
@@ -37,7 +49,7 @@ fn the_generation_rises_with_every_change_and_only_then() {
 /// revision it kept the old colours.
 #[test]
 fn art_redraws_when_a_new_runtime_repeats_a_revision() {
-    let mut pixels = IndexedPixels::new(IndexLayout::Line(0), vec![1], vec![255]);
+    let mut pixels = image(IndexLayout::Line(0), vec![1], vec![255]);
     let mut cram = CramState::default();
     let mut old = words(0);
     old[1] = 0x000E;
@@ -64,15 +76,15 @@ fn line_zero_update_skips_recolor_for_other_lines() {
     palette[48 + 1] = 0x0E00; // line 3 index 1: blue
     assert!(cram.update(true, &palette, 1));
 
-    let mut line0 = IndexedPixels::new(IndexLayout::Line(0), vec![1], vec![255]);
-    let mut line2 = IndexedPixels::new(IndexLayout::Line(2), vec![1], vec![255]);
-    let mut line3 = IndexedPixels::new(IndexLayout::Line(3), vec![1], vec![255]);
-    let mut panel_23 = IndexedPixels::new(
+    let mut line0 = image(IndexLayout::Line(0), vec![1], vec![255]);
+    let mut line2 = image(IndexLayout::Line(2), vec![1], vec![255]);
+    let mut line3 = image(IndexLayout::Line(3), vec![1], vec![255]);
+    let mut panel_23 = image(
         IndexLayout::Panel { a: 2, b: 3 },
         vec![2, 18],
         vec![255, 255],
     );
-    let mut plane = IndexedPixels::new(IndexLayout::Plane, vec![1, 33], vec![255, 255]);
+    let mut plane = image(IndexLayout::Plane, vec![1, 33], vec![255, 255]);
 
     assert_eq!(line0.recolor(&cram), Some(vec![238, 0, 0, 255]));
     assert_eq!(line2.recolor(&cram), Some(vec![0, 238, 0, 255]));
@@ -163,11 +175,63 @@ fn recolor_into_matches_reference_for_all_layouts_and_indices() {
     ] {
         let expected =
             psiv_data::color::recolor(&indices, &alpha, |index| layout.slot(index), &palette);
-        let mut pixels = IndexedPixels::new(layout, indices.clone(), alpha.clone());
+        let mut pixels = image(layout, indices.clone(), alpha.clone());
         let mut staging = vec![0xAA; indices.len() * 4];
-        assert!(pixels.recolor_into(&cram, &mut staging));
+        assert!(pixels.recolor_into(&cram, &mut staging).unwrap());
         assert_eq!(staging, expected, "{layout:?}");
         // Second call with no CRAM change skips work and leaves staging intact.
-        assert!(!pixels.recolor_into(&cram, &mut staging));
+        assert!(!pixels.recolor_into(&cram, &mut staging).unwrap());
     }
+}
+
+#[test]
+fn palette_identity_includes_the_words_even_at_the_same_generation() {
+    let mut red = CramState::default();
+    let mut blue = CramState::default();
+    red.update(true, &words(0x000e), 1);
+    blue.update(true, &words(0x0e00), 1);
+    for layout in [
+        IndexLayout::Line(2),
+        IndexLayout::Panel { a: 2, b: 3 },
+        IndexLayout::Plane,
+    ] {
+        let mut pixels = image(layout, vec![1], vec![255]);
+        assert_eq!(pixels.recolor(&red).unwrap(), [238, 0, 0, 255]);
+        assert_eq!(pixels.recolor(&blue).unwrap(), [0, 0, 238, 255]);
+        assert_eq!(pixels.recolor(&red).unwrap(), [238, 0, 0, 255]);
+    }
+}
+
+#[test]
+fn palette_size_errors_leave_the_previous_draw_intact() {
+    let mut state = CramState::default();
+    state.update(true, &words(0xe), 1);
+    let mut pixels = image(IndexLayout::Line(2), vec![1, 0], vec![255, 0]);
+    let mut short = [11; 7];
+    assert!(pixels.recolor_into(&state, &mut short).is_err());
+    let mut long = [11; 9];
+    assert!(pixels.recolor_into(&state, &mut long).is_err());
+    assert_eq!(long, [11; 9]);
+    assert_eq!(short, [11; 7]);
+    assert_eq!(
+        pixels.recolor(&state).unwrap(),
+        [238, 0, 0, 255, 0, 0, 0, 0]
+    );
+}
+
+#[test]
+fn independent_drawings_can_share_the_same_indices() {
+    let mut state = CramState::default();
+    let mut palette = words(0);
+    palette[1] = 0x000e;
+    palette[17] = 0x00e0;
+    state.update(true, &palette, 1);
+    let mut a = IndexedPixels::new(IndexLayout::Line(0), [[1, 128]]);
+    assert_eq!(a.recolor(&state).unwrap(), [238, 0, 0, 128]);
+    let mut b = a.with_layout(IndexLayout::Line(1));
+    let mut copy = a.with_layout(IndexLayout::Line(0));
+    assert!(std::sync::Arc::ptr_eq(&a.pixels, &b.pixels));
+    assert_eq!(copy.recolor(&state).unwrap(), [238, 0, 0, 128]);
+    assert_eq!(b.recolor(&state).unwrap(), [0, 238, 0, 128]);
+    assert_eq!(a.recolor(&state), None);
 }

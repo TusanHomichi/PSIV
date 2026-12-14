@@ -1,7 +1,8 @@
 //! Godot consumer for the scene presentation stream. The runtime supplies
-//! ordered scene operations. The frame crate stages panels, pictures and windows.
-//! This node binds their textures, draws the opening and generic window,
-//! and applies the shared scene visuals alongside the music cues.
+//! ordered scene operations. The frame crate stages and composites panels,
+//! plane-A pictures, the opening stage and the generic window onto reusable
+//! 320×224 planes. This node uploads those planes, hosts the text/credits/flash
+//! overlays and applies the shared scene visuals alongside the music cues.
 
 mod credits;
 mod manifest;
@@ -13,18 +14,15 @@ mod state;
 mod text_layer;
 mod window;
 
-use std::collections::BTreeMap;
-
-use godot::classes::{INode2D, ImageTexture, Node2D, Sprite2D};
+use godot::classes::{INode2D, Node2D, Sprite2D};
 use godot::prelude::*;
 use psiv_data::DialogueSet;
-use psiv_data::color::IndexLayout;
-use psiv_frame::scene::planes::{PanelStack, PicturePlane, RedFlash};
-
-use crate::cram_art::{IndexedArt, SharedCram};
-use crate::pack_assets::PackAssets;
-use crate::plane::{MenuTexture, sheet};
+use psiv_frame::scene::planes::{OpeningPlane, RedFlash, ScenePanels, ScenePictureLayer};
 use psiv_frame::scene::window::SceneWindow;
+
+use crate::cram_art::SharedCram;
+use crate::pack_assets::PackAssets;
+use crate::plane::{MenuTexture, PlaneTexture, sheet};
 
 use manifest::SceneAssets;
 use text_layer::TextPlaneLayer;
@@ -41,33 +39,19 @@ const SCREEN: Vector2 = crate::retail_surface::SURFACE;
 pub(crate) struct CutsceneLayer {
     base: Base<Node2D>,
     pack_assets: PackAssets,
-    textures: BTreeMap<u16, Gd<ImageTexture>>,
-    /// Each panel's PNG and layer lines, and its indices once first drawn
-    /// (`None`: the load failed, so the baked texture draws).
-    indexed_panels: BTreeMap<u16, (String, IndexLayout)>,
-    panel_art: BTreeMap<u16, Option<IndexedArt>>,
     /// The field's live palette; `None` until the field hands it over.
     cram: Option<SharedCram>,
-    panels: PanelStack,
-    opening_background: Option<Gd<ImageTexture>>,
-    /// The background's indexed PNG, and its indices once first drawn in the
-    /// live palette (`None` inside: the load failed, so the baked one draws).
-    opening_background_path: Option<String>,
-    opening_art: Option<Option<IndexedArt>>,
-    /// Oracle-measured top of the narration image band, from the pack
-    /// manifest (`presentation/panels.json`, `opening_background.screen_y`).
-    opening_screen_y: f32,
-    opening_visible: bool,
+    panels: ScenePanels,
+    panel_texture: PlaneTexture,
+    opening: OpeningPlane,
+    opening_texture: PlaneTexture,
     text_layer: Option<Gd<TextPlaneLayer>>,
     window: SceneWindow,
     window_texture: MenuTexture,
     flash: RedFlash,
     reduce_flashes: bool,
-    /// The plane-A pictures the pack decoded, by the ROM address of their
-    /// cells, and each one's indices once first drawn.
-    pictures: BTreeMap<u32, picture::PictureAsset>,
-    picture_art: BTreeMap<u32, Option<IndexedArt>>,
-    picture: PicturePlane,
+    picture: ScenePictureLayer,
+    picture_texture: PlaneTexture,
     /// Drawn under the sprites; created on first use.
     picture_sprite: Option<Gd<Sprite2D>>,
     /// `Cutscene_Ending`'s 320×224 indexed credits plane surface.
@@ -80,24 +64,18 @@ impl INode2D for CutsceneLayer {
         Self {
             base,
             pack_assets: PackAssets::default(),
-            textures: BTreeMap::new(),
-            indexed_panels: BTreeMap::new(),
-            panel_art: BTreeMap::new(),
             cram: None,
-            panels: PanelStack::default(),
-            opening_background: None,
-            opening_background_path: None,
-            opening_art: None,
-            opening_screen_y: 40.0,
-            opening_visible: false,
+            panels: ScenePanels::default(),
+            panel_texture: PlaneTexture::default(),
+            opening: OpeningPlane::default(),
+            opening_texture: PlaneTexture::default(),
             text_layer: None,
             window: SceneWindow::default(),
             window_texture: MenuTexture::default(),
             flash: RedFlash::default(),
             reduce_flashes: false,
-            pictures: BTreeMap::new(),
-            picture_art: BTreeMap::new(),
-            picture: PicturePlane::default(),
+            picture: ScenePictureLayer::default(),
+            picture_texture: PlaneTexture::default(),
             picture_sprite: None,
             credits: None,
         }
@@ -122,15 +100,25 @@ impl CutsceneLayer {
     /// Loads the pack's scene art into the tables this layer draws from.
     pub(crate) fn configure(&mut self, pack_assets: &PackAssets, set: &DialogueSet) {
         self.pack_assets = pack_assets.clone();
+        self.panels = ScenePanels::default();
+        self.panel_texture.invalidate();
+        self.opening = OpeningPlane::default();
+        self.opening_texture.invalidate();
+        self.picture = ScenePictureLayer::default();
+        self.picture_texture.invalidate();
+        if let Some(sprite) = self.picture_sprite.as_mut() {
+            sprite.set_visible(false);
+        }
         let assets = SceneAssets::load(pack_assets);
         if let Some(screen_y) = assets.opening_screen_y {
-            self.opening_screen_y = screen_y;
+            self.opening.set_screen_y(screen_y);
         }
-        self.textures.extend(assets.textures);
-        self.indexed_panels.extend(assets.indexed_panels);
-        self.opening_background = assets.opening_background;
-        self.opening_background_path = assets.opening_background_path;
-        self.opening_art = None;
+        for record in assets.panels {
+            self.panels.register_record(&record);
+        }
+        if let Some(path) = assets.opening_background_path {
+            self.opening.load_background(path);
+        }
         if let Some(path) = assets.portrait_path {
             self.window
                 .load_portrait(pack_assets.load_image(&path).and_then(sheet));
@@ -146,7 +134,11 @@ impl CutsceneLayer {
                 }
             }
         }
-        self.pictures.extend(assets.pictures);
+        for record in assets.pictures {
+            if !self.picture.register_record(&record) {
+                godot_error!("scene picture record unreadable: {record:?}");
+            }
+        }
 
         let mut text = TextPlaneLayer::new_alloc();
         text.bind_mut().configure(pack_assets, set.clone());
