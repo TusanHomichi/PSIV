@@ -73,7 +73,7 @@ class PairTableCase(unittest.TestCase):
             self.assertTrue(path.endswith(f"frame_{frame}.png"))
             self.assertEqual(recipe["patches"], ["24840:FFFFEF0C:58B4"])
             self.assertIn(frame, recipe["frames"])
-            self.assertEqual(recipe["region"], [1, 1, 319, 223])
+            self.assertNotIn("region", recipe)
 
     def test_the_six_original_pairs_keep_their_pins(self):
         # The battle pairs were added after these six; their ticks and frames
@@ -149,14 +149,14 @@ class PairTableCase(unittest.TestCase):
     def test_the_event_battle_entry_pairs_share_the_last_pages_run(self):
         # Tape 45's event battle (#663, #679): the entry and sweep frames,
         # the last page's patches and offset (clone tick t shows t + 7286),
-        # the field surface's edge left out (#409).
+        # including both edges of the field.
         page = next(p for p in certify.PAIRS if p[0] == "retained-window-page")
         pairs = [p for p in certify.PAIRS if p[0] in EVENT_BATTLE_ENTRY + EVENT_BATTLE_SWEEP]
         frames = []
         for name, env, tick, frame, _, recipe in pairs:
             self.assertEqual(env, page[1], name)
             self.assertEqual(recipe["patches"], page[5]["patches"], name)
-            self.assertEqual(recipe["region"], [1, 1, 319, 223], name)
+            self.assertNotIn("region", recipe, name)
             number = int(frame.rsplit("_", 1)[1].removesuffix(".png"))
             self.assertEqual(number - tick, 7286, name)
             self.assertIn(number, recipe["frames"], name)
@@ -172,14 +172,13 @@ class PairTableCase(unittest.TestCase):
         self.assertTrue(frame.startswith("build/certify/oracle/"))
         # The town list's window, (18,13) 14x12 cells, in pixels.
         self.assertEqual(recipe["region"], [144, 104, 112, 96])
-        # Only these are cropped; the others certify whole frames. The
-        # barrier drops the field's black first row and column.
+        # Every other comparison includes the top row and left column.
         cropped = [p[0] for p in certify.PAIRS if p[5] and p[5].get("region")]
-        self.assertEqual(cropped, ["anger-tower-barrier", "ending-elsydeon-tone", *ENDING_LOOP,
-                                   "teleport-towns",
-                                   "teleport-message", "teleport-close", "teleport-close-towns",
-                                   "recovery-flash", *RYKROS_TONE, "zio-barrier-ramp",
-                                   "retained-window-page", *EVENT_BATTLE_FIELD, *EVENT_BATTLE_ENTRY, *EVENT_BATTLE_SWEEP, *BATTLE_OPENING, *ENCOUNTER_ENTRY, *ECLIPSE_TORCH, *PREEMPTIVE])
+        self.assertEqual(cropped, ["teleport-towns", "teleport-message",
+                                   "teleport-close", "teleport-close-towns",
+                                   "recovery-flash", "retained-window-page",
+                                   *EVENT_BATTLE_FIELD])
+        self.assertEqual(certify.TAPE_42["region"], [0, 72, 320, 152])
         message = next(p for p in certify.PAIRS if p[0] == "teleport-message")
         # The message window, $45: (7,21) 26x5 cells.
         self.assertEqual(message[5]["region"], [56, 168, 208, 40])
@@ -211,7 +210,7 @@ class PairTableCase(unittest.TestCase):
         self.assertEqual((portrait[1]["PSIV_DEBUG_EVENT"], portrait[2]), ("0x801b", 1004))
         self.assertEqual(portrait[3], "build/certify/oracle/rykros-portrait/frame_8216.png")
         self.assertNotIn("region", portrait[5])
-        self.assertEqual(zio[5]["region"], [1, 1, 319, 223])
+        self.assertNotIn("region", zio[5])
         self.assertEqual(rykros[5]["frames"], [8580])
         self.assertEqual(zio[5]["frames"], [7462])
         # Source fixture inputs, with no palette, timer or mapping patches.
@@ -250,7 +249,7 @@ class PairTableCase(unittest.TestCase):
         self.assertIn("7000:FFFFEC28:0001", recipe["patches"])
         self.assertIn("7000:FFFFF400:0001", recipe["patches"])
         self.assertEqual(recipe["patches"][-2:], ["7224:FFFFECA8:0047", "7224:FFFFEC20:000C"])
-        self.assertEqual(recipe["region"], [1, 1, 319, 223])
+        self.assertNotIn("region", recipe)
         # The panel DMA spends one bare frame before the 120 map updates.
         # Five extra ordinary idle frames align the native palette phase with
         # tape 46: sample the second frame of the first fill and the first
@@ -277,7 +276,7 @@ class PairTableCase(unittest.TestCase):
         self.assertEqual(certify.TAPE_43_TONE["frames"], [8141, 8157, 8185, 8201])
         self.assertEqual(certify.TAPE_43_TONE["patches"], certify.TAPE_43["patches"])
         self.assertEqual(certify.TAPE_43_TONE["tape"], certify.TAPE_43["tape"])
-        self.assertEqual(certify.TAPE_43_TONE["region"], [1, 1, 319, 223])
+        self.assertNotIn("region", certify.TAPE_43_TONE)
         # The restore lands on the untoned frame the tone started from.
         self.assertEqual(tone[0][4], tone[3][4])
 
@@ -302,7 +301,7 @@ class PairTableCase(unittest.TestCase):
         for pair in loop:
             self.assertIs(pair[5], certify.TAPE_38_LOOP)
         self.assertEqual(certify.TAPE_38_LOOP["frames"], [9893, 9910, 9950])
-        self.assertEqual(certify.TAPE_38_LOOP["region"], [1, 1, 319, 223])
+        self.assertNotIn("region", certify.TAPE_38_LOOP)
         self.assertFalse(hasattr(certify, "TAPE_38_LOOP_RISE"))
 
     def test_every_pair_pins_a_sha256_and_a_positive_tick(self):

@@ -8,6 +8,7 @@ use godot::prelude::*;
 use psiv_frame::transitions::{TransitionColor, TransitionGeometry};
 
 use super::battle::{BATTLE_FRAME_HEIGHT, BATTLE_FRAME_WIDTH};
+use super::viewport::MIN_ZOOM;
 use super::{Field, LETTERBOX_BARS};
 
 /// The transition overlay: four rects, made on the first transition.
@@ -17,7 +18,10 @@ pub(crate) const TRANSITION_RECTS: usize = psiv_frame::transitions::WIPE_RECTS;
 /// component-wise by camera zoom (preserving anisotropic aspect modes like
 /// `Retail4x3` and `Stretch`).
 pub(crate) fn world_view_size(viewport: Vector2, zoom: Vector2) -> Vector2 {
-    Vector2::new(viewport.x / zoom.x.max(0.01), viewport.y / zoom.y.max(0.01))
+    Vector2::new(
+        viewport.x / zoom.x.max(MIN_ZOOM),
+        viewport.y / zoom.y.max(MIN_ZOOM),
+    )
 }
 
 /// Control rounds its position and size independently. Extend the outside
@@ -29,6 +33,50 @@ fn wipe_bounds(origin: Vector2, view: Vector2) -> [f32; 4] {
     let extent = half.ceil();
     let start = origin + half - extent;
     [start.x, start.y, extent.x * 2.0, extent.y * 2.0]
+}
+
+/// Keep the inner edges at the camera aperture. Godot snaps a Control's
+/// origin before applying its extent, so a fractional top or left margin
+/// can hide a device pixel at 3× zoom. Round the bar thickness outwards,
+/// then measure its position from the inside edge. Extra coverage stays
+/// beyond the viewport during subpixel camera movement.
+fn frame_bars(
+    center: Vector2,
+    view: Vector2,
+    aperture: Vector2,
+) -> [(Vector2, Vector2); LETTERBOX_BARS] {
+    let start = center - aperture / 2.0;
+    let end = center + aperture / 2.0;
+    let margin = ((view - aperture) / 2.0).ceil();
+    let pad = Vector2::new(margin.x.max(0.0), margin.y.max(0.0)) + Vector2::splat(2.0);
+    let outer = start - pad;
+    let horizontal = Vector2::new(aperture.x + 2.0 * pad.x, pad.y);
+    let vertical = Vector2::new(pad.x, aperture.y);
+    [
+        (outer, horizontal),
+        (Vector2::new(outer.x, end.y), horizontal),
+        (Vector2::new(outer.x, start.y), vertical),
+        (Vector2::new(end.x, start.y), vertical),
+    ]
+}
+
+pub(crate) fn place_frame_bars(
+    bars: &mut [Gd<ColorRect>],
+    center: Vector2,
+    view: Vector2,
+    aperture: Vector2,
+) {
+    for (bar, (pos, size)) in bars.iter_mut().zip(frame_bars(center, view, aperture)) {
+        if !bar.is_visible() {
+            bar.set_visible(true);
+        }
+        if bar.get_position() != pos {
+            bar.set_position(pos);
+        }
+        if bar.get_size() != size {
+            bar.set_size(size);
+        }
+    }
 }
 
 impl Field {
@@ -103,51 +151,8 @@ impl Field {
         let viewport = self.base().get_viewport_rect().size;
         let view = world_view_size(viewport, camera.get_zoom());
         let center = camera.get_position();
-        let top_left = center - view / 2.0;
-        let frame_top_left =
-            center - Vector2::new(BATTLE_FRAME_WIDTH / 2.0, BATTLE_FRAME_HEIGHT / 2.0);
-        let frame_bottom_right =
-            center + Vector2::new(BATTLE_FRAME_WIDTH / 2.0, BATTLE_FRAME_HEIGHT / 2.0);
-        // The camera centre is fractional, so a bar that starts exactly at
-        // the view edge can rasterize a sub-pixel short and leak a one-pixel
-        // strip of world along the screen border. Overdraw every outward
-        // edge by a couple of world pixels; the frame-facing edges stay
-        // exact.
-        const BLEED: f32 = 2.0;
-        let sizes = [
-            (
-                top_left - Vector2::new(BLEED, BLEED),
-                Vector2::new(
-                    view.x + 2.0 * BLEED,
-                    (frame_top_left.y - top_left.y).max(0.0) + BLEED,
-                ),
-            ),
-            (
-                Vector2::new(top_left.x - BLEED, frame_bottom_right.y),
-                Vector2::new(
-                    view.x + 2.0 * BLEED,
-                    (top_left.y + view.y - frame_bottom_right.y).max(0.0) + BLEED,
-                ),
-            ),
-            (
-                Vector2::new(top_left.x - BLEED, frame_top_left.y),
-                Vector2::new(
-                    (frame_top_left.x - top_left.x).max(0.0) + BLEED,
-                    BATTLE_FRAME_HEIGHT,
-                ),
-            ),
-            (
-                Vector2::new(frame_bottom_right.x, frame_top_left.y),
-                Vector2::new(
-                    (top_left.x + view.x - frame_bottom_right.x).max(0.0) + BLEED,
-                    BATTLE_FRAME_HEIGHT,
-                ),
-            ),
-        ];
-        for (bar, (pos, size)) in self.letterbox.iter_mut().zip(sizes) {
-            bar.set_position(pos);
-            bar.set_size(size);
-        }
+        let aperture = Vector2::new(BATTLE_FRAME_WIDTH, BATTLE_FRAME_HEIGHT);
+        place_frame_bars(&mut self.letterbox, center, view, aperture);
     }
 
     /// `InitVramAndCram`, `ClearPlanes` or a scene picture `DmaPlanes` blanks
@@ -245,6 +250,42 @@ impl Field {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapped_bars_keep_the_full_aperture_and_cover_the_view_edges() {
+        let center = Vector2::new(192.0, 144.0);
+        let retail = Vector2::new(320.0, 224.0);
+        for (window, zoom, aperture) in [
+            (Vector2::new(1280.0, 800.0), Vector2::splat(3.0), retail),
+            (Vector2::new(1280.0, 800.0), Vector2::new(2.8, 3.0), retail),
+            (Vector2::new(961.0, 679.0), Vector2::splat(3.0), retail),
+            (Vector2::new(960.0, 672.0), Vector2::splat(3.0), retail),
+            (
+                Vector2::new(1920.0, 1080.0),
+                Vector2::splat(4.0),
+                Vector2::new(368.0, 224.0),
+            ),
+        ] {
+            let view = world_view_size(window, zoom);
+            let [(top, t), (bottom, b), (left, l), (right, r)] = frame_bars(center, view, aperture);
+            let min = center - aperture / 2.0;
+            let max = center + aperture / 2.0;
+            assert_eq!(top.y.round() + t.y, min.y);
+            assert_eq!(bottom.y.round(), max.y);
+            assert_eq!(left.x.round() + l.x, min.x);
+            assert_eq!(right.x.round(), max.x);
+            let outside = center - view / 2.0;
+            let far = center + view / 2.0;
+            assert!(top.y <= outside.y && bottom.y + b.y >= far.y);
+            assert!(left.x <= outside.x && right.x + r.x >= far.x);
+            for (p, size) in [(top, t), (bottom, b)] {
+                assert!(p.x <= outside.x && p.x + size.x >= far.x);
+            }
+            for (p, size) in [(left, l), (right, r)] {
+                assert_eq!((p.y, p.y + size.y), (min.y, max.y));
+            }
+        }
+    }
 
     #[test]
     fn the_game_start_mask_keeps_fractional_view_margins_outside_the_opening() {

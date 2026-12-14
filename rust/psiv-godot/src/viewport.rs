@@ -23,7 +23,7 @@ pub(crate) const BASE_HEIGHT: f32 = 224.0;
 pub(crate) const RETAIL_4X3_ZOOM_X_RATIO: f32 = 14.0 / 15.0;
 pub(crate) const WIDESCREEN_MAX_WORLD_W: f32 = BASE_HEIGHT * (16.0 / 9.0);
 const MASK_Z_INDEX: i32 = 499;
-const MIN_ZOOM: f32 = 0.01;
+pub(crate) const MIN_ZOOM: f32 = 0.01;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ViewportInput {
@@ -328,61 +328,12 @@ impl Field {
             }
         }
 
-        let view = Vector2::new(
-            viewport_size.x / plan.zoom_x.max(MIN_ZOOM),
-            viewport_size.y / plan.zoom_y.max(MIN_ZOOM),
+        let view = crate::field_overlay::world_view_size(
+            viewport_size,
+            Vector2::new(plan.zoom_x, plan.zoom_y),
         );
-        let top_left = center - view / 2.0;
-        let frame_half = Vector2::new(plan.mask_world_w / 2.0, plan.mask_world_h / 2.0);
-        let frame_tl = center - frame_half;
-        let frame_br = center + frame_half;
-        const BLEED: f32 = 2.0;
-        let rects = [
-            (
-                top_left - Vector2::new(BLEED, BLEED),
-                Vector2::new(
-                    view.x + 2.0 * BLEED,
-                    (frame_tl.y - top_left.y).max(0.0) + BLEED,
-                ),
-            ),
-            (
-                Vector2::new(top_left.x - BLEED, frame_br.y),
-                Vector2::new(
-                    view.x + 2.0 * BLEED,
-                    (top_left.y + view.y - frame_br.y).max(0.0) + BLEED,
-                ),
-            ),
-            (
-                Vector2::new(top_left.x - BLEED, frame_tl.y),
-                Vector2::new(
-                    (frame_tl.x - top_left.x).max(0.0) + BLEED,
-                    plan.mask_world_h,
-                ),
-            ),
-            (
-                Vector2::new(frame_br.x, frame_tl.y),
-                Vector2::new(
-                    (top_left.x + view.x - frame_br.x).max(0.0) + BLEED,
-                    plan.mask_world_h,
-                ),
-            ),
-        ];
-        for (bar, (pos, size)) in self.viewport_mask.iter_mut().zip(rects) {
-            let visible = size.x > BLEED || size.y > BLEED;
-            if bar.is_visible() != visible {
-                bar.set_visible(visible);
-            }
-            if visible {
-                let cur_p = bar.get_position();
-                if (cur_p.x - pos.x).abs() > 1e-4 || (cur_p.y - pos.y).abs() > 1e-4 {
-                    bar.set_position(pos);
-                }
-                let cur_s = bar.get_size();
-                if (cur_s.x - size.x).abs() > 1e-4 || (cur_s.y - size.y).abs() > 1e-4 {
-                    bar.set_size(size);
-                }
-            }
-        }
+        let aperture = Vector2::new(plan.mask_world_w, plan.mask_world_h);
+        crate::field_overlay::place_frame_bars(&mut self.viewport_mask, center, view, aperture);
     }
 
     /// Updates presentation camera position (preserving widescreen horizontal

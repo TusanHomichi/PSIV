@@ -53,11 +53,9 @@ tick 511 against frame 7797. `retained-window-press` and
 `event-battle-{band-first,portrait-covered,window-covered}` pairs cover the
 full width of the band's rows at passes 1, 5 and 12, against frames 7801,
 7805 and 7812. Separate comparisons of the toned remainder at passes 1, 5
-and 12 match inside the existing field-edge boundary; pass 5's whole
-`1,1,319,223` region matches. The full frame still differs on the first row
-and column outside the band ([#409](https://github.com/TusanHomichi/PSIV/issues/409));
-these band crops do not certify that edge, every intermediate tone frame,
-or the subsequent stage sweep ([source notes](../source-notes/README.md#other-recorded-deviations)).
+and 12 also match outside the band after the [framing fix](SCENE_PRESENTATION.md).
+The band crops certify only their named rows and passes. They do not cover
+every intermediate tone frame or the subsequent stage sweep ([source notes](../source-notes/README.md#other-recorded-deviations)).
 
 ## The battle's entry (#663)
 
@@ -72,7 +70,8 @@ encounter takes the same mode after its own field arm (`loc_584EE`).
 The runtime runs the 76 frames from the request to that roll and counts the
 36 the cartridge counts (`battle_entry.rs`); clone tick t shows frame
 t + 7286. Ticks 528-570 are the white hold and 571-573 the fade's first
-steps, equal to frames 7814-7859 over `1,1,319,223`; the `event-battle-*`
-pairs certify 7814, 7840, 7857 and 7859. Ticks 574-583 go on fading the
+steps, equal to frames 7814-7859 over the originally measured `1,1,319,223`.
+The `event-battle-*` pairs certify the full 320×224 frame at 7814, 7840,
+7857 and 7859. Ticks 574-583 go on fading the
 backdrop alone and 583-589 hold it black, where the cartridge sweeps the stage
 in and then shows it settled; the battle starts on tick 590 (7876).
