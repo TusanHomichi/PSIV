@@ -5,6 +5,7 @@
 
 mod compare;
 mod host;
+pub mod host_binary;
 
 pub use compare::{At, Changes, First, Images, Pixel, Report, Source, Stop, Vdp, Work};
 use host::{CLOCK, Sampled, counter};
