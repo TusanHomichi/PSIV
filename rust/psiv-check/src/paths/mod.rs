@@ -279,7 +279,7 @@ pub const EXEMPT: &[Exempt] = &[
     ),
     // The stub game's script, written into a throwaway project.
     (
-        "rust/psiv-native-verify/tests/temporary_palette_driver.rs",
+        "rust/psiv-native-verify/tests/support/palette_driver.rs",
         Some(&["res://stub_field.gd", "stub_field.gd"]),
     ),
     // Scripts and test modules the test writes and names in captured output.

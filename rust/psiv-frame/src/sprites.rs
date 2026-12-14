@@ -1,6 +1,4 @@
-//! The field sprites' placement and animation rules, shared by the Godot
-//! shell (`psiv-godot`'s `view.rs`, `field_map.rs` and `field_visuals.rs`)
-//! and the software field layer ([`crate::field`]).
+//! Field sprite placement and animation for the live canvas and software checks.
 //!
 //! Everything here is a pure function of the runtime's state and the pack's
 //! sheet records: which map objects draw and with which sheet, which strip

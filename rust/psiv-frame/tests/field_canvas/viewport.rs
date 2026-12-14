@@ -585,3 +585,80 @@ fn wrapping_widescreen_guard_all_four_edges_wrapped_edges_native_parity_and_true
     );
     assert_eq!(canvas.viewport(), None);
 }
+
+#[test]
+fn max_smooth_guard_viewport_renders_clamped_and_wrapping_seams_and_refuses_tight_tori() {
+    let pack = psiv_testkit::sandbox_pack();
+    let overlay = PackOverlay::base(&pack);
+    let session = field(&pack);
+    let mut animation = FieldAnimation::default();
+    let observed = animation.enter_field(&session);
+    let mut canvas = FieldCanvas::new();
+
+    let native_layer = observed.field_layer(&overlay).unwrap();
+    let max_clamped = FieldViewport::new(
+        (-48, -8),
+        FieldViewport::MAX_WIDTH,
+        FieldViewport::MAX_HEIGHT,
+    )
+    .expect("416x241 fits FieldViewport limits");
+    let out = canvas
+        .render_observed(&observed, &overlay, max_clamped)
+        .unwrap();
+    assert!(out.redrawn);
+    assert_eq!(
+        (canvas.width(), canvas.height()),
+        (FieldViewport::MAX_WIDTH, FieldViewport::MAX_HEIGHT)
+    );
+    assert!(canvas.to_layer().is_none());
+    canvas
+        .covered(Rect::new(48, 8, WIDTH as i32, HEIGHT as i32))
+        .expect("interior of 416x241 clamped guard is covered");
+    for (x, y) in [(0, 0), (47, 100), (368, 100), (200, 7), (200, 232)] {
+        assert_eq!(canvas.pixel_rgba(x, y), Some([0, 0, 0, 0]));
+    }
+    for (x, y) in [(0, 0), (77, 48), (WIDTH - 1, HEIGHT - 1)] {
+        assert_eq!(canvas.pixel(x + 48, y + 8), native_layer.pixel(x, y));
+    }
+
+    // 14x10 chunks = 448x320 wrapping torus (> 416x241): full coverage across corner seam.
+    let wide_dir = wrapping_sandbox("canvas-wrap-max-smooth", 14, 10, json!([]));
+    let wide_overlay = PackOverlay::base(wide_dir.path());
+    let wide_session = world_session(wide_dir.path(), 2, 2);
+    let mut wide_anim = FieldAnimation::default();
+    let wide_obs = wide_anim.enter_field(&wide_session);
+    let wide_cam = wide_session.runtime().camera().position();
+    let max_wrap = FieldViewport::new(
+        (wide_cam.0 - 48, wide_cam.1 - 8),
+        FieldViewport::MAX_WIDTH,
+        FieldViewport::MAX_HEIGHT,
+    )
+    .unwrap();
+    canvas
+        .render_observed(&wide_obs, &wide_overlay, max_wrap)
+        .expect("448x320 torus covers full 416x241 smooth guard");
+    canvas
+        .covered(max_wrap.bounds())
+        .expect("416x241 wrapping guard fully covered");
+
+    // Negative controls: wrapping maps smaller than 416 wide or 241 tall refuse 416x241.
+    let short_dir = wrapping_sandbox("canvas-wrap-short-smooth", 14, 7, json!([]));
+    let short_overlay = PackOverlay::base(short_dir.path());
+    let short_session = world_session(short_dir.path(), 2, 2);
+    let mut short_anim = FieldAnimation::default();
+    let short_obs = short_anim.enter_field(&short_session);
+    let short_cam = short_session.runtime().camera().position();
+    let short_vp = FieldViewport::new(
+        (short_cam.0 - 48, short_cam.1 - 8),
+        FieldViewport::MAX_WIDTH,
+        FieldViewport::MAX_HEIGHT,
+    )
+    .unwrap();
+    assert!(
+        canvas
+            .render_observed(&short_obs, &short_overlay, short_vp)
+            .is_err(),
+        "448x224 wrapping map must refuse 416x241 viewport"
+    );
+    assert_eq!(canvas.viewport(), None);
+}

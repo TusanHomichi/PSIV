@@ -7,6 +7,9 @@
 //! * `rewritten_clock` — shared simulation-step rewritten NPC playback latching.
 //! * `strips` — baked RGBA, unlined and indexed sprite strip rules and cache invalidation.
 //! * `invalidation` -- CRAM dirty, sprite order, hot-reload and overlay tests.
+//! * `memory_bounds` -- 4096x4096 tiling, incompressible windows, cycle/strip eviction.
+//! * `budget_regressions` -- tight belt ceilings, sparse belt reuse, error eviction, reload filtering.
+//! * `inspect` -- read-only live sheet/placement/occlusion inspection adapter.
 
 use psiv_data::PackOverlay;
 use psiv_frame::animation::FieldAnimation;
@@ -21,10 +24,16 @@ mod png_support;
 #[path = "support/sandbox.rs"]
 mod sandbox;
 
+#[path = "field_canvas/budget_regressions.rs"]
+mod budget_regressions;
 #[path = "field_canvas/fixture.rs"]
 mod fixture;
+#[path = "field_canvas/inspect.rs"]
+mod inspect;
 #[path = "field_canvas/invalidation.rs"]
 mod invalidation;
+#[path = "field_canvas/memory_bounds.rs"]
+mod memory_bounds;
 #[path = "field_canvas/presentation.rs"]
 mod presentation;
 #[path = "field_canvas/rewritten_clock.rs"]

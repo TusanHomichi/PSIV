@@ -151,18 +151,11 @@ impl Field {
     }
 
     /// `InitVramAndCram`, `ClearPlanes` or a scene picture `DmaPlanes` blanks
-    /// the tile planes on hardware; the shell mirrors that by hiding the map
-    /// layers and updating `SceneVisuals` until a scene map redraw
-    /// (`load_map_visuals`) restores them. The overlay's restore stays with
-    /// `load_map_visuals`, which knows whether the map has one.
+    /// the tile planes on hardware; the shell mirrors that in `SceneVisuals`
+    /// so `FieldCanvas` omits the map and overlay planes until a map redraw
+    /// (`prepare_field_map`) restores them.
     pub(super) fn set_field_map_visible(&mut self, visible: bool) {
         self.presentation.visuals.set_map_blanked(!visible);
-        if let Some(sprite) = self.map_sprite.as_mut() {
-            sprite.set_visible(visible);
-        }
-        if !visible && let Some(sprite) = self.overlay_sprite.as_mut() {
-            sprite.set_visible(false);
-        }
     }
 
     fn ensure_transition_nodes(&mut self) {

@@ -15,12 +15,9 @@
 //! ([`map_views`]). Decoded [`MapPicture`]s retain their full map dimensions
 //! (never pre-cropped to 320x224) so widescreen clients can reuse them.
 //!
-//! The Godot shell (`psiv-godot`'s `field_map.rs`) currently mounts a single
-//! unwrapped `Sprite2D` per plane at `(0, 0)`, so native field captures agree
-//! with this layer on clamped maps and interior views of wrapping maps but do
-//! not yet wrap across overworld seams.
+//! The live field canvas and the software layer use the same camera
+//! coordinates, wrapping rules and colour selection.
 //!
-//! The palette and fallback rules are shared with the Godot shell:
 //! - While CRAM is live ([`psiv_runtime::CramView::live`]), a picture with a
 //!   [`MapImageSource::PackIndex`] redirect always decodes as live CRAM slots
 //!   from its decoded red channel (`0..32`, binary alpha); without a redirect
@@ -354,8 +351,7 @@ pub enum MapPicture {
 }
 
 impl MapPicture {
-    /// Decodes an 8-bit non-interlaced PNG according to `source`, matching
-    /// `psiv-godot`'s `field_map.rs` fallback rules:
+    /// Decodes an 8-bit non-interlaced PNG according to `source`.
     ///
     /// - [`MapImageSource::PackIndex`] always decodes as [`MapPicture::Indexed`],
     ///   reading the CRAM slot from the decoded red channel and refusing
@@ -449,14 +445,6 @@ impl MapPicture {
         match self {
             Self::Indexed(picture) => Cow::Owned(picture.to_rgba(words)),
             Self::Baked(sheet) => Cow::Borrowed(sheet),
-        }
-    }
-
-    /// Approximate resident pixel storage in bytes (for cache diagnostics).
-    pub(crate) fn byte_size(&self) -> usize {
-        match self {
-            Self::Indexed(picture) => picture.index.len() + picture.opaque.len(),
-            Self::Baked(sheet) => sheet.rgba().len(),
         }
     }
 }
@@ -573,8 +561,7 @@ pub(crate) fn draw_belt_blits_in<T: FieldTarget>(
 /// The current map's pictures, decoded at full map dimensions.
 ///
 /// The base picture, conveyor-belt atlas and priority overlay each keep
-/// their own live-indexed vs baked-RGBA mode, matching `psiv-godot`'s
-/// `field_map.rs`.
+/// their own choice of indexed or baked RGBA colours.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapPictures {
     base: MapPicture,
@@ -752,10 +739,10 @@ impl MapPictures {
     }
 }
 
-pub(crate) fn validate_wrapping_picture(
+pub(crate) fn validate_wrapping_dims(
     id: u16,
     which: &str,
-    picture: &MapPicture,
+    dims: (usize, usize),
     bounds: psiv_core::CameraBounds,
 ) -> Result<(), Unsupported> {
     if bounds.edges != CameraEdges::Wrapping {
@@ -770,14 +757,22 @@ pub(crate) fn validate_wrapping_picture(
             bounds.width, bounds.height
         )));
     };
-    if (picture.width(), picture.height()) != (expected_w, expected_h) {
+    if dims != (expected_w, expected_h) {
         return Err(Unsupported::Art(format!(
             "map {id:#05x}: wrapping {which} picture {}x{} does not match camera extent {expected_w}x{expected_h}",
-            picture.width(),
-            picture.height()
+            dims.0, dims.1
         )));
     }
     Ok(())
+}
+
+pub(crate) fn validate_wrapping_picture(
+    id: u16,
+    which: &str,
+    picture: &MapPicture,
+    bounds: psiv_core::CameraBounds,
+) -> Result<(), Unsupported> {
+    validate_wrapping_dims(id, which, (picture.width(), picture.height()), bounds)
 }
 
 pub(crate) fn draw_picture_in<T: FieldTarget>(

@@ -21,8 +21,9 @@ use crate::cram_art::IndexedArt;
 use super::CutsceneLayer;
 use psiv_frame::scene::planes::{PictureChange, PicturePlane};
 
-/// Above the field map (z 0), below the party, vehicle and NPCs (z 5) and
-/// the map's high-priority overlay (z 20), which the picture hides anyway.
+/// Below the single `FieldCanvas` sprite (`FIELD_CANVAS_Z = 5`), which clears
+/// its map planes to transparent alpha while a scene picture is shown so
+/// field sprites still composite over the picture.
 const PICTURE_Z: i32 = 1;
 
 /// One decoded picture: its PNG, the `LoadArt` its cells index into, its

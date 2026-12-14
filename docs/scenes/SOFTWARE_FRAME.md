@@ -434,10 +434,11 @@ plane/cycle colour modes, malformed PNG/tRNS inputs, partial alpha on
 live-indexed pictures, opaque live slots above 31, or wrapping pictures whose
 dimensions disagree with the camera's wrapping extent.
 
-Godot's `field_map.rs` currently mounts one unwrapped `Sprite2D` per plane at
-`(0, 0)`, so native field captures match `map_layer` on clamped maps and
-interior views of wrapping maps but do not yet wrap across overworld seams
-(`overview::world_map` already wraps the planet overview).
+Godot positions one nearest-filtered texture at the integer viewport origin.
+The native viewport is 320×224. Widescreen with smooth camera motion uses
+up to 416×241 pixels to cover both ends of a 16-pixel step. The map, belts,
+art cycles and priority overlays use the same clamped or wrapping geometry
+as the software layer.
 
 `rust/psiv-frame/tests/oracle_map.rs` plays the `camp-root` fixture headless
 (the camp opens before frame 30; no input) to certify's tick 60. It pins
@@ -490,26 +491,25 @@ animated tiles, layout variants, the picture edge or wrapping overworlds
 ## The field layer
 
 `psiv_frame::field` draws the field's sprites between the map's base picture
-and its priority overlay, as a `Layer`: the shell's order (`field_map.rs`
-puts the map at z 0, the sprites at z 5 and the overlay at z 20), with every
-field sprite under the overlay because the pack's sheets carry no sprite
-priority bit. `psiv_frame::sprites` holds the placement and visibility rules
-the bridge also uses: which party member, mounted vehicle or map object draws
-(`map_objects`, `member_sheet`, `vehicle_sheet`, `field_vehicle`,
+and its priority overlay, as a `Layer` or viewport-aware `FieldCanvas`: base
+map, conveyor belts, `$124` moving platforms (z 4), field actors (z 5) and
+priority overlay, with every field sprite under the overlay because the pack's
+sheets carry no sprite priority bit. Godot displays the field at z 5,
+above scene plane-A pictures at z 1. `psiv_frame::sprites` holds the
+placement and visibility rules: which party member, mounted vehicle or map
+object draws (`map_objects`, `member_sheet`, `vehicle_sheet`, `field_vehicle`,
 `FieldSpriteVisibility`), its idle sequence and frame, and its anchor
 (`npc_pixel_position`, the standing cell's foot plus the sub-cell offset, or
-`motion_pixel_position` for an object a routine moves). A frame's top-left
-is the anchor minus the sheet's origin (`frame_top_left`), which the
-bridge's `node_position` places its nodes from; `screen_anchor` and
+`motion_pixel_position` for an object a routine moves). A frame's top-left is
+the anchor minus the sheet's origin (`frame_top_left`); `screen_anchor` and
 `screen_frame_top_left` apply the runtime `Camera::sprite_pos` rule
 (`FieldObj_CalcSpritePos`, `ps4.asm:89801`, wrapping across seams via
 `loc_4509C`, `ps4.asm:89860` in [the field camera](../field/CAMERA.md#commit-clamp-and-wrap))
 with the `$80` sprite origin removed.
 
 [`SpriteStrips`](../../rust/psiv-frame/src/field/strips.rs) and `FieldCanvas`
-share `psiv-godot`'s (`view.rs`, `cram_art.rs`, `cutscene/manifest.rs`) strip
-loading and colour-mode rules for both regular sheets and packed temporary
-sheets:
+own field strip loading and colour-mode rules for both regular sheets and
+packed temporary sheets:
 
 - **Indexed strips on a live CRAM line (`0..4`)**: an 8-bit indexed PNG (colour
   type 3) draws through its sheet's CRAM line while CRAM is live (colour 0
@@ -542,9 +542,16 @@ sheets:
   so CRAM mutations on unused lines or baked/unlined strips reuse cached frames
   while `cram.live` flips, overlay swaps and `invalidate()` reload cleanly.
 
-Godot's `field_visuals.rs` currently places field sprite nodes in unwrapped map
-coordinates (`view.node_position`), so native captures match `field_layer` on
-wrapping maps only while no sprite needs seam wrapping.
+Godot calls `FieldCanvas::present_live` with the poses selected for the
+current simulation step. `LiveDraw::Step` orders new temporary slots before
+composition and records them on success. `LiveDraw::Refresh` borrows those
+poses read-only for a camera or viewport change. Neither path advances the
+animation. A stationary cache hit reuses the uploaded texture.
+
+Live draws take a session and history separately, so only their RGBA pixels
+are available. To certify pixels, pass an `AnimatedField` to
+`render_observed_with_scene` or `render_presentation`. The latter also draws
+incomplete scenes and withholds coverage where layer state is uncertain.
 
 ### Animation at session ticks
 
@@ -630,11 +637,9 @@ dynamically allocated `temporary_nodes` without recorded reuse history,
 withheld rectangles, duplicate-object ties and (on clamped maps) pixels past
 the base picture's edge stay uncovered below the priority overlay.
 [`psiv_frame::field::actors`](../../rust/psiv-frame/src/field/actors.rs) holds
-the shared draw decisions for bespoke barrier beams (`FieldObj_BarrierBeam1..4`),
-`$338` Eclipse Torch flames and rewritten map NPCs; Godot's `eclipse_torch.rs`
-and `rewritten_npcs.rs` keep only asset lookup, read-only frame selection,
-node upload (preserving `temporary_nodes` pooling and `ACTOR_Z_INDEX` reset)
-and shared `frame_top_left` placement. Rewritten map NPC playback start ticks
+the draw decisions for bespoke barrier beams (`FieldObj_BarrierBeam1..4`),
+`$338` Eclipse Torch flames and rewritten map NPCs, composited directly by
+`FieldCanvas::render_presentation`. Rewritten map NPC playback start ticks
 latch during shared simulation-step observation
 (`FieldAnimation::enter_field_with_scene`, `reload_field_with_scene`,
 `observe_with_scene` and `sample_with_scene` against a `TemporarySheetLookup`),
@@ -645,14 +650,13 @@ availability and `LoadArt` prerequisites, binds each latched start to its live
 `(object_id, art_tile)` pair, preserves starts across `SceneEnded` and
 same-identity temporary shadowing, and clears them on `SetArtTile` change,
 despawn, departure from rewritten playback, `FieldReload`, `MapChanged` or
-title re-entry so `FieldCanvas::render_presentation`, strict observed renders
-and Godot share identical playback age regardless of repeated or skipped draws.
+title re-entry so `FieldCanvas::render_presentation` and strict observed
+renders share identical playback age regardless of repeated or skipped draws.
 [`psiv_frame::field::temporary`](../../rust/psiv-frame/src/field/temporary.rs)
-holds the shared draw decisions for ordinary scene-created temporary field
-objects (anchors, playback precedence, `$124` moving-platform z-layering,
-absence reasons, pooled-node visibility and history guards); Godot's
-`field_visuals.rs` and `cutscene/ops.rs` call it directly and reset pooled
-node z-indices on slot reuse. Both `field_layer` and `AnimatedField::field_layer`
+holds the draw decisions for ordinary scene-created temporary field objects
+(anchors, playback precedence, `$124` moving-platform z-layering, absence
+reasons, visibility and history guards), composited directly by `FieldCanvas`.
+Both `field_layer` and `AnimatedField::field_layer`
 draw visible barrier beams directly from their runtime-owned mapping and omit
 hidden beams. `AnimatedField::field_layer_with_scene` also draws observed
 scene-created temporary objects (via `FieldAnimation::observe_with_scene` and

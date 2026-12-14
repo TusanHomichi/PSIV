@@ -5,7 +5,6 @@
 //! ordered: `ScenePresentation` is consumed exactly where the runtime put it.
 
 use crate::input::debug_trace;
-use crate::view::NpcNode;
 use crate::{Field, retail_pace_enabled};
 use godot::prelude::*;
 use psiv_core::WarpTrigger;
@@ -55,7 +54,7 @@ impl Field {
                         layer.bind_mut().end_opening();
                         layer.bind_mut().clear_planes();
                     }
-                    self.load_map_visuals();
+                    self.prepare_field_map();
                     // The load's own music edge, decided by the runtime: a
                     // new saved word is played, anything else leaves the
                     // music already playing (`LoadedMap::music_change`).
@@ -71,7 +70,7 @@ impl Field {
                 RuntimeEvent::TeleportFadeOut | RuntimeEvent::Teleported { .. } => {}
                 RuntimeEvent::MapRefreshed => {
                     godot_print!("field map refreshed");
-                    self.load_map_visuals();
+                    self.prepare_field_map();
                 }
                 RuntimeEvent::MapRefreshFailed { error } => {
                     godot_error!("field map refresh failed: {error}");
@@ -101,7 +100,7 @@ impl Field {
                     // scene down and drew the field; every other end does it here.
                     if rebuild {
                         self.finish_cutscene_presentation();
-                        self.load_map_visuals();
+                        self.prepare_field_map();
                     }
                     self.set_letterbox(false);
                 }
@@ -129,7 +128,7 @@ impl Field {
                 RuntimeEvent::SceneBattleFailed { index, error } => {
                     godot_error!("scene battle {index} could not start: {error}");
                 }
-                RuntimeEvent::PartyChanged => self.refresh_party_sheets(),
+                RuntimeEvent::PartyChanged => self.sync_leader_char(),
                 RuntimeEvent::InventoryChanged => {
                     godot_print!("inventory changed during scene/runtime tick");
                 }
@@ -150,22 +149,17 @@ impl Field {
                 }
                 RuntimeEvent::RosterChanged { who } => {
                     godot_print!("roster record changed for {who:?}");
-                    self.refresh_party_sheets();
+                    self.sync_leader_char();
                 }
-                // The frame's visibility pass shows a node it has; a map that
-                // loaded with this object cleared built none.
+                // `FieldCanvas` reads rebuilt objects from `FieldAnimation`;
+                // restoring field planes matches the prior reload boundary.
                 RuntimeEvent::NpcRestored { .. } => {
                     if rebuild {
-                        self.load_map_visuals();
+                        self.prepare_field_map();
                     }
                 }
                 RuntimeEvent::NpcsDespawned { first, count } => {
                     self.presentation.visuals.despawn_objects(first, count);
-                    for NpcNode { node, index, .. } in &mut self.npc_nodes {
-                        if (first..first + count).contains(index) {
-                            node.set_visible(false);
-                        }
-                    }
                 }
                 // The session opens these windows itself, between the field
                 // node and the window node of the frame, and reports them as

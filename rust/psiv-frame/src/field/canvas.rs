@@ -6,12 +6,24 @@
 //! priority overlay into a reusable RGBA8 + conservative-coverage buffer.
 //!
 //! Accepts integer map-space origins and viewport dimensions from `1x1` up to
-//! `400x226` (`320x224` native retail, up to `400x226` for 16:9 widescreen plus
-//! 1-pixel smooth-camera guard), reusing the shared map/belt/sprite/order
-//! rasterization core without duplicating rendering logic or doing full-map
-//! work on stationary or camera-panned frames.
+//! `416x241` (`320x224` native retail, up to `416x241` for 16:9 widescreen plus
+//! 16-pixel smooth-camera interpolation guard), reusing the shared
+//! map/belt/sprite/order rasterization core without duplicating rendering logic
+//! or doing full-map work on stationary or camera-panned frames.
 
+mod atlas;
+mod budget;
 mod cache;
+mod inspect;
+mod live;
+mod picture;
+mod plane;
+
+use self::live::History;
+pub use self::live::LiveDraw;
+
+pub use self::budget::{FieldCanvasAccounting, FieldCanvasBudget};
+pub use self::inspect::{FieldSpriteLookup, FieldSpriteSelector, FieldSpriteSnapshot};
 
 use std::path::PathBuf;
 
@@ -19,7 +31,9 @@ use psiv_core::CameraEdges;
 use psiv_data::{PRESENTATION_FILE, PackOverlay};
 use psiv_runtime::Session;
 
-use self::cache::{CachedMap, PackIdentity, StripCache, ensure_map};
+use self::budget::StripCache;
+use self::cache::{CachedMap, MapCounters, PackIdentity, ensure_map};
+use self::plane::RgbaPlane;
 use super::actors::TemporarySheets;
 use super::strips::{SpritePass, SpritePixel, compose_sprites_into};
 use super::{
@@ -27,21 +41,18 @@ use super::{
     sprites_in_viewport,
 };
 use crate::animation::{AnimatedField, DebugCampReceiptPin, FieldAnimation};
-use crate::frame::{Coverage, FieldTarget, HEIGHT, Layer, Rect, WIDTH};
-use crate::map::{
-    MAP_COLOURS, TileBlit, draw_belt_blits_in, draw_picture_in, field_map_effect_gap,
-    field_map_refusal,
-};
+use crate::frame::{Coverage, HEIGHT, Layer, Rect, WIDTH};
+use crate::map::{MAP_COLOURS, TileBlit, field_map_effect_gap, field_map_refusal};
 use crate::scene::SceneVisuals;
 use crate::software::Unsupported;
-use crate::surface::over;
 
 /// Integer viewport rectangle in map pixels rendered by [`FieldCanvas`].
 ///
 /// Native retail draws use [`Self::native`] (`320x224`). Widescreen and
 /// smooth-camera presentation can request up to [`Self::MAX_WIDTH`]x[`Self::MAX_HEIGHT`]
-/// (`400x226`) so the host positions the uploaded texture at `origin` while
-/// smoothly interpolating its presentation camera inside the guard border.
+/// (`416x241`) so the host positions the uploaded texture at `origin` while
+/// smoothly interpolating its presentation camera across a legal step inside
+/// the guard border.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FieldViewport {
     origin: (i32, i32),
@@ -50,13 +61,15 @@ pub struct FieldViewport {
 }
 
 impl FieldViewport {
-    /// Maximum supported canvas width (`ceil(224 * 16/9) + 1` widescreen + guard).
-    pub const MAX_WIDTH: usize = 400;
-    /// Maximum supported canvas height (`224 + 2` vertical smooth-camera guard).
-    pub const MAX_HEIGHT: usize = 226;
+    /// Maximum supported canvas width (`ceil(224 * 16/9) + 1 + 16`: fractional
+    /// 16:9 widescreen span plus 16-pixel smooth-camera interpolation guard).
+    pub const MAX_WIDTH: usize = 416;
+    /// Maximum supported canvas height (`224 + 1 + 16`: fractional vertical
+    /// span plus 16-pixel smooth-camera interpolation guard).
+    pub const MAX_HEIGHT: usize = 241;
 
     /// Constructs a validated viewport at map-pixel `origin`, refusing zero
-    /// dimensions or sizes past `400x226`.
+    /// dimensions or sizes past `416x241`.
     #[must_use]
     pub const fn new(origin: (i32, i32), width: usize, height: usize) -> Option<Self> {
         if width == 0 || height == 0 || width > Self::MAX_WIDTH || height > Self::MAX_HEIGHT {
@@ -143,221 +156,6 @@ pub struct FieldCanvasStats {
     pub invalidations: u64,
 }
 
-#[derive(Default)]
-struct RgbaPlane {
-    width: usize,
-    height: usize,
-    rgba: Vec<u8>,
-    covered: Vec<bool>,
-}
-
-impl RgbaPlane {
-    fn resize_clear(&mut self, width: usize, height: usize) {
-        self.width = width;
-        self.height = height;
-        let pixels = width * height;
-        self.rgba.resize(pixels * 4, 0);
-        self.rgba.fill(0);
-        self.covered.resize(pixels, false);
-        self.covered.fill(false);
-    }
-
-    fn clear_empty(&mut self) {
-        self.width = 0;
-        self.height = 0;
-        self.rgba.clear();
-        self.covered.clear();
-    }
-
-    fn clear_coverage(&mut self) {
-        self.covered.fill(false);
-    }
-
-    fn copy_from(&mut self, src: &Self) {
-        self.width = src.width;
-        self.height = src.height;
-        self.rgba.resize(src.rgba.len(), 0);
-        self.rgba.copy_from_slice(&src.rgba);
-        self.covered.resize(src.covered.len(), false);
-        self.covered.copy_from_slice(&src.covered);
-    }
-
-    fn byte_size(&self) -> usize {
-        self.rgba.capacity() + self.covered.capacity()
-    }
-
-    fn pixel_rgba(&self, x: usize, y: usize) -> Option<[u8; 4]> {
-        (x < self.width && y < self.height).then(|| {
-            let at = (y * self.width + x) * 4;
-            [
-                self.rgba[at],
-                self.rgba[at + 1],
-                self.rgba[at + 2],
-                self.rgba[at + 3],
-            ]
-        })
-    }
-
-    fn pixel(&self, x: usize, y: usize) -> Option<[u8; 3]> {
-        (x < self.width && y < self.height).then(|| {
-            let index = y * self.width + x;
-            if self.covered[index] {
-                let at = index * 4;
-                [self.rgba[at], self.rgba[at + 1], self.rgba[at + 2]]
-            } else {
-                [0, 0, 0]
-            }
-        })
-    }
-
-    fn rgb(&self) -> Vec<u8> {
-        let mut out = vec![0; self.width * self.height * 3];
-        for (index, (&covered, pixel)) in self
-            .covered
-            .iter()
-            .zip(self.rgba.as_chunks::<4>().0)
-            .enumerate()
-        {
-            if covered {
-                out[index * 3..index * 3 + 3].copy_from_slice(&pixel[..3]);
-            }
-        }
-        out
-    }
-
-    fn covered(&self, region: Rect) -> Result<(), Coverage> {
-        let inside = |start: i32, length: i32, limit: usize| {
-            usize::try_from(start).is_ok_and(|start| {
-                usize::try_from(length).is_ok_and(|length| {
-                    length > 0 && start.checked_add(length).is_some_and(|end| end <= limit)
-                })
-            })
-        };
-        if !inside(region.x, region.width, self.width)
-            || !inside(region.y, region.height, self.height)
-        {
-            return Err(Coverage::Outside(region));
-        }
-        let (x0, y0) = (region.x as usize, region.y as usize);
-        for y in y0..y0 + region.height as usize {
-            for x in x0..x0 + region.width as usize {
-                if !self.covered[y * self.width + x] {
-                    return Err(Coverage::Uncovered { x, y });
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn to_layer(&self) -> Option<Layer> {
-        if self.width != WIDTH || self.height != HEIGHT {
-            return None;
-        }
-        let mut layer = Layer::new();
-        for (index, (&covered, pixel)) in self
-            .covered
-            .iter()
-            .zip(self.rgba.as_chunks::<4>().0)
-            .enumerate()
-        {
-            if covered {
-                layer.put(
-                    (index % WIDTH) as i32,
-                    (index / WIDTH) as i32,
-                    [pixel[0], pixel[1], pixel[2]],
-                );
-            }
-        }
-        Some(layer)
-    }
-}
-
-impl FieldTarget for RgbaPlane {
-    fn width(&self) -> usize {
-        self.width
-    }
-
-    fn height(&self) -> usize {
-        self.height
-    }
-
-    fn put_rgb(&mut self, x: i32, y: i32, [r, g, b]: [u8; 3]) {
-        let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) else {
-            return;
-        };
-        if x >= self.width || y >= self.height {
-            return;
-        }
-        let index = y * self.width + x;
-        let at = index * 4;
-        self.rgba[at..at + 4].copy_from_slice(&[r, g, b, 255]);
-        self.covered[index] = true;
-    }
-
-    fn put_rgb_uncovered(&mut self, x: i32, y: i32, [r, g, b]: [u8; 3]) {
-        let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) else {
-            return;
-        };
-        if x >= self.width || y >= self.height {
-            return;
-        }
-        let index = y * self.width + x;
-        let at = index * 4;
-        self.rgba[at..at + 4].copy_from_slice(&[r, g, b, 255]);
-        self.covered[index] = false;
-    }
-
-    fn put_rgba(&mut self, x: i32, y: i32, pixel: [u8; 4]) {
-        if pixel[3] == 0 {
-            return;
-        }
-        let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) else {
-            return;
-        };
-        if x >= self.width || y >= self.height {
-            return;
-        }
-        let index = y * self.width + x;
-        let at = index * 4;
-        if pixel[3] == 255 {
-            self.rgba[at..at + 4].copy_from_slice(&pixel);
-            self.covered[index] = true;
-        } else {
-            let mut dst = [
-                self.rgba[at],
-                self.rgba[at + 1],
-                self.rgba[at + 2],
-                self.rgba[at + 3],
-            ];
-            over(&mut dst, pixel);
-            self.rgba[at..at + 4].copy_from_slice(&dst);
-            self.covered[index] = false;
-        }
-    }
-
-    fn uncover(&mut self, x: i32, y: i32) {
-        let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) else {
-            return;
-        };
-        if x >= self.width || y >= self.height {
-            return;
-        }
-        let index = y * self.width + x;
-        self.rgba[index * 4..index * 4 + 4].fill(0);
-        self.covered[index] = false;
-    }
-
-    fn mark_uncovered(&mut self, x: i32, y: i32) {
-        let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) else {
-            return;
-        };
-        if x >= self.width || y >= self.height {
-            return;
-        }
-        self.covered[y * self.width + x] = false;
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct BaseCacheKey {
     map_generation: u64,
@@ -392,7 +190,7 @@ struct CachedTemporarySheets {
 struct RenderRequest<'a> {
     session: &'a Session,
     pack: &'a PackOverlay,
-    animation: Option<&'a FieldAnimation>,
+    history: History<'a>,
     debug_camp_receipt: Option<DebugCampReceiptPin>,
     scene_visuals: Option<&'a SceneVisuals>,
     viewport: FieldViewport,
@@ -410,8 +208,8 @@ struct RenderRequest<'a> {
 /// stale pack caches automatically; in-place edits to the same files on disk
 /// require [`Self::invalidate`]. Any refused render clears the presented frame
 /// so stale pixels can never be compared or uploaded.
-#[derive(Default)]
 pub struct FieldCanvas {
+    budget: FieldCanvasBudget,
     pack_identity: Option<PackIdentity>,
     map: Option<CachedMap>,
     strips: StripCache,
@@ -426,17 +224,62 @@ pub struct FieldCanvas {
     last_sprites: Vec<FieldSprite>,
     sprite_pixels: Vec<SpritePixel>,
     map_decodes: u64,
-    strip_decodes: u64,
+    map_frame_evictions: u64,
+    window_reloads: u64,
     base_redraws: u64,
     frame_redraws: u64,
     frame_reuses: u64,
     invalidations: u64,
 }
 
+impl Default for FieldCanvas {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl FieldCanvas {
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        Self::with_budget(FieldCanvasBudget::DEFAULT).expect("default budget is valid")
+    }
+
+    /// Constructs a [`FieldCanvas`] enforcing an explicit [`FieldCanvasBudget`],
+    /// returning `None` if the budget cannot hold one active map pair.
+    #[must_use]
+    pub fn with_budget(budget: FieldCanvasBudget) -> Option<Self> {
+        if !budget.is_valid() {
+            return None;
+        }
+        Some(Self {
+            budget,
+            pack_identity: None,
+            map: None,
+            strips: StripCache::default(),
+            temporary_sheets: None,
+            next_generation: 0,
+            base_plane: RgbaPlane::default(),
+            last_base_key: None,
+            plane: RgbaPlane::default(),
+            last_frame_key: None,
+            viewport: None,
+            map_visible: false,
+            last_sprites: Vec::new(),
+            sprite_pixels: Vec::new(),
+            map_decodes: 0,
+            map_frame_evictions: 0,
+            window_reloads: 0,
+            base_redraws: 0,
+            frame_redraws: 0,
+            frame_reuses: 0,
+            invalidations: 0,
+        })
+    }
+
+    /// Explicit memory and entry ceilings enforced by this canvas's caches.
+    #[must_use]
+    pub const fn budget(&self) -> FieldCanvasBudget {
+        self.budget
     }
 
     /// Drops all cached map pictures, sprite strips, temporary sheets, base
@@ -452,12 +295,17 @@ impl FieldCanvas {
         self.strips.clear();
         self.temporary_sheets = None;
         self.last_base_key = None;
-        self.base_plane.clear_empty();
+        self.base_plane.clear_and_shrink();
+        self.sprite_pixels.clear();
+        self.sprite_pixels.shrink_to_fit();
         self.next_generation += 1;
         self.clear_frame();
+        self.plane.clear_and_shrink();
     }
 
-    fn clear_frame(&mut self) {
+    /// Clears the currently presented RGBA8/coverage frame and sprite list
+    /// while keeping decoded map/strip pack caches warm.
+    pub fn clear_frame(&mut self) {
         self.plane.clear_empty();
         self.last_frame_key = None;
         self.viewport = None;
@@ -481,7 +329,7 @@ impl FieldCanvas {
         self.render_guarded(RenderRequest {
             session,
             pack,
-            animation: None,
+            history: History::Sampled(None),
             debug_camp_receipt: None,
             scene_visuals: None,
             viewport,
@@ -505,7 +353,7 @@ impl FieldCanvas {
         self.render_guarded(RenderRequest {
             session: field.session,
             pack,
-            animation: Some(field.animation),
+            history: History::Sampled(Some(field.animation)),
             debug_camp_receipt: field.debug_camp_receipt,
             scene_visuals: None,
             viewport,
@@ -531,7 +379,7 @@ impl FieldCanvas {
         self.render_guarded(RenderRequest {
             session: field.session,
             pack,
-            animation: Some(field.animation),
+            history: History::Sampled(Some(field.animation)),
             debug_camp_receipt: field.debug_camp_receipt,
             scene_visuals: Some(scene),
             viewport,
@@ -571,7 +419,7 @@ impl FieldCanvas {
         self.render_guarded(RenderRequest {
             session: field.session,
             pack,
-            animation: Some(field.animation),
+            history: History::Sampled(Some(field.animation)),
             debug_camp_receipt: field.debug_camp_receipt,
             scene_visuals: Some(scene),
             viewport,
@@ -580,25 +428,30 @@ impl FieldCanvas {
     }
 
     fn render_guarded(&mut self, request: RenderRequest<'_>) -> Result<FieldRender, Unsupported> {
-        match self.render_inner(request) {
-            Ok(outcome) => Ok(outcome),
+        match self.render_inner(&request) {
+            Ok(outcome) => {
+                request.history.completed(self.sprites());
+                Ok(outcome)
+            }
             Err(error) => {
                 self.clear_frame();
+                self.strips.evict_all_to_budget(self.budget);
                 Err(error)
             }
         }
     }
 
-    fn render_inner(&mut self, request: RenderRequest<'_>) -> Result<FieldRender, Unsupported> {
-        let RenderRequest {
+    fn render_inner(&mut self, request: &RenderRequest<'_>) -> Result<FieldRender, Unsupported> {
+        let &RenderRequest {
             session,
             pack,
-            animation,
+            ref history,
             debug_camp_receipt,
             scene_visuals,
             viewport,
             mode,
         } = request;
+        let animation = history.animation();
         let (overlay_cover, effect_gap) = match mode {
             RenderMode::Strict => {
                 field_map_refusal(session, animation)?;
@@ -621,13 +474,25 @@ impl FieldCanvas {
         let runtime = session.runtime();
         let cram = runtime.cram();
         let map_visible = scene_visuals.is_none_or(SceneVisuals::map_visible);
-        let active = ensure_map(
+        let mut counters = MapCounters {
+            map_decodes: &mut self.map_decodes,
+            map_frame_evictions: &mut self.map_frame_evictions,
+            window_reloads: &mut self.window_reloads,
+        };
+        let ensured = ensure_map(
             &mut self.map,
             &mut self.next_generation,
             runtime,
             pack,
-            &mut self.map_decodes,
+            viewport,
+            self.budget,
+            &mut counters,
         )?;
+        let active = self.map.as_ref().expect("cached map ensured").active(
+            ensured.base_frame,
+            ensured.over_frame,
+            ensured.transient_belts.as_ref(),
+        );
         let base_size = (active.base.width(), active.base.height());
         let map_words: [u16; MAP_COLOURS] = cram.words[..MAP_COLOURS]
             .try_into()
@@ -683,13 +548,8 @@ impl FieldCanvas {
             Some(viewport.sprite_viewport()),
             mode,
         )?;
-        self.strips.ensure(
-            runtime,
-            pack,
-            &sprites,
-            temp_sheets,
-            &mut self.strip_decodes,
-        )?;
+        self.strips
+            .ensure(runtime, pack, &sprites, temp_sheets, self.budget)?;
 
         let unlined_live_sprite = cram.live
             && sprites.iter().any(|sprite| {
@@ -705,7 +565,8 @@ impl FieldCanvas {
         let strict_coverage = match mode {
             RenderMode::Strict => true,
             RenderMode::Presentation => {
-                !overlay_cover
+                matches!(history, History::Sampled(_))
+                    && !overlay_cover
                     && !effect_gap
                     && !runtime.scene_active()
                     && cram.display
@@ -717,7 +578,16 @@ impl FieldCanvas {
             }
         };
 
-        let order = animation.map(FieldAnimation::sprite_order).cloned();
+        let mut order = animation.map(FieldAnimation::sprite_order).cloned();
+        if matches!(history, History::Live(LiveDraw::Step(_)))
+            && let Some(order) = &mut order
+        {
+            for sprite in &sprites {
+                if let Some(slot) = sprite.object.temporary_slot() {
+                    order.ensure_temporary_node(slot);
+                }
+            }
+        }
         let mut sprite_palette = [None; 4];
         if cram.live {
             for sprite in &sprites {
@@ -758,27 +628,22 @@ impl FieldCanvas {
             });
         }
 
-        let active = self
-            .map
-            .as_ref()
-            .expect("cached map ensured")
-            .active(base_key.base_frame, over_frame);
+        let active = self.map.as_ref().expect("cached map ensured").active(
+            ensured.base_frame,
+            ensured.over_frame,
+            ensured.transient_belts.as_ref(),
+        );
         if map_visible {
             if self.last_base_key.as_ref() != Some(&base_key) {
                 self.base_plane
                     .resize_clear(viewport.width, viewport.height);
-                draw_picture_in(
-                    active.base,
-                    &mut self.base_plane,
-                    viewport.origin,
-                    edges,
-                    &cram.words,
-                );
+                active
+                    .base
+                    .draw_into(&mut self.base_plane, viewport.origin, edges, &cram.words);
                 if let Some(atlas) = active.belt_atlas
                     && !active.belt_blits.is_empty()
                 {
-                    draw_belt_blits_in(
-                        atlas,
+                    atlas.draw_belt_blits_into(
                         active.belt_blits,
                         &mut self.base_plane,
                         base_size,
@@ -810,7 +675,7 @@ impl FieldCanvas {
             compose_sprites_into(&mut self.plane, &pass, &mut self.sprite_pixels)?;
         }
         if map_visible && let Some(over) = active.over {
-            draw_picture_in(over, &mut self.plane, viewport.origin, edges, &cram.words);
+            over.draw_into(&mut self.plane, viewport.origin, edges, &cram.words);
         }
         if !strict_coverage {
             self.plane.clear_coverage();
@@ -926,11 +791,32 @@ impl FieldCanvas {
                 + self.base_plane.byte_size()
                 + sprite_scratch_bytes,
             map_decodes: self.map_decodes,
-            strip_decodes: self.strip_decodes,
+            strip_decodes: self.strips.decodes,
             base_redraws: self.base_redraws,
             frame_redraws: self.frame_redraws,
             frame_reuses: self.frame_reuses,
             invalidations: self.invalidations,
+        }
+    }
+
+    /// Named Rust cache residency alongside explicit ceilings and eviction counters.
+    #[must_use]
+    pub fn accounting(&self) -> FieldCanvasAccounting {
+        let stats = self.stats();
+        FieldCanvasAccounting {
+            map_bytes: stats.cached_map_bytes,
+            map_ceiling_bytes: self.budget.map_cache_max_bytes,
+            strip_bytes: stats.cached_strip_bytes,
+            strip_ceiling_bytes: self.budget.strip_cache_max_bytes,
+            strip_entries: stats.cached_strips,
+            strip_ceiling_entries: self.budget.strip_cache_max_entries,
+            buffer_bytes: stats.buffer_bytes,
+            total_resident_bytes: stats.cached_map_bytes
+                + stats.cached_strip_bytes
+                + stats.buffer_bytes,
+            map_frame_evictions: self.map_frame_evictions,
+            strip_evictions: self.strips.evictions,
+            window_reloads: self.window_reloads,
         }
     }
 }

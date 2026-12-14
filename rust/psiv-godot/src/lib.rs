@@ -5,12 +5,9 @@
 
 #![expect(unsafe_code, reason = "gdext FFI bindings and global heap counter")]
 
-use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
-use godot::classes::{
-    Camera2D, ColorRect, INode2D, Node2D, Sprite2D, notify::CanvasItemNotification,
-};
+use godot::classes::{Camera2D, ColorRect, INode2D, Node2D, notify::CanvasItemNotification};
 use godot::prelude::*;
 
 mod audio;
@@ -27,9 +24,9 @@ mod debug_config;
 mod destination;
 mod dialogue;
 mod display;
-mod eclipse_torch;
-mod field_map;
+mod field_canvas;
 mod field_overlay;
+mod field_palette_probe;
 mod field_status;
 mod field_visuals;
 mod hot_reload;
@@ -50,7 +47,6 @@ mod plane;
 mod post_process;
 mod resident_memory;
 mod retail_surface;
-mod rewritten_npcs;
 mod runtime_events;
 mod rust_heap;
 mod save_dir;
@@ -68,7 +64,6 @@ pub(crate) mod test_support;
 mod title;
 mod title_bridge;
 mod transitions;
-mod view;
 mod viewport;
 mod window_layer;
 mod window_palette;
@@ -84,7 +79,6 @@ use input::requested_save_slot;
 use job_board::JobBoardScreen;
 use save_dir::session_store;
 use shop::ShopWindow;
-use view::{NpcNode, SpriteStrip, StripNode};
 use world_map::WorldMapScreen;
 
 use psiv_core::StepFrames;
@@ -251,37 +245,13 @@ struct Field {
     tape_frames: u64,
     tape_last_pad: Option<u8>,
     tape_save_writes: [u64; 3],
-    map_sprite: Option<Gd<Sprite2D>>,
-    /// Priority tiles — what the VDP draws above sprites (palm crowns,
-    /// archways). Sits over the party and NPCs, under the dialogue window.
-    overlay_sprite: Option<Gd<Sprite2D>>,
-    /// Pre-loaded per-frame textures when the active map has a tile-DMA art
-    /// cycle (`MapRecord::art_cycle_images`, e.g. Garuberk Tower eyes `#101`).
-    map_art_frames: Vec<Gd<godot::classes::ImageTexture>>,
-    overlay_art_frames: Vec<Gd<godot::classes::ImageTexture>>,
-    map_art_frame: usize,
-    /// Sprite overlays for animated conveyor-belt chunks (`$11`/`$12`, `#99`).
-    belt_tile_nodes: Vec<Gd<Sprite2D>>,
-    belt_tile_texture: Option<Gd<godot::classes::ImageTexture>>,
-    /// Whether the belt tiles' atlas is indexed, so draws through
-    /// `map_palette`.
-    belt_tile_indexed: bool,
-    /// The palette material every indexed map picture shares.
-    map_palette: field_map::MapPaletteMaterial,
-    belt_atlas: Option<psiv_frame::map::TileAtlas>,
-    belt_revision: u64,
-    party: Option<StripNode>,
-    party_view: Option<SpriteStrip>,
-    vehicle: Option<StripNode>,
-    /// One entry per visible NPC on the current map.
-    npc_nodes: Vec<NpcNode>,
-    /// Follower sprites (party members after the leader), created on demand.
-    follower_nodes: Vec<StripNode>,
-    /// Scene-owned objects have no map NPC index; their nodes live by scene
-    /// slot and are hidden as soon as the presentation state expires them.
-    temporary_nodes: BTreeMap<usize, StripNode>,
-    sheet_views: HashMap<String, SpriteStrip>,
-    /// The live palette sprite sheets and scene panels draw from
+    /// Single reusable nearest-filter field canvas driven by
+    /// `psiv_frame::field::FieldCanvas::present_live`.
+    field_plane: field_canvas::FieldPlane,
+    /// Packed temporary sprite sheet metadata (`presentation/panels.json`),
+    /// used for per-simulation rewritten-NPC observation.
+    temporary_sheets: psiv_frame::field::actors::TemporarySheets,
+    /// The live palette scene panels, opening, credits and windows draw from
     /// (`cram_art`), refreshed from `Runtime::cram` every drawn frame.
     cram: cram_art::SharedCram,
     /// The native windows' line-2 material and its debug override.
@@ -396,6 +366,21 @@ impl Field {
     fn debug_slot_bytes(&self, slot: i32) -> PackedByteArray {
         self.slot_bytes_probe(slot)
     }
+
+    #[func]
+    fn debug_field_canvas(&self) -> GString {
+        self.field_canvas_probe()
+    }
+
+    #[func]
+    fn debug_field_upload_matches(&self) -> bool {
+        self.field_upload_matches_probe()
+    }
+
+    #[func]
+    fn debug_field_canvas_rgba(&self) -> PackedByteArray {
+        self.field_canvas_rgba_probe()
+    }
 }
 
 #[godot_api]
@@ -408,24 +393,8 @@ impl INode2D for Field {
             tape_frames: 0,
             tape_last_pad: None,
             tape_save_writes: [0; 3],
-            map_sprite: None,
-            overlay_sprite: None,
-            map_art_frames: Vec::new(),
-            overlay_art_frames: Vec::new(),
-            map_art_frame: 0,
-            belt_tile_nodes: Vec::new(),
-            belt_tile_texture: None,
-            belt_tile_indexed: false,
-            map_palette: field_map::MapPaletteMaterial::default(),
-            belt_atlas: None,
-            belt_revision: 0,
-            party: None,
-            party_view: None,
-            vehicle: None,
-            npc_nodes: Vec::new(),
-            follower_nodes: Vec::new(),
-            temporary_nodes: BTreeMap::new(),
-            sheet_views: HashMap::new(),
+            field_plane: field_canvas::FieldPlane::default(),
+            temporary_sheets: psiv_frame::field::actors::TemporarySheets::default(),
             cram: cram_art::SharedCram::default(),
             window_line: field_visuals::WindowLineState::default(),
             camera: None,
@@ -496,9 +465,6 @@ impl INode2D for Field {
             self.base().get_tree().quit_ex().exit_code(code).done();
             return;
         }
-        // Characters sort by their feet line, like the hardware's sprite
-        // ordering: standing north of an NPC puts you behind them.
-        self.base_mut().set_y_sort_enabled(true);
         // One pack selects every loader below, including battle art: an
         // installed game's in its user data folder, a checkout's own, or the
         // one PSIV_RUNTIME_PACK names (`install.rs`).
@@ -593,25 +559,10 @@ impl INode2D for Field {
             godot_print!("debug: {name} mounted (Vehicle_Index={index})");
         }
         self.configure_battles(&mut session, validated_battle, command_art);
+        self.temporary_sheets = field_canvas::load_temporary_sheets(self.pack_assets.overlay());
 
-        let mut map_sprite = Sprite2D::new_alloc();
-        map_sprite.set_centered(false);
-        self.base_mut().add_child(&map_sprite);
-        self.map_sprite = Some(map_sprite);
-
-        let mut overlay_sprite = Sprite2D::new_alloc();
-        overlay_sprite.set_centered(false);
-        overlay_sprite.set_z_index(20);
-        self.base_mut().add_child(&overlay_sprite);
-        self.overlay_sprite = Some(overlay_sprite);
-
-        let party = StripNode::alloc(5);
-        self.base_mut().add_child(party.node());
-        self.party = Some(party);
-
-        let vehicle = StripNode::alloc(5);
-        self.base_mut().add_child(vehicle.node());
-        self.vehicle = Some(vehicle);
+        let field_sprite = self.field_plane.alloc_sprite();
+        self.base_mut().add_child(&field_sprite);
 
         let mut camera = Camera2D::new_alloc();
         camera.set_zoom(Vector2::new(3.0, 3.0));
@@ -711,9 +662,11 @@ impl INode2D for Field {
             audio.start();
         }
         self.audio = Some(audio);
-        let sheets = rewritten_npcs::CutsceneTemporarySheets(self.cutscene_layer.as_ref());
-        self.animation
-            .enter_field_with_scene(&session, &mut self.presentation.visuals, &sheets);
+        self.animation.enter_field_with_scene(
+            &session,
+            &mut self.presentation.visuals,
+            &self.temporary_sheets,
+        );
         self.session = Some(session);
         self.attach_window_line();
 
@@ -751,7 +704,7 @@ impl INode2D for Field {
         let apply_window = !self.settings_store.is_verification_neutral();
         self.apply_live_settings(apply_window, apply_window);
         self.sync_qol_settings();
-        self.load_map_visuals();
+        self.prepare_field_map();
         self.play_map_music();
         self.sync_visuals();
         self.snap_smooth_camera();
@@ -921,26 +874,17 @@ impl Field {
         }
     }
 
-    /// Reloads the leader sprite sheet from the game's party slot 0 and
-    /// refreshes the cached view on party changes and native save/title loads.
-    fn refresh_party_sheets(&mut self) {
+    /// Tracks the party leader's character id on party/roster changes and map
+    /// loads for diagnostics (`debug_play_state`, `capture_debug_state`).
+    pub(crate) fn sync_leader_char(&mut self) {
         let leader = self
             .runtime()
             .and_then(|runtime| runtime.game().party_slot(0))
             .map(|c| c.0)
             .unwrap_or(0);
-        if leader != self.leader_char || self.party_view.is_none() {
+        if leader != self.leader_char {
             self.leader_char = leader;
-            let view = self
-                .runtime()
-                .and_then(|runtime| psiv_frame::sprites::member_sheet(runtime, 0))
-                .and_then(|sheet| SpriteStrip::from_sheet(&self.pack_assets, sheet));
-            self.party_view = view;
-            if self.party_view.is_some() {
-                godot_print!("party leader is now sheet {leader}");
-            } else {
-                godot_error!("party sheet {leader} failed to load");
-            }
+            godot_print!("party leader is now sheet {leader}");
         }
     }
 }

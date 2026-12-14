@@ -226,6 +226,40 @@ struct PresentationViewport {
 }
 
 impl Field {
+    /// Current visible world aperture `(width, height)` inside the framing
+    /// mask or letterbox, for planning `FieldCanvas` upload dimensions.
+    pub(crate) fn presentation_aperture(&self) -> (f32, f32) {
+        if self.settings_store.is_verification_neutral() {
+            return (BASE_WIDTH, BASE_HEIGHT);
+        }
+        let ctx = self.resolve_presentation_viewport();
+        if ctx.letterbox_on {
+            (BASE_WIDTH, BASE_HEIGHT)
+        } else {
+            (ctx.plan.mask_world_w, ctx.plan.mask_world_h)
+        }
+    }
+
+    /// Presentation camera center for integer `runtime_camera`, applying
+    /// widescreen horizontal clamping when active outside verification mode.
+    pub(crate) fn presentation_camera_center_for(&self, runtime_camera: (i32, i32)) -> Vector2 {
+        let mut center = Vector2::new(
+            runtime_camera.0 as f32 + BASE_WIDTH * 0.5,
+            runtime_camera.1 as f32 + BASE_HEIGHT * 0.5,
+        );
+        if self.settings_store.is_verification_neutral() {
+            return center;
+        }
+        let ctx = self.resolve_presentation_viewport();
+        if ctx.gfx.aspect_mode == AspectMode::WidescreenField
+            && ctx.plan.mask_world_w > BASE_WIDTH
+            && let Some((mw, _)) = ctx.map_pixel_size
+        {
+            center.x = clamp_widescreen_camera_x(center.x, ctx.plan.mask_world_w, mw);
+        }
+        center
+    }
+
     /// Only the widescreen field can expand the game surface. Scaling
     /// and spare space around the viewport leave its size unchanged.
     pub(super) fn wipe_surface(&self) -> [f32; 2] {
@@ -352,13 +386,15 @@ impl Field {
     }
 
     /// Updates presentation camera position (preserving widescreen horizontal
-    /// clamping) and keeps viewport framing bars aligned during sub-frame
-    /// smooth camera updates.
+    /// clamping), keeps viewport framing bars aligned, and refreshes the
+    /// `FieldCanvas` guard upload when sub-frame smooth camera steps past the
+    /// uploaded texture bounds.
     pub(crate) fn apply_presentation_camera(&mut self, mut center: Vector2) {
         if self.settings_store.is_verification_neutral() {
             if let Some(camera) = self.camera.as_mut() {
                 camera.set_position(center);
             }
+            self.ensure_field_canvas_covers(center, (BASE_WIDTH, BASE_HEIGHT));
             return;
         }
         let ctx = self.resolve_presentation_viewport();
@@ -377,6 +413,12 @@ impl Field {
         if ctx.plan.mask_enabled && !ctx.letterbox_on {
             self.sync_viewport_mask_at(center, ctx.viewport_size, ctx.plan);
         }
+        let aperture = if ctx.letterbox_on {
+            (BASE_WIDTH, BASE_HEIGHT)
+        } else {
+            (ctx.plan.mask_world_w, ctx.plan.mask_world_h)
+        };
+        self.ensure_field_canvas_covers(center, aperture);
     }
 
     /// Applies current graphics settings to Camera2D zoom, world-space framing
@@ -396,6 +438,7 @@ impl Field {
             if let Some(post_process) = self.post_process.as_mut() {
                 post_process.bind_mut().disable();
             }
+            self.sync_field_canvas_viewport();
             return;
         }
         let ctx = self.resolve_presentation_viewport();
@@ -466,9 +509,11 @@ impl Field {
         }
         if !ctx.plan.mask_enabled || ctx.letterbox_on {
             self.hide_viewport_mask();
+            self.sync_field_canvas_viewport();
             return;
         }
         self.sync_viewport_mask_at(center, ctx.viewport_size, ctx.plan);
+        self.sync_field_canvas_viewport();
     }
 
     fn is_full_field_presentation(&self) -> bool {

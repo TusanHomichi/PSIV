@@ -770,7 +770,7 @@ fn baked_rgba_belt_atlas_draws_over_live_indexed_base_when_no_layout_writes_conf
 
 #[test]
 fn live_indexed_plane_refuses_baked_rgba_patch_atlas_and_cycle_frame() {
-    // 1. Live indexed base + baked RGBA patch atlas -> refused, matching field_map.rs.
+    // 1. Live indexed base + baked RGBA patch atlas -> refused.
     let tmp_patch = updated_town(|_| {});
     let rgba_atlas = encode_truecolour_png(96, 32, 6, None, &vec![255; 96 * 32 * 4]);
     std::fs::write(tmp_patch.join("maps/patches.png"), &rgba_atlas).unwrap();

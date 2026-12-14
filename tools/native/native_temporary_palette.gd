@@ -4,6 +4,9 @@
 # whose sheet draws line 3. Zema's map update then cycles line 1 every eight
 # frames while Igglanova stays on screen. No save is loaded or written; no
 # input or palette mutation is performed here.
+# Reads the live placed temporary object sheet, placement and occlusion mask
+# from FieldCanvas via Field.debug_field_palette_sprite("temporary", 0x188) and
+# verifies both the full selected sheet and the actual captured viewport pixels.
 # Required: PSIV_DEBUG_EVENT=0x8005, PSIV_DEBUG_AUTOCLOSE_SCENE=1,
 # PSIV_DEBUG_RETAIL_PACE=1, PSIV_DEBUG_ROUTE=1, PSIV_SAVE_DIR (empty
 # directory), PSIV_TEMPORARY_OUTPUT (existing directory).
@@ -11,7 +14,7 @@
 extends SceneTree
 
 const OBJECT_ID := 0x188
-const SHEET_SIZE := Vector2(64, 32)
+const SHEET_SIZE := Vector2i(64, 32)
 # The retail surface the camera centres (`retail_surface.rs`).
 const SCREEN := Vector2(320, 224)
 const LINE := 3
@@ -42,6 +45,9 @@ func start_game():
     game = load("res://field.tscn").instantiate()
     root.add_child(game)
     current_scene = game
+    if not game.has_method("debug_field_palette_sprite"):
+        fail("field scene does not expose debug_field_palette_sprite")
+        return
 
 func fail(message: String):
     if failed:
@@ -56,24 +62,99 @@ func words_of(state: Dictionary, from: int, to: int) -> Array:
 func rgb(word: int) -> Array:
     return [RAMP_R[(word >> 1) & 7], RAMP_G[(word >> 5) & 7], RAMP_B[(word >> 9) & 7]]
 
-# The object's sprite: the one visible node showing its 64x32 sheet.
-func object_node():
-    var found = null
-    for child in game.get_children():
-        if child is Sprite2D and child.visible and child.texture != null \
-                and child.texture.get_size() == SHEET_SIZE:
-            if found != null:
-                fail("two visible nodes show a 64x32 sheet")
-                return null
-            found = child
-    return found
+# The object's live canvas placement and full 64x32 sheet from FieldCanvas.
+func object_probe() -> Dictionary:
+    var probe: Dictionary = game.debug_field_palette_sprite("temporary", OBJECT_ID)
+    if probe.is_empty():
+        fail("PSIV_DEBUG_ROUTE=1 is required for the field palette probe")
+        return {}
+    var status := str(probe.get("status", ""))
+    if status == "absent":
+        return {}
+    if status == "ambiguous":
+        fail("multiple visible placements match object 0x%x (%d)" % [
+            OBJECT_ID, int(probe.get("match_count", 0))])
+        return {}
+    if status == "error":
+        fail("field palette probe error: " + str(probe.get("error", "unknown")))
+        return {}
+    if status != "found":
+        fail("unexpected field palette probe status: " + status)
+        return {}
+    var image = probe.get("sheet_image")
+    if not (image is Image) or image.get_format() != Image.FORMAT_RGBA8:
+        fail("the sheet is not the live RGBA texture")
+        return {}
+    if image.get_size() != SHEET_SIZE:
+        fail("temporary object sheet size %s is not %s" % [image.get_size(), SHEET_SIZE])
+        return {}
+    var region = probe.get("region_rect")
+    var vp_rect = probe.get("viewport_rect")
+    var map_rect = probe.get("map_rect")
+    var mask = probe.get("unoccluded_mask")
+    if not (region is Rect2i) or not (vp_rect is Rect2i) or not (map_rect is Rect2i) \
+            or not (mask is PackedByteArray):
+        fail("field palette probe returned malformed placement metadata")
+        return {}
+    var sheet_bounds := Rect2i(Vector2i.ZERO, SHEET_SIZE)
+    if region.size.x <= 0 or region.size.y <= 0 or not sheet_bounds.encloses(region):
+        fail("temporary object region_rect %s leaves %s sheet" % [region, SHEET_SIZE])
+        return {}
+    if map_rect.size != region.size:
+        fail("temporary object map_rect size %s disagrees with region_rect %s" % [
+            map_rect.size, region.size])
+        return {}
+    if mask.size() != region.size.x * region.size.y:
+        fail("temporary object unoccluded_mask size %d disagrees with %s frame" % [
+            mask.size(), region.size])
+        return {}
+    return probe
 
-func on_screen(node: Sprite2D) -> bool:
+func on_screen(map_rect: Rect2i) -> bool:
     var camera: Camera2D = game.get_viewport().get_camera_2d()
     if camera == null:
         return false
     var view := Rect2(camera.global_position - SCREEN / 2, SCREEN)
-    return view.encloses(Rect2(node.global_position + node.offset, node.region_rect.size))
+    return view.encloses(Rect2(map_rect))
+
+func verify_viewport_pixels(
+    label: String,
+    probe: Dictionary,
+    frame_image: Image,
+    viewport: Image
+) -> int:
+    var region: Rect2i = probe.region_rect
+    var map_rect: Rect2i = probe.map_rect
+    var mask: PackedByteArray = probe.unoccluded_mask
+    var xform: Transform2D = game.get_global_transform_with_canvas()
+    var verified := 0
+    for dy in region.size.y:
+        for dx in region.size.x:
+            if mask[dy * region.size.x + dx] == 0:
+                continue
+            var expected_px: Color = frame_image.get_pixel(dx, dy)
+            if expected_px.a8 == 0:
+                fail("unoccluded temporary pixel (%d,%d) is transparent in sheet" % [dx, dy])
+                return 0
+            var world_pt := Vector2(map_rect.position.x + dx + 0.5, map_rect.position.y + dy + 0.5)
+            var screen_pt := xform * world_pt
+            var vx := floori(screen_pt.x)
+            var vy := floori(screen_pt.y)
+            if vx < 0 or vy < 0 or vx >= viewport.get_width() or vy >= viewport.get_height():
+                fail("temporary object viewport pixel (%d,%d) is outside the viewport" % [vx, vy])
+                return 0
+            var actual_px: Color = viewport.get_pixel(vx, vy)
+            var expected := [expected_px.r8, expected_px.g8, expected_px.b8]
+            var actual := [actual_px.r8, actual_px.g8, actual_px.b8]
+            if actual != expected:
+                fail("viewport pixel (%d,%d) for temporary object (%d,%d) on %s is %s, expected %s" % [
+                    vx, vy, dx, dy, label, actual, expected])
+                return 0
+            verified += 1
+    if verified == 0:
+        fail("no unoccluded temporary object pixels were verified in the %s viewport" % label)
+        return 0
+    return verified
 
 func _physics_process(_delta):
     if game == null or observing or failed: return false
@@ -89,27 +170,33 @@ func _physics_process(_delta):
     var listed := false
     for object in state.get("temporary_objects", []):
         listed = listed or int(object.id) == OBJECT_ID
-    var node = object_node() if listed else null
+    var probe := object_probe() if listed else {}
+    if failed:
+        return false
     if not listed and not built.is_empty():
         fail("Igglanova left before the palette change was observed")
         return false
-    if node == null:
+    if probe.is_empty():
         if built.is_empty():
             previous = state
         return false
     if not state.cram.live or state.cram.words.size() != 64:
         fail("no live 64-word CRAM")
         return false
-    var image: Image = node.texture.get_image()
+    if not bool(probe.get("live_palette", false)) or int(probe.get("cram_line", -1)) != LINE:
+        fail("temporary object is not drawn on live CRAM line %d" % LINE)
+        return false
+    var image: Image = probe.sheet_image
+    var map_rect: Rect2i = probe.map_rect
     if built.is_empty():
         check_copy(state, image)
-    elif not on_screen(node):
+    elif not on_screen(map_rect):
         pass
     elif before.is_empty():
         if not check_unchanged(state, image, "line 3 changed before the capture"):
             return false
         before = state
-        capture("before", node, image, state)
+        capture("before", probe, image, state)
     elif int(state.cram.revision) != int(before.cram.revision) \
             and words_of(state, 16, 32) != words_of(before, 16, 32):
         if not check_unchanged(state, image, "line 3 changed"):
@@ -119,7 +206,7 @@ func _physics_process(_delta):
             if state.cram.words[i] != before.cram.words[i]:
                 changed += 1
         print("TEMPORARY_DURING line1_changed_words=%d" % changed)
-        capture("during", node, image, state)
+        capture("during", probe, image, state)
     return false
 
 # The copy and the build share a tick: the previous tick shows the map's
@@ -176,25 +263,45 @@ func check_unchanged(state: Dictionary, image: Image, message: String) -> bool:
         return false
     return true
 
-func capture(label: String, node: Sprite2D, image: Image, state: Dictionary):
+func capture(label: String, probe: Dictionary, image: Image, state: Dictionary):
     observing = true
     game.set_physics_process(false)
-    image.save_png(output.path_join(label + "-sheet.png"))
-    var rect: Rect2 = node.region_rect
-    image.get_region(Rect2i(rect)).save_png(output.path_join(label + "-object.png"))
-    var camera: Camera2D = game.get_viewport().get_camera_2d()
-    var record := {"tick": tick, "region": [rect.position.x, rect.position.y, rect.size.x, rect.size.y],
-        "position": [node.global_position.x, node.global_position.y],
-        "camera": [camera.global_position.x, camera.global_position.y], "state": state}
-    FileAccess.open(output.path_join(label + ".json"), FileAccess.WRITE).store_string(JSON.stringify(record))
-    await RenderingServer.frame_post_draw
+    game.set_process(false)
+    var region: Rect2i = probe.region_rect
+    var map_rect: Rect2i = probe.map_rect
+    var vp_rect: Rect2i = probe.viewport_rect
+    var frame_image: Image = image.get_region(region)
+    for i in 2:
+        await RenderingServer.frame_post_draw
     if failed:
         return
-    root.get_texture().get_image().save_png(output.path_join(label + "-viewport.png"))
+    var viewport: Image = root.get_texture().get_image()
+    var verified := verify_viewport_pixels(label, probe, frame_image, viewport)
+    if failed:
+        return
+    var camera: Camera2D = game.get_viewport().get_camera_2d()
+    image.save_png(output.path_join(label + "-sheet.png"))
+    frame_image.save_png(output.path_join(label + "-object.png"))
+    viewport.save_png(output.path_join(label + "-viewport.png"))
+    var record := {
+        "tick": tick,
+        "sheet": str(probe.sheet),
+        "cram_line": int(probe.cram_line),
+        "frame": int(probe.frame),
+        "region": [region.position.x, region.position.y, region.size.x, region.size.y],
+        "viewport_rect": [vp_rect.position.x, vp_rect.position.y, vp_rect.size.x, vp_rect.size.y],
+        "map_rect": [map_rect.position.x, map_rect.position.y, map_rect.size.x, map_rect.size.y],
+        "position": [map_rect.position.x, map_rect.position.y],
+        "camera": [camera.global_position.x, camera.global_position.y],
+        "verified_viewport_pixels": verified,
+        "state": state,
+    }
+    FileAccess.open(output.path_join(label + ".json"), FileAccess.WRITE).store_string(JSON.stringify(record))
     print("TEMPORARY_CAPTURE ", label, " tick=", tick, " region=", record.region,
-        " revision=", state.cram.revision)
+        " revision=", state.cram.revision, " verified_viewport_pixels=", verified)
     if label == "during":
         quit(0)
         return
     observing = false
     game.set_physics_process(true)
+    game.set_process(true)

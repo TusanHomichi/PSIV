@@ -6,7 +6,6 @@
 
 use godot::prelude::*;
 use psiv_core::{PresentationOp, SceneOp};
-use psiv_frame::field::temporary::temporary_node_visible;
 
 use crate::Field;
 
@@ -14,7 +13,7 @@ impl Field {
     /// Consume one presentation op in the exact event order the runtime
     /// emitted it. State-changing scene ops remain in the runtime; this only
     /// updates the shell's drawable/audio surfaces.
-    pub(crate) fn consume_scene_op(&mut self, op: SceneOp, panel_dialogue_mode: bool) {
+    pub(crate) fn consume_scene_op(&mut self, op: SceneOp, _panel_dialogue_mode: bool) {
         // The tick prefix is what lets a debug capture be paired with an
         // oracle tape frame: the op log becomes a timeline, not just an order.
         if crate::debug_config::present(crate::debug_config::DebugVar::SceneTicks) {
@@ -89,9 +88,8 @@ impl Field {
             SceneOp::PlaySound(id) => self.play_scene_sound(id),
             SceneOp::SetSavedMusic(id) => self.save_scene_music(id),
             SceneOp::SetRenderSpritesInCutscene(_) => {
-                // Apply the byte at this op, not the end of Session::frame.
-                let visible = self.presentation.visuals.scene_sprites_visible(panel_dialogue_mode);
-                self.apply_scene_sprite_visibility_value(visible);
+                // `FieldCanvas` reads `Runtime::panel_dialogue_mode()` and
+                // `SceneVisuals::vram_blanked()` via `FieldSpriteVisibility`.
             }
             SceneOp::WaitFrames(frames) => {
                 godot_print!("scene wait-frames: {frames}");
@@ -213,10 +211,10 @@ impl Field {
             // `ReloadMapChunks` also replaced a scene's plane-A picture
             // (`PicturePlane`): the map is what shows again.
             PresentationOp::ReloadMapChunks | PresentationOp::RebuildSprites => {
-                self.load_map_visuals();
+                self.prepare_field_map();
             }
             // The cleared planes hide the map until a scene map redraw
-            // (`load_map_visuals`) restores it; the CRAM and the sprites
+            // (`prepare_field_map`) restores it; the CRAM and the sprites
             // stay, unlike `InitVramAndCram`.
             PresentationOp::ClearPlanes => {
                 if let Some(layer) = self.cutscene_layer.as_mut() {
@@ -358,7 +356,7 @@ impl Field {
         self.presentation.visuals.reload_field_objects();
         self.finish_cutscene_presentation();
         self.set_field_map_visible(true);
-        self.load_map_visuals();
+        self.prepare_field_map();
     }
 
     pub(crate) fn finish_cutscene_presentation(&mut self) {
@@ -379,32 +377,6 @@ impl Field {
         }
         if !restored {
             self.play_map_music();
-        }
-        self.apply_scene_sprite_visibility();
-    }
-
-    pub(super) fn apply_scene_sprite_visibility(&mut self) {
-        let event = self.runtime().and_then(|rt| rt.scene_event());
-        let panel = self.runtime().is_some_and(|rt| rt.panel_dialogue_mode());
-        let visible = self.presentation.visuals.sprites_visible(event, panel);
-        self.apply_scene_sprite_visibility_value(visible);
-    }
-
-    fn apply_scene_sprite_visibility_value(&mut self, visible: bool) {
-        if let Some(party) = self.party.as_mut() {
-            party.set_visible(visible);
-        }
-        for follower in &mut self.follower_nodes {
-            follower.set_visible(visible);
-        }
-        for npc in &mut self.npc_nodes {
-            npc.node.set_visible(visible);
-        }
-        for (slot, node) in &mut self.temporary_nodes {
-            node.set_visible(temporary_node_visible(
-                visible,
-                self.presentation.visuals.has_active_temporary(*slot),
-            ));
         }
     }
 }

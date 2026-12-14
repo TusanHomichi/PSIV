@@ -363,10 +363,10 @@ variant: map count
 ```
 
 `GameData::vehicle_sheet_for_map` resolves the map-specific three-sheet set,
-falling back to the base selector sheet only for filtered/older packs. Both
-Godot (`rust/psiv-godot/src/field_visuals.rs`) and the software field layer
-(`rust/psiv-frame/src/field.rs`) share the vehicle sheet, frame, placement and
-visibility model in `psiv_frame::sprites`. A mounted battle shows the machine's panel ([mounted windows](../battle/BATTLE_COMMAND_UI.md#mounted-windows-857)). Field sheets
+falling back to the base selector sheet only for filtered/older packs. Godot
+(`rust/psiv-godot/src/field_canvas.rs`) uploads the field through
+`psiv_frame::field::FieldCanvas`, sharing the vehicle sheet, frame, placement
+and visibility model in `psiv_frame::sprites`. A mounted battle shows the machine's panel ([mounted windows](../battle/BATTLE_COMMAND_UI.md#mounted-windows-857)). Field sheets
 read their line-3 indices through the live CRAM path
 ([palette state](../scenes/SCENE_PRESENTATION.md#cram-state)); the baked variant
 is the fallback when no live palette is available. Boarding's counted palette
@@ -379,10 +379,18 @@ and entry oracle, not a CRAM-capture tape.
 `tools/native/native_vehicle_palette.gd` mounts a Land Rover in the existing
 Anger Tower `$99` fixture, where the tone holds line 2. This is an injected
 rendering fixture, not a campaign route or an original-game comparison. It
-captures the vehicle's sheet, current 40×32 frame and 1280×800 viewport before
-and during the tone; it requires live CRAM, a changed line 3, unchanged line 2,
-an unchanged alpha channel and a stationary vehicle. The wrong-line negative
-control is in `psiv-data`'s colour tests.
+queries the live `FieldCanvas` placement and full selected sheet through
+`Field.debug_field_palette_sprite("vehicle", -1)` (`PSIV_DEBUG_ROUTE=1`, backed
+by `FieldCanvas::inspect_sprite` without `Sprite2D` child scanning), captures
+the vehicle's full sheet, active frame and 1280×800 viewport before and during
+the tone, and requires live CRAM, live line 3 on every opaque sheet pixel, a
+changed line 3, unchanged line 2, an unchanged alpha channel, a stationary
+placement and matching unoccluded pixels in the captured viewport that change
+with line 3. `rust/psiv-native-verify/tests/vehicle_palette_driver.rs` runs it
+against a single-canvas stub game and faults each check in turn (held line 2,
+unchanged line 3, alpha, movement, stale viewport upload and wrong CRAM line);
+the wrong-line colour rule is also covered in `psiv-data`'s colour tests and
+`psiv-frame`'s `field_canvas` inspection tests.
 
 From the repository root, with the extension and local pack built:
 

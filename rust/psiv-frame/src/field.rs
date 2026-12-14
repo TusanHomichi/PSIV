@@ -69,7 +69,10 @@ use self::actors::{
     TemporarySheets, beam_frame, beam_pose, place_eclipse_torch_with_mode,
     place_rewritten_npcs_with_mode,
 };
-pub use self::canvas::{FieldCanvas, FieldCanvasStats, FieldRender, FieldViewport};
+pub use self::canvas::{
+    FieldCanvas, FieldCanvasAccounting, FieldCanvasBudget, FieldCanvasStats, FieldRender,
+    FieldSpriteLookup, FieldSpriteSelector, FieldSpriteSnapshot, FieldViewport, LiveDraw,
+};
 pub use self::order::{FieldSpriteOrder, compare_sprites, feet_y, z_index};
 pub use self::strips::SpriteStrips;
 use self::strips::{SpritePass, compose_sprites_into};
@@ -213,12 +216,14 @@ pub(crate) fn viewport_rect(
     origin: (i32, i32),
     anchor: (i32, i32),
     size: (i32, i32),
-) -> Result<Rect, Unsupported> {
+    mode: RenderMode,
+) -> Result<(Rect, bool), Unsupported> {
     let bounds = camera.bounds_on(camera.active_plane());
     if bounds.edges == CameraEdges::Wrapping
         && viewport != SpriteViewport::native(camera.position())
     {
-        return wrapping_viewport_rect(object, bounds, viewport, origin, anchor, size);
+        return wrapping_viewport_rect(object, bounds, viewport, origin, anchor, size)
+            .map(|rect| (rect, false));
     }
     let (sx, sy) = screen_frame_top_left(camera, origin, anchor);
     let (cam_x, cam_y) = camera.position();
@@ -228,11 +233,15 @@ pub(crate) fn viewport_rect(
         .map_err(|_| Unsupported::Sprite(format!("{object:?} leaves viewport coordinate range")))?;
     let rect = Rect::new(x, y, size.0, size.1);
     if wrapping_sprite_aliases_on_viewport(rect, bounds, (viewport.width, viewport.height)) {
+        if mode == RenderMode::Presentation {
+            return wrapping_viewport_rect(object, bounds, viewport, origin, anchor, size)
+                .map(|rect| (rect, true));
+        }
         return Err(Unsupported::Sprite(format!(
             "{object:?} straddling the wrapping seam outside the camera's seam test"
         )));
     }
-    Ok(rect)
+    Ok((rect, false))
 }
 
 /// Toroidal sprite placement for a non-native viewport (e.g. widescreen or
@@ -467,21 +476,24 @@ pub(super) fn sprites_in_viewport(
     let CustomActorSink {
         custom_slots,
         fallbacks: fallback_npcs,
-        incomplete: incomplete_custom,
+        incomplete: mut incomplete_custom,
     } = sink;
-    let place = |object: FieldObject,
-                 sheet: &Sheet,
-                 anchor: (i32, i32),
-                 frame: Option<i32>|
+    let mut seam_fallback = false;
+    let mut place = |object: FieldObject,
+                     sheet: &Sheet,
+                     anchor: (i32, i32),
+                     frame: Option<i32>|
      -> Result<FieldSprite, Unsupported> {
-        let rect = viewport_rect(
+        let (rect, wrapped) = viewport_rect(
             object,
             camera,
             viewport,
             (sheet.origin_x, sheet.origin_y),
             anchor,
             (sheet.frame_width as i32, sheet.frame_height as i32),
+            mode,
         )?;
+        seam_fallback |= wrapped;
         Ok(FieldSprite {
             object,
             sheet: sheet.id.clone(),
@@ -630,13 +642,16 @@ pub(super) fn sprites_in_viewport(
                             &object.sheet,
                         )
                     });
-                let frame = if suspended
+                let withheld_motion = suspended
                     && motion.is_some()
                     && pose.motion_mapping().is_none()
-                    && pinned.is_none()
-                {
+                    && pinned.is_none();
+                let frame = if withheld_motion && mode == RenderMode::Strict {
                     None
                 } else {
+                    if withheld_motion {
+                        incomplete_custom = true;
+                    }
                     Some(pose.try_frame(&sequences, pinned).ok_or_else(|| {
                         let missing = match pose.motion_mapping() {
                             Some((sequence, index)) => format!("mapping {index} of {sequence}"),
@@ -671,7 +686,7 @@ pub(super) fn sprites_in_viewport(
     sprites.extend(custom_sprites);
     Ok(SpritePlan {
         sprites,
-        incomplete_custom,
+        incomplete_custom: incomplete_custom || seam_fallback,
     })
 }
 

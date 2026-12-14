@@ -549,14 +549,16 @@ pub(crate) fn place_temporary_objects_with_mode(
                     TemporaryLayer::BelowActors => FieldObject::TemporaryPlatform(draw.slot),
                     TemporaryLayer::Actors => FieldObject::Temporary(draw.slot),
                 };
-                let rect = viewport_rect(
+                let (rect, seam_fallback) = viewport_rect(
                     object,
                     place.camera,
                     place.viewport,
                     (spec.origin_x, spec.origin_y),
                     draw.anchor,
                     (spec.frame_width, spec.frame_height),
+                    place.mode,
                 )?;
+                sink.incomplete |= seam_fallback;
                 if !sink.custom_slots.insert(draw.slot) {
                     return Err(Unsupported::Sprite(format!(
                         "temporary object slot {} collides with another custom actor",
