@@ -6,6 +6,7 @@
 
 use godot::prelude::*;
 use psiv_core::{PresentationOp, SceneOp};
+use psiv_frame::field::temporary::temporary_node_visible;
 
 use crate::Field;
 
@@ -157,6 +158,8 @@ impl Field {
             }) => {
                 if routine != 0 && art_tile != 0 {
                     self.presentation.visuals.spawn_cast_object(slot, routine, art_tile);
+                } else {
+                    self.presentation.visuals.observe_invisible_spawn();
                 }
             }
             SceneOp::StepFieldObject {
@@ -397,9 +400,11 @@ impl Field {
         for npc in &mut self.npc_nodes {
             npc.node.set_visible(visible);
         }
-        let has_temporary = !self.presentation.visuals.temporary_draws().is_empty();
-        for node in self.temporary_nodes.values_mut() {
-            node.set_visible(visible && has_temporary);
+        for (slot, node) in &mut self.temporary_nodes {
+            node.set_visible(temporary_node_visible(
+                visible,
+                self.presentation.visuals.has_active_temporary(*slot),
+            ));
         }
     }
 }

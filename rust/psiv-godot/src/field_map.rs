@@ -8,22 +8,25 @@ use godot::classes::image::Format;
 use godot::classes::{Image, ImageTexture, Material, Shader, ShaderMaterial, Sprite2D};
 use godot::prelude::*;
 
+use psiv_frame::animation::DebugCampReceiptPin;
 use psiv_frame::map::{
     MAP_COLOURS, MapImageSource, MapPlan, MapPlane, TileAtlas, map_image_source, map_palette,
 };
 use psiv_frame::sprites::MapObject;
 
+use super::Field;
 use super::pack_assets::PackAssets;
-use super::view::{NpcNode, SpriteStrip, StripNode, camp_receipt_frame};
-use super::{Field, Session};
+use super::view::{NpcNode, SpriteStrip, StripNode};
 
 impl Field {
     /// Loads the current map's PNG and rebuilds NPC sprites.
     pub(crate) fn load_map_visuals(&mut self) {
         self.refresh_party_sheets();
-        let Some(runtime) = self.session.as_ref().map(Session::runtime) else {
+        let Some(session) = self.session.as_ref() else {
             return;
         };
+        let camp_open = session.camp_view().is_some();
+        let runtime = session.runtime();
         self.map_art_frames.clear();
         self.overlay_art_frames.clear();
         self.map_art_frame = 0;
@@ -164,12 +167,19 @@ impl Field {
             }
         }
 
+        let map_id = runtime.map_id().0;
+        let field_suspended = runtime.field_suspended();
+        let camp_receipt =
+            crate::boot::debug_camp_fixture().then_some(DebugCampReceiptPin::tape_22());
         for draw in draws {
             let Some(view) = self.sheet_views.get(&draw.sheet) else {
                 continue;
             };
             let mut node = StripNode::alloc(5);
-            let frame = camp_receipt_frame(draw.index, &draw.sheet)
+            let frame = camp_receipt
+                .and_then(|pin| {
+                    pin.frame(map_id, camp_open, field_suspended, draw.index, &draw.sheet)
+                })
                 .unwrap_or_else(|| view.frame_at(&draw.idle, 0));
             view.apply(&mut node, frame, &self.cram.borrow());
             node.set_position(view.node_position(draw.anchor));

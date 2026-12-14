@@ -1,6 +1,8 @@
 use crate::view::SpriteStrip;
 
+use psiv_frame::field::temporary::TemporarySheet;
 use psiv_frame::scene::SceneVisuals;
+use psiv_frame::sprites::SpriteSequences;
 
 /// A scene-owned sprite sheet, kept separate from map sheets because it is
 /// keyed by the literal ObjectAnimation pair rather than a placed NPC.
@@ -17,15 +19,27 @@ pub(crate) struct TemporarySpriteAsset {
 }
 
 impl TemporarySpriteAsset {
-    /// The frame for `sequence` at `tick`; a play-once asset holds its last
-    /// frame.
-    pub(crate) fn frame_at(&self, sequence: &str, tick: u64) -> i32 {
-        self.strip.frame_at_age(sequence, tick, self.playback_once)
-    }
-
     pub(crate) fn art_loaded(&self, state: &SceneVisuals) -> bool {
         self.load_art
             .is_none_or(|key| state.art_loaded(key.0, key.1))
+    }
+}
+
+impl TemporarySheet for TemporarySpriteAsset {
+    fn sequences(&self) -> &SpriteSequences {
+        &self.strip.sequences
+    }
+
+    fn playback_sequence(&self) -> Option<&str> {
+        self.playback_sequence.as_deref()
+    }
+
+    fn playback_once(&self) -> bool {
+        self.playback_once
+    }
+
+    fn load_art(&self) -> Option<(u32, u16)> {
+        self.load_art
     }
 }
 

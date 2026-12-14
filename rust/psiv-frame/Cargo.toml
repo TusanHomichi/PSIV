@@ -14,6 +14,7 @@ psiv-pack.workspace = true
 psiv-runtime.workspace = true
 
 [dev-dependencies]
+flate2.workspace = true
 kit-oracle.workspace = true
 psiv-compare.workspace = true
 psiv-testkit.workspace = true

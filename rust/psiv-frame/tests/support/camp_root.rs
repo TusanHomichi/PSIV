@@ -13,6 +13,8 @@
 use psiv_compare::Rgb;
 use psiv_core::StepFrames;
 use psiv_data::{BattleFiles, GameData, PackOverlay};
+use psiv_frame::animation::FieldAnimation;
+use psiv_frame::scene::SceneVisuals;
 use psiv_frame::{HEIGHT, Rect, WIDTH};
 use psiv_runtime::{Pad, Session, camp_fixture};
 use serde_json::Value;
@@ -39,10 +41,11 @@ pub const VDP_SHA256: &str = "d9bc8f071a6d9ade69b0252ca1fad8ce36edb9f9cf78d72d1d
 pub const BAND: Rect = Rect::new(0, 136, 320, 48);
 pub const SCREEN: Rect = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
 
-/// The session the native capture shows at `SHOT_TICK`: as in
-/// `oracle_window.rs`, the shot at tick `t` shows the session after `t - 1`
-/// frames, the camp opened before the `CAMP_TICK`th. No input reaches it.
-pub fn session_at_shot(data: GameData, overlay: &PackOverlay) -> Session {
+/// The session and observed presentation history the native capture shows at
+/// `SHOT_TICK`: as in `oracle_window.rs`, the shot at tick `t` shows the
+/// session after `t - 1` frames, the camp opened before the `CAMP_TICK`th. No
+/// input reaches it.
+pub fn observed_at_shot(data: GameData, overlay: &PackOverlay) -> (Session, FieldAnimation) {
     let mut session = camp_fixture(data, StepFrames::default()).expect("the camp fixture builds");
     // Like the bridge, install the mounted battle data before stepping.
     // The camp snapshot needs it for the roster and numeric windows.
@@ -50,13 +53,25 @@ pub fn session_at_shot(data: GameData, overlay: &PackOverlay) -> Session {
     session
         .enable_battles(&files)
         .expect("install the battle records");
+    let mut animation = FieldAnimation::default();
+    let mut scene = SceneVisuals::default();
+    animation.enter_field(&session);
     for tick in 1..SHOT_TICK {
+        animation.begin_tick(&mut scene, Some(session.activity()));
         if tick == CAMP_TICK {
             assert!(session.open_camp_menu(), "the camp opens");
         }
-        session.frame(Pad::NEUTRAL);
+        let frame = session.frame(Pad::NEUTRAL);
+        animation
+            .observe(&session, &frame)
+            .expect("the field stays observed");
     }
-    session
+    (session, animation)
+}
+
+/// The session alone at `SHOT_TICK`, for snapshot-only layer checks.
+pub fn session_at_shot(data: GameData, overlay: &PackOverlay) -> Session {
+    observed_at_shot(data, overlay).0
 }
 
 #[path = "reference.rs"]

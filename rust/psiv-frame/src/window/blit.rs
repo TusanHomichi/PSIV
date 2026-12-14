@@ -64,6 +64,7 @@ pub fn rasterize(quads: &[Quad], plane: &mut Surface) -> Result<(), (Rect, Rect)
     Ok(())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WindowTiles {
     atlas: Arc<Sheet>,
     regions: [Rect; 9],

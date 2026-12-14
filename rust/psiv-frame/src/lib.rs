@@ -32,7 +32,7 @@
 //!   priority overlay.
 //!
 //! [`software::Renderer::render_field`] draws an observed field, its
-//! covers and dialogue. [`software::Renderer::render_battle`] draws an
+//! covers, dialogue and camp menu. [`software::Renderer::render_battle`] draws an
 //! observed battle, entry load or defeat hold through its owned
 //! [`battle::stage::Stage`] and [`display::FieldDisplay`]. A [`Frame`] reports
 //! final pixels only where all visible planes are known. Check

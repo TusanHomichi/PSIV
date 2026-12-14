@@ -2,15 +2,18 @@
 //! below the repository's one-thousand-line maintenance limit.
 
 use std::collections::HashSet;
-use std::rc::Rc;
 
 use godot::prelude::*;
 
 use psiv_core::{PARTY_SLOTS, SCREEN_HEIGHT, SCREEN_WIDTH};
-use psiv_frame::sprites::{member_sheet, npc_pixel_position};
+use psiv_frame::animation::DebugCampReceiptPin;
+use psiv_frame::field::temporary::{
+    ACTOR_Z_INDEX, TemporaryContext, TemporaryDecision, plan_temporary_objects,
+    temporary_node_visible,
+};
+use psiv_frame::sprites::{FieldSpriteVisibility, field_vehicle, member_sheet};
 
-use super::cutscene::TemporarySpriteAsset;
-use super::view::{SpriteStrip, StripNode, camp_receipt_frame};
+use super::view::{SpriteStrip, StripNode};
 use super::window_palette::{WINDOW_LINE_ROM, WindowFamily, WindowLine, WindowNode, unlit_line};
 use super::{Field, Session};
 
@@ -38,10 +41,15 @@ impl Field {
 
 impl Field {
     /// Makes the sprite node a scene object in `slot` draws through, on its
-    /// first draw; `temporary_nodes` holds it from then on.
+    /// first draw; `temporary_nodes` holds it from then on. Reusing a pooled
+    /// slot resets its z-index to [`ACTOR_Z_INDEX`] so a slot previously used
+    /// by a `$124` moving platform never leaks z-index 4 onto another actor.
     pub(crate) fn ensure_temporary_node(&mut self, slot: usize) {
-        if !self.temporary_nodes.contains_key(&slot) {
-            let node = StripNode::alloc(5);
+        self.animation.observe_temporary_node(slot);
+        if let Some(node) = self.temporary_nodes.get_mut(&slot) {
+            node.set_z_index(ACTOR_Z_INDEX);
+        } else {
+            let node = StripNode::alloc(ACTOR_Z_INDEX);
             self.base_mut().add_child(node.node());
             self.temporary_nodes.insert(slot, node);
         }
@@ -65,17 +73,19 @@ impl Field {
                 .and_then(|session| session.runtime().ending_credits());
             layer.bind_mut().sync_credits(credits);
         }
-        let Some(runtime) = self.session.as_ref().map(Session::runtime) else {
+        let Some(session) = self.session.as_ref() else {
             return;
         };
-        let party_visible = rt_party_visibility(runtime, &self.presentation.visuals);
-        let scene_sprites_visible = self
-            .presentation
-            .visuals
-            .sprites_visible(runtime.scene_event(), runtime.panel_dialogue_mode());
+        let camp_open = session.camp_view().is_some();
+        let runtime = session.runtime();
+        let visibility = FieldSpriteVisibility::resolve(runtime, Some(&self.presentation.visuals));
         let torch_objects: Vec<_> = runtime.eclipse_torch_objects().cloned().collect();
         let camera_position = runtime.camera().position();
         let step_frames = runtime.step_frames();
+        let map_id = runtime.map_id().0;
+        let field_suspended = runtime.field_suspended();
+        let camp_receipt =
+            crate::boot::debug_camp_fixture().then_some(DebugCampReceiptPin::tape_22());
         if let (Some(party), Some(view)) = (self.party.as_mut(), self.party_view.as_ref()) {
             let pose = &self.animation.members()[0];
             view.apply(party, pose.frame(&view.sequences), &self.cram.borrow());
@@ -83,27 +93,22 @@ impl Field {
         }
 
         // The boarding event replaces the party body before it writes the
-        // persistent selector; the same draw slot serves that brief pan.
-        let vehicle_state = runtime.vehicle_draw_state();
-        if let Some(vehicle_state) = vehicle_state {
-            let sheet_id = runtime
-                .data()
-                .vehicle_sheet_for_map(runtime.map_id().0, vehicle_state.index())
-                .map(|sheet| sheet.id.clone());
-            if let Some(sheet_id) = sheet_id {
-                if !self.sheet_views.contains_key(&sheet_id)
-                    && let Some(sheet) = runtime.data().sheet(&sheet_id)
-                    && let Some(view) = SpriteStrip::from_sheet(&self.pack_assets, sheet)
-                {
-                    self.sheet_views.insert(sheet_id.clone(), view);
-                }
-                if let Some(view) = self.sheet_views.get(&sheet_id)
-                    && let Some(node) = self.vehicle.as_mut()
-                {
-                    let pose = self.animation.vehicle();
-                    view.apply(node, pose.frame(&view.sequences), &self.cram.borrow());
-                    node.set_position(view.node_position(pose.anchor));
-                }
+        // persistent selector. Both bodies report their own motion ticks.
+        let mut vehicle_drawn = false;
+        if let Some(vehicle) = field_vehicle(runtime)
+            && let Some(sheet) = vehicle.sheet
+        {
+            if !self.sheet_views.contains_key(&sheet.id)
+                && let Some(view) = SpriteStrip::from_sheet(&self.pack_assets, sheet)
+            {
+                self.sheet_views.insert(sheet.id.clone(), view);
+            }
+            if let Some(view) = self.sheet_views.get(&sheet.id)
+                && let Some(node) = self.vehicle.as_mut()
+            {
+                view.apply(node, vehicle.frame(&view.sequences), &self.cram.borrow());
+                node.set_position(view.node_position(vehicle.anchor));
+                vehicle_drawn = true;
             }
         }
 
@@ -154,7 +159,15 @@ impl Field {
             };
             let frame = pose.frame(
                 &view.sequences,
-                camp_receipt_frame(entry.index, &entry.sheet),
+                camp_receipt.and_then(|pin| {
+                    pin.frame(
+                        map_id,
+                        camp_open,
+                        field_suspended,
+                        entry.index,
+                        &entry.sheet,
+                    )
+                }),
             );
             view.apply(&mut entry.node, frame, &self.cram.borrow());
             if let Some(anchor) = pose.moved_to() {
@@ -163,77 +176,72 @@ impl Field {
         }
 
         // Temporary objects are keyed by the scene's literal slot, not by a
-        // map sprite.  The pack carries their decoded Nemesis/field-art sheet;
-        // map sprites remain a fallback only for an unrecognised asset.
+        // map sprite. Draw, fallback, `$124` platform layer and absence
+        // decisions live in `psiv_frame::field::temporary`.
         let mut custom_slots = HashSet::new();
-        struct TemporaryDraw {
-            slot: usize,
-            asset: Rc<TemporarySpriteAsset>,
-            frame: i32,
-            position: (i32, i32),
-            z_index: i32,
-        }
-        let mut temporary_draws = Vec::new();
-        for (&slot, object) in self.presentation.visuals.temporary_draws() {
-            let asset = self.cutscene_layer.as_ref().and_then(|layer| {
-                layer
-                    .bind()
-                    .temporary_asset(object.object_id, object.art_tile)
-            });
-            let Some(asset) = asset else {
-                let Some(entry) = self.npc_nodes.iter_mut().find(|entry| entry.index == slot)
-                else {
-                    continue;
-                };
-                let Some(view) = self.sheet_views.get(&entry.sheet) else {
-                    continue;
-                };
-                let frame = view.frame_at("idle_down", self.animation.tick());
-                view.apply(&mut entry.node, frame, &self.cram.borrow());
-                if let Some(anchor) = object.destination {
-                    entry.node.set_position(view.node_position(anchor));
+        let temporary_plan = {
+            let ctx = TemporaryContext {
+                visuals: &self.presentation.visuals,
+                animation: &self.animation,
+                step_frames,
+                sprites_visible: visibility.field,
+            };
+            plan_temporary_objects(
+                &ctx,
+                |slot| {
+                    self.npc_nodes
+                        .iter()
+                        .find(|entry| entry.index == slot)
+                        .map(|entry| entry.base)
+                },
+                |object_id, art_tile| {
+                    self.cutscene_layer
+                        .as_ref()
+                        .and_then(|layer| layer.bind().temporary_asset(object_id, art_tile))
+                },
+            )
+        };
+        for (decision, asset) in temporary_plan {
+            match decision {
+                TemporaryDecision::Draw(draw) => {
+                    let Some(asset) = asset else {
+                        continue;
+                    };
+                    self.ensure_temporary_node(draw.slot);
+                    if let Some(node) = self.temporary_nodes.get_mut(&draw.slot) {
+                        let strip = &asset.strip;
+                        node.set_z_index(draw.layer.z_index());
+                        strip.apply(node, draw.frame, &self.cram.borrow());
+                        node.set_position(strip.node_position(draw.anchor));
+                        node.set_visible(draw.visible);
+                        custom_slots.insert(draw.slot);
+                    }
                 }
-                continue;
-            };
-            if !asset.art_loaded(&self.presentation.visuals) || object.frames_left == 0 {
-                continue;
-            }
-            let actor = self.animation.cast_actor(slot);
-            let Some(position) =
-                temporary_position(self, slot, object.destination, actor, step_frames)
-            else {
-                continue;
-            };
-            let frame = self.animation.temporary_frame(
-                object,
-                actor,
-                &asset.strip.sequences,
-                asset.playback_sequence.as_deref(),
-                asset.playback_once,
-            );
-            temporary_draws.push(TemporaryDraw {
-                slot,
-                frame,
-                position,
-                // Moving platforms (`$124`, `#99`) ride under the party and
-                // followers (z-index 5) and above the map/belts (0..=1).
-                z_index: if object.object_id == 0x0124 { 4 } else { 5 },
-                asset,
-            });
-        }
-        for draw in temporary_draws {
-            self.ensure_temporary_node(draw.slot);
-            if let Some(node) = self.temporary_nodes.get_mut(&draw.slot) {
-                let strip = &draw.asset.strip;
-                node.set_z_index(draw.z_index);
-                strip.apply(node, draw.frame, &self.cram.borrow());
-                node.set_position(strip.node_position(draw.position));
-                node.set_visible(scene_sprites_visible);
-                custom_slots.insert(draw.slot);
+                TemporaryDecision::FallbackMapNpc {
+                    slot,
+                    sequence,
+                    tick,
+                    destination,
+                    ..
+                } => {
+                    let Some(entry) = self.npc_nodes.iter_mut().find(|entry| entry.index == slot)
+                    else {
+                        continue;
+                    };
+                    let Some(view) = self.sheet_views.get(&entry.sheet) else {
+                        continue;
+                    };
+                    let frame = view.frame_at(sequence, tick);
+                    view.apply(&mut entry.node, frame, &self.cram.borrow());
+                    if let Some(anchor) = destination {
+                        entry.node.set_position(view.node_position(anchor));
+                    }
+                }
+                TemporaryDecision::Absent { .. } => {}
             }
         }
 
-        self.sync_rewritten_npcs(scene_sprites_visible, &mut custom_slots);
+        self.sync_rewritten_npcs(visibility.field, &mut custom_slots);
         custom_slots.extend(self.sync_eclipse_torch(&torch_objects));
 
         if let Some(camera) = self.camera.as_mut() {
@@ -245,18 +253,15 @@ impl Field {
             camera.set_position(center);
         }
         if let Some(party) = self.party.as_mut() {
-            party.set_visible(scene_sprites_visible && vehicle_state.is_none() && party_visible[0]);
+            party.set_visible(visibility.party[0]);
         }
         for (index, follower) in self.follower_nodes.iter_mut().enumerate() {
             follower.set_visible(
-                scene_sprites_visible
-                    && vehicle_state.is_none()
-                    && follower_drawn.get(index).copied().unwrap_or(false)
-                    && party_visible.get(index + 1).copied().unwrap_or(true),
+                visibility.follower(index, follower_drawn.get(index).copied().unwrap_or(false)),
             );
         }
         if let Some(vehicle) = self.vehicle.as_mut() {
-            vehicle.set_visible(scene_sprites_visible && vehicle_state.is_some());
+            vehicle.set_visible(visibility.vehicle && vehicle_drawn);
         }
         let npcs = self
             .session
@@ -267,17 +272,20 @@ impl Field {
                 .and_then(|npcs| npcs.get(npc.index))
                 .is_some_and(|npc| npc.active);
             npc.node.set_visible(
-                scene_sprites_visible
-                    && active
-                    && !custom_slots.contains(&npc.index)
-                    && self
-                        .animation
+                visibility.npc(
+                    active,
+                    custom_slots.contains(&npc.index),
+                    self.animation
                         .npc(npc.index)
                         .is_some_and(|pose| pose.visible()),
+                ),
             );
         }
         for (slot, node) in &mut self.temporary_nodes {
-            node.set_visible(scene_sprites_visible && custom_slots.contains(slot));
+            node.set_visible(temporary_node_visible(
+                visibility.field,
+                custom_slots.contains(slot),
+            ));
         }
         self.place_letterbox();
         self.sync_transition();
@@ -422,40 +430,4 @@ impl Field {
         self.apply_window_line();
         true
     }
-}
-
-/// Whether each party slot's character shows; an empty slot shows.
-fn rt_party_visibility(
-    runtime: &psiv_runtime::Runtime,
-    presentation: &psiv_frame::scene::SceneVisuals,
-) -> [bool; PARTY_SLOTS] {
-    let members = runtime.game().party_members();
-    std::array::from_fn(|slot| {
-        members
-            .get(slot)
-            .is_none_or(|id| presentation.character_visible(id.0))
-    })
-}
-
-fn temporary_position(
-    field: &Field,
-    slot: usize,
-    destination: Option<(i32, i32)>,
-    actor: Option<&psiv_core::ScriptedActor>,
-    step_frames: psiv_core::StepFrames,
-) -> Option<(i32, i32)> {
-    if let Some(position) = destination {
-        return Some(position);
-    }
-    if let Some(actor) = actor {
-        return Some(npc_pixel_position(
-            actor.cell,
-            actor.render_offset_16ths(step_frames),
-        ));
-    }
-    field
-        .npc_nodes
-        .iter()
-        .find(|entry| entry.index == slot)
-        .map(|entry| entry.base)
 }

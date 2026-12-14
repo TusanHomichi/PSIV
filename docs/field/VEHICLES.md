@@ -363,9 +363,10 @@ variant: map count
 ```
 
 `GameData::vehicle_sheet_for_map` resolves the map-specific three-sheet set,
-falling back to the base selector sheet only for filtered/older packs. The
-field renderer uses that lookup; a mounted battle draws no vehicle sprite, only
-the machine's panel ([mounted windows](../battle/BATTLE_COMMAND_UI.md#mounted-windows-857)). Field sheets
+falling back to the base selector sheet only for filtered/older packs. Both
+Godot (`rust/psiv-godot/src/field_visuals.rs`) and the software field layer
+(`rust/psiv-frame/src/field.rs`) share the vehicle sheet, frame, placement and
+visibility model in `psiv_frame::sprites`. A mounted battle shows the machine's panel ([mounted windows](../battle/BATTLE_COMMAND_UI.md#mounted-windows-857)). Field sheets
 read their line-3 indices through the live CRAM path
 ([palette state](../scenes/SCENE_PRESENTATION.md#cram-state)); the baked variant
 is the fallback when no live palette is available. Boarding's counted palette
@@ -613,6 +614,25 @@ with the vehicle fighter selected (frames 7830-7900).
 A replay with the frame-7605 bad-terrain patches omitted dismounts by frame
 8125. That is the success-side check for the same retail `Event_GettingOffVehicle`
 path; the refusal and success cases are not inferred from the clone.
+
+### Driving animation
+
+A moving Land Rover starts on mapping 1. `FieldObj_VehicleMove` ($0478CA)
+sets the mapping index to zero and duration to one when stopped or blocked
+($04793C and $047982). `FieldObj_Animate` ($044728) consumes that last tick.
+When movement begins the countdown underflows, advancing the index. The
+right-facing entries at $048250 in the Land Rover table ($047EF4) each last
+five ticks. A step already in progress bypasses the rest check, including
+the tick on which the machine lands.
+
+On tape 29, frame 7200 is idle. Frames 7201–7232 show four eight-tick steps
+on a continuous ten-tick cycle. The final landing still uses mapping 1.
+The blocked tick at 7233 resets it. The displayed change follows one VInt
+later. Additional runs with the same setup verified a mid-step release and
+a held turn. These are checks of the movement clock on a patched mount.
+They do not establish natural boarding or a pixel match for a mounted
+vehicle. The Ice Digger and Hydrofoil share the movement routine and use
+their own packed mapping lists.
 
 ### Tape 31: natural input
 

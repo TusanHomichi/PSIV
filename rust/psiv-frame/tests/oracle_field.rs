@@ -15,23 +15,27 @@
 //! Nothing here reads a Godot capture or takes pixels from the oracle as
 //! input (`support/camp_root.rs`).
 
-use psiv_compare::{first_mismatch, region_rmse};
+use psiv_compare::{Rgb, first_mismatch, region_rmse};
 use psiv_data::{GameData, PackOverlay};
+use psiv_frame::animation::{AnimatedField, DebugCampReceiptPin};
 use psiv_frame::camp::{CampChrome, CampMenu};
 use psiv_frame::field::{
-    FieldObject, FieldSprite, SpriteStrips, compose, field_layer, field_sprites,
+    FieldCanvas, FieldObject, FieldSprite, FieldViewport, SpriteStrips, compose, field_layer,
+    field_sprites,
 };
 use psiv_frame::map::{MapPictures, map_layer};
+use psiv_frame::software::{Renderer, Unsupported};
 use psiv_frame::surface::{Sheet, Surface};
 use psiv_frame::window::rasterize;
-use psiv_frame::{HEIGHT, Layer, Rect, WIDTH};
+use psiv_frame::{Coverage, Frame, HEIGHT, Layer, Rect, WIDTH};
+use psiv_runtime::{Button, Pad};
 
 #[path = "support/camp_root.rs"]
 mod camp_root;
 
 use camp_root::{
     BAND, CAMERA, MAP, NATIVE_MAIN_FRAME_COUNT, ORACLE_FRAME, ORACLE_SHA256, SCREEN, VDP_SHA256,
-    VDP_STATE, Vdp, pinned, region, rgb, session_at_shot,
+    VDP_STATE, Vdp, observed_at_shot, pinned, region, rgb, session_at_shot,
 };
 
 /// The part of `rect` on screen, if any.
@@ -353,4 +357,240 @@ fn check_camp(view: &psiv_runtime::CampView, chrome: &CampChrome, oracle: &psiv_
     let diff = compare(&layer, money).expect("one changed pixel");
     assert_eq!((diff.x, diff.y), (31, 193));
     eprintln!("matched the three camp windows in {ORACLE_FRAME}, 15744 pixels");
+}
+
+fn frame_rgb(frame: &Frame) -> Rgb {
+    Rgb {
+        width: WIDTH,
+        height: HEIGHT,
+        pixels: frame.rgb().to_vec(),
+    }
+}
+
+// The map and sprites share the same world coordinates in a wider viewport.
+// Only compare the native crop. The capture gives no evidence for the margins.
+fn check_cached_field(canvas: &mut FieldCanvas, field: &AnimatedField<'_>, overlay: &PackOverlay) {
+    let layer = field.field_layer(overlay).expect("uncached field");
+    let native = FieldViewport::native(CAMERA);
+    let wide = FieldViewport::new((CAMERA.0 - 40, CAMERA.1 - 1), 400, 226).unwrap();
+    let cell = |x: usize, y: usize| Rect::new(x as i32, y as i32, 1, 1);
+    for viewport in [native, wide, native] {
+        let first = canvas.render_observed(field, overlay, viewport).unwrap();
+        assert!(first.redrawn);
+        let repeated = canvas.render_observed(field, overlay, viewport).unwrap();
+        assert!(!repeated.redrawn);
+        if viewport == native {
+            assert!(canvas.to_layer().as_ref() == Some(&layer));
+        } else {
+            assert!(canvas.to_layer().is_none());
+        }
+        let (left, top) = viewport.origin();
+        for (x, y) in pixels(SCREEN) {
+            let u = x + (CAMERA.0 - left) as usize;
+            let v = y + (CAMERA.1 - top) as usize;
+            let known = layer.covered(cell(x, y)).is_ok();
+            assert_eq!(
+                canvas.covered(cell(u, v)).is_ok(),
+                known,
+                "coverage at ({x}, {y})"
+            );
+            if known {
+                let [r, g, b] = layer.pixel(x, y).unwrap();
+                assert_eq!(
+                    canvas.pixel_rgba(u, v),
+                    Some([r, g, b, 255]),
+                    "field at ({x}, {y})"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn observed_field_with_camp_matches_oracle_frame_7675() {
+    let Some(pack) = psiv_testkit::runtime_pack("manifest.json") else {
+        return;
+    };
+    let (Some(frame_bytes), Some(vdp_bytes)) = (
+        pinned(ORACLE_FRAME, ORACLE_SHA256),
+        pinned(VDP_STATE, VDP_SHA256),
+    ) else {
+        return;
+    };
+    let oracle = camp_root::oracle_frame(&frame_bytes);
+    let vdp = Vdp::parse(&vdp_bytes);
+    let data = GameData::load(&pack).expect("the pack loads");
+    let overlay = PackOverlay::base(&pack);
+    let renderer = Renderer::load(&data, &overlay).expect("the software renderer loads");
+    let (mut session, mut animation) = observed_at_shot(data, &overlay);
+    assert_eq!(session.main_frame_count(), NATIVE_MAIN_FRAME_COUNT);
+    assert_eq!(session.runtime().map_id().0, MAP);
+    assert_eq!(session.runtime().camera().position(), CAMERA);
+    assert!(session.camp_view().is_some());
+
+    // Bare-session render still refuses camp; only the observed field path draws it.
+    assert_eq!(renderer.render(&session), Err(Unsupported::Mode("camp")));
+
+    // Ordinary observed playback never inherits the debug fixture pin:
+    // object 0 (the wandering NPC at (136, -8)) remains withheld and uncovered.
+    let ordinary = animation.sample(&session, None);
+    let mut canvas = FieldCanvas::new();
+    check_cached_field(&mut canvas, &ordinary, &overlay);
+    let ordinary_sprites = ordinary.field_sprites().expect("sprites place");
+    let wanderer = ordinary_sprites
+        .iter()
+        .find(|sprite| sprite.object == FieldObject::Object(0))
+        .expect("wanderer is present");
+    assert_eq!(
+        wanderer.frame, None,
+        "ordinary gameplay never pins object 0"
+    );
+    let wanderer_visible = on_screen(wanderer.rect).expect("wanderer is partly on screen");
+    let ordinary_frame = renderer
+        .render_field(&ordinary, &overlay)
+        .expect("ordinary observed camp renders");
+    assert_eq!(
+        ordinary_frame.covered(SCREEN),
+        Err(Coverage::Uncovered {
+            x: wanderer_visible.x as usize,
+            y: wanderer_visible.y as usize,
+        })
+    );
+    // Every pixel outside the withheld wanderer's visible rect is covered and exact.
+    let mut ordinary_covered = 0usize;
+    for (x, y) in pixels(SCREEN) {
+        let cell = Rect::new(x as i32, y as i32, 1, 1);
+        let in_wanderer = x >= wanderer_visible.x as usize
+            && x < (wanderer_visible.x + wanderer_visible.width) as usize
+            && y >= wanderer_visible.y as usize
+            && y < (wanderer_visible.y + wanderer_visible.height) as usize;
+        if in_wanderer {
+            assert!(
+                ordinary_frame.covered(cell).is_err(),
+                "withheld wanderer pixel ({x}, {y}) must stay uncovered"
+            );
+        } else {
+            ordinary_frame
+                .covered(cell)
+                .unwrap_or_else(|err| panic!("expected ({x}, {y}) covered: {err}"));
+            assert_eq!(
+                ordinary_frame.pixel(x, y),
+                oracle_pixel(&oracle, x, y),
+                "ordinary camp pixel ({x}, {y})"
+            );
+            ordinary_covered += 1;
+        }
+    }
+    assert_eq!(
+        ordinary_covered,
+        WIDTH * HEIGHT - (wanderer_visible.width * wanderer_visible.height) as usize
+    );
+
+    // Explicit fixture-only opt-in resolves tape 22's suspended wanderer on
+    // map $13 and matches all 320x224 = 71,680 pixels of frame 7675.
+    let pinned_field = animation
+        .sample(&session, None)
+        .with_debug_camp_receipt(DebugCampReceiptPin::tape_22());
+    check_cached_field(&mut canvas, &pinned_field, &overlay);
+    let pinned_sprites = pinned_field.field_sprites().expect("sprites place");
+    let pinned_wanderer = pinned_sprites
+        .iter()
+        .find(|sprite| sprite.object == FieldObject::Object(0))
+        .expect("wanderer is present");
+    assert_eq!(pinned_wanderer.frame, Some(DebugCampReceiptPin::FRAME));
+    let table = vdp.sprites().expect("sprite table ends");
+    let wanderer_entry = table
+        .iter()
+        .find(|entry| entry.rect == pinned_wanderer.rect)
+        .expect("oracle sprite entry for wanderer");
+    let wanderer_line = session
+        .runtime()
+        .data()
+        .sheet(&pinned_wanderer.sheet)
+        .and_then(psiv_data::Sheet::cram_line)
+        .expect("wanderer sheet CRAM line");
+    vdp.field_only(
+        wanderer_visible,
+        CAMERA,
+        &[(wanderer_entry.link, wanderer_line)],
+    )
+    .expect("wanderer rect is unobscured field + sprite");
+
+    let full = renderer
+        .render_field(&pinned_field, &overlay)
+        .expect("pinned camp-root renders");
+    assert_eq!(
+        renderer
+            .render_field(&pinned_field, &overlay)
+            .expect("repeatable"),
+        full
+    );
+    full.covered(SCREEN)
+        .expect("all 320x224 pixels are covered");
+    assert_eq!(
+        first_mismatch(&frame_rgb(&full), &oracle, region(SCREEN)).expect("comparable"),
+        None,
+        "full 320x224 camp-root mismatch"
+    );
+    assert_eq!(
+        region_rmse(&frame_rgb(&full), &oracle, region(SCREEN)).expect("comparable"),
+        0.0
+    );
+
+    // Negative controls:
+    // 1. Perturbing a pixel inside camp, field band, leader, or pinned wanderer is located.
+    for (x, y) in [
+        (40, 24),
+        (160, 150),
+        (160, 100),
+        (wanderer_visible.x + 8, wanderer_visible.y + 8),
+    ] {
+        let original = full.pixel(x as usize, y as usize).expect("inside");
+        let mut perturbed = full.clone();
+        perturbed.put(x, y, [original[0] ^ 1, original[1], original[2]]);
+        let diff = first_mismatch(&frame_rgb(&perturbed), &oracle, region(SCREEN))
+            .expect("comparable")
+            .expect("perturbation differs");
+        assert_eq!((diff.x, diff.y), (x as usize, y as usize));
+    }
+
+    // A cached debug draw cannot leak the pinned frame to the next ordinary draw.
+    check_cached_field(&mut canvas, &animation.sample(&session, None), &overlay);
+
+    // 2. Moving the camp cursor via session input changes the options window
+    //    and breaks the full-frame match while keeping the field band intact.
+    let mut scene = psiv_frame::scene::SceneVisuals::default();
+    animation.begin_tick(&mut scene, Some(session.activity()));
+    let step = session.frame(Pad::new(Button::Down));
+    let moved_field = animation
+        .observe(&session, &step)
+        .expect("observed")
+        .with_debug_camp_receipt(DebugCampReceiptPin::tape_22());
+    assert_eq!(session.camp_view().expect("camp").root_selection, 1);
+    let moved = renderer
+        .render_field(&moved_field, &overlay)
+        .expect("moved camp renders");
+    moved.covered(SCREEN).expect("still full coverage");
+    let options = Rect::new(32, 16, 72, 120);
+    let cursor_diff = first_mismatch(&frame_rgb(&moved), &oracle, region(SCREEN))
+        .expect("comparable")
+        .expect("cursor move breaks match");
+    assert!(
+        (options.x as usize..(options.x + options.width) as usize).contains(&cursor_diff.x)
+            && (options.y as usize..(options.y + options.height) as usize).contains(&cursor_diff.y),
+        "cursor diff {cursor_diff} should land in options window"
+    );
+    assert_eq!(
+        first_mismatch(&frame_rgb(&moved), &oracle, region(BAND)).expect("comparable"),
+        None,
+        "moving camp cursor leaves field band unchanged"
+    );
+
+    eprintln!(
+        "observed camp-root matched {ORACLE_FRAME} across all {}x{} (71680) pixels \
+         (ordinary gameplay withheld {} wanderer pixels, fixture pin resolved them)",
+        WIDTH,
+        HEIGHT,
+        wanderer_visible.width * wanderer_visible.height
+    );
 }

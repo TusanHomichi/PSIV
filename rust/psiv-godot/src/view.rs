@@ -12,9 +12,7 @@ use godot::prelude::*;
 
 use psiv_data::Sheet;
 use psiv_data::color::IndexLayout;
-use psiv_frame::sprites::{
-    SpriteSequences, frame_top_left, mapping_frame, sequence_frame, sheet_sequences,
-};
+use psiv_frame::sprites::{SpriteSequences, frame_top_left, sequence_frame, sheet_sequences};
 
 use crate::cram_art::{CramState, IndexedArt};
 use crate::pack_assets::PackAssets;
@@ -29,19 +27,6 @@ pub(crate) struct NpcNode {
     pub(crate) sheet: String,
     pub(crate) index: usize,
     pub(crate) base: (i32, i32),
-}
-
-/// Tape-22's top-center SAT entry is object 0, tile `0x287`, on palette
-/// line 3: the sheet the map record already names for it.
-pub(crate) const CAMP_RECEIPT_SHEET: &str = "NPCType2_cb8a59c5";
-
-/// Tape-22's frozen camp receipt retains the type-2 NPC's walk-down frame 1
-/// even though its movement is suspended. Keep that exact presentation seam
-/// scoped to the deterministic debug fixture; normal field animation stays
-/// data-driven. The runtime keeps no such phase, so the software field layer
-/// withholds the object instead (`psiv_frame::field`).
-pub(crate) fn camp_receipt_frame(index: usize, sheet: &str) -> Option<i32> {
-    (crate::boot::debug_camp_fixture() && index == 0 && sheet == CAMP_RECEIPT_SHEET).then_some(1)
 }
 
 /// A sheet's frames side by side, made drawable: its texture plus the
@@ -106,12 +91,6 @@ impl SpriteStrip {
     /// As [`Self::frame_at`]; `once` holds the last frame instead of looping.
     pub(crate) fn frame_at_age(&self, sequence: &str, tick: u64, once: bool) -> i32 {
         sequence_frame(&self.sequences, sequence, tick, once)
-    }
-
-    /// Lookup by runtime mapping index, independent of the sheet's
-    /// `duration_ticks` metadata.
-    pub(crate) fn mapping_frame(&self, sequence: &str, mapping: u8) -> Option<i32> {
-        mapping_frame(&self.sequences, sequence, mapping)
     }
 
     /// Shows one frame of this strip on `sprite`, in `cram`'s colours when

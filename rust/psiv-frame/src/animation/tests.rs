@@ -104,10 +104,10 @@ fn ordinary_npcs_use_absolute_ticks_but_direct_mappings_and_receipts_override_th
     assert_eq!(npc.frame(&sequences, Some(1)), 1);
     npc.pose = Pose::Cast(Some((11, 1)));
     assert_eq!(npc.frame(&sequences, Some(1)), 9);
-    npc.pose = Pose::Beam {
+    npc.pose = Pose::Beam(BeamPose {
         visible: false,
         mapping: 0,
-    };
+    });
     assert_eq!(npc.frame(&sequences, Some(1)), 3);
     assert!(!npc.visible());
 }
@@ -208,4 +208,106 @@ fn battle_defeat_frame_starts_the_game_over_fade_without_yielding_a_field() {
         animation.display.transition().map(|cover| cover.kind()),
         Some(crate::transitions::TransitionKind::SceneFadeOut)
     );
+}
+
+#[test]
+fn debug_camp_receipt_pin_matches_only_the_suspended_tape_22_wanderer() {
+    let pin = DebugCampReceiptPin::tape_22();
+    assert_eq!(
+        pin.frame(0x13, true, true, 0, DebugCampReceiptPin::SHEET),
+        Some(1)
+    );
+    assert_eq!(
+        pin.frame(0x13, false, true, 0, DebugCampReceiptPin::SHEET),
+        None
+    );
+    assert_eq!(
+        pin.frame(0x13, true, false, 0, DebugCampReceiptPin::SHEET),
+        None
+    );
+    assert_eq!(
+        pin.frame(0x14, true, true, 0, DebugCampReceiptPin::SHEET),
+        None
+    );
+    assert_eq!(
+        pin.frame(0x13, true, true, 1, DebugCampReceiptPin::SHEET),
+        None
+    );
+    assert_eq!(pin.frame(0x13, true, true, 0, "OtherSheet"), None);
+}
+
+#[test]
+fn animation_tracks_temporary_object_ops_reloads_and_resets_with_scene_visuals() {
+    let data = psiv_data::GameData::load(&psiv_testkit::sandbox_pack()).unwrap();
+    let session = Session::start(data).field().unwrap();
+    let runtime = session.runtime();
+    let mut animation = FieldAnimation::default();
+    let mut scene = SceneVisuals::default();
+    animation.enter_field(&session);
+    assert!(!animation.scene_objects_unobserved);
+    assert_eq!(animation.scene_creations_seen, 0);
+    assert_eq!(animation.temporary_ops_seen, 0);
+    assert_eq!(animation.scene_resets_seen, 0);
+
+    let present = |op| RuntimeEvent::ScenePresentation {
+        op,
+        panel_dialogue_mode: false,
+    };
+    for event in [
+        present(SceneOp::CreateFieldObject {
+            slot: 2,
+            object_id: 0x35C,
+            art_tile: 0x3BA,
+            x: 48,
+            y: 64,
+        }),
+        present(SceneOp::Presentation(PresentationOp::WalkObject {
+            slot: 2,
+            x: 64,
+            y: 64,
+            y_first: false,
+        })),
+        present(SceneOp::Object(ObjectOp::Spawn {
+            slot: 10,
+            routine: 0,
+            art_tile: 0,
+            x: 32,
+            y: 32,
+            solid: true,
+        })),
+        RuntimeEvent::NpcsDespawned { first: 2, count: 1 },
+        RuntimeEvent::SceneEnded,
+    ] {
+        let rebuild = animation.event(runtime, &event);
+        scene.observe_event(&event, rebuild);
+    }
+    assert_eq!(animation.scene_creations_seen, 2);
+    assert_eq!(animation.scene_creations_seen, scene.scene_creations_seen());
+    assert_eq!(animation.temporary_ops_seen, 4);
+    assert_eq!(animation.temporary_ops_seen, scene.temporary_ops_seen());
+    assert_eq!(animation.scene_resets_seen, 1);
+    assert_eq!(animation.scene_resets_seen, scene.resets_seen());
+    assert!(scene.temporary_draws().is_empty());
+
+    // FieldReload clears prior creation/op counts and counts one reset; following SceneEnded is a no-op.
+    let reload = present(SceneOp::Presentation(PresentationOp::FieldReload {
+        setup: 1,
+        fade: 0,
+    }));
+    let rebuild = animation.event(runtime, &reload);
+    assert!(rebuild);
+    scene.observe_event(&reload, rebuild);
+    assert!(animation.field_reloaded_since_creation);
+    assert_eq!(animation.scene_creations_seen, 0);
+    assert_eq!(animation.temporary_ops_seen, 0);
+    assert_eq!(animation.scene_resets_seen, 1);
+    assert_eq!(scene.scene_creations_seen(), 0);
+    assert_eq!(scene.temporary_ops_seen(), 0);
+    assert_eq!(scene.resets_seen(), 1);
+
+    let rebuild = animation.event(runtime, &RuntimeEvent::SceneEnded);
+    assert!(!rebuild);
+    scene.observe_event(&RuntimeEvent::SceneEnded, rebuild);
+    assert_eq!(animation.scene_resets_seen, 1);
+    assert_eq!(scene.resets_seen(), 1);
 }

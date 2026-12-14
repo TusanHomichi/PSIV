@@ -94,7 +94,8 @@ On the field, `Renderer::render` leaves pixels outside the dialogue
 uncovered. It refuses battles, field menus, the world map and panel
 scenes. The field map and sprites have separate layer checks
 ([below](#the-map-layer)). For the composed game surface,
-[`render_field`](#the-observed-field) also needs presentation history.
+[`render_field`](#the-observed-field) also needs presentation history (and
+leaves any unprovable sprite tie order or missing animation history uncovered).
 
 The choice window has no oracle pair. Its menu font draws an opaque colour
 0, which the slice refuses on a lit window line.
@@ -103,16 +104,20 @@ The choice window has no oracle pair. Its menu font draws an opaque colour
 
 `Renderer::render_field` takes the [observed field](#animation-at-session-ticks)
 and the same pack used to load the renderer. It draws the map, sprites,
-priority tiles, [field covers](../field/TRANSITIONS_DECODED.md#implementation)
-and dialogue in order. With the display off and live CRAM, the backdrop
-hides those planes. The red poison flash lasts one presentation tick.
+priority tiles, [field covers](../field/TRANSITIONS_DECODED.md#implementation),
+dialogue and camp menu in order. Camp windows use the same `CampChrome`,
+`CampMenu`, window plane and `WindowLine` palette rules the Godot client uses.
+With the display off and live CRAM, the backdrop hides those planes. The red
+poison flash lasts one presentation tick.
 
-Check `Frame::covered` before comparing. Solid covers can hide a gap in
-the field. A partial black cover carries gaps through and rounds each RGB
-channel once to the nearest byte. The renderer refuses active scenes, retained
-scene windows, battle entry and other modes with their own planes. Poison
-and dialogue together are ambiguous because their client nodes share a
-z-index. A refusal preserves the option to check an exposed layer separately.
+Check `Frame::covered` before comparing. Solid covers and opaque menu windows
+resolve the pixels they hide. A partial black cover or a transparent camp
+window gap carries field coverage gaps through, and a partial black cover
+rounds each RGB channel once to the nearest byte. The renderer refuses active
+scenes, retained scene windows, battle entry and other modes with their own
+planes. Poison, dialogue and camp share a client z-index, so combining any two
+of them is refused. `Renderer::render` on a bare session still refuses the
+camp. A refusal preserves the option to check an exposed layer separately.
 
 The sandbox tests check all eight reveal steps, the teleport fade and
 reload, poison, repeated and skipped draws, and the window over black.
@@ -378,20 +383,48 @@ blits between updates. They draw over the patched base, below sprites,
 so their transparent pixels leave the floor visible. Both renderers
 use `TileAtlas` to translate tile IDs and chunk positions into pixels.
 
-Picture pixel `(camera.x + x, camera.y + y)` appears at screen `(x, y)`.
-With live CRAM, index `i` selects word `i` from lines 0 and 1. A supplied
-index image encodes the slot in its decoded red channel. Without one, the
-picture's PNG palette entry number supplies the slot. With inactive CRAM,
-the picture and each patch keep their own colours. Godot and software
-share image selection (`map_image_source`) and the 32-colour palette
-(`map_palette`).
+On clamped maps (`CameraEdges::Clamped`), picture pixel `(camera.x + x,
+camera.y + y)` appears at screen `(x, y)` clipped to the picture's bounds, and
+pixels past the edge stay uncovered. On wrapping maps (`CameraEdges::Wrapping`,
+the toroidal overworlds selected by `Field_Map_Index & $FFFE == 0`,
+`loc_45640`/`loc_45686` in [the field camera](../field/CAMERA.md#commit-clamp-and-wrap),
+4096×4096 pixels in [extraction](../EXTRACTION.md)), coordinates wrap
+horizontally and vertically modulo the picture's dimensions
+(`((camera.x + x).rem_euclid(width), (camera.y + y).rem_euclid(height))`).
+`map_views` decomposes either mode into contiguous non-overlapping source and
+screen slices: at most one clipped slice on clamped maps, one interior slice or
+two edge / four corner slices on wrapping maps, and repeating slices when a
+wrapping picture is smaller than 320×224. Decoded `MapPicture`s keep full map
+dimensions (never pre-cropped to 320x224) as either live CRAM indices
+(`IndexedMap`) or straight-alpha RGBA8 (`Sheet`). With live CRAM, a `PackIndex`
+redirect always decodes as live indices on lines 0 and 1 from its decoded red
+channel; without a redirect (`Rewrite`), an 8-bit indexed PNG decodes as live
+indices while a non-indexed 8-bit PNG (greyscale, RGB, greyscale+alpha or RGBA,
+honoring `tRNS` transparency keys) falls back to baked RGBA. With inactive CRAM
+(`Baked`), every 8-bit PNG decodes to baked RGBA. Base, priority overlay and
+conveyor-belt planes decide indexed vs baked independently; art-cycle frames
+and layout patch atlases follow their plane's mode and refuse a baked fallback
+on a live-indexed plane. Godot and software share image selection
+(`map_image_source`) and the 32-colour palette (`map_palette`).
 
-Only the pixels the map draws count as covered. Pixels past a picture's
-edge stay uncovered. `map_layer` refuses screens that replace the field,
-running scenes, a blanked display, line scroll, planes scrolled apart,
-wrapping maps and unresolved updates or effects. It reports an art error
-for missing active frames, unusable tile references, baked patches that
-need more than 256 colours in one picture or opaque live slots above 31.
+Only fully opaque pixels (`alpha == 255`) count as covered in `Layer`.
+Transparent pixels (`alpha == 0`) leave lower pixels alone; partial alpha
+(`1..=254`) is refused on live-indexed pictures (VDP 1-bit opacity), preserved
+verbatim in baked `Sheet` pixels and layout tile replacements, and left
+uncovered in `Layer` draws (even over an opaque lower pixel, on both clamped
+and wrapping maps). `map_layer` refuses screens
+that replace the field, running scenes, a blanked display, line scroll, planes
+scrolled apart, planes with differing edge rules or wrapping extents, empty
+wrapping extents, and unresolved updates or effects. It reports an art error
+for missing active frames, unusable tile references, mismatched plane/atlas or
+plane/cycle colour modes, malformed PNG/tRNS inputs, partial alpha on
+live-indexed pictures, opaque live slots above 31, or wrapping pictures whose
+dimensions disagree with the camera's wrapping extent.
+
+Godot's `field_map.rs` currently mounts one unwrapped `Sprite2D` per plane at
+`(0, 0)`, so native field captures match `map_layer` on clamped maps and
+interior views of wrapping maps but do not yet wrap across overworld seams
+(`overview::world_map` already wraps the planet overview).
 
 `rust/psiv-frame/tests/oracle_map.rs` plays the `camp-root` fixture headless
 (the camp opens before frame 30; no input) to certify's tick 60. It pins
@@ -420,14 +453,26 @@ Hosted CI runs `software_map.rs` on the sandbox.
   overlay stays still. Two writes compete for one tile. A belt on that tile
   retains its phase on odd ticks. The tests check pixels in both phases
   and refuse missing frames, missing tiles and out-of-range copies.
+- A toroidal sandbox map (`id: 0`, `CameraEdges::Wrapping`) draws interior,
+  horizontal/vertical edge, corner, walked seam-crossing and smaller-than-screen
+  repeating views, and refuses a wrapping picture whose size disagrees with the
+  camera extent.
+- A baked RGBA base picture on a lit map falls back to baked colours (including
+  its patches and art-cycle frames) while untouched priority overlays and
+  conveyor belts keep live CRAM; RGB `tRNS` overlays, baked RGBA belts and
+  partial-alpha patches preserve RGBA in `Sheet` while leaving partial-alpha
+  pixels uncovered in `Layer`, and baked patch atlases or cycle frames on a
+  live-indexed plane are refused.
 - Drawing leaves the session unchanged. The camp keeps the map underneath
   its windows. The title replaces the field.
 - A perturbed pixel is located.
 
 The oracle band holds no priority-overlay pixel and its map has no index
-image, so the overlay and the redirect are checked on synthetic pictures and
-the sandbox only. There is no cartridge comparison here for animated
-tiles, layout variants, the picture edge or wrapping overworlds.
+image, so the overlay, redirect and wrapping views are checked on synthetic
+pictures and the sandbox only. There is no cartridge comparison here for
+animated tiles, layout variants, the picture edge or wrapping overworlds
+([camera status](../field/CAMERA.md#the-camera-columns-on-map-13),
+[overworld hooks](../field/MAP_EFFECTS.md#12-native-overworld-page-hook-consumption)).
 
 ## The field layer
 
@@ -435,15 +480,24 @@ tiles, layout variants, the picture edge or wrapping overworlds.
 and its priority overlay, as a `Layer`: the shell's order (`field_map.rs`
 puts the map at z 0, the sprites at z 5 and the overlay at z 20), with every
 field sprite under the overlay because the pack's sheets carry no sprite
-priority bit. `psiv_frame::sprites` holds the placement rules the bridge
-also uses: which party member and map object draws (`map_objects`,
-`member_sheet`), its idle sequence and frame, and its anchor
+priority bit. `psiv_frame::sprites` holds the placement and visibility rules
+the bridge also uses: which party member, mounted vehicle or map object draws
+(`map_objects`, `member_sheet`, `vehicle_sheet`, `field_vehicle`,
+`FieldSpriteVisibility`), its idle sequence and frame, and its anchor
 (`npc_pixel_position`, the standing cell's foot plus the sub-cell offset, or
 `motion_pixel_position` for an object a routine moves). A frame's top-left
 is the anchor minus the sheet's origin (`frame_top_left`), which the
-bridge's `node_position` places its nodes from. A sprite's pixels draw
+bridge's `node_position` places its nodes from; `screen_anchor` and
+`screen_frame_top_left` apply the runtime `Camera::sprite_pos` rule
+(`FieldObj_CalcSpritePos`, `ps4.asm:89801`, wrapping across seams via
+`loc_4509C`, `ps4.asm:89860` in [the field camera](../field/CAMERA.md#commit-clamp-and-wrap))
+with the `$80` sprite origin removed. A sprite's pixels draw
 through its sheet's CRAM line while the CRAM is live, colour 0 transparent,
 and its strip's own colours while it is not.
+
+Godot's `field_visuals.rs` currently places field sprite nodes in unwrapped map
+coordinates (`view.node_position`), so native captures match `field_layer` on
+wrapping maps only while no sprite needs seam wrapping.
 
 ### Animation at session ticks
 
@@ -480,7 +534,11 @@ starts. A scripted actor displaces its slot. A sequence change or a frozen
 party slot rewinds the sequence. A scripted NPC keeps its last assigned
 anchor until the next node rebuild, including after a zero-return scene.
 A fault can leave party members hidden. Observed draws refuse the field
-until a scene reset or fresh entry clears that history.
+until a scene reset or fresh entry clears that history. A mounted vehicle
+uses the current map's vehicle sheet and replaces the party without hiding
+map NPCs. [Driving animation](../field/VEHICLES.md#driving-animation)
+follows consecutive ticks of actual motion through turns and landings.
+Reading a frame never advances that count.
 
 Map node rebuilds restore NPC record idles while retaining the presentation
 clock and party phases. Only a successful direct talk records a turn.
@@ -497,21 +555,65 @@ sequences, the party outside camp, routine-driven objects, and idle frames
 where the record, live facing or last talk disagree. A withheld sprite has
 `frame: None` and leaves its rectangle uncovered below the overlay.
 `AnimatedField` resolves those frames from observed history, except for
-routine-driven objects under camp. The native debug receipt's special
-frame stays confined to Godot.
+routine-driven objects under camp. Ordinary gameplay never inherits a fixture
+pin; only an explicit fixture-only opt-in (`DebugCampReceiptPin::tape_22()`,
+shared with Godot's `PSIV_DEBUG_CAMP=1` path) resolves tape 22's suspended
+wanderer on map `$13`.
 
-Where two sprites’ opaque pixels meet, those pixels are uncovered because
-the layer lacks sprite ordering. Sprite pixels past the base picture's
-edge stay uncovered too. `field_layer` refuses everything `map_layer` refuses, a scene (the shell
-places its actors), a vehicle, a beam or eclipse-torch actor, an object a
-scene rewrote, and a sheet, frame, line or colour index the pack does not
-hold. The Godot client keeps a [scene visual state](../../rust/psiv-frame/src/scene.rs)
-alongside its music cues. A scene reset clears character hides,
-the VRAM blank and the dialogue selection. Persistent objects and loaded art
-survive until field reload. Neither software path draws this temporary cast.
-After a field object creation or spawn the layer refuses the field until a
-map change clears that cast.
-This includes objects that may already have despawned.
+Overlapping known opaque field sprites resolve in `psiv-godot`'s
+shipping `Field` tree order (`y_sort_enabled = true`, `$124` moving platforms
+at `z_index = 4`, all other field sprites at `z_index = 5`): `z_index` tier
+first, then feet-Y origin (`rect.y + rect.height`, matching
+`SpriteStrip::node_position`) within a tier, then `Field` child order on equal
+feet-Y (`FieldSpriteOrder`, tracked across NPC rebuilds, follower pool growth
+and any observed `temporary_nodes` allocations/reuses). Facing selects frames
+only and does not affect order. This models the Godot shell rather than
+claiming cartridge VDP sprite-priority agreement. Without observed tree
+history, only cross-tier (`$124` moving platform behind `z_index = 5` actors),
+distinct feet-Y and history-invariant ties (`Follower` slots ascending behind
+`Leader`; `Vehicle` behind map `Object`s in ascending slot order) resolve,
+while equal-feet-Y party/NPC ties, same-tier equal-feet-Y ties involving
+dynamically allocated `temporary_nodes` without recorded reuse history,
+withheld rectangles, duplicate-object ties and (on clamped maps) pixels past
+the base picture's edge stay uncovered below the priority overlay.
+[`psiv_frame::field::actors`](../../rust/psiv-frame/src/field/actors.rs) holds
+the shared draw decisions for bespoke barrier beams (`FieldObj_BarrierBeam1..4`),
+`$338` Eclipse Torch flames and rewritten map NPCs; Godot's `eclipse_torch.rs`
+and `rewritten_npcs.rs` keep only asset lookup, node upload and shared
+`frame_top_left` placement. [`psiv_frame::field::temporary`](../../rust/psiv-frame/src/field/temporary.rs)
+holds the shared draw decisions for ordinary scene-created temporary field
+objects (anchors, playback precedence, `$124` moving-platform z-layering,
+absence reasons, pooled-node visibility and history guards); Godot's
+`field_visuals.rs` and `cutscene/ops.rs` call it directly and reset pooled
+node z-indices on slot reuse. Both `field_layer` and `AnimatedField::field_layer`
+draw visible barrier beams directly from their runtime-owned mapping and omit
+hidden beams. `AnimatedField::field_layer_with_scene` also draws observed
+scene-created temporary objects (via `FieldAnimation::observe_with_scene` and
+`SceneVisuals::observe_event`), rewritten map NPCs and Eclipse Torch flames
+when supplied with observed
+[scene visuals](../../rust/psiv-frame/src/scene.rs) and matching packed
+temporary sheets (`presentation/panels.json`). Without those visuals and sheets,
+all three remain refused. `field_layer`, `field_sprites` and
+`field_layer_with_scene` refuse everything `map_layer` refuses on the camera,
+active or faulted scenes (including boarding pans and
+`Event_GettingOffVehicle`), retained character visibility hides, unobserved or
+out-of-sync scene-created field-object history, missing temporary sheets
+(including Godot's map-NPC fallback), unloaded `LoadArt` prerequisites,
+unanchored active temporary objects, missing authored playback sequences,
+unmatched rewritten `(object_id, art_tile)` pairs, unobserved rewritten
+playback start ticks, stale beam playback, sprites on a wrapping map smaller
+than 320×224, a sprite whose period-shifted alias intersects the screen outside
+`Camera::sprite_pos`'s `obj < camera / 2` seam test, and any sheet, mapping,
+frame, CRAM line or colour index the pack cannot draw (including a mounted
+vehicle whose sheet is absent). The session records the moving vehicle's
+elapsed ticks, so the same mapping is available on snapshots and observed
+draws. The Godot client keeps
+[scene visuals](../../rust/psiv-frame/src/scene.rs) alongside its music cues. A
+scene reset clears character hides, non-persistent `ObjectAnimation` entries,
+the VRAM blank and the dialogue selection. Persistent scene-created objects and
+loaded art survive until `FieldReload` or map change. Expired temporary objects
+(`frames_left == 0`) are omitted cleanly and leave any underlying map sprite
+visible.
 
 `rust/psiv-frame/tests/oracle_field.rs` replays the same `camp-root` session
 as the map check (`rust/psiv-frame/tests/support/camp_root.rs`). Every field sprite on
@@ -535,7 +637,12 @@ shows. The check fails on each of these:
 - one perturbed pixel, which it locates.
 
 Its `--nocapture` output says `field layer matched oracle frame 7675
-exactly`.
+exactly`. `oracle_field.rs` also checks the composed observed field with camp
+through `Renderer::render_field`: without the fixture pin, ordinary playback
+leaves the wanderer's 384 visible pixels uncovered and matches the other
+71,296 pixels at `rmse=0`; with `DebugCampReceiptPin::tape_22()`, all 320×224
+(71,680) pixels of frame 7675 are covered and match at `rmse=0`, while moving
+the camp cursor or perturbing a pixel breaks the match.
 
 `software_field.rs` runs on the sandbox, so hosted CI runs it:
 
@@ -551,12 +658,43 @@ exactly`.
 - In a lit copy whose sheets name their CRAM lines, a sprite draws its line
   between the base and a priority overlay; a sheet that names no line is
   refused on a live palette.
+- Mounted vehicles in a sandbox copy with synthetic vehicle sheets select
+  map-variant sheets, hide leader and follower occupants while keeping NPCs,
+  render live CRAM line 3 under the priority overlay, advance multi-frame
+  driving through landings and turns on snapshots and observed draws,
+  and restore occupants and follower freeze after dismount.
+- On a toroidal sandbox map (`id: 0`), sprites wrap across corner seams under
+  the wrapped priority overlay, while wrapping maps smaller than 320×224 and
+  sprites aliasing across the left-of-zero seam are refused.
 - Drawing changes neither the layer nor the session, and the title is
   refused.
 
+- Visible barrier beams draw their direct `walk_down` mapping between the base
+  and priority overlay while hidden beams stay omitted; missing `walk_down`,
+  missing sprites and unlined live sheets are refused.
+- Rewritten map NPCs stay refused without scene visuals, unloaded `LoadArt`,
+  unmatched `SetArtTile` overrides or unobserved play-once start ticks, and draw
+  their temporary sheet on its CRAM line while suppressing the replaced map
+  sprite once full state is present.
+- Observed scene-created temporary objects draw their packed temporary sheet on
+  its CRAM line while suppressing any underlying map sprite, advance authored
+  playback and walks, omit expired `ObjectAnimation` entries, place `$124`
+  moving platforms strictly under `z_index = 5` actors while keeping unproved
+  same-tier ties uncovered, wrap across seams with alias guards, and refuse
+  active or faulted scenes, retained character hides, missing sheets or
+  fallbacks, unloaded `LoadArt`, unanchored spawns, missing playback sequences,
+  out-of-sync scene visuals and unlined live sheets.
+
 Synthetic tests cover independent follower phases, freezing and scripted
-overrides, activity gates, direct mappings, temporary sequence selection
-and compositing overlapping sprites. The sandbox exercises an unlit palette and a chest without a sprite.
-Follower placement and visible chests still lack a session comparison.
-`Renderer::render` still refuses the camp, so the field layer is not yet
-part of a whole frame.
+overrides, activity gates, direct beam and Eclipse Torch mappings at literal
+pixel coordinates, rewritten-NPC art-tile and playback-history rules, temporary
+anchor/playback/layer/absence/lifetime decisions, mounted visibility and field
+sprite overlap ordering (`$124` plank z-tiers, feet-Y origins, history-invariant,
+tree-lifecycle and reused `temporary_nodes` ties, vehicle/NPC overlap,
+transparency, priority overlay and withheld/ambiguous preservation). The sandbox
+exercises an unlit palette and a chest without a sprite. Follower placement,
+mounted frames, sprite overlap ordering, wrapping overworlds, visible chests,
+barrier beams, rewritten NPCs, Eclipse Torch flames and scene-created temporary
+objects still lack an oracle comparison here. `Renderer::render` still refuses
+the camp on a bare session; `Renderer::render_field` composes the camp over an
+observed field.

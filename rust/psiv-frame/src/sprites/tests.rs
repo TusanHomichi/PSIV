@@ -1,10 +1,13 @@
 use std::collections::BTreeMap;
 
-use psiv_core::{Cell, Direction};
+use psiv_core::{
+    Camera, CameraBounds, CameraEdges, Cell, Direction, Driver, HOME_X, HOME_Y, ONE_PIXEL,
+    SPRITE_ORIGIN,
+};
 
 use super::{
-    clock_free_frame, mapping_frame, motion_pixel_position, npc_pixel_position, sequence_frame,
-    sequence_name, sprite_sequences,
+    clock_free_frame, mapping_frame, motion_pixel_position, npc_pixel_position, screen_anchor,
+    screen_frame_top_left, sequence_frame, sequence_name, sprite_sequences,
 };
 
 #[test]
@@ -113,4 +116,143 @@ fn a_moving_object_counts_its_half_cell_anchor_once() {
         motion_pixel_position(Cell::new(6, 9), anchor, (-16, 0)),
         built
     );
+}
+
+#[test]
+fn visibility_hides_party_occupants_while_mounted_without_hiding_npcs() {
+    use psiv_core::{CharId, GameState, PARTY_SLOTS, RetailLocation, RetailSave};
+    use psiv_data::GameData;
+    use psiv_runtime::{Button, Pad, Session};
+
+    use super::{FieldSpriteVisibility, field_vehicle};
+    use crate::scene::SceneVisuals;
+
+    let data = GameData::load(&psiv_testkit::sandbox_pack()).unwrap();
+    let mut game = GameState::new();
+    game.set_party([Some(CharId(0)), Some(CharId(1)), None, None, None]);
+    let mut session = Session::start(data)
+        .from_save(RetailSave {
+            snapshot: game.snapshot(),
+            location: RetailLocation {
+                world_index: 0,
+                map_index_2: 0x010,
+                map_index: 0x010,
+                char_x: 10 * 16,
+                char_y: 7 * 16,
+            },
+        })
+        .unwrap();
+    let mut scene = SceneVisuals::default();
+
+    // On foot: party and NPCs show, vehicle stays hidden.
+    assert_eq!(field_vehicle(session.runtime()), None);
+    let on_foot = FieldSpriteVisibility::resolve(session.runtime(), Some(&scene));
+    assert!(on_foot.field);
+    assert!(!on_foot.vehicle);
+    assert_eq!(on_foot.party, [true; PARTY_SLOTS]);
+    assert!(on_foot.follower(0, true));
+    assert!(!on_foot.follower(0, false));
+    assert!(on_foot.npc(true, false, true));
+    // Negative controls on NPC visibility flags.
+    assert!(!on_foot.npc(false, false, true));
+    assert!(!on_foot.npc(true, true, true));
+    assert!(!on_foot.npc(true, false, false));
+
+    // A scene character hide affects only that party occupant on foot.
+    scene.set_character_visible(1, false);
+    let hidden_follower = FieldSpriteVisibility::resolve(session.runtime(), Some(&scene));
+    assert!(hidden_follower.party[0]);
+    assert!(!hidden_follower.party[1]);
+    assert!(!hidden_follower.follower(0, true));
+
+    // Mounting hides leader and followers, shows vehicle, and leaves NPCs visible.
+    session.debug_mount_vehicle(1).unwrap();
+    let body = field_vehicle(session.runtime()).expect("vehicle active");
+    assert_eq!(body.index, 1);
+    assert_eq!(body.sheet, None, "unmodified sandbox has no vehicle sheets");
+    assert_eq!(body.sequence, "idle_down");
+    assert_eq!(body.anchor, (160, 96));
+    scene.set_character_visible(0, false);
+    let mounted = FieldSpriteVisibility::resolve(session.runtime(), Some(&scene));
+    assert!(mounted.field);
+    assert!(mounted.vehicle);
+    assert_eq!(mounted.party, [false; PARTY_SLOTS]);
+    assert!(!mounted.follower(0, true));
+    assert!(mounted.npc(true, false, true));
+
+    // Blanked VRAM during an active scene hides vehicle, party and NPCs together.
+    session.frame(Pad::new(Button::Speak));
+    assert!(
+        session.runtime().scene_active(),
+        "Event_GettingOffVehicle started"
+    );
+    scene.set_vram_blanked(true);
+    let blanked = FieldSpriteVisibility::resolve(session.runtime(), Some(&scene));
+    assert!(!blanked.field);
+    assert!(!blanked.vehicle);
+    assert_eq!(blanked.party, [false; PARTY_SLOTS]);
+    assert!(!blanked.npc(true, false, true));
+    scene.set_vram_blanked(false);
+    let unblanked = FieldSpriteVisibility::resolve(session.runtime(), Some(&scene));
+    assert!(unblanked.field);
+    assert!(unblanked.vehicle);
+    assert!(unblanked.npc(true, false, true));
+}
+
+#[test]
+fn screen_anchor_and_frame_top_left_follow_clamped_and_wrapping_cameras() {
+    let clamped_bounds = CameraBounds {
+        width: 640,
+        height: 320,
+        edges: CameraEdges::Clamped,
+    };
+    let mut clamped = Camera::new(clamped_bounds);
+    clamped.set_position(100, 50);
+    assert_eq!(screen_anchor(&clamped, (252, 138)), (152, 88));
+    assert_eq!(
+        screen_frame_top_left(&clamped, (8, 24), (252, 138)),
+        (144, 64)
+    );
+
+    let wrap_bounds = CameraBounds {
+        width: 4096,
+        height: 4096,
+        edges: CameraEdges::Wrapping,
+    };
+    let mut wrapped = Camera::new(wrap_bounds);
+    wrapped.set_position(4000, 200);
+    let (sx, sy) = wrapped.sprite_pos(16 * ONE_PIXEL, 288 * ONE_PIXEL);
+    assert_eq!(
+        screen_anchor(&wrapped, (16, 288)),
+        (sx - SPRITE_ORIGIN, sy - SPRITE_ORIGIN)
+    );
+    assert_eq!(screen_anchor(&wrapped, (16, 288)), (112, 88));
+    assert_eq!(
+        screen_frame_top_left(&wrapped, (8, 24), (16, 288)),
+        (104, 64)
+    );
+
+    // Standing on cell y = 0 shifts the anchor to y = -16, wrapping across the top seam.
+    let placed = Camera::placed_on(Driver::at_cell(Cell::new(10, 0)), wrap_bounds);
+    assert_eq!(placed.position(), (8, 3992));
+    let anchor = npc_pixel_position(Cell::new(10, 0), (0, 0));
+    assert_eq!(anchor, (160, -16));
+    assert_eq!(screen_anchor(&placed, anchor), (HOME_X, HOME_Y));
+    assert_eq!(
+        screen_frame_top_left(&placed, (8, 24), anchor),
+        (HOME_X - 8, HOME_Y - 24)
+    );
+
+    // Corner seam with clipped frame origin.
+    wrapped.set_position(4088, 4080);
+    assert_eq!(screen_anchor(&wrapped, (0, 0)), (8, 16));
+    assert_eq!(screen_frame_top_left(&wrapped, (8, 24), (0, 0)), (0, -8));
+
+    // Empty wrapping extent falls back to plain subtraction without dividing by zero.
+    let empty = Camera::new(CameraBounds {
+        width: 0,
+        height: 0,
+        edges: CameraEdges::Wrapping,
+    });
+    assert_eq!(screen_anchor(&empty, (48, 32)), (48, 32));
 }

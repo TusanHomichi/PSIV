@@ -310,6 +310,7 @@ pub struct VehicleState {
     previous_standing: u8,
     step: Option<VehicleStep>,
     action_latched: bool,
+    motion_ticks: u64,
 }
 
 impl VehicleState {
@@ -326,6 +327,7 @@ impl VehicleState {
             previous_standing: standing_collision(map, cell),
             step: None,
             action_latched: false,
+            motion_ticks: 0,
         })
     }
 
@@ -400,9 +402,31 @@ impl VehicleState {
         }
     }
 
+    /// Consecutive field ticks on which this body moved, including the
+    /// landing. Unlike `is_moving`, this remains nonzero on the last tick of
+    /// a step. It describes motion only and never gates input or encounters.
+    #[must_use]
+    pub const fn motion_ticks(self) -> u64 {
+        self.motion_ticks
+    }
+
     /// Ticks input through vehicle movement, collision, transitions and
     /// dismount. One call represents one field frame.
     pub fn tick(&mut self, map: &FieldMap, input: Input) -> Vec<VehicleEffect> {
+        // FieldObj_VehicleMove ($0478CA) is bypassed during an existing
+        // step. Even a released direction carries through the landing. The
+        // next stationary/blocked call ($04793C/$047982) returns to rest.
+        let in_step = self.is_moving();
+        let effects = self.advance(map, input);
+        self.motion_ticks = if in_step || self.is_moving() {
+            self.motion_ticks.saturating_add(1)
+        } else {
+            0
+        };
+        effects
+    }
+
+    fn advance(&mut self, map: &FieldMap, input: Input) -> Vec<VehicleEffect> {
         let mut effects = Vec::new();
         let action = input.is_action();
         let action_edge = action && !self.action_latched;
@@ -492,6 +516,7 @@ impl VehicleState {
         self.previous_standing = standing_collision(map, cell);
         self.step = None;
         self.action_latched = false;
+        self.motion_ticks = 0;
         true
     }
 }
@@ -660,6 +685,41 @@ mod tests {
         assert_eq!(state.step_timing(), Some((8, 0x0400)));
         state.tick(&map, Input::Direction(Direction::Right));
         assert_eq!(state.render_offset_16ths(), (4, 0));
+    }
+
+    #[test]
+    fn motion_includes_landings_and_turns_until_a_stopped_or_blocked_tick() {
+        let ground = map(vec![0; 64]);
+        let mut state = VehicleState::new(&ground, 1, Cell::new(2, 2), Direction::Down).unwrap();
+        let right = Input::Direction(Direction::Right);
+        for tick in 1..=24 {
+            let input = match tick {
+                1..=8 | 17 => right,
+                9..=16 => Input::Direction(Direction::Left),
+                _ => Input::Neutral,
+            };
+            let effects = state.tick(&ground, input);
+            assert_eq!(state.motion_ticks(), tick);
+            assert_eq!(state.is_moving(), tick % 8 != 0);
+            assert_eq!(
+                effects
+                    .iter()
+                    .any(|e| matches!(e, VehicleEffect::StepCompleted { .. })),
+                tick % 8 == 0
+            );
+        }
+        state.tick(&ground, Input::Neutral);
+        assert_eq!(state.motion_ticks(), 0);
+        for tick in 1..=8 {
+            state.tick(&ground, right);
+            assert_eq!(state.motion_ticks(), tick);
+        }
+        state.tick(&map(vec![8; 64]), right);
+        assert_eq!(state.motion_ticks(), 0);
+        state.tick(&ground, right);
+        assert_eq!(state.motion_ticks(), 1);
+        assert!(state.enter_map(&ground, Cell::new(4, 4), Direction::Left));
+        assert_eq!(state.motion_ticks(), 0);
     }
 
     /// A battle starts the vehicle at its static HP whatever the saved record

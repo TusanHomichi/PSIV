@@ -172,6 +172,25 @@ fn a_frame_covers_each_cell_once_with_its_role() {
 }
 
 #[test]
+fn window_line_recolor_skips_index_zero_and_leaves_unmatched_rgb_unchanged() {
+    use psiv_data::color::cram_rgb;
+    let mut baked = [0u16; 16];
+    for (index, word) in baked.iter_mut().enumerate().skip(2) {
+        *word = ((index as u16) << 1) | 0x0200;
+    }
+    // Index 0 and index 1 share black, as `Pal_Init_Line_3` does.
+    let mut live = baked;
+    live[0] = 0x0E00;
+    live[1] = 0x000E;
+    live[5] = 0x00E0;
+    let line = super::WindowLine { baked, live };
+    assert_eq!(line.recolor([0, 0, 0]), cram_rgb(0x000E));
+    assert_eq!(line.recolor(cram_rgb(baked[5])), cram_rgb(0x00E0));
+    assert_eq!(line.recolor(cram_rgb(baked[7])), cram_rgb(baked[7]));
+    assert_eq!(line.recolor([12, 34, 56]), [12, 34, 56]);
+}
+
+#[test]
 fn clipping_preserves_the_original_roles_and_order() {
     for cols in 2..=8 {
         for rows in 2..=6 {
