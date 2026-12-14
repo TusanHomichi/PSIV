@@ -20,6 +20,7 @@ pub mod event_census;
 pub mod feature_map;
 pub mod flake_coverage;
 pub mod float_guard;
+pub mod gate_docs;
 pub mod godot_pins;
 pub mod issues;
 mod lanes;
@@ -70,8 +71,8 @@ impl Report {
 /// rules, the code paths, the citations (against `disasm`, default the local
 /// disassembly), the cartridge tables (against `pack`, default the local
 /// runtime pack), the feature map with the guides' serial form, the Godot
-/// download pins, and the event census (against the local ROM). Err when the
-/// pack's enemy table cannot be read.
+/// download pins, the gate documentation agreement, and the event census
+/// (against the local ROM). Err when the pack's enemy table cannot be read.
 pub fn docs_report(
     root: &Path,
     files: &[String],
@@ -92,6 +93,8 @@ pub fn docs_report(
     problems.extend(map_report.problems);
     let pins_report = godot_pins::report(root, own);
     problems.extend(pins_report.problems);
+    let gate_report = gate_docs::report(root, own);
+    problems.extend(gate_report.problems);
     let census = event_census::report(root, &event_census::Paths::new(root, None, disasm), own);
     problems.extend(census.problems);
     let checked = format!(
@@ -107,6 +110,7 @@ pub fn docs_report(
     summary.extend(pack_report.summary);
     summary.extend(map_report.summary);
     summary.extend(pins_report.summary);
+    summary.extend(gate_report.summary);
     summary.extend(census.summary);
     summary.push(checked);
     Ok(Report { problems, summary })
