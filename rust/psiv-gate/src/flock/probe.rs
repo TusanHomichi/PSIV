@@ -67,7 +67,7 @@ pub struct HeldLock {
     pub pid: Option<u32>,
     /// Kernel `fl_pid` printed in the lock record (original acquirer; may
     /// differ from `pid` for an inherited or orphaned descriptor, or be `None`
-    /// for cross-namespace `-1`).
+    /// when the kernel reports `-1` or fdinfo reports `0`).
     pub lock_pid: Option<u32>,
     pub device: DeviceId,
     pub inode: u64,

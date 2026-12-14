@@ -486,16 +486,24 @@ fn synthetic_held_here_btrfs_bind_mount_orphan_and_no_fd_stat() {
     // Neither an unlocked fd nor a lock on the directory's foreign mount counts.
     assert!(!env.held_here(&lock).unwrap());
 
-    // Now place a lock on the file's own mount device with a dead/cross-namespace fl_pid (-1).
-    fs::write(
-        fdinfo_dir.join("6"),
-        format!(
-            "pos:\t0\nlock:\t1: FLOCK ADVISORY READ -1 {}:{lock_ino} 0 EOF\n",
-            mount_dev.to_hex_string()
-        ),
-    )
-    .unwrap();
-    assert!(env.held_here(&lock).unwrap());
+    // A reaped or out-of-namespace acquirer can have a zero PID in fdinfo.
+    // The fd owner remains identifiable, even with no global record.
+    for printed in ["-1", "0"] {
+        fs::write(
+            fdinfo_dir.join("6"),
+            format!(
+                "pos:\t0\nlock:\t1: FLOCK ADVISORY READ {printed} {}:{lock_ino} 0 EOF\n",
+                mount_dev.to_hex_string()
+            ),
+        )
+        .unwrap();
+        assert!(env.held_here(&lock).unwrap(), "fdinfo PID {printed}");
+        let holders = env.held_by_pid(self_pid, &lock).unwrap();
+        assert_eq!(holders.len(), 1);
+        assert_eq!(holders[0].pid, Some(self_pid));
+        assert_eq!(holders[0].lock_pid, None);
+        assert_eq!(holders[0].mode, LockMode::Read);
+    }
 }
 
 #[cfg(unix)]

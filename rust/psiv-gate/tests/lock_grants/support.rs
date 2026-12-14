@@ -142,6 +142,33 @@ pub struct GrantChild {
     parent_sock: Option<OwnedFd>,
 }
 
+/// Keep the grant sender's PID assigned while observing its kernel wait
+/// queue. In a PID namespace /proc/locks omits both the lock and all its
+/// waiters once the original acquirer is reaped. The grant is transferred
+/// over the real socket and the receiver owns the descriptors as usual.
+pub struct BlockingGate {
+    sender: GrantChild,
+    held: ReceivedGrant,
+}
+
+impl BlockingGate {
+    pub fn acquire(cmd: Command) -> Self {
+        let mut sender = GrantChild::spawn(cmd);
+        let held = sender
+            .recv_grant_bounded(TIMEOUT)
+            .expect("receive gate grant");
+        assert_eq!(held.grant.lock_class, "gate");
+        assert_eq!(held.grant.count, 1);
+        Self { sender, held }
+    }
+
+    pub fn release(mut self) {
+        let out = self.sender.wait_with_output(TIMEOUT);
+        assert!(out.status.success(), "gate sender failed: {out:?}");
+        self.held.fds.close_all();
+    }
+}
+
 impl GrantChild {
     /// Append a connected `SOCK_SEQPACKET` fd to `cmd` and spawn it.
     pub fn spawn(mut cmd: Command) -> Self {

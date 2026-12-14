@@ -33,6 +33,7 @@ const HELPER_ENV: &str = "PSIV_FLOCK_TEST_HELPER";
 const LOCK_ENV: &str = "PSIV_FLOCK_TEST_LOCK";
 const ALIAS_ENV: &str = "PSIV_FLOCK_TEST_ALIAS";
 const MODE_ENV: &str = "PSIV_FLOCK_TEST_MODE";
+const INHERITED_FD_ENV: &str = "PSIV_FLOCK_TEST_INHERITED_FD";
 const DEAD_PARENT_ENV: &str = "PSIV_FLOCK_TEST_DEAD_PARENT";
 const OUT_ENV: &str = "PSIV_FLOCK_TEST_OUT";
 
@@ -67,19 +68,32 @@ fn open_and_lock(path: &Path, shared: bool) -> File {
     file
 }
 
-fn wait_until_orphaned(dead_parent: u32) {
+// Read the actual kernel field independently of the parser under test.
+// In a child PID namespace Linux prints zero once the acquirer is reaped.
+// In the initial namespace it can still print the saved PID.
+fn orphan_acquirer(dead_parent: u32) -> Option<u32> {
     let deadline = Instant::now() + TIMEOUT;
-    loop {
-        let parents = ancestor_pids(std::process::id(), AncestorScope::ExcludeSelf).unwrap();
-        if parents.first().copied() != Some(dead_parent) {
-            return;
-        }
+    let proc = Path::new("/proc").join(dead_parent.to_string());
+    while proc.try_exists().unwrap() {
         assert!(
             Instant::now() < deadline,
-            "child was never reparented away from exited parent {dead_parent}"
+            "parent {dead_parent} was never reaped"
         );
         thread::sleep(Duration::from_millis(10));
     }
+    let parents = ancestor_pids(std::process::id(), AncestorScope::ExcludeSelf).unwrap();
+    assert!(!parents.contains(&dead_parent));
+    let fd: i32 = env::var(INHERITED_FD_ENV).unwrap().parse().unwrap();
+    let raw = fs::read_to_string(format!("/proc/self/fdinfo/{fd}")).unwrap();
+    let line = raw.lines().find_map(|s| s.strip_prefix("lock:")).unwrap();
+    let pid: u32 = line
+        .split_ascii_whitespace()
+        .nth(4)
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(pid == 0 || pid == dead_parent, "{line}");
+    (pid != 0).then_some(pid)
 }
 
 fn read_tagged_line(child: &mut Child, prefix: &str) -> String {
@@ -255,6 +269,7 @@ fn helper() {
             let _child = helper_cmd("orphan_self_child")
                 .env(LOCK_ENV, &lock)
                 .env(OUT_ENV, &out_path)
+                .env(INHERITED_FD_ENV, file.as_raw_fd().to_string())
                 .env(DEAD_PARENT_ENV, std::process::id().to_string())
                 .spawn()
                 .unwrap();
@@ -265,13 +280,14 @@ fn helper() {
             let lock = PathBuf::from(env::var_os(LOCK_ENV).unwrap());
             let out_path = PathBuf::from(env::var_os(OUT_ENV).unwrap());
             let dead_parent: u32 = env::var(DEAD_PARENT_ENV).unwrap().parse().unwrap();
-            wait_until_orphaned(dead_parent);
+            let expected = orphan_acquirer(dead_parent);
             let my_pid = std::process::id();
             let fd_locks = fdinfo_locks(&lock).unwrap();
             let all_locks = held_locks(&lock, ProcLocksRead::Always).unwrap();
             let report = json!({
                 "child_pid": my_pid,
                 "dead_parent": dead_parent,
+                "reported_acquirer": expected,
                 "held_here": held_here(&lock).unwrap(),
                 "fdinfo": fd_locks.iter().map(|h| json!({
                     "pid": h.pid, "lock_pid": h.lock_pid, "write": h.mode.is_write(),
@@ -295,6 +311,7 @@ fn helper() {
             let _child = helper_cmd("orphan_parent_middle")
                 .env(LOCK_ENV, &lock)
                 .env(OUT_ENV, &out_path)
+                .env(INHERITED_FD_ENV, file.as_raw_fd().to_string())
                 .env(DEAD_PARENT_ENV, std::process::id().to_string())
                 .spawn()
                 .unwrap();
@@ -304,7 +321,7 @@ fn helper() {
             let lock = PathBuf::from(env::var_os(LOCK_ENV).unwrap());
             let out_path = PathBuf::from(env::var_os(OUT_ENV).unwrap());
             let dead_gp: u32 = env::var(DEAD_PARENT_ENV).unwrap().parse().unwrap();
-            wait_until_orphaned(dead_gp);
+            let expected = orphan_acquirer(dead_gp);
             // Set CLOEXEC on every inherited fd >= 3 before spawning grandchild so the
             // grandchild does NOT inherit the locked fd; only this orphaned parent holds it.
             for entry in fs::read_dir("/proc/self/fd").unwrap().flatten() {
@@ -321,7 +338,7 @@ fn helper() {
             assert!(out.status.success(), "{out:?}");
             let mut report = parse_json_line(&out.stdout);
             report["orphan_parent_pid"] = json!(std::process::id());
-            report["dead_gp"] = json!(dead_gp);
+            report["reported_acquirer"] = json!(expected);
             let tmp = out_path.with_extension("tmp");
             fs::write(&tmp, report.to_string()).unwrap();
             fs::rename(&tmp, &out_path).unwrap();
@@ -678,9 +695,10 @@ fn live_orphaned_self_and_orphaned_parent_wrapper_are_detected() {
     assert_eq!(v1["held_here"], true, "{v1}");
     let fdinfo = v1["fdinfo"].as_array().unwrap();
     assert!(
-        fdinfo
-            .iter()
-            .any(|h| h["pid"] == child_pid && h["lock_pid"] == dead_parent),
+        fdinfo.iter().any(|h| h["pid"] == child_pid
+            && h["lock_pid"] == v1["reported_acquirer"]
+            && h["source"] == "Fdinfo"
+            && h["write"] == true),
         "fdinfo must attribute orphaned lock to live child: {v1}"
     );
     let all = v1["held_locks"].as_array().unwrap();
@@ -695,7 +713,7 @@ fn live_orphaned_self_and_orphaned_parent_wrapper_are_detected() {
 
     // 2. Orphaned parent wrapper: GP acquires inheritable lock, spawns P, GP exits,
     // P becomes orphaned and spawns grandchild C with O_CLOEXEC.
-    // /proc/locks only knows dead GP (not an ancestor of C!), yet C detects live P via fdinfo!
+    // The global record may be hidden. The descriptor must identify P in either namespace.
     let out2 = tmp.path().join("orphan-parent.json");
     let status = helper_cmd("orphan_parent_spawner")
         .env(LOCK_ENV, &lock)
@@ -714,11 +732,10 @@ fn live_orphaned_self_and_orphaned_parent_wrapper_are_detected() {
     let v2: Value = serde_json::from_str(&fs::read_to_string(&out2).unwrap()).unwrap();
     assert_eq!(v2["held_here"], false, "{v2}");
     let orphan_parent = v2["orphan_parent_pid"].as_u64().unwrap();
-    let dead_gp = v2["dead_gp"].as_u64().unwrap();
     let excl = v2["exclude_self"].as_array().unwrap();
     assert_eq!(excl.len(), 1, "expected orphaned parent holder: {v2}");
     assert_eq!(excl[0]["pid"], orphan_parent, "{v2}");
-    assert_eq!(excl[0]["lock_pid"], dead_gp, "{v2}");
+    assert_eq!(excl[0]["lock_pid"], v2["reported_acquirer"], "{v2}");
     assert_eq!(excl[0]["source"], "Fdinfo", "{v2}");
 }
 

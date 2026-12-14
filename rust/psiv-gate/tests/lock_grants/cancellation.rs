@@ -11,7 +11,7 @@ use crate::probes::{
     wait_for_kernel_waiter, wait_for_queued,
 };
 use crate::support::{
-    GrantChild, acquire_cmd, gate_lock_cmd, independent_holder, list_files,
+    BlockingGate, GrantChild, acquire_cmd, gate_lock_cmd, independent_holder, list_files,
     spawn_pdeathsig_client_proxy, wait_for_locked_wait_files, wait_until_pid_dead_and_unblocked,
 };
 use nix::sys::signal::Signal;
@@ -165,8 +165,7 @@ fn closed_client_socket_mid_wait_releases_locks_on_epipe_and_unblocks_next_waite
 
     // Part B: `lock gate-lock --wait`.
     let gate_path = fx.root().join("build").join("gate").join(".lock");
-    let (gate_holder, _) =
-        GrantChild::spawn(gate_lock_cmd(&gate_path, false, &[])).recv_grant_ok(TIMEOUT);
+    let gate_holder = BlockingGate::acquire(gate_lock_cmd(&gate_path, false, &[]));
 
     let mut gate_abandoned = GrantChild::spawn(gate_lock_cmd(
         &gate_path,
@@ -181,7 +180,7 @@ fn closed_client_socket_mid_wait_releases_locks_on_epipe_and_unblocks_next_waite
     // Close the client socket while waiting, then release the holder so this
     // sole waiter acquires, observes EPIPE on send_grant, and frees the lock.
     gate_abandoned.close_client_socket();
-    gate_holder.fds.close_all();
+    gate_holder.release();
 
     let gate_abandoned_out = gate_abandoned.wait_with_output(TIMEOUT);
     assert_eq!(
@@ -256,8 +255,7 @@ fn sigterm_cancellation_mid_wait_unblocks_queue_and_releases_wait_files() {
     fs::create_dir_all(&gate_waits).expect("create gate waits dir");
     let gate_waits_str = gate_waits.to_string_lossy().into_owned();
     let gate_path = fx.root().join("build").join("gate").join(".lock");
-    let (gate_holder, _) =
-        GrantChild::spawn(gate_lock_cmd(&gate_path, false, &[])).recv_grant_ok(TIMEOUT);
+    let gate_holder = BlockingGate::acquire(gate_lock_cmd(&gate_path, false, &[]));
 
     let mut gate_victim = GrantChild::spawn(gate_lock_cmd(
         &gate_path,
@@ -280,7 +278,7 @@ fn sigterm_cancellation_mid_wait_unblocks_queue_and_releases_wait_files() {
         "cancelled gate-lock's PROJ_WAIT_DIR file must immediately stop being flocked"
     );
 
-    gate_holder.fds.close_all();
+    gate_holder.release();
     crate::support::assert_released(&gate_path);
 }
 
@@ -335,8 +333,7 @@ fn client_death_triggers_pdeathsig_for_waiting_acquire_and_gate_lock() {
     let gate_path = fx.root().join("build").join("gate").join(".lock");
     let gate_str = gate_path.to_string_lossy().into_owned();
 
-    let (gate_holder, _) =
-        GrantChild::spawn(gate_lock_cmd(&gate_path, false, &[])).recv_grant_ok(TIMEOUT);
+    let gate_holder = BlockingGate::acquire(gate_lock_cmd(&gate_path, false, &[]));
     let (mut gate_proxy, gate_waiter_pid) = spawn_pdeathsig_client_proxy(
         &["gate-lock", "--lock-file", gate_str.as_str(), "--wait"],
         &[(RUNNER_WAIT_ENV, gate_waits_str.as_str())],
@@ -352,6 +349,6 @@ fn client_death_triggers_pdeathsig_for_waiting_acquire_and_gate_lock() {
         "dead client's gate-lock waiter must release its PROJ_WAIT_DIR flock"
     );
 
-    gate_holder.fds.close_all();
+    gate_holder.release();
     crate::support::assert_released(&gate_path);
 }

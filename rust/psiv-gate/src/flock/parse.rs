@@ -75,8 +75,8 @@ impl LockMode {
 /// One parsed `FLOCK ADVISORY` line from `/proc/locks` or `fdinfo`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ParsedLock {
-    /// The `fl_pid` printed by the kernel (`None` when the kernel prints `-1`,
-    /// e.g. for a lock acquired in another PID namespace).
+    /// The original acquirer when the kernel can identify it. A descriptor
+    /// can outlive that PID or be held in a different PID namespace.
     pub lock_pid: Option<u32>,
     pub device: DeviceId,
     pub inode: u64,
@@ -114,10 +114,7 @@ fn parse_flock_records(
 ) -> Vec<ParsedLock> {
     let mut records = Vec::new();
     for line in bytes.split(|&b| b == b'\n') {
-        let Some(rest) = line.strip_prefix(prefix) else {
-            continue;
-        };
-        if let Some(record) = parse_single_flock_line(rest, want_waiters) {
+        if let Some(record) = parse_single_flock_line(line, prefix, want_waiters) {
             if devices.is_some_and(|allowed| !allowed.contains(&record.device)) {
                 continue;
             }
@@ -127,8 +124,8 @@ fn parse_flock_records(
     records
 }
 
-fn parse_single_flock_line(line: &[u8], want_waiters: bool) -> Option<ParsedLock> {
-    let mut fields = split_ascii_whitespace(line);
+fn parse_single_flock_line(line: &[u8], prefix: &[u8], want_waiters: bool) -> Option<ParsedLock> {
+    let mut fields = split_ascii_whitespace(line.strip_prefix(prefix)?);
     let serial = fields.next()?;
     if !is_lock_serial(serial) {
         return None;
@@ -156,7 +153,7 @@ fn parse_single_flock_line(line: &[u8], want_waiters: bool) -> Option<ParsedLock
         b"READ" => LockMode::Read,
         _ => return None,
     };
-    let lock_pid = parse_lock_pid(fields.next()?)?;
+    let lock_pid = parse_lock_pid(fields.next()?, prefix == b"lock:")?;
     let (device, inode) = parse_hex_device_inode(fields.next()?)?;
     Some(ParsedLock {
         lock_pid,
@@ -179,10 +176,11 @@ fn is_lock_serial(field: &[u8]) -> bool {
     !digits.is_empty() && digits.iter().all(u8::is_ascii_digit)
 }
 
-/// Returns `Some(Some(pid))` for a positive PID, `Some(None)` for the kernel's
-/// `-1` unmapped-PID sentinel, and `None` for invalid tokens.
-fn parse_lock_pid(field: &[u8]) -> Option<Option<u32>> {
-    if field == b"-1" {
+/// Linux lock_get_status emits 0 for an invisible acquirer in fdinfo.
+/// locks_show filters such records out of /proc/locks. Preserve the fd
+/// owner's lock without ever treating PID 0 as an owner.
+fn parse_lock_pid(field: &[u8], fdinfo: bool) -> Option<Option<u32>> {
+    if field == b"-1" || (fdinfo && field == b"0") {
         return Some(None);
     }
     if field.is_empty() || !field.iter().all(u8::is_ascii_digit) {

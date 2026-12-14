@@ -6,8 +6,8 @@
 use crate::harness::{LockFixture, RUNNER_WAIT_ENV, TIMEOUT};
 use crate::probes::{LockState, is_flock_held, probe_lock_state, wait_for_kernel_waiter};
 use crate::support::{
-    GrantChild, WorktreeFixture, assert_cloexec, fd_flock_mode, gate_lock_cmd, list_files,
-    spawn_raw_holder, wait_for_locked_wait_files,
+    BlockingGate, GrantChild, WorktreeFixture, assert_cloexec, fd_flock_mode, gate_lock_cmd,
+    list_files, spawn_raw_holder, wait_for_locked_wait_files,
 };
 use psiv_gate::flock::LockMode;
 use psiv_gate::lock_reporting::{GATE_LOCK_RUNNER_LABEL, gate_refusal_line, gate_wait_line};
@@ -111,8 +111,7 @@ fn gate_lock_wait_reports_on_stdout_tracks_proj_wait_dir_and_grants_on_release()
     fs::create_dir_all(&waits).expect("create waits dir");
     let waits_str = waits.to_string_lossy().into_owned();
 
-    let (first, _) =
-        GrantChild::spawn(gate_lock_cmd(&gate_path, false, &[])).recv_grant_ok(TIMEOUT);
+    let first = BlockingGate::acquire(gate_lock_cmd(&gate_path, false, &[]));
 
     let mut waiter = GrantChild::spawn(gate_lock_cmd(
         &gate_path,
@@ -137,7 +136,7 @@ fn gate_lock_wait_reports_on_stdout_tracks_proj_wait_dir_and_grants_on_release()
         "waiter must stay blocked while gate lock is held"
     );
 
-    first.fds.close_all();
+    first.release();
     let (second, out) = waiter.recv_grant_ok(TIMEOUT);
     assert!(
         out.stderr.is_empty(),
@@ -183,7 +182,7 @@ fn gate_lock_refuses_and_waits_across_linked_worktrees() {
 
     let mut main_cmd = gate_lock_cmd(&main_gate, false, &[]);
     main_cmd.current_dir(&repo.main);
-    let (main_grant, _) = GrantChild::spawn(main_cmd).recv_grant_ok(TIMEOUT);
+    let main_grant = BlockingGate::acquire(main_cmd);
 
     // Non-waiting gate-lock from linked worktree refuses and names holder PID.
     let mut refuse_cmd = gate_lock_cmd(&worktree_gate, false, &[]);
@@ -209,7 +208,7 @@ fn gate_lock_refuses_and_waits_across_linked_worktrees() {
     wait_for_kernel_waiter(&main_gate, waiter.pid(), TIMEOUT);
     assert!(waiter.is_alive());
 
-    main_grant.fds.close_all();
+    main_grant.release();
     let (worktree_grant, out) = waiter.recv_grant_ok(TIMEOUT);
     assert!(out.stderr.is_empty(), "stderr={:?}", out.stderr);
     assert_eq!(worktree_grant.grant.path, main_gate);
