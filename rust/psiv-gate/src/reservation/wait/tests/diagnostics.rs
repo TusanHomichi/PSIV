@@ -10,8 +10,8 @@ use super::{
     CaptureSink, TEST_TIMEOUT, base_runtime, dir_files, file_is_flocked, hold_raw_lock,
     open_fd_targets, queue_entry_names, wait_until,
 };
-use psiv_gate::admission::{LockClass, MainLockMode, Need, Queue, QueueRank, mutex_path};
-use psiv_gate::lock_reporting::{
+use crate::admission::{LockClass, MainLockMode, Need, Queue, QueueRank, mutex_path};
+use crate::lock_reporting::{
     BoundedWriter, DEFAULT_COMMAND_CHARS, DEFAULT_REFRESH_INTERVAL, HolderObservation,
     HolderObserver, LockOwner, OwnerReadPolicy, ProcessMetadata, Snapshot,
     observe_holders_excluding,

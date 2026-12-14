@@ -11,17 +11,16 @@ use self::blocker::{Blocker, LockFn, lock_blocking};
 use self::parent_check::{
     PARENT_RECHECK_INTERVAL, ParentCheck, ParentProbeFn, live_raw_flock_parent,
 };
-use psiv_gate::admission::{
+use crate::admission::{
     Admission, AdmissionError, Grant, HeadRetryOutcome, HolderObservation as AdmissionObservation,
     Need, Queue, QueuePosition, QueueRank, RetryOutcome, Waiter, try_own_or_wait,
 };
-use psiv_gate::flock;
-use psiv_gate::lock_reporting::{
+use crate::flock;
+use crate::lock_reporting::{
     BoundedWriter, DEFAULT_REFRESH_INTERVAL, DEFAULT_WAIT_REPORT_INTERVAL, DEFAULT_WRITE_TIMEOUT,
     HeavyWaitReporter, HolderObservation as ReportedHolder, NativeChannel, QueueSummary,
-    RUNNER_WAIT_ENV, RunnerWait, Snapshot, WaitRank, heavy_lock_runner_label, waiter_description,
+    RunnerWait, Snapshot, WaitRank, heavy_lock_runner_label, waiter_description,
 };
-use std::env;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -29,7 +28,7 @@ use std::time::{Duration, Instant};
 
 /// The outer gate lock follows the same EINTR policy as a heavy queue head.
 pub(super) fn lock_exclusive(file: &std::fs::File) -> io::Result<()> {
-    lock_blocking(file, psiv_gate::admission::MainLockMode::Exclusive)
+    lock_blocking(file, crate::admission::MainLockMode::Exclusive)
 }
 
 /// Poll interval for queue displacement, async parent-check polling, and
@@ -39,7 +38,7 @@ const CANCEL_SLEEP_STEP: Duration = Duration::from_millis(25);
 
 /// Failure modes for cancellable heavy-lock acquisition.
 #[derive(Debug)]
-pub(crate) enum WaitError {
+pub(super) enum WaitError {
     Refused(String),
     Cancelled,
 }
@@ -58,16 +57,14 @@ type ShouldStopFn = Box<dyn Fn() -> bool + Send>;
 /// Preconditions enforced by the caller: `path` is absolute, its parent
 /// directory exists, environment caps are validated, and nested-hold handling
 /// (`PSIV_HEAVY_LOCK_HELD`) has already run.
-pub(crate) fn acquire_with_channel(
+pub(super) fn acquire_with_channel(
     path: &Path,
     need: Need,
     rank: QueueRank,
     channel: NativeChannel,
+    runner_wait_dir: Option<PathBuf>,
     should_stop: ShouldStopFn,
 ) -> Result<Grant, WaitError> {
-    let runner_wait_dir = env::var_os(RUNNER_WAIT_ENV)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from);
     let runtime = WaitRuntime {
         poll_interval: POLL_INTERVAL,
         report_interval: DEFAULT_WAIT_REPORT_INTERVAL,

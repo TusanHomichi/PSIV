@@ -10,14 +10,10 @@ mod lanes;
 mod preflight;
 mod supervise;
 
-use crate::lock_cli::{
-    self, ObtainError, Reservation,
-    gate_lock::{GateLock, GateLockError},
-};
 use lanes::Record;
 use psiv_gate::admission::LockClass;
-use psiv_gate::flock::{self, AncestorScope};
 use psiv_gate::locations::LockPaths;
+use psiv_gate::reservation::{self, GateLock, GateLockError, ObtainError, Reservation};
 use psiv_gate::tree_rss::format_utc;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -394,33 +390,6 @@ fn same_lock_target(gate_canonical: &Path, gate_inode: (u64, u64), heavy_path: &
     false
 }
 
-fn validate_nested_exclusive_ancestor(heavy_path: &Path) -> Result<(), GateError> {
-    let is_regular = fs::metadata(heavy_path).is_ok_and(|meta| meta.is_file());
-    if !is_regular {
-        return Err(GateError::Refused(format!(
-            "heavy lock {}: marked held ({}) without an exclusive ancestor lock",
-            heavy_path.display(),
-            lock_cli::HELD
-        )));
-    }
-    let holders =
-        flock::ancestor_holders(heavy_path, std::process::id(), AncestorScope::ExcludeSelf)
-            .map_err(|err| {
-                GateError::Refused(format!(
-                    "cannot verify nested heavy lock {}: {err}",
-                    heavy_path.display()
-                ))
-            })?;
-    if !holders.iter().any(|holder| holder.mode.is_write()) {
-        return Err(GateError::Refused(format!(
-            "heavy lock {}: marked held ({}) without an exclusive ancestor lock",
-            heavy_path.display(),
-            lock_cli::HELD
-        )));
-    }
-    Ok(())
-}
-
 fn is_stopped() -> bool {
     supervise::stopped().ok().flatten().is_some()
 }
@@ -458,16 +427,12 @@ fn run_gate(
 
     // Under a heavy holder the heavy lock is already taken, so waiting on the
     // outer gate lock would invert the lock order and could deadlock: refuse.
-    let nested_marker = lock_cli::is_heavy_lock_marked(&paths.heavy);
-    let gate_lock = lock_cli::gate_lock::acquire_file(
-        &paths.gate,
-        opts.wait && !nested_marker,
-        Some(&is_stopped),
-    )
-    .map_err(|err| match err {
-        GateLockError::Refused(msg) => GateError::Refused(msg),
-        GateLockError::Cancelled => GateError::Stopped,
-    })?;
+    let nested_marker = reservation::is_heavy_lock_marked(&paths.heavy);
+    let gate_lock = GateLock::acquire(&paths.gate, opts.wait && !nested_marker, Some(&is_stopped))
+        .map_err(|err| match err {
+            GateLockError::Refused(msg) => GateError::Refused(msg),
+            GateLockError::Cancelled => GateError::Stopped,
+        })?;
     let gate_inode = regular_lock_identity(&gate_lock.path, gate_lock.file.metadata())?;
 
     if same_lock_target(&gate_lock.path, gate_inode, &paths.heavy) {
@@ -477,7 +442,7 @@ fn run_gate(
         )));
     }
 
-    let heavy = lock_cli::obtain_for_gate(
+    let heavy = Reservation::obtain_for_gate(
         &paths.heavy,
         matches!(tier, Tier::Full),
         Box::new(is_stopped),
@@ -500,7 +465,6 @@ fn run_gate(
                 gate_lock.path.display()
             )));
         }
-        validate_nested_exclusive_ancestor(heavy.path())?;
     } else {
         let primary = heavy.primary_file().ok_or_else(|| {
             GateError::Refused("gate refuses to start: missing exclusive heavy lock handle".into())
@@ -528,13 +492,16 @@ fn run_gate(
     let cores = preflight::available_cores();
     let jobs = preflight::cargo_parallelism(cores);
     let mut child_env = preflight::gate_environment(env::vars_os(), cores);
-    child_env.insert(OsString::from(lock_cli::HELD), heavy_path.into_os_string());
     child_env.insert(
-        OsString::from(lock_cli::CLASS),
+        OsString::from(reservation::HELD),
+        heavy_path.into_os_string(),
+    );
+    child_env.insert(
+        OsString::from(reservation::CLASS),
         OsString::from(&heavy_class),
     );
     child_env.insert(
-        OsString::from(lock_cli::SLOTS),
+        OsString::from(reservation::SLOTS),
         OsString::from(heavy_slots.to_string()),
     );
     let exe = fs::canonicalize(env::current_exe()?)?;

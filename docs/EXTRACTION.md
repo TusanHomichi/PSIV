@@ -65,7 +65,7 @@ zero-ROM starter pack (`sandbox <out-dir>`), inspect declared section claims
 
 The legacy Python `psiv_tools` research emitter (`generated/`) is retired.
 Git still ignores `generated/`, and no runtime, oracle, or test code reads it
-(`tools/local_inputs.py`). The oracle tools and tests read the runtime pack
+(`rust/psiv-gate/src/local_inputs.rs`). The oracle tools and tests read the runtime pack
 `psiv-pack` writes instead: the battle tables under `battle/` (formations,
 encounter groups and map bindings, enemies, abilities, characters, levels), the
 map registry `manifest.json`, and the dialogue trees `dialogue/trees.json`.

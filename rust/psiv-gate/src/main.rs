@@ -17,7 +17,7 @@ fn usage(program: &str) -> String {
         "usage: {program} <command> [options]\n\
          commands: tree-rss, worktree{}",
         if cfg!(target_os = "linux") {
-            ", gate, lock"
+            ", gate, lock, local-inputs"
         } else {
             ""
         }
@@ -49,6 +49,8 @@ fn main() -> ExitCode {
         }
         #[cfg(target_os = "linux")]
         "gate" => gate::run_cli(&args[2..]),
+        #[cfg(target_os = "linux")]
+        "local-inputs" => ExitCode::from(psiv_gate::local_inputs::run_cli(&args[2..])),
         "tree-rss" => {
             let mut stdout = io::stdout().lock();
             let mut stderr = io::stderr().lock();

@@ -22,7 +22,9 @@ other:
    older than they are (a head from before main changed what its input tools
    give the pack build fails for that alone, #278). One that doesn't merge
    cleanly fails here, before anything is built;
-3. main's `tools/local_inputs.py link` links the local inputs into it;
+3. the same pinned main `psiv-gate` binary runs `psiv-gate local-inputs link`
+   in DIR (with inherited `PSIV_*_BINARY` overrides scrubbed) to link the local
+   inputs and shared pack cache into it;
 4. GATE runs there (`python3 tools/gate.py --wait`, or a wrapper around it
    such as burrow's `flaky run ... --`), its output passing through, with
    inherited `PSIV_*_BINARY` overrides scrubbed and told where to write its
@@ -51,8 +53,8 @@ it as it is. A step that fails before the gate writes a summary saying which,
 and nothing else.
 
 The steward runs main's copy on any commit (`git show
-origin/main:tools/pr_gate.py | python3 - DIR COMMIT ...`), as it does
-`tools/local_inputs.py`, so this file imports nothing from `tools/`.
+origin/main:tools/pr_gate.py | python3 - DIR COMMIT ...`), so this file imports
+nothing from `tools/`.
 
 Exit 0 when the full gate passed on COMMIT, or on COMMIT merged with main
 when it didn't have main yet: every command exited 0, on a
@@ -178,15 +180,6 @@ def head_of(worktree: Path) -> str:
                           text=True, check=True).stdout.strip()
 
 
-def main_copy(here: Path, main: str, tool: str) -> str:
-    """The source of `tool` as main, TOOLS_FROM resolved once, has it."""
-    shown = subprocess.run(["git", "show", f"{main}:tools/{tool}"], cwd=here,
-                           capture_output=True, text=True, check=False)
-    if shown.returncode != 0:
-        raise StepFailed(f"{TOOLS_FROM}'s `tools/{tool}` can't be read here")
-    return shown.stdout
-
-
 def scope_for(worktree: Path) -> str:
     """The scope every step on worktree runs in, one at a time."""
     return f"psiv-pr-gate-{hashlib.sha256(str(worktree).encode()).hexdigest()[:16]}.scope"
@@ -251,11 +244,11 @@ def stop_scope(scope: str, cgroups: Path = CGROUPS) -> None:
         raise Unsupervised("what a step started outlived its stop")
 
 
-def run_step(command: list[str], cwd: Path, scope: str, source: str | None = None,
+def run_step(command: list[str], cwd: Path, scope: str,
              env: dict[str, str] | None = None) -> int:
-    """COMMAND's exit in cwd (raise Stopped on a signal), in the scope, `source` on
-    its stdin; its output passes through. The scope is stopped before this
-    returns, however it returns."""
+    """COMMAND's exit in cwd (raise Stopped on a signal), in the scope; its output
+    passes through. The scope is stopped before this returns, however it
+    returns."""
     marks = Path(tempfile.mkdtemp(prefix="pr-gate-"))
     started = marks / "started"
     unit = caller_unit()
@@ -266,16 +259,10 @@ def run_step(command: list[str], cwd: Path, scope: str, source: str | None = Non
                 ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--expand-environment=no",
                  f"--unit={scope}", f"--property=TimeoutStopSec={GRACE_S}s", *bind, "--",
                  sys.executable, "-c", TRAMPOLINE, str(started), *command],
-                cwd=cwd, env=env, text=True, stdin=subprocess.PIPE if source is not None else None)
+                cwd=cwd, env=env, text=True)
         except OSError as error:
             raise Unsupervised("no user systemd manager ran its steps") from error
         try:
-            if source is not None:
-                try:
-                    process.stdin.write(source)
-                    process.stdin.close()
-                except BrokenPipeError:
-                    pass
             code = process.wait()
         finally:
             # A second stop waits till this one's cleanup is done.
@@ -292,11 +279,6 @@ def run_step(command: list[str], cwd: Path, scope: str, source: str | None = Non
         return code
     finally:
         shutil.rmtree(marks, ignore_errors=True)
-
-
-def run_main_copy(here: Path, main: str, cwd: Path, scope: str, tool: str, *args: str) -> int:
-    """main's copy of `tool`, run on stdin with `args` in cwd, as a step."""
-    return run_step([sys.executable, "-", *args], cwd, scope, source=main_copy(here, main, tool))
 
 
 def scrubbed_env(base: dict[str, str] | None = None, **extra: str) -> dict[str, str]:
@@ -480,7 +462,15 @@ def pr_gate(here: Path, worktree: Path, commit: str, gate: list[str]) -> tuple[i
                         run_step(["git", "merge", "--abort"], worktree, scope)
                         raise StepFailed(f"it doesn't merge cleanly with main at {main[:12]}; "
                                          "merge main into the branch")
-                    if run_main_copy(here, main, worktree, scope, "local_inputs.py", "link") != 0:
+                    inputs_exit = run_step(
+                        [str(main_bin), "local-inputs", "link"],
+                        worktree,
+                        scope,
+                        env=scrubbed_env(),
+                    )
+                    if inputs_exit >= 126:
+                        raise Unsupervised(f"trusted main's psiv-gate couldn't run (exit {inputs_exit})")
+                    if inputs_exit != 0:
                         raise StepFailed("the local inputs couldn't be prepared")
                 except StepFailed as error:
                     return EXIT_FAILED, summary(full, None, f"failed before it ran: {error}", behind)

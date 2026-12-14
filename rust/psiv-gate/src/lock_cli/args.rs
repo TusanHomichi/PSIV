@@ -1,5 +1,6 @@
 //! Only lock options need to be text. The command following `--` and
 //! path arguments stay byte-for-byte unchanged on Unix.
+use psiv_gate::reservation::Request;
 use std::{
     ffi::{OsStr, OsString},
     os::fd::RawFd,
@@ -28,13 +29,6 @@ pub(super) enum Action<'a> {
         gate: bool,
         socket: RawFd,
     },
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct Request<'a> {
-    pub class: &'a str,
-    pub priority: bool,
-    pub slots: usize,
 }
 
 pub(super) fn parse(args: &[OsString]) -> Result<Action<'_>, &'static str> {

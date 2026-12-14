@@ -95,7 +95,10 @@ cargo run --manifest-path rust/Cargo.toml -p psiv-pack -- sandbox packs/sandbox
 ## Worktree local-input cache
 
 A worktree takes local inputs from the main checkout: in the worktree, run
-`python3 tools/local_inputs.py link`. It links each local input the main
+`python3 tools/local_inputs.py link` (which forwards to `psiv-gate local-inputs
+link`; `psiv-gate local-inputs prune` reclaims expired cache entries and
+abandoned staging, and `rust/psiv-gate/src/local_inputs.rs` owns the cache
+policy). It links each local input the main
 checkout has, except `runtime-pack`, which belongs to a commit's builder rather
 than to the main checkout, and `generated/`, which no worktree needs. The pack
 links to a shared cache under the main checkout's `build/inputs/`, one entry per
@@ -111,9 +114,10 @@ A worktree with uncommitted changes under those paths has no entry and is
 refused: build the pack in place there
 ([Prepare the local pack](../DEVELOPMENT.md#prepare-the-local-pack));
 `psiv-pack` replaces a link at its output with the worktree's own directory
-rather than write through it. The steward's gate job runs main's copy
-(`git show origin/main:tools/local_inputs.py | python3 - link`), so a commit
-from before it still gets the cache.
+rather than write through it. The steward's gate job runs pinned
+`origin/main`'s `psiv-gate local-inputs link` directly from the same Git
+ODB-built executable used for `psiv-gate worktree`, so a commit from before it
+still gets the cache without executing candidate or working-tree Python.
 
 ## A build for the Steam Deck
 

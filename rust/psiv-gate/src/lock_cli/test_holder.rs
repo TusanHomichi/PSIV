@@ -13,7 +13,8 @@ const REAL_HOLDER_TEST_PATH: &str = "lock_cli::test_holder::held_until_stdin_clo
 
 #[path = "../../tests/support/lock_probe.rs"]
 mod lock_probe;
-pub(crate) use lock_probe::{assert_closed, probe_exclusive, without_fork};
+use lock_probe::assert_closed;
+pub(crate) use lock_probe::without_fork;
 
 #[test]
 #[should_panic(expected = "gate kept a descriptor open")]
@@ -80,10 +81,6 @@ impl RealHolderChild {
             .expect("timed out waiting for real holder readiness");
         assert!(ready, "real holder exited before signaling readiness");
         guard
-    }
-
-    pub(super) fn pid(&self) -> u32 {
-        self.child.id()
     }
 
     pub(crate) fn release_ok(&mut self, timeout: Duration) {

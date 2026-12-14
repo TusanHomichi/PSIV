@@ -205,6 +205,10 @@ pub const EXEMPT: &[Exempt] = &[
     ("rust/psiv-check/tests/size.rs", None),
     ("tests/test_repo_files.py", None),
     ("rust/psiv-gate/tests/worktree.rs", None),
+    ("rust/psiv-gate/tests/local_inputs/support.rs", None),
+    ("rust/psiv-gate/tests/local_inputs/cache_and_links.rs", None),
+    ("rust/psiv-gate/tests/local_inputs/build_and_embed.rs", None),
+    ("rust/psiv-gate/tests/local_inputs/cli_binary.rs", None),
     // The orphan guard's negative control builds a throwaway crate.
     (
         "rust/psiv-pack/tests/source_files.rs",
@@ -250,18 +254,6 @@ pub const EXEMPT: &[Exempt] = &[
             "fifth_runner.py",
             "player_capture.py",
             "capture_route.py",
-        ]),
-    ),
-    (
-        "tests/test_local_inputs.py",
-        Some(&[
-            "oracle/fixtures/receipt.json",
-            "oracle/fixtures/new.json",
-            "rust/psiv-pack/new.rs",
-            "a.md",
-            // Sibling path dependencies inside the synthetic Cargo workspace.
-            "../psiv-data",
-            "../psiv-runtime",
         ]),
     ),
     // The launcher census's cases: launchers it reads from strings, not files.

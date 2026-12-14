@@ -5,7 +5,7 @@
 //! releases, while the main wait loop can still wake periodically to detect
 //! displacement, raw-parent refusals, and diagnostic ticks.
 
-use psiv_gate::admission::MainLockMode;
+use crate::admission::MainLockMode;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::fs::OpenOptionsExt;
@@ -204,7 +204,7 @@ mod tests {
             .mode(LOCK_FILE_MODE)
             .open(path)
             .unwrap();
-        match crate::lock_cli::test_holder::probe_exclusive(&file) {
+        match crate::reservation::test_holder::probe_exclusive(&file) {
             Ok(()) => true,
             Err(TryLockError::WouldBlock) => false,
             Err(TryLockError::Error(err)) => panic!("unexpected try_lock error: {err}"),

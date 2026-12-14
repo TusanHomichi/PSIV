@@ -3,12 +3,12 @@
 #[cfg(test)]
 mod tests;
 
-use psiv_gate::admission::{
+use crate::admission::{
     CLASS_FILE_KIND, GODOT_FILE_KIND, LockClass, Queue, UNIT_FILE_KIND, UNIT_MB, UNITS_ENV,
     parse_numbered_index, read_recorded,
 };
-use psiv_gate::flock::{HeldLock, ProcEnv, ProcLocksRead};
-use psiv_gate::lock_reporting::{
+use crate::flock::{HeldLock, ProcEnv, ProcLocksRead};
+use crate::lock_reporting::{
     self, BoundedOutputStatus, BoundedWriter, DEFAULT_COMMAND_CHARS, DEFAULT_STATUS_TIMEOUT,
     DEFAULT_WRITE_TIMEOUT, HolderObservation, HolderObserver, LockOwner, ProcessMetadata,
 };

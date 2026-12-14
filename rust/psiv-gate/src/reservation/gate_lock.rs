@@ -1,7 +1,7 @@
 //! The outer gate lock is always exclusive. Only the heavy reservation
 //! inside it joins the ranked queue and consumes the configured capacity.
-use psiv_gate::handoff;
-use psiv_gate::lock_reporting::{
+use crate::handoff;
+use crate::lock_reporting::{
     DEFAULT_REFRESH_INTERVAL, DEFAULT_STATUS_TIMEOUT, DEFAULT_WAIT_REPORT_INTERVAL,
     DEFAULT_WRITE_TIMEOUT, GATE_LOCK_RUNNER_LABEL, GateWaitReporter, NativeChannel, RunnerWait,
     Snapshot, gate_refusal_line,
@@ -14,19 +14,19 @@ use std::time::{Duration, Instant};
 
 use super::status::{gate_pids, holders};
 use super::wait::lock_exclusive;
-use psiv_gate::flock::ProcEnv;
+use crate::flock::ProcEnv;
 
 const CANCEL_POLL_STEP: Duration = Duration::from_millis(25);
 
 /// Active exclusive hold on the outer gate lock file.
-pub(crate) struct GateLock {
-    pub(crate) path: PathBuf,
-    pub(crate) file: File,
+pub struct GateLock {
+    pub path: PathBuf,
+    pub file: File,
 }
 
-/// Failure modes for [`acquire_file`].
+/// Failure modes for [`GateLock::acquire`].
 #[derive(Debug)]
-pub(crate) enum GateLockError {
+pub enum GateLockError {
     Refused(String),
     Cancelled,
 }
@@ -86,7 +86,7 @@ fn wait_with(
     file: File,
     lock: impl FnOnce(&File) -> std::io::Result<()> + Send + 'static,
     interval: Duration,
-    scan: impl FnMut() -> Snapshot<Vec<psiv_gate::lock_reporting::HolderObservation>> + 'static,
+    scan: impl FnMut() -> Snapshot<Vec<crate::lock_reporting::HolderObservation>> + 'static,
     report: impl FnMut(&str),
 ) -> Result<File, String> {
     wait_cancellable(path, file, lock, interval, scan, report, None).map_err(|err| match err {
@@ -100,7 +100,7 @@ fn wait_cancellable(
     file: File,
     lock: impl FnOnce(&File) -> std::io::Result<()> + Send + 'static,
     interval: Duration,
-    scan: impl FnMut() -> Snapshot<Vec<psiv_gate::lock_reporting::HolderObservation>> + 'static,
+    scan: impl FnMut() -> Snapshot<Vec<crate::lock_reporting::HolderObservation>> + 'static,
     mut report: impl FnMut(&str),
     should_stop: Option<&(dyn Fn() -> bool + Sync)>,
 ) -> Result<File, GateLockError> {
@@ -154,7 +154,21 @@ fn wait_cancellable(
     }
 }
 
-pub(crate) fn acquire_file(
+impl GateLock {
+    pub fn acquire(
+        path: &Path,
+        wait: bool,
+        should_stop: Option<&(dyn Fn() -> bool + Sync)>,
+    ) -> Result<Self, GateLockError> {
+        acquire_file(path, wait, should_stop)
+    }
+
+    pub fn acquire_to_socket(path: &Path, wait: bool, socket: i32) -> Result<(), String> {
+        acquire(path, wait, socket)
+    }
+}
+
+fn acquire_file(
     path: &Path,
     wait: bool,
     should_stop: Option<&(dyn Fn() -> bool + Sync)>,
@@ -184,7 +198,7 @@ pub(crate) fn acquire_file(
         Err(TryLockError::WouldBlock) => {
             // An inherited open file description can be the last owner.
             // Waiting for it to disappear would keep it alive forever.
-            if psiv_gate::flock::held_here(&path).map_err(|err| {
+            if crate::flock::held_here(&path).map_err(|err| {
                 GateLockError::Refused(format!(
                     "cannot check inherited gate lock {}: {err}",
                     path.display()
@@ -208,7 +222,7 @@ pub(crate) fn acquire_file(
     Ok(GateLock { path, file })
 }
 
-pub(super) fn acquire(path: &Path, wait: bool, socket: i32) -> Result<(), String> {
+fn acquire(path: &Path, wait: bool, socket: i32) -> Result<(), String> {
     let lock = acquire_file(path, wait, None).map_err(|err| match err {
         GateLockError::Refused(msg) => msg,
         GateLockError::Cancelled => "cancelled".into(),
@@ -289,7 +303,7 @@ mod tests {
         assert!(pending.load(Ordering::SeqCst));
         assert!(matches!(other.try_lock(), Err(TryLockError::WouldBlock)));
         drop(winner);
-        crate::lock_cli::test_holder::assert_closed(&other);
+        crate::reservation::test_holder::assert_closed(&other);
         resume.send(()).unwrap();
         worker.join().unwrap();
     }
@@ -321,13 +335,13 @@ mod tests {
         assert!(err.contains(
             &std::io::Error::from_raw_os_error(nix::errno::Errno::ENOLCK as i32).to_string()
         ));
-        crate::lock_cli::test_holder::assert_closed(&other);
+        crate::reservation::test_holder::assert_closed(&other);
     }
 
     #[test]
     fn periodic_gate_notices_name_a_completed_holder() {
-        use crate::lock_cli::test_holder::RealHolderChild;
-        use psiv_gate::lock_reporting::{DEFAULT_COMMAND_CHARS, format_cmdline};
+        use crate::lock_reporting::{DEFAULT_COMMAND_CHARS, format_cmdline};
+        use crate::reservation::test_holder::RealHolderChild;
         let dir = scratch_dir("gate-visible");
         let path = dir.path().join("gate.lock");
         let mut holding = RealHolderChild::spawn(&path);
@@ -380,7 +394,7 @@ mod tests {
         let winner = worker.join().unwrap().unwrap();
         assert!(matches!(other.try_lock(), Err(TryLockError::WouldBlock)));
         drop(winner);
-        crate::lock_cli::test_holder::assert_closed(&other);
+        crate::reservation::test_holder::assert_closed(&other);
     }
 
     #[test]
@@ -424,7 +438,7 @@ mod tests {
         let other = File::open(dir.path().join("gate.lock")).unwrap();
         assert!(matches!(other.try_lock(), Err(TryLockError::WouldBlock)));
         drop(winner);
-        crate::lock_cli::test_holder::assert_closed(&other);
+        crate::reservation::test_holder::assert_closed(&other);
     }
 
     #[test]
@@ -489,7 +503,7 @@ mod tests {
         let other = File::open(dir.path().join("gate.lock")).unwrap();
         let deadline = Instant::now() + Duration::from_secs(2);
         while matches!(
-            crate::lock_cli::test_holder::probe_exclusive(&other),
+            crate::reservation::test_holder::probe_exclusive(&other),
             Err(TryLockError::WouldBlock)
         ) {
             assert!(
