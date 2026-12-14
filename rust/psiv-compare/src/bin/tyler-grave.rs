@@ -151,7 +151,7 @@ mod tests {
 
         let inv = build_capture_invocation(
             dir.path(),
-            &dir.join("rom.md"),
+            &dir.join("synthetic-rom"),
             &dir.join("out/oracle.csv"),
             &dir.join("out"),
             &host,

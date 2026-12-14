@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use psiv_oracle::host_binary::{NO_REBUILD_ENV, SOURCES, repo_root_from, source_fingerprint};
-use psiv_testkit::{ScratchDir, scratch_dir};
+use psiv_testkit::{TempDir, scratch_dir};
 use serde_json::{Value, json};
 
 const BIN_EXE: &str = env!("CARGO_BIN_EXE_psiv-oracle");
@@ -33,7 +33,7 @@ fn write_script(path: &Path, body: &str) {
 }
 
 struct SyntheticRepo {
-    _scratch: ScratchDir,
+    _scratch: TempDir,
     root: PathBuf,
     host_dir: PathBuf,
     binary: PathBuf,

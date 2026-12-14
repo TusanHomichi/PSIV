@@ -141,7 +141,7 @@ class ManagerResolutionCase(unittest.TestCase):
                         with self.assertRaises(oracle_host.OracleHostError):
                             oracle_host.resolve_manager(ROOT, environ=env)
 
-    def test_no_cargo_nix_path_discovery_finds_psiv_oracle_on_path(self):
+    def test_no_cargo_nix_path_discovery_finds_manager_on_path(self):
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp) / "nix-bin"
             exe = _write_executable(bin_dir / "psiv-oracle", "#!/bin/sh\nexit 0\n")
@@ -150,7 +150,7 @@ class ManagerResolutionCase(unittest.TestCase):
                 resolved = oracle_host.resolve_manager(ROOT, environ=env)
             self.assertEqual(resolved, exe)
 
-    def test_no_cargo_and_no_psiv_oracle_fails_closed(self):
+    def test_no_cargo_and_no_manager_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             empty_bin = Path(tmp) / "empty"
             empty_bin.mkdir()
@@ -386,6 +386,22 @@ chmod +x "$out"
                     binary=binary, host_dir=host_dir, cc=fake_cc, no_rebuild=True, root=root
                 )
                 self.assertEqual(ensured, oracle_host.ResolvedHost(binary, fp))
+
+                # Mutating a source makes the binary stale: refused when no_rebuild=True, rebuilt otherwise
+                (host_dir / "tape.c").write_text("/* tape.c modified */\n", encoding="utf-8")
+                fp2 = oracle_host.fingerprint(host_dir=host_dir, root=root)
+                self.assertNotEqual(fp2, fp)
+                with self.assertRaises(oracle_host.OracleHostError) as stale:
+                    oracle_host.ensure(
+                        binary=binary, host_dir=host_dir, cc=fake_cc, no_rebuild=True, root=root
+                    )
+                self.assertIn(fp, str(stale.exception))
+                self.assertIn(fp2, str(stale.exception))
+
+                rebuilt = oracle_host.ensure(
+                    binary=binary, host_dir=host_dir, cc=fake_cc, root=root
+                )
+                self.assertEqual(rebuilt, oracle_host.ResolvedHost(binary, fp2))
 
 
 if __name__ == "__main__":

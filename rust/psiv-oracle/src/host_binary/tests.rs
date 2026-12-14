@@ -44,8 +44,8 @@ fn fingerprint_matches_explicit_sha256_v1_wire_format() {
 
     let mut expected = Sha256::new();
     expected.update(FINGERPRINT_SCHEME);
-    expected.update(b"a.h\05\0first");
-    expected.update(b"b.c\06\0second");
+    expected.update(b"a.h\x005\0first");
+    expected.update(b"b.c\x006\0second");
     let hex: String = expected
         .finalize()
         .iter()
