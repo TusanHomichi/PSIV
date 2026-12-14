@@ -10,7 +10,10 @@ use psiv_core::StepFrames;
 use psiv_data::{BattleFiles, GameData, PackOverlay};
 use psiv_frame::{
     Rect,
-    battle::{art::BattleArt, setup::BattleSetup, stage::Stage},
+    battle::{
+        setup::BattleSetup,
+        stage::{BattleEntered, Stage},
+    },
     surface::Surface,
 };
 use psiv_runtime::{Pad, RetailPace, Session, scene_fixture};
@@ -24,7 +27,7 @@ struct Pin {
 }
 
 impl Pin {
-    fn compare(&self, stage: &Stage<'_>) {
+    fn compare(&self, stage: &Stage) {
         let path = format!(
             "build/certify/oracle/{}/frame_{}.png",
             self.folder, self.frame
@@ -205,10 +208,10 @@ fn window(spec: &str, formation: u16, map: Option<u16>, phase: Option<usize>, pi
         return;
     };
     let assets = PackOverlay::base(&pack);
-    let art = BattleArt::load(&assets).unwrap();
     let data = GameData::load(&pack).unwrap();
     let set = data.dialogue().unwrap();
     let files = BattleFiles::load_overlay(&assets).unwrap();
+    let mut stage = Stage::load(&assets, &set).unwrap();
     let mut session = Session::start(data).field().unwrap();
     session.enable_battles(&files).unwrap();
     // Tick 30 installs the fixture immediately before its first loop.
@@ -219,11 +222,12 @@ fn window(spec: &str, formation: u16, map: Option<u16>, phase: Option<usize>, pi
     assert_eq!(start.fault, None);
     let setup =
         BattleSetup::window_fixture(&files, session.runtime(), formation, map, phase).unwrap();
-    let mut stage = Stage::prepare(&assets, &art, &set, &setup).unwrap();
+    stage.begin(&assets, &setup).unwrap();
     stage
-        .observe(psiv_frame::battle::setup::fixture_frame(
-            start.view.unwrap(),
-        ))
+        .observe(
+            &assets,
+            psiv_frame::battle::setup::fixture_frame(start.view.unwrap()),
+        )
         .unwrap();
     let mut count = 0;
     for step in 30..pins.last().unwrap().tick {
@@ -232,7 +236,7 @@ fn window(spec: &str, formation: u16, map: Option<u16>, phase: Option<usize>, pi
             .battle
             .expect("fixture still running");
         assert_eq!(frame.fault, None);
-        let view = stage.observe(frame).unwrap();
+        let view = stage.observe(&assets, frame).unwrap();
         if let Some(pin) = pins.iter().find(|p| p.tick == step + 1) {
             if pin.folder == "battle-attack" {
                 assert_eq!(
@@ -314,16 +318,15 @@ fn the_scene_battle_keeps_the_loaded_stage() {
         return;
     };
     let assets = PackOverlay::base(&pack);
-    let art = BattleArt::load(&assets).unwrap();
     let data = GameData::load(&pack).unwrap();
     let set = data.dialogue().unwrap();
     let files = BattleFiles::load_overlay(&assets).unwrap();
+    let mut stage = Stage::load(&assets, &set).unwrap();
     let mut session = scene_fixture(data, 0x7d, StepFrames::default())
         .unwrap()
         .unwrap();
     session.enable_battles(&files).unwrap();
     let mut pace = RetailPace::default();
-    let mut stage = None;
     let mut loads = 0;
     let mut compared = 0;
     for step in 1..OPENING.last().unwrap().tick {
@@ -331,19 +334,28 @@ fn the_scene_battle_keeps_the_loaded_stage() {
             assert!(session.debug_start_event(0x7d));
         }
         let frame = pace.field_frame(&mut session);
-        if let Some(load) = session.runtime().battle_load_view() {
+        let saw_load = session.runtime().battle_load_view().is_some();
+        let saw_battle = frame.battle.is_some();
+        let outcome = stage.observe_session(&assets, &session, frame.battle, frame.game_over);
+        assert_eq!(outcome.fault, None);
+        assert_eq!(outcome.error, None);
+        assert!(!outcome.abort_battle);
+        assert!(!outcome.closed);
+        if saw_load {
             loads += 1;
-            stage.get_or_insert_with(|| {
-                let setup = BattleSetup::from_load(&files, session.runtime(), load).unwrap();
-                Stage::prepare(&assets, &art, &set, &setup).unwrap()
-            });
-        }
-        if let Some(battle) = frame.battle {
-            assert_eq!(battle.fault, None);
-            let stage = stage.as_mut().expect("stage already loaded");
-            stage.observe(battle).unwrap();
+            assert_eq!(
+                outcome.entered,
+                (loads == 1).then_some(BattleEntered::Loading)
+            );
+            assert!(outcome.updated);
+        } else if saw_battle {
+            assert_eq!(
+                outcome.entered, None,
+                "scene battle must hand off the loaded stage"
+            );
+            assert!(outcome.updated);
             if let Some(pin) = OPENING.iter().find(|p| p.tick == step + 1) {
-                pin.compare(stage);
+                pin.compare(&stage);
                 compared += 1;
             }
         }

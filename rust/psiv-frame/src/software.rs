@@ -3,7 +3,10 @@
 //!
 //! The title fills the screen ([`crate::title`]). A bare field snapshot
 //! supplies the dialogue window ([`crate::dialogue`]). A continuously
-//! observed field also supplies the map, sprites and covers. Each
+//! observed field also supplies the map, sprites and covers
+//! ([`Renderer::render_field`]). An observed battle, entry load or defeat hold
+//! draws through its owned [`crate::battle::stage::Stage`] presenter and
+//! [`crate::display::FieldDisplay`] ([`Renderer::render_battle`]). Each
 //! pixel of that window is a palette index of art baked in the
 //! window line ([`crate::window::WindowLine`]), drawn as the live CRAM word at
 //! that index ([`psiv_data::color::cram_rgb`]): the VDP's own rule, which
@@ -17,13 +20,17 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use psiv_core::battle::PARTY_SLOTS;
 use psiv_data::color::cram_rgb;
 use psiv_data::{DialogueSet, GameData, PackOverlay};
-use psiv_runtime::{DialogueView, Session};
+use psiv_runtime::{BattleView, DialogueView, Runtime, Session};
 
+use crate::battle::stage::{ObservedBattle, ObservedPhase, Stage};
 use crate::dialogue::{Art, CHOICE_CURSOR_PATTERN, DialogueLayout, MENU_FONT_PNG, Pictures};
-use crate::frame::Frame;
+use crate::display::{CoverPlane, FieldDisplay, display_off_colour};
+use crate::frame::{Frame, HEIGHT, Rect, WIDTH};
 use crate::indexed::Indexed;
+use crate::surface::Surface;
 use crate::window::{
     WINDOW_LINE, WINDOW_LINE_ROM, WindowLine, pack_window_atlas, role_specs, strip_cell,
 };
@@ -63,6 +70,9 @@ pub enum Unsupported {
     /// vehicle, a beam or eclipse-torch object, or an object a scene
     /// rewrote.
     Sprite(String),
+    /// A battle presenter that is inactive, not drawable or does not match
+    /// the session's active battle, loading snapshot or defeat hold.
+    Stage(String),
 }
 
 impl fmt::Display for Unsupported {
@@ -73,6 +83,7 @@ impl fmt::Display for Unsupported {
             Unsupported::Art(what) => write!(f, "the software frame cannot draw {what}"),
             Unsupported::Effect(what) => write!(f, "the map layer does not draw {what}"),
             Unsupported::Sprite(what) => write!(f, "the field layer does not place {what}"),
+            Unsupported::Stage(what) => write!(f, "the battle stage cannot draw {what}"),
         }
     }
 }
@@ -247,7 +258,6 @@ impl Renderer {
         field: &crate::animation::AnimatedField<'_>,
         pack: &PackOverlay,
     ) -> Result<Frame, Unsupported> {
-        use crate::display::{CoverPlane, display_off_colour};
         let session = field.session;
         refuse_unsupported(session, false)?;
         let runtime = session.runtime();
@@ -276,11 +286,96 @@ impl Renderer {
             frame.fill([255, 0, 0]);
             return Ok(frame);
         }
-        let mut frame = Frame::from_field(field.field_layer(pack)?);
+        let mut frame = Frame::from_layer(field.field_layer(pack)?);
         if let Some(visual) = cover.and_then(|cover| cover.visual()) {
             visual.draw(&mut frame);
         }
         self.with_dialogue(session, frame)
+    }
+
+    /// Composes an observed battle, entry load or defeat game-over hold from
+    /// an observation-bound [`ObservedBattle`] and `display`. Drawing never
+    /// mutates the session or steps any stage or display clock.
+    ///
+    /// # Errors
+    ///
+    /// The session is not in a battle, loading or held battle-defeat state, an
+    /// unsupported overlay sits above the battle, the observed stage is
+    /// inactive, not drawable or out of sync with the session, or painting
+    /// the stage fails.
+    pub fn render_battle(
+        &self,
+        battle: &ObservedBattle<'_>,
+        display: FieldDisplay,
+    ) -> Result<Frame, Unsupported> {
+        let session = battle.session();
+        let stage = battle.stage();
+        refuse_other_modes(session, false, true)?;
+        let runtime = session.runtime();
+        let load_view = runtime.battle_load_view();
+        let game_over = session.game_over_active();
+        let battle_active = session.battle_active();
+        refuse_overlays(runtime, battle_active || load_view.is_some())?;
+
+        let cover = display.transition();
+        if cover.is_some_and(|cover| cover.kind().plane() == CoverPlane::AboveWindows) {
+            return Err(Unsupported::Overlay("a battle entry cover"));
+        }
+        if display.poison_flash() {
+            return Err(Unsupported::Overlay("a field poison flash over battle"));
+        }
+
+        if game_over && (session.battle_game_over().is_none() || !stage.holding_game_over()) {
+            return Err(Unsupported::Mode("game over"));
+        }
+        if !game_over && load_view.is_none() && !battle_active {
+            return Err(Unsupported::Mode("field"));
+        }
+
+        // Observation checks identity and continuity. Coverage still needs
+        // every visible sprite, including on hosts with lenient art sources.
+        match battle
+            .phase()
+            .map_err(|why| Unsupported::Stage(why.into()))?
+        {
+            ObservedPhase::Loading(load) => {
+                for (slot, &visible) in load.visible_enemies.iter().enumerate() {
+                    let fighter = (PARTY_SLOTS + slot + 1) as u8;
+                    if visible && !stage.enemies().any(|enemy| enemy.fighter.get() == fighter) {
+                        return Err(Unsupported::Stage(format!(
+                            "visible loading enemy fighter {fighter} missing on the stage"
+                        )));
+                    }
+                }
+            }
+            ObservedPhase::Active(view) => verify_visible_stage_enemies(stage, view)?,
+            ObservedPhase::GameOverHold(view) => {
+                verify_visible_stage_enemies(stage, view)?;
+                // During the defeat hold the display switch sits above scene covers.
+                if let Some(rgb) = display_off_colour(runtime.cram()) {
+                    let mut frame = Frame::new();
+                    frame.fill(rgb);
+                    return Ok(frame);
+                }
+            }
+        }
+
+        let mut surface = Surface::default();
+        stage.draw(&mut surface).map_err(Unsupported::Art)?;
+        let mut frame = Frame::from_layer(surface.layer());
+        let full = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
+        if let Err(coverage) = frame.covered(full) {
+            return Err(Unsupported::Art(coverage.to_string()));
+        }
+        // Only Scene-plane covers (e.g., the game-over SceneFadeOut) sit above
+        // the battle surface; Field-plane covers sit behind it.
+        if let Some(visual) = cover
+            .filter(|cover| cover.kind().plane() == CoverPlane::Scene)
+            .and_then(crate::transitions::Transition::visual)
+        {
+            visual.draw(&mut frame);
+        }
+        Ok(frame)
     }
 
     fn with_dialogue(&self, session: &Session, mut frame: Frame) -> Result<Frame, Unsupported> {
@@ -353,15 +448,33 @@ impl Renderer {
     }
 }
 
-/// Refuses a session whose screen this slice does not draw. With
-/// `camp_allowed`, the camp passes: its windows sit over the field's planes,
-/// which stay up under them (the map layer, [`crate::map`]).
-pub(crate) fn refuse_unsupported(session: &Session, camp_allowed: bool) -> Result<(), Unsupported> {
-    let runtime = session.runtime();
+fn verify_visible_stage_enemies(stage: &Stage, view: &BattleView) -> Result<(), Unsupported> {
+    for status in &view.enemies {
+        if status.visible
+            && !stage.enemies().any(|enemy| {
+                enemy.fighter.get() == status.fighter
+                    && enemy.enemy_id == status.enemy_id
+                    && enemy.visible
+            })
+        {
+            return Err(Unsupported::Stage(format!(
+                "visible enemy fighter {} missing or mismatched on the stage",
+                status.fighter
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn refuse_other_modes(
+    session: &Session,
+    camp_allowed: bool,
+    battle_allowed: bool,
+) -> Result<(), Unsupported> {
     let modes = [
         (session.title().is_some(), "title"),
-        (session.game_over_active(), "game over"),
-        (session.battle_active(), "battle"),
+        (session.game_over_active() && !battle_allowed, "game over"),
+        (session.battle_active() && !battle_allowed, "battle"),
         (session.shop_view().is_some(), "shop"),
         (session.camp_view().is_some() && !camp_allowed, "camp"),
         (session.job_board_view().is_some(), "job board"),
@@ -372,24 +485,38 @@ pub(crate) fn refuse_unsupported(session: &Session, camp_allowed: bool) -> Resul
     if let Some((_, mode)) = modes.into_iter().find(|(active, _)| *active) {
         return Err(Unsupported::Mode(mode));
     }
+    Ok(())
+}
+
+fn refuse_overlays(runtime: &Runtime, in_battle_plane: bool) -> Result<(), Unsupported> {
+    let entry_screen = runtime.battle_entry_screen().is_some()
+        && !(in_battle_plane && runtime.battle_load_view().is_some());
+    // Retail `RunEventBattle` (`ps4.asm:120803`) runs after `FieldRoutine_Cutscene`
+    // returns and `GameMode_LoadBattle` (`ps4.asm:9911`) replaces VRAM/CRAM; while
+    // `SceneRunner` stays parked at `Blocked::Battle` (`scene_event & 0x8000`), no
+    // panel cutscene plane draws above battle loading or active battle.
+    let panel_cutscene = !in_battle_plane
+        && runtime
+            .scene_event()
+            .is_some_and(|event| event.0 & 0x8000 != 0);
     let overlays = [
         (
             runtime.event_battle_entry_band().is_some(),
             "a battle's entry band",
         ),
-        (
-            runtime.battle_entry_screen().is_some(),
-            "a battle's entry screen",
-        ),
-        (
-            runtime
-                .scene_event()
-                .is_some_and(|event| event.0 & 0x8000 != 0),
-            "a panel cutscene",
-        ),
+        (entry_screen, "a battle's entry screen"),
+        (panel_cutscene, "a panel cutscene"),
     ];
     if let Some((_, overlay)) = overlays.into_iter().find(|(active, _)| *active) {
         return Err(Unsupported::Overlay(overlay));
     }
     Ok(())
+}
+
+/// Refuses a session whose screen this slice does not draw. With
+/// `camp_allowed`, the camp passes: its windows sit over the field's planes,
+/// which stay up under them (the map layer, [`crate::map`]).
+pub(crate) fn refuse_unsupported(session: &Session, camp_allowed: bool) -> Result<(), Unsupported> {
+    refuse_other_modes(session, camp_allowed, false)?;
+    refuse_overlays(session.runtime(), false)
 }

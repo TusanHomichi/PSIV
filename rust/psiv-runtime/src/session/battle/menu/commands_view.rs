@@ -78,6 +78,60 @@ impl CommandsMenu {
         }
     }
 
+    /// Zero-allocation identity check against a previously produced
+    /// [`CommandMenuView`].
+    pub(crate) fn matches_view(&self, view: &CommandMenuView) -> bool {
+        let growing = self.box_width().and_then(|(width, full_width)| {
+            Some(GrowingWindow {
+                window: self.page,
+                slot: self.comd_slot()?,
+                width,
+                full_width,
+            })
+        });
+        let strip_growing = growing.is_some() && self.page == MenuPage::Actions;
+        let strip_page = matches!(
+            self.page,
+            MenuPage::Actions | MenuPage::Techniques | MenuPage::Skills | MenuPage::Items
+        );
+        let strip_matches = match view.strip {
+            Some(strip) => {
+                !strip_growing
+                    && strip_page
+                    && self.comd_slot() == Some(strip.slot)
+                    && strip.cursor == self.cursor.min(4) as u8
+                    && strip.age == self.age
+            }
+            None => strip_growing || !strip_page || self.comd_slot().is_none(),
+        };
+        let list_page = matches!(
+            self.page,
+            MenuPage::Techniques | MenuPage::Skills | MenuPage::Items
+        );
+        let fighter = self.actor_fighter();
+        let list_matches = match &view.list {
+            Some(list) => {
+                growing.is_none()
+                    && list_page
+                    && fighter.is_some()
+                    && self.comd_slot() == Some(list.slot)
+                    && list.window == self.page
+                    && list.page == self.cursor / PAGE_ROWS
+                    && list.cursor == (self.cursor % PAGE_ROWS) as u8
+            }
+            None => {
+                growing.is_some() || !list_page || fighter.is_none() || self.comd_slot().is_none()
+            }
+        };
+        view.growing == growing
+            && view.settling == self.growing()
+            && view.page == self.page
+            && view.cursor == self.cursor
+            && view.actor == fighter.map(|f| f.id.get())
+            && strip_matches
+            && list_matches
+    }
+
     /// The window title: the actor and what they are choosing.
     fn title(&self) -> String {
         self.actor_fighter()

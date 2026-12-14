@@ -1,47 +1,31 @@
 //! Upload the battle's complete 320×224 surface. The loader and normal
-//! battle share one GPU texture. Formation state lives in psiv-frame.
-
-use std::collections::BTreeMap;
+//! battle share one GPU texture. Presentation state and asset preparation
+//! live in `psiv_frame::battle::stage::Stage`.
 
 use godot::classes::{INode2D, ImageTexture, Node2D, Sprite2D};
 use godot::prelude::*;
 
 use psiv_data::DialogueSet;
-use psiv_runtime::{BattleFrame, BattleView, CommandMenuView, MenuView, PartyStatus};
+use psiv_frame::battle::stage::{BattleDriver, BattleStep, Effect, Stage};
+use psiv_frame::surface::Surface;
+use psiv_runtime::{BattleFrame, CommandMenuView, GameOverFrame, MenuView, PartyStatus, Session};
 
 use super::BattleSetup;
 use crate::pack_assets::PackAssets;
-use psiv_frame::battle::art::BattleArt;
-use psiv_frame::battle::stage::{BattleCanvas, Effect};
-use psiv_frame::battle::{BattleChrome, CommandTiles};
-use psiv_frame::surface::Surface;
-
-use psiv_frame::battle::loading::Loading;
-use psiv_frame::battle::window_lines::WindowLines;
 
 pub(crate) const BATTLE_FRAME_WIDTH: f32 = psiv_frame::WIDTH as f32;
 pub(crate) const BATTLE_FRAME_HEIGHT: f32 = psiv_frame::HEIGHT as f32;
 
-/// The battle display and the mounted resources reused across formations.
+/// The battle display node, its reusable GPU texture, and the shared presenter.
 #[derive(GodotClass)]
 #[class(base=Node2D)]
 pub(crate) struct BattleScreen {
     base: Base<Node2D>,
     pack_assets: PackAssets,
-    art: Option<BattleArt>,
-    chrome: Option<BattleChrome>,
-    /// A mounted battle's windows, by `Vehicle_Index`: the vehicle frame and
-    /// cursor tiles in the vehicle's CRAM lines. Built with the on-foot one.
-    mounted_chromes: BTreeMap<u16, BattleChrome>,
-    commands: Option<CommandTiles>,
+    stage: Stage,
     plane: Surface,
     plane_texture: Option<Gd<ImageTexture>>,
     display: Option<Gd<Sprite2D>>,
-    canvas: Option<BattleCanvas>,
-    load: Option<(Loading, psiv_runtime::BattleLoadView)>,
-    vehicle_index: Option<u16>,
-    /// What the runtime says this frame; the node draws it and decides nothing.
-    view: Option<BattleView>,
 }
 
 #[godot_api]
@@ -50,17 +34,10 @@ impl INode2D for BattleScreen {
         BattleScreen {
             base,
             pack_assets: PackAssets::default(),
-            art: None,
-            chrome: None,
-            mounted_chromes: BTreeMap::new(),
-            commands: None,
+            stage: Stage::default(),
             plane: Surface::default(),
             plane_texture: None,
             display: None,
-            canvas: None,
-            load: None,
-            vehicle_index: None,
-            view: None,
         }
     }
 
@@ -83,84 +60,95 @@ impl BattleScreen {
         set: &DialogueSet,
         command_art: psiv_data::CommandUiArt,
     ) {
+        self.release_stage();
         self.pack_assets = assets.clone();
-        self.art = match BattleArt::load(assets.overlay()) {
-            Ok(art) => Some(art),
-            Err(error) => {
-                godot_error!(
-                    "battle art failed to load from {}: {error}",
-                    assets.display_root()
-                );
-                None
-            }
-        };
-        // Without the art tables the inks are unknown: lines 0-2 draw black.
-        let lines = self.art.as_ref().map_or_else(
-            || WindowLines::on_foot(0x0600, [0; 3]),
-            BattleArt::window_lines,
-        );
-        self.chrome = None;
-        self.mounted_chromes.clear();
-        self.commands = CommandTiles::new(&command_art);
-        let Some(pictures) = pictures(assets, set) else {
-            godot_error!("battle: window, font or damage pictures failed to load");
-            return;
-        };
-        self.chrome = BattleChrome::on_foot(&pictures, set, &lines);
-        if self.chrome.is_none() || self.commands.is_none() {
-            godot_error!("battle: window, font or command art failed to build");
-        }
-        if let Some(art) = &self.art {
-            for id in art.vehicle_indices() {
-                let mounted = art.vehicle_line_3(id).and_then(|line| {
-                    BattleChrome::mounted(&pictures, set, &lines, &command_art, id, line)
-                });
-                if let Some(chrome) = mounted {
-                    self.mounted_chromes.insert(id, chrome);
-                } else {
-                    godot_error!(
-                        "battle: window or panel art for Vehicle_Index {id} failed to build"
-                    );
-                }
-            }
-        }
+        self.stage = super::art::loaded(Stage::load_with(
+            assets.overlay(),
+            assets,
+            set,
+            &command_art,
+        ))
+        .unwrap_or_default();
     }
 
-    pub(crate) fn begin(&mut self, mut setup: BattleSetup) -> bool {
+    pub(crate) fn begin(&mut self, setup: &BattleSetup) -> bool {
         self.release_stage();
-        let Some(art) = self.art.as_ref() else {
+        if super::art::loaded(self.stage.begin(&self.pack_assets, setup)).is_none() {
             return false;
-        };
-        if setup
-            .background
-            .and_then(|id| art.background_path_by_index(id))
-            .is_none()
-        {
-            godot_error!(
-                "battle background selection has no asset for map {:#05x}; using background 0 provisionally",
-                setup.map_id
-            );
-            setup.background = Some(0);
         }
-        let Some(canvas) =
-            super::art::loaded(BattleCanvas::prepare(&self.pack_assets, art, &setup))
-        else {
-            return false;
-        };
-        self.vehicle_index = setup.vehicle_index;
-        self.canvas = Some(canvas);
-        self.base_mut().set_visible(true);
+        self.sync_visibility();
         true
+    }
+
+    pub(crate) fn observe_session(
+        &mut self,
+        session: &Session,
+        battle: Option<BattleFrame>,
+        game_over: Option<GameOverFrame>,
+    ) -> BattleStep {
+        let mut step = self
+            .stage
+            .observe_session(&self.pack_assets, session, battle, game_over);
+        self.sync_surface(&mut step);
+        step
+    }
+
+    pub(crate) fn observe_battle_frame(
+        &mut self,
+        session: &Session,
+        battle: BattleFrame,
+    ) -> BattleStep {
+        let mut step = self
+            .stage
+            .observe_battle_frame(&self.pack_assets, session, battle);
+        self.sync_surface(&mut step);
+        step
+    }
+
+    pub(crate) fn advance_fixture(&mut self) -> BattleStep {
+        let mut step = self.stage.advance_fixture(&self.pack_assets);
+        self.sync_surface(&mut step);
+        step
+    }
+
+    pub(crate) fn active(&self) -> bool {
+        self.stage.active()
+    }
+
+    pub(crate) fn driver(&self, session: Option<&Session>) -> BattleDriver {
+        self.stage.driver(session)
     }
 
     /// Keep a single reusable texture, dropping all the outgoing formation's
     /// poses, attack sheets, overlay clocks and loader state.
     pub(crate) fn release_stage(&mut self) {
-        self.finish_loading();
-        self.view = None;
-        self.canvas = None;
+        self.stage.reset();
+        self.hide_plane();
+        self.base_mut().set_visible(false);
+    }
+
+    fn hide_plane(&mut self) {
         if let Some(display) = self.display.as_mut() {
             display.set_visible(false);
+        }
+    }
+
+    fn sync_visibility(&mut self) {
+        let active = self.stage.active();
+        self.base_mut().set_visible(active);
+    }
+
+    fn sync_surface(&mut self, step: &mut BattleStep) {
+        self.sync_visibility();
+        if step.updated {
+            if let Err(error) = self.stage.draw(&mut self.plane) {
+                step.error.get_or_insert(error);
+                self.hide_plane();
+                return;
+            }
+            self.upload();
+        } else if !self.stage.drawable() {
+            self.hide_plane();
         }
     }
 
@@ -177,55 +165,21 @@ impl BattleScreen {
         display.set_visible(true);
     }
 
-    pub(crate) fn loading(&self) -> bool {
-        self.load.is_some()
-    }
-
-    pub(crate) fn finish_loading(&mut self) {
-        self.load = None;
-    }
-
-    pub(crate) fn draw_load(&mut self, view: psiv_runtime::BattleLoadView) {
-        let Some(canvas) = self.canvas.as_ref() else {
-            return;
-        };
-        let (pictures, current) = self.load.get_or_insert_with(|| (canvas.loading(), view));
-        *current = view;
-        pictures.draw(view, &mut self.plane);
-        self.upload();
-    }
-
     pub(crate) fn present(&mut self, frame: BattleFrame) {
-        self.view = None;
-        if let Err(error) = self.compose(frame) {
+        if let Err(error) = self
+            .stage
+            .present(&self.pack_assets, frame, &mut self.plane)
+        {
             godot_error!("battle: {error}");
-            if let Some(display) = self.display.as_mut() {
-                display.set_visible(false);
-            }
+            self.hide_plane();
             return;
         }
+        self.sync_visibility();
         self.upload();
-    }
-
-    fn compose(&mut self, frame: BattleFrame) -> Result<(), String> {
-        let chrome = match self.vehicle_index {
-            Some(vehicle) => self.mounted_chromes.get(&vehicle),
-            None => self.chrome.as_ref(),
-        }
-        .ok_or_else(|| format!("no battle window art for {:?}", self.vehicle_index))?;
-        let art = self.art.as_ref().ok_or("no battle art")?;
-        let canvas = self.canvas.as_mut().ok_or("no prepared battle")?;
-        let commands = self.commands.as_ref().ok_or("no command sheet")?;
-        let view = canvas.observe(&self.pack_assets, art, chrome, frame)?;
-        canvas.draw(&mut self.plane, chrome, commands)?;
-        self.view = Some(view);
-        Ok(())
     }
 
     pub(crate) fn overlay_clocks(&self) -> Vec<(usize, u8)> {
-        self.canvas
-            .as_ref()
-            .map_or_else(Vec::new, BattleCanvas::overlay_clocks)
+        self.stage.overlay_clocks()
     }
 
     pub(crate) fn cache_reports(&self) -> Vec<crate::named_caches::CacheReport> {
@@ -234,11 +188,6 @@ impl BattleScreen {
             self.plane_texture.iter(),
             1,
         )]
-    }
-
-    /// The frame's view, once the runtime has produced one.
-    pub(crate) fn view(&self) -> Option<&BattleView> {
-        self.view.as_ref()
     }
 
     /// Machine-readable summary of the command surface, for the native input
@@ -250,7 +199,7 @@ impl BattleScreen {
     /// reports the effect the painter used and the actual number of
     /// children attached to the shared display sprite.
     pub(crate) fn debug_menu(&self) -> serde_json::Value {
-        let view = self.view.as_ref();
+        let view = self.stage.view();
         let message = view.map(|view| view.message.as_str()).unwrap_or("");
         let finishing = view.is_some_and(|view| view.finishing);
         let ready = view.is_some_and(|view| view.ready);
@@ -262,7 +211,7 @@ impl BattleScreen {
             "message": message,
             "cursor": cursor,
             "menu": menu,
-            "enemies": self.canvas.iter().flat_map(BattleCanvas::enemies)
+            "enemies": self.stage.enemies()
                 .map(|enemy| {
                     let (attack, tint) = match enemy.effect {
                         Some(Effect::Sheet) => (Some("sheet"), [255;4]),
@@ -300,17 +249,12 @@ impl BattleScreen {
     /// The enabled bodies can still be masked by a loader row.
     #[func]
     fn debug_enabled_bodies(&self) -> i32 {
-        if let Some((loader, view)) = &self.load {
-            return loader.visible(*view).count() as i32;
-        }
-        self.canvas.as_ref().map_or(-1, |canvas| {
-            canvas.enemies().filter(|e| e.visible).count() as i32
-        })
+        self.stage.enabled_bodies().map_or(-1, |count| count as i32)
     }
 
     #[func]
     fn debug_loading(&self) -> bool {
-        self.loading()
+        self.stage.loading()
     }
 }
 
@@ -362,19 +306,4 @@ fn part_json(party: &[PartyStatus]) -> Vec<serde_json::Value> {
             })
         })
         .collect()
-}
-
-fn pictures(assets: &PackAssets, set: &DialogueSet) -> Option<psiv_frame::battle::Pictures> {
-    use crate::plane::sheet;
-    use psiv_frame::battle::Pictures;
-    let damage = psiv_data::DamageDigitArt::load_overlay(assets.overlay())
-        .inspect_err(|error| {
-            godot_error!("battle: damage-number art failed to load: {error}");
-        })
-        .ok()?;
-    Some(Pictures {
-        strip: sheet(assets.load_image(&set.window.png)?)?,
-        font: sheet(assets.load_menu_font_image()?)?,
-        damage,
-    })
 }

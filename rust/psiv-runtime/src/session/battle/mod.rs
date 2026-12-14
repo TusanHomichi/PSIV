@@ -78,7 +78,7 @@ use psiv_core::battle::{BattleEvent, FighterId, Outcome, Priority, RoundOrders, 
 use crate::events::{BattleAnimationEvent, BattleTimeline};
 use crate::{Runtime, RuntimeEvent};
 
-use super::{Mode, Session};
+use super::Session;
 use crate::pad::{Button, Pad};
 
 /// Retail `$FFFFEE66`: `12 * (Battle_Speed + 1)`, clamped to `0..4`.
@@ -131,6 +131,21 @@ pub struct BattleFrame {
     pub started: Option<BattleStart>,
     /// A diagnostic for the shell to log. The mode never stops for one.
     pub fault: Option<String>,
+}
+
+/// Read-only identity of the active battle loop on a [`Session`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BattleIdentity {
+    /// Which encounter or event battle started this mode.
+    pub start: BattleStart,
+    /// Per-session monotonic battle number (distinguishes rematches).
+    pub sequence: u32,
+    /// Battle frames stepped since the start frame (`0` on start).
+    pub ticks: u32,
+    /// Retail `Main_Frame_Count` when this battle began.
+    pub started_main_frame_count: u16,
+    /// Retail shared RNG seed when this battle began.
+    pub started_rng_seed: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,6 +218,14 @@ pub(crate) struct BattleMode {
     attacks: attacks::AttackTimeline,
     /// The battle this mode began, until the first frame reports it.
     start: Option<BattleStart>,
+    /// The battle this mode began, retained for read-only session identity.
+    pub(crate) battle_start: BattleStart,
+    /// Frames stepped inside this battle (`0` on the start frame).
+    pub(crate) battle_ticks: u32,
+    /// Retail `Main_Frame_Count` captured when this battle began.
+    pub(crate) started_main_frame_count: u16,
+    /// Retail shared RNG seed captured when this battle began.
+    pub(crate) started_rng_seed: u32,
     /// A fault raised this frame, for the shell to log.
     fault: Option<String>,
     /// Last frame's pad, so every accept and cancel is a press edge.
@@ -247,6 +270,10 @@ impl BattleMode {
             animations: Vec::new(),
             attacks: attacks::AttackTimeline::default(),
             start: Some(start),
+            battle_start: start,
+            battle_ticks: 0,
+            started_main_frame_count: runtime.main_frame_count(),
+            started_rng_seed: runtime.rng_seed(),
             fault: None,
             previous_pad: Pad::NEUTRAL,
             positions: runtime.battle_enemy_positions(start),
@@ -277,6 +304,7 @@ impl BattleMode {
 
     /// One battle frame.
     pub(crate) fn frame(&mut self, runtime: &mut Runtime, pad: Pad) -> BattleFrame {
+        self.battle_ticks = self.battle_ticks.wrapping_add(1);
         self.dwell_frames = battle_dwell_frames(runtime.game().battle_speed());
         self.sounds.clear();
         self.animations.clear();
@@ -919,7 +947,7 @@ impl Session {
         };
         let mut mode = BattleMode::begin(&self.runtime, timeline, start);
         let frame = mode.start_frame(&self.runtime);
-        self.mode = Mode::Battle(Box::new(mode));
+        self.install_battle(mode);
         Some(frame)
     }
 

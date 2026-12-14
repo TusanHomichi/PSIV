@@ -64,15 +64,12 @@ impl Field {
         }
     }
 
-    /// Draw the runtime's loaded stage, or its band and uniform hold before setup.
-    /// A loaded stage replaces the cover and retains its own stepped palette.
+    /// Sync the entry band or uniform hold before setup. Once the runtime
+    /// produces a loaded stage, clear the cover here so the shared battle
+    /// presenter draws its stepped palette.
     pub(super) fn sync_battle_entry_screen(&mut self) {
-        let stage = self
-            .session
-            .as_ref()
-            .and_then(|session| self.animation.display.battle_entry(session.runtime()));
-        if let Some(view) = stage {
-            self.present_battle_load(view);
+        if let Some(session) = self.session.as_ref() {
+            let _ = self.animation.display.battle_entry(session.runtime());
         }
         self.sync_transition();
     }

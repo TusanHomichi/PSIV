@@ -158,10 +158,11 @@ impl Default for Frame {
 }
 
 impl Frame {
-    /// Start composition from a field layer once every higher plane has
-    /// been accounted for. A translucent cover must preserve gaps.
-    pub(crate) fn from_field(field: Layer) -> Self {
-        Self(field.0)
+    /// Start composition from a layer once every higher plane has been
+    /// accounted for. Only opaque pixels carry coverage; a translucent cover
+    /// preserves gaps.
+    pub(crate) fn from_layer(layer: Layer) -> Self {
+        Self(layer.0)
     }
 
     pub(crate) fn fill(&mut self, colour: [u8; 3]) {

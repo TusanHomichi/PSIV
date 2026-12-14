@@ -38,14 +38,15 @@ impl Field {
     pub(crate) fn start_newly_exact_debug_battle(&mut self) {
         const FORMATION: u16 = 0x00F7;
         let setup = {
-            let Some(files) = self.battle_files.as_ref() else {
-                godot_error!("newly-exact debug battle needs battle files");
-                return;
-            };
-            let Some(runtime) = self.runtime() else {
+            let Some(session) = self.session.as_ref() else {
                 godot_error!("newly-exact debug battle needs a runtime");
                 return;
             };
+            let Some(files) = session.battle_files() else {
+                godot_error!("newly-exact debug battle needs battle files");
+                return;
+            };
+            let runtime = session.runtime();
             let Some(mut setup) = art::loaded(BattleSetup::from_start(
                 files,
                 runtime,
@@ -119,10 +120,15 @@ impl Field {
             return;
         };
         let setup = {
-            let (Some(files), Some(runtime)) = (self.battle_files.as_ref(), self.runtime()) else {
+            let Some(session) = self.session.as_ref() else {
                 godot_error!("battle window fixture needs battle files and a runtime");
                 return;
             };
+            let Some(files) = session.battle_files() else {
+                godot_error!("battle window fixture needs battle files and a runtime");
+                return;
+            };
+            let runtime = session.runtime();
             let phase = debug_config::value(DebugVar::BattlePhase)
                 .and_then(|value| value.trim().parse().ok());
             let Some(setup) = art::loaded(BattleSetup::window_fixture(

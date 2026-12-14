@@ -10,7 +10,7 @@ use psiv_core::StepFrames;
 use psiv_data::{BattleFiles, GameData, PackOverlay};
 use psiv_frame::{
     Rect,
-    battle::{art::BattleArt, loading::Loading, setup::BattleSetup, stage::BattleCanvas},
+    battle::{art::BattleArt, loading::Loading, setup::BattleSetup, stage::Stage},
     surface::Surface,
 };
 use psiv_runtime::{BattleStart, Pad, RetailPace, encounter_entry_fixture, scene_fixture};
@@ -97,7 +97,9 @@ fn check(expected: BattleStart, pins: &[Pin]) {
     let assets = PackOverlay::base(&pack);
     let files = BattleFiles::load_overlay(&assets).unwrap();
     let data = GameData::load(&pack).unwrap();
+    let set = data.dialogue().unwrap();
     let art = BattleArt::load(&assets).unwrap();
+    let mut presenter = Stage::load(&assets, &set).unwrap();
     let mut session = if event {
         scene_fixture(data, 0x7d, StepFrames::default())
             .unwrap()
@@ -132,26 +134,29 @@ fn check(expected: BattleStart, pins: &[Pin]) {
         let prior = std::mem::replace(&mut previous, view);
         if let Some(view) = view {
             assert_eq!(view.start, expected);
-            let (stage, from_canvas) = pictures.get_or_insert_with(|| {
+            let first_load = pictures.is_none();
+            let direct = pictures.get_or_insert_with(|| {
                 let setup = BattleSetup::from_load(&files, session.runtime(), view).unwrap();
                 assert_eq!(
                     setup.enemy_animation_phase_ticks,
                     view.enemy_animation_phase_ticks
                 );
-                let canvas = BattleCanvas::prepare(&assets, &art, &setup).unwrap();
-                (
-                    Loading::prepare(&assets, &art, &setup).unwrap(),
-                    canvas.loading(),
-                )
+                Loading::prepare(&assets, &art, &setup).unwrap()
             });
-            stage.draw(view, &mut surface);
-            // The client reuses the already-loaded bodies. Keep the direct
-            // loader independent of party and attack art, and check both
+            direct.draw(view, &mut surface);
+            // The shared presenter reuses the already-loaded bodies. Keep the
+            // direct loader independent of party and attack art, and check both
             // paths even on the intermediate rows between reference frames.
-            from_canvas.draw(view, &mut client);
+            let started = presenter
+                .enter_load(&assets, view, || {
+                    BattleSetup::from_load(&files, session.runtime(), view)
+                })
+                .unwrap();
+            assert_eq!(started, first_load);
+            presenter.draw(&mut client).unwrap();
             assert!(
                 surface.rgba() == client.rgba(),
-                "prepared canvas at tick {tick}"
+                "prepared stage at tick {tick}"
             );
         }
         let Some(pin) = pins.iter().find(|p| p.tick == tick) else {
@@ -187,7 +192,7 @@ fn check(expected: BattleStart, pins: &[Pin]) {
 
         let differs = |wrong, reason| {
             let mut other = Surface::default();
-            pictures.as_ref().unwrap().0.draw(wrong, &mut other);
+            pictures.as_ref().unwrap().draw(wrong, &mut other);
             let image = reference::rgb(&other.layer());
             assert!(
                 first_mismatch(&image, &oracle, region).unwrap().is_some(),

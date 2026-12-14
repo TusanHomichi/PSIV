@@ -135,11 +135,11 @@ mod world_map;
 
 pub use activity::Activity;
 pub use battle::{
-    AttackView, BATTLE_DWELL_FRAMES, BattleBeat, BattleFrame, BattleStart, BattleView, BeatView,
-    CommandMenuView, CursorMemory, DamageView, EnemyStatus, Fusion, FusionPiece, GrowingWindow,
-    MacroEntryView, MacroSlotState, MacroSlotView, MenuPage, MenuRow, MenuView, MessageKind,
-    PartyStatus, SkillEntry, SkillSlotView, StripView, TargetKind, TechniqueEntry,
-    battle_dwell_frames,
+    AttackView, BATTLE_DWELL_FRAMES, BattleBeat, BattleFrame, BattleIdentity, BattleStart,
+    BattleView, BeatView, CommandMenuView, CursorMemory, DamageView, EnemyStatus, Fusion,
+    FusionPiece, GrowingWindow, MacroEntryView, MacroSlotState, MacroSlotView, MenuPage, MenuRow,
+    MenuView, MessageKind, PartyStatus, SkillEntry, SkillSlotView, StripView, TargetKind,
+    TechniqueEntry, battle_dwell_frames,
 };
 pub use debug::{camp_fixture, camp_travel_fixture, encounter_entry_fixture, scene_fixture};
 pub use destination::{DestinationPhase, DestinationView};
@@ -396,6 +396,9 @@ pub struct Session {
     title_autostart: bool,
     /// The field-status window that has been shown and is waiting to be read.
     notice_open: bool,
+    /// Monotonic count of battles installed on this session, distinguishing
+    /// rematches of the same formation without global state.
+    battle_sequence: u32,
     /// Which loop owns the frame. A battle is entered by the frame that starts
     /// it and left by the frame its presentation closes on; the title is
     /// entered by the shell or by the fade that follows a defeat.
@@ -458,6 +461,7 @@ impl Session {
             scene_dialogue_autoclose: false,
             title_autostart: false,
             notice_open: false,
+            battle_sequence: 0,
             mode: Mode::Field,
         }
     }
@@ -601,7 +605,7 @@ impl Session {
         // the frame the defeated message's stage closes on, exactly as the
         // shell's own battle driver began it.
         if self.runtime.game_over() {
-            self.mode = Mode::GameOver(Box::new(GameOverMode::new()));
+            self.mode = Mode::GameOver(Box::new(GameOverMode::from_battle(self.battle_sequence)));
             return Frame {
                 mode: FrameMode::Battle,
                 battle: Some(battle),
@@ -762,10 +766,50 @@ impl Session {
         self.shop.as_ref()
     }
 
+    /// Installs a freshly started battle mode and advances this session's
+    /// monotonic battle sequence.
+    pub(crate) fn install_battle(&mut self, mode: BattleMode) {
+        self.battle_sequence = self.battle_sequence.wrapping_add(1);
+        self.mode = Mode::Battle(Box::new(mode));
+    }
+
     /// Whether the battle loop owns this session's frames.
     #[must_use]
     pub fn battle_active(&self) -> bool {
         matches!(self.mode, Mode::Battle(_))
+    }
+
+    /// Identity of the active battle loop on this session, when one owns the
+    /// frame. Distinguishes rematches, starts and per-frame progress without
+    /// global state.
+    #[must_use]
+    pub fn battle_identity(&self) -> Option<BattleIdentity> {
+        match &self.mode {
+            Mode::Battle(mode) => Some(BattleIdentity {
+                start: mode.battle_start,
+                sequence: self.battle_sequence,
+                ticks: mode.battle_ticks,
+                started_main_frame_count: mode.started_main_frame_count,
+                started_rng_seed: mode.started_rng_seed,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Whether `view` matches the live active battle mode's presentation state
+    /// on this session. Returns `false` when no battle is active.
+    #[must_use]
+    pub fn battle_view_matches(&self, view: &BattleView) -> bool {
+        match &self.mode {
+            Mode::Battle(mode) => mode.matches_view(&self.runtime, view),
+            _ => false,
+        }
+    }
+
+    /// The battle pack enabled on this session, when one was supplied.
+    #[must_use]
+    pub fn battle_files(&self) -> Option<&BattleFiles> {
+        self.battle_files.as_ref()
     }
 
     /// The mode of a frame that may have begun a battle: an encounter that

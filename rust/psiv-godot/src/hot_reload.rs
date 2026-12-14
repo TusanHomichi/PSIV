@@ -421,7 +421,6 @@ impl Field {
         let credits_assets = new_session.runtime().data().ending_credits().cloned();
 
         self.pack_assets = PackAssets::new(mod_boot.overlay);
-        self.battle_files = Some(battle_files);
         if let Some(audio) = self.audio.as_mut() {
             audio.reload(
                 sound_bank,

@@ -393,10 +393,13 @@ impl Field {
         self.present_world_map();
         self.present_job_board();
 
-        // The entry's roll frame supplies the first battle view.
-        if let Some(battle) = frame.battle {
-            self.present_battle_frame(battle);
-        }
+        // The entry's load frames and its roll frame both cross through the
+        // shared session battle presenter.
+        self.present_battle_session(
+            frame.battle,
+            frame.game_over,
+            super::battle::FieldRefresh::InFieldFrame,
+        );
 
         // The window's own half of the frame ran last in the session, after the
         // events that open the window: the box took its first open-animation

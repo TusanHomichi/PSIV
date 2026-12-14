@@ -18,7 +18,7 @@ use crate::events::BattleTimeline;
 use crate::{Runtime, Session};
 
 use super::battle::BattleMode;
-use super::{BattleFrame, BattleStart, Mode};
+use super::{BattleFrame, BattleStart};
 
 /// The `PSIV_DEBUG_EVENT=0x8007` MeetingRika fixture: the BioPlant B4 entry
 /// with a full party, an in-memory retail save and no file behind it.
@@ -361,7 +361,7 @@ impl Session {
                 let mut mode =
                     BattleMode::begin(&self.runtime, timeline, BattleStart::Encounter(formation));
                 let frame = mode.start_frame(&self.runtime);
-                self.mode = Mode::Battle(Box::new(mode));
+                self.install_battle(mode);
                 frame
             }
             Err(error) => BattleFrame {
@@ -397,7 +397,7 @@ impl Session {
                 let mut mode =
                     BattleMode::begin(&self.runtime, timeline, BattleStart::Encounter(formation));
                 let frame = mode.start_frame(&self.runtime);
-                self.mode = Mode::Battle(Box::new(mode));
+                self.install_battle(mode);
                 frame
             }
             Err(error) => BattleFrame {
