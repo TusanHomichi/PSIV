@@ -8,7 +8,7 @@
 mod counts;
 mod lanes;
 mod preflight;
-mod supervise;
+use psiv_gate::supervise;
 
 use lanes::Record;
 use psiv_gate::admission::LockClass;
@@ -410,7 +410,7 @@ fn run_gate(
 
     supervise::check_stop()?;
     let paths = LockPaths::detect(&root, env::var_os("PSIV_HEAVY_LOCK").as_deref(), |cmd| {
-        preflight::run_cancellable(cmd.env_clear().envs(&preflight_env))
+        supervise::run_cancellable(cmd.env_clear().envs(&preflight_env))
     })?;
     supervise::check_stop()?;
 

@@ -250,6 +250,7 @@ pub(crate) fn lock_file(
     let mut reported = started;
     let sleep_step = wait_report.min(Duration::from_secs(1));
     loop {
+        crate::supervise::check_stop()?;
         match file.try_lock() {
             Ok(()) => return Ok(FileLock(file)),
             Err(TryLockError::WouldBlock) => {}

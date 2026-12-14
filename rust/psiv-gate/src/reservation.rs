@@ -283,7 +283,13 @@ impl Reservation {
             priority: false,
         };
         let env = EnvView::new(env_overrides);
-        Self::obtain_with_env(path, request, Client::LocalBuild, &env, Box::new(|| false))
+        Self::obtain_with_env(
+            path,
+            request,
+            Client::LocalBuild,
+            &env,
+            Box::new(|| crate::supervise::check_stop().is_err()),
+        )
     }
 
     fn obtain_with_env(

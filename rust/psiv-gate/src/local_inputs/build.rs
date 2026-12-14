@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::env;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io;
 use std::os::unix::process::ExitStatusExt;
@@ -13,66 +13,34 @@ use std::process::{Command, ExitStatus};
 use super::{BuildOptions, Entry, Error, HEAVY_LOCK_ENV, ROM_NAME, fs_ops};
 use crate::locations::LockPaths;
 use crate::reservation::{ObtainError, Reservation};
+use crate::supervise;
 
-pub(super) fn git(cwd: &Path, args: &[&str], index_file: Option<&Path>) -> Result<String, Error> {
+pub(super) fn git(
+    cwd: &Path,
+    args: &[impl AsRef<OsStr>],
+    index_file: Option<&Path>,
+) -> Result<String, Error> {
     let mut cmd = Command::new("git");
     cmd.args(args).current_dir(cwd);
     if let Some(index) = index_file {
         cmd.env("GIT_INDEX_FILE", index);
     }
-    let output = cmd.output().map_err(|err| {
-        Error::Refused(format!(
-            "git {} failed in {}: {err}",
-            args.join(" "),
-            cwd.display()
-        ))
-    })?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(Error::Refused(format!(
-            "git {} failed in {}: {}",
-            args.join(" "),
-            cwd.display(),
-            stderr.trim()
-        )));
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    // Preserve leading spaces (porcelain status lines start with a space).
-    Ok(stdout.trim_end_matches('\n').to_owned())
-}
-
-fn git_os(cwd: &Path, args: &[OsString], index_file: Option<&Path>) -> Result<String, Error> {
-    let mut cmd = Command::new("git");
-    cmd.args(args).current_dir(cwd);
-    if let Some(index) = index_file {
-        cmd.env("GIT_INDEX_FILE", index);
-    }
-    let output = cmd.output().map_err(|err| {
-        let joined: Vec<String> = args
+    let failed = |message: &str| {
+        let args = args
             .iter()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect();
-        Error::Refused(format!(
-            "git {} failed in {}: {err}",
-            joined.join(" "),
-            cwd.display()
-        ))
-    })?;
+            .map(|arg| arg.as_ref().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join(" ");
+        Error::Refused(format!("git {args} failed in {}: {message}", cwd.display()))
+    };
+    let output = supervise::output(&mut cmd).map_err(|err| failed(&err.to_string()))?;
     if !output.status.success() {
-        let joined: Vec<String> = args
-            .iter()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(Error::Refused(format!(
-            "git {} failed in {}: {}",
-            joined.join(" "),
-            cwd.display(),
-            stderr.trim()
-        )));
+        return Err(failed(String::from_utf8_lossy(&output.stderr).trim()));
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    Ok(stdout.trim_end_matches('\n').to_owned())
+    // Preserve leading spaces in porcelain status reports.
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .trim_end_matches('\n')
+        .to_owned())
 }
 
 fn exit_status_code(status: ExitStatus) -> i32 {
@@ -168,7 +136,12 @@ pub fn build_with_lock_options(
         )?),
         None => None,
     };
-    let lock_path = LockPaths::at(worktree, lock_override.as_deref().map(Path::as_os_str)).heavy;
+    let lock_path = LockPaths::detect(
+        worktree,
+        lock_override.as_deref().map(Path::as_os_str),
+        supervise::run_cancellable,
+    )?
+    .heavy;
 
     let reservation =
         Reservation::obtain_for_local_build(&lock_path, entry.lock_class, &options.extra_env)
@@ -185,7 +158,7 @@ pub fn build_with_lock_options(
     reservation.apply_env(&mut run);
     run.env("CARGO_TARGET_DIR", cargo_target);
 
-    let status = run.status()?;
+    let status = supervise::status(&mut run)?;
     drop(reservation);
     if !status.success() {
         return Err(Error::BuildExited {
@@ -291,7 +264,7 @@ pub fn snapshot(
     let mut checkout_prefix = OsString::from("--prefix=");
     checkout_prefix.push(source.as_os_str());
     checkout_prefix.push("/");
-    git_os(
+    git(
         worktree,
         &[
             OsString::from("checkout-index"),

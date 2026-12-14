@@ -470,6 +470,7 @@ where
         staging.join(KEY_FILE),
         format!("{}\n", key.to_pretty_json()),
     )?;
+    crate::supervise::check_stop()?;
     fs::rename(&staging, directory)?;
     cleanup.disarm();
 

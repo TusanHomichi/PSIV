@@ -23,5 +23,7 @@ pub mod lock_reporting;
 pub mod procfs;
 #[cfg(target_os = "linux")]
 pub mod reservation;
+#[cfg(target_os = "linux")]
+pub mod supervise;
 pub mod tree_rss;
 pub mod worktree;

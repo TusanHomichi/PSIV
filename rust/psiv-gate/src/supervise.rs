@@ -1,18 +1,22 @@
-//! The executor has a single spawning thread. Once the lane loop returns,
-//! nothing can start another command. The subreaper owns even a setsid orphan.
+//! Linux command supervision for the gate and the local input builder.
+//!
+//! Only the process entrypoint installs the subreaper and signal handlers.
+//! The caller owns all the children and serializes spawning with cleanup.
+//! A library caller without an installed supervisor waits only for its child.
 
+use crate::procfs::{PROC_ROOT, below};
 use nix::errno::Errno;
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use nix::sys::epoll::{Epoll, EpollCreateFlags, EpollEvent, EpollFlags, EpollTimeout};
 use nix::sys::signal::{SigSet, Signal, kill};
 use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
 use nix::unistd::Pid;
-use psiv_gate::procfs::{PROC_ROOT, below};
 use std::collections::HashSet;
 use std::io::Read;
 use std::os::fd::RawFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use std::{fs, io, process, thread};
@@ -27,7 +31,7 @@ struct Stops {
 
 static STOPS: OnceLock<Stops> = OnceLock::new();
 
-pub(super) fn install() -> io::Result<()> {
+pub fn install() -> io::Result<()> {
     nix::sys::prctl::set_child_subreaper(true)?;
     let mut signals = SigSet::empty();
     let ready = Epoll::new(EpollCreateFlags::EPOLL_CLOEXEC)?;
@@ -58,12 +62,12 @@ pub(super) fn install() -> io::Result<()> {
             child_exits,
             _readers: readers,
         })
-        .map_err(|_| io::Error::other("gate signal hooks already installed"))?;
+        .map_err(|_| io::Error::other("signal hooks already installed"))?;
     signals.thread_unblock()?;
     Ok(())
 }
 
-pub(super) fn stopped() -> io::Result<Option<u8>> {
+pub fn stopped() -> io::Result<Option<u8>> {
     static FIRST: OnceLock<u8> = OnceLock::new();
     if let Some(first) = FIRST.get() {
         return Ok(Some(*first));
@@ -82,7 +86,7 @@ pub(super) fn stopped() -> io::Result<Option<u8>> {
     }
 }
 
-pub(super) fn check_stop() -> io::Result<()> {
+pub fn check_stop() -> io::Result<()> {
     if stopped()?.is_some() {
         return Err(io::ErrorKind::Interrupted.into());
     }
@@ -92,7 +96,7 @@ pub(super) fn check_stop() -> io::Result<()> {
 /// Preflight and Git run serially, before lane commands exist. Reap any
 /// adopted processes when the command ends, before waiting for pipe EOF.
 /// A detached helper can otherwise strand both readers and the gate.
-pub(super) fn finish_probe(child: &mut process::Child) -> io::Result<process::ExitStatus> {
+fn finish_probe(child: &mut process::Child) -> io::Result<process::ExitStatus> {
     let Some(stops) = STOPS.get() else {
         // Unit tests can invoke a probe in a shared process without a subreaper.
         return child.wait();
@@ -135,7 +139,7 @@ fn wait_probe(child: &mut process::Child, stops: &Stops) -> io::Result<process::
 
 // Any descriptors inherited from the gate's caller must not leak into
 // preflight probes, Git subprocesses, or lane commands.
-pub(super) fn protect_descriptors() -> io::Result<()> {
+pub fn protect_descriptors() -> io::Result<()> {
     for entry in fs::read_dir("/proc/self/fd")? {
         let fd: RawFd = entry?
             .file_name()
@@ -151,7 +155,7 @@ pub(super) fn protect_descriptors() -> io::Result<()> {
 
 /// Reap until the kernel confirms ECHILD. A /proc walk can miss a child in
 /// flight between parents, so an empty snapshot alone cannot release a lock.
-pub(super) fn stop_descendants() {
+pub fn stop_descendants() {
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut warned = HashSet::new();
     loop {
@@ -175,4 +179,57 @@ pub(super) fn stop_descendants() {
         }
         thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Gate probes can treat a missing executable as an unavailable tool.
+pub fn run_cancellable(cmd: &mut Command) -> io::Result<Option<Output>> {
+    check_stop()?;
+    match spawn_piped(cmd) {
+        Ok(child) => collect(child).map(Some),
+        Err(_) => Ok(None),
+    }
+}
+
+/// A required command retains the original spawn error for diagnostics.
+pub(crate) fn output(cmd: &mut Command) -> io::Result<Output> {
+    check_stop()?;
+    collect(spawn_piped(cmd)?)
+}
+
+/// A builder streams directly to the gate. Finish reaping before returning
+/// control to the caller that holds the build reservation and staging lease.
+pub(crate) fn status(cmd: &mut Command) -> io::Result<process::ExitStatus> {
+    check_stop()?;
+    let status = finish_probe(&mut cmd.spawn()?)?;
+    check_stop()?;
+    Ok(status)
+}
+
+fn spawn_piped(cmd: &mut Command) -> io::Result<process::Child> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+}
+
+fn collect(mut child: process::Child) -> io::Result<Output> {
+    fn capture(mut pipe: impl Read) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        pipe.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let (status, stdout, stderr) = thread::scope(|scope| {
+        let out = scope.spawn(|| capture(stdout));
+        let err = scope.spawn(|| capture(stderr));
+        let status = finish_probe(&mut child);
+        (status, out.join(), err.join())
+    });
+    check_stop()?;
+    Ok(Output {
+        status: status?,
+        stdout: stdout.map_err(|_| io::Error::other("probe stdout reader failed"))??,
+        stderr: stderr.map_err(|_| io::Error::other("probe stderr reader failed"))??,
+    })
 }
