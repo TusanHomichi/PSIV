@@ -11,8 +11,9 @@ use crate::probes::{
     wait_for_kernel_waiter, wait_for_queued,
 };
 use crate::support::{
-    BlockingGate, GrantChild, acquire_cmd, gate_lock_cmd, independent_holder, list_files,
-    spawn_pdeathsig_client_proxy, wait_for_locked_wait_files, wait_until_pid_dead_and_unblocked,
+    BlockingGate, GrantChild, RunnerWaitProbe, acquire_cmd, gate_lock_cmd, independent_holder,
+    list_files, spawn_pdeathsig_client_proxy, wait_for_locked_wait_files,
+    wait_until_pid_dead_and_unblocked,
 };
 use nix::sys::signal::Signal;
 use psiv_gate::admission::queue_dir;
@@ -283,6 +284,20 @@ fn sigterm_cancellation_mid_wait_unblocks_queue_and_releases_wait_files() {
 }
 
 #[test]
+fn runner_release_checks_the_original_inode_even_after_unlink() {
+    let fx = LockFixture::new("runner-unlinked");
+    let path = fx.root().join("wait-file");
+    let holder = fs::File::create(&path).unwrap();
+    holder.try_lock().unwrap();
+    let probe = RunnerWaitProbe::locked(&path);
+    fs::remove_file(&path).unwrap();
+    assert_eq!(probe_lock_state(&path), LockState::Absent);
+    assert!(!probe.released(), "the unlinked file is still locked");
+    holder.unlock().unwrap();
+    assert!(probe.released());
+}
+
+#[test]
 fn client_death_triggers_pdeathsig_for_waiting_acquire_and_gate_lock() {
     let fx = LockFixture::new("grant-pdeathsig");
     let lock_str = fx.lock_str();
@@ -303,12 +318,13 @@ fn client_death_triggers_pdeathsig_for_waiting_acquire_and_gate_lock() {
     wait_for_queued(fx.lock(), acq_waiter_pid, TIMEOUT);
     wait_for_kernel_waiter(fx.lock(), acq_waiter_pid, TIMEOUT);
     let acq_wait_files = wait_for_locked_wait_files(&acq_waits, 1);
+    let acq_probe = RunnerWaitProbe::locked(&acq_wait_files[0]);
 
     // Kill the owning client directly with SIGKILL (without closing stdin first)
     // so only PR_SET_PDEATHSIG(SIGKILL) can terminate the blocked waiter.
     acq_proxy.send_signal(Signal::SIGKILL);
     let _ = acq_proxy.wait_status(TIMEOUT);
-    wait_until_pid_dead_and_unblocked(fx.lock(), acq_waiter_pid, TIMEOUT);
+    wait_until_pid_dead_and_unblocked(fx.lock(), acq_waiter_pid, &acq_probe, TIMEOUT);
     assert!(
         !is_flock_held(&acq_wait_files[0]),
         "dead client's acquire waiter must release its PROJ_WAIT_DIR flock"
@@ -340,10 +356,11 @@ fn client_death_triggers_pdeathsig_for_waiting_acquire_and_gate_lock() {
     );
     wait_for_kernel_waiter(&gate_path, gate_waiter_pid, TIMEOUT);
     let gate_wait_files = wait_for_locked_wait_files(&gate_waits, 1);
+    let gate_probe = RunnerWaitProbe::locked(&gate_wait_files[0]);
 
     gate_proxy.send_signal(Signal::SIGKILL);
     let _ = gate_proxy.wait_status(TIMEOUT);
-    wait_until_pid_dead_and_unblocked(&gate_path, gate_waiter_pid, TIMEOUT);
+    wait_until_pid_dead_and_unblocked(&gate_path, gate_waiter_pid, &gate_probe, TIMEOUT);
     assert!(
         !is_flock_held(&gate_wait_files[0]),
         "dead client's gate-lock waiter must release its PROJ_WAIT_DIR flock"
