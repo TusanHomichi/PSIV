@@ -138,7 +138,7 @@ impl SoundMachine {
         let mix = AudioMix::UNITY;
         Self {
             driver: driver::Driver::new(),
-            ym: Ym2612::new(SAMPLE_RATE),
+            ym: Ym2612::new(),
             psg: Sn76489::new(SAMPLE_RATE),
             log,
             mix,
