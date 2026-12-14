@@ -476,20 +476,14 @@ where
     // Remove the snapshot (including the copied private ROM) before writing
     // `key.json`, freezing, and publishing the cache entry.
     crate::cleanup::remove_tree(&source)?;
-    if fs_ops::lexists(&staging.join(USED_FILE)) {
-        return Err(Error::BuildFailed(format!(
-            "{}: build created unexpected {USED_FILE} in staging",
-            entry.name
-        )));
-    }
-    fs_ops::verify_payload(&staging.join(entry.name), nix::unistd::geteuid().as_raw()).map_err(
-        |err| Error::BuildFailed(format!("{}: invalid build output: {err}", entry.name)),
-    )?;
-    fs_ops::write_private_new_file(
+    crate::supervise::check_stop()?;
+    fs_ops::freeze_payload(&staging, entry.name, &[]).map_err(|err| {
+        Error::BuildFailed(format!("{}: invalid build output: {err}", entry.name))
+    })?;
+    fs_ops::write_frozen_key(
         &staging.join(KEY_FILE),
         format!("{}\n", key.to_pretty_json()).as_bytes(),
     )?;
-    fs_ops::freeze_tree(&staging)?;
     fs_ops::enforce_private_dir_mode(&staging)?;
     crate::supervise::check_stop()?;
     fs::rename(&staging, directory)?;
@@ -614,6 +608,7 @@ where
             }
             Err(err) => return Err(Error::Io(err)),
         }
+        crate::supervise::check_stop()?;
         fs_ops::touch_file(&directory.join(USED_FILE))?;
         return Ok(directory);
     }
@@ -696,6 +691,7 @@ pub fn prune_with(cache: &Path, options: &PruneOptions) -> Result<Vec<String>, E
     let now = options.now.unwrap_or_else(SystemTime::now);
     let mut paths: Vec<PathBuf> = Vec::new();
     for entry in entries {
+        crate::supervise::check_stop()?;
         paths.push(entry?.path());
     }
     paths.sort();
@@ -706,6 +702,7 @@ pub fn prune_with(cache: &Path, options: &PruneOptions) -> Result<Vec<String>, E
         .and_then(|k| fs_ops::resolve_path(k).ok());
     let mut removed = Vec::new();
     for path in paths {
+        crate::supervise::check_stop()?;
         if options.keep.as_deref() == Some(path.as_path()) {
             continue;
         }
@@ -741,10 +738,12 @@ pub fn prune_with(cache: &Path, options: &PruneOptions) -> Result<Vec<String>, E
         if let Some(hook) = &options.on_before_try_lock {
             hook(&lock_path);
         }
+        crate::supervise::check_stop()?;
         let Some(_lock) = fs_ops::try_lock_file(&lock_path) else {
             continue;
         };
 
+        crate::supervise::check_stop()?;
         let result: io::Result<bool> = (|| {
             // Re-verify under the entry lock that `path` is still an owned real
             // directory (never follow or delete a symlink target or unowned dir).
@@ -792,6 +791,7 @@ pub fn prune_with(cache: &Path, options: &PruneOptions) -> Result<Vec<String>, E
         }
     }
 
+    crate::supervise::check_stop()?;
     let days = options.prune_after.as_secs() / 86_400;
     for name in &removed {
         say(
@@ -892,6 +892,7 @@ where
     }
 
     for (relative, source) in direct_links {
+        crate::supervise::check_stop()?;
         if fs_ops::symlink_entry(&worktree, Path::new(relative), &source, false)? {
             say(
                 options.reporter.as_ref(),
@@ -908,6 +909,7 @@ where
     for (pattern, pairs) in glob_groups {
         let mut own = 0usize;
         for (rel, source) in &pairs {
+            crate::supervise::check_stop()?;
             if !fs_ops::symlink_entry(&worktree, rel, source, false)? {
                 own += 1;
             }
@@ -927,7 +929,9 @@ where
     }
 
     for entry in ENTRIES {
+        crate::supervise::check_stop()?;
         let directory = ensure_entry(entry, &worktree, &cache, &rom, options, &build)?;
+        crate::supervise::check_stop()?;
         let target = directory.join(entry.name);
         if !fs_ops::symlink_entry(&worktree, Path::new(entry.name), &target, true)? {
             say(

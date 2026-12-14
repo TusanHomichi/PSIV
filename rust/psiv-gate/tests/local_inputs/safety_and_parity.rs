@@ -714,3 +714,194 @@ fn cache_permissions_never_follow_a_hard_link_to_an_unrelated_file() {
         fs::remove_file(path).unwrap();
     }
 }
+
+#[test]
+fn build_output_symlinks_and_extra_staging_entries_are_refused_before_publish() {
+    let repo = ScratchRepo::new("li-payload-symlink");
+    let wt = repo.worktree("consumer");
+    let outside = repo.root.join("outside-writable.txt");
+    fs::write(&outside, b"original\n").unwrap();
+    fs::set_permissions(&outside, Permissions::from_mode(0o644)).unwrap();
+
+    // 1. Symlink inside payload output must never be published into the frozen cache.
+    let err = link_with(&wt, &repo.options(), |_, _, _, output| {
+        fs::create_dir(output)?;
+        symlink(&outside, output.join("escape.txt"))?;
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(
+        matches!(err, Error::BuildFailed(_) | Error::Io(_)),
+        "{err:?}"
+    );
+    assert!(dir_names(&repo.cache()).is_empty());
+
+    // 2. Unexpected sibling symlink in staging must also be refused.
+    let err = link_with(&wt, &repo.options(), |_, _, _, output| {
+        fs::create_dir(output)?;
+        symlink(&outside, output.parent().unwrap().join("extra-escape"))?;
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(
+        matches!(err, Error::BuildFailed(_) | Error::Io(_)),
+        "{err:?}"
+    );
+    assert!(dir_names(&repo.cache()).is_empty());
+}
+
+#[test]
+fn rejected_cache_entry_keeps_original_permissions_on_identity_mismatch() {
+    let repo = ScratchRepo::new("li-reject-no-chmod");
+    let wt = repo.worktree("consumer");
+    let wt2 = repo.worktree("consumer2");
+    link_with(&wt, &repo.options(), |_, _, _, output| {
+        fs::create_dir(output)?;
+        Ok(())
+    })
+    .unwrap();
+    let dir = repo.entry_of(&wt, ENTRIES[0].name);
+    let key = dir.join(KEY_FILE);
+    fs::remove_file(&key).unwrap();
+    fs::write(&key, b"{\"wrong\": true}\n").unwrap();
+    fs::set_permissions(&dir, Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&key, Permissions::from_mode(0o644)).unwrap();
+
+    let err = link_with(&wt2, &repo.options(), |_, _, _, _| panic!("must refuse")).unwrap_err();
+    assert!(err.to_string().contains("cache identity mismatch"), "{err}");
+    assert_eq!(fs::symlink_metadata(&dir).unwrap().mode() & 0o7777, 0o755);
+    assert_eq!(fs::symlink_metadata(&key).unwrap().mode() & 0o7777, 0o644);
+}
+
+#[test]
+fn accepts_only_a_direct_version_sibling_and_checks_it_again_on_reuse() {
+    // The Unix pack installer atomically renames a link to a sibling.
+    let repo = ScratchRepo::new("li-pack-install");
+    let wt = repo.worktree("author");
+    let next = repo.worktree("consumer");
+    let version = ".runtime-pack.v20261012T110040029832Z-163";
+    let name = ENTRIES[0].name;
+    link_with(&wt, &repo.options(), |_, _, _, output| {
+        let target = output.with_file_name(version);
+        fs::create_dir(&target)?;
+        fs::write(target.join("asset"), b"complete")?;
+        symlink(version, output)?;
+        Ok(())
+    })
+    .unwrap();
+    let dir = repo.entry_of(&wt, name);
+    let version_dir = dir.join(version);
+    assert_eq!(fs::read(wt.join(name).join("asset")).unwrap(), b"complete");
+    // Previously published entries have group/world read bits. Their identity
+    // stays the same when the cache is restricted to the owner.
+    fs::set_permissions(&dir, Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&version_dir, Permissions::from_mode(0o555)).unwrap();
+    fs::set_permissions(version_dir.join("asset"), Permissions::from_mode(0o444)).unwrap();
+    link_with(&next, &repo.options(), |_, _, _, _| panic!("rebuilt")).unwrap();
+    assert_eq!(fs::canonicalize(next.join(name)).unwrap(), version_dir);
+    assert_eq!(fs::metadata(&version_dir).unwrap().mode() & 0o777, 0o500);
+    assert_eq!(
+        fs::metadata(version_dir.join("asset")).unwrap().mode() & 0o777,
+        0o400
+    );
+    let third = repo.worktree("late");
+    fs::set_permissions(&version_dir, Permissions::from_mode(0o700)).unwrap();
+    symlink(&repo.main, version_dir.join("external")).unwrap();
+    let err = link_with(&third, &repo.options(), |_, _, _, _| panic!("rebuilt")).unwrap_err();
+    assert!(matches!(err, Error::BuildFailed(_)), "{err}");
+    assert!(!third.join(name).is_symlink());
+}
+
+#[test]
+fn rejects_indirect_versions_and_unexpected_staging_files() {
+    let repo = ScratchRepo::new("li-staging-sibling");
+    let wt = repo.worktree("consumer");
+    let version = ".runtime-pack.v20261012T110040029832Z-163";
+    let external = repo.root.join("protected");
+    fs::create_dir(&external).unwrap();
+    fs::set_permissions(&external, Permissions::from_mode(0o750)).unwrap();
+    for variant in ["outside", "chain", "extraneous", "extra-file", "dot-dot"] {
+        let failure = link_with(&wt, &repo.options(), |_, _, _, output| {
+            let target = output.with_file_name(version);
+            match variant {
+                "outside" => symlink(&external, output)?,
+                "chain" => {
+                    symlink(&external, &target)?;
+                    symlink(version, output)?;
+                }
+                "extraneous" => {
+                    fs::create_dir(&target)?;
+                    fs::create_dir(output)?;
+                }
+                "extra-file" => {
+                    fs::write(output.with_file_name("backup"), b"extra")?;
+                    fs::create_dir(output)?;
+                }
+                "dot-dot" => {
+                    fs::create_dir(&target)?;
+                    symlink(format!("{version}/../{version}"), output)?;
+                }
+                _ => unreachable!(),
+            }
+            Ok(())
+        });
+        assert!(failure.is_err(), "{variant}");
+        assert_eq!(fs::metadata(&external).unwrap().mode() & 0o777, 0o750);
+        assert!(dir_names(&repo.cache()).is_empty(), "{variant}");
+    }
+}
+
+#[test]
+fn stop_during_prune_preserves_the_next_entry_and_prevents_the_final_link() {
+    use nix::sys::signal::{Signal, raise};
+    use psiv_gate::supervise;
+    use std::process::Command;
+
+    // Run signal handling in a separate process. Inject SIGTERM at the
+    // second lock so neither timing nor directory size decides the test.
+    let marker = "PSIV_PRUNE_SIGNAL_CHILD";
+    if std::env::var_os(marker).is_none() {
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(marker, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let repo = ScratchRepo::new("li-prune-at-lock");
+    let wt = repo.worktree("consumer");
+    let cache = repo.cache();
+    fs::create_dir_all(&cache).unwrap();
+    for label in ["generated-a", "generated-b", "generated-c"] {
+        let path = cache.join(label);
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join(KEY_FILE), b"{}\n").unwrap();
+        fs::write(path.join(USED_FILE), b"").unwrap();
+    }
+    let mut options = repo.options();
+    options.prune_after = Duration::ZERO;
+    options.on_before_try_lock = Some(Arc::new(|lock| {
+        if lock.ends_with(".generated-b.lock") {
+            raise(Signal::SIGTERM).unwrap();
+        }
+    }));
+    supervise::install().unwrap();
+    let result = link_with(&wt, &options, |_, _, _, output| {
+        fs::create_dir(output)?;
+        Ok(())
+    });
+    assert_eq!(supervise::stopped().unwrap(), Some(Signal::SIGTERM as u8));
+    assert!(!cache.join("generated-a").exists());
+    assert!(cache.join("generated-b").is_dir());
+    assert!(cache.join("generated-c").is_dir());
+    assert!(!wt.join(ENTRIES[0].name).is_symlink());
+    assert!(
+        matches!(result, Err(Error::Io(ref e)) if e.kind() == std::io::ErrorKind::Interrupted),
+        "{result:?}"
+    );
+}

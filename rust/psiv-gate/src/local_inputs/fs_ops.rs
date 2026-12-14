@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::env;
 use std::fs::{self, DirBuilder, File, FileTimes, OpenOptions, Permissions, TryLockError};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
 use std::thread;
@@ -111,10 +111,7 @@ fn open_owned_dir_nofollow(path: &Path) -> io::Result<File> {
 /// Verify that `path` is an existing real owned directory and enforce mode `0o700`.
 pub(crate) fn enforce_private_dir_mode(path: &Path) -> io::Result<()> {
     let dir = open_owned_dir_nofollow(path)?;
-    if (dir.metadata()?.mode() & 0o7777) != PRIVATE_DIR_MODE {
-        dir.set_permissions(Permissions::from_mode(PRIVATE_DIR_MODE))?;
-    }
-    Ok(())
+    set_mode(&dir, PRIVATE_DIR_MODE)
 }
 
 /// Atomically create a new directory with owner-only permissions (`0o700`),
@@ -240,13 +237,11 @@ pub(crate) fn validate_existing_cache_entry(
     used_file: &str,
     expected: &str,
 ) -> io::Result<()> {
-    let euid = nix::unistd::geteuid().as_raw();
-    enforce_private_dir_mode(dir)?;
+    let entry = open_owned_dir_nofollow(dir)?;
     let key_path = dir.join(key_file);
     let key_fd = open_private_file(&key_path, false)?;
     let mut contents = Vec::new();
-    use std::io::Read;
-    key_fd
+    (&key_fd)
         .take(expected.len() as u64 + 1)
         .read_to_end(&mut contents)?;
     if contents != expected.as_bytes() {
@@ -262,21 +257,62 @@ pub(crate) fn validate_existing_cache_entry(
         Err(err) => return Err(err),
     }
 
-    verify_payload(&dir.join(entry_name), euid)
+    // Existing entries predate private permissions. An invalid identity
+    // must not grant authority to change the directory or either receipt.
+    freeze_payload(dir, entry_name, &[key_file, used_file])?;
+    set_mode(&key_fd, FROZEN_FILE_MODE)?;
+    set_mode(&entry, PRIVATE_DIR_MODE)
 }
 
-pub(crate) fn verify_payload(payload_path: &Path, euid: u32) -> io::Result<()> {
-    let meta = fs::symlink_metadata(payload_path)?;
-    if !meta.is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!(
-                "expected a real payload directory at {}",
-                payload_path.display()
-            ),
-        ));
+/// A pack built by the Unix installer has one link to the immutable
+/// version directory beside it. Validate the structure itself, without
+/// resolving links outside the entry or depending on timestamp syntax.
+/// Test and directory-based builders can also supply the payload directly.
+pub(crate) fn freeze_payload(dir: &Path, name: &str, receipts: &[&str]) -> io::Result<()> {
+    let output = dir.join(name);
+    let meta = fs::symlink_metadata(&output)?;
+    let payload = if meta.is_symlink() {
+        check_owner_uid(&output, meta.uid(), nix::unistd::geteuid().as_raw())?;
+        let target = fs::read_link(&output)?;
+        // Compare the unmodified link bytes. Components alone normalize
+        // repeated separators, trailing slashes and some dot segments.
+        if target.file_name() != Some(target.as_os_str())
+            || !target
+                .as_os_str()
+                .as_encoded_bytes()
+                .starts_with(format!(".{name}.v").as_bytes())
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("invalid pack version link at {}", output.display()),
+            ));
+        }
+        dir.join(target)
+    } else {
+        output.clone()
+    };
+    let root = open_owned_dir_nofollow(&payload)?;
+    for item in fs::read_dir(dir)? {
+        let item = item?;
+        if item.path() != output
+            && item.path() != payload
+            && !receipts.iter().any(|key| item.file_name() == *key)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("unexpected cache entry member {}", item.path().display()),
+            ));
+        }
     }
-    check_owner_uid(payload_path, meta.uid(), euid)
+    restrict_tree(&payload, Tree::Payload)?;
+    set_mode(&root, OWNER_RX_MASK)
+}
+
+fn set_mode(file: &File, mode: u32) -> io::Result<()> {
+    if (file.metadata()?.mode() & 0o7777) != mode {
+        file.set_permissions(Permissions::from_mode(mode))?;
+    }
+    Ok(())
 }
 
 struct FileCleanup {
@@ -308,33 +344,28 @@ impl Drop for FileCleanup {
 /// Removes any partial `dst` if copying or flushing fails; never removes a
 /// pre-existing file if creation itself fails (e.g. `AlreadyExists`).
 pub(crate) fn copy_private_file_from<R: io::Read>(reader: &mut R, dst: &Path) -> io::Result<u64> {
+    copy_new(reader, dst, PRIVATE_FILE_MODE)
+}
+
+pub(crate) fn write_frozen_key(dst: &Path, mut bytes: &[u8]) -> io::Result<()> {
+    copy_new(&mut bytes, dst, FROZEN_FILE_MODE)?;
+    Ok(())
+}
+
+fn copy_new(reader: &mut impl Read, dst: &Path, mode: u32) -> io::Result<u64> {
     let clean = normalize_leaf_path(dst);
-    let dst_file = OpenOptions::new()
+    let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
-        .mode(PRIVATE_FILE_MODE)
+        .mode(mode)
         .custom_flags(nix::libc::O_NOFOLLOW)
         .open(&clean)?;
     let mut cleanup = FileCleanup::new(clean);
-    let copied = {
-        let mut file = dst_file;
-        if (file.metadata()?.mode() & 0o7777) != PRIVATE_FILE_MODE {
-            file.set_permissions(Permissions::from_mode(PRIVATE_FILE_MODE))?;
-        }
-        let n = io::copy(reader, &mut file)?;
-        file.flush()?;
-        n
-    };
+    let copied = io::copy(reader, &mut file)?;
+    file.flush()?;
+    set_mode(&file, mode)?;
     cleanup.disarm();
     Ok(copied)
-}
-
-/// Atomically create a new owner-only (`0o600`) file at `dst` without following
-/// symlinks and write `bytes`, removing any partial file on error.
-pub(crate) fn write_private_new_file(dst: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut slice = bytes;
-    copy_private_file_from(&mut slice, dst)?;
-    Ok(())
 }
 
 /// True when `path` exists as any directory entry, including a dangling symlink
@@ -445,30 +476,40 @@ pub(crate) fn resolve_path_from(path: &Path, base: Option<&Path>) -> io::Result<
 /// Restrict the snapshot to its owner. Git writes the snapshot inside
 /// the private staging directory before we run the builder.
 pub(crate) fn restrict_tree_to_owner(root: &Path) -> io::Result<()> {
-    restrict_tree(root, OWNER_RWX_MASK)
+    restrict_tree(root, Tree::Snapshot)
 }
 
-/// Freeze the payload and key. The entry directory stays writable so we can
-/// update the separate last-use timestamp.
-pub(crate) fn freeze_tree(root: &Path) -> io::Result<()> {
-    restrict_tree(root, OWNER_RX_MASK)
+#[derive(Clone, Copy)]
+enum Tree {
+    Snapshot,
+    Payload,
 }
 
-fn restrict_tree(root: &Path, mask: u32) -> io::Result<()> {
+fn restrict_tree(root: &Path, tree: Tree) -> io::Result<()> {
+    crate::supervise::check_stop()?;
+    let mask = match tree {
+        Tree::Snapshot => OWNER_RWX_MASK,
+        Tree::Payload => OWNER_RX_MASK,
+    };
     for entry in fs::read_dir(root)? {
         let path = entry?.path();
         let meta = fs::symlink_metadata(&path)?;
-        if meta.is_symlink() {
+        if meta.is_symlink() && matches!(tree, Tree::Snapshot) {
+            // Tracked source links are allowed in the disposable Git
+            // checkout. They never become part of the published pack.
             continue;
         }
         if meta.is_dir() {
-            restrict_tree(&path, mask)?;
+            let dir = open_owned_dir_nofollow(&path)?;
+            restrict_tree(&path, tree)?;
+            set_mode(&dir, meta.mode() & mask)?;
         } else {
             check_private_file(&path, &meta)?;
-        }
-        let mode = meta.mode() & mask;
-        if (meta.mode() & 0o7777) != mode {
-            fs::set_permissions(&path, Permissions::from_mode(mode))?;
+            let mode = meta.mode() & mask;
+            if (meta.mode() & 0o7777) != mode {
+                let file = open_private_file(&path, false)?;
+                set_mode(&file, mode)?;
+            }
         }
     }
     Ok(())
@@ -491,24 +532,19 @@ fn check_private_file(path: &Path, meta: &fs::Metadata) -> io::Result<()> {
 
 fn open_private_file(path: &Path, writable: bool) -> io::Result<File> {
     let path = normalize_leaf_path(path);
-    let mode = if writable {
-        PRIVATE_FILE_MODE
-    } else {
-        FROZEN_FILE_MODE
-    };
     // O_NONBLOCK prevents waiting on a FIFO before we can reject its type.
     let file = OpenOptions::new()
         .read(true)
         .write(writable)
         .create(writable)
         .truncate(false)
-        .mode(mode)
+        .mode(PRIVATE_FILE_MODE)
         .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
         .open(&path)?;
     let meta = file.metadata()?;
     check_private_file(&path, &meta)?;
-    if (meta.mode() & 0o7777) != mode {
-        file.set_permissions(Permissions::from_mode(mode))?;
+    if writable {
+        set_mode(&file, PRIVATE_FILE_MODE)?;
     }
     Ok(file)
 }
