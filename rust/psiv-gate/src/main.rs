@@ -17,7 +17,7 @@ fn usage(program: &str) -> String {
         "usage: {program} <command> [options]\n\
          commands: tree-rss{}",
         if cfg!(target_os = "linux") {
-            ", lock"
+            ", gate, lock"
         } else {
             ""
         }
@@ -48,7 +48,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         #[cfg(target_os = "linux")]
-        "run-admitted" => gate::run_admitted(&args[2..]),
+        "gate" => gate::run_cli(&args[2..]),
         "tree-rss" => {
             let mut stdout = io::stdout().lock();
             let mut stderr = io::stderr().lock();

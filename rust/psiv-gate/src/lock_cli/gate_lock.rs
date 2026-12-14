@@ -7,7 +7,7 @@ use psiv_gate::lock_reporting::{
     Snapshot, gate_refusal_line,
 };
 use std::fs::{self, File, TryLockError};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -15,6 +15,21 @@ use std::time::{Duration, Instant};
 use super::status::{gate_pids, holders};
 use super::wait::lock_exclusive;
 use psiv_gate::flock::ProcEnv;
+
+const CANCEL_POLL_STEP: Duration = Duration::from_millis(25);
+
+/// Active exclusive hold on the outer gate lock file.
+pub(crate) struct GateLock {
+    pub(crate) path: PathBuf,
+    pub(crate) file: File,
+}
+
+/// Failure modes for [`acquire_file`].
+#[derive(Debug)]
+pub(crate) enum GateLockError {
+    Refused(String),
+    Cancelled,
+}
 
 fn busy(path: &Path) -> String {
     let target = path.to_owned();
@@ -39,11 +54,15 @@ fn busy_with(
     gate_refusal_line(path, &pids, "Resource temporarily unavailable")
 }
 
-fn wait_for_lock(path: &Path, file: File) -> Result<File, String> {
+fn wait_for_lock(
+    path: &Path,
+    file: File,
+    should_stop: Option<&(dyn Fn() -> bool + Sync)>,
+) -> Result<File, GateLockError> {
     let _waiting = RunnerWait::enter_from_env(GATE_LOCK_RUNNER_LABEL);
     let target = path.to_owned();
     let writer = NativeChannel::GateWaitStdout.bounded_writer();
-    wait_with(
+    wait_cancellable(
         path,
         file,
         lock_exclusive,
@@ -55,19 +74,41 @@ fn wait_for_lock(path: &Path, file: File) -> Result<File, String> {
         |line| {
             let _ = writer.write_line_bounded(line, DEFAULT_WRITE_TIMEOUT);
         },
+        should_stop,
     )
 }
 
 /// Kernel acquisition and periodic diagnostics are independent. In particular,
 /// even an indefinitely blocked diagnostic read must not delay a grant.
+#[cfg(test)]
 fn wait_with(
     path: &Path,
     file: File,
     lock: impl FnOnce(&File) -> std::io::Result<()> + Send + 'static,
     interval: Duration,
     scan: impl FnMut() -> Snapshot<Vec<psiv_gate::lock_reporting::HolderObservation>> + 'static,
-    mut report: impl FnMut(&str),
+    report: impl FnMut(&str),
 ) -> Result<File, String> {
+    wait_cancellable(path, file, lock, interval, scan, report, None).map_err(|err| match err {
+        GateLockError::Refused(msg) => msg,
+        GateLockError::Cancelled => "cancelled".into(),
+    })
+}
+
+fn wait_cancellable(
+    path: &Path,
+    file: File,
+    lock: impl FnOnce(&File) -> std::io::Result<()> + Send + 'static,
+    interval: Duration,
+    scan: impl FnMut() -> Snapshot<Vec<psiv_gate::lock_reporting::HolderObservation>> + 'static,
+    mut report: impl FnMut(&str),
+    should_stop: Option<&(dyn Fn() -> bool + Sync)>,
+) -> Result<File, GateLockError> {
+    let stopped = || should_stop.is_some_and(|check| check());
+    if stopped() {
+        drop(file);
+        return Err(GateLockError::Cancelled);
+    }
     let mut reporter = GateWaitReporter::new(path.to_owned(), Instant::now(), interval, scan);
     let (publish, result) = mpsc::channel();
     thread::Builder::new()
@@ -82,45 +123,104 @@ fn wait_with(
             };
             let _ = publish.send(grant);
         })
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| GateLockError::Refused(e.to_string()))?;
     loop {
+        if stopped() {
+            return Err(GateLockError::Cancelled);
+        }
         if let Some(line) = reporter.poll(Instant::now()) {
             report(&line);
         }
-        match result.recv_timeout(reporter.until_next_report(Instant::now())) {
-            Ok(held) => return held.map_err(|e| format!("{}: {e}", path.display())),
-            Err(RecvTimeoutError::Disconnected) => return Err("gate lock worker stopped".into()),
+        let next = reporter.until_next_report(Instant::now());
+        let timeout = if should_stop.is_some() {
+            next.min(CANCEL_POLL_STEP)
+        } else {
+            next
+        };
+        match result.recv_timeout(timeout) {
+            Ok(held) => {
+                if stopped() {
+                    drop(held);
+                    return Err(GateLockError::Cancelled);
+                }
+                return held
+                    .map_err(|e| GateLockError::Refused(format!("{}: {e}", path.display())));
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(GateLockError::Refused("gate lock worker stopped".into()));
+            }
             Err(RecvTimeoutError::Timeout) => (),
         }
     }
 }
 
-pub(super) fn acquire(path: &Path, wait: bool, socket: i32) -> Result<(), String> {
-    let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
-    let dir = absolute.parent().ok_or("missing gate lock directory")?;
-    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+pub(crate) fn acquire_file(
+    path: &Path,
+    wait: bool,
+    should_stop: Option<&(dyn Fn() -> bool + Sync)>,
+) -> Result<GateLock, GateLockError> {
+    if should_stop.is_some_and(|check| check()) {
+        return Err(GateLockError::Cancelled);
+    }
+    let absolute = std::path::absolute(path).map_err(|e| GateLockError::Refused(e.to_string()))?;
+    let dir = absolute
+        .parent()
+        .ok_or_else(|| GateLockError::Refused("missing gate lock directory".into()))?;
+    fs::create_dir_all(dir)
+        .map_err(|e| GateLockError::Refused(format!("{}: {e}", dir.display())))?;
     let file = File::options()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
         .open(&absolute)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    let path = absolute.canonicalize().map_err(|e| e.to_string())?;
+        .map_err(|e| GateLockError::Refused(format!("{}: {e}", path.display())))?;
+    let path = absolute
+        .canonicalize()
+        .map_err(|e| GateLockError::Refused(e.to_string()))?;
     let file = match file.try_lock() {
         Ok(()) => file,
-        Err(TryLockError::WouldBlock) if !wait => return Err(busy(&path)),
-        Err(TryLockError::WouldBlock) => wait_for_lock(&path, file)?,
-        Err(TryLockError::Error(e)) => return Err(format!("{}: {e}", path.display())),
+        Err(TryLockError::WouldBlock) if !wait => return Err(GateLockError::Refused(busy(&path))),
+        Err(TryLockError::WouldBlock) => {
+            // An inherited open file description can be the last owner.
+            // Waiting for it to disappear would keep it alive forever.
+            if psiv_gate::flock::held_here(&path).map_err(|err| {
+                GateLockError::Refused(format!(
+                    "cannot check inherited gate lock {}: {err}",
+                    path.display()
+                ))
+            })? {
+                return Err(GateLockError::Refused(format!(
+                    "gate refuses to wait on its own inherited lock {}",
+                    path.display()
+                )));
+            }
+            wait_for_lock(&path, file, should_stop)?
+        }
+        Err(TryLockError::Error(e)) => {
+            return Err(GateLockError::Refused(format!("{}: {e}", path.display())));
+        }
     };
+    if should_stop.is_some_and(|check| check()) {
+        drop(file);
+        return Err(GateLockError::Cancelled);
+    }
+    Ok(GateLock { path, file })
+}
+
+pub(super) fn acquire(path: &Path, wait: bool, socket: i32) -> Result<(), String> {
+    let lock = acquire_file(path, wait, None).map_err(|err| match err {
+        GateLockError::Refused(msg) => msg,
+        GateLockError::Cancelled => "cancelled".into(),
+    })?;
     let grant = handoff::Grant {
-        path,
+        path: lock.path,
         lock_class: "gate".into(),
         slots: 0,
         nested: false,
         count: 1,
     };
-    handoff::send_grant(socket, &grant, vec![file]).map_err(|e| e.to_string())
+    handoff::send_grant(socket, &grant, vec![lock.file]).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -351,5 +451,52 @@ mod tests {
         assert!(message.contains("held.lock"), "{message}");
         resume.send(()).unwrap();
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn cancelling_a_blocked_gate_wait_returns_promptly_and_never_keeps_lock() {
+        let dir = scratch_dir("gate-cancel");
+        let path = dir.path().join("gate.lock");
+        let holder = File::create(&path).unwrap();
+        holder.lock().unwrap();
+        let queued = File::open(&path).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_check = Arc::clone(&stop);
+        let (started_tx, started_rx) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let check = move || stop_check.load(Ordering::SeqCst);
+            wait_cancellable(
+                &path,
+                queued,
+                move |file| {
+                    started_tx.send(()).unwrap();
+                    lock_exclusive(file)
+                },
+                Duration::from_secs(60),
+                || panic!("cancelled wait must not start discovery"),
+                |_| {},
+                Some(&check),
+            )
+        });
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let began = Instant::now();
+        stop.store(true, Ordering::SeqCst);
+        let err = worker.join().unwrap().unwrap_err();
+        assert!(matches!(err, GateLockError::Cancelled), "{err:?}");
+        assert!(began.elapsed() < Duration::from_secs(2));
+        // Once the original holder leaves, the abandoned worker drops its handle too.
+        drop(holder);
+        let other = File::open(dir.path().join("gate.lock")).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while matches!(
+            crate::lock_cli::test_holder::probe_exclusive(&other),
+            Err(TryLockError::WouldBlock)
+        ) {
+            assert!(
+                Instant::now() < deadline,
+                "cancelled gate waiter leaked lock"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 }

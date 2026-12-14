@@ -5,6 +5,8 @@ use super::{Plan, Step, counts::Counts, display_path, progress, seconds, supervi
 use psiv_gate::procfs::{CPUINFO_PATH, LOADAVG_PATH, cpu_mhz, load_1m};
 use psiv_gate::tree_rss::{CLOCK_INTERVAL_S, status_exit_code};
 use serde::Serialize;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -96,20 +98,28 @@ struct Running {
 }
 
 impl Running {
-    fn spawn(index: usize, step: &Step, total: usize, root: &Path, dir: &Path) -> io::Result<Self> {
+    fn spawn(
+        index: usize,
+        step: &Step,
+        total: usize,
+        root: &Path,
+        dir: &Path,
+        child_env: &BTreeMap<OsString, OsString>,
+    ) -> io::Result<Self> {
         let number = index + 1;
         let log = dir.join(format!("{number:02}-{}.log", slug(&step.command)));
         progress(format_args!("[{number}/{total}] {}", step.command))?;
         let start_utc = utc();
         let started = Instant::now();
         let handle = File::create(&log)?;
-        let child = Command::new("bash")
-            .current_dir(root)
-            .env_remove("PROJ_WAIT_DIR")
+        let mut cmd = Command::new("bash");
+        cmd.current_dir(root)
             .args(["-c", &step.command])
             .stdout(handle.try_clone()?)
             .stderr(handle)
-            .spawn()?;
+            .env_clear()
+            .envs(child_env);
+        let child = cmd.spawn()?;
         Ok(Self {
             index,
             child,
@@ -175,6 +185,7 @@ pub(super) fn run(
     root: &Path,
     dir: &Path,
     lock_class: &str,
+    child_env: &BTreeMap<OsString, OsString>,
     mut take_sample: impl FnMut(&mut Samples) -> io::Result<Duration>,
 ) -> io::Result<Vec<Record>> {
     let _children = Children;
@@ -198,6 +209,7 @@ pub(super) fn run(
                     plan.steps.len(),
                     root,
                     dir,
+                    child_env,
                 )?);
             }
             let job = running.as_mut().unwrap();

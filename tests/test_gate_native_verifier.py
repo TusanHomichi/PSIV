@@ -1,20 +1,26 @@
 """Both default gates provision every Rust helper before Python workers start:
 one lock bootstrap and one build in the helpers' own target. Neither waits
 for Cargo's lock on the workspace target."""
+from datetime import datetime, timezone
 import contextlib
 import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from tests import scratch_git
 from tools import gate_binary, native_verifier, py_suite, rust_helper
-from tools.gate import FAST_COMMANDS, GATE_COMMANDS
 from tools.py_suite import SLOW_PYTHON_MODULES
+
+_INVENTORY = json.loads((native_verifier.ROOT / "rust/psiv-gate/commands.json").read_text())
+GATE_COMMANDS = [_INVENTORY["commands"][key] for key in _INVENTORY["full"]]
+FAST_COMMANDS = [_INVENTORY["commands"][key] for key in _INVENTORY["fast"]]
 
 #: Each helper the suite's modules run, by binary: the variable its workers read.
 HELPERS = {"psiv-native-verify": "PSIV_NATIVE_VERIFY_BINARY",
@@ -145,3 +151,46 @@ class SuiteHelperPrerequisite(unittest.TestCase):
                 suite.assert_not_called()
                 self.assertIn("prerequisite failed: cannot build", output.getvalue())
                 self.assertIn("build failed", output.getvalue())
+
+
+class NativeVerifierHelpersCase(unittest.TestCase):
+    """Relocated receipt helpers shared by the remaining Python native verifiers."""
+
+    def test_utc_stamp_and_display_path(self):
+        when = datetime(2026, 2, 28, 3, 4, 5, tzinfo=timezone.utc)
+        self.assertEqual(native_verifier.utc_stamp(when), "20260228T030405Z")
+        root = Path("/repo")
+        self.assertEqual(native_verifier.display_path(root / "build/run", root), "build/run")
+        self.assertEqual(native_verifier.display_path(Path("/elsewhere/run"), root), "/elsewhere/run")
+
+    def test_git_info_clean_dirty_and_non_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            missing = native_verifier.git_info(root)
+            self.assertIsNone(missing["candidate_sha"])
+            self.assertEqual(missing["short_sha"], "nogit")
+            self.assertIsNone(missing["dirty"])
+            self.assertEqual(missing["dirty_paths"], [])
+            self.assertIn("git_error", missing)
+
+            scratch_git.init(root)
+            for args in (
+                ("config", "user.email", "test@example.invalid"),
+                ("config", "user.name", "test"),
+                ("config", "commit.gpgsign", "false"),
+            ):
+                subprocess.run(["git", *args], cwd=root, check=True)
+            (root / "README.md").write_text("# fixture\n", encoding="utf-8")
+            subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=root, check=True)
+            head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                                  capture_output=True, text=True).stdout.strip()
+            short = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=root, check=True,
+                                   capture_output=True, text=True).stdout.strip()
+            self.assertEqual(native_verifier.git_info(root), {
+                "candidate_sha": head, "short_sha": short, "dirty": False, "dirty_paths": [],
+            })
+            (root / "scratch.txt").write_text("dirty\n", encoding="utf-8")
+            dirty = native_verifier.git_info(root)
+            self.assertTrue(dirty["dirty"])
+            self.assertEqual(dirty["dirty_paths"], ["?? scratch.txt"])

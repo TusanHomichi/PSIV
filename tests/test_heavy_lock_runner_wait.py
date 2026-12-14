@@ -15,7 +15,6 @@ knows to count again. The gate's own commands get no wait directory: their
 waits are the gate's work.
 """
 
-import contextlib
 import fcntl
 import io
 import os
@@ -26,10 +25,9 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from unittest import mock
 
 from tests.test_heavy_lock import HOLDER, TIMEOUT, TOOLS, clean_env, stop
-from tools.gate import gate_environment, gate_lock
+from tools.gate_binary import GATE_BINARY_ENV, gate_binary
 from tools.heavy_lock import RUNNER_WAIT_ENV, gate_lock_path, hold_heavy_lock
 
 #: Waits for the heavy lock `argv[1]` in a process of its own.
@@ -117,19 +115,44 @@ class LockWaitCase(WaitDir):
         self.assertEqual(self.wait_behind(holder, wait),
                          ("PSIV's heavy-run lock (exclusive class)\n", True, []))
 
-    def test_a_gate_waiting_for_the_gate_lock_says_so_while_it_waits(self):
+    def _standin_gate_env(self, root, extra_cargo=""):
+        bin_dir = root / "fake-bin"
+        bin_dir.mkdir(exist_ok=True)
+        py = bin_dir / "python3"
+        py.write_text(f"#!{sys.executable}\nraise SystemExit(0)\n", encoding="utf-8")
+        py.chmod(0o755)
+        cargo = bin_dir / "cargo"
+        cargo.write_text(
+            f"#!{sys.executable}\nimport os, sys\n"
+            "if '--version' in sys.argv:\n    raise SystemExit(0)\n"
+            + extra_cargo,
+            encoding="utf-8",
+        )
+        cargo.chmod(0o755)
         env = clean_env()
+        env[GATE_BINARY_ENV] = os.fspath(gate_binary())
+        env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+        env["PSIV_GATE_RECEIPT"] = str(root / "gate-receipt")
+        return env
+
+    def test_a_gate_waiting_for_the_gate_lock_says_so_while_it_waits(self):
+        env = self._standin_gate_env(self.base)
         lock = gate_lock_path(self.base, environ=env)
         lock.parent.mkdir(parents=True)
         holder = self.hold(lock)
+        result = {}
 
         def wait():
-            with contextlib.redirect_stdout(io.StringIO()), gate_lock(lock, wait=True):
-                pass
+            done = subprocess.run(
+                [sys.executable, str(TOOLS / "gate.py"), "--fast", "--wait"],
+                cwd=self.base, env={**env, RUNNER_WAIT_ENV: str(self.waits)},
+                capture_output=True, text=True, timeout=TIMEOUT,
+            )
+            result["done"] = done
 
-        with mock.patch.dict(os.environ, {**env, RUNNER_WAIT_ENV: str(self.waits)}, clear=True):
-            self.assertEqual(self.wait_behind(holder, wait),
-                             ("PSIV's gate lock, while another gate runs\n", True, []))
+        self.assertEqual(self.wait_behind(holder, wait),
+                         ("PSIV's gate lock, while another gate runs\n", True, []))
+        self.assertEqual(result["done"].returncode, 0, result["done"].stdout + result["done"].stderr)
 
     def test_a_wait_file_it_cannot_remove_strands_no_lock(self):
         lock = self.heavy_lock()
@@ -183,9 +206,37 @@ class LockWaitCase(WaitDir):
 
 class GateCommandsCase(unittest.TestCase):
     def test_the_gates_commands_get_no_wait_directory(self):
-        env = gate_environment({RUNNER_WAIT_ENV: "/somewhere", "HOME": "/h"}, 16)
-        self.assertNotIn(RUNNER_WAIT_ENV, env)
-        self.assertEqual(env["HOME"], "/h")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            bin_dir = root / "fake-bin"
+            bin_dir.mkdir()
+            py = bin_dir / "python3"
+            py.write_text(f"#!{sys.executable}\nraise SystemExit(0)\n", encoding="utf-8")
+            py.chmod(0o755)
+            seen = root / "seen.txt"
+            cargo = bin_dir / "cargo"
+            cargo.write_text(
+                f"#!{sys.executable}\nimport os, sys\nfrom pathlib import Path\n"
+                "if '--version' in sys.argv:\n    raise SystemExit(0)\n"
+                f"assert {RUNNER_WAIT_ENV!r} not in os.environ\n"
+                f"Path({str(seen)!r}).write_text(os.environ.get('HOME', ''), encoding='utf-8')\n",
+                encoding="utf-8",
+            )
+            cargo.chmod(0o755)
+            env = {
+                **clean_env(),
+                GATE_BINARY_ENV: os.fspath(gate_binary()),
+                "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+                RUNNER_WAIT_ENV: "/somewhere",
+                "HOME": "/h",
+                "PSIV_GATE_RECEIPT": str(root / "receipt"),
+            }
+            done = subprocess.run(
+                [sys.executable, str(TOOLS / "gate.py"), "--fast"],
+                cwd=root, env=env, capture_output=True, text=True, timeout=TIMEOUT,
+            )
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual(seen.read_text(encoding="utf-8"), "/h")
 
 
 if __name__ == "__main__":

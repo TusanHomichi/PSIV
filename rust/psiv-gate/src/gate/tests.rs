@@ -161,8 +161,9 @@ fn sampler_control() {
         }],
         lanes: vec![vec![0]],
     };
+    let child_env = preflight::gate_environment(env::vars_os(), 4);
     let mut calls = 0;
-    let records = lanes::run(&plan, &root, &root, "exclusive", |samples| {
+    let records = lanes::run(&plan, &root, &root, "exclusive", &child_env, |samples| {
         calls += 1;
         if calls == 20 {
             fs::write(&release, "")?;
@@ -185,7 +186,7 @@ fn sampler_control() {
     assert_eq!(record["load_1m_max"], 9.5);
     fs::remove_file(release).unwrap();
     let mut loads = [1., 9.5, 2.].into_iter();
-    let error = lanes::run(&plan, &root, &root, "exclusive", |samples| {
+    let error = lanes::run(&plan, &root, &root, "exclusive", &child_env, |samples| {
         samples.add(
             None,
             Some(loads.next().ok_or_else(|| io::Error::other("exhausted"))?),
@@ -214,4 +215,321 @@ fn the_first_signal_survives_another_before_any_poll() {
             assert_eq!(supervise::stopped().unwrap(), Some(15));
         },
     );
+}
+
+#[test]
+fn parse_gate_args_accepts_flags_help_and_rejects_unknown() {
+    let s = |vals: &[&str]| vals.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
+    assert_eq!(
+        parse_gate_args(&s(&[])).unwrap(),
+        CliAction::Run(GateArgs {
+            fast: false,
+            wait: false,
+            list: false,
+        })
+    );
+    assert_eq!(
+        parse_gate_args(&s(&["--fast", "--wait", "--list"])).unwrap(),
+        CliAction::Run(GateArgs {
+            fast: true,
+            wait: true,
+            list: true,
+        })
+    );
+    assert_eq!(parse_gate_args(&s(&["-h"])).unwrap(), CliAction::Help);
+    assert_eq!(parse_gate_args(&s(&["--help"])).unwrap(), CliAction::Help);
+    assert!(parse_gate_args(&s(&["--unknown"])).is_err());
+    assert!(parse_gate_args(&s(&["extra"])).is_err());
+}
+
+#[test]
+fn cargo_parallelism_caps_at_measured_eight_and_floors_at_one() {
+    assert_eq!(preflight::GATE_MEASURED_PARALLELISM, 8);
+    assert_eq!(preflight::cargo_parallelism(16), 8);
+    assert_eq!(preflight::cargo_parallelism(8), 8);
+    assert_eq!(preflight::cargo_parallelism(4), 4);
+    assert_eq!(preflight::cargo_parallelism(1), 1);
+    assert_eq!(preflight::cargo_parallelism(0), 1);
+}
+
+#[test]
+fn gate_environment_overrides_parallelism_and_strips_runner_wait_and_receipt() {
+    let env = preflight::gate_environment(
+        [
+            ("CARGO_BUILD_JOBS", "1"),
+            ("RUST_TEST_THREADS", "2"),
+            ("PROJ_WAIT_DIR", "/tmp/waits"),
+            (preflight::RECEIPT_ENV, "/elsewhere"),
+            ("HOME", "/h"),
+        ],
+        16,
+    );
+    assert_eq!(
+        env.get(std::ffi::OsStr::new("CARGO_BUILD_JOBS")).unwrap(),
+        "8"
+    );
+    assert_eq!(
+        env.get(std::ffi::OsStr::new("RUST_TEST_THREADS")).unwrap(),
+        "8"
+    );
+    assert_eq!(env.get(std::ffi::OsStr::new("HOME")).unwrap(), "/h");
+    assert!(!env.contains_key(std::ffi::OsStr::new("PROJ_WAIT_DIR")));
+    assert!(!env.contains_key(std::ffi::OsStr::new(preflight::RECEIPT_ENV)));
+}
+
+#[test]
+fn receipt_dir_for_uses_override_or_stamp_sha_and_tier_suffix() {
+    use std::ffi::OsStr;
+    use std::time::UNIX_EPOCH;
+
+    let root = Path::new("/repo");
+    assert_eq!(
+        preflight::receipt_dir_for(root, false, Some(OsStr::new("/abs/run")), "abc", UNIX_EPOCH)
+            .unwrap(),
+        Path::new("/abs/run")
+    );
+    assert_eq!(
+        preflight::receipt_dir_for(
+            root,
+            true,
+            Some(OsStr::new("build/gate/mine")),
+            "abc",
+            UNIX_EPOCH
+        )
+        .unwrap(),
+        Path::new("/repo/build/gate/mine")
+    );
+    assert_eq!(
+        preflight::receipt_dir_for(root, false, Some(OsStr::new("")), "nogit", UNIX_EPOCH).unwrap(),
+        Path::new("/repo/build/gate/19700101T000000Z-nogit")
+    );
+    assert_eq!(
+        preflight::receipt_dir_for(root, true, None, "abcdef1", UNIX_EPOCH).unwrap(),
+        Path::new("/repo/build/gate/19700101T000000Z-abcdef1-fast")
+    );
+}
+
+#[test]
+fn toolchain_missing_reports_absent_broken_and_crashing_probes_in_order() {
+    run_isolated(
+        "gate::tests::toolchain_missing_reports_absent_broken_and_crashing_probes_in_order",
+        toolchain_missing_body,
+    );
+}
+
+fn toolchain_missing_body() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = scratch_dir("gate-toolchain");
+    let bin = dir.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let put = |name: &str, bytes: &[u8]| {
+        let path = bin.join(name);
+        fs::write(&path, bytes).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let env = preflight::gate_environment([("PATH", bin.as_os_str())], 4);
+    // Exercise the argv and stdout protocol without a host Python in rust-test.
+    // LauncherToolchainCase checks the probe with the real interpreter.
+    let put_python = || {
+        put(
+            "python3",
+            br#"#!/bin/sh
+[ "$1" = -c ] && [ -n "$2" ] || exit 1
+shift 2
+for module do
+    case "$module" in
+        no_such_pkg_887|broken_887|half_887.Image) echo "$module" ;;
+    esac
+done
+"#,
+        );
+    };
+    let put_cargo = |failing: &[&str]| {
+        let cases: String = failing
+            .iter()
+            .map(|sub| format!("  {sub}) exit 1 ;;\n"))
+            .collect();
+        put(
+            "cargo",
+            format!("#!/bin/sh\ncase \"$1\" in\n{cases}  *) exit 0 ;;\nesac\n").as_bytes(),
+        );
+    };
+
+    // Absent python3 and absent cargo.
+    assert_eq!(
+        preflight::toolchain_missing_with(
+            &env,
+            &dir,
+            &[("json", "JSON")],
+            &preflight::GATE_RUST_PROBES
+        )
+        .unwrap(),
+        vec!["python3", "cargo", "rustfmt", "clippy"]
+    );
+
+    // Unstartable python3 variants (bad shebang, garbage ELF, no shebang, non-exec).
+    put_cargo(&[]);
+    for broken in [
+        b"#!/no/such/interpreter\n".as_slice(),
+        b"\x7fELF\x02\x01\x01garbage".as_slice(),
+        b"print('no shebang')\n".as_slice(),
+    ] {
+        put("python3", broken);
+        assert_eq!(
+            preflight::toolchain_missing_with(
+                &env,
+                &dir,
+                &[("json", "JSON")],
+                &preflight::GATE_RUST_PROBES
+            )
+            .unwrap(),
+            vec!["python3"]
+        );
+    }
+    put_python();
+    fs::set_permissions(bin.join("python3"), fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(
+        preflight::toolchain_missing_with(
+            &env,
+            &dir,
+            &[("json", "JSON")],
+            &preflight::GATE_RUST_PROBES
+        )
+        .unwrap(),
+        vec!["python3"]
+    );
+
+    // Full toolchain present -> nothing missing.
+    put_python();
+    assert!(
+        preflight::toolchain_missing_with(
+            &env,
+            &dir,
+            &[("json", "JSON")],
+            &preflight::GATE_RUST_PROBES
+        )
+        .unwrap()
+        .is_empty()
+    );
+
+    // Missing module + failing rustfmt & clippy reported in order.
+    put_cargo(&["fmt", "clippy"]);
+    assert_eq!(
+        preflight::toolchain_missing_with(
+            &env,
+            &dir,
+            &[("json", "JSON"), ("no_such_pkg_887", "Nobody")],
+            &preflight::GATE_RUST_PROBES
+        )
+        .unwrap(),
+        vec!["Nobody", "rustfmt", "clippy"]
+    );
+
+    // Rustup shim whose toolchain is missing fails all three Rust probes.
+    put("cargo", b"#!/bin/sh\nexit 1\n");
+    assert_eq!(
+        preflight::toolchain_missing_with(
+            &env,
+            &dir,
+            &[("json", "JSON")],
+            &preflight::GATE_RUST_PROBES
+        )
+        .unwrap(),
+        vec!["cargo", "rustfmt", "clippy"]
+    );
+
+    // Broken module import and half-working submodule package.
+    put_cargo(&[]);
+    assert_eq!(
+        preflight::toolchain_missing_with(
+            &env,
+            &dir,
+            &[
+                ("broken_887", "Broken"),
+                ("half_887", "Half"),
+                ("half_887.Image", "HalfImg")
+            ],
+            &preflight::GATE_RUST_PROBES
+        )
+        .unwrap(),
+        vec!["Broken", "HalfImg"]
+    );
+
+    // Crashing python3 probe marks every requested module missing.
+    put("python3", b"#!/bin/sh\nexit 2\n");
+    assert_eq!(
+        preflight::toolchain_missing_with(
+            &env,
+            &dir,
+            &[("PIL.Image", "Pillow"), ("numpy", "NumPy")],
+            &preflight::GATE_RUST_PROBES
+        )
+        .unwrap(),
+        vec!["Pillow", "NumPy"]
+    );
+}
+
+#[test]
+fn git_info_handles_clean_dirty_non_repo_and_missing_git() {
+    run_isolated(
+        "gate::tests::git_info_handles_clean_dirty_non_repo_and_missing_git",
+        git_info_body,
+    );
+}
+
+fn git_info_body() {
+    let dir = scratch_dir("gate-git-info");
+    let host_env = preflight::gate_environment(env::vars_os(), 4);
+
+    // Non-repo directory -> nogit + git_error.
+    let nogit = preflight::git_info(&dir, &host_env).unwrap();
+    assert!(nogit.candidate_sha.is_none());
+    assert_eq!(nogit.short_sha, "nogit");
+    assert!(nogit.dirty.is_none());
+    assert!(nogit.dirty_paths.is_empty());
+    assert!(nogit.git_error.is_some());
+
+    // Missing git binary on PATH -> nogit + git_error (not fatal).
+    let empty_path_env = preflight::gate_environment([("PATH", "")], 4);
+    let missing = preflight::git_info(&dir, &empty_path_env).unwrap();
+    assert!(missing.candidate_sha.is_none());
+    assert_eq!(missing.short_sha, "nogit");
+    assert!(missing.git_error.is_some());
+
+    // Real committed repo: clean, then dirty untracked + modified tracked.
+    let run_git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    run_git(&["init", "-q"]);
+    run_git(&["config", "user.email", "gate@example.invalid"]);
+    run_git(&["config", "user.name", "gate test"]);
+    run_git(&["config", "commit.gpgsign", "false"]);
+    fs::write(dir.join("README.md"), "# fixture\n").unwrap();
+    run_git(&["add", "-A"]);
+    run_git(&["commit", "-q", "-m", "init"]);
+    let head = run_git(&["rev-parse", "HEAD"]);
+    let short = run_git(&["rev-parse", "--short", "HEAD"]);
+
+    let clean = preflight::git_info(&dir, &host_env).unwrap();
+    assert_eq!(clean.candidate_sha.as_deref(), Some(head.as_str()));
+    assert_eq!(clean.short_sha, short);
+    assert_eq!(clean.dirty, Some(false));
+    assert!(clean.dirty_paths.is_empty());
+    assert!(clean.git_error.is_none());
+
+    fs::write(dir.join("README.md"), "# edited\n").unwrap();
+    fs::write(dir.join("scratch.txt"), "uncommitted\n").unwrap();
+    let dirty = preflight::git_info(&dir, &host_env).unwrap();
+    assert_eq!(dirty.candidate_sha.as_deref(), Some(head.as_str()));
+    assert_eq!(dirty.dirty, Some(true));
+    assert!(dirty.dirty_paths.iter().any(|p| p == " M README.md"));
+    assert!(dirty.dirty_paths.iter().any(|p| p == "?? scratch.txt"));
+    assert!(dirty.git_error.is_none());
 }

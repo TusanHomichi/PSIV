@@ -36,7 +36,6 @@ from unittest import mock
 
 from tests import scratch_git
 from tools import heavy_lock as heavy_lock_module
-from tools.gate import GateRefused, admission
 from tools.gate_binary import GATE_BINARY_ENV, gate_binary
 from tools.heavy_lock import (EXIT_HELD_BY_PARENT, GODOT_SLOTS_ENV, HEAVY_LOCK_ENV, HELD_CLASS_ENV,
                               HELD_ENV, HELD_SLOTS_ENV, PRIORITY_ENV, RUNNER_WAIT_ENV, UNITS_ENV,
@@ -357,19 +356,45 @@ class SharedLockCase(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.assert_one_file(old_relative_default)
 
+    def _gate_env(self, marker):
+        """Stand-in toolchain for black-box `tools/gate.py --fast` in `self.worktree`."""
+        bin_dir = self.worktree / "fake-bin"
+        bin_dir.mkdir(exist_ok=True)
+        py = bin_dir / "python3"
+        py.write_text(f"#!{sys.executable}\nraise SystemExit(0)\n", encoding="utf-8")
+        py.chmod(0o755)
+        cargo = bin_dir / "cargo"
+        cargo.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "from pathlib import Path\n"
+            "if '--version' in sys.argv:\n"
+            "    raise SystemExit(0)\n"
+            f"Path({str(marker)!r}).write_text('ran', encoding='utf-8')\n",
+            encoding="utf-8",
+        )
+        cargo.chmod(0o755)
+        env = clean_env()
+        env[GATE_BINARY_ENV] = os.fspath(gate_binary())
+        env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+        env["PSIV_GATE_RECEIPT"] = str(self.worktree / "gate-receipt")
+        return env
+
     def test_a_gate_in_the_worktree_refuses_while_the_main_checkouts_gate_runs(self):
         lock_file = gate_lock_path(self.main)
         lock_file.parent.mkdir(parents=True, exist_ok=True)
         marker = self.worktree / "ran.txt"
-        command = f"python3 -c \"open('{marker}', 'w').write('ran')\""
         with lock_file.open("a") as held:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            with self.assertRaises(GateRefused) as caught, \
-                    contextlib.redirect_stdout(io.StringIO()):
-                with admission(self.worktree):
-                    subprocess.run(["bash", "-c", command], check=True)
-        self.assertIn(str(lock_file), str(caught.exception))
+            done = subprocess.run(
+                [sys.executable, str(TOOLS / "gate.py"), "--fast"],
+                cwd=self.worktree, env=self._gate_env(marker),
+                capture_output=True, text=True, timeout=TIMEOUT,
+            )
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertIn(str(lock_file), done.stderr)
         self.assertFalse(marker.exists())
+        self.assertFalse((self.worktree / "gate-receipt").exists())
 
     def test_a_gate_with_wait_waits_for_the_main_checkouts_gate(self):
         lock_file = gate_lock_path(self.main)
@@ -379,33 +404,24 @@ class SharedLockCase(unittest.TestCase):
         self.addCleanup(stop, holder)
         self.assertEqual(holder.stdout.readline().strip(), "held")
         marker = self.worktree / "ran.txt"
-        command = f"python3 -c \"open('{marker}', 'w').write('ran')\""
-        output, outcome = io.StringIO(), {}
-
-        def gate():
-            with admission(self.worktree, wait=True):
-                outcome["exit_code"] = subprocess.run(["bash", "-c", command]).returncode
-
-        with contextlib.redirect_stdout(output):
-            thread = threading.Thread(target=gate)
-            thread.start()
-            expected = f"gate: waiting for {lock_file}; holder diagnostics pending"
-            deadline = time.monotonic() + TIMEOUT
-            while expected not in output.getvalue():
-                self.assertTrue(thread.is_alive(),
-                                f"the gate exited before waiting: {output.getvalue()!r}")
-                self.assertLess(time.monotonic(), deadline,
-                                f"timed out waiting for gate notice: {output.getvalue()!r}")
-                time.sleep(0.05)
-            thread.join(timeout=0.5)
-            self.assertTrue(thread.is_alive(), "the gate must wait, not refuse")
-            self.assertFalse(marker.exists())
-            stop(holder)
-            thread.join(timeout=TIMEOUT)
-        self.assertFalse(thread.is_alive())
-        self.assertIn(expected, output.getvalue())
-        self.assertEqual(outcome["exit_code"], 0)
+        gate = subprocess.Popen(
+            [sys.executable, str(TOOLS / "gate.py"), "--fast", "--wait"],
+            cwd=self.worktree, env=self._gate_env(marker),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        self.addCleanup(stop, gate)
+        expected = f"gate: waiting for {lock_file}; holder diagnostics pending"
+        self.assertTrue(select.select([gate.stdout], [], [], TIMEOUT)[0], "no wait notice")
+        line = gate.stdout.readline()
+        self.assertIn(expected, line)
+        time.sleep(0.3)
+        self.assertIsNone(gate.poll(), "the gate must wait, not refuse")
+        self.assertFalse(marker.exists())
+        stop(holder)
+        out, err = gate.communicate(timeout=TIMEOUT)
+        self.assertEqual(gate.returncode, 0, line + out + err)
         self.assertTrue(marker.exists())
+        self.assertTrue((self.worktree / "gate-receipt" / "receipt.json").is_file())
 
 
 def stop(process):

@@ -3,12 +3,13 @@
 
 use nix::errno::Errno;
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
-use nix::sys::epoll::{Epoll, EpollCreateFlags, EpollEvent, EpollFlags};
+use nix::sys::epoll::{Epoll, EpollCreateFlags, EpollEvent, EpollFlags, EpollTimeout};
 use nix::sys::signal::{SigSet, Signal, kill};
 use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
 use nix::unistd::Pid;
 use psiv_gate::procfs::{PROC_ROOT, below};
 use std::collections::HashSet;
+use std::io::Read;
 use std::os::fd::RawFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -18,6 +19,8 @@ use std::{fs, io, process, thread};
 
 struct Stops {
     ready: Epoll,
+    probe_events: Epoll,
+    child_exits: UnixStream,
     // Keep each readiness source alive for the lifetime of its signal hook.
     _readers: Vec<UnixStream>,
 }
@@ -39,9 +42,20 @@ pub(super) fn install() -> io::Result<()> {
         signal_hook::low_level::pipe::register(signal as i32, writer)?;
         readers.push(reader);
     }
+    // Keep child exits out of the ordered stop queue. A probe waits on
+    // both queues, while the lane executor sees only the stop signals.
+    signals.add(Signal::SIGCHLD);
+    let probe_events = Epoll::new(EpollCreateFlags::EPOLL_CLOEXEC)?;
+    let (child_exits, writer) = UnixStream::pair()?;
+    child_exits.set_nonblocking(true)?;
+    probe_events.add(&ready.0, EpollEvent::new(EpollFlags::EPOLLIN, 0))?;
+    probe_events.add(&child_exits, EpollEvent::new(EpollFlags::EPOLLIN, 1))?;
+    signal_hook::low_level::pipe::register(Signal::SIGCHLD as i32, writer)?;
     STOPS
         .set(Stops {
             ready,
+            probe_events,
+            child_exits,
             _readers: readers,
         })
         .map_err(|_| io::Error::other("gate signal hooks already installed"))?;
@@ -75,8 +89,52 @@ pub(super) fn check_stop() -> io::Result<()> {
     Ok(())
 }
 
-// The bootstrap files and any descriptors inherited from its own caller
-// survive only the first exec. Run before launching even a Git subprocess.
+/// Preflight and Git run serially, before lane commands exist. Reap any
+/// adopted processes when the command ends, before waiting for pipe EOF.
+/// A detached helper can otherwise strand both readers and the gate.
+pub(super) fn finish_probe(child: &mut process::Child) -> io::Result<process::ExitStatus> {
+    let Some(stops) = STOPS.get() else {
+        // Unit tests can invoke a probe in a shared process without a subreaper.
+        return child.wait();
+    };
+    let status = wait_probe(child, stops);
+    if status.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    stop_descendants();
+    status
+}
+
+fn wait_probe(child: &mut process::Child, stops: &Stops) -> io::Result<process::ExitStatus> {
+    let mut event = [EpollEvent::empty()];
+    loop {
+        check_stop()?;
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        match stops.probe_events.wait(&mut event, EpollTimeout::NONE) {
+            Ok(0) | Err(Errno::EINTR) => continue,
+            Err(error) => return Err(error.into()),
+            Ok(_) if event[0].data() == 0 => continue,
+            Ok(_) => {}
+        }
+        // SIGCHLD can describe an adopted descendant, or several exits
+        // can coalesce. Only the child's wait status completes this probe.
+        match (&stops.child_exits).read(&mut [0; 256]) {
+            Ok(_) => (),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                ) => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+// Any descriptors inherited from the gate's caller must not leak into
+// preflight probes, Git subprocesses, or lane commands.
 pub(super) fn protect_descriptors() -> io::Result<()> {
     for entry in fs::read_dir("/proc/self/fd")? {
         let fd: RawFd = entry?

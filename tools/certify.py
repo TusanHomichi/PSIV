@@ -56,9 +56,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from certify_workers import DEFAULT_JOBS, group_tasks, job_count, run_captures  # noqa: E402
-from gate import display_path, git_info, utc_stamp  # noqa: E402
 from heavy_lock import (EXTENSION, GODOT as GODOT_CLASS, godot_slots,  # noqa: E402
                         hold_heavy_lock)
+from native_verifier import display_path, git_info, utc_stamp  # noqa: E402
 
 # `oracle` is a package of the repository root, not of `tools/`, so the root
 # goes on the path too. The one thing this module takes from there is the host

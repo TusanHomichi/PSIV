@@ -151,6 +151,7 @@ fn base_runtime(sink: CaptureSink, wait_dir: Option<PathBuf>) -> WaitRuntime {
         }),
         refusal: Box::new(test_refusal),
         make_writer: Box::new(move || BoundedWriter::new(sink)),
+        should_stop: Box::new(|| false),
     }
 }
 
@@ -196,6 +197,7 @@ fn fast_grant_skips_parent_check_runner_wait_and_diagnostics() {
             w.store(true, Ordering::SeqCst);
             BoundedWriter::new(sink)
         }),
+        should_stop: Box::new(|| false),
     };
 
     let grant = acquire_with(
@@ -870,6 +872,55 @@ fn kernel_failure_does_not_wait_for_a_stalled_parent_lookup() {
     );
     assert!(queue_entry_names(&lock).is_empty());
     assert!(dir_files(&waits).is_empty());
+}
+
+#[test]
+fn cancelling_a_queued_wait_leaves_queue_and_drops_runner_notice() {
+    let dir = scratch_dir("wait-cancel");
+    let lock = dir.join("heavy.lock");
+    let waits = dir.join("waits");
+    fs::create_dir(&waits).unwrap();
+    let holder = hold_raw_lock(&lock, MainLockMode::Exclusive);
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_check = Arc::clone(&stop);
+    let mut runtime = base_runtime(CaptureSink::default(), Some(waits.clone()));
+    runtime.should_stop = Box::new(move || stop_check.load(Ordering::SeqCst));
+
+    let path = lock.clone();
+    let worker = thread::spawn(move || {
+        acquire_cancellable(
+            &path,
+            Need::of(LockClass::Exclusive, 1, 3, None),
+            QueueRank::Gate,
+            runtime,
+        )
+    });
+
+    wait_until(
+        TEST_TIMEOUT,
+        || !queue_entry_names(&lock).is_empty() && !dir_files(&waits).is_empty(),
+        "waiter never entered queue and runner wait dir",
+    );
+    let began = Instant::now();
+    stop.store(true, Ordering::SeqCst);
+    let err = worker.join().unwrap().unwrap_err();
+    assert!(matches!(err, WaitError::Cancelled), "{err:?}");
+    assert!(began.elapsed() < Duration::from_secs(2));
+    assert!(queue_entry_names(&lock).is_empty());
+    assert!(dir_files(&waits).is_empty());
+
+    drop(holder);
+    let probe = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&lock)
+        .unwrap();
+    wait_until(
+        TEST_TIMEOUT,
+        || crate::lock_cli::test_holder::probe_exclusive(&probe).is_ok(),
+        "abandoned head blocker leaked main lock",
+    );
 }
 
 mod diagnostics;
