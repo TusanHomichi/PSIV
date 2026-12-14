@@ -477,7 +477,7 @@ where
     // `key.json`, freezing, and publishing the cache entry.
     crate::cleanup::remove_tree(&source)?;
     crate::supervise::check_stop()?;
-    fs_ops::freeze_payload(&staging, entry.name, &[]).map_err(|err| {
+    fs_ops::freeze_new_payload(&staging, entry.name).map_err(|err| {
         Error::BuildFailed(format!("{}: invalid build output: {err}", entry.name))
     })?;
     fs_ops::write_frozen_key(
@@ -568,8 +568,6 @@ where
                 fs_ops::validate_existing_cache_entry(
                     &directory,
                     entry.name,
-                    KEY_FILE,
-                    USED_FILE,
                     &format!("{}\n", key.to_pretty_json()),
                 )
                 .map_err(|err| {

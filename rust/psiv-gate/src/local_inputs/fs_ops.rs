@@ -1,5 +1,6 @@
 //! Filesystem, symlink, locking, and globbing primitives for `local_inputs`.
 
+use super::{KEY_FILE, USED_FILE};
 use std::collections::VecDeque;
 use std::env;
 use std::fs::{self, DirBuilder, File, FileTimes, OpenOptions, Permissions, TryLockError};
@@ -233,12 +234,10 @@ pub(crate) fn is_owned_cache_entry(dir: &Path, key_file: &str, expected_uid: u32
 pub(crate) fn validate_existing_cache_entry(
     dir: &Path,
     entry_name: &str,
-    key_file: &str,
-    used_file: &str,
     expected: &str,
 ) -> io::Result<()> {
     let entry = open_owned_dir_nofollow(dir)?;
-    let key_path = dir.join(key_file);
+    let key_path = dir.join(KEY_FILE);
     let key_fd = open_private_file(&key_path, false)?;
     let mut contents = Vec::new();
     (&key_fd)
@@ -250,7 +249,7 @@ pub(crate) fn validate_existing_cache_entry(
             format!("cache identity mismatch at {}", key_path.display()),
         ));
     }
-    let used_path = dir.join(used_file);
+    let used_path = dir.join(USED_FILE);
     match fs::symlink_metadata(&used_path) {
         Ok(meta) => check_private_file(&used_path, &meta)?,
         Err(err) if err.kind() == io::ErrorKind::NotFound => {}
@@ -259,16 +258,26 @@ pub(crate) fn validate_existing_cache_entry(
 
     // Existing entries predate private permissions. An invalid identity
     // must not grant authority to change the directory or either receipt.
-    freeze_payload(dir, entry_name, &[key_file, used_file])?;
+    freeze_payload(dir, entry_name, Payload::Published)?;
     set_mode(&key_fd, FROZEN_FILE_MODE)?;
     set_mode(&entry, PRIVATE_DIR_MODE)
+}
+
+#[derive(Clone, Copy)]
+enum Payload {
+    Staged,
+    Published,
+}
+
+pub(super) fn freeze_new_payload(dir: &Path, name: &str) -> io::Result<()> {
+    freeze_payload(dir, name, Payload::Staged)
 }
 
 /// A pack built by the Unix installer has one link to the immutable
 /// version directory beside it. Validate the structure itself, without
 /// resolving links outside the entry or depending on timestamp syntax.
 /// Test and directory-based builders can also supply the payload directly.
-pub(crate) fn freeze_payload(dir: &Path, name: &str, receipts: &[&str]) -> io::Result<()> {
+fn freeze_payload(dir: &Path, name: &str, state: Payload) -> io::Result<()> {
     let output = dir.join(name);
     let meta = fs::symlink_metadata(&output)?;
     let payload = if meta.is_symlink() {
@@ -294,17 +303,19 @@ pub(crate) fn freeze_payload(dir: &Path, name: &str, receipts: &[&str]) -> io::R
     let root = open_owned_dir_nofollow(&payload)?;
     for item in fs::read_dir(dir)? {
         let item = item?;
-        if item.path() != output
-            && item.path() != payload
-            && !receipts.iter().any(|key| item.file_name() == *key)
+        if matches!(state, Payload::Published)
+            && (item.file_name() == KEY_FILE || item.file_name() == USED_FILE)
         {
+            continue;
+        }
+        if item.path() != output && item.path() != payload {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("unexpected cache entry member {}", item.path().display()),
             ));
         }
     }
-    restrict_tree(&payload, Tree::Payload)?;
+    restrict_tree(&payload, Tree::Payload(state))?;
     set_mode(&root, OWNER_RX_MASK)
 }
 
@@ -482,14 +493,14 @@ pub(crate) fn restrict_tree_to_owner(root: &Path) -> io::Result<()> {
 #[derive(Clone, Copy)]
 enum Tree {
     Snapshot,
-    Payload,
+    Payload(Payload),
 }
 
 fn restrict_tree(root: &Path, tree: Tree) -> io::Result<()> {
     crate::supervise::check_stop()?;
     let mask = match tree {
         Tree::Snapshot => OWNER_RWX_MASK,
-        Tree::Payload => OWNER_RX_MASK,
+        Tree::Payload(_) => OWNER_RX_MASK,
     };
     for entry in fs::read_dir(root)? {
         let path = entry?.path();
@@ -503,6 +514,15 @@ fn restrict_tree(root: &Path, tree: Tree) -> io::Result<()> {
             let dir = open_owned_dir_nofollow(&path)?;
             restrict_tree(&path, tree)?;
             set_mode(&dir, meta.mode() & mask)?;
+        } else if matches!(tree, Tree::Payload(Payload::Published))
+            && meta.is_file()
+            && meta.nlink() > 1
+            && matches!(meta.mode() & 0o7777, FROZEN_FILE_MODE | 0o444)
+        {
+            // A native replay can pin a published file by hard link. Leave
+            // that inode untouched, including the read-only mode of older
+            // packs. The next unpinned reuse can narrow it to owner-only.
+            check_owner_uid(&path, meta.uid(), nix::unistd::geteuid().as_raw())?;
         } else {
             check_private_file(&path, &meta)?;
             let mode = meta.mode() & mask;

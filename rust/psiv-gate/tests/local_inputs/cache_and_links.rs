@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io;
-use std::os::unix::fs::{MetadataExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::sync::{Arc, Mutex};
 
 use psiv_gate::local_inputs::{
@@ -17,6 +17,64 @@ use super::support::{
 // ---------------------------------------------------------------------------
 // SharedCacheCase
 // ---------------------------------------------------------------------------
+
+#[test]
+fn shared_cache_is_reusable_while_a_native_snapshot_pins_frozen_files() {
+    let repo = ScratchRepo::new("li-live-snapshot");
+    let worker = repo.worktree("worker");
+    let replay = repo.worktree("replay");
+    link_with(&replay, &repo.options(), |_, _, _, output| {
+        fs::create_dir(output)?;
+        fs::write(output.join("manifest.json"), b"frozen")?;
+        Ok(())
+    })
+    .unwrap();
+
+    // The native verifier keeps the resolved directory alive by linking its
+    // files into the independent run root. Reuse must leave the pins alone.
+    let cached = replay.join(ENTRIES[0].name).join("manifest.json");
+    let snapshot = repo.main.join("pinned-manifest");
+    fs::hard_link(&cached, &snapshot).unwrap();
+    let reuse = || {
+        link_with(&worker, &repo.options(), |_, _, _, _| {
+            panic!("unneeded rebuild")
+        })
+    };
+    for mode in [0o400, 0o444] {
+        fs::set_permissions(&cached, fs::Permissions::from_mode(mode)).unwrap();
+        reuse().expect("a native replay can share the frozen pack");
+        let meta = fs::metadata(&snapshot).unwrap();
+        assert_eq!(meta.ino(), fs::metadata(&cached).unwrap().ino());
+        assert_eq!(meta.mode() & 0o7777, mode);
+        assert_eq!(meta.nlink(), 2);
+    }
+    fs::set_permissions(&cached, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(reuse().is_err(), "writable aliases must be refused");
+    assert_eq!(fs::metadata(&snapshot).unwrap().mode() & 0o7777, 0o600);
+    fs::set_permissions(&cached, fs::Permissions::from_mode(0o444)).unwrap();
+    fs::remove_file(&snapshot).unwrap();
+    reuse().expect("the last snapshot has gone");
+    assert_eq!(fs::metadata(&cached).unwrap().mode() & 0o7777, 0o400);
+}
+
+#[test]
+fn a_builder_cannot_publish_a_hard_link_even_if_it_started_read_only() {
+    let repo = ScratchRepo::new("li-frozen-alias");
+    let worker = repo.worktree("worker");
+    let external = repo.main.join("shared");
+    fs::write(&external, b"elsewhere").unwrap();
+    fs::set_permissions(&external, fs::Permissions::from_mode(0o400)).unwrap();
+    let result = link_with(&worker, &repo.options(), |_, _, _, output| {
+        fs::create_dir(output)?;
+        fs::hard_link(&external, output.join("content"))?;
+        Ok(())
+    });
+    assert!(result.is_err());
+    let meta = fs::metadata(&external).unwrap();
+    assert_eq!(meta.mode() & 0o7777, 0o400);
+    assert_eq!(meta.nlink(), 1);
+    assert_eq!(fs::read(&external).unwrap(), b"elsewhere");
+}
 
 #[test]
 fn shared_cache_two_worktrees_at_one_commit_build_the_pack_once() {
