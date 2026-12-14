@@ -429,7 +429,7 @@ fn render_battle_enforces_stage_identity_loading_transitions_overlays_and_bare_r
         skip_animation.begin_tick(&mut skip_scene, Some(skip_session.activity()));
         let frame = session.frame(Pad::NEUTRAL);
         let skip_frame = skip_session.frame(Pad::NEUTRAL);
-        let field_opt = animation.observe(&session, &frame);
+        let yielded_field = animation.observe(&session, &frame).is_some();
         let _ = skip_animation.observe(&skip_session, &skip_frame);
 
         let load_view = session.runtime().battle_load_view();
@@ -457,7 +457,7 @@ fn render_battle_enforces_stage_identity_loading_transitions_overlays_and_bare_r
         }
 
         if let Some(current_load) = load_view {
-            assert!(field_opt.is_none());
+            assert!(!yielded_field);
             // Bare Session snapshot still refuses loading frames.
             assert_eq!(
                 renderer.render(&session),
@@ -518,7 +518,7 @@ fn render_battle_enforces_stage_identity_loading_transitions_overlays_and_bare_r
             stage.draw(&mut surface).unwrap();
             assert_eq!(drawn.rgb(), surface.layer().rgb());
         } else if session.battle_active() {
-            assert!(field_opt.is_none());
+            assert!(!yielded_field);
             // Bare Session snapshot still refuses active battles.
             assert_eq!(renderer.render(&session), Err(Unsupported::Mode("battle")));
             let before = session_snapshot(&session);
@@ -737,7 +737,7 @@ fn render_battle_holds_defeat_page_through_game_over_fade_until_title_restore() 
         skip_animation.begin_tick(&mut skip_scene, Some(skip_session.activity()));
         let frame = session.frame(pad);
         let skip_frame = skip_session.frame(pad);
-        let field_opt = animation.observe(&session, &frame);
+        let yielded_field = animation.observe(&session, &frame).is_some();
         let _ = skip_animation.observe(&skip_session, &skip_frame);
         let step = stage.observe_session(&assets, &session, frame.battle, frame.game_over);
         let skip_step = skip_stage.observe_session(
@@ -747,7 +747,7 @@ fn render_battle_holds_defeat_page_through_game_over_fade_until_title_restore() 
             skip_frame.game_over,
         );
         assert_eq!(step, skip_step);
-        assert!(field_opt.is_none());
+        assert!(!yielded_field);
 
         if session.game_over_active() {
             entered_game_over = true;

@@ -1,3 +1,4 @@
+use super::super::session::SessionSnapshot;
 use super::*;
 
 #[test]
@@ -14,12 +15,12 @@ fn session_snapshot_load_handoff_repeat_draw_and_close_restart() {
     // First entry load opens the battle viewport and seeds overlay clocks.
     let step = stage.observe_snapshot(
         &assets,
-        Some(load1),
+        SessionSnapshot {
+            load: Some(load1),
+            ..SessionSnapshot::default()
+        },
         None,
         None,
-        false,
-        false,
-        false,
         |load| {
             Ok(synthetic_setup(
                 Some(0),
@@ -41,12 +42,12 @@ fn session_snapshot_load_handoff_repeat_draw_and_close_restart() {
     // Second load frame for the same start updates without rebuilding or re-entering.
     let step = stage.observe_snapshot(
         &assets,
-        Some(load2),
+        SessionSnapshot {
+            load: Some(load2),
+            ..SessionSnapshot::default()
+        },
         None,
         None,
-        false,
-        false,
-        false,
         |_| panic!("subsequent load frames must not rebuild"),
         |_| unreachable!(),
     );
@@ -66,7 +67,7 @@ fn session_snapshot_load_handoff_repeat_draw_and_close_restart() {
     opening.sounds = vec![0x81, 0x82];
     let step = stage.observe_snapshot(
         &assets,
-        None,
+        SessionSnapshot::default(),
         Some(BattleFrame {
             view: Some(opening),
             advance_enemy_overlays: true,
@@ -74,9 +75,6 @@ fn session_snapshot_load_handoff_repeat_draw_and_close_restart() {
             fault: None,
         }),
         None,
-        false,
-        false,
-        false,
         |_| unreachable!(),
         |_| panic!("handoff must keep the already-loaded stage"),
     );
@@ -91,12 +89,9 @@ fn session_snapshot_load_handoff_repeat_draw_and_close_restart() {
     // Upload hold (advance_enemy_overlays = false) keeps clocks and pixels identical.
     let step = stage.observe_snapshot(
         &assets,
-        None,
+        SessionSnapshot::default(),
         Some(sample_frame(synthetic_view(true), false)),
         None,
-        false,
-        false,
-        false,
         |_| unreachable!(),
         |_| unreachable!(),
     );
@@ -110,12 +105,9 @@ fn session_snapshot_load_handoff_repeat_draw_and_close_restart() {
     // Negative control: one advancing battle loop changes the enemy overlay pixel.
     let step = stage.observe_snapshot(
         &assets,
-        None,
+        SessionSnapshot::default(),
         Some(sample_frame(synthetic_view(true), true)),
         None,
-        false,
-        false,
-        false,
         |_| unreachable!(),
         |_| unreachable!(),
     );
@@ -131,12 +123,9 @@ fn session_snapshot_load_handoff_repeat_draw_and_close_restart() {
     closing.sounds = vec![0x99];
     let step = stage.observe_snapshot(
         &assets,
-        None,
+        SessionSnapshot::default(),
         Some(sample_frame(closing, false)),
         None,
-        false,
-        false,
-        false,
         |_| unreachable!(),
         |_| unreachable!(),
     );
@@ -154,7 +143,7 @@ fn session_snapshot_load_handoff_repeat_draw_and_close_restart() {
     let restart = BattleStart::Encounter(2);
     let step = stage.observe_snapshot(
         &assets,
-        None,
+        SessionSnapshot::default(),
         Some(BattleFrame {
             view: Some(synthetic_view(true)),
             advance_enemy_overlays: false,
@@ -162,9 +151,6 @@ fn session_snapshot_load_handoff_repeat_draw_and_close_restart() {
             fault: None,
         }),
         None,
-        false,
-        false,
-        false,
         |_| unreachable!(),
         |_| Ok(synthetic_setup(Some(1), None, 0)),
     );
@@ -207,12 +193,9 @@ fn missing_load_abandoned_load_and_start_failure_decisions() {
 
     let step = stage.observe_snapshot(
         &assets,
+        SessionSnapshot::default(),
         None,
         None,
-        None,
-        false,
-        false,
-        false,
         |_| unreachable!(),
         |_| unreachable!(),
     );
@@ -312,15 +295,16 @@ fn defeat_holds_last_page_for_game_over_until_title_restore() {
     defeat.close_ready = true;
     let step = stage.observe_snapshot(
         &assets,
-        None,
+        SessionSnapshot {
+            game_over_active: true,
+            defeated: true,
+            ..SessionSnapshot::default()
+        },
         Some(sample_frame(defeat, false)),
         Some(psiv_runtime::GameOverFrame {
             frames: 0,
             title_restored: false,
         }),
-        false,
-        true,
-        true,
         |_| unreachable!(),
         |_| unreachable!(),
     );
@@ -338,15 +322,16 @@ fn defeat_holds_last_page_for_game_over_until_title_restore() {
     // Mid-fade game-over frames preserve the exact defeated picture without advancing clocks.
     let step = stage.observe_snapshot(
         &assets,
-        None,
+        SessionSnapshot {
+            game_over_active: true,
+            defeated: true,
+            ..SessionSnapshot::default()
+        },
         None,
         Some(psiv_runtime::GameOverFrame {
             frames: 12,
             title_restored: false,
         }),
-        false,
-        true,
-        true,
         |_| unreachable!(),
         |_| unreachable!(),
     );
@@ -364,15 +349,15 @@ fn defeat_holds_last_page_for_game_over_until_title_restore() {
     // Final game-over frame restores the title and tears down the held stage.
     let step = stage.observe_snapshot(
         &assets,
-        None,
+        SessionSnapshot {
+            in_title: true,
+            ..SessionSnapshot::default()
+        },
         None,
         Some(psiv_runtime::GameOverFrame {
             frames: 64,
             title_restored: true,
         }),
-        true,
-        false,
-        false,
         |_| unreachable!(),
         |_| unreachable!(),
     );

@@ -83,6 +83,27 @@ pub struct BattleStep {
     pub updated: bool,
 }
 
+/// State after the session has handled a frame. A defeat can already be
+/// recorded while the battle still owns the screen and shows its last page.
+#[derive(Default)]
+pub(super) struct SessionSnapshot {
+    pub(super) load: Option<BattleLoadView>,
+    pub(super) in_title: bool,
+    pub(super) game_over_active: bool,
+    pub(super) defeated: bool,
+}
+
+impl From<&Session> for SessionSnapshot {
+    fn from(session: &Session) -> Self {
+        Self {
+            load: session.runtime().battle_load_view(),
+            in_title: session.title().is_some(),
+            game_over_active: session.game_over_active(),
+            defeated: session.runtime().game_over(),
+        }
+    }
+}
+
 fn missing_pack_error(start: BattleStart) -> String {
     let what = match start {
         BattleStart::Encounter(formation) => format!("encounter {formation:#05x}"),
@@ -131,12 +152,9 @@ impl Stage {
         let files = session.battle_files();
         self.observe_snapshot(
             assets,
-            runtime.battle_load_view(),
+            SessionSnapshot::from(session),
             battle,
             game_over,
-            session.title().is_some(),
-            session.game_over_active(),
-            runtime.game_over(),
             |load| {
                 let files =
                     files.ok_or_else(|| "battle load started with no battle pack".to_owned())?;
@@ -204,20 +222,16 @@ impl Stage {
         step
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn observe_snapshot(
         &mut self,
         assets: &impl Source,
-        load_view: Option<BattleLoadView>,
+        snapshot: SessionSnapshot,
         battle: Option<BattleFrame>,
         game_over: Option<GameOverFrame>,
-        in_title: bool,
-        game_over_active: bool,
-        runtime_game_over: bool,
         load_setup: impl FnOnce(BattleLoadView) -> Result<BattleSetup, String>,
         start_setup: impl FnOnce(BattleStart) -> Result<BattleSetup, String>,
     ) -> BattleStep {
-        if game_over.is_some_and(|fade| fade.title_restored) || in_title {
+        if game_over.is_some_and(|fade| fade.title_restored) || snapshot.in_title {
             let mut step = BattleStep::default();
             if self.active() {
                 self.reset();
@@ -226,13 +240,13 @@ impl Stage {
             return step;
         }
         if let Some(battle) = battle {
-            return self.observe_battle_with(assets, runtime_game_over, battle, start_setup);
+            return self.observe_battle_with(assets, snapshot.defeated, battle, start_setup);
         }
-        if let Some(load) = load_view {
+        if let Some(load) = snapshot.load {
             return self.observe_load_with(assets, load, || load_setup(load));
         }
         let mut step = BattleStep::default();
-        if self.loading() || (self.holding_game_over() && !game_over_active) {
+        if self.loading() || (self.holding_game_over() && !snapshot.game_over_active) {
             self.reset();
             step.closed = true;
         }
