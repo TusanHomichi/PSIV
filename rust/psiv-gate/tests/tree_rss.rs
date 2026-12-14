@@ -221,9 +221,21 @@ fn a_process_with_no_children_is_its_own_tree() {
     }
     let pid = std::process::id();
     let proc_root = Path::new("/proc");
-    let here = tree_rss_kb(pid, proc_root, false).unwrap();
+    // Other test threads can free memory or spawn children between reads.
+    // Keep the live checks, then compare the two modes on one process image.
+    for descendants in [false, true] {
+        assert!(tree_rss_kb(pid, proc_root, descendants).unwrap() > 0);
+    }
+    let snapshot = scratch_dir("tree-rss-single");
+    let process = snapshot.join(pid.to_string());
+    fs::create_dir(&process).unwrap();
+    for file in ["stat", "status"] {
+        let bytes = fs::read(proc_root.join("self").join(file)).unwrap();
+        fs::write(process.join(file), bytes).unwrap();
+    }
+    let here = tree_rss_kb(pid, snapshot.path(), false).unwrap();
     assert!(here > 0, "expected positive VmRSS for current process");
-    assert!(tree_rss_kb(pid, proc_root, true).unwrap() >= here);
+    assert_eq!(tree_rss_kb(pid, snapshot.path(), true).unwrap(), here);
 }
 
 #[test]

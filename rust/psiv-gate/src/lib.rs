@@ -18,6 +18,9 @@ pub mod handoff;
 pub mod local_inputs;
 #[cfg(target_os = "linux")]
 pub mod locations;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../tests/support/lock_probe.rs"]
+mod lock_probe;
 #[cfg(target_os = "linux")]
 pub mod lock_reporting;
 pub mod procfs;

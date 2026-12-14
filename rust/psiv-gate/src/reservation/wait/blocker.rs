@@ -204,7 +204,7 @@ mod tests {
             .mode(LOCK_FILE_MODE)
             .open(path)
             .unwrap();
-        match crate::reservation::test_holder::probe_exclusive(&file) {
+        match crate::lock_probe::probe_exclusive(&file) {
             Ok(()) => true,
             Err(TryLockError::WouldBlock) => false,
             Err(TryLockError::Error(err)) => panic!("unexpected try_lock error: {err}"),

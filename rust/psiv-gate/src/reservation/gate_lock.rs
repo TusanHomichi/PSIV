@@ -303,7 +303,7 @@ mod tests {
         assert!(pending.load(Ordering::SeqCst));
         assert!(matches!(other.try_lock(), Err(TryLockError::WouldBlock)));
         drop(winner);
-        crate::reservation::test_holder::assert_closed(&other);
+        crate::lock_probe::assert_closed(&other);
         resume.send(()).unwrap();
         worker.join().unwrap();
     }
@@ -335,7 +335,7 @@ mod tests {
         assert!(err.contains(
             &std::io::Error::from_raw_os_error(nix::errno::Errno::ENOLCK as i32).to_string()
         ));
-        crate::reservation::test_holder::assert_closed(&other);
+        crate::lock_probe::assert_closed(&other);
     }
 
     #[test]
@@ -394,7 +394,7 @@ mod tests {
         let winner = worker.join().unwrap().unwrap();
         assert!(matches!(other.try_lock(), Err(TryLockError::WouldBlock)));
         drop(winner);
-        crate::reservation::test_holder::assert_closed(&other);
+        crate::lock_probe::assert_closed(&other);
     }
 
     #[test]
@@ -438,7 +438,7 @@ mod tests {
         let other = File::open(dir.path().join("gate.lock")).unwrap();
         assert!(matches!(other.try_lock(), Err(TryLockError::WouldBlock)));
         drop(winner);
-        crate::reservation::test_holder::assert_closed(&other);
+        crate::lock_probe::assert_closed(&other);
     }
 
     #[test]
@@ -503,7 +503,7 @@ mod tests {
         let other = File::open(dir.path().join("gate.lock")).unwrap();
         let deadline = Instant::now() + Duration::from_secs(2);
         while matches!(
-            crate::reservation::test_holder::probe_exclusive(&other),
+            crate::lock_probe::probe_exclusive(&other),
             Err(TryLockError::WouldBlock)
         ) {
             assert!(

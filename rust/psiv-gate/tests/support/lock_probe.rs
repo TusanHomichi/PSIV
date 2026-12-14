@@ -19,10 +19,9 @@ pub(crate) fn probe_exclusive(file: &File) -> Result<(), TryLockError> {
     without_fork(|| file.try_lock())
 }
 
-/// Check our descriptor table synchronously at the point of handoff. A
-/// concurrent fork or /proc reader can still pin the last file description
-/// briefly after close(2), so check kernel exclusion separately.
-pub(crate) fn assert_closed(probe: &File) {
+/// A descriptor number can be recycled immediately, even in this thread.
+/// Check that only our independent probe still refers to this lock file.
+pub(crate) fn assert_only_handle(probe: &File) {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::MetadataExt;
     let target = probe.metadata().unwrap();
@@ -44,6 +43,13 @@ pub(crate) fn assert_closed(probe: &File) {
             entry.path().display()
         );
     }
+}
+
+/// Check our descriptor table synchronously at the point of handoff. A
+/// concurrent fork or /proc reader can still pin the last file description
+/// briefly after close(2), so check kernel exclusion separately.
+pub(crate) fn assert_closed(probe: &File) {
+    assert_only_handle(probe);
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         match probe_exclusive(probe) {

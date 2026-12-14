@@ -7,14 +7,11 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::lock_probe::{assert_closed, without_fork};
+
 const REAL_HOLDER_ENV: &str = "PSIV_WAIT_REAL_HOLDER_LOCK";
 const REAL_HOLDER_READY: &str = "WAIT_HOLDER_READY";
 const REAL_HOLDER_TEST_PATH: &str = "reservation::test_holder::held_until_stdin_closes";
-
-#[path = "../../tests/support/lock_probe.rs"]
-mod lock_probe;
-use lock_probe::without_fork;
-pub(crate) use lock_probe::{assert_closed, probe_exclusive};
 
 #[test]
 #[should_panic(expected = "gate kept a descriptor open")]
