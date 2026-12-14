@@ -16,6 +16,7 @@ that the launchers ask the resolver and prepare the project instead of naming
 a host path. `ExitLeaksBinary` holds the exit-leak scanner's glue to the Rust
 helpers' own target and to its `PSIV_EXIT_LEAKS_BINARY` override.
 """
+import ast
 import json
 import os
 import re
@@ -244,15 +245,35 @@ def markdown_prepares(text):
 
 
 def python_prepares(text):
-    """True when a Python module calls `prepare` (`prepare_godot`, `godot.prepare`)
-    or `create_run_root`, which prepares each project it copies."""
-    import ast
-    for node in ast.walk(ast.parse(text)):
+    """Only calls imported from the project builder prepare Godot.
+
+    Other helpers also have a prepare() function, including the oracle host.
+    """
+    tree = ast.parse(text)
+    direct = set()
+    modules = set()
+    builders = {"godot", "tools.godot"}
+    functions = {"prepare", "create_run_root"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module in builders:
+            direct.update(item.asname or item.name for item in node.names if item.name in functions)
+        elif isinstance(node, ast.ImportFrom) and node.module == "tools":
+            modules.update((item.asname or item.name,) for item in node.names if item.name == "godot")
+        elif isinstance(node, ast.Import):
+            modules.update(tuple((item.asname or item.name).split(".")) for item in node.names
+                           if item.name in builders)
+    for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             func = node.func
-            name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
-            if name in ("prepare", "prepare_godot", "create_run_root"):
+            if isinstance(func, ast.Name) and func.id in direct:
                 return True
+            if isinstance(func, ast.Attribute) and func.attr in functions:
+                owner = func.value
+                if isinstance(owner, ast.Name) and (owner.id,) in modules:
+                    return True
+                if (isinstance(owner, ast.Attribute) and isinstance(owner.value, ast.Name)
+                        and (owner.value.id, owner.attr) in modules):
+                    return True
     return False
 
 
@@ -333,13 +354,36 @@ class OnePlace(unittest.TestCase):
                 self.assertFalse(markdown_prepares(text + "\nRun `python3 tools/godot.py prepare` first.\n"))
         for name in self.PYTHON_LAUNCHERS:
             with self.subTest(name=name):
-                text = re.sub(r"\b(prepare(?:_godot)?|create_run_root)\(", r'"\1"(',
-                              (ROOT / name).read_text())
-                self.assertFalse(python_prepares(text + "\n# prepare(ROOT / 'godot')\n"))
+                tree = ast.parse((ROOT / name).read_text())
+                # Keep the unrelated helpers and the real import. Replace
+                # only the direct builder call in each launcher.
+                calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+                         and isinstance(node.func, ast.Name) and node.func.id == "create_run_root"]
+                self.assertTrue(calls)
+                for call in calls:
+                    call.func.id = "unprepared_copy"
+                changed = ast.unparse(tree)
+                self.assertFalse(python_prepares(changed + "\n# create_run_root(receipt)\n"))
+
+    def test_only_the_project_builder_prepares_godot(self):
+        for source in ("from tools.godot import prepare as prepare_godot\nprepare_godot(root)",
+                       "from godot import create_run_root as snapshot\nsnapshot(root)",
+                       "from tools import godot as client\nclient.prepare(root)",
+                       "import tools.godot\ntools.godot.create_run_root(root)"):
+            with self.subTest(source=source):
+                self.assertTrue(python_prepares(source))
+        self.assertFalse(python_prepares(
+            'from tools import godot, oracle_host, native_verifier\n'
+            'from tools.godot import create_run_root\n'
+            'oracle_host.prepare()\nnative_verifier.prepare()\n'
+            '# godot.prepare(root)\n"create_run_root(root)"\n'
+        ))
 
     SHELL_LAUNCHERS = ("godot/run.sh",)
     QUICK_STARTS = ("README.md", "docs/DEVELOPMENT.md", "docs/MODDING.md")
-    PYTHON_LAUNCHERS = ("tools/certify.py", "tools/verify_native_tape.py")
+    PYTHON_LAUNCHERS = ("tools/certify.py", "tools/verify_native_tape.py",
+                        "tools/verify_native_route.py", "tools/verify_native_flash_attack.py",
+                        "tools/ending_verify.py")
 
     def test_the_shell_launchers_pass_shellcheck(self):
         if shutil.which("shellcheck") is None:
