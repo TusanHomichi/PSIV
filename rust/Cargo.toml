@@ -15,11 +15,13 @@ flate2 = "1"
 jsonschema = { version = "0.61", default-features = false }
 # Keep the reborn-kit crates pinned together. Pin opn2 independently.
 # The URL matches deny.toml's allow-git entry exactly.
-kit-diag = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "a78e55b8764c9fe659becbd29249303722cf3e81" }
-kit-oracle = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "a78e55b8764c9fe659becbd29249303722cf3e81" }
-kit-pack = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "a78e55b8764c9fe659becbd29249303722cf3e81" }
-kit-settings = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "a78e55b8764c9fe659becbd29249303722cf3e81" }
-kit-viewport = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "a78e55b8764c9fe659becbd29249303722cf3e81" }
+kit-diag = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "de52f3740bd83657913e9fcb3f7d9ba0f624f853" }
+kit-oracle = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "de52f3740bd83657913e9fcb3f7d9ba0f624f853" }
+kit-pack = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "de52f3740bd83657913e9fcb3f7d9ba0f624f853" }
+kit-settings = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "de52f3740bd83657913e9fcb3f7d9ba0f624f853" }
+kit-tiled = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "de52f3740bd83657913e9fcb3f7d9ba0f624f853" }
+kit-viewport = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "de52f3740bd83657913e9fcb3f7d9ba0f624f853" }
+kit-watch = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "de52f3740bd83657913e9fcb3f7d9ba0f624f853" }
 notify = "9"
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
 opn2 = { git = "https://github.com/TusanHomichi/opn2", rev = "08a5a826471b87229c5d4e69b822f826050915d3" }

@@ -7,7 +7,7 @@
 //! background polling loops or timers.
 
 use std::ffi::OsStr;
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -16,6 +16,7 @@ use godot::classes::{Input, Os};
 use godot::global::Key;
 use godot::obj::Singleton;
 use godot::prelude::*;
+use kit_watch::WatchFilter;
 use notify::event::ModifyKind;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher, recommended_watcher};
 
@@ -84,46 +85,12 @@ pub(crate) fn watch_roots_for_source(source: &ModSourceMode) -> Vec<PathBuf> {
     }
 }
 
-/// Returns `true` for editor swap/temp/backup files and non-content metadata
-/// that should never trigger a hot-reload.
-pub(crate) fn is_ignored_editor_path(path: &Path) -> bool {
-    for component in path.components() {
-        if let Component::Normal(part) = component
-            && matches!(
-                part.to_str(),
-                Some(".git" | ".vscode" | ".idea" | "__pycache__" | "target" | "node_modules")
-            )
-        {
-            return true;
-        }
-    }
-    let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-        return false;
-    };
-    if name.starts_with('.')
-        || name.ends_with('~')
-        || (name.starts_with('#') && name.ends_with('#'))
-        || name == "Thumbs.db"
-        || name == "desktop.ini"
-        || name == psiv_data::mods::MOD_PROFILE_FILE
-    {
-        return true;
-    }
-    let lower = name.to_ascii_lowercase();
-    lower.ends_with(".swp")
-        || lower.ends_with(".swo")
-        || lower.ends_with(".swn")
-        || lower.ends_with(".swx")
-        || lower.ends_with(".tmp")
-        || lower.ends_with(".bak")
-        || lower.ends_with(".part")
-        || lower.ends_with(".crdownload")
-        || lower.ends_with(".orig")
-}
+const MOD_WATCH_FILTER: WatchFilter<'static> =
+    WatchFilter::new().with_ignored_filenames(&[psiv_data::mods::MOD_PROFILE_FILE]);
 
 /// Filters OS notifications down to real mod content mutations (create, remove,
 /// data/name modify) on non-ignored paths.
-pub(crate) fn is_relevant_mod_event(event: &Event) -> bool {
+fn is_relevant_mod_event(roots: &[PathBuf], event: &Event) -> bool {
     let mutating_kind = matches!(
         event.kind,
         EventKind::Create(_)
@@ -131,13 +98,7 @@ pub(crate) fn is_relevant_mod_event(event: &Event) -> bool {
             | EventKind::Any
             | EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Name(_) | ModifyKind::Any)
     );
-    if !mutating_kind {
-        return false;
-    }
-    if event.paths.is_empty() {
-        return true;
-    }
-    event.paths.iter().any(|path| !is_ignored_editor_path(path))
+    mutating_kind && MOD_WATCH_FILTER.has_relevant_paths_under(roots, &event.paths)
 }
 
 /// Action yielded by [`DevHotReload::poll_step`] on one `physics_process` tick.
@@ -196,7 +157,21 @@ impl DevHotReload {
         if !self.enabled {
             return Ok(());
         }
-        if self.watched_roots == roots && self.watcher.is_some() {
+        // Register and filter with the same spelling. Removed files and
+        // old rename targets may no longer exist when an event arrives.
+        let mut errors = Vec::new();
+        let roots: Vec<_> = roots
+            .iter()
+            .filter_map(|root| match root.canonicalize() {
+                Ok(path) => Some(path),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+                Err(err) => {
+                    errors.push(format!("`{}`: {err}", root.display()));
+                    None
+                }
+            })
+            .collect();
+        if self.watched_roots == roots && self.watcher.is_some() && errors.is_empty() {
             return Ok(());
         }
         let (tx, rx) = mpsc::channel();
@@ -205,17 +180,15 @@ impl DevHotReload {
         })
         .map_err(|err| format!("failed to create filesystem watcher: {err}"))?;
 
-        let mut errors = Vec::new();
+        self.watched_roots.clear();
         for root in roots {
-            if root.exists()
-                && let Err(err) = watcher.watch(root, RecursiveMode::Recursive)
-            {
-                errors.push(format!("`{}`: {err}", root.display()));
+            match watcher.watch(&root, RecursiveMode::Recursive) {
+                Ok(()) => self.watched_roots.push(root),
+                Err(err) => errors.push(format!("`{}`: {err}", root.display())),
             }
         }
         self.watcher = Some(watcher);
         self.rx = Some(rx);
-        self.watched_roots = roots.to_vec();
         if errors.is_empty() {
             Ok(())
         } else {
@@ -235,7 +208,7 @@ impl DevHotReload {
         if let Some(rx) = self.rx.as_ref() {
             while let Ok(item) = rx.try_recv() {
                 match item {
-                    Ok(event) if is_relevant_mod_event(&event) => {
+                    Ok(event) if is_relevant_mod_event(&self.watched_roots, &event) => {
                         saw_change = true;
                     }
                     Ok(_) => {}
@@ -541,6 +514,7 @@ impl Field {
 mod tests {
     use super::*;
     use notify::event::{AccessKind, CreateKind, DataChange, MetadataKind};
+    use std::path::Path;
 
     #[test]
     fn dev_mode_activation_gates_on_flag_env_and_verification_neutrality() {
@@ -586,7 +560,10 @@ mod tests {
             "mods/my-mod/.git/index",
             "mods/my-mod/mod_profile.json",
         ] {
-            assert!(is_ignored_editor_path(Path::new(ignored)), "{ignored}");
+            assert!(
+                MOD_WATCH_FILTER.is_ignored_path(Path::new(ignored)),
+                "{ignored}"
+            );
         }
 
         for real in [
@@ -595,7 +572,7 @@ mod tests {
             "mods/my-mod/scenes/intro.script",
             "mods/my-mod/assets/maps/piata.png",
         ] {
-            assert!(!is_ignored_editor_path(Path::new(real)), "{real}");
+            assert!(!MOD_WATCH_FILTER.is_ignored_path(Path::new(real)), "{real}");
         }
 
         let access = Event {
@@ -603,28 +580,84 @@ mod tests {
             paths: vec![PathBuf::from("mods/a/mod.json")],
             attrs: Default::default(),
         };
-        assert!(!is_relevant_mod_event(&access));
+        assert!(!is_relevant_mod_event(&[], &access));
 
         let meta = Event {
             kind: EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any)),
             paths: vec![PathBuf::from("mods/a/mod.json")],
             attrs: Default::default(),
         };
-        assert!(!is_relevant_mod_event(&meta));
+        assert!(!is_relevant_mod_event(&[], &meta));
 
         let swap_write = Event {
             kind: EventKind::Modify(ModifyKind::Data(DataChange::Content)),
             paths: vec![PathBuf::from("mods/a/mod.json.swp")],
             attrs: Default::default(),
         };
-        assert!(!is_relevant_mod_event(&swap_write));
+        assert!(!is_relevant_mod_event(&[], &swap_write));
 
         let real_create = Event {
             kind: EventKind::Create(CreateKind::File),
             paths: vec![PathBuf::from("mods/a/scenes/hello.script")],
             attrs: Default::default(),
         };
-        assert!(is_relevant_mod_event(&real_create));
+        assert!(is_relevant_mod_event(&[], &real_create));
+    }
+
+    #[test]
+    fn only_noise_inside_the_registered_pack_is_ignored() {
+        let scratch = psiv_testkit::scratch_dir("dev-pack");
+        let pack = scratch.join("target/mod");
+        std::fs::create_dir_all(&pack).unwrap();
+        let mut dev = DevHotReload::new(true);
+        #[cfg(unix)]
+        let requested = {
+            let alias = scratch.join("alias");
+            std::os::unix::fs::symlink(&pack, &alias).unwrap();
+            alias
+        };
+        #[cfg(not(unix))]
+        let requested = pack.clone();
+        dev.sync_watch_roots(&[requested, scratch.join("missing")])
+            .unwrap();
+        let root = pack.canonicalize().unwrap();
+        assert_eq!(dev.watched_roots, std::slice::from_ref(&root));
+        let (tx, rx) = mpsc::channel();
+        dev.rx = Some(rx);
+        let now = Instant::now();
+        for file in [
+            "mod_profile.json",
+            "target/build.json",
+            "assets/.cache",
+            "draft.SWO",
+        ] {
+            tx.send(Ok(Event::new(EventKind::Remove(
+                notify::event::RemoveKind::File,
+            ))
+            .add_path(root.join(file))))
+                .unwrap();
+        }
+        dev.drain_watcher_events(now);
+        assert!(!dev.has_pending_change());
+        // Both old and new names may be gone. A real old name still matters.
+        let rename = Event::new(EventKind::Modify(ModifyKind::Name(
+            notify::event::RenameMode::Both,
+        )))
+        .add_path(root.join("mod.json"))
+        .add_path(root.join(".tmp"));
+        assert!(!is_relevant_mod_event(&[], &rename));
+        tx.send(Ok(rename)).unwrap();
+        dev.drain_watcher_events(now);
+        assert!(dev.has_pending_change());
+        assert_eq!(
+            dev.poll_step(now + DEBOUNCE_WINDOW, false, false, false),
+            HotReloadAction::Reload {
+                reason: "Auto-reload"
+            }
+        );
+        tx.send(Ok(Event::new(EventKind::Any))).unwrap();
+        dev.drain_watcher_events(now);
+        assert!(dev.has_pending_change());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Capture and check Tyler's grave through the current oracle host.
 
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
 use psiv_compare::tyler_grave::measure;
@@ -19,10 +20,6 @@ const PATCHES: [&str; 10] = [
     "7200:FFFFECA8:0044",
     "7200:FFFFEC20:000C",
 ];
-
-fn hash(path: &Path) -> Result<String, Box<dyn std::error::Error>> {
-    Ok(psiv_pack::rom::sha256(&std::fs::read(path)?))
-}
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -103,7 +100,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut receipt = json!({"measurement":measurement,"command":command,
         "log_sha256":psiv_pack::rom::sha256(&log_bytes)});
     if rom.is_file() {
-        receipt["rom_sha256"] = json!(hash(&rom)?);
+        receipt["rom_sha256"] = json!(kit_oracle::sha256_reader(File::open(rom)?)?);
     }
     std::fs::write(
         output.join("receipt.json"),

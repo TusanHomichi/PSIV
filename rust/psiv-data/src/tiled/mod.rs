@@ -24,6 +24,10 @@ mod tests;
 use std::fmt;
 use std::path::PathBuf;
 
+use kit_tiled::{
+    PropertyError, default_compressionlevel, default_map_type, default_orientation,
+    default_renderorder, default_tiledversion, default_version,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -33,21 +37,16 @@ use crate::map::{Direction, Facing, SpriteFacing};
 
 pub use export::{export_map_to_tmj, export_pack_map_to_tmj};
 pub use import::{ImportedMapPatch, import_tmj_to_patch, write_imported_map_patch};
-
-/// Tiled JSON map format version string emitted on export.
-pub const TILED_VERSION: &str = "1.10";
-
-/// Tiled editor version string emitted on export.
-pub const TILED_EDITOR_VERSION: &str = "1.10.2";
+pub use kit_tiled::{
+    TILED_EDITOR_VERSION, TILED_FLIP_ALL, TILED_VERSION, TiledLayerData, TiledProperty,
+};
+pub(crate) use kit_tiled::{prop_bool, prop_int, prop_str};
 
 /// Built-in collision tileset name in exported `.tmj` files.
 pub const COLLISION_TILESET_NAME: &str = "psiv_collision";
 
 /// First GID of the built-in 16-entry collision tileset (`1..=16` -> codes `0..=15`).
 pub const COLLISION_FIRST_GID: u32 = 1;
-
-/// Tiled GID flip-flag bitmask (`bits 28..=31`).
-pub const TILED_FLIP_ALL: u32 = 0xF000_0000;
 
 /// Error returned while exporting or importing a Tiled `.tmj` map.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,16 +238,6 @@ pub struct TiledTileMeta {
     pub properties: Vec<TiledProperty>,
 }
 
-/// Tile layer payload: integer array (default) or CSV string.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum TiledLayerData {
-    /// Uncompressed array of row-major GIDs.
-    Array(Vec<u32>),
-    /// Encoded string payload (`"csv"` supported).
-    Encoded(String),
-}
-
 /// One layer in a Tiled `.tmj` document (`imagelayer`, `tilelayer`, `objectgroup`, or `group`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TiledLayer {
@@ -345,42 +334,6 @@ pub struct TiledObject {
     pub properties: Vec<TiledProperty>,
 }
 
-/// One Tiled custom property (`name`, `type`, `value`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TiledProperty {
-    /// Property key.
-    pub name: String,
-    /// Tiled property type (`"string"`, `"int"`, `"bool"`, ...).
-    #[serde(rename = "type")]
-    pub prop_type: String,
-    /// JSON value.
-    pub value: Value,
-}
-
-fn default_map_type() -> String {
-    "map".to_owned()
-}
-
-fn default_version() -> String {
-    TILED_VERSION.to_owned()
-}
-
-fn default_tiledversion() -> String {
-    TILED_EDITOR_VERSION.to_owned()
-}
-
-fn default_orientation() -> String {
-    "orthogonal".to_owned()
-}
-
-fn default_renderorder() -> String {
-    "right-down".to_owned()
-}
-
-const fn default_compressionlevel() -> i32 {
-    -1
-}
-
 const fn default_next_id() -> u32 {
     1
 }
@@ -399,30 +352,6 @@ fn default_opacity() -> Value {
 
 fn default_zero() -> Value {
     Value::from(0_u32)
-}
-
-pub(crate) fn prop_str(name: &str, value: impl Into<String>) -> TiledProperty {
-    TiledProperty {
-        name: name.to_owned(),
-        prop_type: "string".to_owned(),
-        value: Value::String(value.into()),
-    }
-}
-
-pub(crate) fn prop_int(name: &str, value: i64) -> TiledProperty {
-    TiledProperty {
-        name: name.to_owned(),
-        prop_type: "int".to_owned(),
-        value: Value::from(value),
-    }
-}
-
-pub(crate) fn prop_bool(name: &str, value: bool) -> TiledProperty {
-    TiledProperty {
-        name: name.to_owned(),
-        prop_type: "bool".to_owned(),
-        value: Value::Bool(value),
-    }
 }
 
 /// Parses a JSON number into an exact `i64`, accepting both integer tokens (`128`)
@@ -458,19 +387,21 @@ pub(crate) fn parse_exact_json_u32(value: &Value, label: &str) -> Result<u32, St
     u32::try_from(signed).map_err(|_| format!("{label}: expected non-negative u32, got {signed}"))
 }
 
+fn map_prop_err(err: PropertyError, name: &str, context: &str) -> String {
+    match err {
+        PropertyError::Duplicate => format!("{context}: duplicate property `{name}`"),
+        PropertyError::ExpectedString => format!("{context}: property `{name}` must be a string"),
+        PropertyError::ExpectedBool => format!("{context}: property `{name}` must be a bool"),
+        other => format!("{context}: property `{name}`: {other}"),
+    }
+}
+
 pub(crate) fn find_prop<'a>(
     props: &'a [TiledProperty],
     name: &str,
     context: &str,
 ) -> Result<Option<&'a TiledProperty>, String> {
-    let mut matches = props.iter().filter(|p| p.name == name);
-    let Some(first) = matches.next() else {
-        return Ok(None);
-    };
-    if matches.next().is_some() {
-        return Err(format!("{context}: duplicate property `{name}`"));
-    }
-    Ok(Some(first))
+    kit_tiled::find_prop(props, name).map_err(|err| map_prop_err(err, name, context))
 }
 
 pub(crate) fn get_str_prop(
@@ -478,13 +409,9 @@ pub(crate) fn get_str_prop(
     name: &str,
     context: &str,
 ) -> Result<Option<String>, String> {
-    let Some(prop) = find_prop(props, name, context)? else {
-        return Ok(None);
-    };
-    prop.value
-        .as_str()
-        .map(|s| Some(s.to_owned()))
-        .ok_or_else(|| format!("{context}: property `{name}` must be a string"))
+    kit_tiled::get_str_prop(props, name)
+        .map(|opt| opt.map(str::to_owned))
+        .map_err(|err| map_prop_err(err, name, context))
 }
 
 pub(crate) fn get_bool_prop(
@@ -492,13 +419,7 @@ pub(crate) fn get_bool_prop(
     name: &str,
     context: &str,
 ) -> Result<Option<bool>, String> {
-    let Some(prop) = find_prop(props, name, context)? else {
-        return Ok(None);
-    };
-    prop.value
-        .as_bool()
-        .map(Some)
-        .ok_or_else(|| format!("{context}: property `{name}` must be a bool"))
+    kit_tiled::get_bool_prop(props, name).map_err(|err| map_prop_err(err, name, context))
 }
 
 pub(crate) fn get_u32_prop(
