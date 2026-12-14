@@ -1,0 +1,37 @@
+# What the standalone Bevy host workspace may depend on
+# (`cargo deny check licenses sources`, the flake's bevy-deny check).
+# Permissive licences only: no GPL, LGPL, AGPL or MPL can reach the Bevy
+# host, a crate with no licence fails, and crates come from crates.io
+# except for reborn-kit, pinned by commit in Cargo.toml.
+
+[graph]
+all-features = true
+
+[licenses]
+# Permissive licences used by Bevy, the graphics/windowing stack,
+# reborn-kit and the portable PSIV crates. No copyleft licences.
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.93
+
+[licenses.private]
+# Workspace crates are `publish = false`; they are checked like any other.
+ignore = false
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = [
+    "https://github.com/TusanHomichi/reborn-kit",
+]

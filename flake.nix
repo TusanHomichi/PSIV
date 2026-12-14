@@ -398,6 +398,25 @@
         '';
       };
 
+      # Run in the check's shell or a subshell that lasts for the check.
+      # -displayfd writes a line once the listener is ready. A failed exec
+      # closes the pipe immediately, and a stalled startup has a deadline.
+      startXvfb = args: ''
+        xvfbLog=$(mktemp)
+        exec {displayFd}< <(
+          exec Xvfb -displayfd 3 ${lib.escapeShellArgs args} 3>&1 >"$xvfbLog" 2>&1
+        )
+        server=$!
+        trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
+        if ! read -r -t 30 -u "$displayFd" number || ! [[ "$number" =~ ^[0-9]+$ ]]; then
+          cat "$xvfbLog" >&2
+          echo "Xvfb failed to report a display within 30 seconds" >&2
+          exit 1
+        fi
+        exec {displayFd}<&-
+        export DISPLAY=":$number"
+      '';
+
       # The shell's Godot gets a software GLX context under the shell's Xvfb,
       # started as tools/certify.py starts them (reading xvfb_args and
       # godot_flags from tools/certify_flags.json), on a throwaway one-scene
@@ -411,7 +430,6 @@
         let
           g = godotFor pkgs;
           certifyFlags = builtins.fromJSON (builtins.readFile ./tools/certify_flags.json);
-          xvfbArgs = lib.escapeShellArgs certifyFlags.xvfb_args;
           godotFlags = lib.escapeShellArgs certifyFlags.godot_flags;
         in
         {
@@ -428,18 +446,14 @@
               'run/main_scene="res://main.tscn"' >project/project.godot
             printf '%s\n' '[gd_scene format=3]' "" '[node name="Main" type="Node2D"]' >project/main.tscn
 
-            Xvfb -displayfd 3 ${xvfbArgs} 3>display >xvfb.log 2>&1 &
-            server=$!
-            for _ in $(seq 60); do [ -s display ] && break; sleep 0.5; done
-            if [ ! -s display ]; then cat xvfb.log; echo "Xvfb reported no display in 30 s"; exit 1; fi
+            ${startXvfb certifyFlags.xvfb_args}
             status=0
-            DISPLAY=:$(head -n 1 display) LIBGL_ALWAYS_SOFTWARE=1 timeout 120 \
+            LIBGL_ALWAYS_SOFTWARE=1 timeout 120 \
               godot --path project ${godotFlags} --quit-after 10 >godot.log 2>&1 || status=$?
             egl_status=0
-            DISPLAY=:$(head -n 1 display) LIBGL_ALWAYS_SOFTWARE=1 timeout 120 \
+            LIBGL_ALWAYS_SOFTWARE=1 timeout 120 \
               godot --path project --display-driver x11 --rendering-driver opengl3_es \
               --audio-driver Dummy --quit-after 10 >godot-egl.log 2>&1 || egl_status=$?
-            kill "$server"
             cat godot.log
             if [ "$status" != 0 ]; then echo "Godot exited $status under Xvfb"; exit 1; fi
             if grep -q '"fbc" is null' godot.log; then echo "GLX offered Godot no fbconfig"; exit 1; fi
@@ -458,6 +472,17 @@
           '';
         };
 
+      # Opt-in checks for the standalone Bevy workspace once bevy/Cargo.toml
+      # lands, keeping its desktop/Vulkan graph out of the portable workspace.
+      bevyChecks = pkgs:
+        lib.optionalAttrs (builtins.pathExists (self + "/bevy/Cargo.toml")) (
+          import ./nix/bevy.nix {
+            inherit self burrow pkgs startXvfb;
+            toolchain = toolchainFor pkgs [ ];
+            xvfb = (godotFor pkgs).xvfb;
+          }
+        );
+
       project = burrow.lib.project {
         inherit self;
         # The official Godot build is x86-64 Linux.
@@ -475,7 +500,7 @@
             pkgs.git
             pkgs.pkg-config
           ];
-        checks = pkgs: rustChecks pkgs // docsCheck pkgs // glCheck pkgs;
+        checks = pkgs: rustChecks pkgs // bevyChecks pkgs // docsCheck pkgs // glCheck pkgs;
       };
     in
     project // {
