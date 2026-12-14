@@ -1,7 +1,7 @@
 //! `psiv-pack`: the runtime pack, built from the ROM alone (#216).
 //!
 //! The sole pack builder: the setup screen, shared input cache
-//! (`tools/local_inputs.py`) and documented commands all run it. Extraction,
+//! (`psiv-gate local-inputs` via `tools/local_inputs.py`) and documented commands all run it. Extraction,
 //! manifest, writer, CLI and install contracts are checked by this crate's
 //! tests. The retired Python implementation's final whole-pack comparison is
 //! recorded in the retirement pull request (#562).

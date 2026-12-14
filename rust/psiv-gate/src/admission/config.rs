@@ -3,9 +3,10 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::fs;
+use std::fs::OpenOptions;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -345,32 +346,64 @@ pub fn parse_numbered_index<'a>(
     std::str::from_utf8(tail).ok()
 }
 
-/// Fields recorded inside a slot, unit, or class file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecordedFile {
-    /// Numeric cap when the first token is decimal, else `None` (e.g. `"none"`).
-    pub cap: Option<usize>,
-    /// Recorded lock class (second token), if present.
-    pub lock_class: Option<String>,
+/// A complete header emitted by the heavy-lock writer. A missing or
+/// malformed cap must never count as an unbudgeted class reservation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordedFile {
+    Slot { cap: usize },
+    Unit { cap: usize, class: LockClass },
+    Class(LockClass),
 }
 
-/// Parse `<cap>` or `<cap> <class>` header text.
+/// Parse one slot, budget unit or unbudgeted class record.
 #[must_use]
-pub fn parse_recorded_text(text: &str) -> RecordedFile {
-    let mut fields = text.split_whitespace();
-    let first = fields.next();
-    let cap = first.and_then(|token| {
-        (!token.is_empty() && token.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| token.parse::<usize>().ok())
-            .flatten()
-    });
-    let lock_class = fields.next().map(str::to_owned);
-    RecordedFile { cap, lock_class }
+pub fn parse_recorded_text(text: &str) -> Option<RecordedFile> {
+    let mut fields = text.split_ascii_whitespace();
+    let first = fields.next()?;
+    let class = fields
+        .next()
+        .map(str::parse::<LockClass>)
+        .transpose()
+        .ok()?;
+    if fields.next().is_some() || class.is_some_and(LockClass::is_exclusive) {
+        return None;
+    }
+    if first == NO_BUDGET {
+        return class.map(RecordedFile::Class);
+    }
+    if !first.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let cap = first.parse().ok()?;
+    Some(match class {
+        Some(class) => RecordedFile::Unit { cap, class },
+        None => RecordedFile::Slot { cap },
+    })
 }
 
-/// Read and parse a slot, unit, or class file's recorded header.
+/// Read one complete sidecar without following redirects or waiting on pipes.
 pub fn read_recorded(path: &Path) -> io::Result<RecordedFile> {
-    let bytes = fs::read(path)?;
-    let text = String::from_utf8_lossy(&bytes);
-    Ok(parse_recorded_text(&text))
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_NONBLOCK | nix::libc::O_NOFOLLOW)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "expected a regular lock file",
+        ));
+    }
+    let header = super::flock::read_header_bytes(&file)?;
+    // Every emitted record fits with room for an EOF check. Never accept
+    // a prefix of a longer record as evidence for nested admission.
+    if header.len() == super::flock::HEADER_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "oversized lock header",
+        ));
+    }
+    std::str::from_utf8(&header)
+        .ok()
+        .and_then(parse_recorded_text)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid lock header"))
 }

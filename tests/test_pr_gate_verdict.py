@@ -74,6 +74,9 @@ class BehindMainCase(ScratchRepo):
         self.assertEqual(code, 0, output)
         self.assertEqual(self.worktree_calls()[-1]["rev"], main)
         self.assertEqual(self.worktree_calls()[-1]["tag"], "trusted-main-v1")
+        self.assertEqual(self.local_inputs_calls()[-1]["rev"], main)
+        self.assertEqual(self.local_inputs_calls()[-1]["tag"], "trusted-main-v1")
+        self.assertEqual(self.local_inputs_calls()[-1]["exe"], self.worktree_calls()[-1]["exe"])
         self.assertEqual(git(self.gate_dir, "rev-list", "--parents", "-n", "1", self.ran()["head"]).split()[1:],
                          [self.head, main])
         self.assertTrue(said.startswith(f"**Full gate on {self.head[:12]} merged with main at {main[:12]}: "
@@ -84,6 +87,9 @@ class BehindMainCase(ScratchRepo):
         self.assertEqual(code, 0, output)
         self.assertEqual(self.worktree_calls()[-1]["rev"], self.main_sha)
         self.assertEqual(self.worktree_calls()[-1]["tag"], "trusted-main-v1")
+        self.assertEqual(self.local_inputs_calls()[-1]["rev"], self.main_sha)
+        self.assertEqual(self.local_inputs_calls()[-1]["tag"], "trusted-main-v1")
+        self.assertEqual(self.local_inputs_calls()[-1]["exe"], self.worktree_calls()[-1]["exe"])
         self.assertEqual(self.ran()["head"], self.head)
         self.assertTrue(said.startswith(f"**Full gate on {self.head[:12]}: passed, in "), said)
 

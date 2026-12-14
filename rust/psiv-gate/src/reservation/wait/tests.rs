@@ -4,7 +4,7 @@
 
 use super::blocker::lock_blocking;
 use super::*;
-use psiv_gate::admission::{LockClass, MainLockMode, QueueEntryInfo, queue_dir};
+use crate::admission::{LockClass, MainLockMode, QueueEntryInfo, queue_dir};
 use psiv_testkit::scratch_dir;
 use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions, TryLockError};
@@ -106,7 +106,7 @@ fn dir_files(dir: &Path) -> Vec<PathBuf> {
 
 fn file_is_flocked(path: &Path) -> bool {
     let file = File::open(path).unwrap();
-    match crate::lock_cli::test_holder::probe_exclusive(&file) {
+    match crate::reservation::test_holder::probe_exclusive(&file) {
         Ok(()) => false,
         Err(TryLockError::WouldBlock) => true,
         Err(err) => panic!("unexpected try_lock error: {err:?}"),
@@ -918,7 +918,7 @@ fn cancelling_a_queued_wait_leaves_queue_and_drops_runner_notice() {
         .unwrap();
     wait_until(
         TEST_TIMEOUT,
-        || crate::lock_cli::test_holder::probe_exclusive(&probe).is_ok(),
+        || crate::reservation::test_holder::probe_exclusive(&probe).is_ok(),
         "abandoned head blocker leaked main lock",
     );
 }

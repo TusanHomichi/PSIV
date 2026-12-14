@@ -1,8 +1,11 @@
-"""Gate documentation agreement, compatibility launcher CLI, cold-bootstrap
-missing-toolchain exit 126, and black-box end-to-end controls via `tools/gate.py`.
+"""Compatibility launcher CLI, cold-bootstrap missing-toolchain exit 126,
+and black-box end-to-end controls via `tools/gate.py`.
 
-All command execution, preflight probes, lock admission, environment shaping,
-signals, Git identity and receipt publication live in `psiv-gate` (`rust/psiv-gate/`).
+Gate documentation agreement (`docs/DEVELOPMENT.md` against
+`rust/psiv-gate/commands.json`) lives in `rust/psiv-check/src/gate_docs.rs`
+(`rust/psiv-check/tests/gate_docs.rs`). All command execution, preflight
+probes, lock admission, environment shaping, signals, Git identity and receipt
+publication live in `psiv-gate` (`rust/psiv-gate/`).
 Hosted Python checks need only Python, git and `PSIV_GATE_BINARY` (no Cargo).
 """
 from __future__ import annotations
@@ -29,13 +32,10 @@ from tools.heavy_lock import (HEAVY_LOCK_ENV, HELD_CLASS_ENV, HELD_ENV, HELD_SLO
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GATE_SCRIPT = REPO_ROOT / "tools" / "gate.py"
 GATE_BINARY_MODULE = REPO_ROOT / "tools" / "gate_binary.py"
-DEVELOPMENT = REPO_ROOT / "docs" / "DEVELOPMENT.md"
 
 _INVENTORY = json.loads((REPO_ROOT / "rust" / "psiv-gate" / "commands.json").read_text())
 GATE_COMMANDS = [_INVENTORY["commands"][key] for key in _INVENTORY["full"]]
 FAST_COMMANDS = [_INVENTORY["commands"][key] for key in _INVENTORY["fast"]]
-(CHECKS_COMMAND, UNITTEST_COMMAND, FMT_COMMAND, CARGO_TEST_COMMAND, CLIPPY_COMMAND,
- CERTIFY_COMMAND) = GATE_COMMANDS
 
 #: Holds `argv[1]` exclusively, says `held`, and keeps it until stdin closes.
 HEAVY_HOLDER = """
@@ -61,34 +61,6 @@ STRIPPED_ENV_KEYS = (
 )
 
 
-def run_checks_blocks(text):
-    """The command lines of each fenced `bash` block under `## Run checks`.
-
-    The first block is the full gate, the second the fast tier. Every
-    non-empty line of a block is a command, so a comment or an extra command
-    there shows up as a mismatch against GATE_COMMANDS or FAST_COMMANDS.
-    """
-    lines = text.splitlines()
-    heading = next((i for i, line in enumerate(lines) if line.strip() == "## Run checks"), None)
-    if heading is None:
-        raise AssertionError("docs/DEVELOPMENT.md has no `## Run checks` heading")
-    blocks, inside, collected = [], False, []
-    for line in lines[heading + 1:]:
-        if inside:
-            if line.strip() == "```":
-                blocks.append(collected)
-                inside, collected = False, []
-            elif line.strip():
-                collected.append(line.rstrip())
-        elif line.strip() == "```bash":
-            inside = True
-        elif line.startswith("## "):
-            break
-    if inside:
-        raise AssertionError("a `## Run checks` fenced bash block is unclosed")
-    return blocks
-
-
 def clean_gate_env(**overrides):
     env = {k: v for k, v in os.environ.items() if k not in STRIPPED_ENV_KEYS}
     env[GATE_BINARY_ENV] = os.fspath(gate_binary())
@@ -110,53 +82,6 @@ def make_throwaway_launcher_tree(base: Path, *, with_manifest: bool = True) -> P
         )
         (root / "rust" / "psiv-gate" / "src" / "main.rs").write_text("fn main() {}\n")
     return root
-
-
-class DocAgreementCase(unittest.TestCase):
-    """`docs/DEVELOPMENT.md`, `commands.json`, and `tools/gate.py --list` agree."""
-
-    def _gate_list(self, *args):
-        completed = subprocess.run(
-            [sys.executable, str(GATE_SCRIPT), *args],
-            cwd=REPO_ROOT, env=clean_gate_env(PATH=""),
-            capture_output=True, text=True, timeout=15,
-        )
-        self.assertEqual(completed.returncode, 0, completed.stderr)
-        return completed.stdout.splitlines()
-
-    def test_gate_commands_are_the_run_checks_block(self):
-        block = run_checks_blocks(DEVELOPMENT.read_text())[0]
-        for command in GATE_COMMANDS:
-            self.assertIn(command, block)
-        self.assertEqual(block, GATE_COMMANDS)
-        self.assertEqual(self._gate_list("--list"), GATE_COMMANDS)
-
-    def test_the_full_gate_certifies_and_the_fast_tier_does_not(self):
-        # #269: a pair drifted for three days because no merge ran certify.
-        self.assertEqual(CERTIFY_COMMAND,
-                         "PSIV_GODOT_SLOTS=4 nix develop --command python3 tools/certify.py --jobs 4")
-        self.assertNotIn(CERTIFY_COMMAND, FAST_COMMANDS)
-
-    def test_fast_commands_are_the_second_run_checks_block(self):
-        blocks = run_checks_blocks(DEVELOPMENT.read_text())
-        self.assertGreaterEqual(len(blocks), 2, "no fast-tier block under `## Run checks`")
-        self.assertEqual(blocks[1], FAST_COMMANDS)
-        self.assertEqual(self._gate_list("--fast", "--list"), FAST_COMMANDS)
-
-    def test_the_fast_tier_runs_the_full_gates_static_checks(self):
-        """fmt, clippy and the repository checks are the same commands in both tiers."""
-        for command in (CHECKS_COMMAND, FMT_COMMAND, CLIPPY_COMMAND):
-            self.assertIn(command, FAST_COMMANDS)
-
-    def test_both_tiers_run_all_cargo_test_binaries_after_a_failure(self):
-        for commands in (GATE_COMMANDS, FAST_COMMANDS):
-            with self.subTest(commands=commands):
-                cargo_test, = (
-                    command.split()
-                    for command in commands
-                    if command.startswith("cargo test ")
-                )
-                self.assertIn("--no-fail-fast", cargo_test)
 
 
 class LauncherCliCase(unittest.TestCase):

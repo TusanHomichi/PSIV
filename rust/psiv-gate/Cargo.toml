@@ -24,11 +24,16 @@ signal-hook = { version = "0.4", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # 0.29 exposes safe fcntl and socket/uio SCM_RIGHTS on inherited raw descriptors.
-nix = { version = "0.29", features = ["event", "fs", "signal", "socket", "uio"] }
+nix = { version = "0.29", features = ["event", "fs", "signal", "socket", "uio", "user"] }
 regex = "1"
+sha2.workspace = true
 
 [dev-dependencies]
 psiv-testkit.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+proc-macro2 = { version = "1", default-features = false }
+syn = { version = "3", default-features = false, features = ["full", "parsing", "visit"] }
 
 [lints]
 workspace = true

@@ -561,13 +561,45 @@ pub fn spawn_pdeathsig_client_proxy(
     (proxy, waiter_pid)
 }
 
-/// Wait deterministically until `pid` has exited (reaped or zombie) and holds
-/// neither a queue entry nor a kernel wait on `lock`.
-pub fn wait_until_pid_dead_and_unblocked(lock: &Path, pid: u32, timeout: Duration) {
+/// Hold a second open file description for the wait file. A missing
+/// pathname does not prove that the original file's flock was released.
+pub struct RunnerWaitProbe(fs::File);
+
+impl RunnerWaitProbe {
+    pub fn locked(path: &Path) -> Self {
+        let probe = Self(fs::File::open(path).expect("open active wait file"));
+        assert!(!probe.released(), "runner wait file must start locked");
+        probe
+    }
+
+    pub fn released(&self) -> bool {
+        match self.0.try_lock() {
+            Ok(()) => {
+                self.0.unlock().expect("release runner wait probe");
+                true
+            }
+            Err(fs::TryLockError::WouldBlock) => false,
+            Err(fs::TryLockError::Error(err)) => panic!("probe runner wait file: {err}"),
+        }
+    }
+}
+
+/// A multithreaded process can have a zombie leader before the last
+/// worker drops its shared file table. Check every resource within the
+/// original cancellation deadline.
+pub fn wait_until_pid_dead_and_unblocked(
+    lock: &Path,
+    pid: u32,
+    runner: &RunnerWaitProbe,
+    timeout: Duration,
+) {
     let proc_root = Path::new(PROC_ROOT);
     wait_until(
         timeout,
-        &format!("pid {pid} to die and leave lock {}", lock.display()),
+        &format!(
+            "pid {pid} to die and release its runner file and lock {}",
+            lock.display()
+        ),
         || {
             let dead = match read_stat(pid, proc_root) {
                 Ok(stat) => stat.state == "Z",
@@ -575,7 +607,7 @@ pub fn wait_until_pid_dead_and_unblocked(lock: &Path, pid: u32, timeout: Duratio
             };
             let cleared = live_queue_entries_for_pid(lock, pid).is_empty()
                 && !kernel_waiter_pids(lock).contains(&pid);
-            (dead && cleared).then_some(())
+            (dead && cleared && runner.released()).then_some(())
         },
     );
 }

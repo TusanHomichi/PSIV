@@ -7,11 +7,11 @@ use super::diagnostics::{EventSink, Gate, OpenOnDrop};
 use super::{
     CaptureSink, FAST_POLL, TEST_TIMEOUT, base_runtime, dir_files, hold_raw_lock, queue_entry_names,
 };
-use crate::lock_cli::test_holder::RealHolderChild;
-use psiv_gate::admission::{LockClass, MainLockMode, Need, QueueRank};
-use psiv_gate::lock_reporting::{
+use crate::admission::{LockClass, MainLockMode, Need, QueueRank};
+use crate::lock_reporting::{
     BoundedWriter, DEFAULT_COMMAND_CHARS, DEFAULT_REFRESH_INTERVAL, Snapshot, format_cmdline,
 };
+use crate::reservation::test_holder::RealHolderChild;
 use psiv_testkit::scratch_dir;
 use std::fs;
 use std::path::Path;

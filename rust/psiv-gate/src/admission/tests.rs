@@ -10,18 +10,9 @@ use std::io;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::{Arc, Barrier, Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Barrier, Mutex, RwLockReadGuard, RwLockWriteGuard};
 use std::thread;
 use std::time::{Duration, Instant};
-
-/// Serializes subprocess-spawning tests (`fork` + `exec`) away from parallel
-/// in-process `flock(2)` unit tests: on Linux, `fork()` duplicates every open
-/// fd until `execve()` closes `O_CLOEXEC` descriptors, which would transiently
-/// keep another thread's released `flock` alive for milliseconds.
-pub(super) fn process_lock() -> &'static RwLock<()> {
-    static LOCK: OnceLock<RwLock<()>> = OnceLock::new();
-    LOCK.get_or_init(|| RwLock::new(()))
-}
 
 pub(super) struct LockFixture {
     _guard: RwLockReadGuard<'static, ()>,
@@ -31,7 +22,7 @@ pub(super) struct LockFixture {
 
 impl LockFixture {
     pub(super) fn new(label: &str) -> Self {
-        let guard = process_lock().read().unwrap();
+        let guard = crate::TEST_FORK_BARRIER.read().unwrap();
         let dir = scratch_dir(label);
         let build = dir.join("build");
         fs::create_dir(&build).unwrap();
@@ -52,7 +43,7 @@ pub(super) struct ExclusiveLockFixture {
 
 impl ExclusiveLockFixture {
     pub(super) fn new(label: &str) -> Self {
-        let guard = process_lock().write().unwrap();
+        let guard = crate::TEST_FORK_BARRIER.write().unwrap();
         let dir = scratch_dir(label);
         let build = dir.join("build");
         fs::create_dir(&build).unwrap();
@@ -745,16 +736,13 @@ fn on_disk_flock_fdinfo_and_filename_compatibility() {
     assert_eq!(fs::read_to_string(&unit_path).unwrap(), "16 godot");
     assert_eq!(
         read_recorded(&slot_path).unwrap(),
-        RecordedFile {
-            cap: Some(3),
-            lock_class: None
-        }
+        RecordedFile::Slot { cap: 3 }
     );
     assert_eq!(
         read_recorded(&unit_path).unwrap(),
-        RecordedFile {
-            cap: Some(16),
-            lock_class: Some("godot".to_owned())
+        RecordedFile::Unit {
+            cap: 16,
+            class: LockClass::Godot
         }
     );
     // Queue entry uses `<rank>-<seq:012>-<pid>-<class>`.
@@ -878,4 +866,55 @@ fn killed_holder_helper_entrypoint() {
     fs::write(&ready_path, "held").unwrap();
     // Stay alive holding the grant until the parent sends SIGKILL.
     thread::sleep(Duration::from_secs(60));
+}
+
+#[test]
+fn recorded_headers_reject_garbage_and_oversized_or_redirected_records() {
+    let fx = LockFixture::new("recorded-headers");
+    let path = numbered_path(&fx.lock, CLASS_FILE_KIND, 0);
+    for invalid in [
+        "garbage build",
+        "none",
+        "2 exclusive",
+        "none build extra",
+        "+9 build",
+        "",
+        "18446744073709551616 build",
+    ] {
+        fs::write(&path, invalid).unwrap();
+        assert_eq!(
+            read_recorded(&path).unwrap_err().kind(),
+            io::ErrorKind::InvalidData,
+            "{invalid:?}"
+        );
+    }
+    fs::write(&path, b"none build\xff").unwrap();
+    assert_eq!(
+        read_recorded(&path).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+    fs::write(&path, "none build").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(64 * 1024)
+        .unwrap();
+    assert_eq!(
+        read_recorded(&path).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+    fs::write(&fx.lock, "none build").unwrap();
+    fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink(&fx.lock, &path).unwrap();
+    assert!(read_recorded(&path).is_err());
+    fs::remove_file(&path).unwrap();
+    nix::unistd::mkfifo(&path, nix::sys::stat::Mode::S_IRWXU).unwrap();
+    // open the other end nonblocking so a regressed reader cannot hang the suite
+    let _peer = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    assert!(read_recorded(&path).is_err());
 }

@@ -40,6 +40,8 @@ impl Piece {
 pub struct Fence {
     pub info: String,
     pub line: usize,
+    /// The parser consumed a closing fence, as opposed to reaching EOF.
+    pub closed: bool,
     pub body: Vec<(usize, String)>,
 }
 
@@ -127,6 +129,44 @@ fn end_of(tag: &Tag) -> TagEnd {
     tag.to_end()
 }
 
+/// Whether the final line in `range` (starting at `last_line_start`) closes
+/// the fenced block that opened at `range.start`.
+///
+/// `pulldown-cmark` starts a fenced block at its first opening fence byte and
+/// ends a closed block right after the closing fence run and any trailing
+/// spaces. On an unclosed block whose final EOF line carries only container
+/// prefixes or stripped indentation, `range.end` can advance onto that line
+/// without emitting body text for it.
+fn has_closing_fence(text: &str, range: &Range<usize>, last_line_start: usize) -> bool {
+    let bytes = text.as_bytes();
+    let Some(open) = bytes.get(range.start..range.end) else {
+        return false;
+    };
+    let Some(marker) = open.first().copied().filter(|&b| matches!(b, b'`' | b'~')) else {
+        return false;
+    };
+    let open_len = open.iter().take_while(|&&b| b == marker).count();
+    if open_len < 3 {
+        return false;
+    }
+    let Some(tail) = bytes.get(last_line_start..range.end) else {
+        return false;
+    };
+    let Some(end) = tail
+        .iter()
+        .rposition(|&b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+    else {
+        return false;
+    };
+    let trimmed = &tail[..=end];
+    let close_len = trimmed.iter().rev().take_while(|&&b| b == marker).count();
+    if close_len < open_len {
+        return false;
+    }
+    let prefix = &trimmed[..trimmed.len() - close_len];
+    prefix.iter().all(|&b| matches!(b, b' ' | b'\t' | b'>'))
+}
+
 impl Document {
     /// `text` parsed.
     pub fn parse(text: &str) -> Self {
@@ -137,7 +177,8 @@ impl Document {
         let mut document = Document::default();
         let mut piece = Piece::default();
         let mut heading: Option<Heading> = None;
-        let mut fence: Option<(Fence, Range<usize>)> = None;
+        // Opening block's source span and last line consumed as code.
+        let mut fence: Option<(Fence, Range<usize>, usize)> = None;
         let mut table: Option<Table> = None;
         // The open row with its source range, and where its last cell ended.
         let mut row: Option<(Row, Range<usize>, usize)> = None;
@@ -159,19 +200,26 @@ impl Document {
                     let opened = Fence {
                         info: info.trim().to_owned(),
                         line,
+                        closed: false,
                         body: Vec::new(),
                     };
-                    fence = Some((opened, range));
+                    fence = Some((opened, range, line));
                 }
                 Event::End(TagEnd::CodeBlock) if fence.is_some() => {
-                    if let Some((done, range)) = fence.take() {
+                    if let Some((mut done, range, body_end)) = fence.take() {
                         let last = line_of(range.end.saturating_sub(1).max(range.start));
+                        // CommonMark accepts unclosed blocks, and `pulldown-cmark`
+                        // can extend an unclosed span onto a trailing indented or
+                        // container-only EOF line without emitting body text.
+                        done.closed =
+                            last > body_end && has_closing_fence(text, &range, starts[last - 1]);
                         document.fenced.extend(done.line..=last);
                         document.fences.push(done);
                     }
                 }
                 Event::Text(content) if fence.is_some() => {
-                    if let Some((open, _)) = fence.as_mut() {
+                    if let Some((open, _, body_end)) = fence.as_mut() {
+                        *body_end = line_of(range.end.saturating_sub(1).max(range.start));
                         let first = open.line + 1 + open.body.len();
                         let content = content.strip_suffix('\n').unwrap_or(&content);
                         for (index, body) in content.split('\n').enumerate() {
@@ -461,6 +509,7 @@ mod tests {
             [Fence {
                 info: "yaml".to_owned(),
                 line: 1,
+                closed: true,
                 body: vec![
                     (2, "a".to_owned()),
                     (3, "~~~".to_owned()),
@@ -469,6 +518,43 @@ mod tests {
             }]
         );
         assert_eq!(document.fenced, (1..=5).collect());
+    }
+
+    #[test]
+    fn indented_and_container_fences_distinguish_closed_from_eof_prefixes() {
+        for unclosed in [
+            "  ```bash\n  cmd\n  ",
+            "   ```bash\n   cmd\n   ",
+            "  ```bash\n  ",
+            "```bash\ncmd\n   ",
+            "> ```bash\n> cmd\n>",
+            "> ~~~bash\n> cmd\n>   ",
+            "> > ```bash\n> > cmd\n> > ",
+            "- ```bash\n  cmd\n  ",
+            "  ````bash\n  cmd\n  ```\n  ",
+            "  ~~~bash\n  cmd\n  ```\n  ",
+        ] {
+            let document = Document::parse(unclosed);
+            assert_eq!(document.fences.len(), 1, "{unclosed:?}");
+            assert!(
+                !document.fences[0].closed,
+                "expected unclosed: {unclosed:?}"
+            );
+        }
+        for closed in [
+            "  ```bash\n  cmd\n  ```",
+            "  ```bash\n  cmd\n  ```  ",
+            "  ```bash\n  cmd\n  ````  \r\n",
+            "  ```bash\n  ```",
+            "   ~~~bash\n   cmd\n~~~",
+            "> ```bash\n> cmd\n> ```",
+            "> > ~~~bash\n> > cmd\n> > ~~~~  \n",
+            "- ```bash\n  cmd\n  ```",
+        ] {
+            let document = Document::parse(closed);
+            assert_eq!(document.fences.len(), 1, "{closed:?}");
+            assert!(document.fences[0].closed, "expected closed: {closed:?}");
+        }
     }
 
     #[test]

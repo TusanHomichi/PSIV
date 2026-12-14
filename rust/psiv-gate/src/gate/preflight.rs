@@ -10,10 +10,10 @@ use std::collections::{BTreeMap, HashSet};
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, Read};
+use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 use std::thread;
 use std::time::SystemTime;
 
@@ -145,40 +145,6 @@ pub(super) fn find_in_path(program: &OsStr, path_var: Option<&OsStr>) -> Option<
     None
 }
 
-/// Run `cmd` with null stdin and captured pipes while remaining interruptible
-/// by `supervise::stopped()`. Returns `Ok(None)` when spawning fails.
-pub(super) fn run_cancellable(cmd: &mut Command) -> io::Result<Option<Output>> {
-    supervise::check_stop()?;
-    let mut child = match cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    {
-        Ok(child) => child,
-        Err(_) => return Ok(None),
-    };
-    fn capture(mut pipe: impl Read) -> io::Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        pipe.read_to_end(&mut bytes)?;
-        Ok(bytes)
-    }
-    let stdout = child.stdout.take().expect("piped stdout");
-    let stderr = child.stderr.take().expect("piped stderr");
-    let (status, stdout, stderr) = thread::scope(|scope| {
-        let out = scope.spawn(|| capture(stdout));
-        let err = scope.spawn(|| capture(stderr));
-        let status = supervise::finish_probe(&mut child);
-        (status, out.join(), err.join())
-    });
-    supervise::check_stop()?;
-    Ok(Some(Output {
-        status: status?,
-        stdout: stdout.map_err(|_| io::Error::other("probe stdout reader failed"))??,
-        stderr: stderr.map_err(|_| io::Error::other("probe stderr reader failed"))??,
-    }))
-}
-
 fn probe(
     argv: &[&str],
     env: &BTreeMap<OsString, OsString>,
@@ -196,7 +162,7 @@ fn probe(
     };
     let mut cmd = Command::new(program);
     cmd.args(tail).current_dir(root).env_clear().envs(env);
-    run_cancellable(&mut cmd)
+    supervise::run_cancellable(&mut cmd)
 }
 
 /// Missing toolchain components in check order, using the environment and
@@ -260,7 +226,7 @@ fn run_git(
     };
     let mut cmd = Command::new(program);
     cmd.args(args).current_dir(root).env_clear().envs(env);
-    match run_cancellable(&mut cmd)? {
+    match supervise::run_cancellable(&mut cmd)? {
         Some(output) => Ok(Ok(output)),
         None => Ok(Err("failed to execute git".into())),
     }

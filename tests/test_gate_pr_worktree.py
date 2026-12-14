@@ -20,6 +20,7 @@ from tests.pr_gate_support import (
     BROKEN_TOOL,
     MAIN_GATE_SPEC_PATH,
     POISONED_CANDIDATE_SPEC,
+    POISONED_INPUTS_SPEC,
     ScratchRepo,
     git,
 )
@@ -73,11 +74,19 @@ class TrustedMainWorktreeCase(ScratchRepo):
         self.assertNotEqual(Path(call["cwd"]), self.repo)
 
         wt_calls = self.worktree_calls()
+        li_calls = self.local_inputs_calls()
         self.assertEqual(len(wt_calls), 1, wt_calls)
+        self.assertEqual(len(li_calls), 1, li_calls)
         self.assertEqual(wt_calls[0]["tag"], "trusted-main-v1")
         self.assertEqual(wt_calls[0]["rev"], self.main_sha)
         self.assertEqual(wt_calls[0]["argv"], ["worktree", str(self.gate_dir), self.head])
         self.assertTrue(wt_calls[0]["out_link_exists"], "GC root link must stay alive during worktree step")
+        self.assertEqual(li_calls[0]["tag"], "trusted-main-v1")
+        self.assertEqual(li_calls[0]["rev"], self.main_sha)
+        self.assertEqual(li_calls[0]["argv"], ["local-inputs", "link"])
+        self.assertEqual(Path(li_calls[0]["cwd"]), self.gate_dir)
+        self.assertEqual(li_calls[0]["exe"], wt_calls[0]["exe"], "worktree and local-inputs must reuse one main binary")
+        self.assertTrue(li_calls[0]["out_link_exists"], "GC root link must stay alive during local-inputs step")
         self.assertFalse(os.path.lexists(call["out_link"]), "GC root link must be removed after scope")
         self.assert_no_gc_roots_left()
         self.assertIn(": passed, in ", said)
@@ -109,6 +118,7 @@ class TrustedMainWorktreeCase(ScratchRepo):
         self.assertFalse(poison_hit.exists(), "pr_gate must never execute inherited PSIV_*_BINARY")
         self.assertEqual(self.nix_calls()[-1]["leaked_binary_env"], {})
         self.assertEqual(self.worktree_calls()[-1]["leaked_binary_env"], {})
+        self.assertEqual(self.local_inputs_calls()[-1]["leaked_binary_env"], {})
         gate_env = json.loads(env_out.read_text())
         self.assertEqual(gate_env["binary_env"], {})
         self.assertTrue(gate_env["has_receipt_env"])
@@ -185,6 +195,25 @@ class TrustedMainWorktreeCase(ScratchRepo):
         code, said, output = self.run_pr_gate(self.gate(missing=[]))
         self.assertEqual(code, 128 + signal.SIGTERM, output)
         self.assertIn("stopped by signal 15", said)
+        self.assertIsNone(self.ran())
+        self.assert_no_gc_roots_left()
+
+    def test_local_inputs_step_failure_and_126_exit_clean_gc_root(self):
+        """A nonzero (< 126) `psiv-gate local-inputs link` fails with exit 1;
+        exit >= 126 reports machine failure (126) without running candidate gate."""
+        code, said, output = self.run_pr_gate(
+            self.gate(missing=[]), env={"PR_GATE_TEST_INPUTS": "126"}
+        )
+        self.assertEqual(code, 126, output)
+        self.assertIn("it couldn't run:", said)
+        self.assertIn("couldn't run (exit 126)", said)
+        self.assertIsNone(self.ran())
+        self.assert_no_gc_roots_left()
+
+        moved = self.advance_main(MAIN_GATE_SPEC_PATH, POISONED_INPUTS_SPEC)
+        code, said, output = self.run_pr_gate(self.gate(missing=[]), commit=moved)
+        self.assertEqual(code, 1, output)
+        self.assertIn("failed before it ran: the local inputs couldn't be prepared", said)
         self.assertIsNone(self.ran())
         self.assert_no_gc_roots_left()
 

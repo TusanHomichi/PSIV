@@ -6,7 +6,7 @@
 //! grant without stalling on `/proc/locks`, while still rechecking every
 //! [`PARENT_RECHECK_INTERVAL`]. Neither success nor failure waits for procfs.
 
-use psiv_gate::flock::{self, AncestorScope};
+use crate::flock::{self, AncestorScope};
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};

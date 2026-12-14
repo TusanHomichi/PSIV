@@ -8,11 +8,13 @@ Not a test module itself (its name is not `test*.py`): each case module imports
 `ScratchRepo` and the stand-ins it needs. Every case runs main's copy on stdin,
 as the steward does, in a scratch repository whose `origin/main` carries this
 checkout's `tools/pr_gate.py`, a tagged synthetic ODB descriptor
-(`synthetic/main-gate.json`), and a stand-in `tools/local_inputs.py` that links
-the main checkout's `build/` into the worktree, as the real one does. The
-commit under test carries poisoned copies of the synthetic descriptor,
-`flake.nix`, `tools/gate_binary.py`, and `tools/local_inputs.py`, so a run that
-passes materialized and ran pinned `origin/main`'s tools from Git ODB alone.
+(`synthetic/main-gate.json`), and poisoned `tools/local_inputs.py` and
+`tools/gate_binary.py` scripts (so a run that passes never executed checkout
+Python to obtain worktree preparation or local-input linking). The commit under
+test carries poisoned copies of the synthetic descriptor, `flake.nix`,
+`tools/gate_binary.py`, and `tools/local_inputs.py`, so a run that passes
+materialized and ran pinned `origin/main`'s `psiv-gate` from Git ODB alone for
+both `worktree` and `local-inputs link`.
 The stand-in `nix` (`FAKE_NIX`) checks the exact evaluation flags and Git ODB
 URI and materializes a stand-in `psiv-gate` executable behind `--out-link`.
 The gate is a stand-in too (`FAKE_GATE`): it writes the receipt a spec asks for
@@ -44,24 +46,16 @@ IGNORED = """/rust/target
 MAIN_GATE_SPEC_PATH = "synthetic/main-gate.json"
 TRUSTED_MAIN_SPEC = json.dumps({"tag": "trusted-main-v1", "mode": "worktree"}) + "\n"
 POISONED_CANDIDATE_SPEC = json.dumps({"tag": "poisoned-candidate", "mode": "worktree_fail"}) + "\n"
+POISONED_INPUTS_SPEC = json.dumps({"tag": "poisoned-inputs", "mode": "inputs_fail"}) + "\n"
 
-#: The stand-in for main's `tools/local_inputs.py link`: links the main
-#: checkout's build/ in, or fails when the environment asks it to.
-LOCAL_INPUTS = """import os, subprocess, sys
-from pathlib import Path
-if os.environ.get("PR_GATE_TEST_INPUTS") == "fail":
-    sys.exit(1)
-common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                        capture_output=True, text=True, check=True).stdout.strip()
-Path("build").symlink_to(Path(common).parent / "build")
-"""
-
-#: What the commit under test carries in place of tools it must not execute.
+#: What the commit under test (and unused Python paths on main) carry in place
+#: of tools that pr_gate must never execute.
 BROKEN_TOOL = "import sys\nsys.exit(9)\n"
 
 #: Stand-in `psiv-gate` script emitted by `FAKE_NIX` into `<store>/bin/psiv-gate`.
-#: Logs its tag, pinned rev, GC-root liveness, and any leaked `PSIV_*_BINARY`
-#: variables, then performs kept-worktree preparation (`worktree DIR COMMIT`).
+#: Logs its tag, pinned rev, resolved executable path, GC-root liveness, and any
+#: leaked `PSIV_*_BINARY` variables, then performs kept-worktree preparation
+#: (`worktree DIR COMMIT`) or local-input linking (`local-inputs link`).
 FAKE_PSIV_GATE_TEMPLATE = """#!{python}
 import json, os, subprocess, sys
 from pathlib import Path
@@ -79,6 +73,7 @@ if log_path:
         "tag": TAG,
         "rev": REV,
         "mode": MODE,
+        "exe": os.path.realpath(__file__),
         "argv": sys.argv[1:],
         "cwd": os.getcwd(),
         "out_link": OUT_LINK,
@@ -92,6 +87,26 @@ if MODE == "worktree_signal":
     import signal
     os.kill(os.getpid(), signal.SIGTERM)
 
+def git(cwd, *args):
+    res = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        print(res.stderr.strip(), file=sys.stderr)
+        sys.exit(1)
+    return res.stdout.strip()
+
+if len(sys.argv) == 3 and sys.argv[1] == "local-inputs" and sys.argv[2] == "link":
+    if MODE == "inputs_fail":
+        print(f"poisoned fake psiv-gate local-inputs ({{TAG}}) executed", file=sys.stderr)
+        sys.exit(9)
+    override = os.environ.get("PR_GATE_TEST_INPUTS", "")
+    if override == "fail":
+        sys.exit(1)
+    if override.isdigit():
+        sys.exit(int(override))
+    common = Path(git(Path.cwd(), "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
+    Path("build").symlink_to(common.parent / "build")
+    sys.exit(0)
+
 if MODE == "worktree_fail":
     print(f"poisoned fake psiv-gate ({{TAG}}) executed", file=sys.stderr)
     sys.exit(9)
@@ -102,13 +117,6 @@ if len(sys.argv) != 4 or sys.argv[1] != "worktree":
 
 worktree = Path(sys.argv[2]).absolute()
 commit = sys.argv[3]
-
-def git(cwd, *args):
-    res = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False)
-    if res.returncode != 0:
-        print(res.stderr.strip(), file=sys.stderr)
-        sys.exit(1)
-    return res.stdout.strip()
 
 common = Path(git(Path.cwd(), "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
 repo = common.parent
@@ -423,7 +431,7 @@ class ScratchRepo(unittest.TestCase):
         git(self.repo, "config", "commit.gpgsign", "false")
         (self.repo / ".gitignore").write_text(IGNORED)
         shutil.copy(ROOT / "tools" / "pr_gate.py", self.repo / "tools" / "pr_gate.py")
-        (self.repo / "tools" / "local_inputs.py").write_text(LOCAL_INPUTS)
+        (self.repo / "tools" / "local_inputs.py").write_text(BROKEN_TOOL)
         (self.repo / "tools" / "gate_binary.py").write_text(BROKEN_TOOL)
         (self.repo / "flake.nix").write_text("{ description = \"trusted main\"; }\n")
         (self.repo / MAIN_GATE_SPEC_PATH).write_text(TRUSTED_MAIN_SPEC)
@@ -530,8 +538,16 @@ class ScratchRepo(unittest.TestCase):
             return []
         return [json.loads(line) for line in self.nix_log.read_text().splitlines() if line.strip()]
 
-    def worktree_calls(self):
-        """Structured invocations recorded by the fake `psiv-gate` binary."""
+    def main_gate_calls(self):
+        """All structured invocations recorded by the fake `psiv-gate` binary."""
         if not self.worktree_log.exists():
             return []
         return [json.loads(line) for line in self.worktree_log.read_text().splitlines() if line.strip()]
+
+    def worktree_calls(self):
+        """Structured `worktree` invocations recorded by the fake `psiv-gate` binary."""
+        return [entry for entry in self.main_gate_calls() if entry["argv"][:1] == ["worktree"]]
+
+    def local_inputs_calls(self):
+        """Structured `local-inputs` invocations recorded by the fake `psiv-gate` binary."""
+        return [entry for entry in self.main_gate_calls() if entry["argv"][:1] == ["local-inputs"]]

@@ -95,7 +95,6 @@ SCHEDULE_SECONDS = {
     "test_gate": 7.3,
     "test_run_root": 6.0,
     "test_pr_gate_scope": 5.9,
-    "test_local_inputs": 4.4,
 }
 
 #: The most worker processes the suite runs: the measured fastest count (#166,

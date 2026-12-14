@@ -58,7 +58,8 @@ The accepted US ROM SHA-256 is:
 
 `psiv-pack` verifies the ROM's SHA-256 and builds all 361 real maps. In a
 secondary worktree, link shared local inputs and the content-addressed pack
-cache with `python3 tools/local_inputs.py link`. For zero-ROM development and CI
+cache with `python3 tools/local_inputs.py link` (forwarding to `psiv-gate
+local-inputs link`). For zero-ROM development and CI
 smoke runs, `packs/sandbox/` holds the tracked MIT starter pack. See
 [local pack and oracle inputs](development/toolchains.md#local-pack-and-oracle-inputs)
 and [worktree local-input cache](development/toolchains.md#worktree-local-input-cache)
@@ -141,7 +142,7 @@ contracts ported before Python retirement. The full gate runs these as part of
 | Section assembly | `rust/psiv-pack/src/lib.rs` tests claims, progress, parallel assembly and failed/panicking sections; infrastructure tests reject non-object fragments and a manifest after failure. |
 | Decoder cache | `rust/psiv-pack/src/decode/mod.rs` checks keys, build/ROM lifetimes, shared results across threads and cached deterministic errors. |
 | Atomic install | `rust/psiv-pack/src/install.rs`, `rust/psiv-pack/src/install_tests.rs`, and `rust/psiv-pack/src/install_contract_tests.rs` cover failures, crashes, old readers, retention, alias races, staging recovery, rollback and directory fallback. |
-| CLI and callers | `rust/psiv-pack/tests/cli.rs`, `rust/psiv-release/tests/` and `tests/test_local_inputs.py` check the program protocol, packaging and repository consumers. |
+| CLI and callers | `rust/psiv-pack/tests/cli.rs`, `rust/psiv-release/tests/` and `rust/psiv-gate/tests/local_inputs.rs` check the program protocol, packaging and repository consumers. |
 | Writers and primitives | Frozen synthetic acceptance vectors in `rust/psiv-pack/tests/fixtures/harness.json`, `rust/psiv-pack/tests/harness.rs` and `rust/psiv-pack/tests/primitives/` check JSON, PNG CRCs/decoded identity, bounds and decoder behavior. |
 
 The legacy Python `psiv_tools/` package, Python extractor facades, emitters,
@@ -150,7 +151,7 @@ installer, and duplicate Python extractor test suites are retired;
 checks, and the event census (`psiv-check event-census`) reads its map and
 dialogue inputs through `psiv_pack::event_inputs`. Live run-root selection remains covered by
 `tests/test_godot.py`, and pack version/staging ignore checks live in
-`tests/test_gitignore_inputs.py`.
+`rust/psiv-gate/tests/local_inputs/gitignore_inputs.rs`.
 
 ### Gate and coverage
 

@@ -1,18 +1,19 @@
-//! Injectable unit and live-churn tests for `lock_cli::status`:
+//! Injectable unit and live-churn tests for `reservation::status`:
 //! bounded status timeouts, zero partial reports, `WhenUnseen` vs `Always`,
 //! deduplication, device/cap/old-protocol classification, missing metadata,
 //! `fdinfo` page-race recovery, and concurrent flock/directory churn.
 
 use super::*;
-use psiv_gate::admission::{
-    QueueRank, ResourceKind, mutex_path, numbered_path, queue_dir, take_files,
+use crate::admission::{
+    CLASS_FILE_KIND, GODOT_FILE_KIND, QueueRank, ResourceKind, UNIT_FILE_KIND, mutex_path,
+    numbered_path, queue_dir, take_files,
 };
-use psiv_gate::flock::{DeviceId, LockMode, LockSource, parse_lock_lines};
-use psiv_gate::lock_reporting::STATUS_PENDING_NOTICE;
+use crate::flock::{DeviceId, LockMode, LockSource, parse_lock_lines};
+use crate::lock_reporting::STATUS_PENDING_NOTICE;
 use psiv_testkit::scratch_dir;
-use std::fs::{File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{MetadataExt, symlink};
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};

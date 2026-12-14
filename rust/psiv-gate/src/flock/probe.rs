@@ -292,6 +292,13 @@ impl ProcEnv {
         inode: u64,
         devices: &BTreeSet<DeviceId>,
     ) -> io::Result<Vec<HeldLock>> {
+        self.pid_fdinfo_locks_matching(pid, |dev, ino| ino == inode && devices.contains(&dev))
+    }
+
+    fn pid_fdinfo_locks_matching<F>(&self, pid: u32, mut matches: F) -> io::Result<Vec<HeldLock>>
+    where
+        F: FnMut(DeviceId, u64) -> bool,
+    {
         let fdinfo_dir = self.proc_root.join(pid.to_string()).join("fdinfo");
         let mut found = Vec::new();
         let mut seen = HashSet::new();
@@ -306,8 +313,8 @@ impl ProcEnv {
                 Err(err) if is_closed_fd_error(&err) => continue,
                 Err(err) => return Err(err),
             };
-            for parsed in parse_lock_lines(&bytes, b"lock:", Some(devices)) {
-                if parsed.inode != inode {
+            for parsed in parse_lock_lines(&bytes, b"lock:", None) {
+                if !matches(parsed.device, parsed.inode) {
                     continue;
                 }
                 let key = (parsed.device, parsed.inode, parsed.mode);
@@ -506,6 +513,84 @@ impl ProcEnv {
             }
         }
         Ok(ordered)
+    }
+
+    /// Advisory `flock(2)` records held by ancestors of `pid` (selected by
+    /// `scope`) on either the main lock file `(file_devices, main_inode)` or
+    /// any numbered sibling inode in `sibling_inodes` on `dir_devices`.
+    ///
+    /// Reads each ancestor's `/proc/<anc>/fdinfo/*` directly so hard links,
+    /// single-file bind mounts, btrfs subvolumes, FD transfers whose `fl_pid`
+    /// exited, and cross-PID-namespace descriptors (`fl_pid` `0` or `-1`) are
+    /// attributed to the live holding ancestor. Consults `/proc/locks` only
+    /// for ancestors whose `fdinfo` returned `PermissionDenied` (such as
+    /// another-user ancestors), preventing stale `fl_pid` entries for
+    /// descriptors an ancestor handed off and closed from spoofing live
+    /// ownership.
+    pub fn ancestor_locks_on_targets(
+        &self,
+        pid: u32,
+        scope: AncestorScope,
+        main_inode: u64,
+        file_devices: &BTreeSet<DeviceId>,
+        sibling_inodes: &BTreeSet<u64>,
+        dir_devices: &BTreeSet<DeviceId>,
+    ) -> io::Result<Vec<HeldLock>> {
+        if pid == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "pid must be non-zero",
+            ));
+        }
+        let ancestors = self.ancestor_pids(pid, scope)?;
+        if ancestors.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let matches = |dev: DeviceId, ino: u64| {
+            (ino == main_inode && file_devices.contains(&dev))
+                || (sibling_inodes.contains(&ino) && dir_devices.contains(&dev))
+        };
+
+        let mut held = Vec::new();
+        let mut unreadable = HashSet::new();
+        for &anc in &ancestors {
+            match self.pid_fdinfo_locks_matching(anc, matches) {
+                Ok(locks) => held.extend(locks),
+                Err(err)
+                    if anc != self.self_pid && err.kind() == io::ErrorKind::PermissionDenied =>
+                {
+                    unreadable.insert(anc);
+                }
+                Err(err) if anc != self.self_pid && is_closed_fd_error(&err) => continue,
+                Err(err) => return Err(err),
+            }
+        }
+
+        if !unreadable.is_empty() {
+            let proc_locks_bytes = fs::read(&self.proc_locks)?;
+            let mut seen = HashSet::new();
+            for parsed in parse_lock_lines(&proc_locks_bytes, b"", None) {
+                if !matches(parsed.device, parsed.inode) {
+                    continue;
+                }
+                if let Some(lp) = parsed.lock_pid
+                    && unreadable.contains(&lp)
+                    && seen.insert((lp, parsed.device, parsed.inode, parsed.mode))
+                {
+                    held.push(HeldLock {
+                        pid: Some(lp),
+                        lock_pid: Some(lp),
+                        device: parsed.device,
+                        inode: parsed.inode,
+                        mode: parsed.mode,
+                        source: LockSource::ProcLocks,
+                    });
+                }
+            }
+        }
+
+        Ok(held)
     }
 
     /// Nearest ancestor (or self, under [`AncestorScope::IncludeSelf`]) of
