@@ -17,6 +17,7 @@ pub mod identity;
 pub mod memory_verdict;
 pub mod native_rss;
 pub mod order;
+pub mod run_root;
 pub mod zema;
 
 /// What the staff and credits endings share: pinned oracle frames, ordered
