@@ -209,6 +209,10 @@ pub const EXEMPT: &[Exempt] = &[
     ("rust/psiv-gate/tests/local_inputs/cache_and_links.rs", None),
     ("rust/psiv-gate/tests/local_inputs/build_and_embed.rs", None),
     ("rust/psiv-gate/tests/local_inputs/cli_binary.rs", None),
+    (
+        "rust/psiv-gate/tests/local_inputs/production_embeds.rs",
+        None,
+    ),
     // Relative lock normalization and traversal refusal use synthetic names.
     (
         "rust/psiv-gate/src/local_inputs/fs_ops.rs",

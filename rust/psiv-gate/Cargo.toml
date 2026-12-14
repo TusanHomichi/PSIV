@@ -31,5 +31,9 @@ sha2.workspace = true
 [dev-dependencies]
 psiv-testkit.workspace = true
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+proc-macro2 = { version = "1", default-features = false }
+syn = { version = "3", default-features = false, features = ["full", "parsing", "visit"] }
+
 [lints]
 workspace = true

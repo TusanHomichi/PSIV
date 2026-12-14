@@ -1049,12 +1049,14 @@ name = "psiv-gate"
 version = "0.1.0"
 dependencies = [
  "nix",
+ "proc-macro2",
  "psiv-testkit",
  "regex",
  "serde",
  "serde_json",
  "sha2",
  "signal-hook",
+ "syn 3.0.10",
 ]
 
 [[package]]

@@ -25,5 +25,7 @@ mod cli_binary;
 mod concurrency_and_prune;
 #[path = "local_inputs/gitignore_inputs.rs"]
 mod gitignore_inputs;
+#[path = "local_inputs/production_embeds.rs"]
+mod production_embeds;
 #[path = "local_inputs/safety_and_parity.rs"]
 mod safety_and_parity;
