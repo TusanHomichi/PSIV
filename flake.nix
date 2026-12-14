@@ -227,7 +227,9 @@
           });
           rust-test = craneLib.cargoTest (common // {
             inherit cargoArtifacts;
-            nativeBuildInputs = [ pkgs.git ];
+            # Use the same software display wrapper as the shipped client.
+            # The certification launch tests exercise real concurrent X servers.
+            nativeBuildInputs = [ pkgs.git (godotFor pkgs).xvfb ];
             passthru.testFiles = [ "rust/**" ];
             cargoTestExtraArgs = "--no-fail-fast -- --exact "
               + lib.concatMapStringsSep " " (name: "--skip ${name}") packTests;
@@ -364,6 +366,7 @@
           passthru.testFiles = [ "tests/test_certify*.py" ];
           nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];
           PSIV_GATE_BINARY = lib.getExe gate;
+          PSIV_NATIVE_VERIFY_BINARY = "${helpers}/bin/psiv-native-verify";
           PSIV_ORACLE_BINARY = "${helpers}/bin/psiv-oracle";
         } ''
           cp -r --no-preserve=mode ${self} tree
