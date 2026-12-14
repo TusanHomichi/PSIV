@@ -430,3 +430,120 @@ fn npc_on_talk_event_round_trips_through_tmj_and_patch() {
         "sparse patch must encode edited on_talk_event: {patch}"
     );
 }
+
+#[test]
+fn collision_layers_reject_invalid_sizes_flags_and_properties() {
+    let make_layer = |width, height, encoding: Option<&str>, compression: Option<&str>, data| {
+        super::TiledLayer {
+            id: 1,
+            name: "collision".to_owned(),
+            layer_type: "tilelayer".to_owned(),
+            visible: true,
+            opacity: Value::from(1_u32),
+            x: 0,
+            y: 0,
+            offsetx: None,
+            offsety: None,
+            image: None,
+            width,
+            height,
+            encoding: encoding.map(str::to_owned),
+            compression: compression.map(str::to_owned),
+            data,
+            objects: Vec::new(),
+            layers: Vec::new(),
+            properties: Vec::new(),
+        }
+    };
+
+    // Oversized dimensions with short CSV must reject length mismatch before allocating.
+    let huge = make_layer(
+        Some(65535),
+        Some(65535),
+        Some("csv"),
+        None,
+        Some(TiledLayerData::Encoded("1,2,3".to_owned())),
+    );
+    let err = super::import::parse_collision_layer(&huge, 65535, 65535, COLLISION_FIRST_GID)
+        .expect_err("huge short csv must fail");
+    assert!(
+        err.to_string()
+            .contains("collision data length 3 does not match 65535x65535"),
+        "{err}"
+    );
+
+    // Unsupported encoding, compression, missing data, and flip flags preserve exact diagnostics.
+    let bad_enc = make_layer(
+        Some(1),
+        Some(1),
+        Some("base64"),
+        None,
+        Some(TiledLayerData::Encoded("AQAAAA==".to_owned())),
+    );
+    let err = super::import::parse_collision_layer(&bad_enc, 1, 1, COLLISION_FIRST_GID)
+        .expect_err("base64 must fail");
+    assert!(
+        err.to_string().contains("unsupported encoding `base64`"),
+        "{err}"
+    );
+
+    let bad_comp = make_layer(
+        Some(1),
+        Some(1),
+        Some("csv"),
+        Some("zlib"),
+        Some(TiledLayerData::Encoded("1".to_owned())),
+    );
+    let err = super::import::parse_collision_layer(&bad_comp, 1, 1, COLLISION_FIRST_GID)
+        .expect_err("zlib must fail");
+    assert!(
+        err.to_string().contains("unsupported compression `zlib`"),
+        "{err}"
+    );
+
+    let missing = make_layer(Some(1), Some(1), None, None, None);
+    let err = super::import::parse_collision_layer(&missing, 1, 1, COLLISION_FIRST_GID)
+        .expect_err("missing data must fail");
+    assert!(err.to_string().contains("missing `data` payload"), "{err}");
+
+    let flipped = make_layer(
+        Some(1),
+        Some(1),
+        None,
+        None,
+        Some(TiledLayerData::Array(vec![super::TILED_FLIP_ALL | 1])),
+    );
+    let err = super::import::parse_collision_layer(&flipped, 1, 1, COLLISION_FIRST_GID)
+        .expect_err("flip bit must fail");
+    assert!(
+        err.to_string().contains("unsupported tile flip flags"),
+        "{err}"
+    );
+
+    // Duplicate and mistyped properties fail closed with PSIV's exact diagnostic text.
+    let dup = vec![prop_str("facing", "up"), prop_str("facing", "down")];
+    assert_eq!(
+        super::get_str_prop(&dup, "facing", "npc").unwrap_err(),
+        "npc: duplicate property `facing`"
+    );
+    let wrong = vec![prop_int("facing", 1)];
+    assert_eq!(
+        super::get_str_prop(&wrong, "facing", "npc").unwrap_err(),
+        "npc: property `facing` must be a string"
+    );
+    assert_eq!(
+        super::get_bool_prop(&wrong, "facing", "npc").unwrap_err(),
+        "npc: property `facing` must be a bool"
+    );
+
+    // Omitted `"type"` defaults to `"string"` cleanly on deserialization.
+    let prop: super::TiledProperty =
+        serde_json::from_str(r#"{"name":"facing","value":"left"}"#).unwrap();
+    assert_eq!(prop.property_type, "string");
+    assert_eq!(
+        super::get_str_prop(&[prop], "facing", "npc")
+            .unwrap()
+            .as_deref(),
+        Some("left")
+    );
+}

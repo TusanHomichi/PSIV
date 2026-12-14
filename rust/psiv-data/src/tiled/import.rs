@@ -1,10 +1,10 @@
 //! Importing edited Tiled `.tmj` 1.10 maps back into shareable zero-ROM PSIV sparse patches.
 
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use kit_tiled::{TileLayerDataError, TileLayerRef};
 use serde_json::{Map, Value, json};
 
 use crate::collision::CollisionType;
@@ -18,8 +18,8 @@ use super::objects::{
     parse_interactions_layer, parse_npcs_layer, parse_treasures_layer, parse_warps_layer,
 };
 use super::{
-    COLLISION_FIRST_GID, COLLISION_TILESET_NAME, TILED_FLIP_ALL, TiledError, TiledLayer,
-    TiledLayerData, TiledMap, get_str_prop, get_u16_prop, stem_from_map_json_path,
+    COLLISION_FIRST_GID, COLLISION_TILESET_NAME, TILED_FLIP_ALL, TiledError, TiledLayer, TiledMap,
+    get_str_prop, get_u16_prop, stem_from_map_json_path,
 };
 
 /// Result of importing a Tiled `.tmj` document against a base pack.
@@ -417,82 +417,57 @@ fn has_role(layer: &TiledLayer, expected: &str) -> bool {
     layer_role(layer) == expected
 }
 
-fn parse_collision_layer(
+pub(super) fn parse_collision_layer(
     layer: &TiledLayer,
     map_w: u32,
     map_h: u32,
     firstgid: u32,
 ) -> Result<Vec<u8>, TiledError> {
-    if let Some(enc) = layer.encoding.as_deref()
-        && enc != "csv"
-    {
-        return Err(TiledError::InvalidCollision(format!(
+    let gids = kit_tiled::decode_tilelayer_data(TileLayerRef {
+        map_width: map_w,
+        map_height: map_h,
+        layer_width: layer.width,
+        layer_height: layer.height,
+        encoding: layer.encoding.as_deref(),
+        compression: layer.compression.as_deref(),
+        data: layer.data.as_ref(),
+    })
+    .map_err(|err| match err {
+        TileLayerDataError::UnsupportedEncoding(enc) => TiledError::InvalidCollision(format!(
             "unsupported encoding `{enc}` (use JSON array or `csv`)"
-        )));
-    }
-    if let Some(comp) = layer.compression.as_deref()
-        && !comp.is_empty()
-    {
-        return Err(TiledError::InvalidCollision(format!(
+        )),
+        TileLayerDataError::UnsupportedCompression(comp) => TiledError::InvalidCollision(format!(
             "unsupported compression `{comp}` (disable tile compression in Tiled)"
-        )));
-    }
-    if let Some(w) = layer.width
-        && w != map_w
-    {
-        return Err(TiledError::InvalidCollision(format!(
-            "collision layer width {w} does not match map width {map_w}"
-        )));
-    }
-    if let Some(h) = layer.height
-        && h != map_h
-    {
-        return Err(TiledError::InvalidCollision(format!(
-            "collision layer height {h} does not match map height {map_h}"
-        )));
-    }
-
-    let expected = (map_w as usize)
-        .checked_mul(map_h as usize)
-        .ok_or_else(|| TiledError::InvalidCollision("map dimensions overflow usize".to_owned()))?;
-    let payload = layer
-        .data
-        .as_ref()
-        .ok_or_else(|| TiledError::InvalidCollision("missing `data` payload".to_owned()))?;
-
-    let gids: Cow<'_, [u32]> = match payload {
-        TiledLayerData::Array(arr) => Cow::Borrowed(arr.as_slice()),
-        TiledLayerData::Encoded(raw) => {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                Cow::Owned(Vec::new())
-            } else {
-                let mut parsed = Vec::with_capacity(expected);
-                for token in trimmed.split(',') {
-                    let g: u32 = token.trim().parse().map_err(|_| {
-                        TiledError::InvalidCollision(format!(
-                            "invalid CSV tile GID {:?}",
-                            token.trim()
-                        ))
-                    })?;
-                    parsed.push(g);
-                }
-                Cow::Owned(parsed)
-            }
+        )),
+        TileLayerDataError::LayerWidthMismatch { expected, actual } => {
+            TiledError::InvalidCollision(format!(
+                "collision layer width {actual} does not match map width {expected}"
+            ))
         }
-    };
-
-    if gids.len() != expected {
-        return Err(TiledError::InvalidCollision(format!(
-            "collision data length {} does not match {}x{} ({expected})",
-            gids.len(),
-            map_w,
-            map_h
-        )));
-    }
+        TileLayerDataError::LayerHeightMismatch { expected, actual } => {
+            TiledError::InvalidCollision(format!(
+                "collision layer height {actual} does not match map height {expected}"
+            ))
+        }
+        TileLayerDataError::DimensionOverflow { .. } => {
+            TiledError::InvalidCollision("map dimensions overflow usize".to_owned())
+        }
+        TileLayerDataError::MissingData { .. } => {
+            TiledError::InvalidCollision("missing `data` payload".to_owned())
+        }
+        TileLayerDataError::DataLengthMismatch { expected, actual } => {
+            TiledError::InvalidCollision(format!(
+                "collision data length {actual} does not match {map_w}x{map_h} ({expected})"
+            ))
+        }
+        TileLayerDataError::InvalidCsvGid { token } => {
+            TiledError::InvalidCollision(format!("invalid CSV tile GID {token:?}"))
+        }
+        other => TiledError::InvalidCollision(other.to_string()),
+    })?;
 
     let max_gid = firstgid.saturating_add(15);
-    let mut codes = Vec::with_capacity(expected);
+    let mut codes = Vec::with_capacity(gids.len());
     for (idx, &raw_gid) in gids.iter().enumerate() {
         let row = idx / (map_w as usize);
         let col = idx % (map_w as usize);

@@ -566,7 +566,7 @@ dependencies = [
 [[package]]
 name = "kit-diag"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=b63aa9e0c88950d80de044696e6a12e47997ae0c#b63aa9e0c88950d80de044696e6a12e47997ae0c"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=15036db60888ca1d8f7567d176d71b3ef45a8ea1#15036db60888ca1d8f7567d176d71b3ef45a8ea1"
 dependencies = [
  "serde",
  "serde_json",
@@ -575,7 +575,7 @@ dependencies = [
 [[package]]
 name = "kit-oracle"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=b63aa9e0c88950d80de044696e6a12e47997ae0c#b63aa9e0c88950d80de044696e6a12e47997ae0c"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=15036db60888ca1d8f7567d176d71b3ef45a8ea1#15036db60888ca1d8f7567d176d71b3ef45a8ea1"
 dependencies = [
  "schemars",
  "serde",
@@ -585,7 +585,7 @@ dependencies = [
 [[package]]
 name = "kit-pack"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=b63aa9e0c88950d80de044696e6a12e47997ae0c#b63aa9e0c88950d80de044696e6a12e47997ae0c"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=15036db60888ca1d8f7567d176d71b3ef45a8ea1#15036db60888ca1d8f7567d176d71b3ef45a8ea1"
 dependencies = [
  "kit-diag",
  "semver",
@@ -596,7 +596,7 @@ dependencies = [
 [[package]]
 name = "kit-settings"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=b63aa9e0c88950d80de044696e6a12e47997ae0c#b63aa9e0c88950d80de044696e6a12e47997ae0c"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=15036db60888ca1d8f7567d176d71b3ef45a8ea1#15036db60888ca1d8f7567d176d71b3ef45a8ea1"
 dependencies = [
  "kit-diag",
  "kit-pack",
@@ -605,14 +605,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "kit-tiled"
+version = "0.4.0"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=15036db60888ca1d8f7567d176d71b3ef45a8ea1#15036db60888ca1d8f7567d176d71b3ef45a8ea1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kit-viewport"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=b63aa9e0c88950d80de044696e6a12e47997ae0c#b63aa9e0c88950d80de044696e6a12e47997ae0c"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=15036db60888ca1d8f7567d176d71b3ef45a8ea1#15036db60888ca1d8f7567d176d71b3ef45a8ea1"
 
 [[package]]
 name = "kit-watch"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=b63aa9e0c88950d80de044696e6a12e47997ae0c#b63aa9e0c88950d80de044696e6a12e47997ae0c"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=15036db60888ca1d8f7567d176d71b3ef45a8ea1#15036db60888ca1d8f7567d176d71b3ef45a8ea1"
 
 [[package]]
 name = "kqueue"
@@ -1005,6 +1014,7 @@ dependencies = [
  "kit-diag",
  "kit-pack",
  "kit-settings",
+ "kit-tiled",
  "proptest",
  "psiv-testkit",
  "pulldown-cmark",
