@@ -27,3 +27,9 @@ pub mod reservation;
 pub mod supervise;
 pub mod tree_rss;
 pub mod worktree;
+
+// A fork in another test thread inherits live flock descriptions until
+// exec closes CLOEXEC descriptors. Tests that require an immediate final
+// close take a read guard. Child launches in this test binary take a writer.
+#[cfg(all(test, target_os = "linux"))]
+static TEST_FORK_BARRIER: std::sync::RwLock<()> = std::sync::RwLock::new(());

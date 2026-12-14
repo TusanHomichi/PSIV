@@ -10,18 +10,9 @@ use std::io;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::{Arc, Barrier, Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Barrier, Mutex, RwLockReadGuard, RwLockWriteGuard};
 use std::thread;
 use std::time::{Duration, Instant};
-
-/// Serializes subprocess-spawning tests (`fork` + `exec`) away from parallel
-/// in-process `flock(2)` unit tests: on Linux, `fork()` duplicates every open
-/// fd until `execve()` closes `O_CLOEXEC` descriptors, which would transiently
-/// keep another thread's released `flock` alive for milliseconds.
-pub(super) fn process_lock() -> &'static RwLock<()> {
-    static LOCK: OnceLock<RwLock<()>> = OnceLock::new();
-    LOCK.get_or_init(|| RwLock::new(()))
-}
 
 pub(super) struct LockFixture {
     _guard: RwLockReadGuard<'static, ()>,
@@ -31,7 +22,7 @@ pub(super) struct LockFixture {
 
 impl LockFixture {
     pub(super) fn new(label: &str) -> Self {
-        let guard = process_lock().read().unwrap();
+        let guard = crate::TEST_FORK_BARRIER.read().unwrap();
         let dir = scratch_dir(label);
         let build = dir.join("build");
         fs::create_dir(&build).unwrap();
@@ -52,7 +43,7 @@ pub(super) struct ExclusiveLockFixture {
 
 impl ExclusiveLockFixture {
     pub(super) fn new(label: &str) -> Self {
-        let guard = process_lock().write().unwrap();
+        let guard = crate::TEST_FORK_BARRIER.write().unwrap();
         let dir = scratch_dir(label);
         let build = dir.join("build");
         fs::create_dir(&build).unwrap();

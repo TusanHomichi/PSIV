@@ -39,6 +39,7 @@ impl RealHolderChild {
     pub(crate) fn spawn(lock: &Path) -> Self {
         let exe = std::env::current_exe().expect("current test executable");
         let mut child = without_fork(|| {
+            let _guard = crate::TEST_FORK_BARRIER.write().unwrap();
             Command::new(exe)
                 .args(["--exact", REAL_HOLDER_TEST_PATH, "--nocapture"])
                 .env(REAL_HOLDER_ENV, lock)
