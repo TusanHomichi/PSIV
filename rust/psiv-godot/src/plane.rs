@@ -112,11 +112,3 @@ pub(crate) fn init_overlay_node(node: &mut Node2D) {
     node.set_z_as_relative(false);
     node.set_visible(false);
 }
-
-/// Convert an unscaled frame or atlas rectangle into Godot coordinates.
-pub(crate) fn frame_rect(r: psiv_frame::Rect) -> Rect2 {
-    Rect2::new(
-        Vector2::new(r.x as f32, r.y as f32),
-        Vector2::new(r.width as f32, r.height as f32),
-    )
-}

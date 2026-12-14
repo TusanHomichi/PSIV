@@ -196,6 +196,31 @@ for the synthetic and sandbox checks (stack ordering, DMA boundaries, offsets
 and tiled clipping, live vs baked palette selection, error atomicity, bounded
 residency across many scenes, zero steady-state I/O/decoding and surface reuse).
 
+## Text plane
+
+`psiv_frame::text_plane::TextPlaneRenderer` rasterizes `TextPlane` (`RunText2`
+opening crawl and ending staff cells, row-major) followed by flight captions
+(`GetPlaneAOffset d3=4,d4=$17`, drawn last) onto a reusable transparent
+320×224 `Surface` shared with Godot's `TextPlaneLayer` (`z = 560`, single
+`PlaneTexture` upload):
+
+- `Ink::Crawl` modulates baked `dialogue/font.png` pixels by the opening crawl
+  colour (`$073E86`/`$073EA4`).
+- `Ink::Line(0..=3)` recolours indexed `dialogue/font.png` pixels through live
+  CRAM (`IndexLayout::Line(line)`) and draws nothing when CRAM is unlit or the
+  font has no palette indices.
+- `Ink::Caption` modulates baked `$0EEE` glyphs to live `TEXT_COLOUR_SLOT`
+  (`$005E / 2`) when CRAM is live, falling back to the crawl colour when unlit.
+
+Font pixels load lazily through `TextFontSource` only while visible and drop
+immediately on hide (`reconcile` / `clear_residency`), `invalidate` or
+reconfiguration; steady-state redraws and unrelated CRAM-line changes skip
+repaints and uploads. Run
+`cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test text_plane`
+for the synthetic and sandbox checks, and
+`cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test oracle_opening`
+for the `opening-p1`/`opening-p2` oracle checks (skips without local inputs).
+
 ## The generic scene window
 
 The scene window and the field menus share the frame tiles and the ordered

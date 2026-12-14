@@ -113,7 +113,6 @@ impl Field {
         self.sync_cram_gpu(effects.cram_changed);
         self.sync_cutscene_layer(
             effects.cram_changed,
-            effects.text_changed,
             effects.palette_refresh,
             effects.cutscene_changed,
         );

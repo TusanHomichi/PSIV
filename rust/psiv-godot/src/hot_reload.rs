@@ -503,7 +503,7 @@ impl Field {
         let _ = self.hot_reload.sync_watch_roots(&watch_roots);
 
         self.sync_cram_gpu(true);
-        self.sync_cutscene_layer(true, true, false, true);
+        self.sync_cutscene_layer(true, false, true);
         self.sync_transition();
 
         if on_title {

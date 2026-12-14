@@ -1,7 +1,13 @@
-//! RunText2's plane cells and character patterns, independent of Godot.
+//! RunText2's plane cells, character patterns, redraw state and software
+//! rasterizer, independent of Godot.
+//!
 //! US `$06AAF2..$06AC98`: clear the preceding row, map 32 pairs of
 //! tiles, upload monochrome glyphs at d3's tile index. Plane cells become
 //! visible at DMA; patterns are VRAM, so reusing a tile replaces its art.
+
+mod raster;
+
+pub use raster::{GLYPH_WORD, TextFont, TextFontSource, TextPlaneRenderer, caption_colour};
 
 use crate::{HEIGHT, Rect, WIDTH};
 use psiv_core::{PresentationOp, SceneOp};
@@ -20,6 +26,7 @@ pub struct TextPlane {
     staged: [u16; 2048],
     visible: [u16; 2048],
     patterns: BTreeMap<u16, (char, u8)>,
+    revision: u64,
 }
 
 impl Default for TextPlane {
@@ -29,11 +36,19 @@ impl Default for TextPlane {
             staged: [0; 2048],
             visible: [0; 2048],
             patterns: BTreeMap::new(),
+            revision: 0,
         }
     }
 }
 
 impl TextPlane {
+    /// Monotonic revision bumped whenever visible cells, visible VRAM
+    /// patterns, crawl activation or crawl colour change.
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// RunText2 takes the first line of the entry's first page.
     pub fn draw_entry(
         &mut self,
@@ -66,22 +81,42 @@ impl TextPlane {
             }
         }
         let base = tile as u16 & 0x7FF;
-        // loc_6AA86 blanks the 64-pattern text allocation before its upload.
-        for offset in 0..64 {
-            self.patterns.remove(&((base + offset) & 0x7FF));
+        let mut chars = [None; 32];
+        for (slot, ch) in chars.iter_mut().zip(text.chars()) {
+            *slot = Some(ch);
         }
-        for (x, ch) in text.chars().take(32).enumerate() {
-            for half in 0..2 {
-                self.patterns
-                    .insert((base + (x * 2 + half) as u16) & 0x7FF, (ch, half as u8));
+        let mut visible_pattern_changed = false;
+        // loc_6AA86 blanks the 64-pattern text allocation before its upload.
+        for offset in 0..64u16 {
+            let idx = (base + offset) & 0x7FF;
+            let old = self.patterns.remove(&idx);
+            let new = chars[usize::from(offset / 2)].map(|ch| (ch, (offset & 1) as u8));
+            if let Some(entry) = new {
+                self.patterns.insert(idx, entry);
             }
+            if old != new && self.visible_uses_pattern(idx) {
+                visible_pattern_changed = true;
+            }
+        }
+        if visible_pattern_changed {
+            self.revision += 1;
         }
         Ok(())
     }
 
+    fn visible_uses_pattern(&self, pattern_index: u16) -> bool {
+        (0..HEIGHT / 8)
+            .any(|y| (0..WIDTH / 8).any(|x| (self.visible[y * 64 + x] & 0x7FF) == pattern_index))
+    }
+
     pub fn consume(&mut self, op: &SceneOp) {
         match op {
-            SceneOp::DmaPlanes => self.visible = self.staged,
+            SceneOp::DmaPlanes => {
+                if self.visible != self.staged {
+                    self.visible = self.staged;
+                    self.revision += 1;
+                }
+            }
             SceneOp::Presentation(PresentationOp::ClearPlanes) => self.staged.fill(0),
             SceneOp::InitVramAndCram | SceneOp::LoadMap { .. } => self.clear(),
             SceneOp::Presentation(PresentationOp::ReloadMapChunks) => self.clear_cells(),
@@ -90,15 +125,23 @@ impl TextPlane {
     }
 
     pub fn clear(&mut self) {
+        let crawl_was_active = self.crawl.active;
         self.clear_cells();
         self.crawl.active = false;
         self.crawl.direction = 0;
+        if crawl_was_active {
+            self.revision += 1;
+        }
     }
 
     fn clear_cells(&mut self) {
+        let had_visible = self.visible.iter().any(|&word| word != 0) || !self.patterns.is_empty();
         self.staged.fill(0);
         self.visible.fill(0);
         self.patterns.clear();
+        if had_visible {
+            self.revision += 1;
+        }
     }
 
     pub fn cell(&self, x: usize, y: usize) -> Option<TextCell> {
@@ -122,6 +165,13 @@ impl TextPlane {
 
     pub fn is_visible(&self) -> bool {
         self.screen_cells().any(|(_, _, cell)| cell.ch != ' ')
+    }
+
+    /// Whether either visible plane cells or a non-empty flight caption can
+    /// show on this plane.
+    #[must_use]
+    pub fn has_visible_content(&self, caption: Option<&str>) -> bool {
+        self.is_visible() || caption.is_some_and(|text| !text.is_empty())
     }
 
     /// The two halves of each glyph use independent cells. The flight
@@ -161,8 +211,12 @@ impl TextPlane {
     }
 
     pub fn set_colour(&mut self, raw: u16) {
-        self.crawl.active = true;
-        self.crawl.colour = crawl_colour(raw);
+        let next = crawl_colour(raw);
+        if !self.crawl.active || self.crawl.colour != next {
+            self.crawl.active = true;
+            self.crawl.colour = next;
+            self.revision += 1;
+        }
     }
 
     /// Retain the last modulation after clearing the plane. A flight caption
@@ -188,12 +242,20 @@ impl TextPlane {
             return false;
         }
         let step = 2.0 / 7.0;
+        let mut changed = false;
         for channel in &mut fade.colour {
-            *channel = if fade.direction > 0 {
+            let next = if fade.direction > 0 {
                 (*channel + step).min(1.0)
             } else {
                 (*channel - step).max(0.0)
             };
+            if next != *channel {
+                *channel = next;
+                changed = true;
+            }
+        }
+        if changed {
+            self.revision += 1;
         }
         true
     }

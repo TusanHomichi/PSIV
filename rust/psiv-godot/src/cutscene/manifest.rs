@@ -12,6 +12,7 @@ use psiv_data::color::IndexLayout;
 use psiv_data::panel_manifest::{PanelManifest, PanelRecord, ScenePictureRecord};
 use psiv_frame::scene::planes::{OPENING_BACKGROUND_PATH, SceneArt, SceneArtSource, parse_hex};
 use psiv_frame::software::ArtError;
+use psiv_frame::text_plane::{TextFont, TextFontSource};
 
 use crate::pack_assets::PackAssets;
 use crate::plane::sheet;
@@ -111,6 +112,23 @@ impl SceneArtSource for &PackAssets {
                     return Ok(Some(SceneArt::Baked(baked)));
                 }
                 godot_error!("scene art {path}: {png_error}");
+                Ok(None)
+            }
+        }
+    }
+}
+
+impl TextFontSource for &PackAssets {
+    fn load_text_font(&mut self, path: &str) -> Result<Option<TextFont>, ArtError> {
+        match TextFont::read_pack(self.overlay(), path) {
+            Ok(font) => Ok(Some(font)),
+            Err(png_error) => {
+                if self.resolve_path(path).is_some()
+                    && let Some(baked) = self.load_image(path).and_then(sheet)
+                {
+                    return Ok(Some(TextFont::from_baked(baked)));
+                }
+                godot_error!("text font {path}: {png_error}");
                 Ok(None)
             }
         }

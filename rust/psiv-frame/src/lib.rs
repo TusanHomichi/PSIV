@@ -12,7 +12,8 @@
 //!   for the shell to upload, separate from [`software`];
 //! - [`window`]: the window strip's nine roles, their flips, the cell order and
 //!   the palette line window art draws with;
-//! - [`text_plane`]: opening and staff text, glyph placement and crawl fades;
+//! - [`text_plane`]: opening and staff text, glyph placement, crawl fades,
+//!   redraw state and reusable software rasterizer;
 //! - [`dialogue`]: the message box as a draw list (frame, glyphs, portrait,
 //!   YES/NO window, scroll arrow);
 //! - [`title`]: the title art, menus, replay keyframes and fade levels,
