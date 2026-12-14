@@ -182,7 +182,6 @@ impl CutsceneLayer {
         &mut self,
         state: &PresentationState,
         cram_changed: bool,
-        text_changed: bool,
         palette_refresh: bool,
         cutscene_changed: bool,
     ) {
@@ -194,10 +193,10 @@ impl CutsceneLayer {
             self.sync_picture(state.cram());
         }
 
-        let text_visible = self.text_layer.as_mut().is_some_and(|text| {
-            text.bind_mut()
-                .sync_from_presentation(state, cram_changed || text_changed)
-        });
+        let text_visible = self
+            .text_layer
+            .as_mut()
+            .is_some_and(|text| text.bind_mut().sync_from_presentation(state));
 
         let visible = self.shows_anything_for(state, text_visible);
         let was_visible = self.base().is_visible();

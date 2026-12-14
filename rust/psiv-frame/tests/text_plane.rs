@@ -1,4 +1,10 @@
-//! Production RunText2 plane state: synthetic glyphs, no ROM or Godot required.
+//! Production RunText2 plane state and rasterizer: synthetic glyphs and
+//! sandbox pack, no ROM or Godot required.
+#[path = "support/png.rs"]
+mod png_support;
+#[path = "text_plane/raster.rs"]
+mod raster;
+
 use psiv_core::{EventIndex, PresentationOp, SceneOp, scene_for};
 use psiv_frame::text_plane::{Ink, TextCell, TextPlane};
 

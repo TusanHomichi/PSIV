@@ -118,7 +118,6 @@ impl Field {
     pub(super) fn sync_cutscene_layer(
         &mut self,
         cram_changed: bool,
-        text_changed: bool,
         palette_refresh: bool,
         cutscene_changed: bool,
     ) {
@@ -127,7 +126,6 @@ impl Field {
             layer.bind_mut().sync_from_presentation(
                 &state,
                 cram_changed,
-                text_changed,
                 palette_refresh,
                 cutscene_changed,
             );

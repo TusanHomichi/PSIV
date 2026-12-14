@@ -681,7 +681,6 @@ impl INode2D for Field {
         self.sync_cram_gpu(boot_effects.cram_changed);
         self.sync_cutscene_layer(
             boot_effects.cram_changed,
-            boot_effects.text_changed,
             false,
             boot_effects.cutscene_changed,
         );
@@ -846,12 +845,7 @@ impl Field {
         let token = self.presenter.borrow_mut().begin_tick(activity);
         self.clear_poison_flash();
         self.sync_transition();
-        self.sync_cutscene_layer(
-            false,
-            token.text_plane_ticked(),
-            false,
-            token.red_flash_ticked(),
-        );
+        self.sync_cutscene_layer(false, false, token.red_flash_ticked());
         if let Some(layer) = self.cutscene_layer.as_mut() {
             layer.bind_mut().place();
         }

@@ -11,7 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use godot::classes::{Image, ImageTexture};
+use godot::classes::Image;
 use godot::prelude::*;
 use psiv_data::PackOverlay;
 use serde::de::DeserializeOwned;
@@ -64,12 +64,6 @@ impl PackAssets {
         self.overlay.resolve_asset(rel_path)
     }
 
-    /// Reads raw bytes for `rel_path` from the overlay (in-memory patched JSON,
-    /// winning mod asset, or base pack fallback).
-    pub(crate) fn read_bytes(&self, rel_path: &str) -> io::Result<Vec<u8>> {
-        self.overlay.read_asset_bytes(rel_path)
-    }
-
     /// Reads UTF-8 text for `rel_path` from the overlay.
     pub(crate) fn read_text(&self, rel_path: &str) -> io::Result<String> {
         self.overlay.read_text(rel_path)
@@ -89,12 +83,6 @@ impl PackAssets {
     pub(crate) fn load_image(&self, rel_path: &str) -> Option<Gd<Image>> {
         let path = self.resolve_path(rel_path)?;
         Image::load_from_file(&GString::from(path.to_string_lossy().as_ref()))
-    }
-
-    /// Loads a pack-relative image and uploads it into an `ImageTexture`.
-    pub(crate) fn load_texture(&self, rel_path: &str) -> Option<Gd<ImageTexture>> {
-        let image = self.load_image(rel_path)?;
-        ImageTexture::create_from_image(&image)
     }
 
     /// Loads `dialogue/menu_font.png` from the overlay.
@@ -120,10 +108,13 @@ mod tests {
             assets.resolve_path("maps/test.png"),
             Some(base.join("maps/test.png"))
         );
-        assert_eq!(assets.read_bytes("maps/test.png").unwrap(), b"base-png");
+        assert_eq!(
+            assets.overlay().read_asset_bytes("maps/test.png").unwrap(),
+            b"base-png"
+        );
         let parent_escape = ["..", "outside.png"].join("/");
         assert_eq!(assets.resolve_path(&parent_escape), None);
-        assert!(assets.read_bytes(&parent_escape).is_err());
+        assert!(assets.overlay().read_asset_bytes(&parent_escape).is_err());
     }
 
     #[test]
