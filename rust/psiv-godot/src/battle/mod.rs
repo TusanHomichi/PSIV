@@ -25,6 +25,14 @@ use psiv_runtime::{BattleFrame, BattleView, GameOverFrame, RuntimeEvent, Session
 
 use super::Field;
 
+/// Who owns the field refresh if this observation closes the stage.
+pub(super) enum FieldRefresh {
+    /// The field frame already handled events and draws after dialogue sync.
+    InFieldFrame,
+    /// The separate battle driver passes back the events restoring the field.
+    OnClose(Vec<RuntimeEvent>),
+}
+
 pub(super) struct FieldVisibility {
     map: bool,
     overlay: bool,
@@ -81,7 +89,7 @@ impl Field {
     /// Applies host-side effects decided by the shared `psiv_frame` battle
     /// presenter: error logs, retail sound cues, abort on unpresentable start,
     /// viewport entry and field restore on close.
-    fn apply_battle_step(&mut self, step: BattleStep, events: Vec<RuntimeEvent>) {
+    fn apply_battle_step(&mut self, step: BattleStep, refresh: FieldRefresh) {
         if let Some(fault) = &step.fault {
             godot_error!("{fault}");
         }
@@ -104,17 +112,17 @@ impl Field {
             self.enter_battle_viewport(&entered.label());
         }
         if step.closed {
-            self.end_battle_presentation(events);
+            self.end_battle_presentation(refresh);
         }
     }
 
     /// Presents one session step's battle state (entry load, handoff, direct
     /// start, battle frame, abandoned load or game-over hold).
-    pub(crate) fn present_battle_session(
+    pub(super) fn present_battle_session(
         &mut self,
         battle: Option<BattleFrame>,
         game_over: Option<GameOverFrame>,
-        events: Vec<RuntimeEvent>,
+        refresh: FieldRefresh,
     ) {
         let Some((session, screen)) = self.session.as_ref().zip(self.battle_screen.as_mut()) else {
             if let Some(battle) = battle {
@@ -125,7 +133,7 @@ impl Field {
         let step = screen
             .bind_mut()
             .observe_session(session, battle, game_over);
-        self.apply_battle_step(step, events);
+        self.apply_battle_step(step, refresh);
     }
 
     /// Presents what a standalone battle frame produced: its faults, the
@@ -141,7 +149,7 @@ impl Field {
             return;
         };
         let step = screen.bind_mut().observe_battle_frame(session, battle);
-        self.apply_battle_step(step, Vec::new());
+        self.apply_battle_step(step, FieldRefresh::OnClose(Vec::new()));
     }
 
     fn report_battle_without_screen(&mut self, battle: BattleFrame) {
@@ -244,7 +252,7 @@ impl Field {
             BattleDriver::Fixture => {
                 if let Some(screen) = self.battle_screen.as_mut() {
                     let step = screen.bind_mut().advance_fixture();
-                    self.apply_battle_step(step, Vec::new());
+                    self.apply_battle_step(step, FieldRefresh::OnClose(Vec::new()));
                 }
                 self.place_letterbox();
                 true
@@ -258,7 +266,11 @@ impl Field {
         let Some(frame) = self.session_frame(pad, true) else {
             return;
         };
-        self.present_battle_session(frame.battle, frame.game_over, frame.events);
+        self.present_battle_session(
+            frame.battle,
+            frame.game_over,
+            FieldRefresh::OnClose(frame.events),
+        );
         // The frame a defeat's battle closes on is also the fade's first
         // frame: the same frame the shell's own battle driver began it on.
         if let Some(game_over) = frame.game_over {
@@ -301,7 +313,7 @@ impl Field {
     /// The frame the presentation closes on: the shared presenter already
     /// dropped the stage, so restore the field nodes, turn off letterbox and
     /// apply the events the session returned `MapRefreshed` through.
-    fn end_battle_presentation(&mut self, events: Vec<RuntimeEvent>) {
+    fn end_battle_presentation(&mut self, refresh: FieldRefresh) {
         if let Some(screen) = self.battle_screen.as_mut() {
             screen.bind_mut().release_stage();
         }
@@ -319,9 +331,11 @@ impl Field {
             }
         }
         self.set_letterbox(false);
-        self.process_events(events);
-        self.sample_field(None);
-        self.sync_visuals();
+        if let FieldRefresh::OnClose(events) = refresh {
+            self.process_events(events);
+            self.sample_field(None);
+            self.sync_visuals();
+        }
         godot_print!("battle presentation ended");
     }
 }

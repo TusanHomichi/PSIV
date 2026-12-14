@@ -395,7 +395,11 @@ impl Field {
 
         // The entry's load frames and its roll frame both cross through the
         // shared session battle presenter.
-        self.present_battle_session(frame.battle, frame.game_over, Vec::new());
+        self.present_battle_session(
+            frame.battle,
+            frame.game_over,
+            super::battle::FieldRefresh::InFieldFrame,
+        );
 
         // The window's own half of the frame ran last in the session, after the
         // events that open the window: the box took its first open-animation
