@@ -4,10 +4,8 @@
 //! the check that runs a test file through that check's `passthru.testFiles`.
 //! That map is right only where it is what the check executes:
 //!
-//! - `platform-tests`' single `python3 -m unittest` command takes the shared
-//!   `platformTests` list as its only argument, the list its
-//!   `passthru.testFiles` is derived from (`platform_tests`; that derivation
-//!   itself is not read);
+//! - `platform-tests` exports the same `platformTests` file patterns
+//!   it passes to a single unittest invocation with nullglob enabled.
 //! - `gate-tests` names the modules it discovers directly and the adapter
 //!   suites they run (`gate_test_files`).
 //!
@@ -15,13 +13,15 @@
 //! command's interpolation is read as code. `tests/flake_coverage.rs` holds
 //! the committed flake to both; no `psiv-check` command runs them.
 
+use crate::lex::Class;
 use crate::lex::nix::{self, Token};
+use crate::shell::{shell_words, spans};
 
 /// The file that defines the checks.
 pub const FLAKE: &str = "flake.nix";
 /// The check that runs the native platform verdicts' Python tests.
 pub const PLATFORM_CHECK: &str = "platform-tests";
-/// The shared list of modules `platform-tests` runs.
+/// The shared list of file patterns `platform-tests` runs.
 pub const PLATFORM_LIST: &str = "platformTests";
 /// The command `platform-tests` runs its modules with.
 pub const UNITTEST: [&str; 3] = ["python3", "-m", "unittest"];
@@ -96,40 +96,75 @@ fn unittest_arguments(line: &str) -> Option<&str> {
     Some(rest)
 }
 
-/// The modules `platform-tests` runs: the `platformTests` list, once the
-/// check's script runs `python3 -m unittest` on that list alone
-/// (`${SHARED_LIST}`, compared as code). An error names what is wrong: no
-/// such check, command or list, or a command that runs anything else.
+/// A direct assignment in the check's attribute set. A matching assignment
+/// inside another set or a longer attribute path cannot advertise a test.
+fn has_binding(attrs: &Tokens<'_>, binding: &Tokens<'_>) -> bool {
+    let mut depth = 0;
+    for (index, (_, token)) in attrs.iter().enumerate() {
+        match token {
+            Token::Punct('{') => depth += 1,
+            Token::Punct('}') => depth -= 1,
+            _ if depth == 0
+                && (index == 0 || attrs[index - 1].1 == Token::Punct(';'))
+                && attrs[index..]
+                    .iter()
+                    .take(binding.len())
+                    .map(|(_, t)| t)
+                    .eq(binding.iter().map(|(_, t)| t)) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The file patterns that the platform check both runs and advertises.
+/// Compare Nix expressions as tokens so comments and whitespace do not
+/// affect the check. Unmatched patterns must expand to zero arguments.
 pub fn platform_tests(flake: &str) -> Result<Vec<&str>, String> {
     let tokens = lex(flake)?;
     let check = run_command(&tokens, PLATFORM_CHECK)?;
-    let mut commands = check.script.lines().filter_map(unittest_arguments);
+    let expected = format!("{} = {PLATFORM_LIST};", TEST_FILES.join("."));
+    let binding = lex(&expected)?;
+    if !has_binding(check.attrs, &binding) {
+        return Err(format!(
+            "{FLAKE}: {PLATFORM_CHECK} must advertise {PLATFORM_LIST} as {}",
+            TEST_FILES.join(".")
+        ));
+    }
+    let code = spans(check.script);
+    let mut commands = code.iter().filter(|span| span.class == Class::Code);
+    let mut previous = "";
+    let mut calls = commands.by_ref().filter_map(|line| {
+        let before = std::mem::replace(&mut previous, line.text);
+        unittest_arguments(line.text).map(|arguments| (before, arguments))
+    });
     let command = UNITTEST.join(" ");
-    let argument = commands
+    let (before, argument) = calls
         .next()
         .ok_or_else(|| format!("{FLAKE}: {PLATFORM_CHECK} never runs {command}"))?;
+    if shell_words(before) != ["shopt", "-s", "nullglob"] {
+        return Err(format!(
+            "{FLAKE}: {PLATFORM_CHECK} must enable nullglob before running unittest"
+        ));
+    }
     // Keep the braces in the token stream. Two adjacent interpolations
     // have an extra closing brace and opener between their expressions.
     let shared = format!("${{{SHARED_LIST}}}");
-    if commands.next().is_some()
+    if calls.next().is_some()
         || !argument.starts_with("${")
         || !argument.ends_with('}')
         || lex(argument)? != lex(&shared)?
     {
         return Err(format!(
-            "{FLAKE}: {PLATFORM_CHECK} must run {command} on {shared} alone, the list its {} is derived from",
+            "{FLAKE}: {PLATFORM_CHECK} must run {command} on {shared} alone, the list exported as {}",
             TEST_FILES.join(".")
         ));
     }
     nix::string_list(&tokens, &[PLATFORM_LIST])
         .ok_or_else(|| format!("{FLAKE}: no {PLATFORM_LIST} = [ ... ] list"))
-}
-
-/// The file of the Python module `name` (`tests.{name}` is
-/// `tests/{name}.py`), as the flake derives `platform-tests`'
-/// `passthru.testFiles` from `platformTests`.
-pub fn module_file(name: &str) -> String {
-    format!("{}.py", name.replace('.', "/"))
 }
 
 /// The files `gate-tests`' `passthru.testFiles` names. An error when the

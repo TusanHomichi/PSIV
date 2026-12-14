@@ -253,13 +253,16 @@
         let
           gate = gateFor pkgs;
           helpers = helpersFor pkgs;
+          # Use the same file patterns in the negative lane and in unittest.
+          # The replay launchers are mandatory. Native policy suites migrate to
+          # rust-test independently, so each optional family may become empty.
           platformTests = [
-            "tests.test_native_rss"
-            "tests.test_verify_native_tape"
-            "tests.test_verify_native_route"
-            "tests.test_tape_observations"
-            "tests.test_native_presentations"
-            "tests.test_memory_policy_startup"
+            "tests/test_verify_native_tape.py"
+            "tests/test_verify_native_route.py"
+            "tests/test_verify_native_flash_attack.py"
+            "tests/test_tape_observations.py"
+            "tests/test_native_*.py"
+            "tests/test_memory_policy_*.py"
           ];
         in {
 
@@ -296,7 +299,7 @@
         # ROM-free native platform verdicts. These use synthetic samples, never
         # local game assets.
         platform-tests = pkgs.runCommand "psiv-platform-tests" {
-          passthru.testFiles = map (name: "${lib.replaceStrings [ "." ] [ "/" ] name}.py") platformTests;
+          passthru.testFiles = platformTests;
           nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];
           PSIV_GATE_BINARY = lib.getExe gate;
           PSIV_NATIVE_VERIFY_BINARY = "${helpers}/bin/psiv-native-verify";
@@ -306,6 +309,7 @@
           cd tree
           git init -q
           export HOME=$TMPDIR
+          shopt -s nullglob
           python3 -m unittest ${lib.concatStringsSep " " platformTests}
           touch $out
         '';
