@@ -3,10 +3,9 @@
 //!
 //! Ports the resolver, pin generator, and command-builder surface of
 //! `tools/godot.py` into safe, dependency-light Rust. Run-root creation,
-//! snapshots, and `extension_list.cfg` preparation live in the crate's
-//! `run_root` layer; [`command::RunRootView`] accepts any typed run-root view
-//! (including `run_root::RunRoot` once wired) without duplicating snapshot
-//! logic.
+//! snapshots, and `extension_list.cfg` preparation live in [`crate::run_root`];
+//! [`godot_command`] binds directly to [`crate::run_root::RunRoot`] without
+//! duplicating snapshot logic.
 
 mod command;
 mod pins;
@@ -18,8 +17,7 @@ use std::error::Error;
 use std::fmt;
 
 pub use command::{
-    GodotCommand, GodotCommandOptions, RunRootPaths, RunRootView, godot_command, godot_command_for,
-    godot_command_with,
+    GodotCommand, GodotCommandOptions, godot_command, godot_command_for, godot_command_with,
 };
 pub use pins::{
     DownloadKind, PinnedDownload, VersionPins, is_sha512, pin, pin_with_fetcher, pins_from_sums,

@@ -67,11 +67,8 @@ pub fn sums_url(version: &GodotVersion) -> String {
 
 /// True when `text` is a lowercase 128-character hexadecimal SHA-512 digest.
 #[must_use]
-pub fn is_sha512(text: &str) -> bool {
-    text.len() == 128
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+pub const fn is_sha512(text: &str) -> bool {
+    crate::is_lowercase_hex(text, 128)
 }
 
 /// One pinned release download entry (`file` and lowercase hex `sha512`).

@@ -6,9 +6,9 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
-use super::types::{Pair, Recipe, Region, env_to_json, validate_sha256_hex};
+use super::types::{Pair, Recipe, Region, validate_sha256_hex};
 
 /// Expected exact-zero RMSE text emitted by `presentation-rmse`.
 pub const EXACT_ZERO_RMSE: &str = "0.000000";
@@ -139,7 +139,7 @@ impl PairVerdict {
             "oracle_sha256".into(),
             Value::String(self.oracle_sha256.clone()),
         );
-        object.insert("env".into(), env_to_json(&self.env));
+        object.insert("env".into(), json!(&self.env));
         if let Some(region) = self.region {
             object.insert("region".into(), region.to_json());
         }

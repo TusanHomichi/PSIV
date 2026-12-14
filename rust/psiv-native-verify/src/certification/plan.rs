@@ -16,11 +16,7 @@ use super::recipes::{
     TAPE_44, TAPE_45, TAPE_45_BAND, TAPE_45_ENTRY, TAPE_45_OPTIONS, TAPE_45_PORTRAIT,
     TAPE_45_PORTRAIT_COVERED, TAPE_45_PRESS, TAPE_45_SWEEP, TAPE_45_WINDOW_COVERED, TAPE_46,
 };
-pub use super::types::{
-    Pair, ParsedRamPatch, Recipe, Region, is_valid_sha256_hex, parse_oracle_frame_number,
-    parse_ram_patch, validate_clone_env_entry, validate_env_entries, validate_pair_name,
-    validate_pairs, validate_sha256_hex,
-};
+use super::types::{Pair, validate_pairs};
 
 /// Dialogue harness variables shared by retail-paced cutscene fixtures.
 pub const SCENE_ENV: &[(&str, &str)] = &[

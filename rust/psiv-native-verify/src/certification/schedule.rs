@@ -9,15 +9,15 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
+
+use crate::godot::GodotCommandOptions;
 
 use super::flags::{
     CertifyFlags, DEFAULT_JOBS, LAUNCH_BASE_ENV, QUIT_MARGIN, STRIPPED_INHERITED_ENV_KEYS,
     TIMEOUT_BASE_S, TIMEOUT_TICK_DIVISOR,
 };
-use super::types::{
-    Pair, Region, env_to_json, validate_clone_env_entry, validate_pair_name, validate_pairs,
-};
+use super::types::{Pair, Region, validate_clone_env_entry, validate_pair_name, validate_pairs};
 
 /// One pair's scheduling input: name, normalized clone environment, and shot tick.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +157,24 @@ impl LaunchGroup {
         ["timeout".to_owned(), format!("{}s", self.timeout_s())]
     }
 
+    /// Build [`GodotCommandOptions`] (`timeout <N>s` prefix, `--log-file`,
+    /// bundled capture flags, `--quit-after`, and optional worker `project`)
+    /// ready for [`crate::godot::godot_command`].
+    pub fn godot_command_options(
+        &self,
+        receipt: &Path,
+        flags: &CertifyFlags,
+        project: Option<&Path>,
+    ) -> Result<GodotCommandOptions, String> {
+        let mut options = GodotCommandOptions::new()
+            .with_prefix(self.timeout_prefix())
+            .with_args(self.godot_args(receipt, flags)?);
+        if let Some(project) = project {
+            options = options.with_project(project);
+        }
+        Ok(options)
+    }
+
     /// Serialize this launch group to canonical JSON.
     pub fn to_json(&self) -> Result<Value, String> {
         let last_tick = self.last_tick();
@@ -164,16 +182,11 @@ impl LaunchGroup {
         let items = self
             .items
             .iter()
-            .map(|item| {
-                let mut row = Map::new();
-                row.insert("pair".into(), Value::String(item.pair.clone()));
-                row.insert("tick".into(), Value::from(item.tick));
-                Value::Object(row)
-            })
+            .map(|item| json!({ "pair": item.pair, "tick": item.tick }))
             .collect();
         let mut object = Map::new();
         object.insert("name".into(), Value::String(self.name.clone()));
-        object.insert("env".into(), env_to_json(&self.env));
+        object.insert("env".into(), json!(&self.env));
         object.insert("items".into(), Value::Array(items));
         object.insert("last_tick".into(), Value::from(last_tick));
         object.insert("quit_after".into(), Value::from(quit_after));
@@ -240,8 +253,14 @@ pub fn group_pairs(pairs: &[Pair<'_>]) -> Result<Vec<LaunchGroup>, String> {
     validate_pairs(pairs)?;
     let tasks = pairs
         .iter()
-        .map(CaptureTask::from_pair)
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|pair| {
+            Ok(CaptureTask {
+                name: pair.name.to_owned(),
+                env: pair.env_map()?,
+                tick: pair.tick,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     group_tasks(&tasks)
 }
 
@@ -332,7 +351,8 @@ pub fn validate_display_name(display: &str) -> Result<(), String> {
 
 /// Construct the sanitized environment for one Godot capture launch.
 ///
-/// Strips `XAUTHORITY` and single-shot selectors from `inherited`, applies
+/// Strips `XAUTHORITY`, `PSIV_SETTINGS` (keeping scheduled captures
+/// verification-neutral), and single-shot selectors from `inherited`, applies
 /// software-GL/scene-tick/save/schedule variables and `group_env`, and pins
 /// `PSIV_RUNTIME_PACK` last so a caller override never reaches the capture.
 pub fn build_launch_env(

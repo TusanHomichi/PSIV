@@ -1,65 +1,14 @@
-//! Safe Godot argv construction bound to a run root's prepared project.
-//!
-//! Accepts any [`RunRootView`] (compatible with `crate::run_root::RunRoot`
-//! from commit `a9a814a5`) without duplicating run-root creation or snapshot
-//! logic.
+//! Safe Godot argv construction bound to a [`RunRoot`]'s prepared project.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::run_root::RunRoot;
+
 use super::GodotError;
 use super::probe::{VersionProbeError, VersionProbeOutput, probe_version};
 use super::resolve::{GodotEnv, GodotExecutable, find_on_path, resolve_with};
-
-/// Read-only view of a run root's directory and prepared project copies.
-///
-/// Matches the `root: PathBuf` and `projects: Vec<PathBuf>` fields of
-/// `crate::run_root::RunRoot` so the parent wiring only needs a trivial impl
-/// to pass `&RunRoot` directly into [`godot_command`].
-pub trait RunRootView {
-    /// The run root directory (used in ownership diagnostics).
-    fn root(&self) -> &Path;
-
-    /// The prepared project directories owned by this run root.
-    fn projects(&self) -> &[PathBuf];
-}
-
-impl<T: RunRootView + ?Sized> RunRootView for &T {
-    fn root(&self) -> &Path {
-        (**self).root()
-    }
-
-    fn projects(&self) -> &[PathBuf] {
-        (**self).projects()
-    }
-}
-
-/// Borrowed run-root layout for callers holding typed `root` and `projects`
-/// paths directly.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RunRootPaths<'a> {
-    pub root: &'a Path,
-    pub projects: &'a [PathBuf],
-}
-
-impl<'a> RunRootPaths<'a> {
-    /// Construct a borrowed view over `root` and `projects`.
-    #[must_use]
-    pub const fn new(root: &'a Path, projects: &'a [PathBuf]) -> Self {
-        Self { root, projects }
-    }
-}
-
-impl RunRootView for RunRootPaths<'_> {
-    fn root(&self) -> &Path {
-        self.root
-    }
-
-    fn projects(&self) -> &[PathBuf] {
-        self.projects
-    }
-}
 
 /// Optional arguments for [`godot_command`] and [`godot_command_for`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -211,17 +160,14 @@ fn is_path_flag(arg: &OsStr) -> bool {
     }
 }
 
-fn select_project<R: RunRootView + ?Sized>(
-    run_root: &R,
-    requested: Option<&Path>,
-) -> Result<PathBuf, GodotError> {
-    let projects = run_root.projects();
+fn select_project(run_root: &RunRoot, requested: Option<&Path>) -> Result<PathBuf, GodotError> {
+    let projects = run_root.projects.as_slice();
     let project = match requested {
         Some(path) => path,
         None => projects.first().map(PathBuf::as_path).ok_or_else(|| {
             GodotError::new(format!(
                 "run root {} has no projects",
-                run_root.root().display()
+                run_root.root.display()
             ))
         })?,
     };
@@ -232,7 +178,7 @@ fn select_project<R: RunRootView + ?Sized>(
         return Err(GodotError::new(format!(
             "{} is not a project of the run root {}",
             project.display(),
-            run_root.root().display()
+            run_root.root.display()
         )));
     }
     if contains_nul(project.as_os_str()) {
@@ -276,14 +222,11 @@ fn validate_options(options: &GodotCommandOptions) -> Result<(), GodotError> {
     Ok(())
 }
 
-/// Build a safe [`GodotCommand`] using an already-validated [`GodotExecutable`].
-pub fn godot_command_for<R: RunRootView + ?Sized>(
-    run_root: &R,
+fn build_command(
+    project: PathBuf,
     godot: GodotExecutable,
     options: &GodotCommandOptions,
 ) -> Result<GodotCommand, GodotError> {
-    let project = select_project(run_root, options.project.as_deref())?;
-    validate_options(options)?;
     if contains_nul(godot.path().as_os_str()) {
         return Err(GodotError::new(
             "Godot executable path must not contain a NUL byte",
@@ -310,10 +253,21 @@ pub fn godot_command_for<R: RunRootView + ?Sized>(
     })
 }
 
+/// Build a safe [`GodotCommand`] using an already-validated [`GodotExecutable`].
+pub fn godot_command_for(
+    run_root: &RunRoot,
+    godot: GodotExecutable,
+    options: &GodotCommandOptions,
+) -> Result<GodotCommand, GodotError> {
+    let project = select_project(run_root, options.project.as_deref())?;
+    validate_options(options)?;
+    build_command(project, godot, options)
+}
+
 /// Validate project ownership and options, resolve the pinned Godot executable
 /// from `env` and `version_file`, and construct the one safe [`GodotCommand`].
-pub fn godot_command<R: RunRootView + ?Sized>(
-    run_root: &R,
+pub fn godot_command(
+    run_root: &RunRoot,
     options: &GodotCommandOptions,
     env: &GodotEnv,
     version_file: &Path,
@@ -329,8 +283,8 @@ pub fn godot_command<R: RunRootView + ?Sized>(
 }
 
 /// Like [`godot_command`], with injectable `which` and `--version` probe hooks.
-pub fn godot_command_with<R: RunRootView + ?Sized, W, P>(
-    run_root: &R,
+pub fn godot_command_with<W, P>(
+    run_root: &RunRoot,
     options: &GodotCommandOptions,
     env: &GodotEnv,
     version_file: &Path,
@@ -341,8 +295,8 @@ where
     W: FnMut(&str, Option<&str>) -> Option<PathBuf>,
     P: FnMut(&Path) -> Result<VersionProbeOutput, VersionProbeError>,
 {
-    let _ = select_project(run_root, options.project.as_deref())?;
+    let project = select_project(run_root, options.project.as_deref())?;
     validate_options(options)?;
     let godot = resolve_with(env, version_file, which, probe)?;
-    godot_command_for(run_root, godot, options)
+    build_command(project, godot, options)
 }

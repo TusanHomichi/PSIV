@@ -172,13 +172,16 @@ fn negative_controls_preserve_diagnostics_for_real_fake_scripts() {
     let fixture = FakeGodotFixture::new("godot-resolve-neg");
 
     // Wrong versions are refused.
-    for output in [
+    for (index, output) in [
         "4.7.2.stable.official.x",
         "4.7.10.stable.official.x",
         "4.6.1.stable.official.x",
         "4.7.stable.official.x",
-    ] {
-        let named = fixture.fake_script("named/godot", output, 0);
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let named = fixture.fake_script(&format!("named/wrong-{index}"), output, 0);
         let version = output.split(".stable").next().expect("prefix");
         fixture.assert_refused(
             &GodotEnv::new().with_godot(named.to_string_lossy().as_ref()),
@@ -187,13 +190,16 @@ fn negative_controls_preserve_diagnostics_for_real_fake_scripts() {
     }
 
     // Non-stable builds are refused.
-    for (output, status) in [
+    for (index, (output, status)) in [
         ("4.7.1.rc1.official.x", "rc1"),
         ("4.7.1.beta2.custom_build.x", "beta2"),
         ("4.7.1.dev.custom_build", "dev"),
         ("4.7.1", "with no build status"),
-    ] {
-        let named = fixture.fake_script("named/godot", output, 0);
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let named = fixture.fake_script(&format!("named/status-{index}"), output, 0);
         fixture.assert_refused(
             &GodotEnv::new().with_godot(named.to_string_lossy().as_ref()),
             &format!("is Godot 4.7.1 {status}; PSIV needs the stable 4.7.1 release"),

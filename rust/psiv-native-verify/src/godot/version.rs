@@ -58,7 +58,11 @@ impl GodotVersion {
     /// Three-component release triple, treating an omitted patch as `0`.
     #[must_use]
     pub const fn normalized_triple(&self) -> (u32, u32, u32) {
-        (self.major, self.minor, self.patch.unwrap_or(0))
+        let patch = match self.patch {
+            Some(patch) => patch,
+            None => 0,
+        };
+        (self.major, self.minor, patch)
     }
 
     /// True when `self` and `other` name the same release (`4.7` equals `4.7.0`).

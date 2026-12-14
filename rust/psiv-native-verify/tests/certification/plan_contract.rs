@@ -5,9 +5,9 @@ use std::path::Path;
 
 use psiv_native_verify::certification::recipes::TAPE_28;
 use psiv_native_verify::certification::{
-    CaptureTask, CertificationPlan, CertifyFlags, PAIRS, Pair, Recipe, Region, build_launch_env,
-    compare_args, exchange, group_tasks, parse_ram_patch, select_pairs, validate_display_name,
-    validate_pairs,
+    CaptureTask, CertificationPlan, CertifyFlags, PAIRS, Pair, Recipe, Region,
+    SINGLE_SHOT_ENV_KEYS, STRIPPED_INHERITED_ENV_KEYS, build_launch_env, compare_args, exchange,
+    group_tasks, parse_ram_patch, select_pairs, validate_display_name, validate_pairs,
 };
 use serde_json::json;
 
@@ -62,12 +62,14 @@ fn synthetic_negative_tests_reject_corrupted_pairs() {
     let reserved_pack = [("PSIV_RUNTIME_PACK", "/override")];
     let reserved_shot = [("PSIV_DEBUG_SHOT", "/shot.png")];
     let reserved_xauth = [("XAUTHORITY", "/xauth")];
+    let reserved_settings = [("PSIV_SETTINGS", "/caller/settings.json")];
     for bad_env in [
         &dup_env[..],
         &empty_env[..],
         &reserved_pack[..],
         &reserved_shot[..],
         &reserved_xauth[..],
+        &reserved_settings[..],
     ] {
         let mut pairs: Vec<Pair<'_>> = PAIRS.to_vec();
         pairs[9].env = bad_env;
@@ -219,17 +221,26 @@ fn synthetic_negative_tests_reject_bad_flags_selection_tasks_and_displays() {
         );
     }
 
-    assert!(
-        build_launch_env(
-            &BTreeMap::new(),
-            &env_of(&[("PSIV_DEBUG_SHOT", "/shot.png")]),
-            ":1",
-            Path::new("/tmp/s"),
-            Path::new("/tmp/sched.json"),
-            Path::new("/tmp/pack"),
-        )
-        .is_err()
-    );
+    for bad_group_key in ["PSIV_DEBUG_SHOT", "PSIV_SETTINGS", "XAUTHORITY"] {
+        assert!(
+            build_launch_env(
+                &BTreeMap::new(),
+                &env_of(&[(bad_group_key, "/blocked")]),
+                ":1",
+                Path::new("/tmp/s"),
+                Path::new("/tmp/sched.json"),
+                Path::new("/tmp/pack"),
+            )
+            .is_err(),
+            "{bad_group_key}"
+        );
+    }
+
+    assert!(STRIPPED_INHERITED_ENV_KEYS.contains(&"XAUTHORITY"));
+    assert!(STRIPPED_INHERITED_ENV_KEYS.contains(&"PSIV_SETTINGS"));
+    for key in SINGLE_SHOT_ENV_KEYS {
+        assert!(STRIPPED_INHERITED_ENV_KEYS.contains(&key), "{key}");
+    }
 }
 
 #[test]
@@ -249,8 +260,13 @@ fn full_serialized_plan_and_bridge_exchange_are_deterministic_and_checked() {
     assert_eq!(serialized["timeout_tick_divisor"], 4);
     assert_eq!(serialized["default_jobs"], 3);
 
-    // Bridge exchange matches full plan and rejects malformed requests.
+    // Bridge exchange matches full plan (both module-level and top-level lib dispatch)
+    // and rejects malformed requests.
     assert_eq!(exchange("-plan", &json!({})).unwrap(), serialized);
+    assert_eq!(
+        psiv_native_verify::exchange(&json!({"operation": "certification-plan"})).unwrap(),
+        serialized
+    );
     let subset = exchange("-plan", &json!({"only": ["title", "camp-root"]})).unwrap();
     assert_eq!(subset["pairs"].as_array().unwrap().len(), 2);
     assert_eq!(subset["groups"].as_array().unwrap().len(), 2);
@@ -262,7 +278,17 @@ fn full_serialized_plan_and_bridge_exchange_are_deterministic_and_checked() {
         exchange("-job-count", &json!({"slot_cap": 4, "launches": 2})).unwrap(),
         json!({"jobs": 3, "workers": 2})
     );
+    assert_eq!(
+        psiv_native_verify::exchange(&json!({
+            "operation": "certification-job-count",
+            "slot_cap": 4,
+            "launches": 2
+        }))
+        .unwrap(),
+        json!({"jobs": 3, "workers": 2})
+    );
     assert!(exchange("-job-count", &json!({"requested": 5, "slot_cap": 4})).is_err());
     assert!(exchange("-job-count", &json!({})).is_err());
     assert!(exchange("-unknown", &json!({})).is_err());
+    assert!(psiv_native_verify::exchange(&json!({"operation": "certification"})).is_err());
 }

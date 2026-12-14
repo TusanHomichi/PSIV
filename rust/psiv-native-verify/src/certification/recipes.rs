@@ -5,7 +5,7 @@
 //! frame numbers dumped in one oracle run, and an optional retail comparison
 //! crop (`Region`).
 
-use super::plan::{Recipe, Region};
+use super::types::{Recipe, Region};
 
 /// All but the frame's top row and left column: the native field leaves the
 /// first device pixel of each black, a shell edge separate from the palette or

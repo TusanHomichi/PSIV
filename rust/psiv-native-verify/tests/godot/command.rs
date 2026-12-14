@@ -1,48 +1,59 @@
-//! Tests for safe `godot_command` construction, `RunRootView` compatibility,
-//! project membership enforcement, and argument safety controls.
+//! Tests for safe `godot_command` construction directly bound to
+//! `psiv_native_verify::run_root::RunRoot`, project membership enforcement,
+//! and argument safety controls.
 
 use std::ffi::OsStr;
 #[cfg(unix)]
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[cfg(unix)]
 use psiv_native_verify::godot::godot_command;
 use psiv_native_verify::godot::{
-    GodotCommandOptions, GodotEnv, RunRootPaths, RunRootView, godot_command_for,
-    godot_command_with, resolve_with,
+    GodotCommandOptions, GodotEnv, godot_command_for, godot_command_with, resolve_with,
+};
+use psiv_native_verify::run_root::{
+    BuildProfile, LibraryCopy, RunRoot, RunRootRecord, create_run_root,
 };
 
 use crate::helpers::{FakeGodotFixture, probe_returning};
+use crate::run_root_common::Checkout;
 
-/// Minimal stand-in mirroring `crate::run_root::RunRoot`'s `root` and
-/// `projects` layout from commit `a9a814a5`.
-struct FakeRunRoot {
-    root: PathBuf,
-    projects: Vec<PathBuf>,
-}
-
-impl RunRootView for FakeRunRoot {
-    fn root(&self) -> &Path {
-        &self.root
-    }
-
-    fn projects(&self) -> &[PathBuf] {
-        &self.projects
+fn empty_projects_run_root(root: PathBuf) -> RunRoot {
+    let library = root.join("rust/target/debug/libpsiv_godot.so");
+    let record = RunRootRecord {
+        root: root.clone(),
+        projects: Vec::new(),
+        profile: BuildProfile::Debug,
+        library: library.clone(),
+        library_sha256: "0".repeat(64),
+        library_source: library.clone(),
+        library_copy: LibraryCopy::Copy,
+        pack: None,
+        pack_target: None,
+        pack_copy: None,
+        pack_sha256: None,
+        created_s: 0.0,
+    };
+    RunRoot {
+        root,
+        projects: Vec::new(),
+        library,
+        library_sha256: "0".repeat(64),
+        record,
     }
 }
 
 #[test]
-fn godot_command_binds_default_or_selected_project_with_optional_prefix() {
+fn godot_command_binds_real_run_root_default_or_worker_project_with_optional_prefix() {
     let fixture = FakeGodotFixture::new("godot-cmd-ok");
     let fake = fixture.make_executable_placeholder("bin/godot", "#!/bin/sh\n");
-    let run_root = FakeRunRoot {
-        root: fixture.dir.join("run"),
-        projects: vec![
-            fixture.dir.join("run/godot"),
-            fixture.dir.join("run/godot-1"),
-        ],
-    };
+    let checkout = Checkout::new("godot-cmd-rr");
+    let run_root = create_run_root(
+        &checkout.dir.join("run"),
+        &checkout.options().with_projects(2),
+    )
+    .expect("create 2-project run root");
     let env = GodotEnv::new().with_godot(fake.to_string_lossy().as_ref());
 
     // Default project (`projects[0]`), no prefix.
@@ -61,7 +72,7 @@ fn godot_command_binds_default_or_selected_project_with_optional_prefix() {
     .expect("build default command");
 
     assert_eq!(cmd.program(), fake.as_os_str());
-    assert_eq!(cmd.project(), run_root.projects[0].as_path());
+    assert_eq!(cmd.project(), run_root.project());
     assert_eq!(cmd.godot().path(), fake.as_path());
     assert_eq!(
         cmd.argv_utf8().expect("utf8 argv"),
@@ -79,8 +90,7 @@ fn godot_command_binds_default_or_selected_project_with_optional_prefix() {
     let std_cmd = cmd.to_std_command();
     assert_eq!(std_cmd.get_program(), fake.as_os_str());
 
-    // Explicit worker project (`projects[1]`) and wrapper prefix using `RunRootPaths`.
-    let borrowed = RunRootPaths::new(&run_root.root, &run_root.projects);
+    // Explicit worker project (`projects[1]`) and wrapper prefix bound directly to `&RunRoot`.
     let prefixed_options = GodotCommandOptions::new()
         .with_project(&run_root.projects[1])
         .with_prefix(["timeout", "9s"])
@@ -92,7 +102,7 @@ fn godot_command_binds_default_or_selected_project_with_optional_prefix() {
         probe_returning("4.7.1.stable.official.cmd\n", Some(0)),
     )
     .expect("resolve executable");
-    let prefixed = godot_command_for(&borrowed, verified, &prefixed_options)
+    let prefixed = godot_command_for(&run_root, verified, &prefixed_options)
         .expect("build prefixed worker command");
 
     assert_eq!(prefixed.program(), OsStr::new("timeout"));
@@ -111,20 +121,19 @@ fn godot_command_binds_default_or_selected_project_with_optional_prefix() {
             "user-arg-allowed".to_owned(),
         ]
     );
+    run_root.release().expect("release run root");
 }
 
 #[test]
 fn godot_command_refuses_foreign_project_empty_root_and_unsafe_arguments() {
     let fixture = FakeGodotFixture::new("godot-cmd-neg");
     let fake = fixture.make_executable_placeholder("bin/godot", "#!/bin/sh\n");
-    let run_root = FakeRunRoot {
-        root: fixture.dir.join("run"),
-        projects: vec![fixture.dir.join("run/godot")],
-    };
+    let checkout = Checkout::new("godot-cmd-neg-rr");
+    let run_root = checkout.create("run").expect("create run root");
     let env = GodotEnv::new().with_godot(fake.to_string_lossy().as_ref());
 
-    // Foreign project must be rejected BEFORE probing Godot.
-    let foreign = fixture.dir.join("checkout/godot");
+    // Foreign project (including the checkout's own `godot/`) must be rejected BEFORE probing Godot.
+    let foreign = checkout.source.join("godot");
     let mut probe_calls = 0usize;
     let err = godot_command_with(
         &run_root,
@@ -145,7 +154,7 @@ fn godot_command_refuses_foreign_project_empty_root_and_unsafe_arguments() {
     );
 
     // Empty run root projects slice is refused cleanly without panicking.
-    let empty_root = RunRootPaths::new(&run_root.root, &[]);
+    let empty_root = empty_projects_run_root(fixture.dir.join("empty-run"));
     let err = godot_command_with(
         &empty_root,
         &GodotCommandOptions::new(),
@@ -227,13 +236,11 @@ fn godot_command_refuses_foreign_project_empty_root_and_unsafe_arguments() {
 
 #[cfg(unix)]
 #[test]
-fn godot_command_end_to_end_with_fake_script_and_resolution_failure() {
+fn godot_command_end_to_end_with_real_run_root_fake_script_and_resolution_failure() {
     let fixture = FakeGodotFixture::new("godot-cmd-e2e");
     let ok_fake = fixture.fake_script("bin/godot", "4.7.1.stable.official.e2e", 0);
-    let run_root = FakeRunRoot {
-        root: fixture.dir.join("run"),
-        projects: vec![fixture.dir.join("run/godot")],
-    };
+    let checkout = Checkout::new("godot-cmd-e2e-rr");
+    let run_root = checkout.create("run").expect("create run root");
 
     let cmd = godot_command(
         &run_root,
@@ -247,7 +254,7 @@ fn godot_command_end_to_end_with_fake_script_and_resolution_failure() {
         cmd.args(),
         [
             OsString::from("--path"),
-            run_root.projects[0].as_os_str().to_os_string(),
+            run_root.project().as_os_str().to_os_string(),
             OsString::from("--headless"),
         ]
     );

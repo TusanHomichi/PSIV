@@ -147,18 +147,7 @@ pub fn parse_ram_patch(text: &str) -> Result<ParsedRamPatch, String> {
 /// Return whether `text` is a canonical 64-character lowercase SHA-256 hex digest.
 #[must_use]
 pub const fn is_valid_sha256_hex(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    if bytes.len() != 64 {
-        return false;
-    }
-    let mut index = 0;
-    while index < 64 {
-        if !matches!(bytes[index], b'0'..=b'9' | b'a'..=b'f') {
-            return false;
-        }
-        index += 1;
-    }
-    true
+    crate::is_lowercase_hex(text, 64)
 }
 
 /// Reject any digest that is not 64 lowercase hexadecimal ASCII characters.
@@ -237,26 +226,6 @@ pub fn parse_oracle_frame_number(path: &str) -> Result<u64, String> {
     digits
         .parse::<u64>()
         .map_err(|_| format!("invalid frame number in {path:?}"))
-}
-
-/// Convert a sorted environment map into a JSON object without relying on
-/// direct `serde` trait bounds.
-pub(crate) fn env_to_json(env: &BTreeMap<String, String>) -> Value {
-    let mut object = Map::new();
-    for (key, value) in env {
-        object.insert(key.clone(), Value::String(value.clone()));
-    }
-    Value::Object(object)
-}
-
-/// Convert a string slice into a JSON array of strings.
-pub(crate) fn strings_to_json(values: &[&str]) -> Value {
-    Value::Array(
-        values
-            .iter()
-            .map(|&item| Value::String(item.to_owned()))
-            .collect(),
-    )
 }
 
 /// Oracle regeneration recipe for one or more certified presentation pairs.
@@ -343,11 +312,8 @@ impl Recipe<'_> {
     pub fn to_json(&self) -> Value {
         let mut object = Map::new();
         object.insert("tape".into(), Value::String(self.tape.to_owned()));
-        object.insert("patches".into(), strings_to_json(self.patches));
-        object.insert(
-            "frames".into(),
-            Value::Array(self.frames.iter().copied().map(Value::from).collect()),
-        );
+        object.insert("patches".into(), json!(self.patches));
+        object.insert("frames".into(), json!(self.frames));
         if let Some(region) = self.region {
             object.insert("region".into(), region.to_json());
         }
@@ -410,7 +376,7 @@ impl Pair<'_> {
         let env = self.env_map()?;
         let mut object = Map::new();
         object.insert("name".into(), Value::String(self.name.to_owned()));
-        object.insert("env".into(), env_to_json(&env));
+        object.insert("env".into(), json!(env));
         object.insert("tick".into(), Value::from(self.tick));
         object.insert(
             "oracle_frame".into(),

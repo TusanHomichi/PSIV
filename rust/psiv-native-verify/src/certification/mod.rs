@@ -43,8 +43,6 @@ pub use verify::{
     is_exact_zero_rmse, parse_rmse, resolve_oracle_frame, verify_oracle_bytes, verify_oracle_file,
 };
 
-use types::{env_to_json, strings_to_json};
-
 /// A validated certification plan pairing selected pairs, bundled capture flags,
 /// and their scheduled Godot launch groups.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,7 +69,6 @@ impl CertificationPlan<'static> {
 impl<'a> CertificationPlan<'a> {
     /// Build and validate a certification plan from arbitrary pairs and flags.
     pub fn from_pairs(pairs: Vec<Pair<'a>>, flags: CertifyFlags) -> Result<Self, String> {
-        validate_pairs(&pairs)?;
         let groups = group_pairs(&pairs)?;
         Ok(Self {
             pairs,
@@ -122,15 +119,12 @@ impl<'a> CertificationPlan<'a> {
         );
         object.insert("xvfb_start_s".into(), Value::from(XVFB_START_S));
         object.insert("default_jobs".into(), Value::from(DEFAULT_JOBS));
-        object.insert(
-            "single_shot_env_keys".into(),
-            strings_to_json(&SINGLE_SHOT_ENV_KEYS),
-        );
+        object.insert("single_shot_env_keys".into(), json!(SINGLE_SHOT_ENV_KEYS));
         object.insert(
             "stripped_inherited_env_keys".into(),
-            strings_to_json(&STRIPPED_INHERITED_ENV_KEYS),
+            json!(STRIPPED_INHERITED_ENV_KEYS),
         );
-        object.insert("launch_base_env".into(), env_to_json(&base_env));
+        object.insert("launch_base_env".into(), json!(base_env));
         object.insert("flags".into(), self.flags.to_json());
         object.insert("pairs".into(), Value::Array(pairs));
         object.insert("groups".into(), Value::Array(groups));

@@ -5,6 +5,9 @@
 mod grouping;
 mod pairs;
 mod plan_contract;
+#[expect(dead_code, reason = "shared run-root test fixture")]
+#[path = "../run_root_common/mod.rs"]
+mod run_root_common;
 mod verify;
 
 use std::collections::BTreeMap;

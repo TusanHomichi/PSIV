@@ -93,20 +93,34 @@ pub fn probe_version_with_timeout(
     path: &Path,
     timeout: Duration,
 ) -> Result<VersionProbeOutput, VersionProbeError> {
-    let mut child = Command::new(path)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| VersionProbeError::Spawn(error.to_string()))?;
+    let deadline = Instant::now() + timeout;
+    // A concurrent `fork()` in another thread can briefly hold a freshly
+    // written script's writable fd open until `O_CLOEXEC` closes it (`ETXTBSY`).
+    let busy_deadline = deadline.min(Instant::now() + Duration::from_millis(200));
+    let mut child = loop {
+        match Command::new(path)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => break child,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && Instant::now() < busy_deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => return Err(VersionProbeError::Spawn(error.to_string())),
+        }
+    };
 
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
     let out_thread = std::thread::spawn(move || read_pipe(stdout_pipe));
     let err_thread = std::thread::spawn(move || read_pipe(stderr_pipe));
 
-    let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,

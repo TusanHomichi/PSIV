@@ -48,9 +48,14 @@ pub const SINGLE_SHOT_ENV_KEYS: [&str; 4] = [
     "PSIV_DEBUG_STATE",
 ];
 
-/// Caller environment keys stripped before building a Godot launch environment.
-pub const STRIPPED_INHERITED_ENV_KEYS: [&str; 5] = [
+/// Caller environment keys stripped before building a Godot launch environment:
+/// `XAUTHORITY` (launches target their own Xvfb display), `PSIV_SETTINGS`
+/// (scheduled captures must stay verification-neutral so caller viewport/audio
+/// preferences never affect certified pixels; see
+/// `rust/psiv-godot/src/settings_store.rs`), and single-shot capture selectors.
+pub const STRIPPED_INHERITED_ENV_KEYS: [&str; 6] = [
     "XAUTHORITY",
+    "PSIV_SETTINGS",
     "PSIV_DEBUG_SHOT",
     "PSIV_DEBUG_SHOT_FRAME",
     "PSIV_DEBUG_SHOT_LAST",
