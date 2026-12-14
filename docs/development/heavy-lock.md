@@ -44,7 +44,8 @@ The units, under a budget:
 The caller declares the class, and the lock trusts it. A wrong declaration, a
 `psiv-godot` build in `build`, costs memory headroom, not a crash: every Godot a
 repository tool starts runs from a run root with its own copy of the library
-(`create_run_root` in `tools/godot.py`), cargo replaces the checkout's library
+(`create_run_root` in `tools/godot.py`, delegated to `psiv-native-verify` in
+`rust/psiv-native-verify/src/run_root.rs`), cargo replaces the checkout's library
 with a new file rather than rewriting it (the linker, mold here, writes a new
 inode), and a non-editor Godot never re-reads a loaded extension. So an
 extension build shares the machine with Godot runs: under the host's budget, 12

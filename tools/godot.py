@@ -25,67 +25,38 @@ version. It needs no Godot.
 
     python3 tools/godot.py prepare
 
-prepares the Godot project for its first run. Godot finds the game's
-GDExtension through `godot/.godot/extension_list.cfg`, which its editor
-import writes and Git ignores, so a fresh clone has none: the game then
-starts on a black screen with "Cannot get class 'Field'". `prepare` writes
-that index, one line naming `res://psiv.gdextension`, beside any extension it
-already lists; when the game's extension is listed it does nothing. Every
-launcher and verifier calls it before starting the game.
-
-It writes the file rather than running the editor import
-(`--headless --editor --quit`) because, on a fresh project whose extension is
-already built (a clone after `cargo build`), the pinned Godot's headless
-editor aborts at exit, after writing the index. The game needs nothing else
-from the import: the project has no assets to import, and the title, a battle
-and the camp menu capture identically from an index-only project and a fully
-imported one.
+prepares the Godot project for its first run by calling `psiv-native-verify`
+(`rust/psiv-native-verify/src/run_root.rs`) to write
+`godot/.godot/extension_list.cfg` listing `res://psiv.gdextension` beside any
+extension already listed.
 
     python3 tools/godot.py run [--dir DIR [--replace]] [--keep] [--profile P]
         [--library FILE] [-- <godot arguments>]
 
-runs the game from a fresh run root (`create_run_root`), removed when Godot
-exits unless `--keep`; environment variables (`PSIV_SAVE_DIR`, the debug
-selectors) pass through. Every Godot run a repository tool starts, and every
-documented launch, runs from a run root, never from the checkout's `godot/`,
-and its command line comes from `godot_command`, the one argv builder, because the project loads its extension
-from `res://../rust/target/<profile>/libpsiv_godot.so`: from the checkout,
-that is the file every `cargo build` of psiv-godot relinks. A run root holds
+runs the game from a fresh run root (`create_run_root`, owned by
+`psiv-native-verify`), removed when Godot exits unless `--keep`; environment
+variables (`PSIV_SAVE_DIR`, the debug selectors) pass through. Every Godot run
+a repository tool starts, and every documented launch, runs from a run root,
+never from the checkout's `godot/`, and its command line comes from
+`godot_command`, the one argv builder.
 
-- `godot/`: a copy of the project's files (`repo_files`), prepared, and with
-  `projects=N`, `godot-1/` ... `godot-<N-1>/` beside it, one per worker;
-- `rust/target/<profile>/libpsiv_godot.so`: a reflink of the built library,
-  or a plain copy where the filesystem cannot reflink, never a hard link
-  (cargo's own uplift hard-links that name), read-only; every project
-  resolves the same `res://../` to it, so all of one run's workers load one
-  snapshot;
-- `runtime-pack`: a symbolic link to the pack's real path, resolved once at
-  creation, so a pack swapped in while the run lasts (`psiv-pack`) is
-  not seen half-way;
-- `run-root.json`: what it holds, with the library's sha256.
-
-So a build can relink the checkout's library while a run lasts, and the run
-records exactly which library it ran. A non-editor Godot never re-reads a
-loaded extension: Godot 4.7.1 enables extension reloading only with
-`--editor` (main/main.cpp, `set_extension_reloading_enabled`), and only the
-editor's focus-in calls `GDExtensionManager::reload_extensions`. The owner
-removes the bulk when the run ends (`RunRoot.release`), keeping
-`run-root.json`; `run` removes its run root when Godot exits.
-
-Stdlib only, Python 3.
+`tools/godot.py` stays a thin stdlib launcher and resolver: `psiv-native-verify`
+owns run-root snapshotting, `extension_list.cfg` preparation, and safe cleanup,
+and `psiv-exit-leaks` owns exit-leak scanning. Library calls (`prepare`,
+`prepared`, `create_run_root`, `remove_run_root`, `snapshot_file`,
+`snapshot_tree`) reuse an already-current or `PSIV_NATIVE_VERIFY_BINARY` helper
+and never run Cargo inside a Godot or Python lock; the CLI `prepare` and `run`
+subcommands provision the helper once via `tools/native_verifier.py` first.
 """
 
 from __future__ import annotations
 
 import argparse
-import fcntl
-import hashlib
 import json
 import os
 import re
 import shutil
 import signal
-import stat
 import subprocess
 import sys
 import time
@@ -94,11 +65,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 try:  # imported as `tools.godot` by tests and verifiers
-    from tools import rust_helper
-    from tools.repo_files import RepoFilesError, repo_files
+    from tools import native_verifier, rust_helper
 except ModuleNotFoundError:  # direct `python3 tools/godot.py`, or `from godot import`
+    import native_verifier
     import rust_helper
-    from repo_files import RepoFilesError, repo_files
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -141,9 +111,6 @@ PROFILES = ("debug", "release")
 #: A run root's record of itself, and the pack link inside it.
 RUN_ROOT_RECORD = "run-root.json"
 RUN_ROOT_PACK = "runtime-pack"
-
-#: Linux FICLONE: make the destination share the source's extents.
-FICLONE = 0x40049409
 
 _VERSION_RE = re.compile(r"\A\d+\.\d+(?:\.\d+)?\Z")
 _SHA512_RE = re.compile(r"\A[0-9a-f]{128}\Z")
@@ -302,12 +269,32 @@ def resolve(env: Mapping[str, str] | None = None,
     return check(find(env, which), version_file)
 
 
+def prepare_run_root_helper() -> Path:
+    """Provision `psiv-native-verify` before CLI or launcher run-root/prepare work."""
+    try:
+        return native_verifier.prepare()
+    except (OSError, ValueError) as error:
+        raise GodotError(str(error)) from error
+
+
+def _run_root_exchange(request: dict) -> dict:
+    """Run one `run-root-*` operation through `psiv-native-verify` without compiling."""
+    try:
+        answer = native_verifier.verify(request)
+    except (OSError, ValueError) as error:
+        raise GodotError(str(error)) from error
+    if not isinstance(answer, dict):
+        raise GodotError(f"Rust native verifier answered {type(answer).__name__}, not an object")
+    return answer
+
+
 def prepared(project: Path = PROJECT) -> bool:
     """True when `project`'s extension index lists the game's extension."""
-    try:
-        return EXTENSION_ENTRY in (project / EXTENSION_INDEX).read_text(encoding="utf-8")
-    except OSError:
-        return False
+    answer = _run_root_exchange({"operation": "run-root-prepared", "project": str(Path(project))})
+    value = answer.get("prepared")
+    if not isinstance(value, bool):
+        raise GodotError("Rust native verifier answered without boolean 'prepared'")
+    return value
 
 
 def prepare(project: Path = PROJECT) -> bool:
@@ -316,64 +303,44 @@ def prepare(project: Path = PROJECT) -> bool:
     Returns True when it wrote the index and False when the extension was
     already listed. Other extensions the index lists are kept.
     """
-    if prepared(project):
-        return False
-    index = project / EXTENSION_INDEX
-    try:
-        kept = [line for line in index.read_text(encoding="utf-8").splitlines() if line.strip()]
-    except OSError:
-        kept = []
-    try:
-        index.parent.mkdir(parents=True, exist_ok=True)
-        index.write_text("".join(f"{line}\n" for line in [*kept, EXTENSION_ENTRY]),
-                         encoding="utf-8")
-    except OSError as error:
-        raise GodotError(f"cannot write {index}: {error}") from error
-    return True
+    answer = _run_root_exchange({"operation": "run-root-prepare", "project": str(Path(project))})
+    value = answer.get("wrote")
+    if not isinstance(value, bool):
+        raise GodotError("Rust native verifier answered without boolean 'wrote'")
+    return value
 
 
 def library_path(source: Path = ROOT, profile: str = "debug") -> Path:
     """The library a project beside `source`'s `rust/` loads for `profile`."""
     if profile not in PROFILES:
         raise GodotError(f"unknown build profile {profile!r}; one of {', '.join(PROFILES)}")
-    return source / "rust" / "target" / profile / LIBRARY_NAME
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    return Path(source) / "rust" / "target" / profile / LIBRARY_NAME
 
 
 def snapshot_file(source: Path, target: Path) -> str:
-    """Copy `source` to the new file `target`: a reflink where the filesystem
-    can share extents, else a plain copy; never a hard link, so nothing that
-    later writes `source` reaches `target`. Returns "reflink" or "copy"."""
-    with source.open("rb") as reader, target.open("xb") as writer:
-        try:
-            fcntl.ioctl(writer.fileno(), FICLONE, reader.fileno())
-            return "reflink"
-        except OSError:
-            writer.truncate(0)
-            shutil.copyfileobj(reader, writer, 1 << 20)
-            return "copy"
+    """Copy `source` to the new file `target` via `psiv-native-verify`."""
+    answer = _run_root_exchange({
+        "operation": "run-root-snapshot-file",
+        "source": str(Path(source)),
+        "target": str(Path(target)),
+    })
+    method = answer.get("method")
+    if method not in ("reflink", "copy"):
+        raise GodotError(f"Rust native verifier answered with unknown snapshot method {method!r}")
+    return method
 
 
 def snapshot_tree(source: Path, target: Path) -> str:
-    """Copy the directory tree `source` to the new `target`, hard-linking its
-    files where the filesystem allows, else copying them. Hard links survive
-    the source version directory's prune; the pack is treated as immutable, so
-    an in-place write to the source would still reach the snapshot. Returns
-    "hardlink" or "copy"."""
-    try:
-        shutil.copytree(source, target, copy_function=os.link)
-        return "hardlink"
-    except OSError:
-        shutil.rmtree(target, ignore_errors=True)
-        shutil.copytree(source, target, copy_function=shutil.copy2)
-        return "copy"
+    """Copy directory tree `source` to the new `target` via `psiv-native-verify`."""
+    answer = _run_root_exchange({
+        "operation": "run-root-snapshot-tree",
+        "source": str(Path(source)),
+        "target": str(Path(target)),
+    })
+    method = answer.get("method")
+    if method not in ("hardlink", "copy"):
+        raise GodotError(f"Rust native verifier answered with unknown snapshot method {method!r}")
+    return method
 
 
 @dataclass(frozen=True)
@@ -402,130 +369,61 @@ class RunRoot:
         remove_run_root(self.root, keep_record=True)
 
 
+def _run_root_from_record(record: dict) -> RunRoot:
+    root_value = record.get("root")
+    project_values = record.get("projects")
+    library_value = record.get("library")
+    digest_value = record.get("library_sha256")
+    if (not isinstance(root_value, str)
+            or not isinstance(project_values, list) or not project_values
+            or not all(isinstance(item, str) for item in project_values)
+            or not isinstance(library_value, str)
+            or not isinstance(digest_value, str)):
+        raise GodotError("Rust native verifier answered with a malformed run-root record")
+    return RunRoot(
+        Path(root_value),
+        tuple(Path(item) for item in project_values),
+        Path(library_value),
+        digest_value,
+        record,
+    )
+
+
 def create_run_root(root: Path, *, profile: str = "debug", projects: int = 1,
                     library: Path | None = None, pack: Path | None = None,
                     source: Path = ROOT) -> RunRoot:
     """Make a run root at `root`, a directory that must not exist yet.
 
-    `library` defaults to `source`'s built library for `profile`, `pack` to
-    `source`'s `runtime-pack`; a missing default pack makes no link (the game
-    reports it), while a named pack must exist. Raises `GodotError`."""
-    started = time.monotonic()
-    if projects < 1:
-        raise GodotError(f"a run root needs at least one project, not {projects}")
-    built = library_path(source, profile) if library is None else Path(library)
-    try:
-        built = built.resolve(strict=True)
-    except OSError as error:
-        raise GodotError(f"no built extension at {built}: {error}; build it first") from error
-    if pack is not None and not Path(pack).exists():
-        raise GodotError(f"no runtime pack at {pack}")
-    try:
-        files = repo_files(source, ("godot/*",))
-    except RepoFilesError as error:
-        raise GodotError(f"cannot list the project's files: {error}") from error
-    if "godot/project.godot" not in files:
-        raise GodotError(f"{source / 'godot'} holds no project.godot")
-    root = Path(root).absolute()
-    try:
-        root.mkdir(parents=True)
-    except OSError as error:
-        raise GodotError(f"cannot create the run root {root}: {error}") from error
-    try:
-        # A record first, so a run root that fails part-way is still one that
-        # `remove_run_root` (and `run --replace`) will remove.
-        (root / RUN_ROOT_RECORD).write_text(json.dumps({"root": str(root),
-                                                        "incomplete": True}) + "\n")
-        snapshot = library_path(root, profile)
-        snapshot.parent.mkdir(parents=True)
-        method = snapshot_file(built, snapshot)
-        snapshot.chmod(stat.S_IRUSR | stat.S_IXUSR | stat.S_IRGRP | stat.S_IXGRP
-                       | stat.S_IROTH | stat.S_IXOTH)
-        digest = sha256(snapshot)
-        pack_source = source / RUN_ROOT_PACK if pack is None else Path(pack)
-        pack_target = None
-        pack_copy = None
-        pack_sha = None
-        if pack is not None or pack_source.exists():
-            pack_target = os.path.realpath(pack_source)
-            if pack_source.is_symlink() or not pack_source.is_dir():
-                # A link to the current version (the atomic swap's output):
-                # resolved once, so a later swap cannot change what this run
-                # reads.
-                (root / RUN_ROOT_PACK).symlink_to(pack_target, target_is_directory=True)
-                pack_copy = "link"
-            else:
-                # A real directory becomes a link on its next atomic swap; a
-                # hard-link copy pins the bytes that exist now.
-                pack_copy = snapshot_tree(pack_source, root / RUN_ROOT_PACK)
-            # Hash what the run root holds, after the copy: a swap in between
-            # would otherwise leave the record naming the pack it did not copy.
-            copied_manifest = root / RUN_ROOT_PACK / "manifest.json"
-            pack_sha = sha256(copied_manifest) if copied_manifest.is_file() else None
-        made = []
-        for index in range(projects):
-            project = root / ("godot" if index == 0 else f"godot-{index}")
-            for name in files:
-                target = project / Path(name).relative_to("godot")
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source / name, target, follow_symlinks=True)
-            prepare(project)
-            made.append(project)
-    except BaseException as error:
-        remove_run_root(root)
-        if isinstance(error, OSError):
-            raise GodotError(f"cannot create the run root {root}: {error}") from error
-        raise
-    record = {
-        "root": str(root), "projects": [str(project) for project in made],
-        "profile": profile, "library": str(snapshot), "library_sha256": digest,
-        "library_source": str(built), "library_copy": method,
-        "pack": str(root / RUN_ROOT_PACK) if pack_target else None,
-        "pack_target": pack_target, "pack_copy": pack_copy, "pack_sha256": pack_sha,
-        "created_s": round(time.monotonic() - started, 3),
-    }
-    (root / RUN_ROOT_RECORD).write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
-    return RunRoot(root, tuple(made), snapshot, digest, record)
-
-
-#: What `create_run_root` puts in a run root besides its record: the project
-#: copies, the library snapshot's tree and the pack link.
-_RUN_ROOT_ENTRY = re.compile(r"\A(?:godot(?:-\d+)?|rust|" + re.escape(RUN_ROOT_PACK) + r")\Z")
+    Delegates to `psiv-native-verify` (`rust/psiv-native-verify/src/run_root.rs`).
+    Raises `GodotError`."""
+    if isinstance(projects, bool) or not isinstance(projects, int):
+        raise GodotError(f"projects must be an integer, not {projects!r}")
+    record = _run_root_exchange({
+        "operation": "run-root-create",
+        "root": str(Path(root)),
+        "profile": profile,
+        "projects": projects,
+        "library": None if library is None else str(Path(library)),
+        "pack": None if pack is None else str(Path(pack)),
+        "source": str(Path(source)),
+    })
+    return _run_root_from_record(record)
 
 
 def remove_run_root(root: Path, keep_record: bool = False) -> None:
-    """Remove what `create_run_root` made at `root`: the projects, the library
-    snapshot and the pack link, and (unless `keep_record`) `run-root.json` and
-    the directory. Anything else in it is left, and then the directory too.
-    Refuses a directory that is not a run root."""
-    root = Path(root)
-    if not (root / RUN_ROOT_RECORD).is_file():
-        raise GodotError(f"{root} is not a run root (no {RUN_ROOT_RECORD}); not removing it")
-    for entry in root.iterdir():
-        if not _RUN_ROOT_ENTRY.match(entry.name):
-            continue
-        if entry.is_dir() and not entry.is_symlink():
-            # The library snapshot is read-only, and a run may leave a
-            # read-only directory too (Godot's cache, a test's `0o555`):
-            # rmtree cannot unlink from a directory it cannot write.
-            for directory, _, _ in os.walk(entry):
-                os.chmod(directory, stat.S_IMODE(os.lstat(directory).st_mode) | stat.S_IRWXU)
-            shutil.rmtree(entry)
-        else:
-            entry.unlink()
-    if not keep_record:
-        left = sorted(entry.name for entry in root.iterdir()
-                      if entry.name != RUN_ROOT_RECORD)
-        if left:
-            raise GodotError(f"{root} holds files a run root does not make ({', '.join(left)}); "
-                             "removed the run root's own, left those and its record")
-        (root / RUN_ROOT_RECORD).unlink()
-        try:
-            root.rmdir()
-        except OSError as error:  # a file arrived after the check
-            (root / RUN_ROOT_RECORD).write_text(
-                json.dumps({"root": str(root), "incomplete": True}) + "\n")
-            raise GodotError(f"{root} gained files while being removed: {error}") from error
+    """Remove what `create_run_root` made at `root` via `psiv-native-verify`.
+
+    Refuses a directory that is not a run root and leaves any foreign files and
+    `run-root.json` intact."""
+    if not isinstance(keep_record, bool):
+        raise GodotError(f"keep_record must be a boolean, not {keep_record!r}")
+    answer = _run_root_exchange({
+        "operation": "run-root-remove",
+        "root": str(Path(root)),
+        "keep_record": keep_record,
+    })
+    if answer.get("removed") is not True:
+        raise GodotError("Rust native verifier answered without removal confirmation")
 
 
 def require() -> None:
@@ -612,8 +510,9 @@ def run_main(argv: list[str]) -> int:
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     root = args.dir or ROOT / "build" / "run-roots" / f"{stamp}-{os.getpid()}"
     try:
-        require()  # before the copy: a missing Godot must leave no run root
-        if args.replace and root.exists():
+        require()  # before any work: a missing Godot must leave no run root
+        prepare_run_root_helper()
+        if args.replace and os.path.lexists(root):
             remove_run_root(root)
         made = create_run_root(root, profile=args.profile, library=args.library)
     except GodotError as error:
@@ -678,6 +577,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         godot = resolve()
         if argv == ["prepare"]:
+            prepare_run_root_helper()
             ran = prepare()
             print(f"godot: {PROJECT.name}/ {'prepared' if ran else 'already prepared'}",
                   file=sys.stderr)

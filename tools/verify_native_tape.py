@@ -31,7 +31,8 @@ try:  # imported as `tools.verify_native_tape` by tests
     from tools.memory_policy import cadence_error, rss_verdict
     from tools.repo_files import repo_files
     from tools.godot import (GodotError, create_run_root, exit_leaks_binary, godot_command,
-                             logged_exit_leaks, require as require_godot)
+                             logged_exit_leaks, prepare_run_root_helper,
+                             require as require_godot)
 except ModuleNotFoundError:  # direct `python3 tools/verify_native_tape.py`
     from heavy_lock import GODOT as GODOT_CLASS, heavy_lock_path, hold_heavy_lock
     import memory_policy
@@ -39,7 +40,7 @@ except ModuleNotFoundError:  # direct `python3 tools/verify_native_tape.py`
     from memory_policy import cadence_error, rss_verdict
     from repo_files import repo_files
     from godot import (GodotError, create_run_root, exit_leaks_binary, godot_command,
-                       logged_exit_leaks, require as require_godot)
+                       logged_exit_leaks, prepare_run_root_helper, require as require_godot)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -283,6 +284,14 @@ def parser() -> argparse.ArgumentParser:
     return command
 
 
+def prepare_native_verifier() -> None:
+    """Resolve/build `psiv-native-verify` before reserving a Godot-only slot."""
+    try:
+        prepare_run_root_helper()
+    except GodotError as error:
+        parser().error(str(error))
+
+
 def prepare_memory_policy() -> None:
     """Resolve/build the policy before reserving a Godot-only slot."""
     try:
@@ -295,6 +304,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     if args.rss_bound_mb is not None or args.rss_probe_save is not None:
         prepare_memory_policy()
+    else:
+        prepare_native_verifier()
     with hold_heavy_lock(heavy_lock_path(ROOT), lock_class=GODOT_CLASS):
         return replay(args)
 

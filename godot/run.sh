@@ -18,7 +18,7 @@ if [ -f /tmp/psiv.pid ] && kill -0 "$(cat /tmp/psiv.pid)" 2>/dev/null; then
 fi
 # The Godot to run: PSIV_GODOT, else `godot` on PATH, at the pinned version.
 python3 tools/godot.py check || exit 1
-cargo build -p psiv-godot --manifest-path rust/Cargo.toml
+cargo build -p psiv-godot -p psiv-native-verify --manifest-path rust/Cargo.toml
 # The game runs from its own run root (tools/godot.py run): a prepared project
 # copy beside a snapshot of the library just built, so a later build never
 # touches the library the game has loaded; it is removed when the game exits.

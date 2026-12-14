@@ -914,6 +914,7 @@ class MainLocksTest(unittest.TestCase):
         self.assertEqual(len(builds), 1, builds)
         self.assertIn(["-p", "psiv-compare"], [builds[0][i:i + 2] for i in range(len(builds[0]))])
         self.assertIn(["-p", "psiv-godot"], [builds[0][i:i + 2] for i in range(len(builds[0]))])
+        self.assertIn(["-p", "psiv-native-verify"], [builds[0][i:i + 2] for i in range(len(builds[0]))])
 
     def test_no_build_takes_only_the_godot_slots(self):
         code, out = self.run_main(["--no-build", "--only", "title", "camp-root"])

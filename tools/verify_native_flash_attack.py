@@ -182,8 +182,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if not args.no_build:
         with hold_heavy_lock(lock_class=EXTENSION):
-            built = subprocess.run(["cargo", "build", "-p", "psiv-godot", "--manifest-path",
-                                    "rust/Cargo.toml"])
+            built = subprocess.run(["cargo", "build", "-p", "psiv-godot", "-p", "psiv-native-verify",
+                                    "--manifest-path", "rust/Cargo.toml"])
         if built.returncode != 0:
             return built.returncode
     expected = receipt_enemy_ids()

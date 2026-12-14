@@ -272,6 +272,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     if args.rss_bound_mb is not None:
         verify_native_tape.prepare_memory_policy()
+    else:
+        verify_native_tape.prepare_native_verifier()
     lock = verify_native_tape.heavy_lock_path(verify_native_tape.ROOT)
     with verify_native_tape.hold_heavy_lock(lock, lock_class=verify_native_tape.GODOT_CLASS):
         return verify_route(args)

@@ -214,10 +214,17 @@ class StartupTests(unittest.TestCase):
                 self.assertEqual(len([c for c in commands if c[:2] == ["cargo", "build"]]), 1)
 
     def test_tape_and_route_prepare_before_their_godot_hold(self):
-        for module, operation, argv in (
-            (verify_native_tape, "replay", ["--tape", "unused", "--out", "unused", "--rss-bound-mb", "8"]),
-            (verify_native_tape, "replay", ["--tape", "unused", "--out", "unused", "--rss-probe-save", "unused"]),
-            (verify_native_route, "verify_route", ["--run-dir", "unused", "--out", "unused", "--rss-bound-mb", "8"]),
+        for module, operation, argv, hook in (
+            (verify_native_tape, "replay", ["--tape", "unused", "--out", "unused", "--rss-bound-mb", "8"],
+             "prepare_memory_policy"),
+            (verify_native_tape, "replay", ["--tape", "unused", "--out", "unused", "--rss-probe-save", "unused"],
+             "prepare_memory_policy"),
+            (verify_native_route, "verify_route", ["--run-dir", "unused", "--out", "unused", "--rss-bound-mb", "8"],
+             "prepare_memory_policy"),
+            (verify_native_tape, "replay", ["--tape", "unused", "--out", "unused"],
+             "prepare_native_verifier"),
+            (verify_native_route, "verify_route", ["--run-dir", "unused", "--out", "unused"],
+             "prepare_native_verifier"),
         ):
             events = []
             def prepare():
@@ -225,8 +232,8 @@ class StartupTests(unittest.TestCase):
             def hold(*args, **kwargs):
                 events.append("hold")
                 return mock.MagicMock()
-            with self.subTest(module=module.__name__), \
-                    mock.patch.object(verify_native_tape, "prepare_memory_policy", side_effect=prepare), \
+            with self.subTest(module=module.__name__, hook=hook), \
+                    mock.patch.object(verify_native_tape, hook, side_effect=prepare), \
                     mock.patch.object(verify_native_tape, "hold_heavy_lock", side_effect=hold), \
                     mock.patch.object(module, operation, return_value=0):
                 self.assertEqual(module.main(argv), 0)
