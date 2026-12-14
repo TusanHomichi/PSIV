@@ -37,12 +37,33 @@ use super::{Frame, FrameMode, Mode, Session};
 #[derive(Debug, Default)]
 pub(crate) struct GameOverMode {
     frames: u16,
+    /// Battle sequence number when this defeat began from a battle; `None` for
+    /// a field defeat.
+    battle_sequence: Option<u32>,
 }
 
 impl GameOverMode {
-    /// The fade, at its first frame.
+    /// The fade, at its first frame, from a field defeat.
     pub(crate) fn new() -> GameOverMode {
-        GameOverMode { frames: 0 }
+        GameOverMode {
+            frames: 0,
+            battle_sequence: None,
+        }
+    }
+
+    /// The fade, at its first frame, from battle `sequence`'s defeat.
+    pub(crate) fn from_battle(sequence: u32) -> GameOverMode {
+        GameOverMode {
+            frames: 0,
+            battle_sequence: Some(sequence),
+        }
+    }
+
+    /// `(battle_sequence, fade_frame)` matching the latest emitted
+    /// [`GameOverFrame::frames`] when this defeat began in battle.
+    pub(crate) fn battle_defeat(&self) -> Option<(u32, u16)> {
+        self.battle_sequence
+            .map(|sequence| (sequence, self.frames.saturating_sub(1)))
     }
 
     /// One fade frame. `frames` counts from 0; the title returns on the frame
@@ -58,6 +79,18 @@ impl GameOverMode {
 }
 
 impl Session {
+    /// When the active defeat fade began in battle, returns
+    /// `(battle_sequence, fade_frame)` matching the latest
+    /// [`GameOverFrame::frames`]. Returns `None` outside game over or on a
+    /// field defeat.
+    #[must_use]
+    pub fn battle_game_over(&self) -> Option<(u32, u16)> {
+        match &self.mode {
+            Mode::GameOver(mode) => mode.battle_defeat(),
+            _ => None,
+        }
+    }
+
     /// One frame of the defeat fade.
     ///
     /// Nothing else runs: the runtime's tick refuses while `game_over` is up,

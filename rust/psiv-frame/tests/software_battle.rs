@@ -13,8 +13,10 @@
 //!   through title restore.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
-use psiv_data::{BattleFiles, GameData, PackOverlay};
+use psiv_core::battle::{BattleEvent, FighterId};
+use psiv_data::{BattleFiles, GameData, PackOverlay, parse_scene_script};
 use psiv_frame::animation::FieldAnimation;
 use psiv_frame::battle::art::Pictures;
 use psiv_frame::battle::setup::BattleSetup;
@@ -24,7 +26,7 @@ use psiv_frame::scene::SceneVisuals;
 use psiv_frame::software::{Renderer, Unsupported};
 use psiv_frame::surface::{Sheet, Surface};
 use psiv_frame::{Coverage, HEIGHT, Rect, WIDTH};
-use psiv_runtime::{BattleFrame, BattleStart, Button, Pad, RuntimeEvent, Session};
+use psiv_runtime::{BattleFrame, BattleStart, BattleTimeline, Button, Pad, RuntimeEvent, Session};
 
 const FULL: Rect = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
 
@@ -399,29 +401,41 @@ fn render_battle_enforces_stage_identity_loading_transitions_overlays_and_bare_r
     skip_animation.display.clear();
 
     // Plain field is refused by render_battle (never falls back to field).
-    assert_eq!(
-        renderer.render_battle(&session, &stage, animation.display),
-        Err(Unsupported::Mode("field"))
-    );
+    {
+        let (_, field_obs) = stage.observe_battle(&assets, &session, None, None);
+        assert_eq!(
+            renderer.render_battle(&field_obs, animation.display),
+            Err(Unsupported::Mode("field"))
+        );
+    }
 
     // Camp mode is refused even on a field session.
     let (_, mut camp_session) = sandbox_session(true);
     assert!(camp_session.open_camp_menu());
-    assert_eq!(
-        renderer.render_battle(&camp_session, &stage, animation.display),
-        Err(Unsupported::Mode("camp"))
-    );
+    {
+        let (_, camp_obs) = stage.observe_battle(&assets, &camp_session, None, None);
+        assert_eq!(
+            renderer.render_battle(&camp_obs, animation.display),
+            Err(Unsupported::Mode("camp"))
+        );
+    }
 
     session.debug_encounter_entry(0);
     skip_session.debug_encounter_entry(0);
 
     let mut saw_pre_load_screen = false;
     let mut load_frames = 0usize;
-    let mut checked_stale_load = false;
-    let mut checked_handoff_mismatch = false;
+    let mut checked_unconfigured_load = false;
+    let mut checked_missing_load_enemy = false;
+    let mut checked_mismatched_battle_during_load = false;
     let mut stale_above_windows_display = FieldDisplay::default();
     let mut surface = Surface::default();
     let mut ready_frame = None;
+    let missing_assets = MissingEnemyPictures {
+        overlay: overlay.clone(),
+    };
+    let mut missing_load_stage = Stage::load(&overlay, session.runtime().dialogue_pack()).unwrap();
+    let mut unconfigured_load_stage = Stage::default();
 
     for _ in 0..240 {
         let activity = Some(session.activity());
@@ -441,11 +455,12 @@ fn render_battle_enforces_stage_identity_loading_transitions_overlays_and_bare_r
                 renderer.render(&session),
                 Err(Unsupported::Overlay("a battle's entry screen"))
             );
+            let (step, pre_obs) =
+                stage.observe_battle(&assets, &session, frame.battle, frame.game_over);
             assert_eq!(
-                renderer.render_battle(&session, &stage, animation.display),
+                renderer.render_battle(&pre_obs, animation.display),
                 Err(Unsupported::Overlay("a battle's entry screen"))
             );
-            let step = stage.observe_session(&assets, &session, frame.battle, frame.game_over);
             let skip_step = skip_stage.observe_session(
                 &skip_assets,
                 &skip_session,
@@ -456,35 +471,48 @@ fn render_battle_enforces_stage_identity_loading_transitions_overlays_and_bare_r
             continue;
         }
 
-        if let Some(current_load) = load_view {
+        if load_view.is_some() {
             assert!(!yielded_field);
             // Bare Session snapshot still refuses loading frames.
             assert_eq!(
                 renderer.render(&session),
                 Err(Unsupported::Overlay("a battle's entry screen"))
             );
-            // Before observing, an inactive stage or one holding an earlier
-            // load snapshot must be refused (settled hold frames repeat the same view).
-            if stage.loading_view() != Some(current_load) {
+            if !checked_unconfigured_load {
+                let (_, bad_obs) =
+                    unconfigured_load_stage.observe_battle(&assets, &session, None, None);
                 assert!(matches!(
-                    renderer.render_battle(&session, &stage, animation.display),
+                    renderer.render_battle(&bad_obs, animation.display),
                     Err(Unsupported::Stage(_))
                 ));
-                if load_frames > 0 {
-                    checked_stale_load = true;
-                }
+                checked_unconfigured_load = true;
             }
-        } else if frame.battle.is_some() && stage.loading() {
-            // Session has handed off to active battle while stage is still in loading phase.
-            assert!(matches!(
-                renderer.render_battle(&session, &stage, animation.display),
-                Err(Unsupported::Stage(_))
-            ));
-            checked_handoff_mismatch = true;
+            if !checked_missing_load_enemy {
+                let (missing_load_step, missing_load_obs) =
+                    missing_load_stage.observe_battle(&missing_assets, &session, None, None);
+                assert!(missing_load_step.updated);
+                assert!(missing_load_obs.stage().drawable());
+                assert!(matches!(
+                    renderer.render_battle(&missing_load_obs, animation.display),
+                    Err(Unsupported::Stage(_))
+                ));
+                checked_missing_load_enemy = true;
+            }
+            if !checked_mismatched_battle_during_load {
+                let mut bogus = Stage::load(&overlay, session.runtime().dialogue_pack()).unwrap();
+                let (_, bogus_obs) =
+                    bogus.observe_battle(&assets, &session, Some(BattleFrame::default()), None);
+                assert!(matches!(
+                    renderer.render_battle(&bogus_obs, animation.display),
+                    Err(Unsupported::Stage(_))
+                ));
+                checked_mismatched_battle_during_load = true;
+            }
         }
 
-        let step = stage.observe_session(&assets, &session, frame.battle, frame.game_over);
-        let skip_step = skip_stage.observe_session(
+        let (step, observed) =
+            stage.observe_battle(&assets, &session, frame.battle, frame.game_over);
+        let (skip_step, skip_observed) = skip_stage.observe_battle(
             &skip_assets,
             &skip_session,
             skip_frame.battle,
@@ -496,51 +524,87 @@ fn render_battle_enforces_stage_identity_loading_transitions_overlays_and_bare_r
             load_frames += 1;
             // Unreconciled AboveWindows entry cover must be refused even when stage is loaded.
             assert_eq!(
-                renderer.render_battle(&session, &stage, stale_above_windows_display),
+                renderer.render_battle(&observed, stale_above_windows_display),
                 Err(Unsupported::Overlay("a battle entry cover"))
             );
             let before = session_snapshot(&session);
-            let clocks = stage.overlay_clocks();
+            let clocks = observed.stage().overlay_clocks();
             let drawn = renderer
-                .render_battle(&session, &stage, animation.display)
+                .render_battle(&observed, animation.display)
                 .expect("observed load frame draws");
             let repeated = renderer
-                .render_battle(&session, &stage, animation.display)
+                .render_battle(&observed, animation.display)
                 .expect("repeated load frame draws");
             assert_eq!(drawn, repeated);
             assert_eq!(before, session_snapshot(&session));
-            assert_eq!(stage.overlay_clocks(), clocks);
+            assert_eq!(observed.stage().overlay_clocks(), clocks);
             drawn.covered(FULL).expect("load frame covers 320x224");
             assert!(matches!(
                 drawn.covered(Rect::new(312, 216, 16, 16)),
                 Err(Coverage::Outside(_))
             ));
-            stage.draw(&mut surface).unwrap();
+            observed.stage().draw(&mut surface).unwrap();
             assert_eq!(drawn.rgb(), surface.layer().rgb());
         } else if session.battle_active() {
             assert!(!yielded_field);
             // Bare Session snapshot still refuses active battles.
             assert_eq!(renderer.render(&session), Err(Unsupported::Mode("battle")));
             let before = session_snapshot(&session);
-            let clocks = stage.overlay_clocks();
+            let clocks = observed.stage().overlay_clocks();
             let drawn = renderer
-                .render_battle(&session, &stage, animation.display)
+                .render_battle(&observed, animation.display)
                 .expect("observed battle frame draws");
             let repeated = renderer
-                .render_battle(&session, &stage, animation.display)
+                .render_battle(&observed, animation.display)
                 .expect("repeated battle frame draws");
             assert_eq!(drawn, repeated);
             assert_eq!(before, session_snapshot(&session));
-            assert_eq!(stage.overlay_clocks(), clocks);
+            assert_eq!(observed.stage().overlay_clocks(), clocks);
             drawn.covered(FULL).expect("battle frame covers 320x224");
-            stage.draw(&mut surface).unwrap();
+            observed.stage().draw(&mut surface).unwrap();
             assert_eq!(drawn.rgb(), surface.layer().rgb());
 
-            if stage.view().is_some_and(|view| view.ready) {
+            if observed.stage().view().is_some_and(|view| view.ready) {
                 let skipped = renderer
-                    .render_battle(&skip_session, &skip_stage, skip_animation.display)
+                    .render_battle(&skip_observed, skip_animation.display)
                     .expect("skipped-draw control draws identically");
                 assert_eq!(drawn, skipped);
+
+                // Display-plane layering over active battle on the same observed handle:
+                // 1. Field-plane cover (SceneStart, solid black at age 0, z 25 < 100) sits behind battle.
+                let mut field_cover = FieldDisplay::default();
+                field_cover.scene_start(0x8001, false);
+                assert_eq!(
+                    renderer
+                        .render_battle(&observed, field_cover)
+                        .expect("field-plane cover stays behind battle"),
+                    drawn
+                );
+
+                // 2. Scene-plane cover (SceneFadeOut at age 1, z 600 > 100) darkens battle by 6/7.
+                let mut scene_cover_anim = FieldAnimation::default();
+                let mut cover_scene = SceneVisuals::default();
+                scene_cover_anim.event(session.runtime(), &RuntimeEvent::TeleportFadeOut);
+                scene_cover_anim.begin_tick(&mut cover_scene, Some(session.activity()));
+                let darkened = renderer
+                    .render_battle(&observed, scene_cover_anim.display)
+                    .expect("scene-plane fade draws over battle");
+                let expected_darkened: Vec<u8> = drawn
+                    .rgb()
+                    .iter()
+                    .map(|&v| ((u16::from(v) * 6 + 3) / 7) as u8)
+                    .collect();
+                assert_eq!(darkened.rgb(), expected_darkened);
+                assert_ne!(darkened.rgb(), drawn.rgb());
+
+                // 3. Field poison flash over battle is refused.
+                let mut poison_anim = FieldAnimation::default();
+                poison_anim.event(session.runtime(), &RuntimeEvent::FieldPoisonFlash);
+                assert_eq!(
+                    renderer.render_battle(&observed, poison_anim.display),
+                    Err(Unsupported::Overlay("a field poison flash over battle"))
+                );
+
                 ready_frame = Some(drawn);
                 break;
             }
@@ -549,52 +613,22 @@ fn render_battle_enforces_stage_identity_loading_transitions_overlays_and_bare_r
 
     assert!(saw_pre_load_screen);
     assert!(load_frames >= 14);
-    assert!(checked_stale_load);
-    assert!(checked_handoff_mismatch);
-    let ready_frame = ready_frame.expect("reached command-ready battle screen");
+    assert!(checked_unconfigured_load);
+    assert!(checked_missing_load_enemy);
+    assert!(checked_mismatched_battle_during_load);
+    let _ready_frame = ready_frame.expect("reached command-ready battle screen");
 
-    // Display-plane layering over active battle:
-    // 1. Field-plane cover (SceneStart, solid black at age 0, z 25 < 100) sits behind battle.
-    let mut field_cover = FieldDisplay::default();
-    field_cover.scene_start(0x8001, false);
-    assert_eq!(
-        renderer
-            .render_battle(&session, &stage, field_cover)
-            .expect("field-plane cover stays behind battle"),
-        ready_frame
-    );
-
-    // 2. Scene-plane cover (SceneFadeOut at age 1, z 600 > 100) darkens battle by 6/7.
-    let mut scene_cover_anim = FieldAnimation::default();
-    let mut cover_scene = SceneVisuals::default();
-    scene_cover_anim.event(session.runtime(), &RuntimeEvent::TeleportFadeOut);
-    scene_cover_anim.begin_tick(&mut cover_scene, Some(session.activity()));
-    let darkened = renderer
-        .render_battle(&session, &stage, scene_cover_anim.display)
-        .expect("scene-plane fade draws over battle");
-    let expected_darkened: Vec<u8> = ready_frame
-        .rgb()
-        .iter()
-        .map(|&v| ((u16::from(v) * 6 + 3) / 7) as u8)
-        .collect();
-    assert_eq!(darkened.rgb(), expected_darkened);
-    assert_ne!(darkened.rgb(), ready_frame.rgb());
-
-    // 3. Field poison flash over battle is refused.
-    let mut poison_anim = FieldAnimation::default();
-    poison_anim.event(session.runtime(), &RuntimeEvent::FieldPoisonFlash);
-    assert_eq!(
-        renderer.render_battle(&session, &stage, poison_anim.display),
-        Err(Unsupported::Overlay("a field poison flash over battle"))
-    );
-
-    // Title mode is refused even when passed an active, drawable battle Stage.
+    // Title mode is refused by render_battle.
     let title_data = GameData::load(&psiv_testkit::sandbox_pack()).unwrap();
     let title_session = Session::start(title_data).power_on().unwrap();
-    assert_eq!(
-        renderer.render_battle(&title_session, &stage, FieldDisplay::default()),
-        Err(Unsupported::Mode("title"))
-    );
+    {
+        let mut title_stage = Stage::default();
+        let (_, title_obs) = title_stage.observe_battle(&assets, &title_session, None, None);
+        assert_eq!(
+            renderer.render_battle(&title_obs, FieldDisplay::default()),
+            Err(Unsupported::Mode("title"))
+        );
+    }
     renderer
         .render(&title_session)
         .expect("title mode still renders through Renderer::render")
@@ -602,10 +636,14 @@ fn render_battle_enforces_stage_identity_loading_transitions_overlays_and_bare_r
         .unwrap();
 
     // Inactive and active-but-unobserved (non-drawable) stages are refused.
-    assert!(matches!(
-        renderer.render_battle(&session, &Stage::default(), FieldDisplay::default()),
-        Err(Unsupported::Stage(_))
-    ));
+    {
+        let mut inactive = Stage::default();
+        let (_, obs) = inactive.observe_battle(&assets, &session, None, None);
+        assert!(matches!(
+            renderer.render_battle(&obs, FieldDisplay::default()),
+            Err(Unsupported::Stage(_))
+        ));
+    }
     let mut unobserved = Stage::load(&overlay, session.runtime().dialogue_pack()).unwrap();
     let setup = BattleSetup::from_start(
         session.battle_files().unwrap(),
@@ -615,56 +653,75 @@ fn render_battle_enforces_stage_identity_loading_transitions_overlays_and_bare_r
     .unwrap();
     unobserved.begin(&assets, &setup).unwrap();
     assert!(unobserved.active() && !unobserved.drawable());
-    assert!(matches!(
-        renderer.render_battle(&session, &unobserved, FieldDisplay::default()),
-        Err(Unsupported::Stage(_))
-    ));
+    {
+        let (_, obs) = unobserved.observe_battle(&assets, &session, None, None);
+        assert!(matches!(
+            renderer.render_battle(&obs, FieldDisplay::default()),
+            Err(Unsupported::Stage(_))
+        ));
+    }
 
     // Rejected battle frame invalidates drawability and is refused by render_battle.
     let mut rejected = Stage::load(&overlay, session.runtime().dialogue_pack()).unwrap();
     rejected.begin(&assets, &setup).unwrap();
-    assert!(rejected.observe(&assets, BattleFrame::default()).is_err());
-    assert!(matches!(
-        renderer.render_battle(&session, &rejected, FieldDisplay::default()),
-        Err(Unsupported::Stage(_))
-    ));
+    {
+        let (rej_step, obs) =
+            rejected.observe_battle(&assets, &session, Some(BattleFrame::default()), None);
+        assert_eq!(rej_step.error.as_deref(), Some("no battle view"));
+        assert!(!obs.stage().drawable());
+        assert!(matches!(
+            renderer.render_battle(&obs, FieldDisplay::default()),
+            Err(Unsupported::Stage(_))
+        ));
+    }
 
     // Missing visible enemy art on a lenient stage is refused instead of silently omitted.
-    let missing_assets = MissingEnemyPictures {
-        overlay: overlay.clone(),
-    };
     let mut missing_enemy_stage = Stage::load(&overlay, session.runtime().dialogue_pack()).unwrap();
     let (_, mut missing_session) = sandbox_session(true);
     let missing_start = missing_session.debug_battle(0);
-    let missing_step =
-        missing_enemy_stage.observe_battle_frame(&missing_assets, &missing_session, missing_start);
-    assert!(missing_step.updated);
-    assert!(missing_enemy_stage.drawable());
-    assert!(matches!(
-        renderer.render_battle(
+    {
+        let (missing_step, missing_obs) = missing_enemy_stage.observe_battle(
+            &missing_assets,
             &missing_session,
-            &missing_enemy_stage,
-            FieldDisplay::default(),
-        ),
-        Err(Unsupported::Stage(_))
-    ));
+            Some(missing_start),
+            None,
+        );
+        assert!(missing_step.updated);
+        assert!(missing_obs.stage().drawable());
+        assert!(matches!(
+            renderer.render_battle(&missing_obs, FieldDisplay::default()),
+            Err(Unsupported::Stage(_))
+        ));
+    }
 
     // Mismatched formation stage (formation 0 stage vs formation 1 session) is refused.
     let (_, mut formation1_session) = sandbox_session(true);
     let _ = formation1_session.debug_battle(1);
+    let formation1_frame = formation1_session.frame(Pad::NEUTRAL);
     assert!(formation1_session.battle_active());
-    assert!(matches!(
-        renderer.render_battle(&formation1_session, &stage, FieldDisplay::default()),
-        Err(Unsupported::Stage(_))
-    ));
+    {
+        let (_, mismatch_obs) = stage.observe_battle(
+            &assets,
+            &formation1_session,
+            formation1_frame.battle,
+            formation1_frame.game_over,
+        );
+        assert!(matches!(
+            renderer.render_battle(&mismatch_obs, FieldDisplay::default()),
+            Err(Unsupported::Stage(_))
+        ));
+    }
 
-    // After aborting back to field, even the still-drawable battle stage is refused as field mode.
+    // After aborting back to field, render_battle refuses field mode.
     session.abort_battle();
     assert!(!session.battle_active());
-    assert_eq!(
-        renderer.render_battle(&session, &stage, FieldDisplay::default()),
-        Err(Unsupported::Mode("field"))
-    );
+    {
+        let (_, field_obs) = stage.observe_battle(&assets, &session, None, None);
+        assert_eq!(
+            renderer.render_battle(&field_obs, FieldDisplay::default()),
+            Err(Unsupported::Mode("field"))
+        );
+    }
     let restored_field = animation.sample(&session, None);
     renderer
         .render_field(&restored_field, &overlay)
@@ -717,11 +774,12 @@ fn render_battle_holds_defeat_page_through_game_over_fade_until_title_restore() 
         build_run();
 
     // Also keep an active non-holding stage to prove game-over requires holding_game_over().
-    let (_, _, non_holding_stage, _, _) = build_run();
+    let (_, _, mut non_holding_stage, _, _) = build_run();
 
     // Drive COMD -> Attack until Robin is defeated and game-over hold starts.
     let mut press_toggle = false;
-    let mut entered_game_over = false;
+    let mut held = None;
+    let mut clocks_at_defeat = Vec::new();
     for _ in 0..800 {
         let pad = if stage.view().is_some_and(|view| view.ready) {
             press_toggle = !press_toggle;
@@ -739,8 +797,9 @@ fn render_battle_holds_defeat_page_through_game_over_fade_until_title_restore() 
         let skip_frame = skip_session.frame(pad);
         let yielded_field = animation.observe(&session, &frame).is_some();
         let _ = skip_animation.observe(&skip_session, &skip_frame);
-        let step = stage.observe_session(&assets, &session, frame.battle, frame.game_over);
-        let skip_step = skip_stage.observe_session(
+        let (step, observed) =
+            stage.observe_battle(&assets, &session, frame.battle, frame.game_over);
+        let (skip_step, skip_observed) = skip_stage.observe_battle(
             &skip_assets,
             &skip_session,
             skip_frame.battle,
@@ -750,50 +809,66 @@ fn render_battle_holds_defeat_page_through_game_over_fade_until_title_restore() 
         assert!(!yielded_field);
 
         if session.game_over_active() {
-            entered_game_over = true;
             assert!(!step.closed);
             assert!(step.updated);
-            assert!(stage.holding_game_over());
-            assert_eq!(stage.driver(Some(&session)), BattleDriver::GameOverHold);
+            assert!(observed.stage().holding_game_over());
+            assert_eq!(
+                observed.stage().driver(Some(&session)),
+                BattleDriver::GameOverHold
+            );
+
+            // Frame 0 of game over draws the un-darkened held defeat page.
+            clocks_at_defeat = observed.stage().overlay_clocks();
+            let frame0 = renderer
+                .render_battle(&observed, animation.display)
+                .expect("defeat hold draws at fade frame 0");
+            frame0.covered(FULL).unwrap();
+            let mut raw_surface = Surface::default();
+            observed.stage().draw(&mut raw_surface).unwrap();
+            assert_eq!(frame0.rgb(), raw_surface.layer().rgb());
+            assert!(
+                frame0.rgb().iter().any(|&b| b != 0),
+                "held defeat page has non-black pixels"
+            );
+            assert_eq!(
+                renderer
+                    .render_battle(&observed, animation.display)
+                    .unwrap(),
+                frame0
+            );
+            assert_eq!(
+                renderer
+                    .render_battle(&skip_observed, skip_animation.display)
+                    .unwrap(),
+                frame0
+            );
+            assert_eq!(observed.stage().overlay_clocks(), clocks_at_defeat);
+            held = Some(frame0);
             break;
         }
     }
-    assert!(entered_game_over, "lethal enemy must defeat the party");
+    let held = held.expect("lethal enemy must defeat the party");
 
     // Bare snapshot and inactive/non-holding stages are refused during game over.
     assert_eq!(
         renderer.render(&session),
         Err(Unsupported::Mode("game over"))
     );
-    assert_eq!(
-        renderer.render_battle(&session, &Stage::default(), animation.display),
-        Err(Unsupported::Mode("game over"))
-    );
-    assert_eq!(
-        renderer.render_battle(&session, &non_holding_stage, animation.display),
-        Err(Unsupported::Mode("game over"))
-    );
-
-    // Frame 0 of game over draws the un-darkened held defeat page.
-    let clocks_at_defeat = stage.overlay_clocks();
-    let held = renderer
-        .render_battle(&session, &stage, animation.display)
-        .expect("defeat hold draws at fade frame 0");
-    held.covered(FULL).unwrap();
-    let mut raw_surface = Surface::default();
-    stage.draw(&mut raw_surface).unwrap();
-    assert_eq!(held.rgb(), raw_surface.layer().rgb());
-    assert!(
-        held.rgb().iter().any(|&b| b != 0),
-        "held defeat page has non-black pixels"
-    );
-    assert_eq!(
-        renderer
-            .render_battle(&session, &stage, animation.display)
-            .unwrap(),
-        held
-    );
-    assert_eq!(stage.overlay_clocks(), clocks_at_defeat);
+    {
+        let mut inactive = Stage::default();
+        let (_, obs) = inactive.observe_battle(&assets, &session, None, None);
+        assert_eq!(
+            renderer.render_battle(&obs, animation.display),
+            Err(Unsupported::Mode("game over"))
+        );
+    }
+    {
+        let (_, obs) = non_holding_stage.observe_battle(&assets, &session, None, None);
+        assert_eq!(
+            renderer.render_battle(&obs, animation.display),
+            Err(Unsupported::Mode("game over"))
+        );
+    }
 
     // Frames 1..=13 step the 7-level retail SceneFadeOut without advancing stage clocks.
     for fade_tick in 1..=13u16 {
@@ -803,8 +878,9 @@ fn render_battle_holds_defeat_page_through_game_over_fade_until_title_restore() 
         let skip_frame = skip_session.frame(Pad::NEUTRAL);
         assert!(animation.observe(&session, &frame).is_none());
         assert!(skip_animation.observe(&skip_session, &skip_frame).is_none());
-        let step = stage.observe_session(&assets, &session, frame.battle, frame.game_over);
-        let skip_step = skip_stage.observe_session(
+        let (step, observed) =
+            stage.observe_battle(&assets, &session, frame.battle, frame.game_over);
+        let (skip_step, skip_observed) = skip_stage.observe_battle(
             &skip_assets,
             &skip_session,
             skip_frame.battle,
@@ -812,11 +888,11 @@ fn render_battle_holds_defeat_page_through_game_over_fade_until_title_restore() 
         );
         assert_eq!(step, skip_step);
         assert!(!step.closed && !step.updated);
-        assert!(stage.holding_game_over());
-        assert_eq!(stage.overlay_clocks(), clocks_at_defeat);
+        assert!(observed.stage().holding_game_over());
+        assert_eq!(observed.stage().overlay_clocks(), clocks_at_defeat);
 
         let faded = renderer
-            .render_battle(&session, &stage, animation.display)
+            .render_battle(&observed, animation.display)
             .expect("mid-fade defeat hold draws");
         faded.covered(FULL).unwrap();
         let level = fade_tick.div_ceil(2).min(7);
@@ -828,15 +904,15 @@ fn render_battle_holds_defeat_page_through_game_over_fade_until_title_restore() 
         assert_eq!(faded.rgb(), expected, "game-over fade tick {fade_tick}");
         assert_eq!(
             renderer
-                .render_battle(&session, &stage, animation.display)
+                .render_battle(&observed, animation.display)
                 .unwrap(),
             faded
         );
-        assert_eq!(stage.overlay_clocks(), clocks_at_defeat);
+        assert_eq!(observed.stage().overlay_clocks(), clocks_at_defeat);
         if matches!(fade_tick, 7 | 13) {
             assert_eq!(
                 renderer
-                    .render_battle(&skip_session, &skip_stage, skip_animation.display)
+                    .render_battle(&skip_observed, skip_animation.display)
                     .unwrap(),
                 faded
             );
@@ -847,8 +923,8 @@ fn render_battle_holds_defeat_page_through_game_over_fade_until_title_restore() 
         }
     }
 
-    // Frame 14 restores the title: render_battle refuses title (even before stage reset),
-    // stage closes on observe_session, and Renderer::render draws the restored title.
+    // Frame 14 restores the title: stage closes on observe_battle, render_battle
+    // refuses title, and Renderer::render draws the restored title.
     animation.begin_tick(&mut scene, Some(session.activity()));
     let final_frame = session.frame(Pad::NEUTRAL);
     assert!(
@@ -858,17 +934,13 @@ fn render_battle_holds_defeat_page_through_game_over_fade_until_title_restore() 
     );
     assert!(session.title().is_some());
     assert!(animation.observe(&session, &final_frame).is_none());
-    assert_eq!(
-        renderer.render_battle(&session, &stage, animation.display),
-        Err(Unsupported::Mode("title"))
-    );
-    let close_step =
-        stage.observe_session(&assets, &session, final_frame.battle, final_frame.game_over);
+    let (close_step, title_obs) =
+        stage.observe_battle(&assets, &session, final_frame.battle, final_frame.game_over);
     assert!(close_step.closed);
-    assert!(!stage.active());
-    assert!(!stage.holding_game_over());
+    assert!(!title_obs.stage().active());
+    assert!(!title_obs.stage().holding_game_over());
     assert_eq!(
-        renderer.render_battle(&session, &stage, animation.display),
+        renderer.render_battle(&title_obs, animation.display),
         Err(Unsupported::Mode("title"))
     );
     renderer
@@ -877,3 +949,6 @@ fn render_battle_holds_defeat_page_through_game_over_fade_until_title_restore() 
         .covered(FULL)
         .unwrap();
 }
+
+#[path = "software_battle/identity.rs"]
+mod identity;

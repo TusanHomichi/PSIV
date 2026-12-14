@@ -81,6 +81,12 @@ impl MacroWindow {
             slots: self.slots.clone(),
         }
     }
+
+    /// Zero-allocation identity check against a previously produced
+    /// [`MenuView::Macros`].
+    pub(crate) fn matches_view(&self, cursor: usize, slots: &[MacroSlotView]) -> bool {
+        cursor == self.cursor.min(MACRO_COUNT - 1) && slots == self.slots.as_slice()
+    }
 }
 
 pub(crate) fn macro_is_empty(record: &MacroRecord) -> bool {

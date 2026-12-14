@@ -243,6 +243,17 @@ impl VehicleWindow {
             slots,
         }
     }
+
+    /// Zero-allocation identity check against a previously produced
+    /// [`MenuView::VehicleSkills`].
+    pub(crate) fn matches_view(
+        self,
+        cursor: usize,
+        visited: [bool; VEHICLE_SKILL_ROWS],
+        slots: &[SkillSlotView],
+    ) -> bool {
+        cursor == self.cursor.min(slots.len().saturating_sub(1)) && visited == self.visited
+    }
 }
 
 /// The mounted record's skill rows, read live from the battle roster.

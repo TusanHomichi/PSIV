@@ -285,15 +285,20 @@ surface and cannot leave the preceding frame drawable. `software_battle.rs`
 exercises this session-driven lifecycle against the committed MIT sandbox pack.
 
 `Renderer::render_battle` composes an observed battle, entry load or defeat
-game-over hold into a 320×224 `Frame` from `Session`, its owned `&Stage` and
-`FieldDisplay` without mutating the session or stepping any clock. Bare
-`Renderer::render` still refuses battles, entry covers and game over.
-`render_battle` enforces active, drawable stage identity (matching loading
-snapshot, vehicle mode, party/enemy roster and visible enemy bodies), refuses
-non-battle modes, pre-load entry covers, panel cutscenes and field poison
-flashes, ignores lower field-plane covers behind the opaque battle plane, and
-applies scene-plane covers (including the 14-frame defeat `SceneFadeOut` until
-title restore) and game-over `display_off_colour` in client layer order.
+game-over hold into a 320×224 `Frame` from an observation-bound
+`ObservedBattle` (returned by `Stage::observe_battle`, borrowing `Session` and
+`Stage` together) and `FieldDisplay` without mutating the session or stepping
+any clock. Bare `Renderer::render` still refuses battles, entry covers and game
+over. `render_battle` enforces continuous session-to-stage observation identity
+(matching `BattleIdentity`, live `BattleMode` view, loading snapshot,
+map/background/vehicle setup, battle-defeat sequence and visible enemy bodies
+during both loading and active battle), allows event-battle loading and battle
+planes launched from panel cutscenes (`RunEventBattle` / `GameMode_LoadBattle`
+replaces VRAM/CRAM), refuses non-battle modes, pre-load entry bands/screens,
+field panel cutscenes and field poison flashes, ignores lower field-plane
+covers behind the opaque battle plane, and applies scene-plane covers
+(including the 14-frame defeat `SceneFadeOut` until title restore) and
+game-over `display_off_colour` in client layer order.
 
 The third command also compares all 71,680 pixels of that idle screen.
 Omitting any party member breaks the comparison. The fourth checks the

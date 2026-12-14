@@ -10,10 +10,49 @@
 //! the final page under a defeat's game-over fade until the title returns.
 
 use psiv_data::BattleFiles;
-use psiv_runtime::{BattleFrame, BattleLoadView, BattleStart, GameOverFrame, Runtime, Session};
+use psiv_runtime::{
+    BattleFrame, BattleIdentity, BattleLoadView, BattleStart, GameOverFrame, Runtime, Session,
+};
 
 use super::{Source, Stage};
 use crate::battle::setup::BattleSetup;
+
+/// Which battle presentation phase was established on the current observation
+/// of a [`Session`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ObservedPhase {
+    None,
+    Loading,
+    Active,
+    GameOverHold,
+}
+
+/// A battle, entry load or defeat game-over hold observed together with its
+/// [`Session`].
+///
+/// Borrowing `session` and `stage` together mirrors
+/// [`crate::animation::AnimatedField`]: the caller cannot advance `session` or
+/// mutate `stage` between observation and
+/// [`crate::software::Renderer::render_battle`], while repeated draws remain
+/// pure and never step any clock.
+#[derive(Clone, Copy)]
+pub struct ObservedBattle<'a> {
+    pub(crate) session: &'a Session,
+    pub(crate) stage: &'a Stage,
+    pub(crate) phase: ObservedPhase,
+}
+
+impl<'a> ObservedBattle<'a> {
+    #[must_use]
+    pub fn session(&self) -> &'a Session {
+        self.session
+    }
+
+    #[must_use]
+    pub fn stage(&self) -> &'a Stage {
+        self.stage
+    }
+}
 
 /// Why battle presentation newly took over the viewport on this step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,6 +151,14 @@ fn missing_pack_error(start: BattleStart) -> String {
     format!("{what} started with no battle pack")
 }
 
+pub(crate) fn expected_battle_background(runtime: &Runtime, start: BattleStart) -> Option<u8> {
+    let event_battle = match start {
+        BattleStart::Encounter(_) => None,
+        BattleStart::EventBattle(index) => Some(index),
+    };
+    runtime.battle_background(event_battle)
+}
+
 impl Stage {
     /// Decide which loop owns the next tick given the current presenter state
     /// and optional live [`Session`].
@@ -137,6 +184,82 @@ impl Stage {
         BattleDriver::Field
     }
 
+    /// Whether the prepared encounter matches `runtime`'s current map, vehicle
+    /// and battle background selection for `start`.
+    #[must_use]
+    pub(crate) fn matches_runtime_setup(&self, runtime: &Runtime, start: BattleStart) -> bool {
+        self.map_id() == Some(runtime.map_id().0)
+            && self.vehicle_index() == runtime.vehicle_index()
+            && self.background() == Some(expected_battle_background(runtime, start))
+    }
+
+    fn reconcile_session_identity(
+        &mut self,
+        session: &Session,
+        prior_identity: Option<BattleIdentity>,
+        battle_started: Option<BattleStart>,
+        step: &BattleStep,
+    ) {
+        let Some(encounter) = self.encounter.as_mut() else {
+            return;
+        };
+        if encounter.load.is_some() {
+            encounter.battle_identity = None;
+            return;
+        }
+        if encounter.holding_game_over {
+            let valid = session.battle_game_over().is_some_and(|(seq, _)| {
+                prior_identity.is_some_and(|prev| prev.sequence == seq)
+                    || (step.updated && battle_started.is_some())
+            });
+            encounter.battle_identity = if valid {
+                prior_identity.or_else(|| {
+                    let (sequence, _) = session.battle_game_over()?;
+                    Some(BattleIdentity {
+                        start: battle_started?,
+                        sequence,
+                        ticks: 0,
+                        started_main_frame_count: session.main_frame_count(),
+                        started_rng_seed: session.runtime().rng_seed(),
+                    })
+                })
+            } else {
+                None
+            };
+            return;
+        }
+        if step.error.is_some() || step.closed {
+            encounter.battle_identity = None;
+            return;
+        }
+        let Some(now) = session.battle_identity() else {
+            encounter.battle_identity = None;
+            return;
+        };
+        if !step.updated {
+            encounter.battle_identity = prior_identity;
+            return;
+        }
+        let view_matches = encounter
+            .view
+            .as_ref()
+            .is_some_and(|view| session.battle_view_matches(view));
+        let setup_matches = encounter.map_id == session.runtime().map_id().0
+            && encounter.vehicle_index == session.runtime().vehicle_index()
+            && encounter.background == expected_battle_background(session.runtime(), now.start);
+        let continuous = match battle_started {
+            Some(start) => start == now.start && now.ticks == 0,
+            None => prior_identity.is_some_and(|prev| {
+                prev.start == now.start
+                    && prev.sequence == now.sequence
+                    && prev.started_main_frame_count == now.started_main_frame_count
+                    && prev.started_rng_seed == now.started_rng_seed
+                    && now.ticks == prev.ticks.wrapping_add(1)
+            }),
+        };
+        encounter.battle_identity = (view_matches && setup_matches && continuous).then_some(now);
+    }
+
     /// Observe one completed [`Session::frame`] step, reconciling title
     /// restore, battle frames, entry loads, abandoned loads and game-over
     /// holds. Calling [`Self::draw`] afterwards paints the current frame
@@ -150,7 +273,16 @@ impl Stage {
     ) -> BattleStep {
         let runtime = session.runtime();
         let files = session.battle_files();
-        self.observe_snapshot(
+        let load_view = runtime.battle_load_view();
+        let prior_identity = self.battle_identity();
+        let battle_started = battle.as_ref().and_then(|frame| frame.started);
+        if let Some(start) = battle_started.or_else(|| load_view.map(|load| load.start))
+            && self.loading()
+            && !self.matches_runtime_setup(runtime, start)
+        {
+            self.reset();
+        }
+        let step = self.observe_snapshot(
             assets,
             SessionSnapshot::from(session),
             battle,
@@ -163,6 +295,66 @@ impl Stage {
             |start| {
                 let files = files.ok_or_else(|| missing_pack_error(start))?;
                 BattleSetup::from_start(files, runtime, start)
+            },
+        );
+        self.reconcile_session_identity(session, prior_identity, battle_started, &step);
+        step
+    }
+
+    /// Observe one completed [`Session::frame`] step (or direct start frame)
+    /// and bind the resulting presenter state to `session` for
+    /// [`crate::software::Renderer::render_battle`].
+    pub fn observe_battle<'a>(
+        &'a mut self,
+        assets: &impl Source,
+        session: &'a Session,
+        battle: Option<BattleFrame>,
+        game_over: Option<GameOverFrame>,
+    ) -> (BattleStep, ObservedBattle<'a>) {
+        let was_holding_game_over = self.holding_game_over();
+        let step = self.observe_session(assets, session, battle, game_over);
+        let phase = if step.error.is_some() || step.closed {
+            ObservedPhase::None
+        } else if let Some((seq, fade_frame)) = session.battle_game_over() {
+            let matching_game_over =
+                game_over.is_some_and(|fade| !fade.title_restored && fade.frames == fade_frame);
+            let entered = step.updated && fade_frame == 0 && matching_game_over;
+            let continued = was_holding_game_over && matching_game_over;
+            if (entered || continued)
+                && self.holding_game_over()
+                && self.drawable()
+                && self.battle_identity().is_some_and(|id| id.sequence == seq)
+            {
+                ObservedPhase::GameOverHold
+            } else {
+                ObservedPhase::None
+            }
+        } else if session.runtime().battle_load_view().is_some() {
+            if !session.battle_active() && step.updated && self.loading() && self.drawable() {
+                ObservedPhase::Loading
+            } else {
+                ObservedPhase::None
+            }
+        } else if let Some(identity) = session.battle_identity() {
+            if step.updated
+                && !self.loading()
+                && !self.holding_game_over()
+                && self.drawable()
+                && self.battle_identity() == Some(identity)
+            {
+                ObservedPhase::Active
+            } else {
+                ObservedPhase::None
+            }
+        } else {
+            ObservedPhase::None
+        };
+        (
+            step,
+            ObservedBattle {
+                session,
+                stage: self,
+                phase,
             },
         )
     }
@@ -177,10 +369,20 @@ impl Stage {
     ) -> BattleStep {
         let runtime = session.runtime();
         let files = session.battle_files();
-        self.observe_battle_with(assets, runtime.game_over(), battle, |start| {
+        let prior_identity = self.battle_identity();
+        let battle_started = battle.started;
+        if let Some(start) = battle_started
+            && self.loading()
+            && !self.matches_runtime_setup(runtime, start)
+        {
+            self.reset();
+        }
+        let step = self.observe_battle_with(assets, runtime.game_over(), battle, |start| {
             let files = files.ok_or_else(|| missing_pack_error(start))?;
             BattleSetup::from_start(files, runtime, start)
-        })
+        });
+        self.reconcile_session_identity(session, prior_identity, battle_started, &step);
+        step
     }
 
     /// Observe one [`BattleLoadView`] against `session`.
@@ -192,6 +394,9 @@ impl Stage {
     ) -> BattleStep {
         let runtime = session.runtime();
         let files = session.battle_files();
+        if self.loading() && !self.matches_runtime_setup(runtime, view.start) {
+            self.reset();
+        }
         self.observe_load_with(assets, view, || {
             let files =
                 files.ok_or_else(|| "battle load started with no battle pack".to_owned())?;
@@ -310,15 +515,20 @@ impl Stage {
             }
         }
 
-        let Some(view) = battle.view.as_ref() else {
-            if battle.started.is_none() && self.loading() {
+        // A failed start can abandon a load before any battle exists.
+        // Once the stage is running, a missing view must pass through
+        // observe so the previous accepted image is invalidated.
+        if battle.view.is_none() && battle.started.is_none() {
+            if self.loading() {
                 self.reset();
                 step.closed = true;
             }
-            return step;
-        };
+            if !self.active() {
+                return step;
+            }
+        }
 
-        if view.close_ready && !runtime_game_over {
+        if battle.view.as_ref().is_some_and(|view| view.close_ready) && !runtime_game_over {
             self.reset();
             step.entered = None;
             step.closed = was_active;

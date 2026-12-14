@@ -33,7 +33,6 @@ use psiv_core::battle::{BattleEvent, Command, FighterId, HV_SURROGATE, Lcg41, Ro
 use crate::events::{BattleAnimationEvent, BattleTimeline};
 use crate::{Runtime, Session};
 
-use super::super::Mode;
 use super::view::MenuPage;
 use super::{BattleFrame, BattleMode, BattleStart, Window, blink::CursorBlink, menu};
 
@@ -251,7 +250,7 @@ impl Session {
             mode.run_round(&mut self.runtime, &orders);
         }
         let frame = mode.start_frame(&self.runtime);
-        self.mode = Mode::Battle(Box::new(mode));
+        self.install_battle(mode);
         frame
     }
 
@@ -278,7 +277,7 @@ impl Session {
         let mut mode =
             BattleMode::begin(&self.runtime, timeline, BattleStart::Encounter(formation));
         let frame = mode.start_frame(&self.runtime);
-        self.mode = Mode::Battle(Box::new(mode));
+        self.install_battle(mode);
         frame
     }
 }

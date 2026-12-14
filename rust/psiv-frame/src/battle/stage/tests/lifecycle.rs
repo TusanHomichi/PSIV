@@ -408,3 +408,40 @@ fn fixture_advance_moves_overlay_clock_while_repeat_draw_stays_exact() {
     );
     assert_eq!(BattleEntered::Loading.label(), "loading");
 }
+
+#[test]
+fn restarted_load_for_same_formation_rebuilds_stage() {
+    let assets = SyntheticPictures::new(false);
+    let mut stage = synthetic_stage();
+    let enemy = FighterId::new(6).unwrap();
+    let start = BattleStart::Encounter(1);
+    let settled = BattleLoadView::new(start, 14, &[enemy]);
+    let restarted = BattleLoadView::new(start, 0, &[enemy]);
+
+    let first = stage.observe_load_with(&assets, settled, || {
+        Ok(synthetic_setup(
+            Some(0),
+            None,
+            settled.enemy_animation_phase_ticks,
+        ))
+    });
+    assert_eq!(first.entered, Some(BattleEntered::Loading));
+    assert!(first.updated);
+
+    let mut rebuilt = false;
+    let second = stage.observe_load_with(&assets, restarted, || {
+        rebuilt = true;
+        Ok(synthetic_setup(
+            Some(1),
+            None,
+            restarted.enemy_animation_phase_ticks,
+        ))
+    });
+    assert!(
+        rebuilt,
+        "restarted load sweep (foreground_rows 14 -> 0) must rebuild even for the same formation"
+    );
+    assert_eq!(second.entered, Some(BattleEntered::Loading));
+    assert!(second.updated);
+    assert_eq!(stage.loading_view(), Some(restarted));
+}

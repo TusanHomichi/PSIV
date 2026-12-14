@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 
 use psiv_core::battle::{FighterId, Side};
 use psiv_data::{CommandUiArt, DamageDigitArt, DialogueSet, PackOverlay};
-use psiv_runtime::{AttackView, BattleFrame, BattleLoadView, BattleStart, BattleView};
+use psiv_runtime::{
+    AttackView, BattleFrame, BattleIdentity, BattleLoadView, BattleStart, BattleView,
+};
 
 use super::art::{BattleArt, Pictures as Source};
 use super::attack::{self, Attack, AttackSheets};
@@ -107,6 +109,8 @@ struct BattleCanvas {
 
 struct Encounter {
     canvas: BattleCanvas,
+    map_id: u16,
+    background: Option<u8>,
     vehicle_index: Option<u16>,
     /// Active entry-sweep state before the first battle view takes over.
     load: Option<(Loading, BattleLoadView)>,
@@ -116,6 +120,9 @@ struct Encounter {
     /// Defeat ended the battle while the game-over fade owns the session; keep
     /// the last accepted view drawable until title restore or reset.
     holding_game_over: bool,
+    /// Last continuously observed live [`psiv_runtime::Session`] battle
+    /// identity accepted for this encounter.
+    battle_identity: Option<BattleIdentity>,
 }
 
 /// Reusable owned battle presenter at 320 by 224, shared by the engine-free
@@ -250,28 +257,29 @@ impl Stage {
         let canvas = BattleCanvas::prepare(assets, art, setup)?;
         self.encounter = Some(Encounter {
             canvas,
+            map_id: setup.map_id,
+            background: setup.background,
             vehicle_index: setup.vehicle_index,
             load: None,
             view: None,
             holding_game_over: false,
+            battle_identity: None,
         });
         Ok(())
     }
 
-    fn loading_start(&self) -> Option<BattleStart> {
-        self.loading_view().map(|view| view.start)
-    }
-
     /// The first frame snapshots the formation. Further frames of the same
     /// entry update only its scroll, visibility and palette state. A different
-    /// formation or boss cancels an unfinished entry.
+    /// formation, boss or restarted sweep cancels an unfinished entry.
     pub fn enter_load(
         &mut self,
         assets: &impl Source,
         view: BattleLoadView,
         setup: impl FnOnce() -> Result<BattleSetup, String>,
     ) -> Result<bool, String> {
-        let started = self.loading_start() != Some(view.start);
+        let started = self.loading_view().is_none_or(|prev| {
+            prev.start != view.start || view.foreground_rows < prev.foreground_rows
+        });
         if started {
             self.reset();
             self.begin(assets, &setup()?)?;
@@ -297,6 +305,7 @@ impl Stage {
             && view.start == start
         {
             encounter.holding_game_over = false;
+            encounter.battle_identity = None;
             return Ok(false);
         }
         self.reset();
@@ -317,6 +326,7 @@ impl Stage {
         encounter.load = None;
         encounter.view = None;
         encounter.holding_game_over = false;
+        encounter.battle_identity = None;
         encounter.canvas.invalidate();
         let chrome = chrome_for(
             self.chrome.as_ref(),
@@ -409,6 +419,21 @@ impl Stage {
     #[must_use]
     pub fn vehicle_index(&self) -> Option<u16> {
         self.encounter.as_ref()?.vehicle_index
+    }
+
+    #[must_use]
+    pub(crate) fn map_id(&self) -> Option<u16> {
+        Some(self.encounter.as_ref()?.map_id)
+    }
+
+    #[must_use]
+    pub(crate) fn background(&self) -> Option<Option<u8>> {
+        Some(self.encounter.as_ref()?.background)
+    }
+
+    #[must_use]
+    pub(crate) fn battle_identity(&self) -> Option<BattleIdentity> {
+        self.encounter.as_ref()?.battle_identity
     }
 
     /// Whether [`Self::draw`] currently has a valid loading snapshot or
@@ -698,7 +723,8 @@ fn paint_sprites(out: &mut Surface, enemies: &[Enemy], party: &PartyPlane) -> Re
 }
 
 mod session;
-pub use session::{BattleDriver, BattleEntered, BattleStep};
+pub(crate) use session::ObservedPhase;
+pub use session::{BattleDriver, BattleEntered, BattleStep, ObservedBattle};
 
 #[cfg(test)]
 mod tests;

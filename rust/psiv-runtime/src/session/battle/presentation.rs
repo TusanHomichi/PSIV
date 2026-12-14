@@ -308,4 +308,147 @@ impl BattleMode {
             close_ready,
         }
     }
+
+    /// Zero-allocation identity check verifying that `view` matches this
+    /// active battle mode's current presentation state.
+    pub(crate) fn matches_view(&self, runtime: &Runtime, view: &BattleView) -> bool {
+        if view.close_ready {
+            return false;
+        }
+        let expected_current = self.current.map(|active| BeatView {
+            beat: active.beat,
+            remaining: active.remaining,
+            total: active.total,
+            waits_for_confirm: active.waits_for_confirm,
+        });
+        let expected_damage = match expected_current.as_ref().map(|beat| beat.beat) {
+            Some(BattleBeat::Damage {
+                target,
+                amount: Some(amount),
+                ..
+            }) => Some(DamageView { target, amount }),
+            _ => None,
+        };
+        let poses_match = match expected_current.as_ref().map(|beat| beat.beat) {
+            Some(BattleBeat::Attack(actor)) => view.poses.as_slice() == [actor],
+            _ => view.poses.is_empty(),
+        };
+        let expected_transient_width = self
+            .opening
+            .and_then(super::opening::Opening::transient_width);
+        let expected_message = if expected_transient_width == Some(18) {
+            "Surprise Attack!"
+        } else {
+            self.message.as_str()
+        };
+        let expected_vehicle_hp = runtime
+            .vehicle_active()
+            .then(|| self.party.first().map(|machine| machine.hp))
+            .flatten();
+        let expected_cursor_red = self.blink.red
+            && !matches!(
+                self.window.as_ref(),
+                Some(Window::Commands(commands)) if !commands.list_cursor_shown()
+            );
+        let shown_matches = match self.window.as_ref() {
+            _ if self
+                .opening
+                .is_some_and(|opening| opening.name_width() == 0) =>
+            {
+                view.shown.as_deref() == Some(&[][..])
+            }
+            Some(Window::Commands(commands)) if self.command_open => match commands.actor() {
+                Some(actor) => view.shown.as_deref() == Some(&[actor.get()][..]),
+                None => view.shown.is_none(),
+            },
+            _ => view.shown == self.acted,
+        };
+        let menu_matches = if let Some(opening) = self.opening {
+            match (opening.options_width(), view.menu.as_ref()) {
+                (
+                    Some(expected_width),
+                    Some(MenuView::Top {
+                        cursor,
+                        width,
+                        full_width,
+                    }),
+                ) => {
+                    *cursor == self.cursor
+                        && *width == Some(expected_width)
+                        && *full_width == super::menu::top_width(runtime.vehicle_active())
+                }
+                (None, None) => true,
+                _ => false,
+            }
+        } else if self.command_open {
+            match (self.window.as_ref(), view.menu.as_ref()) {
+                (Some(Window::Commands(commands)), Some(MenuView::Commands(menu_view))) => {
+                    commands.matches_view(menu_view)
+                }
+                (Some(Window::Macros(macros)), Some(MenuView::Macros { cursor, slots })) => {
+                    macros.matches_view(*cursor, slots)
+                }
+                (
+                    Some(Window::VehicleSkills(skills)),
+                    Some(MenuView::VehicleSkills {
+                        cursor,
+                        visited,
+                        slots,
+                    }),
+                ) => skills.matches_view(*cursor, *visited, slots),
+                (
+                    None,
+                    Some(MenuView::Top {
+                        cursor,
+                        width,
+                        full_width,
+                    }),
+                ) => {
+                    let expected_full = super::menu::top_width(runtime.vehicle_active());
+                    let expected_width = self
+                        .top_phase
+                        .as_ref()
+                        .and_then(|phase| phase.box_width(expected_full));
+                    *cursor == self.cursor
+                        && *width == expected_width
+                        && *full_width == expected_full
+                }
+                _ => false,
+            }
+        } else {
+            view.menu.is_none()
+        };
+        let fusion_matches = match (self.fusion, self.current) {
+            (Some(fusion), Some(active)) => {
+                view.fusion == fusion.pieces(u32::from(active.total - active.remaining))
+            }
+            _ => view.fusion.is_empty(),
+        };
+        view.opening_name_width == self.opening.map(super::opening::Opening::name_width)
+            && view.opening_first_upload
+                == self
+                    .opening
+                    .is_some_and(super::opening::Opening::first_upload)
+            && view.opening_transient_width == expected_transient_width
+            && menu_matches
+            && view.ready == self.command_open
+            && view.finishing == self.is_ending()
+            && view.cursor == self.cursor
+            && view.message.as_str() == expected_message
+            && view.message_kind == self.message_kind
+            && view.reward_each == self.reward_each
+            && view.reward_meseta == self.reward_meseta
+            && view.damage == expected_damage
+            && view.party == self.party
+            && view.vehicle_hp == expected_vehicle_hp
+            && view.panes == self.panes
+            && shown_matches
+            && view.cursor_red == expected_cursor_red
+            && view.enemies == self.enemies
+            && poses_match
+            && view.current == expected_current
+            && view.transient == self.transient
+            && view.attacks.as_slice() == self.attacks.views()
+            && fusion_matches
+    }
 }
