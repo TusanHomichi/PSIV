@@ -17,7 +17,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use serde_json::{Map, Number, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 pub use cleanup::remove_run_root;
 pub(crate) use create::write_incomplete_record;
@@ -67,7 +68,8 @@ impl From<RunRootError> for String {
 }
 
 /// Supported Cargo build profiles for `libpsiv_godot.so`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum BuildProfile {
     Debug,
     Release,
@@ -110,7 +112,8 @@ impl FromStr for BuildProfile {
 }
 
 /// How the library snapshot inside a run root was materialized.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum LibraryCopy {
     Reflink,
     Copy,
@@ -149,7 +152,8 @@ impl FromStr for LibraryCopy {
 }
 
 /// How the runtime pack inside a run root was materialized.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum PackCopy {
     Link,
     Hardlink,
@@ -238,7 +242,7 @@ impl RunRootOptions {
 }
 
 /// Typed representation of `run-root.json`, compatible with existing consumers.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RunRootRecord {
     pub root: PathBuf,
     pub projects: Vec<PathBuf>,
@@ -257,56 +261,14 @@ pub struct RunRootRecord {
 impl RunRootRecord {
     /// Encode as the exact 12-key JSON object consumed by CLI tools.
     pub fn to_json(&self) -> Result<Value, RunRootError> {
-        let mut projects = Vec::with_capacity(self.projects.len());
-        for project in &self.projects {
-            projects.push(Value::String(path_to_utf8(project)?.to_owned()));
+        if !self.created_s.is_finite() {
+            return Err(RunRootError(format!(
+                "non-finite created_s: {}",
+                self.created_s
+            )));
         }
-        let created_s = Number::from_f64(self.created_s)
-            .ok_or_else(|| RunRootError(format!("non-finite created_s: {}", self.created_s)))?;
-        let mut map = Map::new();
-        map.insert("created_s".to_owned(), Value::Number(created_s));
-        map.insert(
-            "library".to_owned(),
-            Value::String(path_to_utf8(&self.library)?.to_owned()),
-        );
-        map.insert(
-            "library_copy".to_owned(),
-            Value::String(self.library_copy.as_str().to_owned()),
-        );
-        map.insert(
-            "library_sha256".to_owned(),
-            Value::String(self.library_sha256.clone()),
-        );
-        map.insert(
-            "library_source".to_owned(),
-            Value::String(path_to_utf8(&self.library_source)?.to_owned()),
-        );
-        map.insert("pack".to_owned(), opt_path_json(self.pack.as_deref())?);
-        map.insert(
-            "pack_copy".to_owned(),
-            self.pack_copy
-                .map_or(Value::Null, |kind| Value::String(kind.as_str().to_owned())),
-        );
-        map.insert(
-            "pack_sha256".to_owned(),
-            self.pack_sha256
-                .as_ref()
-                .map_or(Value::Null, |digest| Value::String(digest.clone())),
-        );
-        map.insert(
-            "pack_target".to_owned(),
-            opt_path_json(self.pack_target.as_deref())?,
-        );
-        map.insert(
-            "profile".to_owned(),
-            Value::String(self.profile.as_str().to_owned()),
-        );
-        map.insert("projects".to_owned(), Value::Array(projects));
-        map.insert(
-            "root".to_owned(),
-            Value::String(path_to_utf8(&self.root)?.to_owned()),
-        );
-        Ok(Value::Object(map))
+        serde_json::to_value(self)
+            .map_err(|error| RunRootError(format!("cannot encode {RUN_ROOT_RECORD}: {error}")))
     }
 
     /// Pretty-printed sorted JSON with a trailing newline, matching `run-root.json`.
@@ -320,57 +282,8 @@ impl RunRootRecord {
 
     /// Decode a `run-root.json` JSON value back into a typed record.
     pub fn from_json(value: &Value) -> Result<Self, RunRootError> {
-        let obj = value
-            .as_object()
-            .ok_or_else(|| RunRootError(format!("{RUN_ROOT_RECORD} must be a JSON object")))?;
-        let req_str = |key: &str| -> Result<&str, RunRootError> {
-            obj.get(key)
-                .and_then(Value::as_str)
-                .ok_or_else(|| RunRootError(format!("{RUN_ROOT_RECORD} missing string {key:?}")))
-        };
-        let opt_str = |key: &str| -> Result<Option<&str>, RunRootError> {
-            match obj.get(key) {
-                None | Some(Value::Null) => Ok(None),
-                Some(Value::String(s)) => Ok(Some(s.as_str())),
-                Some(_) => Err(RunRootError(format!(
-                    "{RUN_ROOT_RECORD} field {key:?} must be string or null"
-                ))),
-            }
-        };
-        let project_values = obj
-            .get("projects")
-            .and_then(Value::as_array)
-            .ok_or_else(|| RunRootError(format!("{RUN_ROOT_RECORD} missing array \"projects\"")))?;
-        let mut projects = Vec::with_capacity(project_values.len());
-        for entry in project_values {
-            let text = entry.as_str().ok_or_else(|| {
-                RunRootError(format!(
-                    "{RUN_ROOT_RECORD} \"projects\" entries must be strings"
-                ))
-            })?;
-            projects.push(PathBuf::from(text));
-        }
-        let created_s = obj
-            .get("created_s")
-            .and_then(Value::as_f64)
-            .filter(|v| v.is_finite())
-            .ok_or_else(|| {
-                RunRootError(format!("{RUN_ROOT_RECORD} missing finite \"created_s\""))
-            })?;
-        Ok(Self {
-            root: PathBuf::from(req_str("root")?),
-            projects,
-            profile: BuildProfile::parse(req_str("profile")?)?,
-            library: PathBuf::from(req_str("library")?),
-            library_sha256: req_str("library_sha256")?.to_owned(),
-            library_source: PathBuf::from(req_str("library_source")?),
-            library_copy: LibraryCopy::parse(req_str("library_copy")?)?,
-            pack: opt_str("pack")?.map(PathBuf::from),
-            pack_target: opt_str("pack_target")?.map(PathBuf::from),
-            pack_copy: opt_str("pack_copy")?.map(PackCopy::parse).transpose()?,
-            pack_sha256: opt_str("pack_sha256")?.map(str::to_owned),
-            created_s,
-        })
+        Self::deserialize(value)
+            .map_err(|error| RunRootError(format!("cannot decode {RUN_ROOT_RECORD}: {error}")))
     }
 }
 
@@ -426,6 +339,14 @@ pub struct CreateHooks<'a> {
     pub snapshot_tree: Option<SnapshotTreeHook<'a>>,
 }
 
+fn project_name(index: usize) -> String {
+    if index == 0 {
+        "godot".to_owned()
+    } else {
+        format!("godot-{index}")
+    }
+}
+
 /// The library path a project beside `source`'s `rust/` loads for `profile`.
 #[must_use]
 pub fn library_path(source: &Path, profile: BuildProfile) -> PathBuf {
@@ -439,11 +360,4 @@ pub fn library_path(source: &Path, profile: BuildProfile) -> PathBuf {
 pub(crate) fn path_to_utf8(path: &Path) -> Result<&str, RunRootError> {
     path.to_str()
         .ok_or_else(|| RunRootError(format!("path is not valid UTF-8: {}", path.display())))
-}
-
-fn opt_path_json(path: Option<&Path>) -> Result<Value, RunRootError> {
-    match path {
-        Some(value) => Ok(Value::String(path_to_utf8(value)?.to_owned())),
-        None => Ok(Value::Null),
-    }
 }

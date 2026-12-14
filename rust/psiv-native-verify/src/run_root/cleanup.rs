@@ -6,24 +6,86 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
 
-use super::{RUN_ROOT_PACK, RUN_ROOT_RECORD, RunRootError, write_incomplete_record};
+use super::{
+    RUN_ROOT_PACK, RUN_ROOT_RECORD, RunRootError, RunRootRecord, library_path,
+    write_incomplete_record,
+};
 
 fn not_a_run_root(root: &Path) -> RunRootError {
     RunRootError(format!(
-        "{} is not a run root (no {RUN_ROOT_RECORD}); not removing it",
+        "{} is not a run root (no valid {RUN_ROOT_RECORD}); not removing it",
         root.display()
     ))
 }
 
-/// Top-level entry names a run root owns besides `run-root.json`:
-/// `godot`, `godot-<digits>`, `rust`, and `runtime-pack`.
-pub(crate) fn is_managed_entry(name: &str) -> bool {
-    name == "godot"
-        || name == "rust"
-        || name == RUN_ROOT_PACK
-        || name
-            .strip_prefix("godot-")
-            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+/// A marker from a different run, or just an empty file with the right
+/// name, must never authorize removing another project's source tree.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Marker {
+    Complete(Box<RunRootRecord>),
+    Building(Incomplete),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Incomplete {
+    root: std::path::PathBuf,
+    incomplete: bool,
+}
+
+impl Marker {
+    fn read(root: &Path) -> Result<Self, RunRootError> {
+        let bytes = fs::read(root.join(RUN_ROOT_RECORD)).map_err(|_| not_a_run_root(root))?;
+        let marker: Self = serde_json::from_slice(&bytes).map_err(|_| not_a_run_root(root))?;
+        let recorded = match &marker {
+            Self::Building(incomplete) if incomplete.incomplete => &incomplete.root,
+            Self::Building(_) => return Err(not_a_run_root(root)),
+            Self::Complete(run) => {
+                if run.projects.is_empty()
+                    || run.library != library_path(&run.root, run.profile)
+                    || run
+                        .projects
+                        .iter()
+                        .enumerate()
+                        .any(|(i, path)| *path != run.root.join(super::project_name(i)))
+                    || run
+                        .pack
+                        .as_ref()
+                        .is_some_and(|path| *path != run.root.join(RUN_ROOT_PACK))
+                {
+                    return Err(not_a_run_root(root));
+                }
+                &run.root
+            }
+        };
+        let physical = |path: &Path| fs::canonicalize(path).map_err(|_| not_a_run_root(root));
+        if physical(recorded)? != physical(root)? {
+            return Err(not_a_run_root(root));
+        }
+        Ok(marker)
+    }
+
+    fn owns(&self, name: &str) -> bool {
+        match name {
+            "rust" | "godot" => true,
+            RUN_ROOT_PACK => match self {
+                Self::Building(_) => true,
+                Self::Complete(run) => run.pack.is_some(),
+            },
+            _ => name
+                .strip_prefix("godot-")
+                .and_then(|n| n.parse::<usize>().ok())
+                .is_some_and(|index| {
+                    index > 0
+                        && name == super::project_name(index)
+                        && match self {
+                            Self::Building(_) => true,
+                            Self::Complete(run) => index < run.projects.len(),
+                        }
+                }),
+        }
+    }
 }
 
 /// Remove what `create_run_root` made at `root`: the projects, library
@@ -45,13 +107,14 @@ pub fn remove_run_root(root: &Path, keep_record: bool) -> Result<(), RunRootErro
         return Err(not_a_run_root(root));
     }
 
+    let marker = Marker::read(root)?;
     let entries = fs::read_dir(root)
         .map_err(|error| RunRootError(format!("cannot list {}: {error}", root.display())))?;
     for entry in entries {
         let entry = entry
             .map_err(|error| RunRootError(format!("cannot read {}: {error}", root.display())))?;
         let name = entry.file_name();
-        if !name.to_str().is_some_and(is_managed_entry) {
+        if !name.to_str().is_some_and(|name| marker.owns(name)) {
             continue;
         }
         let path = entry.path();

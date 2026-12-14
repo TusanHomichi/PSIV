@@ -269,6 +269,35 @@ pub const EXEMPT: &[Exempt] = &[
             "capture_route.py",
         ]),
     ),
+    // Snapshot staging folders and the throwaway projects built in tests.
+    (
+        "rust/psiv-native-verify/src/run_root/snapshot.rs",
+        Some(&[".run-root-stage"]),
+    ),
+    (
+        "rust/psiv-native-verify/tests/run_root.rs",
+        Some(&[
+            ".run-root-stage",
+            "res://addons/other/other.gdextension",
+            "res://psiv.gdextension.bak",
+        ]),
+    ),
+    (
+        "rust/psiv-native-verify/tests/run_root_safety.rs",
+        Some(&[
+            "godot/tracked.gd",
+            "godot/deleted.gd",
+            "godot/sub/unstaged.gd",
+            "godot/scratch.tmp",
+            "tracked.gd",
+            "sub/unstaged.gd",
+            "deleted.gd",
+            "godot/subrun",
+            "godot/escape.gd",
+            "godot/keep.txt",
+            "rust/owned-by-other",
+        ]),
+    ),
     // The launcher census's cases: launchers it reads from strings, not files.
     ("tests/test_run_root.py", None),
     ("tests/test_route_abilities.py", Some(&["scene.md"])),

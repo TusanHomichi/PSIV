@@ -377,3 +377,39 @@ fn remove_run_root_refuses_symlink_root_or_record_and_never_follows_inner_symlin
         "must-survive"
     );
 }
+
+#[test]
+fn copied_or_malformed_markers_never_authorize_removal() {
+    let checkout = Checkout::new("rr-foreign-marker");
+    let made = checkout.create("run").unwrap();
+    let other = checkout.dir.join("other");
+    let guard = other.join("rust/owned-by-other");
+    write_file(&guard, b"preserve");
+    let record = fs::read(made.record_path()).unwrap();
+    let incomplete =
+        serde_json::to_vec(&serde_json::json!({"root": made.root, "incomplete": true})).unwrap();
+    for data in [b"".as_slice(), b"{}", &record, &incomplete] {
+        fs::write(other.join(RUN_ROOT_RECORD), data).unwrap();
+        assert!(remove_run_root(&other, true).is_err());
+        assert_eq!(fs::read(&guard).unwrap(), b"preserve");
+    }
+    made.remove().unwrap();
+}
+
+#[test]
+fn unrecorded_project_numbers_are_foreign_entries() {
+    let checkout = Checkout::new("rr-surplus-project");
+    let made = checkout.create("run").unwrap();
+    for name in ["godot-0", "godot-1", "godot-01", "godot-42"] {
+        write_file(&made.root.join(name).join("unrelated"), b"keep");
+    }
+    made.release().unwrap();
+    for name in ["godot-0", "godot-1", "godot-01", "godot-42"] {
+        assert_eq!(
+            fs::read(made.root.join(name).join("unrelated")).unwrap(),
+            b"keep"
+        );
+    }
+    assert!(!made.root.join("godot").exists());
+    assert!(made.remove().is_err());
+}

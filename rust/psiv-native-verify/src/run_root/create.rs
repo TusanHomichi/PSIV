@@ -380,14 +380,11 @@ fn populate_run_root(
         (None, None, None, None)
     };
 
-    let mut made = Vec::with_capacity(options.projects);
+    let mut made = Vec::new();
+    made.try_reserve_exact(options.projects)
+        .map_err(|_| RunRootError("too many run-root projects".into()))?;
     for index in 0..options.projects {
-        let project_name = if index == 0 {
-            "godot".to_owned()
-        } else {
-            format!("godot-{index}")
-        };
-        let project = abs_root.join(project_name);
+        let project = abs_root.join(super::project_name(index));
         fs::create_dir(&project).map_err(|error| {
             RunRootError(format!(
                 "cannot create project {}: {error}",

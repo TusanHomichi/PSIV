@@ -58,7 +58,35 @@ fn identity_matches_current_build_input_contents() {
             "{name}"
         );
     }
-    assert_eq!(library_id.as_object().unwrap().len(), 15);
+    let mut expected = std::collections::BTreeSet::from([
+        root.join("rust/Cargo.toml"),
+        root.join("rust/Cargo.lock"),
+        root.join("rust-toolchain.toml"),
+        root.join("rust/psiv-native-verify/Cargo.toml"),
+    ]);
+    let mut pending = vec![root.join("rust/psiv-native-verify/src")];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs")
+                && path.file_name().unwrap() != "tests.rs"
+            {
+                expected.insert(path);
+            }
+        }
+    }
+    let inputs = library_id
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|name| root.join(name))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        inputs, expected,
+        "verifier identity must cover exactly its production build inputs"
+    );
 
     // Retired JSON operations are refused by the stdin bridge.
     for retired in [

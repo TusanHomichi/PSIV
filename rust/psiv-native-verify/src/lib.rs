@@ -4,11 +4,10 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 use std::path::Path;
 
+pub use kit_oracle::sha256;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 pub mod alarm;
 pub mod ending_credits;
@@ -414,15 +413,6 @@ mod ending_shared {
 }
 
 pub(crate) type Result<T> = std::result::Result<T, String>;
-
-pub fn sha256(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .fold(String::new(), |mut out, b| {
-            write!(out, "{b:02x}").expect("write String");
-            out
-        })
-}
 
 pub(crate) fn array(v: &Value) -> Result<&Vec<Value>> {
     v.as_array().ok_or_else(|| "expected an array".into())

@@ -8,10 +8,13 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+kit-oracle.workspace = true
 psiv-compare.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
 psiv-pack.workspace = true

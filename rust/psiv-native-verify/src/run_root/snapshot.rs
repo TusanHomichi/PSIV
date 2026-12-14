@@ -1,13 +1,10 @@
 //! File and directory snapshot primitives: independent library copies,
 //! streaming SHA-256, and staged hardlink/copy directory trees.
 
-use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, Read};
+use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-
-use sha2::{Digest, Sha256};
 
 use super::cleanup::remove_owned_tree;
 use super::{LibraryCopy, PackCopy, RunRootError};
@@ -16,7 +13,7 @@ static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Streaming SHA-256 hex digest of a regular file.
 pub fn sha256_file(path: &Path) -> Result<String, RunRootError> {
-    let mut file = File::open(path)
+    let file = File::open(path)
         .map_err(|error| RunRootError(format!("cannot open {}: {error}", path.display())))?;
     let meta = file
         .metadata()
@@ -27,32 +24,8 @@ pub fn sha256_file(path: &Path) -> Result<String, RunRootError> {
             path.display()
         )));
     }
-    let mut hasher = Sha256::new();
-    let mut buf = [0_u8; 64 * 1024];
-    loop {
-        let read = file
-            .read(&mut buf)
-            .map_err(|error| RunRootError(format!("cannot read {}: {error}", path.display())))?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buf[..read]);
-    }
-    let digest = hasher.finalize();
-    let mut hex = String::with_capacity(64);
-    for byte in digest {
-        let _ = write!(hex, "{byte:02x}");
-    }
-    Ok(hex)
-}
-
-/// Attempt a Linux `FICLONE` extent clone without `unsafe`.
-///
-/// `rustix` 1.x is not currently locked in `rust/Cargo.lock`, so this returns
-/// `false` and [`snapshot_file`] uses `std::io::copy` (which uses Linux
-/// `copy_file_range(2)` in kernel space and falls back to read/write copy).
-fn try_reflink(_source: &File, _target: &File) -> bool {
-    false
+    kit_oracle::sha256_reader(file)
+        .map_err(|error| RunRootError(format!("cannot hash {}: {error}", path.display())))
 }
 
 /// Copy `source` to the new file `target`: never a hard link, never overwrites
@@ -75,7 +48,13 @@ pub fn snapshot_file(source: &Path, target: &Path) -> Result<LibraryCopy, RunRoo
         .open(target)
         .map_err(|error| RunRootError(format!("cannot create {}: {error}", target.display())))?;
 
-    if try_reflink(&reader, &writer) {
+    // The destination is exclusively ours. A filesystem without copy-on-write
+    // support still gets an independent file through the ordinary copy below.
+    #[cfg(all(
+        target_os = "linux",
+        not(any(target_arch = "sparc", target_arch = "sparc64"))
+    ))]
+    if rustix::fs::ioctl_ficlone(&writer, &reader).is_ok() {
         return Ok(LibraryCopy::Reflink);
     }
 
@@ -145,7 +124,7 @@ pub(crate) fn copy_regular_file(source: &Path, target: &Path) -> Result<(), RunR
 /// inside `source`, and refuses recursive or parent/child aliases between
 /// `source` and `target`.
 pub fn snapshot_tree(source: &Path, target: &Path) -> Result<PackCopy, RunRootError> {
-    snapshot_tree_with_linker(source, target, fs::hard_link)
+    snapshot_tree_with_linker(source, target, |from, to| fs::hard_link(from, to))
 }
 
 /// Like [`snapshot_tree`], with an injectable file linker for deterministic
@@ -239,21 +218,24 @@ where
 
     let mut stage = StageGuard::create(&canon_parent)?;
     let hardlink_result = populate_hardlinks(&canon_source, stage.path(), &mut link_file);
-    match hardlink_result {
+    let link_error = match hardlink_result {
         Ok(()) => {
             finalize_stage(&mut stage, &target_phys)?;
             return Ok(PackCopy::Hardlink);
         }
         Err(TreePassError::Fatal(error)) => return Err(error),
-        Err(TreePassError::Fallback(_)) => {
-            // Drop the partial hardlink stage cleanly, then stage a plain copy.
-            drop(stage);
-        }
-    }
-
+        Err(TreePassError::Fallback(error)) => error,
+    };
+    // Never mix hard links with copies in the resulting tree.
+    drop(stage);
     let mut copy_stage = StageGuard::create(&canon_parent)?;
-    populate_copies(&canon_source, copy_stage.path())?;
-    finalize_stage(&mut copy_stage, &target_phys)?;
+    populate_copies(&canon_source, copy_stage.path())
+        .and_then(|()| finalize_stage(&mut copy_stage, &target_phys))
+        .map_err(|error| {
+            RunRootError(format!(
+                "hard link failed ({link_error}), copy failed: {error}"
+            ))
+        })?;
     Ok(PackCopy::Copy)
 }
 
@@ -273,7 +255,18 @@ fn finalize_stage(stage: &mut StageGuard, target: &Path) -> Result<(), RunRootEr
             )));
         }
     }
-    fs::rename(stage.path(), target).map_err(|error| {
+    // A racing creator must keep their directory, even if it is empty.
+    #[cfg(target_os = "linux")]
+    let rename = rustix::fs::renameat_with(
+        rustix::fs::CWD,
+        stage.path(),
+        rustix::fs::CWD,
+        target,
+        rustix::fs::RenameFlags::NOREPLACE,
+    );
+    #[cfg(not(target_os = "linux"))]
+    let rename = fs::rename(stage.path(), target);
+    rename.map_err(|error| {
         RunRootError(format!(
             "cannot commit snapshot to {}: {error}",
             target.display()
