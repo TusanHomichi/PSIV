@@ -9,6 +9,8 @@ pub fn build_inputs() -> Value {
         "rust/psiv-native-verify/src/lib.rs": include_str!("lib.rs"),
         "rust/psiv-native-verify/src/main.rs": include_str!("main.rs"),
         "rust/psiv-native-verify/src/memory_verdict.rs": include_str!("memory_verdict.rs"),
+        "rust/psiv-native-verify/src/native_rss.rs": include_str!("native_rss.rs"),
+        "rust/psiv-native-verify/src/native_rss/bracket.rs": include_str!("native_rss/bracket.rs"),
         "rust/psiv-native-verify/src/ending_credits.rs": include_str!("ending_credits.rs"),
         "rust/psiv-native-verify/src/ending_staff.rs": include_str!("ending_staff.rs"),
         "rust/psiv-native-verify/Cargo.toml": include_str!("../Cargo.toml"),

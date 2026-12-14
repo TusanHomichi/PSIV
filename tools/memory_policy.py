@@ -1,18 +1,9 @@
-"""Interpreted bootstrap for a Rust executable that may be absent or stale.
+"""Resolve the native verifier before a restricted replay and send RSS requests.
 
-The current checkout must own the input manifest, candidate selection and
-freshness check before invoking the compiled policy. An old executable cannot
-choose the inputs against which it declares itself current. Exact input-text
-comparison and executable/source cache invalidation establish freshness, not
-protection against a hostile executable.
-
-When no candidate matches, compilation needs a build-class reservation. A
-second Rust bootstrap would itself need a current executable or compilation;
-that repeats the same prerequisite and cannot run inside an inherited Godot
-or Python hold. This interpreted boundary therefore owns discovery, reuse and
-reserved rebuild decisions, which tools/rust_helper.py makes the same way for
-every Rust helper. Counter availability and verdict acceptance stay
-in Rust; the generic heavy-lock module owns reservation rules.
+The checkout supplies the source identity. The helper target and workspace
+are both searched, with a reserved build only when neither has a current
+artifact. A packaged binary is an explicit input and needs no Cargo.
+The verifier owns measurement, counter availability and acceptance.
 """
 from __future__ import annotations
 
@@ -21,9 +12,9 @@ import os
 from pathlib import Path
 import subprocess
 
-try:
-    from tools import native_verifier, rust_helper
-except ModuleNotFoundError:
+if __package__:
+    from . import native_verifier, rust_helper
+else:
     import native_verifier
     import rust_helper
 
@@ -33,13 +24,6 @@ HELPER = native_verifier.HELPER
 _policy_binary: Path | None = None
 _policy_inputs: dict | None = None
 _policy_stat: os.stat_result | None = None
-
-
-def _exchange(binary: Path, request: dict) -> dict:
-    output = rust_helper.exchange(binary, request, "Rust memory policy", ("memory",))
-    if not isinstance(output, dict):
-        raise ValueError(f"Rust memory policy answered {type(output).__name__}, not an object")
-    return output
 
 
 def _inputs(root: Path) -> dict:
@@ -72,9 +56,54 @@ def _resolve(root: Path) -> Path:
     return binary
 
 
-def memory_policy(request: dict) -> dict:
-    """Reuse an attested current artifact or build under its own reservation."""
+def _rss_exchange(request: dict) -> dict:
+    output = rust_helper.exchange(_resolve(ROOT), request, HELPER.what)
+    if not isinstance(output, dict):
+        raise ValueError(f"{HELPER.what} answered {type(output).__name__}, expected an object")
+    return output
+
+
+def rss_config() -> dict:
+    """Read Rust-owned RSS constants (`rss-config`) without duplicating them in Python."""
+    return _rss_exchange({"operation": "rss-config"})
+
+
+def cadence_error(cadence: int, floor_frames: int | None = None) -> str | None:
+    """Why `cadence` cannot be judged, or None (`rss-cadence`)."""
+    request: dict = {"operation": "rss-cadence", "cadence": cadence}
+    if floor_frames is not None:
+        request["floor_frames"] = floor_frames
+    answer = _rss_exchange(request)
+    if "error" not in answer:
+        raise ValueError(f"{HELPER.what} omitted the cadence result")
+    error = answer["error"]
+    if error is not None and not isinstance(error, str):
+        raise ValueError(f"{HELPER.what} answered invalid cadence error: {error!r}")
+    return error
+
+
+def rss_verdict(samples, warmup_frames: int, bound_mb: float,
+                object_bound: int | None = None, floor_frames: int | None = None,
+                gap_limit_frames: int | None = None, probes=None) -> dict:
+    """Evaluate native replay memory samples and bracket probes (`rss-verdict`)."""
+    request: dict = {
+        "operation": "rss-verdict",
+        "samples": samples,
+        "warmup_frames": warmup_frames,
+        "bound_mb": bound_mb,
+        "probes": probes,
+    }
+    if object_bound is not None:
+        request["object_bound"] = object_bound
+    if floor_frames is not None:
+        request["floor_frames"] = floor_frames
+    if gap_limit_frames is not None:
+        request["gap_limit_frames"] = gap_limit_frames
     try:
-        return _exchange(_resolve(ROOT), request)
+        answer = _rss_exchange(request)
     except (OSError, ValueError, KeyError) as error:
-        return {"error": str(error)}
+        return {"pass": False, "reason": str(error)}
+    if not isinstance(answer.get("pass"), bool):
+        return {"pass": False,
+                "reason": str(answer.get("error") or f"{HELPER.what} answered without boolean pass")}
+    return answer

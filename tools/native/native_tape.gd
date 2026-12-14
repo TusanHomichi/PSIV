@@ -36,7 +36,7 @@ var rss_samples: Array = []
 # One texture's object count, measured once by `_objects_per_texture`; the
 # per-sample named-cache objects are computed from it.
 var per_texture_cached := 0
-# The memory bracket (#92, tools/native_rss.py): before the tape and after it,
+# The memory bracket (#92, rust/psiv-native-verify/src/native_rss.rs): before the tape and after it,
 # in this same process, the probe save in PSIV_TAPE_PROBE_SLOT is loaded
 # through the title's CONTINUE, left to settle on the open field and sampled.
 var probe_slot := -1

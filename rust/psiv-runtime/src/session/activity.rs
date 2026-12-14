@@ -4,7 +4,7 @@
 //! [`Session::frame`] dispatches a frame: the title, the defeat fade and the
 //! battle loop own the whole frame; then a scene's destination menu, a menu's
 //! scene, the shop and the camp windows; then the field's own scene and message
-//! box. The shell's memory check (`tools/native_rss.py`, #92) compares Godot's
+//! box. The shell's memory check (`rust/psiv-native-verify/src/native_rss.rs`, #92) compares Godot's
 //! memory only between samples taken at [`Activity::Field`], so a battle's or a
 //! scene's art is never read as growth.
 

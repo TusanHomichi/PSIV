@@ -16,14 +16,59 @@ import io
 import json
 
 from tests import scratch_git
-from tools import verify_native_tape
+from tools import memory_policy, verify_native_tape
 from tools.godot import required_version
 from tools.heavy_lock import (HEAVY_LOCK_ENV, HELD_CLASS_ENV, HELD_ENV, HELD_SLOTS_ENV,
                               PRIORITY_ENV)
-from tests.test_native_rss import bracket, samples
 from tools.verify_native_tape import (file_identity, host_power, identities_stable,
                                       read_json_report, source_identity,
                                       terminate_process_group)
+
+EVERY = 2500
+
+
+def samples(*rows, every=EVERY, residual=0.0):
+    """One synthetic RSS sample per row of (rss_mb, static_mb, objects, map[, activity])."""
+    out = []
+    for i, row in enumerate(rows):
+        rss, static, objects, map_id, *rest = row
+        out.append({"frame": every * (i + 1), "elapsed_ms": 1000 * (i + 1),
+                    "rss_kb": int(rss * 1024), "static_kb": int(static * 1024),
+                    "rust_live_bytes": int((rss - static - residual) * 1024 * 1024),
+                    "objects": int(objects), "map": map_id,
+                    "activity": rest[0] if rest else "field"})
+    return out
+
+
+def _probe_cache(entries=0, textures=None, nodes=0, other=0, mb=0.0, ceiling=100):
+    return {"entries": float(entries),
+            "textures": float(entries if textures is None else textures),
+            "nodes": float(nodes), "other_objects": float(other),
+            "bytes": float(int(mb * 1024 * 1024)), "ceiling": float(ceiling)}
+
+
+def probe(static=100, objects=2800, extension=150, settled=True, count=None,
+          caches=None, orphans=0, per_texture=2, residual=0.0, monitor=True):
+    """A settled synthetic bracket probe shaped from `psiv-native-verify`'s `rss-config`."""
+    cfg = memory_policy.rss_config()
+    settle = cfg["probe_settle_frames"]
+    every = cfg["probe_sample_every"]
+    sample_count = cfg["probe_samples"] if count is None else count
+    caches = caches if caches is not None else {"battle_command_tiles": _probe_cache()}
+    return {"settled": settled, "frames_waited": settle + 2000,
+            "objects_per_texture": per_texture, "orphan_monitor_alive": monitor,
+            "samples": [{"frame": settle + every * (i + 1),
+                         "rss_kb": int((static + extension + residual) * 1024),
+                         "rust_live_bytes": int(extension * 1024 * 1024),
+                         "static_kb": int(static * 1024), "objects": objects,
+                         "orphan_nodes": orphans, "nodes": 30, "caches": caches,
+                         "activity": "field", "map": 19} for i in range(sample_count)]}
+
+
+def bracket(start_static=100, end_static=100, start_objects=2800, end_objects=2800,
+            start_extension=150, end_extension=150):
+    return {"start": probe(start_static, start_objects, start_extension),
+            "end": probe(end_static, end_objects, end_extension)}
 
 
 #: Every case's heavy lock is a throwaway file, never the repository's own: the
@@ -54,6 +99,25 @@ class NativeTapeIdentityGuard(unittest.TestCase):
                              capture_output=True, text=True)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("--tape", run.stdout)
+
+    def test_cli_help_and_parser_never_invoke_native_verifier_or_cargo(self):
+        with mock.patch.object(memory_policy, "_resolve",
+                               side_effect=AssertionError("unexpected helper lookup")):
+            args = verify_native_tape.parser().parse_args(["--tape", "t", "--out", "o"])
+        self.assertIsNone(args.rss_object_bound)
+        if os.name != "nt":
+            root = Path(__file__).resolve().parents[1]
+            with tempfile.TemporaryDirectory() as directory:
+                cargo = Path(directory) / "cargo"
+                cargo.write_text("#!/bin/sh\necho unexpected cargo >&2\nexit 99\n")
+                cargo.chmod(0o755)
+                env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"])
+                env.pop("PSIV_NATIVE_VERIFY_BINARY", None)
+                run = subprocess.run([sys.executable, str(root / "tools/verify_native_tape.py"),
+                                      "--help"], cwd=root, env=env,
+                                     capture_output=True, text=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn("--rss-object-bound", run.stdout)
 
     def test_frame_addressed_requests_are_accepted_by_the_replay_entrypoint(self):
         args = verify_native_tape.parser().parse_args([
@@ -269,9 +333,11 @@ class NativeTapeReceiptRss(unittest.TestCase):
                 if not observed:  # negative control: it exited before the first look
                     return None
                 return {"path": str(path), "inode": path.stat().st_ino}
+            fake_probes = (probes if probes is not None
+                           else (bracket() if "--rss-bound-mb" in extra else {}))
             env = {"FAKE_MAPPED_SIGNAL": str(signal_path),
                    "FAKE_RSS_SAMPLES": json.dumps(samples(*rows) if sample_records is None else sample_records),
-                   "FAKE_RSS_PROBES": json.dumps(probes if probes is not None else bracket())}
+                   "FAKE_RSS_PROBES": json.dumps(fake_probes)}
             with mock.patch.object(verify_native_tape, "ROOT", root), \
                     mock.patch.dict(os.environ, {"PSIV_GODOT": str(godot)}), \
                     mock.patch.object(verify_native_tape, "exit_leaks_binary"), \
@@ -322,6 +388,8 @@ class NativeTapeReceiptRss(unittest.TestCase):
         code, receipt = self.run_main(flat, bound)
         self.assertEqual(code, 0, receipt.get("rss"))
         self.assertIs(receipt["pass"], True)
+        self.assertEqual(receipt["rss"]["object_bound"],
+                         memory_policy.rss_config()["default_object_bound"])
         growing = [(300, 100, 10, 1)] * 4 + [(400, 100, 10, 1), (500, 100, 10, 1)]
         code, receipt = self.run_main(growing, bound)
         self.assertEqual(code, 1)

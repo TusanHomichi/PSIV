@@ -1,65 +1,168 @@
-//! Build-dependent memory evidence policy. Numeric debug-era diagnostics live
-//! in the existing replay adapter; this module alone owns counter capability,
+//! Build-dependent memory evidence policy. Numeric measurements live in
+//! `crate::native_rss`; this module alone owns counter capability,
 //! normalization charges and the selection of checks that establish a pass.
-
-use serde_json::{Value, json};
 
 type Result<T> = std::result::Result<T, String>;
 
-struct Bracket {
-    static_growth_kb: f64,
-    rust_growth_kb: f64,
-    bound_mb: f64,
-    object_bound: i64,
-    object_growth: i64,
-    orphan_nodes: i64,
-    caches_pass: bool,
+/// Declared availability of a counter on a sample or bracket probe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeclaredAvailability {
+    /// Field omitted (historical receipts came from a debug engine).
+    Omitted,
+    /// Explicitly reported boolean availability.
+    Known(bool),
+    /// Present with a non-boolean value (fails closed).
+    Invalid,
 }
 
-impl Bracket {
-    fn from_request(request: &Value, verdict: &Value) -> Result<Self> {
-        let static_growth_kb = request
-            .get("static_growth_kb")
-            .and_then(Value::as_f64)
-            .ok_or("bracket lacks static growth")?;
-        let rust_growth_kb = request
-            .get("rust_growth_kb")
-            .and_then(Value::as_f64)
-            .ok_or("bracket lacks Rust growth")?;
-        let bound_mb = request
-            .get("bound_mb")
-            .and_then(Value::as_f64)
-            .ok_or("bracket lacks bound")?;
-        let object_bound = request
-            .get("object_bound")
-            .and_then(Value::as_i64)
-            .ok_or("bracket lacks object bound")?;
-        let object_growth = verdict
-            .get("object_growth")
-            .and_then(Value::as_i64)
-            .ok_or("bracket lacks object growth")?;
-        let orphan_nodes = verdict
-            .get("orphan_nodes")
-            .and_then(Value::as_i64)
-            .ok_or("bracket lacks orphan count")?;
-        let caches = verdict
-            .get("caches")
-            .and_then(Value::as_object)
-            .ok_or("bracket lacks caches")?;
-        Ok(Self {
-            static_growth_kb,
-            rust_growth_kb,
-            bound_mb,
-            object_bound,
-            object_growth,
-            orphan_nodes,
-            caches_pass: caches
-                .values()
-                .all(|cache| cache.get("pass") == Some(&Value::Bool(true))),
-        })
+impl DeclaredAvailability {
+    fn resolve(self, error: &str) -> Result<bool> {
+        match self {
+            Self::Omitted => Ok(true),
+            Self::Known(value) => Ok(value),
+            Self::Invalid => Err(error.into()),
+        }
+    }
+}
+
+/// Verified engine counter capability agreed on by samples and probes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CounterCapability {
+    static_available: bool,
+}
+
+impl CounterCapability {
+    /// Debug engine capability: static-memory and orphan-node counters are active.
+    pub const DEBUG: Self = Self {
+        static_available: true,
+    };
+    /// Release engine capability: static-memory and orphan-node counters are unavailable.
+    pub const RELEASE: Self = Self {
+        static_available: false,
+    };
+
+    pub const fn from_static_available(static_available: bool) -> Self {
+        Self { static_available }
     }
 
-    fn passes(&self, available: bool) -> bool {
+    pub const fn static_available(self) -> bool {
+        self.static_available
+    }
+
+    pub const fn orphan_monitor_available(self) -> bool {
+        self.static_available
+    }
+
+    /// Static-memory normalization charge in KiB for named cache bytes.
+    pub fn static_cache_kb(self, cache_bytes: f64) -> f64 {
+        if self.static_available && cache_bytes.is_finite() {
+            cache_bytes / 1024.0
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Counter evidence extracted from one replay or bracket probe sample.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SampleCounterInput {
+    pub static_available: DeclaredAvailability,
+    pub static_kb: Option<i64>,
+    pub orphan_nodes: Option<i64>,
+    pub cache_bytes: f64,
+}
+
+/// Counter evidence extracted from one bracket probe (`start` or `end`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProbeCounterInput {
+    /// One slot per entry in the probe's sample list (`None` for non-object items).
+    pub samples: Vec<Option<SampleCounterInput>>,
+    pub orphan_monitor_available: DeclaredAvailability,
+    pub orphan_monitor_alive: bool,
+}
+
+/// Typed counter-capability input for [`prepare`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PrepareInput {
+    /// One slot per entry in the replay sample list (`None` for non-object items).
+    pub samples: Option<Vec<Option<SampleCounterInput>>>,
+    pub start_probe: Option<ProbeCounterInput>,
+    pub end_probe: Option<ProbeCounterInput>,
+}
+
+/// Verified counter capability and per-sample normalization charges from [`prepare`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreparedCounters {
+    pub capability: CounterCapability,
+    pub sample_static_cache_kb: Option<Vec<f64>>,
+    pub start_probe_static_cache_kb: Option<Vec<f64>>,
+    pub end_probe_static_cache_kb: Option<Vec<f64>>,
+}
+
+/// Reason-only diagnostic for a failed bracket probe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BracketDiagnostic {
+    pub reason: String,
+}
+
+/// Typed failure from [`prepare`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparationError {
+    pub message: String,
+    pub probe_defect: bool,
+}
+
+impl PreparationError {
+    fn sample(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            probe_defect: false,
+        }
+    }
+
+    fn probe(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            probe_defect: true,
+        }
+    }
+
+    /// Reason-only bracket diagnostic when the defect involves a bracket probe.
+    pub fn bracket_diagnostic(&self) -> Option<BracketDiagnostic> {
+        self.probe_defect.then(|| BracketDiagnostic {
+            reason: self.message.clone(),
+        })
+    }
+}
+
+/// Numeric bracket terms checked against bounds by [`finalize_bracket`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BracketCheck {
+    pub static_growth_kb: f64,
+    pub rust_growth_kb: f64,
+    pub bound_mb: f64,
+    pub object_bound: i64,
+    pub object_growth: i64,
+    pub orphan_nodes: i64,
+    pub caches_pass: bool,
+}
+
+impl BracketCheck {
+    fn validate(&self) -> Result<()> {
+        if !self.static_growth_kb.is_finite() {
+            return Err("bracket lacks static growth".into());
+        }
+        if !self.rust_growth_kb.is_finite() {
+            return Err("bracket lacks Rust growth".into());
+        }
+        if !self.bound_mb.is_finite() {
+            return Err("bracket lacks bound".into());
+        }
+        Ok(())
+    }
+
+    pub fn passes(&self, capability: CounterCapability) -> bool {
+        let available = capability.static_available();
         (!available || self.static_growth_kb / 1024.0 <= self.bound_mb)
             && self.rust_growth_kb / 1024.0 <= self.bound_mb
             && self.object_growth <= self.object_bound
@@ -68,21 +171,131 @@ impl Bracket {
     }
 }
 
+/// Measured static-counter and orphan-monitor bracket fields governed by policy.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BracketStaticValues {
+    pub start_floor_static_mb: f64,
+    pub end_floor_static_mb: f64,
+    pub static_growth_mb: f64,
+    pub total_static_growth_mb: f64,
+    pub orphan_nodes: i64,
+}
+
+/// Typed bracket input for [`finalize_bracket`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum BracketInput {
+    /// Failed probe diagnostic: carries a text reason and no numeric fields.
+    Failed { reason: String },
+    /// Settled numeric bracket ready for capability-aware acceptance.
+    Measured {
+        check: BracketCheck,
+        values: BracketStaticValues,
+    },
+}
+
+/// Policy-finalized numeric bracket acceptance and capability-gated fields.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BracketFinalization {
+    pub pass: bool,
+    pub static_available: bool,
+    pub orphan_monitor_available: bool,
+    pub start_floor_static_mb: Option<f64>,
+    pub end_floor_static_mb: Option<f64>,
+    pub static_growth_mb: Option<f64>,
+    pub total_static_growth_mb: Option<f64>,
+    pub orphan_nodes: Option<i64>,
+}
+
+/// Policy-finalized bracket decision from [`finalize_bracket`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum BracketDecision {
+    /// Failed probe diagnostic (`pass: false`, reason-only).
+    Failed { reason: String },
+    /// Measured numeric bracket finalized for the run's capability.
+    Measured(BracketFinalization),
+}
+
+impl BracketDecision {
+    pub fn passes(&self) -> bool {
+        matches!(self, Self::Measured(finalized) if finalized.pass)
+    }
+}
+
+/// Unfinalized `godot_static` fields for [`finalize_verdict`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GodotStaticInput {
+    pub pass: Option<bool>,
+    pub growth_mb: Option<f64>,
+}
+
+/// Policy-finalized `godot_static` fields from [`finalize_verdict`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GodotStaticFinalization {
+    pub judged: bool,
+    pub pass: Option<bool>,
+    pub growth_mb: Option<f64>,
+}
+
+/// Unfinalized `static_drift` fields for [`finalize_verdict`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StaticDriftInput {
+    pub drift_mb: Option<f64>,
+    pub within_bound: bool,
+}
+
+/// Policy-finalized `static_drift` fields from [`finalize_verdict`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StaticDriftFinalization {
+    pub drift_mb: Option<f64>,
+    pub within_bound: Option<bool>,
+}
+
+/// Unfinalized per-map static fields for [`finalize_verdict`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MapStaticInput {
+    pub first_floor_static_mb: f64,
+    pub static_growth_mb: f64,
+}
+
+/// Policy-finalized per-map static fields from [`finalize_verdict`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MapStaticFinalization {
+    pub first_floor_static_mb: Option<f64>,
+    pub static_growth_mb: Option<f64>,
+}
+
+/// Typed full-verdict input for [`finalize_verdict`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct VerdictInput {
+    pub rust_heap_pass: Option<bool>,
+    pub objects_pass: Option<bool>,
+    pub bracket: Option<BracketDecision>,
+    pub godot_static: GodotStaticInput,
+    pub static_drift: StaticDriftInput,
+    pub maps: Vec<MapStaticInput>,
+}
+
+/// Policy-finalized full-verdict decision and capability-gated fields.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VerdictFinalization {
+    pub pass: bool,
+    pub static_available: bool,
+    pub bracket: Option<BracketDecision>,
+    pub godot_static: GodotStaticFinalization,
+    pub static_drift: StaticDriftFinalization,
+    pub maps: Vec<MapStaticFinalization>,
+}
+
 /// The static counter's availability the samples agree on, or `None` when
 /// there is no sample to say.
-fn mode(samples: &[Value]) -> Result<Option<bool>> {
+fn mode(samples: &[Option<SampleCounterInput>]) -> Result<Option<bool>> {
     let mut available = None;
-    for sample in samples {
-        let Some(sample) = sample.as_object() else {
-            continue;
-        };
-        let current = match sample.get("static_available") {
-            None => true, // Historical receipts came from a debug engine.
-            Some(Value::Bool(value)) => *value,
-            _ => return Err("inconsistent static-memory availability".into()),
-        };
+    for sample in samples.iter().flatten() {
+        let current = sample
+            .static_available
+            .resolve("inconsistent static-memory availability")?;
         if available.is_some_and(|previous| previous != current)
-            || (!current && sample.get("static_kb").and_then(Value::as_i64) != Some(0))
+            || (!current && sample.static_kb != Some(0))
         {
             return Err("inconsistent static-memory availability".into());
         }
@@ -91,203 +304,170 @@ fn mode(samples: &[Value]) -> Result<Option<bool>> {
     Ok(available)
 }
 
-fn charge(sample: &mut Value, available: bool) {
-    let Some(sample) = sample.as_object_mut() else {
-        return;
-    };
-    let bytes = sample
-        .get("cache_bytes")
-        .and_then(Value::as_f64)
-        .or_else(|| {
-            sample
-                .get("caches")?
-                .as_object()?
-                .values()
-                .try_fold(0.0, |sum, cache| Some(sum + cache.get("bytes")?.as_f64()?))
-        })
-        .unwrap_or(0.0);
-    sample.insert(
-        "static_cache_kb".into(),
-        json!(if available { bytes / 1024.0 } else { 0.0 }),
-    );
+fn charges(samples: &[Option<SampleCounterInput>], capability: CounterCapability) -> Vec<f64> {
+    samples
+        .iter()
+        .map(|sample| sample.map_or(0.0, |item| capability.static_cache_kb(item.cache_bytes)))
+        .collect()
 }
 
-fn preparation_error(message: &str, probe: bool) -> Value {
-    let mut response = json!({"error": message});
-    if probe {
-        response["bracket"] = json!({"pass": false, "reason": message});
-    }
-    response
-}
-
-fn prepare(mut request: Value) -> Value {
+/// Verify counter-capability consistency across replay samples and bracket
+/// probes, and compute policy-normalized static cache charges.
+pub fn prepare(input: &PrepareInput) -> std::result::Result<PreparedCounters, PreparationError> {
     let mut modes = Vec::new();
-    if let Some(samples) = request.get("samples").and_then(Value::as_array) {
-        match mode(samples) {
-            Ok(available) => modes.extend(available),
-            Err(error) => return preparation_error(&error, false),
-        }
+    if let Some(samples) = &input.samples {
+        let available = mode(samples).map_err(PreparationError::sample)?;
+        modes.extend(available);
     }
-    if let Some(probes) = request.get_mut("probes").and_then(Value::as_object_mut) {
-        for name in ["start", "end"] {
-            let Some(probe) = probes.get_mut(name).and_then(Value::as_object_mut) else {
-                continue;
-            };
-            let Some(samples) = probe.get_mut("samples").and_then(Value::as_array_mut) else {
-                continue;
-            };
-            let sampled = match mode(samples) {
-                Ok(sampled) => sampled,
-                Err(error) => return preparation_error(&format!("{name} probe {error}"), true),
-            };
-            let orphan_available = match probe.get("orphan_monitor_available") {
-                None => true,
-                Some(Value::Bool(value)) => *value,
-                _ => {
-                    return preparation_error("inconsistent orphan-monitor availability", true);
-                }
-            };
-            // A probe without samples takes its capability from its monitor.
-            let available = sampled.unwrap_or(orphan_available);
-            modes.push(available);
-            if orphan_available != available {
-                return preparation_error("inconsistent orphan-monitor availability", true);
-            }
-            if available && probe.get("orphan_monitor_alive") != Some(&Value::Bool(true)) {
-                return preparation_error(
-                    &format!("{name} probe its orphan-node monitor did not count a test orphan"),
-                    true,
-                );
-            }
-            if !available {
-                let samples = probe["samples"].as_array().expect("checked above");
-                if samples
-                    .iter()
-                    .any(|item| item.get("orphan_nodes").and_then(Value::as_i64) != Some(0))
-                {
-                    return preparation_error("an unavailable orphan monitor reported nodes", true);
-                }
-            }
-            for sample in probe["samples"].as_array_mut().expect("checked above") {
-                charge(sample, available);
-            }
+    for (name, probe) in [
+        ("start", input.start_probe.as_ref()),
+        ("end", input.end_probe.as_ref()),
+    ] {
+        let Some(probe) = probe else {
+            continue;
+        };
+        let sampled = mode(&probe.samples)
+            .map_err(|error| PreparationError::probe(format!("{name} probe {error}")))?;
+        let orphan_available = probe
+            .orphan_monitor_available
+            .resolve("inconsistent orphan-monitor availability")
+            .map_err(PreparationError::probe)?;
+        // A probe without samples takes its capability from its monitor.
+        let available = sampled.unwrap_or(orphan_available);
+        modes.push(available);
+        if orphan_available != available {
+            return Err(PreparationError::probe(
+                "inconsistent orphan-monitor availability",
+            ));
+        }
+        if available && !probe.orphan_monitor_alive {
+            return Err(PreparationError::probe(format!(
+                "{name} probe its orphan-node monitor did not count a test orphan"
+            )));
+        }
+        if !available
+            && probe
+                .samples
+                .iter()
+                .any(|item| item.and_then(|sample| sample.orphan_nodes) != Some(0))
+        {
+            return Err(PreparationError::probe(
+                "an unavailable orphan monitor reported nodes",
+            ));
         }
     }
     let available = modes.first().copied().unwrap_or(true);
     if modes.iter().any(|value| *value != available) {
-        return preparation_error(
+        return Err(PreparationError::probe(
             "samples and probes disagree on static-memory availability",
-            true,
-        );
+        ));
     }
-    if let Some(samples) = request.get_mut("samples").and_then(Value::as_array_mut) {
-        for sample in samples {
-            charge(sample, available);
-        }
-    }
-    json!({"samples": request.get("samples"), "probes": request.get("probes"),
-              "static_available": available})
+    let capability = CounterCapability::from_static_available(available);
+    Ok(PreparedCounters {
+        capability,
+        sample_static_cache_kb: input
+            .samples
+            .as_deref()
+            .map(|samples| charges(samples, capability)),
+        start_probe_static_cache_kb: input
+            .start_probe
+            .as_ref()
+            .map(|probe| charges(&probe.samples, capability)),
+        end_probe_static_cache_kb: input
+            .end_probe
+            .as_ref()
+            .map(|probe| charges(&probe.samples, capability)),
+    })
 }
 
-fn unavailable_bracket(verdict: &mut Value) {
-    if let Some(verdict) = verdict.as_object_mut() {
-        for key in ["static_growth_mb", "total_static_growth_mb", "orphan_nodes"] {
-            if let Some(value) = verdict.get_mut(key) {
-                *value = Value::Null;
-            }
-        }
-        for key in ["start_floor", "end_floor"] {
-            if let Some(floor) = verdict.get_mut(key).and_then(Value::as_object_mut) {
-                floor.insert("static_mb".into(), Value::Null);
-            }
-        }
-    }
-}
-
-fn finalize(request: Value) -> Result<Value> {
-    let available = request
-        .get("static_available")
-        .and_then(Value::as_bool)
-        .ok_or("finalize needs a boolean static_available")?;
-    let bracket_only = request
-        .get("bracket_only")
-        .and_then(Value::as_bool)
-        .ok_or("finalize needs a boolean bracket_only")?;
-    let mut verdict = request
-        .get("verdict")
-        .filter(|value| value.is_object())
-        .cloned()
-        .ok_or("finalize needs a verdict object")?;
-    if bracket_only {
-        // Failure verdicts carry a reason rather than numeric bracket terms;
-        // a reason beside any other pass is no failure verdict.
-        if let Some(reason) = verdict.get("reason") {
-            if verdict.get("pass") != Some(&Value::Bool(false)) || !reason.is_string() {
+/// Finalize a bracket probe verdict for `capability`.
+pub fn finalize_bracket(
+    capability: CounterCapability,
+    input: BracketInput,
+) -> Result<BracketDecision> {
+    match input {
+        BracketInput::Failed { reason } => {
+            if reason.is_empty() {
                 return Err("a bracket verdict with a reason must fail with a text reason".into());
             }
-            return Ok(verdict);
+            Ok(BracketDecision::Failed { reason })
         }
-        let bracket = Bracket::from_request(&request, &verdict)?;
-        verdict["pass"] = json!(bracket.passes(available));
-        verdict["static_available"] = json!(available);
-        verdict["orphan_monitor_available"] = json!(available);
-        if !available {
-            unavailable_bracket(&mut verdict);
-        }
-        return Ok(verdict);
-    }
-    let mut parts = vec!["rust_heap", "bracket", "objects"];
-    if available {
-        parts.push("godot_static");
-    }
-    // A missing or malformed check never counts as a pass.
-    verdict["pass"] = json!(
-        parts
-            .iter()
-            .all(|part| verdict.get(part).and_then(|value| value.get("pass"))
-                == Some(&Value::Bool(true)))
-    );
-    verdict["static_available"] = json!(available);
-    if let Some(term) = verdict
-        .get_mut("godot_static")
-        .and_then(Value::as_object_mut)
-    {
-        term.insert("judged".into(), json!(available));
-        if !available {
-            term.insert("pass".into(), Value::Null);
-            term.insert("growth_mb".into(), Value::Null);
+        BracketInput::Measured { check, values } => {
+            check.validate()?;
+            let available = capability.static_available();
+            Ok(BracketDecision::Measured(BracketFinalization {
+                pass: check.passes(capability),
+                static_available: available,
+                orphan_monitor_available: capability.orphan_monitor_available(),
+                start_floor_static_mb: available.then_some(values.start_floor_static_mb),
+                end_floor_static_mb: available.then_some(values.end_floor_static_mb),
+                static_growth_mb: available.then_some(values.static_growth_mb),
+                total_static_growth_mb: available.then_some(values.total_static_growth_mb),
+                orphan_nodes: available.then_some(values.orphan_nodes),
+            }))
         }
     }
-    if !available {
-        if let Some(bracket) = verdict.get_mut("bracket") {
-            unavailable_bracket(bracket);
-        }
-        if let Some(drift) = verdict
-            .get_mut("static_drift")
-            .and_then(Value::as_object_mut)
-        {
-            for key in ["drift_mb", "within_bound"] {
-                drift.insert(key.into(), Value::Null);
-            }
-        }
-        if let Some(maps) = verdict.get_mut("maps").and_then(Value::as_object_mut) {
-            for map in maps.values_mut().filter_map(Value::as_object_mut) {
-                for key in ["first_floor_static_mb", "static_growth_mb"] {
-                    map.insert(key.into(), Value::Null);
-                }
-            }
-        }
-    }
-    Ok(verdict)
 }
 
-/// A request-level error is explicit JSON and can never be read as a pass.
-pub fn evaluate(request: Value) -> Value {
-    let result = match request.get("operation").and_then(Value::as_str) {
-        Some("identity") => Ok(crate::identity::build_inputs()),
-        Some("prepare") => Ok(prepare(request)),
-        Some("finalize") => finalize(request),
-        _ => Err("unknown memory policy operation".into()),
+/// Finalize a full replay verdict for `capability`.
+pub fn finalize_verdict(
+    capability: CounterCapability,
+    input: VerdictInput,
+) -> Result<VerdictFinalization> {
+    let available = capability.static_available();
+    match &input.bracket {
+        Some(BracketDecision::Failed { reason }) if reason.is_empty() => {
+            return Err("a bracket verdict with a reason must fail with a text reason".into());
+        }
+        Some(BracketDecision::Measured(bracket)) => {
+            if bracket.static_available != available
+                || bracket.orphan_monitor_available != capability.orphan_monitor_available()
+            {
+                return Err("bracket and verdict disagree on static-memory availability".into());
+            }
+            if !available
+                && (bracket.start_floor_static_mb.is_some()
+                    || bracket.end_floor_static_mb.is_some()
+                    || bracket.static_growth_mb.is_some()
+                    || bracket.total_static_growth_mb.is_some()
+                    || bracket.orphan_nodes.is_some())
+            {
+                return Err("unavailable bracket counters must be redacted".into());
+            }
+        }
+        _ => {}
+    }
+
+    // A missing or malformed check never counts as a pass.
+    let pass = input.rust_heap_pass == Some(true)
+        && input.objects_pass == Some(true)
+        && input.bracket.as_ref().is_some_and(BracketDecision::passes)
+        && (!available || input.godot_static.pass == Some(true));
+
+    let godot_static = GodotStaticFinalization {
+        judged: available,
+        pass: available.then_some(input.godot_static.pass).flatten(),
+        growth_mb: available.then_some(input.godot_static.growth_mb).flatten(),
     };
-    result.unwrap_or_else(|error| json!({"error": error}))
+    let static_drift = StaticDriftFinalization {
+        drift_mb: available.then_some(input.static_drift.drift_mb).flatten(),
+        within_bound: available.then_some(input.static_drift.within_bound),
+    };
+    let maps = input
+        .maps
+        .iter()
+        .map(|map| MapStaticFinalization {
+            first_floor_static_mb: available.then_some(map.first_floor_static_mb),
+            static_growth_mb: available.then_some(map.static_growth_mb),
+        })
+        .collect();
+
+    Ok(VerdictFinalization {
+        pass,
+        static_available: available,
+        bracket: input.bracket,
+        godot_static,
+        static_drift,
+        maps,
+    })
 }
