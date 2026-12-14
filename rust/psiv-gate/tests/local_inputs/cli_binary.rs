@@ -2,15 +2,15 @@
 //! and `.gitignore` coverage (synthetic inputs only).
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::UNIX_EPOCH;
 
 use psiv_gate::admission::HEAVY_LOCK_NAME;
 use psiv_gate::local_inputs::{
-    CACHE_DIR, EXIT_FAILED, EXIT_OK, EXIT_REFUSED, KEY_FILE, LINKED_INPUT_GLOBS, LINKED_INPUTS,
-    ROM_NAME, USED_FILE,
+    CACHE_DIR, ENTRIES, EXIT_FAILED, EXIT_OK, EXIT_REFUSED, KEY_FILE, LINKED_INPUT_GLOBS,
+    LINKED_INPUTS, ROM_NAME, USED_FILE, key_digest,
 };
 use psiv_gate::reservation;
 use psiv_testkit::{repo_root, scratch_dir};
@@ -667,4 +667,145 @@ fn psiv_gate_local_inputs_cli_link_reuse_and_prune_end_to_end() {
     );
     assert!(fs::symlink_metadata(&entry_dir).is_err());
     assert!(dir_names(&main.join(CACHE_DIR)).is_empty());
+}
+
+#[test]
+fn psiv_gate_local_inputs_cli_enforces_private_modes_under_umask_000_and_022() {
+    for mask in ["000", "022"] {
+        let repo = ScratchRepo::new(&format!("li-cli-umask-{mask}"));
+        let rom_path = repo.main.join(ROM_NAME);
+        fs::set_permissions(&rom_path, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let bin = repo.root.join("bin");
+        fs::create_dir(&bin).unwrap();
+        let fake_cargo = bin.join("cargo");
+        let modes_file = repo.root.join("staging-modes.txt");
+        fs::write(
+            &fake_cargo,
+            r#"#!/bin/sh
+set -eu
+out=""
+for arg in "$@"; do
+    out="$arg"
+done
+src="$(pwd)"
+staging="$(dirname "$src")"
+cache="$(dirname "$staging")"
+printf 'cache=%s\nstaging=%s\nsource=%s\nrom=%s\ncargo_toml=%s\nlock=%s\n' \
+    "$(stat -c '%a' "$cache")" \
+    "$(stat -c '%a' "$staging")" \
+    "$(stat -c '%a' "$src")" \
+    "$(stat -c '%a' "$src/Phantasy Star IV (USA).md")" \
+    "$(stat -c '%a' "$src/rust/Cargo.toml")" \
+    "$(stat -c '%a' "${PSIV_FAKE_CARGO_LOCK:?}")" > "${PSIV_FAKE_CARGO_MODES:?}"
+mkdir -p "$out/sub"
+printf 'built\n' > "$out/marker"
+printf '{}\n' > "$out/sub/data.json"
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&fake_cargo, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let wt = repo.worktree("wt");
+        let pack = &ENTRIES[0];
+        let trees = pack.trees_at(&wt).unwrap();
+        let key = pack.key(trees, &rom_path).unwrap();
+        let label = format!("runtime-pack-{}", key_digest(&key));
+        let lock_path = repo.cache().join(format!(".{label}.lock"));
+
+        let mut cmd = Command::new("sh");
+        scrub_lock_env(&mut cmd);
+        let out = cmd
+            .args([
+                "-c",
+                "umask \"$1\"; exec \"$2\" local-inputs link",
+                "_",
+                mask,
+                EXE,
+            ])
+            .current_dir(&wt)
+            .env("PATH", path_with_bin(&bin))
+            .env("PSIV_FAKE_CARGO_LOCK", &lock_path)
+            .env("PSIV_FAKE_CARGO_MODES", &modes_file)
+            .output()
+            .expect("run psiv-gate local-inputs link under explicit umask");
+        assert_eq!(
+            out.status.code(),
+            Some(i32::from(EXIT_OK)),
+            "umask {mask} stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+
+        let recorded = fs::read_to_string(&modes_file).unwrap();
+        assert_eq!(
+            recorded, "cache=700\nstaging=700\nsource=700\nrom=600\ncargo_toml=600\nlock=600\n",
+            "umask {mask} exposed staging modes"
+        );
+
+        let entry_dir = repo.entry_of(&wt, "runtime-pack");
+        assert_eq!(
+            fs::symlink_metadata(repo.cache()).unwrap().mode() & 0o7777,
+            0o700,
+            "umask {mask}: cache dir"
+        );
+        assert_eq!(
+            fs::symlink_metadata(&entry_dir).unwrap().mode() & 0o7777,
+            0o700,
+            "umask {mask}: entry dir"
+        );
+        assert_eq!(
+            fs::symlink_metadata(entry_dir.join(KEY_FILE))
+                .unwrap()
+                .mode()
+                & 0o7777,
+            0o400,
+            "umask {mask}: key.json"
+        );
+        assert_eq!(
+            fs::read_to_string(entry_dir.join(KEY_FILE)).unwrap(),
+            format!("{}\n", key.to_pretty_json()),
+            "umask {mask}: key.json bytes"
+        );
+        assert_eq!(
+            fs::symlink_metadata(entry_dir.join(USED_FILE))
+                .unwrap()
+                .mode()
+                & 0o7777,
+            0o600,
+            "umask {mask}: used"
+        );
+        assert_eq!(
+            fs::symlink_metadata(entry_dir.join("runtime-pack"))
+                .unwrap()
+                .mode()
+                & 0o7777,
+            0o500,
+            "umask {mask}: runtime-pack dir"
+        );
+        assert_eq!(
+            fs::symlink_metadata(entry_dir.join("runtime-pack/sub"))
+                .unwrap()
+                .mode()
+                & 0o7777,
+            0o500,
+            "umask {mask}: runtime-pack/sub dir"
+        );
+        assert_eq!(
+            fs::symlink_metadata(entry_dir.join("runtime-pack/marker"))
+                .unwrap()
+                .mode()
+                & 0o7777,
+            0o400,
+            "umask {mask}: runtime-pack/marker"
+        );
+        assert_eq!(
+            fs::symlink_metadata(entry_dir.join("runtime-pack/sub/data.json"))
+                .unwrap()
+                .mode()
+                & 0o7777,
+            0o400,
+            "umask {mask}: runtime-pack/sub/data.json"
+        );
+        assert!(!entry_dir.join("source").exists());
+    }
 }

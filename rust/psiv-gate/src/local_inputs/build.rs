@@ -213,16 +213,50 @@ pub fn snapshot_trees(
     Ok(ids)
 }
 
+const SNAPSHOT_INDEX_NAME: &str = ".psiv-snapshot.index";
+
 struct IndexCleanup(PathBuf);
 
 impl Drop for IndexCleanup {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
+        let mut lock_name = self.0.as_os_str().to_os_string();
+        lock_name.push(".lock");
+        let _ = fs::remove_file(PathBuf::from(lock_name));
+    }
+}
+
+struct SourceCleanup {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl SourceCleanup {
+    fn new(path: PathBuf) -> Self {
+        Self { path, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for SourceCleanup {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = fs_ops::remove_tree(&self.path);
+        }
     }
 }
 
 /// Check out the Git trees in `trees` by id into `source` using a temporary
-/// Git index, and copy `rom` into `source/Phantasy Star IV (USA).md`.
+/// Git index, and copy `rom` into `source/Phantasy Star IV (USA).md` with
+/// owner-only permissions (`0o600`).
+///
+/// Creates `source` with owner-only permissions (`0o700`) before checking out
+/// trees or creating the temporary index so staging files are never exposed
+/// even under permissive umasks (`000` or `022`). Removes any partial checkout
+/// or ROM copy on failure.
 ///
 /// Git runs with the caller's normal trust boundary unchanged (no
 /// `safe.directory` override or config suppression); only `GIT_INDEX_FILE` is
@@ -233,18 +267,18 @@ pub fn snapshot(
     rom: &Path,
     source: &Path,
 ) -> Result<(), Error> {
-    let mut index_name = source
-        .file_name()
-        .ok_or_else(|| io::Error::other(format!("invalid snapshot path {}", source.display())))?
-        .to_os_string();
-    index_name.push(".index");
-    let index = source.with_file_name(index_name);
-    let _index_guard = IndexCleanup(index.clone());
+    if source.file_name().is_none() {
+        return Err(Error::Io(io::Error::other(format!(
+            "invalid snapshot path {}",
+            source.display()
+        ))));
+    }
 
     for (tree, tree_id) in trees {
         if tree.is_empty()
             || tree.starts_with('/')
             || tree.contains('\\')
+            || tree == SNAPSHOT_INDEX_NAME
             || tree
                 .split('/')
                 .any(|seg| seg.is_empty() || seg == "." || seg == "..")
@@ -258,6 +292,26 @@ pub fn snapshot(
                 "invalid snapshot tree id {tree_id:?}"
             )));
         }
+    }
+
+    let mut source_cleanup = if fs_ops::lexists(source) {
+        fs_ops::enforce_private_dir_mode(source)?;
+        None
+    } else {
+        if let Some(parent) = source.parent()
+            && !parent.as_os_str().is_empty()
+            && !fs_ops::lexists(parent)
+        {
+            fs_ops::ensure_private_dir(parent)?;
+        }
+        fs_ops::create_private_dir(source)?;
+        Some(SourceCleanup::new(source.to_path_buf()))
+    };
+
+    let index = source.join(SNAPSHOT_INDEX_NAME);
+    let _index_guard = IndexCleanup(index.clone());
+
+    for (tree, tree_id) in trees {
         let prefix = format!("--prefix={tree}/");
         git(worktree, &["read-tree", &prefix, tree_id], Some(&index))?;
     }
@@ -275,14 +329,20 @@ pub fn snapshot(
     )?;
     drop(_index_guard);
 
-    fs::create_dir_all(source)?;
-    let rom_dst = source.join(ROM_NAME);
+    fs_ops::restrict_tree_to_owner(source)?;
+
     let mut src_rom = File::open(rom)?;
-    let mut dst_rom = File::create(&rom_dst)?;
-    if let Err(err) = io::copy(&mut src_rom, &mut dst_rom) {
-        drop(dst_rom);
-        let _ = fs::remove_file(&rom_dst);
-        return Err(Error::Io(err));
+    if !src_rom.metadata()?.is_file() {
+        return Err(Error::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("ROM path {} is not a regular file", rom.display()),
+        )));
+    }
+    let rom_dst = source.join(ROM_NAME);
+    fs_ops::copy_private_file_from(&mut src_rom, &rom_dst)?;
+
+    if let Some(guard) = source_cleanup.as_mut() {
+        guard.disarm();
     }
     Ok(())
 }

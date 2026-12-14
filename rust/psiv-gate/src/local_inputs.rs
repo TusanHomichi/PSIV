@@ -16,6 +16,7 @@ use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -440,10 +441,21 @@ where
             staging.display()
         )));
     }
-    if fs_ops::lexists(&staging) {
-        fs_ops::remove_tree(&staging)?;
+    match fs::symlink_metadata(&staging) {
+        Ok(meta) => {
+            let euid = fs_ops::effective_uid()?;
+            fs_ops::check_owner_uid(&staging, meta.uid(), euid).map_err(|err| {
+                Error::BuildFailed(format!(
+                    "refusing to replace staging path {}: {err}",
+                    staging.display()
+                ))
+            })?;
+            fs_ops::remove_tree(&staging)?;
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(Error::Io(err)),
     }
-    fs::create_dir(&staging)?;
+    fs_ops::create_private_dir(&staging)?;
     let mut cleanup = StagingCleanup::new(staging.clone());
 
     let started = Instant::now();
@@ -462,14 +474,27 @@ where
         )));
     }
     build(entry, worktree, &source, &staging.join(entry.name))?;
-    // Remove the snapshot (including the copied private ROM) before freezing
-    // and publishing the cache entry.
+    // Remove the snapshot (including the copied private ROM) before writing
+    // `key.json`, freezing, and publishing the cache entry.
     fs_ops::remove_tree(&source)?;
-    fs_ops::freeze_tree(&staging)?;
-    fs::write(
-        staging.join(KEY_FILE),
-        format!("{}\n", key.to_pretty_json()),
+    if fs_ops::lexists(&staging.join(USED_FILE)) {
+        return Err(Error::BuildFailed(format!(
+            "{}: build created unexpected {USED_FILE} in staging",
+            entry.name
+        )));
+    }
+    if fs_ops::is_symlink(&staging.join(entry.name)) {
+        return Err(Error::BuildFailed(format!(
+            "{}: build created symlinked output {}",
+            entry.name, entry.name
+        )));
+    }
+    fs_ops::write_private_new_file(
+        &staging.join(KEY_FILE),
+        format!("{}\n", key.to_pretty_json()).as_bytes(),
     )?;
+    fs_ops::freeze_tree(&staging)?;
+    fs_ops::enforce_private_dir_mode(&staging)?;
     crate::supervise::check_stop()?;
     fs::rename(&staging, directory)?;
     cleanup.disarm();
@@ -499,7 +524,12 @@ where
     F: Fn(&Entry, &Path, &Path, &Path) -> Result<(), Error>,
 {
     validate_entry_name(entry.name)?;
-    fs::create_dir_all(cache)?;
+    fs_ops::ensure_private_dir(cache).map_err(|err| {
+        Error::BuildFailed(format!(
+            "cannot prepare cache directory {}: {err}",
+            cache.display()
+        ))
+    })?;
     let reporter_fn = |msg: &str| say(options.reporter.as_ref(), msg);
 
     for _ in 0..ATTEMPTS {
@@ -529,32 +559,58 @@ where
             continue;
         }
 
-        if directory.is_dir() {
-            say(
-                options.reporter.as_ref(),
-                &format!("{}: reusing {label}", entry.name),
-            );
-        } else {
-            build_entry(
-                &BuildRequest {
-                    entry,
-                    worktree,
-                    cache,
-                    rom,
-                    key: &key,
-                    directory: &directory,
-                },
-                options,
-                &build,
-            )?;
-            let prune_opts = PruneOptions {
-                keep: Some(directory.clone()),
-                now: None,
-                prune_after: options.prune_after,
-                reporter: options.reporter.clone(),
-                on_before_try_lock: options.on_before_try_lock.clone(),
-            };
-            let _ = prune_with(cache, &prune_opts)?;
+        match fs::symlink_metadata(&directory) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(Error::BuildFailed(format!(
+                        "{}: refusing to reuse symlinked cache entry {}",
+                        entry.name,
+                        directory.display()
+                    )));
+                }
+                if !meta.is_dir() {
+                    return Err(Error::BuildFailed(format!(
+                        "{}: refusing to reuse non-directory cache entry {}",
+                        entry.name,
+                        directory.display()
+                    )));
+                }
+                fs_ops::validate_existing_cache_entry(&directory, entry.name, KEY_FILE, USED_FILE)
+                    .map_err(|err| {
+                        Error::BuildFailed(format!(
+                            "{}: refusing to reuse invalid cache entry {}: {err}",
+                            entry.name,
+                            directory.display()
+                        ))
+                    })?;
+                say(
+                    options.reporter.as_ref(),
+                    &format!("{}: reusing {label}", entry.name),
+                );
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                build_entry(
+                    &BuildRequest {
+                        entry,
+                        worktree,
+                        cache,
+                        rom,
+                        key: &key,
+                        directory: &directory,
+                    },
+                    options,
+                    &build,
+                )?;
+                let prune_opts = PruneOptions {
+                    keep: Some(directory.clone()),
+                    now: None,
+                    prune_after: options.prune_after,
+                    reporter: options.reporter.clone(),
+                    on_before_try_lock: options.on_before_try_lock.clone(),
+                };
+                let _ = prune_with(cache, &prune_opts)?;
+            }
+            Err(err) => return Err(Error::Io(err)),
         }
         fs_ops::touch_file(&directory.join(USED_FILE))?;
         return Ok(directory);
@@ -567,16 +623,20 @@ where
 }
 
 fn last_use(entry: &Path) -> Option<SystemTime> {
-    for path in [entry.join(USED_FILE), entry.to_path_buf()] {
-        match fs::metadata(&path) {
-            Ok(meta) => {
-                if let Ok(modified) = meta.modified() {
-                    return Some(modified);
-                }
-            }
-            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-            Err(_) => continue,
-        }
+    let used = entry.join(USED_FILE);
+    if let Ok(meta) = fs::symlink_metadata(&used)
+        && !meta.file_type().is_symlink()
+        && meta.file_type().is_file()
+        && let Ok(modified) = meta.modified()
+    {
+        return Some(modified);
+    }
+    if let Ok(meta) = fs::symlink_metadata(entry)
+        && !meta.file_type().is_symlink()
+        && meta.is_dir()
+        && let Ok(modified) = meta.modified()
+    {
+        return Some(modified);
     }
     None
 }
@@ -598,7 +658,34 @@ pub fn prune(
 
 /// Same as [`prune`], with explicit [`PruneOptions`].
 pub fn prune_with(cache: &Path, options: &PruneOptions) -> Result<Vec<String>, Error> {
-    let entries = match fs::read_dir(cache) {
+    let clean_cache: PathBuf = cache.components().collect();
+    let euid = fs_ops::effective_uid()?;
+    match fs::symlink_metadata(&clean_cache) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(Error::BuildFailed(format!(
+                    "refusing to prune symlinked cache directory {}",
+                    cache.display()
+                )));
+            }
+            if !meta.is_dir() {
+                return Err(Error::BuildFailed(format!(
+                    "refusing to prune non-directory cache path {}",
+                    cache.display()
+                )));
+            }
+            fs_ops::check_owner_uid(&clean_cache, meta.uid(), euid).map_err(|err| {
+                Error::BuildFailed(format!(
+                    "refusing to prune cache directory {}: {err}",
+                    cache.display()
+                ))
+            })?;
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(Error::Io(err)),
+    }
+
+    let entries = match fs::read_dir(&clean_cache) {
         Ok(read) => read,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(err) => return Err(Error::Io(err)),
@@ -625,9 +712,10 @@ pub fn prune_with(cache: &Path, options: &PruneOptions) -> Result<Vec<String>, E
         {
             continue;
         }
-        let is_real_dir = fs::symlink_metadata(&path)
-            .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_dir());
-        if !is_real_dir {
+        let is_owned_dir = fs::symlink_metadata(&path).is_ok_and(|meta| {
+            !meta.file_type().is_symlink() && meta.is_dir() && meta.uid() == euid
+        });
+        if !is_owned_dir {
             continue;
         }
         let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
@@ -639,13 +727,15 @@ pub fn prune_with(cache: &Path, options: &PruneOptions) -> Result<Vec<String>, E
             };
             owned_label
         } else {
-            let candidate = fs_ops::entry_label(&name);
-            if candidate.is_empty() {
+            let Some(owned_label) = fs_ops::owned_cache_dir_label(&name) else {
+                continue;
+            };
+            if !fs_ops::is_owned_cache_entry(&path, KEY_FILE, euid) {
                 continue;
             }
-            candidate
+            owned_label
         };
-        let lock_path = cache.join(format!(".{label}.lock"));
+        let lock_path = clean_cache.join(format!(".{label}.lock"));
         if let Some(hook) = &options.on_before_try_lock {
             hook(&lock_path);
         }
@@ -654,15 +744,18 @@ pub fn prune_with(cache: &Path, options: &PruneOptions) -> Result<Vec<String>, E
         };
 
         let result: io::Result<bool> = (|| {
-            // Re-verify under the entry lock that `path` is still a real
-            // directory (never follow or delete a symlink target).
+            // Re-verify under the entry lock that `path` is still an owned real
+            // directory (never follow or delete a symlink target or unowned dir).
             let meta = fs::symlink_metadata(&path)?;
-            if meta.file_type().is_symlink() || !meta.is_dir() {
+            if meta.file_type().is_symlink() || !meta.is_dir() || meta.uid() != euid {
                 return Ok(false);
             }
             let doomed = if name.starts_with('.') {
                 path.clone()
             } else {
+                if !fs_ops::is_owned_cache_entry(&path, KEY_FILE, euid) {
+                    return Ok(false);
+                }
                 let Some(last) = last_use(&path) else {
                     return Ok(false);
                 };
@@ -670,7 +763,7 @@ pub fn prune_with(cache: &Path, options: &PruneOptions) -> Result<Vec<String>, E
                 if age < options.prune_after {
                     return Ok(false);
                 }
-                let target = cache.join(format!(".{label}.removing-{}", std::process::id()));
+                let target = clean_cache.join(format!(".{label}.removing-{}", std::process::id()));
                 if fs_ops::lexists(&target) {
                     return Err(io::Error::new(
                         io::ErrorKind::AlreadyExists,
@@ -712,6 +805,9 @@ pub fn prune_with(cache: &Path, options: &PruneOptions) -> Result<Vec<String>, E
 pub fn prune_worktree(worktree: &Path, options: &PruneOptions) -> Result<Vec<String>, Error> {
     let main = main_checkout(worktree)?;
     let cache = main.join(CACHE_DIR);
+    fs_ops::verify_existing_dir_chain(&main, Path::new(CACHE_DIR)).map_err(|err| {
+        Error::BuildFailed(format!("invalid cache path {}: {err}", cache.display()))
+    })?;
     prune_with(&cache, options)
 }
 
@@ -755,12 +851,45 @@ where
         .collect();
     build::refuse_dirty(&worktree, &all_trees)?;
 
+    let cache = main.join(CACHE_DIR);
+    fs_ops::verify_existing_dir_chain(&main, Path::new(CACHE_DIR)).map_err(|err| {
+        Error::BuildFailed(format!("invalid cache path {}: {err}", cache.display()))
+    })?;
+
     let cached: BTreeSet<&str> = ENTRIES.iter().map(|entry| entry.name).collect();
+    let mut direct_links: Vec<(&str, PathBuf)> = Vec::new();
     for &relative in LINKED_INPUTS {
         let source = main.join(relative);
         if cached.contains(relative) || !fs_ops::lexists(&source) {
             continue;
         }
+        fs_ops::verify_link_parent_dirs(&worktree, Path::new(relative))
+            .map_err(|err| Error::Refused(err.to_string()))?;
+        direct_links.push((relative, source));
+    }
+
+    let mut glob_groups: Vec<(&str, Vec<(PathBuf, PathBuf)>)> = Vec::new();
+    for &pattern in LINKED_INPUT_GLOBS {
+        let sources = fs_ops::glob_paths(&main, pattern)?;
+        let mut pairs = Vec::with_capacity(sources.len());
+        for source in sources {
+            let rel = source
+                .strip_prefix(&main)
+                .map_err(io::Error::other)?
+                .to_path_buf();
+            fs_ops::verify_link_parent_dirs(&worktree, &rel)
+                .map_err(|err| Error::Refused(err.to_string()))?;
+            pairs.push((rel, source));
+        }
+        glob_groups.push((pattern, pairs));
+    }
+
+    for entry in ENTRIES {
+        fs_ops::verify_link_parent_dirs(&worktree, Path::new(entry.name))
+            .map_err(|err| Error::Refused(err.to_string()))?;
+    }
+
+    for (relative, source) in direct_links {
         if fs_ops::symlink_entry(&worktree, Path::new(relative), &source, false)? {
             say(
                 options.reporter.as_ref(),
@@ -774,17 +903,15 @@ where
         }
     }
 
-    for &pattern in LINKED_INPUT_GLOBS {
-        let sources = fs_ops::glob_paths(&main, pattern)?;
+    for (pattern, pairs) in glob_groups {
         let mut own = 0usize;
-        for source in &sources {
-            let rel = source.strip_prefix(&main).map_err(io::Error::other)?;
+        for (rel, source) in &pairs {
             if !fs_ops::symlink_entry(&worktree, rel, source, false)? {
                 own += 1;
             }
         }
-        if !sources.is_empty() {
-            let linked = sources.len() - own;
+        if !pairs.is_empty() {
+            let linked = pairs.len() - own;
             let kept_suffix = if own > 0 {
                 format!(", {own} kept")
             } else {
@@ -797,7 +924,6 @@ where
         }
     }
 
-    let cache = main.join(CACHE_DIR);
     for entry in ENTRIES {
         let directory = ensure_entry(entry, &worktree, &cache, &rom, options, &build)?;
         let target = directory.join(entry.name);

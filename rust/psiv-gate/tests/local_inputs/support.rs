@@ -1,7 +1,7 @@
 //! Shared fixtures and helpers for `tests/local_inputs.rs`.
 
 use psiv_gate::local_inputs::{
-    CACHE_DIR, Entry, Error, LinkOptions, ROM_NAME, Reporter, USED_FILE,
+    CACHE_DIR, Entry, Error, KEY_FILE, LinkOptions, ROM_NAME, Reporter, USED_FILE,
 };
 use psiv_gate::reservation;
 use psiv_testkit::{TempDir, scratch_dir};
@@ -127,6 +127,7 @@ pub(super) fn seed_prune_entries(cache: &Path, items: &[(&str, SystemTime)]) {
     for &(name, when) in items {
         let dir = cache.join(name);
         fs::create_dir(&dir).unwrap();
+        fs::write(dir.join(KEY_FILE), "{}\n").unwrap();
         let used = dir.join(USED_FILE);
         File::create(&used).unwrap();
         set_mtime(&used, when);
