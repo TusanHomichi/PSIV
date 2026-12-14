@@ -165,7 +165,7 @@ def parse_case(text: str) -> tuple[str, int]:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--no-build", action="store_true",
-                        help="skip `cargo build -p psiv-godot` (only when this tree was just built)")
+                        help="skip `cargo build -p psiv-godot -p psiv-native-verify` (only when this tree was just built)")
     parser.add_argument("--case", type=parse_case, action="append", metavar="NAME=FORMATION",
                         help="run this formation (hex) instead of the default cases")
     return parser
@@ -182,8 +182,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if not args.no_build:
         with hold_heavy_lock(lock_class=EXTENSION):
-            built = subprocess.run(["cargo", "build", "-p", "psiv-godot", "--manifest-path",
-                                    "rust/Cargo.toml"])
+            built = subprocess.run(["cargo", "build", "-p", "psiv-godot", "-p", "psiv-native-verify",
+                                    "--manifest-path", "rust/Cargo.toml"])
         if built.returncode != 0:
             return built.returncode
     expected = receipt_enemy_ids()

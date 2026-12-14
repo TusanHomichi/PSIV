@@ -73,12 +73,14 @@ python3 tools/godot.py prepare
 PSIV_SAVE_DIR="$PWD/saves" python3 tools/godot.py run
 ```
 
-`python3 tools/godot.py run` starts the game from a run root: a prepared copy of
-the project beside a snapshot of the built library, removed when Godot exits
-(`--keep` keeps it, `--dir` names it, and arguments after `--` go to Godot).
-`python3 tools/godot.py prepare` writes `godot/.godot/extension_list.cfg` for
-opening the checkout in the editor (`run` prepares its own copy). `godot/run.sh`
-is a local convenience launcher with build/launch locking (`rg` and `flock`).
+`python3 tools/godot.py run` starts the game from a run root created and
+cleaned up by `psiv-native-verify` (`rust/psiv-native-verify/src/run_root.rs`):
+a prepared copy of the project beside a snapshot of the built library, removed
+when Godot exits (`--keep` keeps it, `--dir` names it, and arguments after `--`
+go to Godot). `python3 tools/godot.py prepare` writes
+`godot/.godot/extension_list.cfg` through the same helper for opening the
+checkout in the editor (`run` prepares its own copy). `godot/run.sh` is a local
+convenience launcher with build/launch locking (`rg` and `flock`).
 
 `PSIV_GODOT` names the Godot executable (falling back to `godot` on `PATH`),
 verified against `.godot-version` via `tools/godot.py`
@@ -276,6 +278,9 @@ python3 tools/heavy_lock.py run --class python -- python3 -m unittest tests.test
 ```
 
 The verifier checks an existing binary's embedded source identity before
-reusing it; a stale binary needs the prerequisite again. Standalone tape and
-route launchers prepare it before taking their own Godot slot. Nix checks
-receive their policy binary as a declared derivation dependency.
+reusing it; a stale binary needs the prerequisite again. The same
+`psiv-native-verify` binary serves run-root snapshots and `prepare`, so this
+prerequisite also covers `tests.test_run_root`, `tests.test_godot`, and
+`tools/godot.py` calls under a narrow holder. Standalone tape, route, and
+`tools/godot.py` CLI launchers prepare it before taking their own Godot slot.
+Nix checks receive their helper binary as a declared derivation dependency.

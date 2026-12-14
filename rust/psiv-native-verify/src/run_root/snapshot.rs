@@ -1,0 +1,421 @@
+//! File and directory snapshot primitives: independent library copies,
+//! streaming SHA-256, and staged hardlink/copy directory trees.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, ErrorKind};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use super::cleanup::remove_owned_tree;
+use super::{LibraryCopy, PackCopy, RunRootError};
+
+static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Streaming SHA-256 hex digest of a regular file.
+pub fn sha256_file(path: &Path) -> Result<String, RunRootError> {
+    let file = File::open(path)
+        .map_err(|error| RunRootError(format!("cannot open {}: {error}", path.display())))?;
+    let meta = file
+        .metadata()
+        .map_err(|error| RunRootError(format!("cannot stat {}: {error}", path.display())))?;
+    if !meta.is_file() {
+        return Err(RunRootError(format!(
+            "{} is not a regular file",
+            path.display()
+        )));
+    }
+    kit_oracle::sha256_reader(file)
+        .map_err(|error| RunRootError(format!("cannot hash {}: {error}", path.display())))
+}
+
+/// Copy `source` to the new file `target`: never a hard link, never overwrites
+/// an existing file or follows a symlink at `target`.
+pub fn snapshot_file(source: &Path, target: &Path) -> Result<LibraryCopy, RunRootError> {
+    let mut reader = File::open(source)
+        .map_err(|error| RunRootError(format!("cannot open {}: {error}", source.display())))?;
+    let meta = reader
+        .metadata()
+        .map_err(|error| RunRootError(format!("cannot stat {}: {error}", source.display())))?;
+    if !meta.is_file() {
+        return Err(RunRootError(format!(
+            "cannot snapshot {}: not a regular file",
+            source.display()
+        )));
+    }
+    let mut writer = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)
+        .map_err(|error| RunRootError(format!("cannot create {}: {error}", target.display())))?;
+
+    // The destination is exclusively ours. A filesystem without copy-on-write
+    // support still gets an independent file through the ordinary copy below.
+    #[cfg(all(
+        target_os = "linux",
+        not(any(target_arch = "sparc", target_arch = "sparc64"))
+    ))]
+    if rustix::fs::ioctl_ficlone(&writer, &reader).is_ok() {
+        return Ok(LibraryCopy::Reflink);
+    }
+
+    if let Err(error) = writer
+        .set_len(0)
+        .and_then(|()| io::copy(&mut reader, &mut writer).map(|_| ()))
+    {
+        drop(writer);
+        let _ = fs::remove_file(target);
+        return Err(RunRootError(format!(
+            "cannot copy {} to {}: {error}",
+            source.display(),
+            target.display()
+        )));
+    }
+    Ok(LibraryCopy::Copy)
+}
+
+/// Copy a non-symlink regular file to a brand-new `target`, preserving file
+/// permissions. Never follows symlinks or overwrites an existing target.
+pub(crate) fn copy_regular_file(source: &Path, target: &Path) -> Result<(), RunRootError> {
+    let src_meta = fs::symlink_metadata(source)
+        .map_err(|error| RunRootError(format!("cannot inspect {}: {error}", source.display())))?;
+    if src_meta.file_type().is_symlink() {
+        return Err(RunRootError(format!(
+            "refusing symbolic link {}",
+            source.display()
+        )));
+    }
+    if !src_meta.is_file() {
+        return Err(RunRootError(format!(
+            "refusing non-regular file {}",
+            source.display()
+        )));
+    }
+    let mut reader = File::open(source)
+        .map_err(|error| RunRootError(format!("cannot open {}: {error}", source.display())))?;
+    let mut writer = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)
+        .map_err(|error| RunRootError(format!("cannot create {}: {error}", target.display())))?;
+    if let Err(error) = io::copy(&mut reader, &mut writer) {
+        drop(writer);
+        let _ = fs::remove_file(target);
+        return Err(RunRootError(format!(
+            "cannot copy {} to {}: {error}",
+            source.display(),
+            target.display()
+        )));
+    }
+    drop(writer);
+    if let Err(error) = fs::set_permissions(target, src_meta.permissions()) {
+        let _ = fs::remove_file(target);
+        return Err(RunRootError(format!(
+            "cannot set permissions on {}: {error}",
+            target.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Snapshot directory tree `source` to brand-new `target` using staged
+/// hardlinks with automatic fallback to a staged copy.
+///
+/// Never deletes or overwrites a pre-existing `target`, never follows symlinks
+/// inside `source`, and refuses recursive or parent/child aliases between
+/// `source` and `target`.
+pub fn snapshot_tree(source: &Path, target: &Path) -> Result<PackCopy, RunRootError> {
+    snapshot_tree_with_linker(source, target, |from, to| fs::hard_link(from, to))
+}
+
+/// Like [`snapshot_tree`], with an injectable file linker for deterministic
+/// hardlink-fallback testing.
+pub fn snapshot_tree_with_linker<F>(
+    source: &Path,
+    target: &Path,
+    mut link_file: F,
+) -> Result<PackCopy, RunRootError>
+where
+    F: FnMut(&Path, &Path) -> io::Result<()>,
+{
+    let src_meta = fs::symlink_metadata(source)
+        .map_err(|error| RunRootError(format!("cannot inspect {}: {error}", source.display())))?;
+    if src_meta.file_type().is_symlink() || !src_meta.is_dir() {
+        return Err(RunRootError(format!(
+            "pack snapshot source {} must be a real directory",
+            source.display()
+        )));
+    }
+    match fs::symlink_metadata(target) {
+        Ok(_) => {
+            return Err(RunRootError(format!(
+                "snapshot target {} already exists",
+                target.display()
+            )));
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(RunRootError(format!(
+                "cannot inspect snapshot target {}: {error}",
+                target.display()
+            )));
+        }
+    }
+    if !matches!(target.components().next_back(), Some(Component::Normal(_))) {
+        return Err(RunRootError(format!(
+            "snapshot target {} must end in a normal name",
+            target.display()
+        )));
+    }
+    if target
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err(RunRootError(format!(
+            "snapshot target {} must not contain parent-directory traversal",
+            target.display()
+        )));
+    }
+
+    let parent = match target.parent() {
+        Some(path) if !path.as_os_str().is_empty() => path,
+        Some(_) => Path::new("."),
+        None => {
+            return Err(RunRootError(format!(
+                "snapshot target {} has no parent directory",
+                target.display()
+            )));
+        }
+    };
+    let file_name = target.file_name().ok_or_else(|| {
+        RunRootError(format!(
+            "snapshot target {} has no file name",
+            target.display()
+        ))
+    })?;
+    let canon_parent = fs::canonicalize(parent).map_err(|error| {
+        RunRootError(format!(
+            "cannot resolve parent directory {}: {error}",
+            parent.display()
+        ))
+    })?;
+    let canon_source = fs::canonicalize(source).map_err(|error| {
+        RunRootError(format!(
+            "cannot resolve source directory {}: {error}",
+            source.display()
+        ))
+    })?;
+    let target_phys = canon_parent.join(file_name);
+    if target_phys == canon_source
+        || target_phys.starts_with(&canon_source)
+        || canon_source.starts_with(&target_phys)
+    {
+        return Err(RunRootError(format!(
+            "snapshot target {} aliases source tree {}",
+            target.display(),
+            source.display()
+        )));
+    }
+
+    let mut stage = StageGuard::create(&canon_parent)?;
+    let hardlink_result = populate_hardlinks(&canon_source, stage.path(), &mut link_file);
+    let link_error = match hardlink_result {
+        Ok(()) => {
+            finalize_stage(&mut stage, &target_phys)?;
+            return Ok(PackCopy::Hardlink);
+        }
+        Err(TreePassError::Fatal(error)) => return Err(error),
+        Err(TreePassError::Fallback(error)) => error,
+    };
+    // Never mix hard links with copies in the resulting tree.
+    drop(stage);
+    let mut copy_stage = StageGuard::create(&canon_parent)?;
+    populate_copies(&canon_source, copy_stage.path())
+        .and_then(|()| finalize_stage(&mut copy_stage, &target_phys))
+        .map_err(|error| {
+            RunRootError(format!(
+                "hard link failed ({link_error}), copy failed: {error}"
+            ))
+        })?;
+    Ok(PackCopy::Copy)
+}
+
+fn finalize_stage(stage: &mut StageGuard, target: &Path) -> Result<(), RunRootError> {
+    match fs::symlink_metadata(target) {
+        Ok(_) => {
+            return Err(RunRootError(format!(
+                "snapshot target {} already exists",
+                target.display()
+            )));
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(RunRootError(format!(
+                "cannot inspect snapshot target {}: {error}",
+                target.display()
+            )));
+        }
+    }
+    // A racing creator must keep their directory, even if it is empty.
+    #[cfg(target_os = "linux")]
+    let rename = rustix::fs::renameat_with(
+        rustix::fs::CWD,
+        stage.path(),
+        rustix::fs::CWD,
+        target,
+        rustix::fs::RenameFlags::NOREPLACE,
+    );
+    #[cfg(not(target_os = "linux"))]
+    let rename = fs::rename(stage.path(), target);
+    rename.map_err(|error| {
+        RunRootError(format!(
+            "cannot commit snapshot to {}: {error}",
+            target.display()
+        ))
+    })?;
+    stage.disarm();
+    Ok(())
+}
+
+enum TreePassError {
+    Fallback(io::Error),
+    Fatal(RunRootError),
+}
+
+fn populate_hardlinks<F>(
+    src_dir: &Path,
+    dst_dir: &Path,
+    link_file: &mut F,
+) -> Result<(), TreePassError>
+where
+    F: FnMut(&Path, &Path) -> io::Result<()>,
+{
+    let entries = fs::read_dir(src_dir).map_err(|error| {
+        TreePassError::Fatal(RunRootError(format!(
+            "cannot list {}: {error}",
+            src_dir.display()
+        )))
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            TreePassError::Fatal(RunRootError(format!(
+                "cannot read {}: {error}",
+                src_dir.display()
+            )))
+        })?;
+        let file_type = entry.file_type().map_err(|error| {
+            TreePassError::Fatal(RunRootError(format!(
+                "cannot inspect {}: {error}",
+                entry.path().display()
+            )))
+        })?;
+        let src_child = entry.path();
+        let dst_child = dst_dir.join(entry.file_name());
+        if file_type.is_symlink() {
+            return Err(TreePassError::Fatal(RunRootError(format!(
+                "refusing symbolic link inside pack tree: {}",
+                src_child.display()
+            ))));
+        }
+        if file_type.is_dir() {
+            fs::create_dir(&dst_child).map_err(|error| {
+                TreePassError::Fatal(RunRootError(format!(
+                    "cannot create {}: {error}",
+                    dst_child.display()
+                )))
+            })?;
+            populate_hardlinks(&src_child, &dst_child, link_file)?;
+        } else if file_type.is_file() {
+            if let Err(error) = link_file(&src_child, &dst_child) {
+                return Err(TreePassError::Fallback(error));
+            }
+        } else {
+            return Err(TreePassError::Fatal(RunRootError(format!(
+                "refusing non-regular entry inside pack tree: {}",
+                src_child.display()
+            ))));
+        }
+    }
+    Ok(())
+}
+
+fn populate_copies(src_dir: &Path, dst_dir: &Path) -> Result<(), RunRootError> {
+    let entries = fs::read_dir(src_dir)
+        .map_err(|error| RunRootError(format!("cannot list {}: {error}", src_dir.display())))?;
+    for entry in entries {
+        let entry = entry
+            .map_err(|error| RunRootError(format!("cannot read {}: {error}", src_dir.display())))?;
+        let file_type = entry.file_type().map_err(|error| {
+            RunRootError(format!(
+                "cannot inspect {}: {error}",
+                entry.path().display()
+            ))
+        })?;
+        let src_child = entry.path();
+        let dst_child = dst_dir.join(entry.file_name());
+        if file_type.is_symlink() {
+            return Err(RunRootError(format!(
+                "refusing symbolic link inside pack tree: {}",
+                src_child.display()
+            )));
+        }
+        if file_type.is_dir() {
+            fs::create_dir(&dst_child).map_err(|error| {
+                RunRootError(format!("cannot create {}: {error}", dst_child.display()))
+            })?;
+            populate_copies(&src_child, &dst_child)?;
+        } else if file_type.is_file() {
+            copy_regular_file(&src_child, &dst_child)?;
+        } else {
+            return Err(RunRootError(format!(
+                "refusing non-regular entry inside pack tree: {}",
+                src_child.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Exclusively created staging directory removed on drop unless disarmed.
+struct StageGuard {
+    path: Option<PathBuf>,
+}
+
+impl StageGuard {
+    fn create(parent: &Path) -> Result<Self, RunRootError> {
+        let pid = std::process::id();
+        loop {
+            let seq = STAGE_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let candidate = parent.join(format!(".run-root-stage-{pid}-{seq}"));
+            match fs::create_dir(&candidate) {
+                Ok(()) => {
+                    return Ok(Self {
+                        path: Some(candidate),
+                    });
+                }
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(RunRootError(format!(
+                        "cannot create staging directory {}: {error}",
+                        candidate.display()
+                    )));
+                }
+            }
+        }
+    }
+
+    fn path(&self) -> &Path {
+        self.path.as_deref().expect("stage guard still armed")
+    }
+
+    fn disarm(&mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for StageGuard {
+    fn drop(&mut self) {
+        if let Some(path) = self.path.take() {
+            let _ = remove_owned_tree(&path);
+        }
+    }
+}

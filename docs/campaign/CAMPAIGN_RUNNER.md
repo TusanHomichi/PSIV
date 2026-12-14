@@ -417,7 +417,7 @@ frames/s, with `CARGO_PROFILE_DEV_OPT_LEVEL=3` and debug assertions off. The
 library lands at the path the `.gdextension` names, so a later plain
 `cargo build -p psiv-godot` replaces it with the slow one again. The replay
 runs from a run root holding a copy of it (`create_run_root` in
-`tools/godot.py`), so a build during the replay does not touch it; the
+`tools/godot.py`, delegated to `psiv-native-verify`), so a build during the replay does not touch it; the
 receipt records the copy's SHA-256 and the mapped path and inode. Debug assertions are
 off in this build and on in the Rust suites.
 
@@ -494,7 +494,8 @@ input tape before accepting the requests, so changed pads cannot silently
 reuse old addresses.
 
 Observation request schemas, pinned tape SHA-256, result frames and capture-file
-identity, and the standalone alarm, ORDER and Zema presentation verifiers
+identity, [run-root preparation and snapshots](../../rust/psiv-native-verify/src/run_root.rs),
+and the standalone alarm, ORDER and Zema presentation verifiers
 (including PNG decoding and pixel comparisons through `psiv-compare`) are owned
 by [`psiv-native-verify`](../../rust/psiv-native-verify/src/lib.rs). Build it
 under the build lock before the Python native entry points. The fast and full

@@ -810,7 +810,7 @@ def build_parser():
     """The command line: build by default, opt out with `--no-build`."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--no-build", action="store_true",
-                        help="skip `cargo build -p psiv-godot -p psiv-compare` "
+                        help="skip `cargo build -p psiv-godot -p psiv-compare -p psiv-native-verify` "
                              "(only when this tree was just built)")
     parser.add_argument("--build", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--jobs", type=int, metavar="N",
@@ -845,7 +845,7 @@ def main(argv=None):
     if not args.no_build:
         with hold_heavy_lock(lock_class=EXTENSION):
             built = subprocess.run(["cargo", "build", "-p", "psiv-godot", "-p", "psiv-compare",
-                                    "--manifest-path", "rust/Cargo.toml"])
+                                    "-p", "psiv-native-verify", "--manifest-path", "rust/Cargo.toml"])
         if built.returncode != 0:
             return built.returncode
     if any(recipe is not None and not Path(frame).exists()

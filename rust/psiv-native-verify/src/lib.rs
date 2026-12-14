@@ -1,14 +1,13 @@
 //! Native observation contracts, standalone presentation verifiers (BioPlant
 //! alarm, BioPlant ORDER, Zema), recorded state validation, file identity, and
-//! memory verdict calculations.
+//! memory verdict calculations and run-root snapshots.
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 use std::path::Path;
 
+pub use kit_oracle::sha256;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 pub mod alarm;
 pub mod ending_credits;
@@ -17,6 +16,7 @@ pub mod identity;
 pub mod memory_verdict;
 pub mod native_rss;
 pub mod order;
+pub mod run_root;
 pub mod zema;
 
 /// What the staff and credits endings share: pinned oracle frames, ordered
@@ -414,15 +414,6 @@ mod ending_shared {
 
 pub(crate) type Result<T> = std::result::Result<T, String>;
 
-pub fn sha256(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .fold(String::new(), |mut out, b| {
-            write!(out, "{b:02x}").expect("write String");
-            out
-        })
-}
-
 pub(crate) fn array(v: &Value) -> Result<&Vec<Value>> {
     v.as_array().ok_or_else(|| "expected an array".into())
 }
@@ -540,6 +531,133 @@ pub fn receipt(wanted: &Value, report: &Value, directory: &Path) -> Result<()> {
     Ok(())
 }
 
+mod run_root_bridge {
+    use std::path::Path;
+
+    use serde_json::{Map, Value, json};
+
+    use crate::Result;
+    use crate::run_root::{
+        BuildProfile, RunRootOptions, create_run_root, prepare, prepared, remove_run_root,
+        snapshot_file, snapshot_tree,
+    };
+
+    fn require_object<'a>(request: &'a Value, allowed: &[&str]) -> Result<&'a Map<String, Value>> {
+        let obj = request
+            .as_object()
+            .ok_or_else(|| "run-root request must be a JSON object".to_owned())?;
+        for key in obj.keys() {
+            if key != "operation" && !allowed.contains(&key.as_str()) {
+                return Err(format!("unknown run-root field {key:?}"));
+            }
+        }
+        Ok(obj)
+    }
+
+    fn req_path<'a>(obj: &'a Map<String, Value>, key: &str) -> Result<&'a Path> {
+        obj.get(key)
+            .and_then(Value::as_str)
+            .map(Path::new)
+            .ok_or_else(|| format!("missing string {key:?}"))
+    }
+
+    fn opt_str<'a>(obj: &'a Map<String, Value>, key: &str) -> Result<Option<&'a str>> {
+        match obj.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(value)) => Ok(Some(value.as_str())),
+            Some(_) => Err(format!("run-root field {key:?} must be string or null")),
+        }
+    }
+
+    fn opt_bool(obj: &Map<String, Value>, key: &str, default: bool) -> Result<bool> {
+        match obj.get(key) {
+            None | Some(Value::Null) => Ok(default),
+            Some(Value::Bool(value)) => Ok(*value),
+            Some(_) => Err(format!("run-root field {key:?} must be boolean")),
+        }
+    }
+
+    fn opt_projects(obj: &Map<String, Value>) -> Result<usize> {
+        match obj.get("projects") {
+            None | Some(Value::Null) => Ok(1),
+            Some(value) => {
+                if let Some(count) = value.as_u64() {
+                    usize::try_from(count)
+                        .map_err(|_| format!("run-root field \"projects\" out of range: {count}"))
+                } else if let Some(negative) = value.as_i64() {
+                    Err(format!(
+                        "a run root needs at least one project, not {negative}"
+                    ))
+                } else {
+                    Err("run-root field \"projects\" must be an integer".to_owned())
+                }
+            }
+        }
+    }
+
+    pub(crate) fn exchange(operation: &str, request: &Value) -> Result<Value> {
+        match operation {
+            "prepared" => {
+                let obj = require_object(request, &["project"])?;
+                let project = req_path(obj, "project")?;
+                Ok(json!({ "prepared": prepared(project) }))
+            }
+            "prepare" => {
+                let obj = require_object(request, &["project"])?;
+                let project = req_path(obj, "project")?;
+                let wrote = prepare(project)?;
+                Ok(json!({ "wrote": wrote }))
+            }
+            "snapshot-file" => {
+                let obj = require_object(request, &["source", "target"])?;
+                let source = req_path(obj, "source")?;
+                let target = req_path(obj, "target")?;
+                let method = snapshot_file(source, target)?;
+                Ok(json!({ "method": method.as_str() }))
+            }
+            "snapshot-tree" => {
+                let obj = require_object(request, &["source", "target"])?;
+                let source = req_path(obj, "source")?;
+                let target = req_path(obj, "target")?;
+                let method = snapshot_tree(source, target)?;
+                Ok(json!({ "method": method.as_str() }))
+            }
+            "create" => {
+                let obj = require_object(
+                    request,
+                    &["root", "source", "profile", "projects", "library", "pack"],
+                )?;
+                let root = req_path(obj, "root")?;
+                let source = req_path(obj, "source")?;
+                let profile = match opt_str(obj, "profile")? {
+                    Some(text) => BuildProfile::parse(text)?,
+                    None => BuildProfile::Debug,
+                };
+                let projects = opt_projects(obj)?;
+                let mut options = RunRootOptions::new(source)
+                    .with_profile(profile)
+                    .with_projects(projects);
+                if let Some(library) = opt_str(obj, "library")? {
+                    options = options.with_library(library);
+                }
+                if let Some(pack) = opt_str(obj, "pack")? {
+                    options = options.with_pack(pack);
+                }
+                let made = create_run_root(root, &options)?;
+                made.record_json().map_err(String::from)
+            }
+            "remove" => {
+                let obj = require_object(request, &["root", "keep_record"])?;
+                let root = req_path(obj, "root")?;
+                let keep_record = opt_bool(obj, "keep_record", false)?;
+                remove_run_root(root, keep_record)?;
+                Ok(json!({ "removed": true }))
+            }
+            _ => Err("unknown native verification operation".into()),
+        }
+    }
+}
+
 pub fn exchange(request: &Value) -> Result<Value> {
     match request["operation"].as_str() {
         Some("requests") => requests(&request["manifest"], request["tape_sha256"].as_str()),
@@ -558,6 +676,8 @@ pub fn exchange(request: &Value) -> Result<Value> {
                 ending_credits::CREDITS.exchange(rest, request)
             } else if let Some(rest) = operation.strip_prefix("rss") {
                 native_rss::exchange(rest, request)
+            } else if let Some(rest) = operation.strip_prefix("run-root-") {
+                run_root_bridge::exchange(rest, request)
             } else {
                 Err("unknown native verification operation".into())
             }
