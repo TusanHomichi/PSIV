@@ -68,22 +68,6 @@ pub(crate) fn owned_cache_dir_label(name: &str) -> Option<&str> {
     Some(name)
 }
 
-fn parse_effective_uid(status: &str) -> io::Result<u32> {
-    let euid = status
-        .lines()
-        .find(|line| line.starts_with("Uid:"))
-        .and_then(|line| line.split_whitespace().nth(2))
-        .ok_or_else(|| io::Error::other("could not read effective uid from /proc/self/status"))?;
-    euid.parse::<u32>()
-        .map_err(|err| io::Error::other(format!("invalid effective uid {euid:?}: {err}")))
-}
-
-/// Effective UID of the current process from `/proc/self/status`.
-pub(crate) fn effective_uid() -> io::Result<u32> {
-    let status = fs::read_to_string("/proc/self/status")?;
-    parse_effective_uid(&status)
-}
-
 /// Verify that `path` is owned by `expected_uid`.
 pub(crate) fn check_owner_uid(path: &Path, actual_uid: u32, expected_uid: u32) -> io::Result<()> {
     if actual_uid != expected_uid {
@@ -109,7 +93,7 @@ fn normalize_leaf_path(path: &Path) -> PathBuf {
 
 fn open_owned_dir_nofollow(path: &Path) -> io::Result<File> {
     let clean = normalize_leaf_path(path);
-    let euid = effective_uid()?;
+    let euid = nix::unistd::geteuid().as_raw();
     let dir = OpenOptions::new()
         .read(true)
         .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_DIRECTORY)
@@ -206,13 +190,12 @@ fn check_existing_owned_dir(cur: &Path, euid: u32) -> io::Result<bool> {
     }
 }
 
-/// Validate that every existing path component of `relative` under `root` is a
-/// real non-symlink directory owned by the current effective UID.
-pub(crate) fn verify_existing_dir_chain(root: &Path, relative: &Path) -> io::Result<()> {
-    let euid = effective_uid()?;
-    let comps = normal_components(relative)?;
+/// Validate every existing directory between the root and a relative
+/// directory or link. A link's own leaf may itself be a symlink.
+fn verify_chain(root: &Path, components: &[&std::ffi::OsStr]) -> io::Result<()> {
+    let euid = nix::unistd::geteuid().as_raw();
     let mut cur = root.to_path_buf();
-    for seg in comps {
+    for seg in components {
         cur.push(seg);
         if !check_existing_owned_dir(&cur, euid)? {
             break;
@@ -221,23 +204,14 @@ pub(crate) fn verify_existing_dir_chain(root: &Path, relative: &Path) -> io::Res
     Ok(())
 }
 
-/// Validate that `relative` is a normal relative path and that no existing
-/// intermediate directory under `worktree` is a symlink, non-directory, or
-/// owned by another UID.
+pub(crate) fn verify_existing_dir_chain(root: &Path, relative: &Path) -> io::Result<()> {
+    verify_chain(root, &normal_components(relative)?)
+}
+
 pub(crate) fn verify_link_parent_dirs(worktree: &Path, relative: &Path) -> io::Result<()> {
-    let euid = effective_uid()?;
-    let comps = normal_components(relative)?;
-    let (_, parent_comps) = comps
-        .split_last()
-        .expect("normal_components guarantees non-empty components");
-    let mut cur = worktree.to_path_buf();
-    for seg in parent_comps {
-        cur.push(seg);
-        if !check_existing_owned_dir(&cur, euid)? {
-            break;
-        }
-    }
-    Ok(())
+    let mut dirs = normal_components(relative)?;
+    dirs.pop();
+    verify_chain(worktree, &dirs)
 }
 
 /// True when `dir` is a real non-symlink directory owned by `expected_uid`
@@ -264,64 +238,45 @@ pub(crate) fn validate_existing_cache_entry(
     entry_name: &str,
     key_file: &str,
     used_file: &str,
+    expected: &str,
 ) -> io::Result<()> {
-    let euid = effective_uid()?;
-    let dir_fd = open_owned_dir_nofollow(dir)?;
-    if (dir_fd.metadata()?.mode() & 0o7777) != PRIVATE_DIR_MODE {
-        dir_fd.set_permissions(Permissions::from_mode(PRIVATE_DIR_MODE))?;
-    }
-
+    let euid = nix::unistd::geteuid().as_raw();
+    enforce_private_dir_mode(dir)?;
     let key_path = dir.join(key_file);
-    let key_fd = OpenOptions::new()
-        .read(true)
-        .custom_flags(nix::libc::O_NOFOLLOW)
-        .open(&key_path)?;
-    let key_meta = key_fd.metadata()?;
-    if !key_meta.is_file() {
+    let key_fd = open_private_file(&key_path, false)?;
+    let mut contents = Vec::new();
+    use std::io::Read;
+    key_fd
+        .take(expected.len() as u64 + 1)
+        .read_to_end(&mut contents)?;
+    if contents != expected.as_bytes() {
         return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("cache key {} is not a regular file", key_path.display()),
+            io::ErrorKind::InvalidData,
+            format!("cache identity mismatch at {}", key_path.display()),
         ));
     }
-    check_owner_uid(&key_path, key_meta.uid(), euid)?;
-    if (key_meta.mode() & 0o7777) != FROZEN_FILE_MODE {
-        key_fd.set_permissions(Permissions::from_mode(FROZEN_FILE_MODE))?;
-    }
-
     let used_path = dir.join(used_file);
     match fs::symlink_metadata(&used_path) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() || !meta.is_file() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!(
-                        "cache timestamp {} is not a regular file",
-                        used_path.display()
-                    ),
-                ));
-            }
-            check_owner_uid(&used_path, meta.uid(), euid)?;
-        }
+        Ok(meta) => check_private_file(&used_path, &meta)?,
         Err(err) if err.kind() == io::ErrorKind::NotFound => {}
         Err(err) => return Err(err),
     }
 
-    let payload_path = dir.join(entry_name);
-    match fs::symlink_metadata(&payload_path) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("cache payload {} is a symlink", payload_path.display()),
-                ));
-            }
-            check_owner_uid(&payload_path, meta.uid(), euid)?;
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-        Err(err) => return Err(err),
-    }
+    verify_payload(&dir.join(entry_name), euid)
+}
 
-    Ok(())
+pub(crate) fn verify_payload(payload_path: &Path, euid: u32) -> io::Result<()> {
+    let meta = fs::symlink_metadata(payload_path)?;
+    if !meta.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "expected a real payload directory at {}",
+                payload_path.display()
+            ),
+        ));
+    }
+    check_owner_uid(payload_path, meta.uid(), euid)
 }
 
 struct FileCleanup {
@@ -386,11 +341,6 @@ pub(crate) fn write_private_new_file(dst: &Path, bytes: &[u8]) -> io::Result<()>
 /// (matching Python's `os.path.lexists`).
 pub(crate) fn lexists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
-}
-
-/// True when `path` itself is a symlink (even if dangling).
-pub(crate) fn is_symlink(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 
 /// Lexical `os.path.abspath`: joins relative paths onto `base` (or cwd) and
@@ -492,44 +442,34 @@ pub(crate) fn resolve_path_from(path: &Path, base: Option<&Path>) -> io::Result<
     Ok(resolved)
 }
 
-/// Strip group, other, and special permission bits (`mode & 0o0700`) from every
-/// non-symlink entry under `root` (but not `root` itself) without following
-/// symlinks.
+/// Restrict the snapshot to its owner. Git writes the snapshot inside
+/// the private staging directory before we run the builder.
 pub(crate) fn restrict_tree_to_owner(root: &Path) -> io::Result<()> {
+    restrict_tree(root, OWNER_RWX_MASK)
+}
+
+/// Freeze the payload and key. The entry directory stays writable so we can
+/// update the separate last-use timestamp.
+pub(crate) fn freeze_tree(root: &Path) -> io::Result<()> {
+    restrict_tree(root, OWNER_RX_MASK)
+}
+
+fn restrict_tree(root: &Path, mask: u32) -> io::Result<()> {
     for entry in fs::read_dir(root)? {
-        let entry = entry?;
-        let path = entry.path();
+        let path = entry?.path();
         let meta = fs::symlink_metadata(&path)?;
-        if meta.file_type().is_symlink() {
+        if meta.is_symlink() {
             continue;
         }
         if meta.is_dir() {
-            restrict_tree_to_owner(&path)?;
+            restrict_tree(&path, mask)?;
+        } else {
+            check_private_file(&path, &meta)?;
         }
-        let mode = meta.mode() & OWNER_RWX_MASK;
+        let mode = meta.mode() & mask;
         if (meta.mode() & 0o7777) != mode {
             fs::set_permissions(&path, Permissions::from_mode(mode))?;
         }
-    }
-    Ok(())
-}
-
-/// Remove write, group, other, and special permission bits (`mode & 0o0500`)
-/// from everything under `root`, but not `root` itself, without following or
-/// modifying symlinks.
-pub(crate) fn freeze_tree(root: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(root)? {
-        let entry = entry?;
-        let path = entry.path();
-        let meta = fs::symlink_metadata(&path)?;
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            freeze_tree(&path)?;
-        }
-        let mode = meta.mode() & OWNER_RX_MASK;
-        fs::set_permissions(&path, Permissions::from_mode(mode))?;
     }
     Ok(())
 }
@@ -562,29 +502,47 @@ fn make_dirs_writable(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Create `path` if missing with owner-only mode (`0o600`), refuse symlinks or
-/// foreign-owned files, and refresh its atime/mtime to now.
-pub(crate) fn touch_file(path: &Path) -> io::Result<()> {
-    let clean = normalize_leaf_path(path);
-    let euid = effective_uid()?;
-    let file = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .mode(PRIVATE_FILE_MODE)
-        .custom_flags(nix::libc::O_NOFOLLOW)
-        .open(&clean)?;
-    let meta = file.metadata()?;
-    if !meta.is_file() {
+// A hard link can refer to an unrelated owner file even when the path,
+// file type and UID are otherwise valid. Check before any chmod or write.
+fn check_private_file(path: &Path, meta: &fs::Metadata) -> io::Result<()> {
+    if !meta.is_file() || meta.nlink() != 1 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("refusing to touch non-regular file {}", clean.display()),
+            format!(
+                "expected a regular file with one link at {}",
+                path.display()
+            ),
         ));
     }
-    check_owner_uid(&clean, meta.uid(), euid)?;
-    if (meta.mode() & 0o7777) != PRIVATE_FILE_MODE {
-        file.set_permissions(Permissions::from_mode(PRIVATE_FILE_MODE))?;
+    check_owner_uid(path, meta.uid(), nix::unistd::geteuid().as_raw())
+}
+
+fn open_private_file(path: &Path, writable: bool) -> io::Result<File> {
+    let path = normalize_leaf_path(path);
+    let mode = if writable {
+        PRIVATE_FILE_MODE
+    } else {
+        FROZEN_FILE_MODE
+    };
+    // O_NONBLOCK prevents waiting on a FIFO before we can reject its type.
+    let file = OpenOptions::new()
+        .read(true)
+        .write(writable)
+        .create(writable)
+        .truncate(false)
+        .mode(mode)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+        .open(&path)?;
+    let meta = file.metadata()?;
+    check_private_file(&path, &meta)?;
+    if (meta.mode() & 0o7777) != mode {
+        file.set_permissions(Permissions::from_mode(mode))?;
     }
+    Ok(file)
+}
+
+pub(crate) fn touch_file(path: &Path) -> io::Result<()> {
+    let file = open_private_file(path, true)?;
     let now = SystemTime::now();
     file.set_times(FileTimes::new().set_accessed(now).set_modified(now))
 }
@@ -602,31 +560,6 @@ impl Drop for FileLock {
     }
 }
 
-fn open_private_lock_file(path: &Path) -> io::Result<File> {
-    let clean = normalize_leaf_path(path);
-    let euid = effective_uid()?;
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(PRIVATE_FILE_MODE)
-        .custom_flags(nix::libc::O_NOFOLLOW)
-        .open(&clean)?;
-    let meta = file.metadata()?;
-    if !meta.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("lock path {} is not a regular file", clean.display()),
-        ));
-    }
-    check_owner_uid(&clean, meta.uid(), euid)?;
-    if (meta.mode() & 0o7777) != PRIVATE_FILE_MODE {
-        file.set_permissions(Permissions::from_mode(PRIVATE_FILE_MODE))?;
-    }
-    Ok(file)
-}
-
 /// Open `path` (`O_RDWR | O_CREAT | O_NOFOLLOW`, mode `0o600`) and acquire a
 /// non-blocking exclusive `flock(2)`, reporting every `wait_report` while
 /// blocked.
@@ -636,7 +569,7 @@ pub(crate) fn lock_file(
     wait_report: Duration,
     say: &dyn Fn(&str),
 ) -> io::Result<FileLock> {
-    let file = open_private_lock_file(path)?;
+    let file = open_private_file(path, true)?;
     let started = Instant::now();
     let mut reported = started;
     let sleep_step = wait_report.min(Duration::from_secs(1));
@@ -665,7 +598,7 @@ pub(crate) fn lock_file(
 /// Non-blocking exclusive `flock(2)` on `path`; returns `None` when locked or
 /// on OS error (matching `tools/local_inputs.py::_try_lock`).
 pub(crate) fn try_lock_file(path: &Path) -> Option<FileLock> {
-    let file = open_private_lock_file(path).ok()?;
+    let file = open_private_file(path, true).ok()?;
     match file.try_lock() {
         Ok(()) => Some(FileLock(file)),
         Err(_) => None,
@@ -693,7 +626,7 @@ pub(crate) fn symlink_entry(
     target: &Path,
     repoint: bool,
 ) -> io::Result<bool> {
-    let euid = effective_uid()?;
+    let euid = nix::unistd::geteuid().as_raw();
     let comps = normal_components(relative)?;
     let (leaf, parent_comps) = comps
         .split_last()
@@ -805,192 +738,4 @@ pub(crate) fn wildcard_match(pattern: &str, text: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn duration_formatting_matches_python() {
-        assert_eq!(format_duration(Duration::from_secs(0)), "0s");
-        assert_eq!(format_duration(Duration::from_secs(59)), "59s");
-        assert_eq!(format_duration(Duration::from_secs(60)), "1m00s");
-        assert_eq!(format_duration(Duration::from_secs(125)), "2m05s");
-    }
-
-    #[test]
-    fn owned_dot_dir_label_accepts_only_staging_and_removal_dirs() {
-        assert_eq!(
-            owned_dot_dir_label(".runtime-pack-abc.build-12"),
-            Some("runtime-pack-abc")
-        );
-        assert_eq!(
-            owned_dot_dir_label(".generated-z.removing-3"),
-            Some("generated-z")
-        );
-        assert_eq!(owned_dot_dir_label(".git"), None);
-        assert_eq!(owned_dot_dir_label(".keep"), None);
-        assert_eq!(owned_dot_dir_label("..."), None);
-        assert_eq!(owned_dot_dir_label("..foo.build-1"), None);
-        assert_eq!(owned_dot_dir_label(".foo.bar.build-1"), None);
-        assert_eq!(owned_dot_dir_label(".foo.build-"), None);
-        assert_eq!(owned_dot_dir_label(".foo.build-abc"), None);
-        assert_eq!(owned_dot_dir_label("runtime-pack-abc"), None);
-    }
-
-    #[test]
-    fn wildcard_matching_handles_stars_and_questions() {
-        assert!(wildcard_match("*.png", "frame.png"));
-        assert!(wildcard_match("*.png", ".png"));
-        assert!(!wildcard_match("*.png", "frame.jpg"));
-        assert!(wildcard_match("a?c*e", "abcdefe"));
-        assert!(!wildcard_match("a?c*e", "acde"));
-    }
-
-    #[test]
-    fn abspath_normalizes_without_filesystem() {
-        assert_eq!(
-            abspath(
-                Path::new("/elsewhere/heavy.lock"),
-                Some(Path::new("/caller"))
-            )
-            .unwrap(),
-            PathBuf::from("/elsewhere/heavy.lock")
-        );
-        assert_eq!(
-            abspath(Path::new("custom.lock"), Some(Path::new("/caller"))).unwrap(),
-            PathBuf::from("/caller/custom.lock")
-        );
-        assert_eq!(
-            abspath(Path::new("../other/./a.lock"), Some(Path::new("/x/y"))).unwrap(),
-            PathBuf::from("/x/other/a.lock")
-        );
-    }
-
-    #[test]
-    fn owned_cache_dir_label_accepts_entry_names_and_rejects_dots_or_separators() {
-        assert_eq!(
-            owned_cache_dir_label("runtime-pack-0123456789abcdef01234567"),
-            Some("runtime-pack-0123456789abcdef01234567")
-        );
-        assert_eq!(
-            owned_cache_dir_label("generated-old"),
-            Some("generated-old")
-        );
-        assert_eq!(owned_cache_dir_label(""), None);
-        assert_eq!(owned_cache_dir_label(".keep"), None);
-        assert_eq!(owned_cache_dir_label("my.dir"), None);
-        assert_eq!(owned_cache_dir_label("a/b"), None);
-        assert_eq!(owned_cache_dir_label("a\\b"), None);
-        assert_eq!(owned_cache_dir_label("a\0b"), None);
-    }
-
-    #[test]
-    fn parse_effective_uid_and_owner_uid_check_enforce_match() {
-        let status = "Name:\tpsiv-gate\nUid:\t1000\t1001\t1002\t1003\nGid:\t100\t100\t100\t100\n";
-        assert_eq!(parse_effective_uid(status).unwrap(), 1001);
-        assert!(parse_effective_uid("Name:\tnone\n").is_err());
-        assert!(parse_effective_uid("Uid:\t1000\tnotnum\t1000\t1000\n").is_err());
-
-        check_owner_uid(Path::new("/cache"), 1001, 1001).unwrap();
-        let err = check_owner_uid(Path::new("/cache"), 1002, 1001).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
-        assert!(err.to_string().contains("uid 1002"), "{err}");
-    }
-
-    #[test]
-    fn copy_private_file_from_cleans_partial_copy_and_preserves_existing() {
-        struct FailingReader {
-            emitted: bool,
-        }
-
-        impl io::Read for FailingReader {
-            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-                if !self.emitted {
-                    self.emitted = true;
-                    let n = buf.len().min(64);
-                    buf[..n].fill(b'x');
-                    Ok(n)
-                } else {
-                    Err(io::Error::other("simulated mid-copy read failure"))
-                }
-            }
-        }
-
-        let dir = psiv_testkit::scratch_dir("fs-ops-partial-copy");
-        let partial = dir.join("partial.bin");
-        let mut failing = FailingReader { emitted: false };
-        let err = copy_private_file_from(&mut failing, &partial).unwrap_err();
-        assert!(err.to_string().contains("simulated mid-copy"), "{err}");
-        assert!(
-            fs::symlink_metadata(&partial).is_err(),
-            "partial copy must be removed on read error"
-        );
-
-        // Negative control: existing destination is not deleted when create_new fails.
-        let existing = dir.join("existing.bin");
-        fs::write(&existing, b"keep").unwrap();
-        let mut payload: &[u8] = b"overwrite";
-        let err = copy_private_file_from(&mut payload, &existing).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(fs::read(&existing).unwrap(), b"keep");
-
-        // Positive control: full copy succeeds with strict 0o600 mode.
-        let ok_dst = dir.join("ok.bin");
-        let mut good: &[u8] = b"synthetic-bytes";
-        let n = copy_private_file_from(&mut good, &ok_dst).unwrap();
-        assert_eq!(n, 15);
-        assert_eq!(fs::read(&ok_dst).unwrap(), b"synthetic-bytes");
-        assert_eq!(
-            fs::symlink_metadata(&ok_dst).unwrap().mode() & 0o7777,
-            PRIVATE_FILE_MODE
-        );
-    }
-
-    #[test]
-    fn symlink_entry_repoints_loops_and_refuses_symlinked_parents() {
-        let dir = psiv_testkit::scratch_dir("fs-ops-symlink-entry");
-        let wt = dir.join("wt");
-        let outside = dir.join("outside");
-        let target = dir.join("target-pack");
-        fs::create_dir_all(&wt).unwrap();
-        fs::create_dir_all(&outside).unwrap();
-        fs::create_dir_all(&target).unwrap();
-
-        // Self-loop repointed cleanly when repoint = true.
-        symlink("runtime-pack", wt.join("runtime-pack")).unwrap();
-        assert!(symlink_entry(&wt, Path::new("runtime-pack"), &target, true).unwrap());
-        assert_eq!(fs::read_link(wt.join("runtime-pack")).unwrap(), target);
-
-        // Two-hop cycle repointed cleanly when repoint = true.
-        fs::remove_file(wt.join("runtime-pack")).unwrap();
-        symlink("loop-b", wt.join("runtime-pack")).unwrap();
-        symlink("runtime-pack", wt.join("loop-b")).unwrap();
-        assert!(symlink_entry(&wt, Path::new("runtime-pack"), &target, true).unwrap());
-        assert_eq!(fs::read_link(wt.join("runtime-pack")).unwrap(), target);
-        assert!(is_symlink(&wt.join("loop-b")));
-
-        // Self-loop preserved when repoint = false.
-        symlink("reference", wt.join("reference")).unwrap();
-        assert!(!symlink_entry(&wt, Path::new("reference"), &target, false).unwrap());
-        assert_eq!(
-            fs::read_link(wt.join("reference")).unwrap(),
-            PathBuf::from("reference")
-        );
-
-        // Symlinked intermediate directory under worktree is refused without writing outside.
-        fs::create_dir_all(wt.join("oracle/fixtures")).unwrap();
-        symlink(&outside, wt.join("oracle/fixtures/battle_animation_art")).unwrap();
-        let err = symlink_entry(
-            &wt,
-            Path::new("oracle/fixtures/battle_animation_art/frame.png"),
-            &target,
-            false,
-        )
-        .unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
-        assert!(fs::symlink_metadata(outside.join("frame.png")).is_err());
-
-        // Parent traversal in relative path is refused.
-        let err = symlink_entry(&wt, Path::new("../escape"), &target, false).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
-    }
-}
+mod tests;

@@ -615,3 +615,102 @@ fn prune_skips_unowned_nondot_dirs_without_key_json_and_refuses_symlinked_cache(
     assert!(matches!(err, Error::BuildFailed(_)), "got {err:?}");
     assert!(real_other_cache.join("generated-ext").is_dir());
 }
+
+#[test]
+fn reuse_checks_the_stored_identity_before_updating_the_timestamp() {
+    let repo = ScratchRepo::new("li-identity");
+    let wt = repo.worktree("consumer");
+    link_with(&wt, &repo.options(), |_, _, _, output| {
+        fs::create_dir(output)?;
+        Ok(())
+    })
+    .unwrap();
+    let dir = repo.entry_of(&wt, ENTRIES[0].name);
+    let used = dir.join(USED_FILE);
+    fs::remove_file(&used).unwrap();
+    let key = dir.join(KEY_FILE);
+    let valid = fs::read(&key).unwrap();
+    for invalid in [b"{}\n".to_vec(), [valid.as_slice(), b"x"].concat()] {
+        fs::remove_file(&key).unwrap();
+        fs::write(&key, invalid).unwrap();
+        let err = link_with(&wt, &repo.options(), |_, _, _, _| {
+            panic!("refuse invalid entry")
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("cache identity mismatch"), "{err}");
+        assert!(!used.exists());
+    }
+    fs::remove_file(&key).unwrap();
+    fs::write(&key, valid).unwrap();
+    link_with(&wt, &repo.options(), |_, _, _, _| {
+        panic!("reuse valid entry")
+    })
+    .unwrap();
+    assert!(used.is_file());
+}
+
+#[test]
+fn invalid_or_missing_build_output_cannot_be_published_or_reused() {
+    let repo = ScratchRepo::new("li-missing-output");
+    let wt = repo.worktree("consumer");
+    for wrong_type in [false, true] {
+        let result = link_with(&wt, &repo.options(), |_, _, _, output| {
+            if wrong_type {
+                fs::write(output, b"not a directory")?;
+            }
+            Ok(())
+        });
+        assert!(matches!(result, Err(Error::BuildFailed(_))), "{result:?}");
+        assert!(dir_names(&repo.cache()).is_empty());
+    }
+    link_with(&wt, &repo.options(), |_, _, _, output| {
+        fs::create_dir(output)?;
+        Ok(())
+    })
+    .unwrap();
+    let dir = repo.entry_of(&wt, ENTRIES[0].name);
+    fs::remove_dir(dir.join(ENTRIES[0].name)).unwrap();
+    let err = link_with(&wt, &repo.options(), |_, _, _, _| {
+        panic!("incomplete entry")
+    })
+    .unwrap_err();
+    assert!(matches!(err, Error::BuildFailed(_)), "{err}");
+}
+
+#[test]
+fn cache_permissions_never_follow_a_hard_link_to_an_unrelated_file() {
+    let repo = ScratchRepo::new("li-hard-link");
+    let wt = repo.worktree("consumer");
+    let external = repo.main.join("unrelated");
+    fs::write(&external, b"retained").unwrap();
+    fs::set_permissions(&external, Permissions::from_mode(0o644)).unwrap();
+    let initial = fs::metadata(&external).unwrap();
+    let unchanged = || {
+        let meta = fs::metadata(&external).unwrap();
+        assert_eq!(meta.mode(), initial.mode());
+        assert_eq!(meta.modified().unwrap(), initial.modified().unwrap());
+        assert_eq!(fs::read(&external).unwrap(), b"retained");
+    };
+    let result = link_with(&wt, &repo.options(), |_, _, _, output| {
+        fs::create_dir(output)?;
+        fs::hard_link(&external, output.join("shared"))?;
+        Ok(())
+    });
+    unchanged();
+    assert!(result.is_err());
+    link_with(&wt, &repo.options(), |_, _, _, output| {
+        fs::create_dir(output)?;
+        Ok(())
+    })
+    .unwrap();
+    let dir = repo.entry_of(&wt, ENTRIES[0].name);
+    for marker in [USED_FILE, KEY_FILE] {
+        let path = dir.join(marker);
+        fs::remove_file(&path).unwrap();
+        fs::hard_link(&external, &path).unwrap();
+        let result = link_with(&wt, &repo.options(), |_, _, _, _| panic!("linked marker"));
+        unchanged();
+        assert!(result.is_err());
+        fs::remove_file(path).unwrap();
+    }
+}

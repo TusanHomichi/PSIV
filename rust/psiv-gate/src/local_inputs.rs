@@ -443,7 +443,7 @@ where
     }
     match fs::symlink_metadata(&staging) {
         Ok(meta) => {
-            let euid = fs_ops::effective_uid()?;
+            let euid = nix::unistd::geteuid().as_raw();
             fs_ops::check_owner_uid(&staging, meta.uid(), euid).map_err(|err| {
                 Error::BuildFailed(format!(
                     "refusing to replace staging path {}: {err}",
@@ -483,12 +483,9 @@ where
             entry.name
         )));
     }
-    if fs_ops::is_symlink(&staging.join(entry.name)) {
-        return Err(Error::BuildFailed(format!(
-            "{}: build created symlinked output {}",
-            entry.name, entry.name
-        )));
-    }
+    fs_ops::verify_payload(&staging.join(entry.name), nix::unistd::geteuid().as_raw()).map_err(
+        |err| Error::BuildFailed(format!("{}: invalid build output: {err}", entry.name)),
+    )?;
     fs_ops::write_private_new_file(
         &staging.join(KEY_FILE),
         format!("{}\n", key.to_pretty_json()).as_bytes(),
@@ -575,14 +572,20 @@ where
                         directory.display()
                     )));
                 }
-                fs_ops::validate_existing_cache_entry(&directory, entry.name, KEY_FILE, USED_FILE)
-                    .map_err(|err| {
-                        Error::BuildFailed(format!(
-                            "{}: refusing to reuse invalid cache entry {}: {err}",
-                            entry.name,
-                            directory.display()
-                        ))
-                    })?;
+                fs_ops::validate_existing_cache_entry(
+                    &directory,
+                    entry.name,
+                    KEY_FILE,
+                    USED_FILE,
+                    &format!("{}\n", key.to_pretty_json()),
+                )
+                .map_err(|err| {
+                    Error::BuildFailed(format!(
+                        "{}: refusing to reuse invalid cache entry {}: {err}",
+                        entry.name,
+                        directory.display()
+                    ))
+                })?;
                 say(
                     options.reporter.as_ref(),
                     &format!("{}: reusing {label}", entry.name),
@@ -659,7 +662,7 @@ pub fn prune(
 /// Same as [`prune`], with explicit [`PruneOptions`].
 pub fn prune_with(cache: &Path, options: &PruneOptions) -> Result<Vec<String>, Error> {
     let clean_cache: PathBuf = cache.components().collect();
-    let euid = fs_ops::effective_uid()?;
+    let euid = nix::unistd::geteuid().as_raw();
     match fs::symlink_metadata(&clean_cache) {
         Ok(meta) => {
             if meta.file_type().is_symlink() {
