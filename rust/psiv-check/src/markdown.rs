@@ -40,6 +40,8 @@ impl Piece {
 pub struct Fence {
     pub info: String,
     pub line: usize,
+    /// The parser consumed a closing fence, as opposed to reaching EOF.
+    pub closed: bool,
     pub body: Vec<(usize, String)>,
 }
 
@@ -137,7 +139,8 @@ impl Document {
         let mut document = Document::default();
         let mut piece = Piece::default();
         let mut heading: Option<Heading> = None;
-        let mut fence: Option<(Fence, Range<usize>)> = None;
+        // Opening block's source span and last line consumed as code.
+        let mut fence: Option<(Fence, Range<usize>, usize)> = None;
         let mut table: Option<Table> = None;
         // The open row with its source range, and where its last cell ended.
         let mut row: Option<(Row, Range<usize>, usize)> = None;
@@ -159,19 +162,24 @@ impl Document {
                     let opened = Fence {
                         info: info.trim().to_owned(),
                         line,
+                        closed: false,
                         body: Vec::new(),
                     };
-                    fence = Some((opened, range));
+                    fence = Some((opened, range, line));
                 }
                 Event::End(TagEnd::CodeBlock) if fence.is_some() => {
-                    if let Some((done, range)) = fence.take() {
+                    if let Some((mut done, range, body_end)) = fence.take() {
                         let last = line_of(range.end.saturating_sub(1).max(range.start));
+                        // CommonMark accepts unclosed blocks. Only an explicit
+                        // fence extends the block past the opening and body.
+                        done.closed = last > body_end;
                         document.fenced.extend(done.line..=last);
                         document.fences.push(done);
                     }
                 }
                 Event::Text(content) if fence.is_some() => {
-                    if let Some((open, _)) = fence.as_mut() {
+                    if let Some((open, _, body_end)) = fence.as_mut() {
+                        *body_end = line_of(range.end.saturating_sub(1).max(range.start));
                         let first = open.line + 1 + open.body.len();
                         let content = content.strip_suffix('\n').unwrap_or(&content);
                         for (index, body) in content.split('\n').enumerate() {
@@ -461,6 +469,7 @@ mod tests {
             [Fence {
                 info: "yaml".to_owned(),
                 line: 1,
+                closed: true,
                 body: vec![
                     (2, "a".to_owned()),
                     (3, "~~~".to_owned()),

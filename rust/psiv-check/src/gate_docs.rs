@@ -29,7 +29,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use crate::Report;
-use crate::markdown::{Document, Fence, fence_language};
+use crate::markdown::{Document, fence_language};
 use crate::shell::shell_words;
 
 /// The developer guide documenting the gate's command blocks.
@@ -99,44 +99,6 @@ impl Inventory {
     }
 }
 
-/// Whether a fenced code block parsed by `pulldown-cmark` has an explicit
-/// closing fence line in `lines` rather than running unclosed to EOF.
-fn is_fence_closed(lines: &[&str], fence: &Fence) -> bool {
-    let Some(open_line) = fence.line.checked_sub(1).and_then(|idx| lines.get(idx)) else {
-        return false;
-    };
-    let open_trimmed = open_line.trim_start_matches(' ');
-    if open_line.len() - open_trimmed.len() > 3 {
-        return false;
-    }
-    let Some(marker) = open_trimmed
-        .as_bytes()
-        .first()
-        .copied()
-        .filter(|byte| matches!(byte, b'`' | b'~'))
-    else {
-        return false;
-    };
-    let open_run = open_trimmed
-        .bytes()
-        .take_while(|&byte| byte == marker)
-        .count();
-    if open_run < 3 {
-        return false;
-    }
-    // `fence.line` is 1-based, so the 0-based index of the closing fence line
-    // immediately following `fence.body.len()` lines is `fence.line + fence.body.len()`.
-    let Some(close_line) = lines.get(fence.line + fence.body.len()) else {
-        return false;
-    };
-    let close_trimmed = close_line.trim_start_matches(' ');
-    if close_line.len() - close_trimmed.len() > 3 {
-        return false;
-    }
-    let closing = close_trimmed.trim_end();
-    !closing.is_empty() && closing.len() >= open_run && closing.bytes().all(|byte| byte == marker)
-}
-
 /// Extract the command lines of each fenced `bash` block under `## Run checks`
 /// in `markdown_text` (parsed with `pulldown-cmark` via [`Document::parse`]).
 ///
@@ -158,7 +120,6 @@ pub fn run_checks_blocks(markdown_text: &str) -> Result<Vec<Vec<String>>, String
         .iter()
         .find(|heading| heading.level <= 2)
         .map_or(usize::MAX, |heading| heading.line);
-    let lines: Vec<&str> = markdown_text.lines().collect();
     let mut blocks = Vec::new();
     for fence in &document.fences {
         if fence.line <= start_line || fence.line >= end_line {
@@ -167,7 +128,7 @@ pub fn run_checks_blocks(markdown_text: &str) -> Result<Vec<Vec<String>>, String
         if fence_language(&fence.info) != "bash" {
             continue;
         }
-        if !is_fence_closed(&lines, fence) {
+        if !fence.closed {
             return Err(format!(
                 "{DEVELOPMENT}:{}: fenced `bash` block under `## {HEADING}` is unclosed",
                 fence.line

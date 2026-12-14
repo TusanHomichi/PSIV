@@ -209,6 +209,15 @@ pub const EXEMPT: &[Exempt] = &[
     ("rust/psiv-gate/tests/local_inputs/cache_and_links.rs", None),
     ("rust/psiv-gate/tests/local_inputs/build_and_embed.rs", None),
     ("rust/psiv-gate/tests/local_inputs/cli_binary.rs", None),
+    // Relative lock normalization and traversal refusal use synthetic names.
+    (
+        "rust/psiv-gate/src/local_inputs/fs_ops.rs",
+        Some(&["../other/./a.lock"]),
+    ),
+    (
+        "rust/psiv-gate/tests/local_inputs/safety_and_parity.rs",
+        Some(&["../victim"]),
+    ),
     // The orphan guard's negative control builds a throwaway crate.
     (
         "rust/psiv-pack/tests/source_files.rs",

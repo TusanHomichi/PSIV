@@ -482,6 +482,29 @@ echo fast-one
 }
 
 #[test]
+fn fenced_block_boundaries_come_from_the_markdown_parser() {
+    // Container prefixes are outside the code and its delimiters.
+    for block in [
+        "> ~~~bash\n> cargo test\n> ~~~",
+        "   ```bash\r\n   cargo test\r\n   ````",
+        "- ```bash\n  cargo test\n  ```",
+    ] {
+        let doc = format!("## Run checks\n\n{block}\n");
+        assert_eq!(run_checks_blocks(&doc).unwrap(), [vec!["cargo test"]]);
+    }
+    for body in [
+        "",
+        "cargo test",
+        "cargo test\n",
+        "cargo test\n~~\n",
+        "cargo test\n\n",
+    ] {
+        let doc = format!("## Run checks\n\n~~~bash\n{body}");
+        assert!(run_checks_blocks(&doc).unwrap_err().contains("is unclosed"));
+    }
+}
+
+#[test]
 fn invalid_or_incomplete_inventory_is_rejected() {
     let dev = committed(DEVELOPMENT);
 
