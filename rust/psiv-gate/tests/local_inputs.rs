@@ -19,6 +19,8 @@ mod build_admission;
 mod build_and_embed;
 #[path = "local_inputs/cache_and_links.rs"]
 mod cache_and_links;
+#[path = "local_inputs/cancellation.rs"]
+mod cancellation;
 #[path = "local_inputs/cli_binary.rs"]
 mod cli_binary;
 #[path = "local_inputs/concurrency_and_prune.rs"]
