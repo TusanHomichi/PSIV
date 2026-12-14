@@ -674,3 +674,73 @@ fn cli_validation_and_help() {
         assert!(!err.is_empty(), "expected stderr for {bad:?}");
     }
 }
+
+#[test]
+fn copied_git_pointer_does_not_authorize_cleaning_a_different_directory() {
+    let s = ScratchRepo::new("worktree-pointer");
+    s.prepare(&s.first, CAP);
+    let unrelated = s.tmp.join("unrelated");
+    fs::create_dir(&unrelated).unwrap();
+    fs::copy(s.gate.join(".git"), unrelated.join(".git")).unwrap();
+    s.assert_left_alone(&unrelated, &s.second);
+    assert_eq!(git(&s.gate, &["rev-parse", "HEAD"]), s.first);
+}
+
+#[cfg(unix)]
+#[test]
+fn refuses_a_linked_profile_directory_before_removing_either_library() {
+    for profile in ["debug", "release"] {
+        let s = ScratchRepo::new("worktree-profile-link");
+        s.prepare(&s.first, CAP);
+        let outside = s.tmp.join("outside");
+        fs::create_dir(&outside).unwrap();
+        let other_library = outside.join("libpsiv_godot.so");
+        fs::write(&other_library, "outside").unwrap();
+        let target = s.gate.join(TARGET);
+        fs::create_dir_all(&target).unwrap();
+        symlink(&outside, target.join(profile)).unwrap();
+        let other = if profile == "debug" {
+            "release"
+        } else {
+            "debug"
+        };
+        fs::create_dir(target.join(other)).unwrap();
+        let library = target.join(other).join("libpsiv_godot.so");
+        fs::write(&library, "inside").unwrap();
+        let result = prepare(&s.repo, &s.gate, &s.second, 0);
+        assert_eq!(fs::read(&other_library).unwrap(), b"outside");
+        assert_eq!(fs::read(&library).unwrap(), b"inside");
+        assert!(matches!(result, Err(WorktreeError::Refused(_))));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_rust_root_cannot_redirect_cache_eviction() {
+    let s = ScratchRepo::new("worktree-linked-root");
+    let outside = s.tmp.join("elsewhere");
+    let files = outside.join("target");
+    fs::create_dir_all(&files).unwrap();
+    fs::write(files.join("keep"), "valuable").unwrap();
+    git(&s.repo, &["rm", "-rq", "rust"]);
+    symlink(&outside, s.repo.join("rust")).unwrap();
+    git(&s.repo, &["add", "rust"]);
+    git(&s.repo, &["commit", "-qm", "link the top directory"]);
+    let mut measured = false;
+    let result = prepare_with_measure(&s.repo, &s.gate, "HEAD", 0, |_| {
+        measured = true;
+        Ok(1)
+    });
+    assert!(!measured, "must never inspect a cache outside the gate");
+    assert_eq!(fs::read(files.join("keep")).unwrap(), b"valuable");
+    assert!(matches!(result, Err(WorktreeError::Refused(_))));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_disk_counter_does_not_walk_a_linked_root() {
+    let s = ScratchRepo::new("worktree-count-root");
+    let root = s.tmp.join("link");
+    symlink(&s.repo, &root).unwrap();
+    assert!(disk_bytes_with(&root, |_, _| panic!("followed a root link")).is_err());
+}

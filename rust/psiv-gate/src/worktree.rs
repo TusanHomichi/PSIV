@@ -151,16 +151,19 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let stdout = git_raw(cwd, args)?;
-    let trimmed = trim_trailing_newline(&stdout);
+    Ok(path_line(&git_raw(cwd, args)?))
+}
+
+fn path_line(raw: &[u8]) -> PathBuf {
+    let path = trim_trailing_newline(raw);
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt as _;
-        Ok(PathBuf::from(OsStr::from_bytes(trimmed)))
+        PathBuf::from(OsStr::from_bytes(path))
     }
     #[cfg(not(unix))]
     {
-        Ok(PathBuf::from(String::from_utf8_lossy(trimmed).into_owned()))
+        PathBuf::from(String::from_utf8_lossy(path).into_owned())
     }
 }
 
@@ -203,6 +206,12 @@ pub fn disk_bytes_with<F>(root: &Path, mut entry_bytes: F) -> io::Result<u64>
 where
     F: FnMut(&Path, &fs::Metadata) -> io::Result<u64>,
 {
+    if !fs::symlink_metadata(root)?.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotADirectory,
+            root.display().to_string(),
+        ));
+    }
     let mut total = 0u64;
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -251,8 +260,16 @@ pub fn is_gate_worktree(repo: &Path, path: &Path) -> bool {
     else {
         return false;
     };
+    // A copy of another checkout's .git file can identify its marked
+    // administration directory. Git must point back to this checkout too.
+    let pointer = path_canon.join(".git");
+    let Ok(backlink) = fs::read(wt_git_dir.join("gitdir")) else {
+        return false;
+    };
     wt_common == repo_common
-        && wt_git_dir != repo_common
+        && wt_git_dir.parent() == Some(repo_common.join("worktrees").as_path())
+        && fs::symlink_metadata(&pointer).is_ok_and(|meta| meta.is_file())
+        && fs::canonicalize(wt_git_dir.join(path_line(&backlink))).is_ok_and(|p| p == pointer)
         && fs::symlink_metadata(wt_git_dir.join(MARKER))
             .is_ok_and(|marker| marker.file_type().is_file())
 }
@@ -267,6 +284,7 @@ fn add_worktree(repo: &Path, worktree: &Path, sha: &str) -> Result<(), WorktreeE
             OsStr::new("add"),
             OsStr::new("--force"),
             OsStr::new("--detach"),
+            OsStr::new("--"),
             worktree.as_os_str(),
             OsStr::new(sha),
         ],
@@ -276,6 +294,36 @@ fn add_worktree(repo: &Path, worktree: &Path, sha: &str) -> Result<(), WorktreeE
     fs::write(&marker, MARKER_CONTENTS).map_err(|err| {
         WorktreeError::Failed(format!("cannot write marker {}: {err}", marker.display()))
     })
+}
+
+/// Check every directory before inspecting or removing cache files. The
+/// worktree lock covers both this check and the cleanup. A library may
+/// itself be a symlink because unlinking it never touches its target.
+fn validate_cache_paths(worktree: &Path) -> Result<(), WorktreeError> {
+    for library in LIBRARIES {
+        let mut path = worktree.to_path_buf();
+        let profile = Path::new(library).parent().expect("library has a profile");
+        for component in profile {
+            path.push(component);
+            match fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_dir() => {}
+                Ok(_) => {
+                    return Err(WorktreeError::Refused(format!(
+                        "expected a real cache directory at {}",
+                        path.display()
+                    )));
+                }
+                Err(err) if err.kind() == io::ErrorKind::NotFound => break,
+                Err(err) => {
+                    return Err(WorktreeError::Failed(format!(
+                        "cannot inspect {}: {err}",
+                        path.display()
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Make `worktree` the gate's clean worktree of `repo` at `commit`; return
@@ -304,7 +352,12 @@ where
     let mut done = Vec::new();
     let sha = git_text(
         repo,
-        ["rev-parse", "--verify", &format!("{commit}^{{commit}}")],
+        [
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            &format!("{commit}^{{commit}}"),
+        ],
     )?;
     let short = &sha[..sha.len().min(12)];
 
@@ -360,6 +413,7 @@ where
         }
     }
 
+    validate_cache_paths(worktree)?;
     for library in LIBRARIES {
         let path = worktree.join(library);
         match fs::symlink_metadata(&path) {
@@ -385,7 +439,9 @@ where
     }
 
     let target = worktree.join(TARGET);
-    if fs::symlink_metadata(&target).is_ok_and(|meta| meta.file_type().is_dir()) {
+    if target.try_exists().map_err(|err| {
+        WorktreeError::Failed(format!("cannot inspect {}: {err}", target.display()))
+    })? {
         let used = measure(&target).map_err(|err| {
             WorktreeError::Failed(format!("cannot measure {}: {err}", target.display()))
         })?;
