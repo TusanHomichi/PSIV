@@ -1,15 +1,8 @@
-//! Presenting the plane-A picture a scene draws itself, outside `Panel_Create`.
-//!
-//! [`psiv_frame::scene::planes::ScenePictureLayer`] owns staging, DMA
-//! visibility, screen-offset placement, clipping and live-CRAM vs baked
-//! selection on a reusable 320×224 plane. This module uploads that single plane
-//! onto a child `Sprite2D` drawn at an absolute z between the map and the
-//! party.
+//! Uploading the plane-A scene picture below `FieldCanvas` (`PICTURE_Z = 1`).
 
 use godot::classes::Sprite2D;
 use godot::prelude::*;
-use psiv_core::SceneOp;
-use psiv_frame::scene::planes::PictureChange;
+use psiv_frame::palette::CramState;
 
 use super::CutsceneLayer;
 
@@ -19,63 +12,10 @@ use super::CutsceneLayer;
 const PICTURE_Z: i32 = 1;
 
 impl CutsceneLayer {
-    /// Applies one scene op to the picture plane, before the op's other
-    /// presentation. `art_loaded` says whether the scene ran a `LoadArt`.
-    pub(crate) fn consume_picture_op(
-        &mut self,
-        op: &SceneOp,
-        art_loaded: impl Fn(u32, u16) -> bool,
-    ) -> PictureChange {
-        let had_state = self.picture.has_state();
-        let before_visible = self.picture.visible();
-        let change = self.picture.consume(op, art_loaded);
-        match change {
-            PictureChange::Staged(source) => {
-                godot_print!("scene picture staged: {source:#08x}");
-            }
-            PictureChange::ArtMissing { source, art, tile } => {
-                godot_error!(
-                    "scene picture {source:#08x} needs LoadArt {art:#08x} at tile {tile:#05x} first"
-                );
-            }
-            PictureChange::Cleared if had_state => {
-                godot_print!("scene picture cleared");
-            }
-            _ => {}
-        }
-        if self.picture.visible() != before_visible {
-            self.sync_picture();
-        }
-        change
-    }
-
-    /// Whether plane A shows a picture.
-    pub(crate) fn picture_visible(&self) -> bool {
-        self.picture.visible().is_some()
-    }
-
-    /// The planes are replaced outside the scene's own ops (the scene's
-    /// end, a field reload, a map change, the return to title): no picture
-    /// is staged or shown, and no panel is. A later DMA revives neither.
-    /// Every such teardown takes this one call, so none can drop the panels
-    /// and keep the picture.
-    pub(crate) fn clear_planes(&mut self) {
-        if self.picture.has_state() {
-            godot_print!("scene picture cleared");
-        }
-        if let Some(text) = self.text_layer.as_mut() {
-            text.bind_mut().clear();
-        }
-        self.picture.clear();
-        self.sync_picture();
-        self.panel_destroy_all();
-    }
-
     /// Uploads the composed plane-A picture onto the picture sprite.
-    pub(super) fn sync_picture(&mut self) {
+    pub(super) fn sync_picture(&mut self, cram: &CramState) {
         let texture = {
-            let cram = self.cram.as_ref().map(|c| c.borrow());
-            let status = match self.picture.sync(cram.as_deref(), &self.pack_assets) {
+            let status = match self.picture.sync(Some(cram), &self.pack_assets) {
                 Ok(status) => status,
                 Err(error) => {
                     godot_error!("scene picture: {error}");

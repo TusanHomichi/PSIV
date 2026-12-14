@@ -5,6 +5,7 @@
 
 #![expect(unsafe_code, reason = "gdext FFI bindings and global heap counter")]
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use godot::classes::{Camera2D, ColorRect, INode2D, Node2D, notify::CanvasItemNotification};
@@ -71,7 +72,7 @@ mod world_map;
 use battle::BattleScreen;
 use boot::title_bypassed;
 use camp::CampMenu;
-use cutscene::{CutsceneLayer, PresentationState};
+use cutscene::{CutsceneLayer, DebugMusicCue};
 use debug_config::DebugVar;
 use destination::DestinationScreen;
 use dialogue::DialogueWindow;
@@ -83,8 +84,14 @@ use world_map::WorldMapScreen;
 
 use psiv_core::StepFrames;
 use psiv_data::GameData;
-use psiv_runtime::{FrameMode, Pad, SaveStore, Session};
+use psiv_frame::battle::stage::BattleDriver;
+use psiv_frame::presenter::{PresentationState, TickToken};
+use psiv_runtime::{Pad, SaveStore, Session};
 use psiv_sound::SAMPLE_RATE;
+
+/// Single shared [`PresentationState`] owned by [`Field`] and borrowed
+/// read-only by [`BattleScreen`], [`CutsceneLayer`] and `TextPlaneLayer`.
+pub(crate) type SharedPresentation = Rc<RefCell<PresentationState>>;
 
 struct PsivExtension;
 
@@ -248,12 +255,12 @@ struct Field {
     /// Single reusable nearest-filter field canvas driven by
     /// `psiv_frame::field::FieldCanvas::present_live`.
     field_plane: field_canvas::FieldPlane,
-    /// Packed temporary sprite sheet metadata (`presentation/panels.json`),
-    /// used for per-simulation rewritten-NPC observation.
-    temporary_sheets: psiv_frame::field::actors::TemporarySheets,
-    /// The live palette scene panels, opening, credits and windows draw from
-    /// (`cram_art`), refreshed from `Runtime::cram` every drawn frame.
-    cram: cram_art::SharedCram,
+    /// Single engine-free presentation observer owning field animation,
+    /// scene visuals, cutscene planes, text plane, CRAM, letterbox and battle
+    /// stage (`psiv_frame::presenter::PresentationState`).
+    presenter: SharedPresentation,
+    /// Runtime-less debug fixture music cue fallback.
+    debug_music: DebugMusicCue,
     /// The native windows' line-2 material and its debug override.
     window_line: field_visuals::WindowLineState,
     camera: Option<Gd<Camera2D>>,
@@ -277,9 +284,6 @@ struct Field {
     battle_field_visibility: Option<battle::FieldVisibility>,
     /// Staged scene planes and the opening cinematic surface.
     cutscene_layer: Option<Gd<CutsceneLayer>>,
-    /// Scene visuals and shell music cues, driven by ordered runtime events.
-    presentation: PresentationState,
-    animation: psiv_frame::animation::FieldAnimation,
     /// Cinema-mode bars, shown while a scene or battle owns the authentic
     /// 320x224 frame. Four bars are needed in the wide field viewport: the
     /// extra horizontal margins are just as real as the top and bottom ones.
@@ -394,8 +398,8 @@ impl INode2D for Field {
             tape_last_pad: None,
             tape_save_writes: [0; 3],
             field_plane: field_canvas::FieldPlane::default(),
-            temporary_sheets: psiv_frame::field::actors::TemporarySheets::default(),
-            cram: cram_art::SharedCram::default(),
+            presenter: Rc::new(RefCell::new(PresentationState::default())),
+            debug_music: DebugMusicCue::default(),
             window_line: field_visuals::WindowLineState::default(),
             camera: None,
             dialogue: None,
@@ -415,8 +419,6 @@ impl INode2D for Field {
             battle_screen: None,
             battle_field_visibility: None,
             cutscene_layer: None,
-            presentation: PresentationState::default(),
-            animation: Default::default(),
             retail_pace: psiv_runtime::RetailPace::default(),
             retail_pace_logged: false,
             dialogue_pad: Pad::NEUTRAL,
@@ -559,7 +561,13 @@ impl INode2D for Field {
             godot_print!("debug: {name} mounted (Vehicle_Index={index})");
         }
         self.configure_battles(&mut session, validated_battle, command_art);
-        self.temporary_sheets = field_canvas::load_temporary_sheets(self.pack_assets.overlay());
+        for error in self
+            .presenter
+            .borrow_mut()
+            .configure_manifest(self.pack_assets.overlay())
+        {
+            godot_error!("{error}");
+        }
 
         let field_sprite = self.field_plane.alloc_sprite();
         self.base_mut().add_child(&field_sprite);
@@ -629,7 +637,12 @@ impl INode2D for Field {
         // separate from DialogueWindow: Panel_Create writes the VDP planes
         // directly and only exposes a new stack on DmaPlanes.
         let mut cutscene_layer = CutsceneLayer::new_alloc();
-        cutscene_layer.bind_mut().configure(&self.pack_assets, &set);
+        {
+            let mut state = self.presenter.borrow_mut();
+            cutscene_layer
+                .bind_mut()
+                .configure(&self.pack_assets, &set, state.scene_window_mut());
+        }
         if let Some(assets) = session.runtime().data().ending_credits() {
             cutscene_layer
                 .bind_mut()
@@ -637,7 +650,7 @@ impl INode2D for Field {
         }
         cutscene_layer
             .bind_mut()
-            .set_cram(std::rc::Rc::clone(&self.cram));
+            .set_presenter(Rc::clone(&self.presenter));
         self.base_mut().add_child(&cutscene_layer);
         self.cutscene_layer = Some(cutscene_layer);
 
@@ -662,13 +675,16 @@ impl INode2D for Field {
             audio.start();
         }
         self.audio = Some(audio);
-        self.animation.enter_field_with_scene(
-            &session,
-            &mut self.presentation.visuals,
-            &self.temporary_sheets,
-        );
+        let boot_effects = self.presenter.borrow_mut().enter_field(&session);
         self.session = Some(session);
         self.attach_window_line();
+        self.sync_cram_gpu(boot_effects.cram_changed);
+        self.sync_cutscene_layer(
+            boot_effects.cram_changed,
+            boot_effects.text_changed,
+            false,
+            boot_effects.cutscene_changed,
+        );
 
         let pb = pillarbox::PillarboxLayer::create();
         self.base_mut().add_child(&pb);
@@ -740,35 +756,72 @@ impl INode2D for Field {
             .as_ref()
             .is_some_and(|session| session.title().is_some())
         {
-            self.begin_presentation_tick();
-            self.drive_title_frame();
+            if self.title_mods_modal_open() {
+                self.sync_display(false);
+                self.sync_viewport();
+                return;
+            }
+            let token = self.begin_presentation_tick();
+            let pad = self.frame_pad();
+            let _ = self.drive_observed_frame(token, pad, false);
             self.sync_display(false);
             self.sync_viewport();
             return;
         }
         let steps = self.turbo_steps();
         for step in 0..steps {
-            self.begin_presentation_tick();
-            let battle_was_active = self.battle_presentation_active();
+            let token = self.begin_presentation_tick();
             if step == 0 {
                 self.debug_hooks_tick();
             }
 
-            if self.drive_battle_if_active() {
-                if step == 0 {
-                    self.capture_debug_shot();
+            match self.battle_driver() {
+                BattleDriver::Fixture => {
+                    let effects = self
+                        .presenter
+                        .borrow_mut()
+                        .advance_battle_fixture(token, &self.pack_assets);
+                    self.apply_host_effects(effects);
+                    if step == 0 {
+                        self.capture_debug_shot();
+                    }
+                    self.sync_display(false);
                 }
-                if battle_was_active
-                    && !self.battle_presentation_active()
-                    && !self.runtime().is_some_and(|rt| rt.game_over())
-                    && !self.restore_saved_music()
-                {
-                    self.play_map_music();
+                BattleDriver::Loading => {
+                    let window_open = self
+                        .session
+                        .as_ref()
+                        .is_some_and(|session| session.runtime().dialogue_open());
+                    let pad = self.frame_pad();
+                    if !window_open {
+                        self.retail_pace.window_closed();
+                    }
+                    let _ = self.drive_observed_frame(token, pad, true);
+                    if step == 0 {
+                        self.capture_debug_shot();
+                    }
+                    self.sync_display(false);
                 }
-                self.sync_display(false);
-            } else {
-                self.drive_game_frame();
-                self.sync_display(true);
+                BattleDriver::Session => {
+                    let pad = self.frame_pad();
+                    let _ = self.drive_observed_frame(token, pad, true);
+                    if step == 0 {
+                        self.capture_debug_shot();
+                    }
+                    self.sync_display(false);
+                }
+                BattleDriver::Field | BattleDriver::GameOverHold => {
+                    let window_open = self
+                        .session
+                        .as_ref()
+                        .is_some_and(|session| session.runtime().dialogue_open());
+                    let pad = self.frame_pad();
+                    if !window_open {
+                        self.retail_pace.window_closed();
+                    }
+                    let _ = self.drive_observed_frame(token, pad, true);
+                    self.sync_display(true);
+                }
             }
         }
         self.record_smooth_camera_tick();
@@ -788,14 +841,21 @@ impl Field {
     }
 
     /// One unpaused step, before debug hooks, session input or display.
-    fn begin_presentation_tick(&mut self) {
-        self.animation.begin_tick(
-            &mut self.presentation.visuals,
-            self.session.as_ref().map(Session::activity),
-        );
+    fn begin_presentation_tick(&mut self) -> TickToken {
+        let activity = self.session.as_ref().map(Session::activity);
+        let token = self.presenter.borrow_mut().begin_tick(activity);
         self.clear_poison_flash();
         self.sync_transition();
-        self.tick_cutscene_presentation();
+        self.sync_cutscene_layer(
+            false,
+            token.text_plane_ticked(),
+            false,
+            token.red_flash_ticked(),
+        );
+        if let Some(layer) = self.cutscene_layer.as_mut() {
+            layer.bind_mut().place();
+        }
+        token
     }
 
     /// One observation point around every real session invocation. The title
@@ -822,56 +882,6 @@ impl Field {
     /// The runtime behind the session, for what the shell reads.
     pub(crate) fn runtime(&self) -> Option<&psiv_runtime::Runtime> {
         self.session.as_ref().map(Session::runtime)
-    }
-
-    /// The game frame: everything the shell does not own.
-    ///
-    /// `Session::frame` owns the whole frame — the dialogue window, a pending
-    /// `$F6`, the field or the scene, the shop and inn, the camp, a chest and
-    /// the battle a frame starts —
-    /// in the cartridge's own order. This method sends it the pad and presents
-    /// what comes back.
-    fn drive_game_frame(&mut self) {
-        let window_open = self
-            .session
-            .as_ref()
-            .is_some_and(|session| session.runtime().dialogue_open());
-        let pad = self.frame_pad();
-        if !window_open {
-            self.retail_pace.window_closed();
-        }
-        let Some(frame) = self.session_frame(pad, true) else {
-            return;
-        };
-        // A field-status window the session opened this frame: its own retail
-        // lines, logged where the shell's notice service logged them.
-        if let Some(notice) = &frame.notice {
-            godot_print!("field status: {}", notice.lines.join(" "));
-        }
-        match frame.mode {
-            // A battle-mode frame here is the field frame a battle began on;
-            // the battle loop's own frames go through `drive_battle_if_active`.
-            FrameMode::Field | FrameMode::Battle => self.present_frame(frame),
-            FrameMode::Shop | FrameMode::Camp | FrameMode::Destination | FrameMode::WorldMap => {
-                self.present_menu_frame(frame);
-            }
-            // The defeat fade, and the frame its last count hands the title
-            // back on: the picture comes down and the front door's nodes go up
-            // in the same frame the shell's own game-over driver did it.
-            FrameMode::GameOver => {
-                self.present_game_over(frame.game_over);
-                if let Some(title) = frame.title {
-                    self.present_title(title);
-                }
-            }
-            // Unreachable while the title owns its frames — the dispatcher
-            // drives those above — but the frame still carries the view.
-            FrameMode::Title => {
-                if let Some(title) = frame.title {
-                    self.present_title(title);
-                }
-            }
-        }
     }
 
     /// Tracks the party leader's character id on party/roster changes and map

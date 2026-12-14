@@ -51,6 +51,12 @@ impl SceneWindow {
         self.visible
     }
 
+    /// Clipped screen-pixel rectangle for the scene portrait, if drawn.
+    #[must_use]
+    pub fn portrait_rect(&self) -> Option<Rect> {
+        self.portrait_rect
+    }
+
     pub fn create(&mut self) {
         self.visible = true;
     }

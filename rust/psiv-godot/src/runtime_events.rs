@@ -1,301 +1,219 @@
-//! Runtime-event dispatch for the Godot shell.
+//! Host-side presentation bridge over [`psiv_frame::presenter::PresentationState`].
 //!
-//! Kept out of `lib.rs` because this is a real presentation subsystem, not
-//! extension registration boilerplate. The event loop is deliberately
-//! ordered: `ScenePresentation` is consumed exactly where the runtime put it.
+//! Every real [`psiv_runtime::Session::frame`] call crosses through
+//! [`Field::drive_observed_frame`], which hands the linear [`TickToken`] and
+//! [`psiv_runtime::Frame`] by value to [`PresentationState::observe_frame`] and
+//! applies the resulting [`HostEffects`] to Godot nodes, audio and logs.
 
+use crate::debug_config::{self, DebugVar};
 use crate::input::debug_trace;
 use crate::{Field, retail_pace_enabled};
 use godot::prelude::*;
-use psiv_core::WarpTrigger;
-use psiv_runtime::{
-    DialogueAction, DialogueSignal, Frame, NpcDialogueOpen, Routed, RuntimeEvent, SceneDialogueOpen,
-};
+use psiv_frame::presenter::{HostAudio, HostEffects, TickToken};
+use psiv_runtime::{FrameMode, NpcDialogueOpen, Pad, Routed, RuntimeEvent, SceneDialogueOpen};
 
 impl Field {
-    /// Applies a batch of runtime events in presentation order.
-    pub(super) fn process_events(&mut self, events: Vec<RuntimeEvent>) {
-        for event in events {
-            let previous = self.animation.display;
-            let rebuild = self
-                .session
-                .as_ref()
-                .is_some_and(|session| self.animation.event(session.runtime(), &event));
-            let display = self.animation.display;
-            if display.transition() != previous.transition() {
-                self.sync_transition();
+    /// Consumes one `Session::frame(pad)` through the single shared
+    /// [`psiv_frame::presenter::PresentationState`] observer and applies the
+    /// resulting host effects.
+    pub(super) fn drive_observed_frame(
+        &mut self,
+        token: TickToken,
+        pad: Pad,
+        gameplay: bool,
+    ) -> Option<FrameMode> {
+        let Some(frame) = self.session_frame(pad, gameplay) else {
+            token.finish_without_frame();
+            return None;
+        };
+        if debug_config::present(DebugVar::SceneTicks) {
+            let tick = token.tick();
+            for event in frame.menu_events.iter().chain(frame.events.iter()) {
+                if let RuntimeEvent::ScenePresentation { op, .. } = event {
+                    godot_print!("scene op t{tick}: {op:?}");
+                }
             }
-            if display.poison_flash() && !previous.poison_flash() {
-                self.flash_field_poison();
+        }
+        let effects = {
+            let Some(session) = self.session.as_ref() else {
+                token.finish_without_frame();
+                return None;
+            };
+            self.presenter
+                .borrow_mut()
+                .observe_frame(token, session, frame, &self.pack_assets)
+        };
+        let mode = effects.mode;
+        self.apply_host_effects(effects);
+        Some(mode)
+    }
+
+    /// Applies typed [`HostEffects`] produced by [`PresentationState`] to Godot
+    /// nodes, audio output, camera, overlays and logs. Never mutates
+    /// [`Field::presenter`].
+    pub(crate) fn apply_host_effects(&mut self, effects: HostEffects) {
+        if let Some(input) = effects.field_input {
+            debug_trace(input);
+        }
+        if let Some(notice) = &effects.notice {
+            godot_print!("field status: {}", notice.lines.join(" "));
+        }
+        if let Some(failure) = &effects.camp_save_error {
+            godot_error!(
+                "camp: save slot {} failed: {}",
+                failure.slot + 1,
+                failure.error
+            );
+        }
+        for line in &effects.logs {
+            godot_print!("{line}");
+        }
+        for line in &effects.warnings {
+            godot_warn!("{line}");
+        }
+        for line in &effects.errors {
+            godot_error!("{line}");
+        }
+        if let Some(fault) = &effects.battle.fault {
+            godot_error!("{fault}");
+        }
+        if let Some(error) = &effects.battle.error {
+            godot_error!("battle: {error}");
+        }
+
+        self.present_routed_logs(&effects.routed);
+        self.dispatch_host_audio(&effects.audio);
+
+        if effects.battle.abort_battle
+            && let Some(session) = self.session.as_mut()
+        {
+            // The shell cannot draw this battle at all, so it must not leave
+            // the fight running unseen.
+            session.abort_battle();
+        }
+        if let Some(entered) = effects.battle.entered {
+            self.enter_battle_viewport(&entered.label());
+        }
+        if effects.battle.closed {
+            self.restore_field_after_battle_close();
+        }
+        if effects.title_restored {
+            self.take_down_host_for_title();
+        }
+
+        self.sync_battle_screen(effects.battle.updated);
+        self.set_letterbox(effects.letterbox);
+        if effects.poison_flashed {
+            self.flash_field_poison();
+        }
+        self.sync_cram_gpu(effects.cram_changed);
+        self.sync_cutscene_layer(
+            effects.cram_changed,
+            effects.text_changed,
+            effects.palette_refresh,
+            effects.cutscene_changed,
+        );
+        if effects.transition_changed {
+            self.sync_transition();
+        }
+
+        if let Some(title) = effects.title {
+            self.present_title_view(title);
+        }
+        if let Some(entry) = effects.title_entered {
+            self.finish_title_entry_host(entry);
+            return;
+        }
+        if effects.field_map_prepared {
+            self.prepare_field_map();
+        }
+        if effects.leader_changed {
+            self.sync_leader_char();
+        }
+
+        if !effects.title_restored {
+            match effects.mode {
+                FrameMode::Field | FrameMode::Battle => {
+                    self.present_shop();
+                    self.present_destination();
+                    self.present_world_map();
+                    self.present_job_board();
+                    self.sync_dialogue_view();
+                }
+                FrameMode::Shop
+                | FrameMode::Camp
+                | FrameMode::Destination
+                | FrameMode::WorldMap => {
+                    self.present_shop();
+                    self.present_camp();
+                    self.present_destination();
+                    self.present_world_map();
+                }
+                FrameMode::Title | FrameMode::GameOver => {}
             }
-            match event {
-                RuntimeEvent::FieldPoisonFlash => {}
-                RuntimeEvent::StepCompleted { .. } => {}
-                RuntimeEvent::EncounterRolled { formation, music } => {
-                    // Entry has begun: its runtime screens precede the battle
-                    // view. The runtime names the theme the hand-off requests.
-                    self.play_sound(music);
-                    godot_print!("encounter rolled: formation {formation:#05x}");
-                }
-                RuntimeEvent::EncounterBattleReady { .. } => {}
-                RuntimeEvent::MapChanged { map, trigger } => {
-                    let kind = match trigger {
-                        WarpTrigger::MapChange => "doorway",
-                        WarpTrigger::NormalGround => "ground",
-                    };
-                    godot_print!("map change ({kind}) -> {:#05x}", map.id().0);
-                    self.presentation.visuals.reload_field_objects();
-                    // RefreshMap replaces the VDP planes; old dialogue
-                    // panels, a scene picture or the opening's image and
-                    // text cannot remain over the new field (the prologue's
-                    // last `Pal_FadeIn` lights the field's palette, not the
-                    // image's).
-                    if let Some(layer) = self.cutscene_layer.as_mut() {
-                        layer.bind_mut().end_opening();
-                        layer.bind_mut().clear_planes();
-                    }
-                    self.prepare_field_map();
-                    // The load's own music edge, decided by the runtime: a
-                    // new saved word is played, anything else leaves the
-                    // music already playing (`LoadedMap::music_change`).
-                    if self.runtime().is_some_and(|rt| rt.scene_active()) {
-                        godot_print!("scene map reload retains scene music");
-                    } else if let Some(id) = map.music_change() {
-                        // `Sound_StopAll`, a frame, then the word: a music
-                        // request stops everything before it installs.
-                        self.play_sound(id);
-                        godot_print!("map music change: {id:#04x}");
+        }
+
+        if effects.field_sampled {
+            self.sync_visuals();
+        } else if self.battle_presentation_active() {
+            self.place_letterbox();
+        }
+    }
+
+    fn dispatch_host_audio(&mut self, commands: &[HostAudio]) {
+        for &cmd in commands {
+            match cmd {
+                HostAudio::Play(id) => self.play_sound(id),
+                HostAudio::TitleSound(id) => {
+                    if let Some(audio) = self.audio.as_mut() {
+                        audio.start();
+                        audio.play(id);
                     }
                 }
-                RuntimeEvent::TeleportFadeOut | RuntimeEvent::Teleported { .. } => {}
-                RuntimeEvent::MapRefreshed => {
-                    godot_print!("field map refreshed");
-                    self.prepare_field_map();
+                HostAudio::UiSfx(id) => {
+                    godot_print!("UI SFX dispatch: {id:#04x}");
+                    self.play_sound(id);
                 }
-                RuntimeEvent::MapRefreshFailed { error } => {
-                    godot_error!("field map refresh failed: {error}");
+                HostAudio::CampSfx(id) => {
+                    godot_print!("camp SFX dispatch: {id:#04x}");
+                    self.play_sound(id);
                 }
-                RuntimeEvent::UnpackedTarget { map } => {
-                    godot_error!("transition target {:#05x} is not in the pack", map.0);
+                HostAudio::SceneSound(id) => self.play_scene_sound(id),
+                HostAudio::BattleSfx(id) => {
+                    godot_print!("battle SFX dispatch: {id:#04x}");
+                    self.play_sound(id);
                 }
-                RuntimeEvent::WarpUnmapped { cell } => {
-                    godot_error!("type-1 cell with no doorway record at {cell:?}");
-                }
-                RuntimeEvent::SceneStarted { trigger } => {
-                    godot_print!("scene started (trigger {trigger})");
-                    self.set_letterbox(true);
-                }
-                RuntimeEvent::SceneStartedFromInteraction { area, event } => {
-                    godot_print!("scene started (interaction area {area}, event {event:#x})");
-                    self.set_letterbox(true);
-                }
-                RuntimeEvent::ScenePresentation {
-                    op,
-                    panel_dialogue_mode,
-                } => self.consume_scene_op(op, panel_dialogue_mode),
-                RuntimeEvent::SceneMusicRetained => self.presentation.retain_scene_music(),
-                RuntimeEvent::SceneEnded => {
-                    godot_print!("scene ended");
-                    // A zero-return cutscene's `FieldReload` op already tore the
-                    // scene down and drew the field; every other end does it here.
-                    if rebuild {
-                        self.finish_cutscene_presentation();
-                        self.prepare_field_map();
+                HostAudio::PauseMusic => {
+                    if let Some(audio) = self.audio.as_mut() {
+                        audio.pause_music();
                     }
-                    self.set_letterbox(false);
                 }
-                RuntimeEvent::SceneMissing { event } => {
-                    godot_error!("trigger fired event {event:#x} with no transcribed scene");
-                }
-                RuntimeEvent::EventBattleEntered { index, music } => {
-                    // `RunEventBattle` requests the battle's theme before its
-                    // field arm; the theme and the entry's screens come from
-                    // the runtime.
-                    if let Some(id) = music {
-                        self.play_sound(id);
+                HostAudio::ResumeMusic => {
+                    if let Some(audio) = self.audio.as_mut() {
+                        audio.resume_music();
                     }
-                    godot_print!("scene battle {index} entered");
                 }
-                RuntimeEvent::SceneBattleStarted { index, .. } => {
-                    // The runtime started this battle at its entry's end and
-                    // the frame's battle view carries the stage; the timeline
-                    // the event names is the runtime's own copy.
-                    godot_print!("scene battle {index} started");
+                HostAudio::SaveSceneMusic(id) => self.save_scene_music(id),
+                HostAudio::SceneMusicRetained => {
+                    let _ = self.debug_music.take();
                 }
-                RuntimeEvent::SceneFaulted { fault } => {
-                    godot_error!("scene fault: {fault:?}");
-                }
-                RuntimeEvent::SceneBattleFailed { index, error } => {
-                    godot_error!("scene battle {index} could not start: {error}");
-                }
-                RuntimeEvent::PartyChanged => self.sync_leader_char(),
-                RuntimeEvent::InventoryChanged => {
-                    godot_print!("inventory changed during scene/runtime tick");
-                }
-                RuntimeEvent::VehicleChanged {
-                    index,
-                    scene_sets_music,
-                } => {
-                    godot_print!("vehicle changed to {index:#06x}");
-                    // `Event_GettingOffVehicle` plays the adjusted id itself;
-                    // the map's raw byte must not follow it. The event says so
-                    // because the scene is already over when it arrives.
-                    if index == 0 && !scene_sets_music && !self.battle_presentation_active() {
+                HostAudio::RestoreSceneMusic | HostAudio::RestorePostBattleMusic => {
+                    if !self.restore_saved_music() {
                         self.play_map_music();
                     }
                 }
-                RuntimeEvent::VehicleGetOff => {
-                    godot_print!("Event_GettingOffVehicle started");
-                }
-                RuntimeEvent::RosterChanged { who } => {
-                    godot_print!("roster record changed for {who:?}");
-                    self.sync_leader_char();
-                }
-                // `FieldCanvas` reads rebuilt objects from `FieldAnimation`;
-                // restoring field planes matches the prior reload boundary.
-                RuntimeEvent::NpcRestored { .. } => {
-                    if rebuild {
-                        self.prepare_field_map();
-                    }
-                }
-                RuntimeEvent::NpcsDespawned { first, count } => {
-                    self.presentation.visuals.despawn_objects(first, count);
-                }
-                // The session opens these windows itself, between the field
-                // node and the window node of the frame, and reports them as
-                // `Frame::routed`. One reaching the shell is a session defect.
-                RuntimeEvent::Interact { .. }
-                | RuntimeEvent::InteractNothing { .. }
-                | RuntimeEvent::SceneDialogue { .. }
-                | RuntimeEvent::SceneSystemLine { .. }
-                | RuntimeEvent::SceneDialogueResume
-                | RuntimeEvent::SceneChoiceRequested => {
-                    godot_error!("window-opening event reached the shell: {event:?}");
-                }
+                HostAudio::PlayMapMusic => self.play_map_music(),
             }
         }
     }
 
-    /// Presents what the dialogue did this frame.
-    ///
-    /// The runtime has already applied every game-state side: the `$F2`
-    /// event-flag write, the scene's close acknowledgement, the choice. What
-    /// is left is the presentation — the panel planes a scene dialogue leaves
-    /// behind, the sounds, the palettes — plus the diagnostics.
-    pub(super) fn present_dialogue_signals(&mut self, signals: Vec<DialogueSignal>) {
-        for signal in signals {
-            match signal {
-                DialogueSignal::Closed { .. } => {
-                    if self.runtime().is_some_and(|rt| rt.scene_active()) {
-                        godot_print!("scene dialogue closed (t{})", self.animation.tick());
-                    }
-                    // Get5/Run5 retain panels through their runtime fade and
-                    // emit PanelDestroyAll only once the display is off.
-                    if matches!(
-                        self.runtime().and_then(|rt| rt.scene_dialogue_window()),
-                        Some(psiv_core::DialogueWindow::Standard)
-                    ) && let Some(layer) = self.cutscene_layer.as_mut()
-                    {
-                        layer.bind_mut().panel_destroy_all();
-                    }
-                }
-                DialogueSignal::ChoiceAnswered(yes) => {
-                    godot_print!("dialogue choice: {}", if yes { "YES" } else { "NO" });
-                }
-                DialogueSignal::Action(action) => self.dispatch_dialogue_action(action),
-                DialogueSignal::Log(line) => godot_print!("dialogue: {line}"),
-                DialogueSignal::Fault(line) => {
-                    godot_error!("dialogue: {line}");
-                }
-            }
+    /// Updates the retail-pace harness counter and logs routed window openings.
+    fn present_routed_logs(&mut self, routed: &[Routed]) {
+        if routed.is_empty() {
+            return;
         }
-    }
-
-    fn dispatch_dialogue_action(&mut self, action: DialogueAction) {
-        // The runtime names the `Sound_Index` write of the sound actions.
-        if let Some(id) = action.sound() {
-            self.play_sound(id);
-        }
-        match action {
-            DialogueAction::LoadPanel(id) => {
-                if let Some(layer) = self.cutscene_layer.as_mut() {
-                    layer.bind_mut().panel_create(id);
-                    layer.bind_mut().dma_planes();
-                }
-                godot_print!("dialogue action: LoadPanel({id:#05x})");
-            }
-            DialogueAction::DestroyLastPanel => {
-                if let Some(layer) = self.cutscene_layer.as_mut() {
-                    layer.bind_mut().panel_destroy_last();
-                    layer.bind_mut().dma_planes();
-                }
-                godot_print!("dialogue action: DestroyLastPanel");
-            }
-            DialogueAction::DestroyAllPanels => {
-                if let Some(layer) = self.cutscene_layer.as_mut() {
-                    layer.bind_mut().panel_destroy_all();
-                    layer.bind_mut().dma_planes();
-                }
-                godot_print!("dialogue action: DestroyAllPanels");
-            }
-            DialogueAction::LoadSound(id) => {
-                godot_print!("dialogue action: LoadSound({id:#04x})");
-            }
-            DialogueAction::LoadSound2(id) => {
-                godot_print!("dialogue action: LoadSound2({id:#04x})");
-            }
-            DialogueAction::UpdatePalette => {
-                if let Some(layer) = self.cutscene_layer.as_mut() {
-                    layer.bind_mut().refresh_palette();
-                }
-            }
-            DialogueAction::ZioEyesRed => {
-                if let Some(layer) = self.cutscene_layer.as_mut() {
-                    layer.bind_mut().red_flash(6);
-                }
-                godot_print!("dialogue action: ZioEyesRed");
-            }
-            DialogueAction::PauseMusic => {
-                if let Some(audio) = self.audio.as_mut() {
-                    audio.pause_music();
-                }
-                godot_print!("dialogue action: PauseMusic");
-            }
-            DialogueAction::ResumeMusic => {
-                if let Some(audio) = self.audio.as_mut() {
-                    audio.resume_music();
-                }
-                godot_print!("dialogue action: ResumeMusic");
-            }
-            DialogueAction::SabotageAlarmRedPalette => {
-                if let Some(layer) = self.cutscene_layer.as_mut() {
-                    layer.bind_mut().red_flash(18);
-                }
-                godot_print!("dialogue action: SabotageAlarmRedPalette");
-            }
-            DialogueAction::SetEventFlag(flag) => {
-                // The runtime already wrote the live flag bank when it
-                // released the action, so this is the log line only.
-                godot_print!("dialogue action: SetEventFlag({flag:#04x})");
-            }
-            // The runtime's CRAM model runs the tone and its way back; the
-            // panels, window and backdrop draw them from it.
-            DialogueAction::ElsydeonBroken => {
-                godot_print!("dialogue action: ElsydeonBroken");
-            }
-        }
-    }
-
-    /// Presents the windows the session opened this frame.
-    ///
-    /// The session already opened them, in the cartridge's order; what is left
-    /// is the shell's share: the diagnostics, the retail-pace harness's hold
-    /// counter, and the sprite sequence a talk turns an object to.
-    pub(super) fn present_routed(&mut self, routed: &[Routed]) {
         self.retail_pace.observe(routed);
-        if let Some(session) = self.session.as_ref() {
-            self.animation.routed(session.runtime(), routed);
-        }
+        let tick = self.presenter.borrow().tick();
         for item in routed {
             match *item {
                 Routed::Talk {
@@ -303,11 +221,10 @@ impl Field {
                     cell,
                     outcome,
                 } => match outcome {
-                    NpcDialogueOpen::Opened => {}
+                    NpcDialogueOpen::Opened | NpcDialogueOpen::Nothing => {}
                     NpcDialogueOpen::NoBinding => {
                         godot_print!("talk: npc {npc_index} at {cell:?} has no dialogue binding");
                     }
-                    NpcDialogueOpen::Nothing => {}
                 },
                 Routed::CounterWithoutShop { cell } => {
                     godot_print!("counter reach at {cell:?} has no shop row; dialogue");
@@ -332,78 +249,13 @@ impl Field {
                     godot_print!("scene dialogue open: entry {entry:#04x}");
                     godot_print!("debug: auto-closing scene dialogue entry {entry}");
                 }
-                Routed::SceneDialogueResume { .. } => {
-                    godot_print!("scene dialogue resume (t{})", self.animation.tick());
+                Routed::SceneDialogueResume { .. } | Routed::SceneDialogueResumeSkipped => {
+                    godot_print!("scene dialogue resume (t{tick})");
                 }
                 Routed::SceneSystemLine { line, opened } => {
                     godot_print!("scene system line {line:?}: opened {opened}");
                 }
-                Routed::SceneDialogueResumeSkipped => {
-                    godot_print!("scene dialogue resume (t{})", self.animation.tick());
-                }
             }
-        }
-    }
-
-    /// Presents one field frame of the session, in the frame's own order: the
-    /// window's input-half signals, the `$F6` scene, the windows the session
-    /// opened, the events, then the window's own half. The order is the
-    /// cartridge's node order — an event can open the window, and the box takes
-    /// its first open-animation step on the frame it opens — so this is the one
-    /// place the frame's parts are consumed.
-    pub(super) fn present_frame(&mut self, frame: Frame) {
-        // `PSIV_DEBUG_INPUT=1` keeps its hook: the input the session gave the
-        // field this frame. A window's frame has none — the field was starved.
-        if let Some(input) = frame.field_input {
-            debug_trace(input);
-        }
-        self.present_dialogue_signals(frame.signals);
-        // The frame's `Sound_Index` write, decided by the session: a talk's,
-        // the yes/no window's, the guild board's.
-        if let Some(sound) = frame.sound {
-            godot_print!("UI SFX dispatch: {sound:#04x}");
-            self.play_sound(sound);
-        }
-
-        // A `$F6` the dialogue fired becomes a running scene. The high-bit
-        // events are panel cutscenes and get a scene transition.
-        if let Some(start) = frame.scene_started {
-            if start.started {
-                godot_print!("dialogue event {:#x} starts its scene", start.event);
-                self.start_scene_display(start.event);
-            } else {
-                godot_error!(
-                    "dialogue fired event {:#x} with no transcribed scene",
-                    start.event
-                );
-            }
-        }
-
-        self.present_routed(&frame.routed);
-        self.process_events(frame.events);
-        self.sync_battle_entry_screen();
-        self.present_shop();
-        self.present_destination();
-        self.present_world_map();
-        self.present_job_board();
-
-        // The entry's load frames and its roll frame both cross through the
-        // shared session battle presenter.
-        self.present_battle_session(
-            frame.battle,
-            frame.game_over,
-            super::battle::FieldRefresh::InFieldFrame,
-        );
-
-        // The window's own half of the frame ran last in the session, after the
-        // events that open the window: the box took its first open-animation
-        // step on the frame it opened.
-        self.present_dialogue_signals(frame.window_signals);
-        self.sync_dialogue_view();
-
-        if !self.battle_presentation_active() {
-            self.sample_field(frame.field_input);
-            self.sync_visuals();
         }
     }
 }

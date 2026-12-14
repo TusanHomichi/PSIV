@@ -98,11 +98,13 @@ impl CutsceneLayer {
 
     /// Updates the credits surface from the runtime's live credits view and CRAM.
     pub(crate) fn sync_credits(&mut self, view: Option<&EndingCreditsView>) {
-        let Some(cram) = self.cram.clone() else {
+        let Some(presenter) = self.presenter.clone() else {
             return;
         };
+        let state = presenter.borrow();
+        let cram = state.cram();
         let changed = match (self.credits.as_mut(), view) {
-            (Some(surface), Some(view)) => surface.sync(view, &cram.borrow()),
+            (Some(surface), Some(view)) => surface.sync(view, cram),
             (Some(surface), None) if surface.visible => {
                 surface.visible = false;
                 true
@@ -110,7 +112,12 @@ impl CutsceneLayer {
             _ => false,
         };
         if changed {
-            let visible = self.shows_anything();
+            let text_visible = self
+                .text_layer
+                .as_ref()
+                .is_some_and(|text| text.is_visible());
+            let visible = self.shows_anything_for(&state, text_visible);
+            drop(state);
             self.base_mut().set_visible(visible);
             self.base_mut().queue_redraw();
         }

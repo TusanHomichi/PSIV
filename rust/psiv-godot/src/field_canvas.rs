@@ -14,9 +14,8 @@ use godot::prelude::*;
 
 use psiv_core::CameraEdges;
 use psiv_data::PackOverlay;
-use psiv_frame::animation::DebugCampReceiptPin;
-use psiv_frame::field::actors::TemporarySheets;
-use psiv_frame::field::{FieldCanvas, FieldRender, FieldViewport, LiveDraw};
+use psiv_frame::animation::{DebugCampReceiptPin, FieldAnimation};
+use psiv_frame::field::{FieldCanvas, FieldRender, FieldViewport};
 use psiv_frame::scene::SceneVisuals;
 use psiv_frame::software::Unsupported;
 use psiv_runtime::Session;
@@ -31,18 +30,6 @@ pub(crate) const FIELD_CANVAS_NODE_NAME: &str = "FieldCanvas";
 /// below field transition covers (`CoverPlane::Field = 25`), masks
 /// (`499..=500`), cutscenes (`550`), and windows (`OVERLAY_Z_INDEX = 1000`).
 pub(crate) const FIELD_CANVAS_Z: i32 = 5;
-
-/// Loads packed temporary sprite sheet metadata from `presentation/panels.json`
-/// for shared per-simulation rewritten-NPC observation.
-pub(crate) fn load_temporary_sheets(pack: &PackOverlay) -> TemporarySheets {
-    match TemporarySheets::load(pack) {
-        Ok(sheets) => sheets,
-        Err(error) => {
-            godot_error!("field temporary sheet metadata failed to load: {error}");
-            TemporarySheets::default()
-        }
-    }
-}
 
 /// True when `session` is in a non-field screen mode that owns the viewport
 /// (`Title`, `GameOver`, `Battle`, `Destination`, `WorldMap`, or in-flight
@@ -370,7 +357,7 @@ impl FieldPlane {
     fn render_and_upload(
         &mut self,
         session: &Session,
-        draw: LiveDraw<'_>,
+        animation: &FieldAnimation,
         scene: &SceneVisuals,
         pack: &PackOverlay,
         viewport: FieldViewport,
@@ -380,7 +367,7 @@ impl FieldPlane {
         self.last_attempted_viewport = Some(viewport);
         let outcome = match self
             .canvas
-            .present_live(session, draw, scene, pack, viewport, camp_pin)
+            .present_live(session, animation, scene, pack, viewport, camp_pin)
         {
             Ok(outcome) => outcome,
             Err(error) => {
@@ -530,20 +517,19 @@ impl Field {
 
     /// Renders and uploads the field canvas for the current simulation step.
     ///
-    /// Expects `self.animation` and `self.presentation.visuals` to have already
-    /// observed this simulation step (`enter_field_with_scene`,
-    /// `reload_field_with_scene`, or `sample_field`). Records any newly drawn
-    /// temporary/rewritten/torch slots in `FieldAnimation::sprite_order` so
-    /// equal-feet-Y ties stay deterministic.
+    /// Borrows [`Field::presenter`] read-only: pose sampling, rewritten-NPC
+    /// playback latching and temporary-node tie-order slots were already
+    /// observed once in [`psiv_frame::presenter::PresentationState`].
     pub(crate) fn render_field_canvas_step(&mut self) {
-        self.render_field_canvas_inner(true);
+        self.render_field_canvas_inner();
     }
 
     /// Presentation-only field canvas refresh for wall-clock smooth camera
     /// guard misses or viewport/aspect changes (including while paused or in
-    /// Options). Never mutates `FieldAnimation` or `SceneVisuals`.
+    /// Options). Borrows [`Field::presenter`] read-only and never mutates
+    /// observed state.
     pub(crate) fn refresh_field_canvas_presentation(&mut self) {
-        self.render_field_canvas_inner(false);
+        self.render_field_canvas_inner();
     }
 
     /// Refreshes the uploaded canvas during wall-clock smooth camera gliding
@@ -590,7 +576,7 @@ impl Field {
         }
     }
 
-    fn render_field_canvas_inner(&mut self, observe_temporary_slots: bool) {
+    fn render_field_canvas_inner(&mut self) {
         if self.battle_field_visibility.is_some() || self.battle_presentation_active() {
             return;
         }
@@ -610,15 +596,11 @@ impl Field {
             );
             return;
         };
-        let draw = if observe_temporary_slots {
-            LiveDraw::Step(&mut self.animation)
-        } else {
-            LiveDraw::Refresh(&self.animation)
-        };
+        let state = self.presenter.borrow();
         let _ = self.field_plane.render_and_upload(
             session,
-            draw,
-            &self.presentation.visuals,
+            state.animation(),
+            state.visuals(),
             self.pack_assets.overlay(),
             viewport,
         );

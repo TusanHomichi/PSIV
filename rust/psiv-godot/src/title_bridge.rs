@@ -8,9 +8,7 @@ use godot::classes::{CanvasLayer, HBoxContainer, Label, MarginContainer, VBoxCon
 use godot::global::HorizontalAlignment;
 use godot::prelude::*;
 
-use psiv_runtime::{
-    GameOverFrame, SaveSlotSummary, TitleEntry, TitleFrame, TitleView, TitleWindow,
-};
+use psiv_runtime::{SaveSlotSummary, TitleEntry, TitleFrame, TitleView, TitleWindow};
 
 use crate::shell_ui::{
     BORDER_GLASS, TEXT_CYAN, TEXT_GOLD, TEXT_MUTED, TEXT_WHITE, compact_card, styled_label_aligned,
@@ -187,36 +185,12 @@ impl TitleSlotDetailPanel {
 }
 
 impl Field {
-    /// One frame of the front door: the session's title mode, presented.
-    ///
-    /// The session owns the phases, the rows and the slot rules; this rebuilds
-    /// the nodes when the title appears (a power-on or a defeat) and applies
-    /// what came back: the view, the erase's log line, the failure's, and the
-    /// handoff when START or CONTINUE entered the game.
-    pub(crate) fn drive_title_frame(&mut self) {
-        if self.title_mods_modal_open() {
-            return;
-        }
-        let pad = self.frame_pad();
-        let Some(frame) = self.session_frame(pad, false) else {
-            return;
-        };
-        let Some(title) = frame.title else {
-            return;
-        };
-        self.present_title(title);
-    }
-
-    /// Presents one title frame.
-    pub(crate) fn present_title(&mut self, frame: TitleFrame) {
+    /// Presents one observed title frame onto Godot's title nodes and shell
+    /// overlays. Audio and entry state transitions already ran in
+    /// [`psiv_frame::presenter::PresentationState`].
+    pub(crate) fn present_title_view(&mut self, frame: TitleFrame) {
         if self.title.is_none() && !self.title_build_failed {
             self.build_title();
-        }
-        if let Some(sound_id) = frame.sound_request
-            && let Some(audio) = self.audio.as_mut()
-        {
-            audio.start();
-            audio.play(sound_id);
         }
         if let Some(view) = frame.view {
             let camera = self.camera.as_ref().map(|node| node.get_position());
@@ -229,7 +203,7 @@ impl Field {
             self.sync_title_mods(&view);
             self.sync_title_slot_details(&view);
             let ticks = view.ticks;
-            let anim_tick = self.animation.tick();
+            let anim_tick = self.presenter.borrow().tick();
             title::title_debug_shot(self, anim_tick, ticks);
         }
         if let Some(erased) = frame.erased {
@@ -255,9 +229,6 @@ impl Field {
                 }
             }
         }
-        if let Some(entry) = frame.entered {
-            self.finish_title_entry(entry);
-        }
     }
 
     /// Builds the front door's nodes from the session's pack. A pack that
@@ -272,31 +243,22 @@ impl Field {
         self.title_build_failed = self.title.is_none();
     }
 
-    /// START or CONTINUE entered the game: the session already built the
-    /// runtime and armed the battle pack, so this only takes the front door
-    /// down and shows the field, in the order the shell's own title driver had.
-    pub(crate) fn finish_title_entry(&mut self, entry: TitleEntry) {
+    /// START or CONTINUE entered the game: [`PresentationState`] already
+    /// reset scene state, entered the field and sampled poses; this finishes
+    /// Godot's tape boundary reset, music edge, node sync and front-door
+    /// teardown.
+    pub(crate) fn finish_title_entry_host(&mut self, entry: TitleEntry) {
         // The START/CONTINUE frame belongs to the front door. The next actual
         // Session::frame call is gameplay byte 1, not a shell callback guess.
         self.tape_frames = 0;
         self.tape_last_pad = None;
         self.tape_save_writes = [0; 3];
-        self.presentation.visuals.reload_field_objects();
-        self.presentation.reset_scene();
-        if let Some(session) = self.session.as_ref() {
-            self.animation.enter_field_with_scene(
-                session,
-                &mut self.presentation.visuals,
-                &self.temporary_sheets,
-            );
-        }
         match entry {
             TitleEntry::Started { event_started } => {
                 self.prepare_field_map();
                 self.sync_visuals();
                 if event_started {
                     godot_print!("title: START — new game, firing Event_GameStart");
-                    self.set_letterbox(true);
                 } else {
                     let direct_entry = self.pack_assets.overlay().entry_override().is_some()
                         || self
@@ -370,34 +332,15 @@ impl Field {
         }
     }
 
-    /// Presents the defeat fade and, on its last frame, the title it restores.
-    pub(crate) fn present_game_over(&mut self, game_over: Option<GameOverFrame>) {
-        let Some(fade) = game_over else {
-            return;
-        };
-        self.animation.display.game_over(&fade);
-        self.sync_transition();
-        if !fade.title_restored {
-            return;
-        }
-        self.take_down_stage_for_title();
-        self.play_sound(0xFB);
-        godot_print!("game over: title restored; saved slots unchanged");
-    }
-
-    /// Takes the battle stage, the menus, the scene presentation, the cover
-    /// and the letterbox down for a title the session has restored over the
-    /// field. The title's frames present none of them, so whatever is left up
-    /// here stays over the title until the game is entered again.
-    pub(crate) fn take_down_stage_for_title(&mut self) {
+    /// Takes Godot's battle, menu, field-plane, credits and slot-detail nodes
+    /// down after [`psiv_frame::presenter::PresentationState::take_down_for_title`]
+    /// cleared the shared observed presentation state.
+    pub(crate) fn take_down_host_for_title(&mut self) {
         if let Some(screen) = self.battle_screen.as_mut() {
-            screen.hide();
-            screen.bind_mut().release_stage();
+            screen.bind_mut().hide_display();
         }
         self.battle_field_visibility = None;
         self.field_plane.invalidate();
-        self.presentation.visuals.reload_field_objects();
-        self.presentation.reset_scene();
         if let Some(board) = self.job_board.as_mut() {
             board.bind_mut().sync(None, None);
         }
@@ -415,17 +358,8 @@ impl Field {
         }
         self.sync_dialogue_view();
         if let Some(layer) = self.cutscene_layer.as_mut() {
-            let mut layer = layer.bind_mut();
-            layer.end_opening();
-            layer.clear_planes();
-            layer.sync_credits(None);
-            layer.sync_flight_caption(None);
-            layer.clear_red_flash();
-            layer.window_destroy();
+            layer.bind_mut().sync_credits(None);
         }
-        self.animation.display.clear();
-        self.sync_transition();
-        self.set_letterbox(false);
         self.dispose_title_slot_details();
     }
 }

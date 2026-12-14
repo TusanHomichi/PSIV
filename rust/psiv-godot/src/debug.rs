@@ -125,7 +125,7 @@ impl Field {
             phase,
             window,
             title.map_or(-1, |view| view.cursor as i64),
-            self.animation.tick() as i64,
+            self.presenter.borrow().tick() as i64,
         ] {
             values.push(value);
         }
@@ -185,7 +185,8 @@ impl Field {
             return false;
         }
         session.start_title();
-        self.take_down_stage_for_title();
+        let effects = self.presenter.borrow_mut().take_down_for_title();
+        self.apply_host_effects(effects);
         godot_print!("native tape: title restored for a memory probe");
         true
     }
@@ -256,9 +257,10 @@ impl Field {
         let title = self.session.as_ref().and_then(Session::title);
         let dialogue = rt.dialogue_open();
         let dialogue_view = rt.dialogue_view();
-        let cram = self.cram.borrow().clone();
+        let presenter = self.presenter.borrow();
+        let cram = presenter.cram();
         let mut state = serde_json::json!({
-            "tick": self.animation.tick(), "map": rt.map_id().0,
+            "tick": presenter.tick(), "map": rt.map_id().0,
             "previous_map": rt.previous_map_id(), "world": rt.world_index(),
             "dungeon_exit": rt.dungeon_exit_index(),
             "cell": [rt.state().cell().x, rt.state().cell().y],
@@ -281,7 +283,7 @@ impl Field {
             "field_notice": rt.field_notice().map(|notice| format!("{notice:?}")),
             "party_resources": rt.game().party_members().into_iter().filter_map(|who| rt.game().roster().get(who).map(|stats| serde_json::json!({"id":who.0,"level":stats.level,"tp":stats.curr_tp,"max_tp":stats.max_tp,"techniques":stats.techniques,"skills":stats.skills,"skill_uses":stats.curr_skill_uses,"max_skill_uses":stats.max_skill_uses}))).collect::<Vec<_>>(),
             "party_status": rt.game().party_members().into_iter().filter_map(|who| rt.game().roster().get(who).map(|stats| serde_json::json!({"id":who.0,"hp":stats.curr_hp,"max_hp":stats.max_hp,"status":stats.status}))).collect::<Vec<_>>(),
-            "transition": self.animation.display.transition().is_some(), "money": rt.game().money(),
+            "transition": presenter.display().transition().is_some(), "money": rt.game().money(),
             "camp": self.camp_menu.as_ref().filter(|menu| menu.bind().is_open()).map(|menu| menu.bind().debug_menu()),
             "shop": self.shop.as_ref().filter(|menu| menu.bind().is_open()).map(|menu| menu.bind().debug_menu()),
             "job_board": self.session.as_ref().and_then(Session::job_board_view).map(|view| serde_json::json!({
@@ -294,7 +296,7 @@ impl Field {
                 "list_columns": view.list_columns,
                 "rows": view.rows,
             })),
-            "temporary_objects": self.presentation.visuals.temporary_draws().iter().filter(|(_, o)| o.frames_left > 0).map(|(slot, o)| serde_json::json!({"slot": slot, "id": o.object_id, "elapsed": o.elapsed, "position":o.destination})).collect::<Vec<_>>(),
+            "temporary_objects": presenter.visuals().temporary_draws().iter().filter(|(_, o)| o.frames_left > 0).map(|(slot, o)| serde_json::json!({"slot": slot, "id": o.object_id, "elapsed": o.elapsed, "position":o.destination})).collect::<Vec<_>>(),
             "eclipse_torch_objects": rt.eclipse_torch_objects().map(|object| {
                 let spawn = object.spawn();
                 serde_json::json!({"slot": spawn.slot, "id": 0x338, "sequence": spawn.sequence as u16,
@@ -305,14 +307,14 @@ impl Field {
             "cram": {"live": cram.live(), "revision": cram.revision(), "words": cram.words().to_vec()},
             "leader": self.leader_char,
             "active_npcs": rt.map().npcs().iter().enumerate().filter_map(|(i, npc)| npc.active.then_some(i)).collect::<Vec<_>>(),
-            "npc_sheets": self.animation.objects().map(|npc| serde_json::json!({"index":npc.index,"sheet":npc.sheet})).collect::<Vec<_>>(),
+            "npc_sheets": presenter.animation().objects().map(|npc| serde_json::json!({"index":npc.index,"sheet":npc.sheet})).collect::<Vec<_>>(),
             "followers": self.visible_follower_count(rt),
             "inventory": rt.game().inventory().slots().as_slice(),
             "loot": rt.loot_state().map(|loot| format!("{:?}", loot.outcome)),
             "chests": rt.map().chests().iter().map(|chest| serde_json::json!({"flag":chest.flag,"claimed":rt.game().chest_is_open(chest),"cell":[chest.cell.x,chest.cell.y],"open":rt.map().chest_is_open_at_slot(chest.object_slot(rt.map().chest_slot_base()))})).collect::<Vec<_>>(),
             "flags": rt.game().set_flags().filter(|f| f.bank == psiv_core::FlagBank::Event).map(|f| f.id).collect::<Vec<_>>(),
             "temp_flags": rt.game().set_flags().filter(|f| f.bank == psiv_core::FlagBank::Temp).map(|f| f.id).collect::<Vec<_>>(),
-            "battle": self.battle_screen.as_ref().filter(|_| self.battle_presentation_active()).map(|screen| screen.bind().debug_menu()),
+            "battle": self.battle_screen.as_ref().filter(|_| presenter.battle_active()).map(|screen| screen.bind().debug_menu(presenter.stage())),
         });
         state["credits"] = rt.ending_credits().map_or(serde_json::Value::Null, |c| {
             serde_json::json!({
@@ -438,14 +440,13 @@ impl Field {
     }
 
     fn visible_follower_count(&self, runtime: &psiv_runtime::Runtime) -> usize {
-        if self.battle_presentation_active() {
+        let presenter = self.presenter.borrow();
+        if presenter.battle_active() {
             return 0;
         }
-        let visibility = psiv_frame::sprites::FieldSpriteVisibility::resolve(
-            runtime,
-            Some(&self.presentation.visuals),
-        );
-        let count = self.animation.members().len().saturating_sub(1);
+        let visibility =
+            psiv_frame::sprites::FieldSpriteVisibility::resolve(runtime, Some(presenter.visuals()));
+        let count = presenter.animation().members().len().saturating_sub(1);
         (0..count)
             .filter(|&idx| {
                 visibility.follower(
@@ -490,18 +491,28 @@ impl Field {
     /// settled receipt observes the same update boundary as the simulation.
     pub(super) fn debug_hooks_tick(&mut self) {
         self.capture_debug_state();
-        if self.animation.tick() == 30
+        let tick = self.presenter.borrow().tick();
+        if tick == 30
             && let Some(formation) = debug_config::hex_u16(DebugVar::EncounterEntry)
-            && let Some(session) = self.session.as_mut()
+            && let Some(event) = self
+                .session
+                .as_mut()
+                .map(|session| session.debug_encounter_entry(formation))
         {
-            let event = session.debug_encounter_entry(formation);
-            self.process_events(vec![event]);
+            let effects = self.session.as_ref().map(|session| {
+                self.presenter
+                    .borrow_mut()
+                    .observe_events(session, &[event])
+            });
+            if let Some(effects) = effects {
+                self.apply_host_effects(effects);
+            }
         }
         let vehicle_battle = debug_config::value(DebugVar::VehicleBattle);
         let formation = debug_config::value(DebugVar::Battle)
             .or(vehicle_battle)
             .or_else(debug_config::battle_argument);
-        if self.animation.tick() == 30
+        if tick == 30
             && let Some(formation) = formation
         {
             match debug_config::parse_hex_u16(formation) {
@@ -521,14 +532,14 @@ impl Field {
                 }
             }
         }
-        if self.animation.tick() == 30
+        if tick == 30
             && let Some(spec) = debug_config::value(DebugVar::BattleWindow)
         {
             godot_print!("debug: starting battle with window {spec}");
             self.play_debug_battle_theme();
             self.start_window_debug_battle(spec);
         }
-        if self.animation.tick() == 30 && crate::boot::debug_camp_fixture() {
+        if tick == 30 && crate::boot::debug_camp_fixture() {
             if self.runtime().is_some_and(|rt| rt.scene_active()) {
                 godot_error!(
                     "debug camp refused: a map-entry trigger already started a scene; \
@@ -542,7 +553,7 @@ impl Field {
                 self.debug_open_telepipe_towns();
             }
         }
-        if self.animation.tick() == 30
+        if tick == 30
             && let Some(value) = debug_config::value(DebugVar::Shop)
             && let Ok(index) = value.parse::<usize>()
         {
@@ -558,10 +569,10 @@ impl Field {
             }
         }
         let event_frame = debug_event_frame(debug_config::value(DebugVar::EventFrame));
-        if event_frame.is_none() && self.animation.tick() == 30 {
+        if event_frame.is_none() && tick == 30 {
             godot_error!("PSIV_DEBUG_EVENT_FRAME must be a decimal tick of at least 30");
         }
-        if event_frame == Some(self.animation.tick())
+        if event_frame == Some(tick)
             && let Some(value) = debug_config::value(DebugVar::Event)
         {
             match debug_config::parse_hex_u16(value) {
@@ -591,8 +602,14 @@ impl Field {
                         .as_mut()
                         .is_some_and(|session| session.debug_start_event(event));
                     if started {
-                        self.presentation.reset_scene();
-                        self.start_scene_display(event);
+                        let effects = self.session.as_ref().map(|session| {
+                            self.presenter
+                                .borrow_mut()
+                                .start_debug_scene(session, event)
+                        });
+                        if let Some(effects) = effects {
+                            self.apply_host_effects(effects);
+                        }
                         godot_print!("debug: starting scene event {event:#06x}");
                     } else {
                         godot_error!("debug event {value} has no transcribed scene");
@@ -604,7 +621,7 @@ impl Field {
             }
         }
         // Field/camp receipts retain the historical pre-drive capture point.
-        // Battle receipts are captured after `drive_battle_if_active`, below,
+        // Battle receipts are captured after observing the battle driver step,
         // because the battle clock advances in that drive.
         if !self.battle_presentation_active() {
             self.capture_debug_shot();
@@ -616,12 +633,13 @@ impl Field {
     /// `PSIV_DEBUG_STATE` at `PSIV_DEBUG_SHOT_FRAME`, or each state file the
     /// schedule names for this tick, the report built once for all of them.
     fn capture_debug_state(&self) {
+        let tick = self.presenter.borrow().tick();
         let paths: Vec<&str> = match debug_config::shot_schedule() {
-            Some(schedule) => debug_config::scheduled_at(schedule, self.animation.tick())
+            Some(schedule) => debug_config::scheduled_at(schedule, tick)
                 .filter_map(|entry| entry.state.as_deref())
                 .collect(),
             None => debug_config::value(DebugVar::State)
-                .filter(|_| self.animation.tick() == single_shot_frame())
+                .filter(|_| tick == single_shot_frame())
                 .into_iter()
                 .collect(),
         };
@@ -633,7 +651,7 @@ impl Field {
         };
         let state = runtime.game().snapshot();
         let report = serde_json::json!({
-            "tick": self.animation.tick(),
+            "tick": tick,
             "main_frame_count": self.session.as_ref().map(Session::main_frame_count),
             "map": runtime.map_id().0,
             "cell": [runtime.state().cell().x, runtime.state().cell().y],
@@ -676,7 +694,7 @@ impl Field {
     }
 
     pub(super) fn capture_debug_shot(&mut self) {
-        let at = self.animation.tick();
+        let at = self.presenter.borrow().tick();
         let paths = shot_paths(at, || {
             let path = debug_config::value(DebugVar::Shot)?;
             let last = debug_config::value(DebugVar::ShotLast).and_then(|v| v.parse().ok());
@@ -685,12 +703,10 @@ impl Field {
         if paths.is_empty() {
             return;
         }
-        if self.battle_presentation_active()
-            && let Some(screen) = self.battle_screen.as_ref()
-        {
+        if self.battle_presentation_active() {
             godot_print!(
                 "debug: overlay clocks at tick {at}: {:?}",
-                screen.bind().overlay_clocks()
+                self.presenter.borrow().stage().overlay_clocks()
             );
         }
         save_viewport_pngs(&self.to_gd(), &paths, |path, err| {

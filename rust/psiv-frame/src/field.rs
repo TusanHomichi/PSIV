@@ -71,7 +71,7 @@ use self::actors::{
 };
 pub use self::canvas::{
     FieldCanvas, FieldCanvasAccounting, FieldCanvasBudget, FieldCanvasStats, FieldRender,
-    FieldSpriteLookup, FieldSpriteSelector, FieldSpriteSnapshot, FieldViewport, LiveDraw,
+    FieldSpriteLookup, FieldSpriteSelector, FieldSpriteSnapshot, FieldViewport,
 };
 pub use self::order::{FieldSpriteOrder, compare_sprites, feet_y, z_index};
 pub use self::strips::SpriteStrips;

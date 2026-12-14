@@ -165,7 +165,7 @@ impl Field {
             || session.game_over_active()
             || session.camp_view().is_some()
             || session.shop_view().is_some()
-            || self.animation.display.transition().is_some()
+            || self.presenter.borrow().display().transition().is_some()
         {
             return false;
         }

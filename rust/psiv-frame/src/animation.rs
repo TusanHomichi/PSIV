@@ -624,7 +624,8 @@ impl FieldAnimation {
     }
 
     /// Select all poses after dispatch and observe rewritten NPC playback start
-    /// ticks for this simulation step, before any optional drawing.
+    /// ticks and dynamic temporary-node tie-order slots for this simulation
+    /// step, before any optional drawing.
     pub fn sample_with_scene<'a>(
         &'a mut self,
         session: &'a Session,
@@ -634,6 +635,17 @@ impl FieldAnimation {
     ) -> AnimatedField<'a> {
         self.sample_poses(session, input);
         observe_rewritten_npcs(session, self, scene, sheets);
+        AnimatedField {
+            session,
+            animation: self,
+            debug_camp_receipt: None,
+        }
+    }
+
+    /// Borrows an already-observed field snapshot immutably for repeatable
+    /// clock-free software rendering ([`crate::presenter::PresentationState`]).
+    #[must_use]
+    pub(crate) fn animated_field_from_ref<'a>(&'a self, session: &'a Session) -> AnimatedField<'a> {
         AnimatedField {
             session,
             animation: self,
