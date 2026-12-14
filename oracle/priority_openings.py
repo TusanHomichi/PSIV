@@ -13,7 +13,7 @@ from pathlib import Path
 import subprocess
 import time
 
-from oracle import host_binary
+from tools import oracle_host
 from oracle.force.tape import Step, emit_tape, expand_tape, trim_tape
 from oracle.priority_measurement import analyze, require, verify_rom, WINDOWS
 from oracle.rng_trace import load_rows
@@ -62,7 +62,7 @@ def capture(out: Path, kind: str) -> None:
     ram_map.write_text((ROOT / "oracle/ram_map.tsv").read_text() + "\n" + "".join(
         f"{name}\t{address}\t{size}\topening\thex\n"
         for name, address, size in EXTRA_MAP))
-    command = [str(host_binary.ensure()), "--core", str(CORE), "--rom", str(ROM),
+    command = [str(oracle_host.ensure().path), "--core", str(CORE), "--rom", str(ROM),
                "--map", str(ram_map), "--tape", str(tape),
                "--groups", "core,rng,battle,opening,bcmd,enemy",
                "--out", str(out / "frames.csv"),

@@ -854,6 +854,7 @@ class MainLocksTest(unittest.TestCase):
         with mock.patch.object(certify, "hold_heavy_lock", self.hold), \
                 mock.patch.object(certify, "require_godot", require), \
                 mock.patch.object(certify, "exit_leaks_binary"), \
+                mock.patch.object(certify.oracle_host, "prepare"), \
                 mock.patch.object(certify, "logged_exit_leaks", side_effect=leaks) as self.leaks, \
                 mock.patch.object(certify, "create_run_root", run_root), \
                 mock.patch.dict(os.environ, {"PSIV_GODOT_SLOTS": slots}), \

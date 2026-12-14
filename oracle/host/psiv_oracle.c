@@ -36,9 +36,9 @@
 #include "tape.h"
 
 /* The sources this host was built from: a SHA-256 over oracle/host/*.c and *.h,
- * passed in by oracle/build_host.py. `--build-id` prints it, which is how a
- * launcher refuses to run a stale host (oracle/host_binary.py); a hand-compiled
- * host without the define answers `unknown`, and is rebuilt as out of date. */
+ * passed in by `psiv-oracle` (`rust/psiv-oracle/`). `--build-id` prints it,
+ * which is how a launcher refuses to run a stale host; a hand-compiled host
+ * without the define answers `unknown`, and is rebuilt as out of date. */
 #ifndef PSIV_ORACLE_BUILD_ID
 #define PSIV_ORACLE_BUILD_ID "unknown"
 #endif

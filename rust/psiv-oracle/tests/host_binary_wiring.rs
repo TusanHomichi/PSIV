@@ -1,5 +1,5 @@
-//! Source-manifest, mention-boundary, launcher-wiring, and negative-control
-//! tests ported from `tests/test_oracle_host_binary.py`.
+//! Source-manifest, mention-boundary, unmanaged-path, and negative-control
+//! wiring tests for the Rust `psiv-oracle` host binary manager.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -13,21 +13,9 @@ use psiv_testkit::scratch_dir;
 
 const HOST_NAME: &str = "psiv_oracle";
 const BENIGN_AFTER: [&str; 3] = [".c", "_state", " --"];
-const EXEMPT_FILES: [&str; 2] = ["oracle/host_binary.py", "tests/test_oracle_host_binary.py"];
+const EXEMPT_FILES: [&str; 0] = [];
 
-const KNOWN_LAUNCHERS: [&str; 8] = [
-    "oracle/force/runs.py",
-    "oracle/scripts/anim_sweep.py",
-    "oracle/scripts/damage_census.py",
-    "oracle/scripts/find_battle.py",
-    "oracle/scripts/navigate.py",
-    "oracle/scripts/sweep_encounter.py",
-    "tools/certify.py",
-    "oracle/verify.sh",
-];
-
-/// Remove Markdown/docstring inline-code backtick spans (`...` or ``...``),
-/// matching `INLINE_CODE` in `tests/test_oracle_host_binary.py`.
+/// Remove Markdown/docstring inline-code backtick spans (`...` or ``...``).
 fn strip_inline_code(line: &str) -> String {
     let bytes = line.as_bytes();
     let mut out = String::with_capacity(line.len());
@@ -179,8 +167,8 @@ fn mention_boundary_distinguishes_launch_sites_from_prose() {
     }
 
     let mentions_only = [
-        "BIN=$(python3 -m oracle.host_binary --path)",
-        r#"argv = [str(host_binary.ensure()), "--core", str(CORE)]"#,
+        "BIN=$(psiv-oracle --path)",
+        r#"argv = [str(oracle_host.ensure().path), "--core", str(CORE)]"#,
         "``psiv_oracle`` - the headless host - in prose",
         "`--trace` is the CSV `psiv_oracle --rng-trace` writes: one row per call",
         r#"help="CSV from psiv_oracle --rng-trace")"#,
@@ -230,25 +218,31 @@ fn compile_list_names_every_tracked_host_c_source_once() {
 #[test]
 fn tracked_code_has_no_unmanaged_host_binary_paths_and_launchers_stay_wired() {
     let root = repo_root();
+
+    // Legacy Python host manager modules and their duplicate suite stay retired.
+    for retired in [
+        format!("{}/{}.{}", "oracle", "host_binary", "py"),
+        format!("{}/{}.{}", "oracle", "build_host", "py"),
+        format!("{}/{}.{}", "tests", "test_oracle_host_binary", "py"),
+    ] {
+        assert!(
+            !root.join(&retired).exists(),
+            "retired legacy file must not exist: {retired}"
+        );
+    }
+
     let files = tracked_code_files(&root);
     let found = scan_offenders(&root, &files);
     assert!(
         found.is_empty(),
-        "host binary path named outside owner:\n  {}",
+        "host binary path named outside rust/psiv-oracle:\n  {}",
         found.join("\n  ")
     );
 
-    for relative in KNOWN_LAUNCHERS {
-        let text = fs::read_to_string(root.join(relative)).expect("read known launcher");
-        assert!(
-            text.contains("host_binary"),
-            "{relative} does not go through the host binary helper"
-        );
-    }
-
     let verify_sh = fs::read_to_string(root.join("oracle/verify.sh")).expect("read verify.sh");
-    assert!(verify_sh.contains("python3 -m oracle.build_host"));
-    assert!(verify_sh.contains("python3 -m oracle.host_binary --path"));
+    assert!(verify_sh.contains("psiv-oracle build"));
+    assert!(verify_sh.contains("psiv-oracle --path"));
+    assert!(verify_sh.contains("psiv-oracle --build-id"));
     assert!(
         !verify_sh.contains("gcc"),
         "verify.sh must not compile the host inline"

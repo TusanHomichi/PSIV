@@ -67,8 +67,8 @@ Run the [mixer tests](../FEATURE_MAP.md) in PSIV after changing the pin.
 
 The oracle host is separate and needs no preparation step: `./oracle/verify.sh`
 and every entry point that runs the host compile `oracle/host/` themselves
-through `python3 -m oracle.build_host`, and a binary built from other sources is
-rebuilt rather than run
+through `psiv-oracle` (`rust/psiv-oracle/`), and a binary built from other
+sources is rebuilt rather than run
 ([oracle guide](../../oracle/README.md#building-the-host-and-why-it-cannot-be-stale)).
 
 The full pack includes all 361 real maps (`psiv-pack` always builds the complete

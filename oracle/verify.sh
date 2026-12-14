@@ -48,13 +48,29 @@ pass "Genesis Plus GX core present"
 
 echo "== build =="
 mkdir -p "$ORACLE/bin" "$OUT"
-# The host is compiled by its own entry point, and the path every run below
-# uses comes from the helper that compares that binary with the sources in
-# front of it (issue #61: nothing tied the two together, so a checkout could
-# run a host that predated the flags its own tapes need).
-python3 -m oracle.build_host
-BIN=$(python3 -m oracle.host_binary --path)
-pass "host builds clean; build-id $(python3 -m oracle.host_binary --build-id)"
+# The host is compiled and verified by the Rust `psiv-oracle` manager (issue
+# #61 / #887): honor an explicit PSIV_ORACLE_BINARY override, then a packaged
+# `psiv-oracle` on PATH when Cargo is absent, else build into rust-helpers.
+if [ "${PSIV_ORACLE_BINARY+x}" = x ]; then
+	[ -n "$PSIV_ORACLE_BINARY" ] && [ -f "$PSIV_ORACLE_BINARY" ] && [ -x "$PSIV_ORACLE_BINARY" ] \
+		|| fail "PSIV_ORACLE_BINARY is not an executable file: ${PSIV_ORACLE_BINARY:-<empty>}"
+	ORACLE_MANAGER=$PSIV_ORACLE_BINARY
+elif ! command -v cargo >/dev/null 2>&1; then
+	ORACLE_MANAGER=$(command -v psiv-oracle 2>/dev/null || true)
+	[ -n "$ORACLE_MANAGER" ] && [ -f "$ORACLE_MANAGER" ] && [ -x "$ORACLE_MANAGER" ] \
+		|| fail "psiv-oracle not found: set PSIV_ORACLE_BINARY or provide psiv-oracle on PATH (cargo is unavailable)"
+else
+	HELPER_TARGET="${CARGO_TARGET_DIR:-rust/target}/rust-helpers"
+	cargo build --locked --quiet --manifest-path rust/Cargo.toml \
+		--target-dir "$HELPER_TARGET" -p psiv-oracle --bin psiv-oracle
+	ORACLE_MANAGER="$HELPER_TARGET/debug/psiv-oracle"
+	[ -f "$ORACLE_MANAGER" ] && [ -x "$ORACLE_MANAGER" ] \
+		|| fail "psiv-oracle build did not produce executable: $ORACLE_MANAGER"
+fi
+psiv-oracle() { "$ORACLE_MANAGER" "$@" --repo-root "$PWD"; }
+psiv-oracle build
+BIN=$(psiv-oracle --path)
+pass "host builds clean; build-id $(psiv-oracle --build-id)"
 
 # The C host reads ram_map.tsv, but ram_map.json is the source of truth. If the
 # generated file were allowed to drift, the logs would silently describe the

@@ -11,8 +11,7 @@ use super::error::HostBinaryError;
 use super::fingerprint::{SourceFingerprint, display_path, source_fingerprint_with_root};
 use super::{BUILD_ID_DEFINE, HostConfig};
 
-/// The headless host's translation units, in the exact order `oracle/build_host.py`
-/// passes them to the C compiler.
+/// The headless host's translation units, in link order.
 pub const SOURCES: [&str; 10] = [
     "psiv_oracle.c",
     "core_options.c",
@@ -29,10 +28,10 @@ pub const SOURCES: [&str; 10] = [
 /// Default C compiler executable name.
 pub const DEFAULT_CC: &str = "gcc";
 
-/// Compiler flags matching `oracle/build_host.py`.
+/// Compiler flags for building the headless host.
 pub const CFLAGS: [&str; 3] = ["-O2", "-Wall", "-Wextra"];
 
-/// Linker libraries matching `oracle/build_host.py`.
+/// Linker libraries for building the headless host.
 pub const LDLIBS: [&str; 1] = ["-ldl"];
 
 static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -73,7 +72,7 @@ pub struct HostBuild {
 }
 
 impl HostBuild {
-    /// One-line summary matching `oracle/build_host.py`.
+    /// One-line build summary.
     #[must_use]
     pub fn summary(&self, repo_root: Option<&Path>) -> String {
         format!(

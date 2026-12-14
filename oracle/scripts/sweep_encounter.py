@@ -15,7 +15,7 @@ import re
 import subprocess
 import sys
 
-from oracle import host_binary
+from tools import oracle_host
 from oracle.checks import load
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -31,7 +31,7 @@ def variant(text, mark, frames):
 
 
 def run(tape, out):
-    cmd = [str(host_binary.ensure_once()),
+    cmd = [str(oracle_host.ensure_once()),
            '--core', str(ORACLE / 'core' / 'genesis_plus_gx_libretro.so'),
            '--rom', str(ROOT / 'Phantasy Star IV (USA).md'),
            '--map', str(ORACLE / 'ram_map.tsv'),

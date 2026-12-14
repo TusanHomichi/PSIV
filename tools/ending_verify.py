@@ -22,9 +22,8 @@ import time
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from oracle import host_binary  # noqa: E402
+from tools import native_verifier, oracle_host  # noqa: E402
 from tools.certify import GODOT_FLAGS, compare, xvfb_display  # noqa: E402
-from tools import native_verifier  # noqa: E402
 from tools.native_verifier import git_info, utc_stamp  # noqa: E402
 from tools.godot import (create_run_root, exit_leaks_binary, godot_command,  # noqa: E402
                          logged_exit_leaks)
@@ -93,6 +92,7 @@ def verify(scene: EndingScene, build: bool) -> int:
     started = time.monotonic()
     operation = f"ending-{scene.name}"
     native_verifier.prepare()
+    oracle_host.prepare()
     plan = native_verifier.verify({"operation": f"{operation}-plan"})
     with hold_heavy_lock(lock_class=EXTENSION):
         if build:
@@ -101,7 +101,7 @@ def verify(scene: EndingScene, build: bool) -> int:
         exit_leaks_binary()
     oracle = output / "oracle"
     oracle.mkdir()
-    command = [str(host_binary.ensure()),
+    command = [str(oracle_host.ensure().path),
                "--core", "oracle/core/genesis_plus_gx_libretro.so", "--rom", "Phantasy Star IV (USA).md",
                "--map", "oracle/ram_map.tsv", "--tape", plan["tape"],
                "--out", "/dev/null", "--dump-frames",

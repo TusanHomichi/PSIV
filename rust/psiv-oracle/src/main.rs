@@ -1,10 +1,11 @@
 //! CLI entry point for managing the headless PSIV oracle host binary.
 //!
-//! Supports both the explicit subcommands (`ensure`, `build`, `fingerprint`)
-//! and the direct `--path` / `--build-id` flags matching `oracle/host_binary.py`.
+//! Supports the explicit subcommands (`ensure`, `build`, `fingerprint`, `rpc`)
+//! and the direct `--path` / `--build-id` flags.
 #![forbid(unsafe_code)]
 
 use std::env;
+use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -12,6 +13,8 @@ use psiv_oracle::host_binary::{
     DEFAULT_BINARY_REL, DEFAULT_CC, DEFAULT_HOST_DIR_REL, HostConfig, RebuildPolicy, build, ensure,
     repo_root,
 };
+use serde::Deserialize;
+use serde_json::json;
 
 const USAGE: &str = "\
 usage:
@@ -19,6 +22,7 @@ usage:
   psiv-oracle ensure [--path | --build-id] [--binary PATH] [--host-dir DIR] [--cc CC] [--repo-root DIR] [--no-rebuild]
   psiv-oracle build [--binary PATH] [--host-dir DIR] [--cc CC] [--repo-root DIR]
   psiv-oracle fingerprint [--host-dir DIR] [--repo-root DIR]
+  psiv-oracle rpc
 
 options:
   --path            print the ensured host binary path (default for ensure)
@@ -167,18 +171,41 @@ fn parse_args(args: &[String]) -> Result<Cli, String> {
     })
 }
 
-fn build_config(cli: &Cli) -> HostConfig {
-    let root = cli.repo_root.clone().unwrap_or_else(repo_root);
-    let binary = cli
-        .binary
-        .clone()
-        .unwrap_or_else(|| root.join(DEFAULT_BINARY_REL));
-    let host_dir = cli
-        .host_dir
-        .clone()
-        .unwrap_or_else(|| root.join(DEFAULT_HOST_DIR_REL));
-    let cc = cli.cc.clone().unwrap_or_else(|| PathBuf::from(DEFAULT_CC));
-    let rebuild = if cli.no_rebuild {
+#[derive(Deserialize)]
+#[serde(tag = "operation", rename_all = "kebab-case", deny_unknown_fields)]
+enum RpcRequest {
+    Ensure {
+        binary: Option<PathBuf>,
+        host_dir: Option<PathBuf>,
+        cc: Option<PathBuf>,
+        repo_root: Option<PathBuf>,
+        #[serde(default)]
+        no_rebuild: bool,
+    },
+    Build {
+        binary: Option<PathBuf>,
+        host_dir: Option<PathBuf>,
+        cc: Option<PathBuf>,
+        repo_root: Option<PathBuf>,
+    },
+    Fingerprint {
+        host_dir: Option<PathBuf>,
+        repo_root: Option<PathBuf>,
+    },
+}
+
+fn config_from_parts(
+    binary: Option<PathBuf>,
+    host_dir: Option<PathBuf>,
+    cc: Option<PathBuf>,
+    repo_root_override: Option<PathBuf>,
+    no_rebuild: bool,
+) -> HostConfig {
+    let root = repo_root_override.unwrap_or_else(repo_root);
+    let binary = binary.unwrap_or_else(|| root.join(DEFAULT_BINARY_REL));
+    let host_dir = host_dir.unwrap_or_else(|| root.join(DEFAULT_HOST_DIR_REL));
+    let cc = cc.unwrap_or_else(|| PathBuf::from(DEFAULT_CC));
+    let rebuild = if no_rebuild {
         RebuildPolicy::Refuse
     } else {
         RebuildPolicy::FromEnv
@@ -192,7 +219,122 @@ fn build_config(cli: &Cli) -> HostConfig {
     }
 }
 
+fn build_config(cli: &Cli) -> HostConfig {
+    config_from_parts(
+        cli.binary.clone(),
+        cli.host_dir.clone(),
+        cli.cc.clone(),
+        cli.repo_root.clone(),
+        cli.no_rebuild,
+    )
+}
+
+fn run_rpc() -> ExitCode {
+    let mut input = String::new();
+    if let Err(err) = io::stdin().read_to_string(&mut input) {
+        let message = format!("reading RPC request: {err}");
+        eprintln!("psiv-oracle rpc: {message}");
+        println!("{}", json!({ "error": message, "kind": "io" }));
+        return ExitCode::from(2);
+    }
+    let request: RpcRequest = match serde_json::from_str(&input) {
+        Ok(req) => req,
+        Err(err) => {
+            let message = format!("invalid RPC request JSON: {err}");
+            eprintln!("psiv-oracle rpc: {message}");
+            println!("{}", json!({ "error": message, "kind": "invalid_request" }));
+            return ExitCode::from(2);
+        }
+    };
+    match request {
+        RpcRequest::Ensure {
+            binary,
+            host_dir,
+            cc,
+            repo_root,
+            no_rebuild,
+        } => {
+            let config = config_from_parts(binary, host_dir, cc, repo_root, no_rebuild);
+            match ensure(&config) {
+                Ok(host) => {
+                    println!(
+                        "{}",
+                        json!({
+                            "path": host.path().to_string_lossy(),
+                            "build_id": host.build_id().as_str(),
+                        })
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    let message = err.to_string();
+                    eprintln!("oracle: {message}");
+                    println!("{}", json!({ "error": message, "kind": err.kind() }));
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        RpcRequest::Build {
+            binary,
+            host_dir,
+            cc,
+            repo_root,
+        } => {
+            let config = config_from_parts(binary, host_dir, cc, repo_root, false);
+            match build(&config) {
+                Ok(built) => {
+                    let summary = built.summary(config.repo_root.as_deref());
+                    println!(
+                        "{}",
+                        json!({
+                            "binary": built.binary.to_string_lossy(),
+                            "fingerprint": built.fingerprint.as_str(),
+                            "source_count": built.source_count,
+                            "summary": summary,
+                        })
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    let message = err.to_string();
+                    eprintln!("psiv-oracle build: {message}");
+                    println!("{}", json!({ "error": message, "kind": err.kind() }));
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        RpcRequest::Fingerprint {
+            host_dir,
+            repo_root,
+        } => {
+            let config = config_from_parts(None, host_dir, None, repo_root, false);
+            match config.source_fingerprint() {
+                Ok(fingerprint) => {
+                    println!("{}", json!({ "fingerprint": fingerprint.as_str() }));
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    let message = err.to_string();
+                    eprintln!("oracle: {message}");
+                    println!("{}", json!({ "error": message, "kind": err.kind() }));
+                    ExitCode::FAILURE
+                }
+            }
+        }
+    }
+}
+
 fn run(args: &[String]) -> ExitCode {
+    if args.first().map(String::as_str) == Some("rpc") {
+        if args.len() > 1 {
+            let extra = &args[1];
+            let message = format!("rpc takes no positional or flag arguments (got {extra})");
+            eprintln!("psiv-oracle: {message}\n{USAGE}");
+            println!("{}", json!({ "error": message, "kind": "invalid_request" }));
+            return ExitCode::from(2);
+        }
+        return run_rpc();
+    }
     let cli = match parse_args(args) {
         Ok(cli) => cli,
         Err(err) => {

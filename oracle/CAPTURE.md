@@ -280,8 +280,8 @@ and event-return boundaries, and writes a hashed receipt under
 `build/tyler-grave/`. `--log PATH` checks a retained CSV without recapturing.
 The Rust checker and its boundary/negative controls live in
 `rust/psiv-compare/src/tyler_grave.rs`; its CLI rejection test is
-`rust/psiv-compare/tests/tyler_grave_cli.rs`. The Rust launcher uses the existing
-`oracle.host_binary --path` Python seam solely to resolve a fresh host binary.
+`rust/psiv-compare/tests/tyler_grave_cli.rs`. The Rust launcher resolves the
+fresh host binary directly through `psiv_oracle::host_binary`.
 Build/test the binary through the [build-class lock](../docs/DEVELOPMENT.md#heavy-run-lock);
 after building, `rust/target/debug/tyler-grave` takes the same arguments.
 The measured boundaries and comparison limits belong to the

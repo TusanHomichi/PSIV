@@ -29,6 +29,7 @@ path = "src/bin/psiv-scene-loads.rs"
 
 [dependencies]
 kit-oracle.workspace = true
+psiv-oracle.workspace = true
 serde.workspace = true
 psiv-pack.workspace = true
 serde_json.workspace = true

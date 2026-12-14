@@ -9,11 +9,11 @@ and native comparison rules referenced from
 
 ## Rust helper provisioning
 
-Both gate tiers start the Python suite by provisioning its three Rust helpers
-together (`psiv-native-verify`, `psiv-exit-leaks`, and
-`psiv-compare`'s `psiv-scene-loads`, through `tools/rust_helper.py`) under a
+Both gate tiers start the Python suite by provisioning its four Rust helpers
+together (`psiv-native-verify`, `psiv-exit-leaks`, `psiv-compare`'s
+`psiv-scene-loads`, and `psiv-oracle`, through `tools/rust_helper.py`) under a
 build-class reservation (nested under the gate's exclusive hold), before any
-worker starts, and handing every worker the same three binaries. Cold or stale
+worker starts, and handing every worker the same four binaries. Cold or stale
 Cargo targets need no manual warm-up. A helper with an identity handshake reuses
 a build that answers with its current inputs; the rest go to one Cargo run,
 which is their freshness check. If only stale handshake executables exist,
@@ -23,8 +23,8 @@ otherwise retain the stale file. Preparation builds and cleans only in
 workspace target's lock and keeps workspace test executables safe while the
 gate's Rust lane runs. A prebuilt helper named by its `PSIV_*_BINARY` variable
 (`PSIV_NATIVE_VERIFY_BINARY`, `PSIV_EXIT_LEAKS_BINARY`,
-`PSIV_SCENE_LOADS_BINARY`) is used as given and skips its build; direct native
-verification still requires a current artifact
+`PSIV_SCENE_LOADS_BINARY`, `PSIV_ORACLE_BINARY`) is used as given and skips its
+build; direct native verification still requires a current artifact
 ([native replay](../campaign/CAMPAIGN_RUNNER.md#native-tape-replay)).
 
 ## Python suite inputs and Linux pack input audit

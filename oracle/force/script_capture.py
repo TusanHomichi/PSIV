@@ -12,8 +12,8 @@ import pathlib
 import os
 import shutil
 import subprocess
-import sys
 
+from tools import oracle_host
 from . import runs, script_menu
 from .errors import ForceError
 from .script import Script, definitions, party_state, patch_state
@@ -52,11 +52,11 @@ def build(plan: dict, args, specs: list[str], script: Script) -> None:
             shutil.copyfile(source, sources / name)
     shutil.copyfile(pathlib.Path(__file__).with_name("pilot_host.c"), sources / "psiv_oracle.c")
     binary = out / "pilot-host"
-    built = subprocess.run([sys.executable, "-m", "oracle.build_host", "--host-dir", str(sources),
-                            "--binary", str(binary)], capture_output=True, text=True)
-    if built.returncode:
-        raise ForceError(f"pilot host build failed: {built.stderr}")
-    (out / "host-build.txt").write_text(built.stdout + built.stderr)
+    try:
+        built = oracle_host.build(binary=binary, host_dir=sources)
+    except oracle_host.OracleHostError as error:
+        raise ForceError(f"pilot host build failed: {error}") from error
+    (out / "host-build.txt").write_text(built.summary + "\n")
     cache = pathlib.Path(args.scout) if args.scout else plan["out"] / "scout.json"
     facts = json.loads(cache.read_text())
     observed = pathlib.Path(facts["script_state"]["path"]).read_bytes()

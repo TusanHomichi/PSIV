@@ -1,6 +1,6 @@
 //! Headless oracle host binary resolution, fingerprinting, and compilation.
 //!
-//! Native Rust port of `oracle/host_binary.py` and `oracle/build_host.py`:
+//! Native Rust manager for the headless C oracle host binary:
 //!
 //! - [`source_fingerprint`] hashes every `*.c` and `*.h` under `oracle/host/`
 //!   by name, byte length, and contents behind [`FINGERPRINT_SCHEME`] using
@@ -36,7 +36,7 @@ pub use ensure::{
 pub use error::HostBinaryError;
 pub use fingerprint::{
     FINGERPRINT_SCHEME, SOURCE_EXTENSIONS, SourceFingerprint, display_path, host_sources,
-    repo_root, source_fingerprint, source_fingerprint_for_repo,
+    repo_root, repo_root_from, source_fingerprint, source_fingerprint_for_repo,
 };
 pub use launch::{
     CertifyFrameDump, EndingVerifyFrameDump, FrameDumpRequest, HostInvocation, RamPatchSpec,

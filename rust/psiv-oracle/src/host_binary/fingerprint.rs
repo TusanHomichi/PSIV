@@ -67,9 +67,32 @@ impl PartialEq<&str> for SourceFingerprint {
     }
 }
 
-/// The repository root, resolved from this crate's manifest directory.
+/// Find the enclosing PSIV repository root starting from `start`, identified
+/// by the presence of `oracle/host/` and `rust/Cargo.toml`.
+#[must_use]
+pub fn repo_root_from(start: &Path) -> Option<PathBuf> {
+    let start = std::path::absolute(start).unwrap_or_else(|_| start.to_path_buf());
+    for ancestor in start.ancestors() {
+        if ancestor.join(super::DEFAULT_HOST_DIR_REL).is_dir()
+            && ancestor.join("rust/Cargo.toml").is_file()
+        {
+            return Some(fs::canonicalize(ancestor).unwrap_or_else(|_| ancestor.to_path_buf()));
+        }
+    }
+    None
+}
+
+/// The repository root: walks up from the current working directory first (so
+/// a packaged Nix or prebuilt binary invoked inside any checkout resolves that
+/// checkout rather than its build sandbox), falling back to the compile-time
+/// `CARGO_MANIFEST_DIR` ancestor.
 #[must_use]
 pub fn repo_root() -> PathBuf {
+    if let Ok(cwd) = std::env::current_dir()
+        && let Some(root) = repo_root_from(&cwd)
+    {
+        return root;
+    }
     let raw = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)

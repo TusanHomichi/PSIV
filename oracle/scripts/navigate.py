@@ -19,7 +19,7 @@ import argparse
 import pathlib
 import subprocess
 
-from oracle import host_binary
+from tools import oracle_host
 from oracle.checks import load as load_rows
 from oracle import route as R
 
@@ -54,7 +54,7 @@ def write_probe_map(path):
 
 
 def run(tape, out, probe_map):
-    subprocess.run([str(host_binary.ensure_once()), "--core", str(CORE),
+    subprocess.run([str(oracle_host.ensure_once()), "--core", str(CORE),
                     "--rom", str(ROM),
                     "--map", str(probe_map), "--tape", str(tape),
                     "--out", str(out)], check=True, capture_output=True)

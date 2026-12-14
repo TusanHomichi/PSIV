@@ -15,7 +15,7 @@ from pathlib import Path
 import subprocess
 import time
 
-from oracle import host_binary
+from tools import oracle_host
 from tools.certify import ROM, TAPE_35
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -72,7 +72,8 @@ def fade_tool(arguments: list[str], output: Path, name: str) -> object:
 
 def run(output: Path, *, fades: bool = False) -> dict:
     output.mkdir(parents=True, exist_ok=True)
-    binary = host_binary.ensure()
+    host = oracle_host.ensure()
+    binary = host.path
     config = fade_tool(["config"], output, "fade-config") if fades else None
     # Extra diagnostic fields; the ordinary map remains the single source of
     # addresses for game mode, world, map, camera and cursor state.
@@ -118,7 +119,7 @@ def run(output: Path, *, fades: bool = False) -> dict:
         result.update(command=command, exit_code=process.returncode,
                       trace_sha256=hashlib.sha256(trace.read_bytes()).hexdigest())
         results[name] = result
-    receipt = {"host_build_id": host_binary.reported_build_id(binary),
+    receipt = {"host_build_id": host.build_id,
                "rom_sha256": hashlib.sha256((ROOT / ROM).read_bytes()).hexdigest(),
                "tape_sha256": hashlib.sha256((ROOT / TAPE_35["tape"]).read_bytes()).hexdigest(),
                "legs": results}

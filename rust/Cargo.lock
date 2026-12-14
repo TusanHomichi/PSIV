@@ -991,6 +991,7 @@ name = "psiv-compare"
 version = "0.1.0"
 dependencies = [
  "kit-oracle",
+ "psiv-oracle",
  "psiv-pack",
  "psiv-testkit",
  "serde",

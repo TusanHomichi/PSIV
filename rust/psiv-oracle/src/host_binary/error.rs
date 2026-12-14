@@ -52,11 +52,26 @@ pub enum HostBinaryError {
 }
 
 impl HostBinaryError {
-    /// True when the error represents a refused stale/missing host rebuild
-    /// (matching `StaleHostError` in `oracle/host_binary.py`).
+    /// True when the error represents a refused stale/missing host rebuild.
     #[must_use]
     pub fn is_stale_host(&self) -> bool {
         matches!(self, Self::StaleHost { .. })
+    }
+
+    /// Stable machine-readable discriminant for JSON RPC error responses.
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::NoHostSources { .. } => "no_host_sources",
+            Self::MissingSources { .. } => "missing_sources",
+            Self::StaleHost { .. } => "stale_host",
+            Self::CompilerSpawn { .. } => "compiler_spawn",
+            Self::CompilerFailed { .. } => "compiler_failed",
+            Self::BuildIdVerification { .. } => "build_id_verification",
+            Self::StillStaleAfterRebuild { .. } => "still_stale_after_rebuild",
+            Self::InvalidRequest(_) => "invalid_request",
+            Self::Io { .. } => "io",
+        }
     }
 }
 
