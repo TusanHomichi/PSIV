@@ -185,8 +185,7 @@ pub(crate) fn remove_owned_tree(dir: &Path) -> Result<(), RunRootError> {
         return remove_symlink(dir);
     }
     if !meta.is_dir() {
-        return fs::remove_file(dir)
-            .map_err(|error| RunRootError(format!("cannot remove {}: {error}", dir.display())));
+        return remove_owned_file(dir);
     }
     ensure_dir_writable(dir, &meta)?;
     let entries = fs::read_dir(dir)

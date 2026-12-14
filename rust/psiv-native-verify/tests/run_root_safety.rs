@@ -69,7 +69,12 @@ fn release_keeps_record_and_removal_refuses_non_run_root_directories() {
     made.release().expect("release");
     assert_eq!(sorted_names(&made.root), [RUN_ROOT_RECORD]);
     assert!(checkout.library.is_file());
-    assert!(checkout.packs.join("v1/manifest.json").is_file());
+    assert!(
+        checkout
+            .default_pack_target()
+            .join("manifest.json")
+            .is_file()
+    );
 
     remove_run_root(&made.root, false).expect("remove released root");
     assert!(!made.root.exists());
@@ -320,9 +325,18 @@ fn create_run_root_refuses_project_symlinks_and_parent_or_pack_aliases() {
     let checkout = Checkout::new("rr-create-aliases");
     // Root inside source/godot, inside pack, or containing `..` is refused before creation.
     assert!(create_run_root(&checkout.source.join("godot/subrun"), &checkout.options()).is_err());
-    assert!(create_run_root(&checkout.packs.join("v1/subrun"), &checkout.options()).is_err());
+    let active_pack = checkout.default_pack_target();
+    assert!(create_run_root(&active_pack.join("subrun"), &checkout.options()).is_err());
+    assert!(
+        create_run_root(
+            &checkout.packs.join("v1/subrun"),
+            &checkout.options().with_pack(checkout.packs.join("v1")),
+        )
+        .is_err()
+    );
     assert!(create_run_root(&checkout.dir.join("a/../run"), &checkout.options()).is_err());
     assert!(!checkout.source.join("godot/subrun").exists());
+    assert!(!active_pack.join("subrun").exists());
     assert!(!checkout.packs.join("v1/subrun").exists());
 
     #[cfg(unix)]

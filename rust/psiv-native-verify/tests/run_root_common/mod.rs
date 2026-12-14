@@ -121,6 +121,14 @@ impl Checkout {
         create_run_root(&self.dir.join(name), &self.options())
     }
 
+    pub fn default_pack_target(&self) -> PathBuf {
+        if self.pack_is_symlink {
+            self.packs.join("v1")
+        } else {
+            self.source.join("runtime-pack")
+        }
+    }
+
     pub fn remove_default_pack(&self) {
         let pack = self.source.join("runtime-pack");
         let meta = fs::symlink_metadata(&pack).expect("inspect default runtime-pack");

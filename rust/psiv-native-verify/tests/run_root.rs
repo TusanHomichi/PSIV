@@ -56,23 +56,16 @@ fn run_root_holds_prepared_project_library_and_pack_with_compatible_record() {
             .to_str()
             .expect("utf8")
     );
+    assert_eq!(
+        record_json["pack_target"],
+        fs::canonicalize(checkout.default_pack_target())
+            .expect("canon pack")
+            .to_str()
+            .expect("utf8")
+    );
     if checkout.pack_is_symlink {
-        assert_eq!(
-            record_json["pack_target"],
-            fs::canonicalize(checkout.packs.join("v1"))
-                .expect("canon pack")
-                .to_str()
-                .expect("utf8")
-        );
         assert_eq!(record_json["pack_copy"], "link");
     } else {
-        assert_eq!(
-            record_json["pack_target"],
-            fs::canonicalize(checkout.source.join(RUN_ROOT_PACK))
-                .expect("canon pack")
-                .to_str()
-                .expect("utf8")
-        );
         assert!(matches!(
             record_json["pack_copy"].as_str(),
             Some("hardlink" | "copy")
