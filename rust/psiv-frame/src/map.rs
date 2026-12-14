@@ -53,6 +53,7 @@ mod updates;
 use refusals::effect_refusal;
 pub(crate) use refusals::{
     active_camera_geometry_refusal, camera_refusal, field_map_effect_gap, field_map_refusal,
+    field_map_refusal_with_gate,
 };
 pub use updates::{MapPlan, MapPlane, TileAtlas, TileBlit};
 
@@ -69,7 +70,7 @@ use psiv_runtime::{Runtime, Session};
 use crate::animation::FieldAnimation;
 use crate::frame::{FieldTarget, HEIGHT, Layer, Rect, WIDTH};
 use crate::indexed::{Indexed, rgba_from_png};
-use crate::software::{ArtError, Unsupported};
+use crate::software::{ArtError, FieldLayerGate, Unsupported};
 use crate::surface::Sheet;
 
 /// The colours a map picture draws: CRAM lines 0 and 1. The pack's map
@@ -890,7 +891,16 @@ pub(crate) fn field_pictures(
     animation: Option<&FieldAnimation>,
     pack: &PackOverlay,
 ) -> Result<MapPictures, Unsupported> {
-    field_map_refusal(session, animation)?;
+    field_pictures_with_gate(session, animation, pack, FieldLayerGate::Standard)
+}
+
+pub(crate) fn field_pictures_with_gate(
+    session: &Session,
+    animation: Option<&FieldAnimation>,
+    pack: &PackOverlay,
+    gate: FieldLayerGate,
+) -> Result<MapPictures, Unsupported> {
+    field_map_refusal_with_gate(session, animation, gate)?;
     MapPictures::load(session.runtime(), pack)
 }
 

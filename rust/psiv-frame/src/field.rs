@@ -83,9 +83,11 @@ use self::temporary::{
 };
 use crate::animation::{AnimatedField, DebugCampReceiptPin, FieldAnimation};
 use crate::frame::{HEIGHT, Layer, Rect, WIDTH};
-use crate::map::{MapPictures, active_camera_geometry_refusal, camera_refusal, field_pictures};
+use crate::map::{
+    MapPictures, active_camera_geometry_refusal, camera_refusal, field_pictures_with_gate,
+};
 use crate::scene::SceneVisuals;
-use crate::software::{Unsupported, refuse_field_layer};
+use crate::software::{FieldLayerGate, Unsupported, refuse_field_layer_with_gate};
 use crate::sprites::{
     FieldSpriteVisibility, clock_free_frame, field_vehicle, map_objects, member_sheet,
     motion_pixel_position, npc_pixel_position, screen_frame_top_left, sequence_frame,
@@ -164,7 +166,16 @@ impl RenderMode {
         session: &Session,
         animation: Option<&FieldAnimation>,
     ) -> Result<bool, Unsupported> {
-        match refuse_field_layer(session, animation) {
+        self.has_overlay_with_gate(session, animation, FieldLayerGate::Standard)
+    }
+
+    fn has_overlay_with_gate(
+        self,
+        session: &Session,
+        animation: Option<&FieldAnimation>,
+        gate: FieldLayerGate,
+    ) -> Result<bool, Unsupported> {
+        match refuse_field_layer_with_gate(session, animation, gate) {
             Ok(()) => Ok(false),
             Err(Unsupported::Overlay(_)) if self == Self::Presentation => Ok(true),
             Err(error) => Err(error),
@@ -350,6 +361,22 @@ impl AnimatedField<'_> {
         )
     }
 
+    /// Underlying field layer composed beneath an already-reconciled partial
+    /// `CoverPlane::AboveWindows` band inside [`crate::software::Renderer::render_field`].
+    pub(crate) fn field_layer_under_above_windows(
+        &self,
+        pack: &PackOverlay,
+    ) -> Result<Layer, Unsupported> {
+        layer_with_gate(
+            self.session,
+            pack,
+            Some(self.animation),
+            self.debug_camp_receipt,
+            None,
+            FieldLayerGate::UnderAboveWindowsBand,
+        )
+    }
+
     /// The field layer at this observed tick with accumulated scene visuals and
     /// packed temporary sheets loaded from `pack`. Drawing never advances
     /// playback or mutates `scene`.
@@ -378,13 +405,30 @@ fn sprites(
     debug_camp_receipt: Option<DebugCampReceiptPin>,
     scene: Option<SceneContext<'_>>,
 ) -> Result<Vec<FieldSprite>, Unsupported> {
-    sprites_in_viewport(
+    sprites_with_gate(
+        session,
+        animation,
+        debug_camp_receipt,
+        scene,
+        FieldLayerGate::Standard,
+    )
+}
+
+fn sprites_with_gate(
+    session: &Session,
+    animation: Option<&FieldAnimation>,
+    debug_camp_receipt: Option<DebugCampReceiptPin>,
+    scene: Option<SceneContext<'_>>,
+    gate: FieldLayerGate,
+) -> Result<Vec<FieldSprite>, Unsupported> {
+    sprites_in_viewport_with_gate(
         session,
         animation,
         debug_camp_receipt,
         scene,
         None,
         RenderMode::Strict,
+        gate,
     )
     .map(|plan| plan.sprites)
 }
@@ -397,7 +441,27 @@ pub(super) fn sprites_in_viewport(
     viewport: Option<SpriteViewport>,
     mode: RenderMode,
 ) -> Result<SpritePlan, Unsupported> {
-    mode.has_overlay(session, animation)?;
+    sprites_in_viewport_with_gate(
+        session,
+        animation,
+        debug_camp_receipt,
+        scene,
+        viewport,
+        mode,
+        FieldLayerGate::Standard,
+    )
+}
+
+fn sprites_in_viewport_with_gate(
+    session: &Session,
+    animation: Option<&FieldAnimation>,
+    debug_camp_receipt: Option<DebugCampReceiptPin>,
+    scene: Option<SceneContext<'_>>,
+    viewport: Option<SpriteViewport>,
+    mode: RenderMode,
+    gate: FieldLayerGate,
+) -> Result<SpritePlan, Unsupported> {
+    mode.has_overlay_with_gate(session, animation, gate)?;
     let runtime = session.runtime();
     if mode == RenderMode::Strict
         && let Some(ctx) = scene
@@ -872,7 +936,25 @@ fn layer(
     debug_camp_receipt: Option<DebugCampReceiptPin>,
     scene_visuals: Option<&SceneVisuals>,
 ) -> Result<Layer, Unsupported> {
-    let pictures = field_pictures(session, animation, pack)?;
+    layer_with_gate(
+        session,
+        pack,
+        animation,
+        debug_camp_receipt,
+        scene_visuals,
+        FieldLayerGate::Standard,
+    )
+}
+
+fn layer_with_gate(
+    session: &Session,
+    pack: &PackOverlay,
+    animation: Option<&FieldAnimation>,
+    debug_camp_receipt: Option<DebugCampReceiptPin>,
+    scene_visuals: Option<&SceneVisuals>,
+    gate: FieldLayerGate,
+) -> Result<Layer, Unsupported> {
+    let pictures = field_pictures_with_gate(session, animation, pack, gate)?;
     let loaded = match scene_visuals {
         Some(_) => TemporarySheets::load(pack)?,
         None => TemporarySheets::default(),
@@ -881,7 +963,7 @@ fn layer(
         visuals,
         sheets: &loaded,
     });
-    let sprites = sprites(session, animation, debug_camp_receipt, scene)?;
+    let sprites = sprites_with_gate(session, animation, debug_camp_receipt, scene, gate)?;
     let runtime = session.runtime();
     let strips = SpriteStrips::load_with_temporary(runtime, pack, &sprites, &loaded)?;
     let cram = runtime.cram();

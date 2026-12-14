@@ -106,31 +106,40 @@ The choice window has no oracle pair. Its menu font draws an opaque colour
 and the same pack used to load the renderer. It draws the map, sprites,
 priority tiles, [field covers](../field/TRANSITIONS_DECODED.md#implementation),
 dialogue, shop/inn, Hunter's Guild board, post-reload landing place-name
-windows and camp menu in the Godot `Field` overlay order, and composes the
+windows and camp menu in the Godot `Field` overlay order, composes the
 full-screen opaque ship destination planetary map (with its prompt/list windows
 and live CRAM fading backdrop) and overworld planet map (with its blinking
-marker and planet label box) directly at z-index 1000. All field menu overlays
+marker and planet label box) directly at z-index 1000, applies the disabled-display
+backdrop (`DISPLAY_OFF_Z = 1001`) above z-index 1000 displays, and composes
+reconciled pre-load `CoverPlane::AboveWindows` battle entry bands and uniform
+screens (`z_index = 1100`, above dialogue/portraits and `display_off`). All field menu overlays
 reuse `CampChrome`, `CampMenu`, `DestinationPicture` / `DestinationState`,
 `job_board_visible`, `overview::world_map`, window-plane rasterization and
 `WindowLine` palette rules (including CRAM lines 1 and 3 for the guild board's
-collected and closed rows, unlit and live). With the display off and live CRAM,
-the backdrop (`DISPLAY_OFF_Z = 1001`) hides every z-index 1000 display. The red
-poison flash lasts one presentation tick.
+collected and closed rows, unlit and live). The red poison flash lasts one
+presentation tick.
 
 Check `Frame::covered` before comparing. Solid covers, opaque full-screen
-displays and opaque menu windows resolve the pixels they hide. A partial black
-cover or a transparent window gap carries field coverage gaps through, and a
-partial black cover rounds each RGB channel once to the nearest byte. The
-renderer refuses unobserved or dirty scenes, retained scene windows, faulted
-scenes, battle entry, in-flight planet/caption cutscenes and other modes with
-their own planes. Conflicting z-index 1000 overlays (any overlay during a
-poison flash, multiple modal screens at once, or dialogue alongside camp, shop,
-destination or world map) are refused; dialogue and the guild board compose
-together in `Field` creation order (`DialogueWindow` then `JobBoardScreen`).
-`Renderer::render` and bare snapshot `map_layer`/`field_layer` still refuse
-shop, guild board, destination, world map, flight and active scenes (`Renderer::render`
+displays, `AboveWindows` bands/screens and opaque menu windows resolve the
+pixels they hide. A partial black cover, a partial `AboveWindows` band over
+unmodeled scene/cutscene planes or off-map areas, or a transparent window gap
+carries coverage gaps through, and a partial black cover rounds each RGB channel
+once to the nearest byte. The renderer refuses unobserved, expired, mismatched
+or stale `AboveWindows` covers, loaded battle frames (which go through
+`Renderer::render_battle`), unobserved or dirty scenes without an `AboveWindows`
+cover, retained scene windows without an `AboveWindows` cover, faulted scenes,
+in-flight planet/caption cutscenes and other modes with their own planes.
+Conflicting z-index 1000 overlays (any overlay during a poison flash, multiple
+modal screens at once, or dialogue alongside camp, shop, destination or world
+map) are refused; dialogue and the guild board compose together in `Field`
+creation order (`DialogueWindow` then `JobBoardScreen`). `Renderer::render` and
+bare snapshot `map_layer`/`field_layer` still refuse battle entry covers, shop,
+guild board, destination, world map, flight and active scenes (`Renderer::render`
 also refuses camp). A refusal preserves the option to check an exposed layer
-separately.
+separately. `software_above_windows` exercises the sandbox band, portrait,
+screen, `display_off`, small-map, panel-cutscene and missing-history contracts,
+and `oracle_above_windows` checks all seven `AboveWindows` pairs against pinned
+local oracle captures when present.
 
 The sandbox tests check all eight reveal steps, the teleport fade and
 reload, poison, repeated and skipped draws, and the window over black.
