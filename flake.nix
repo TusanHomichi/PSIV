@@ -162,9 +162,9 @@
         "strip_lights_use_the_local_duration_byte_and_park_it_in_a_menu"
       ];
 
-      # Compile the repository checks, native verdicts and gate once.
-      # Only the test sandboxes export executable overrides. The development
-      # shell must keep building the gate from the worktree under test.
+      # Compile the repository checks, native verdicts, gate and oracle host
+      # manager once. Only the test sandboxes export executable overrides. The
+      # development shell must keep building from the worktree under test.
       # The helpers' Rust tests run in rust-test with the rest of the workspace.
       helpersFor = pkgs:
         let craneLib = (burrow.inputs.crane.mkLib pkgs).overrideToolchain (toolchainFor pkgs [ ]); in
@@ -175,7 +175,7 @@
           cargoToml = ./rust/Cargo.toml;
           cargoLock = ./rust/Cargo.lock;
           postUnpack = "cd $sourceRoot/rust && sourceRoot=.";
-          cargoExtraArgs = "--locked -p psiv-native-verify -p psiv-check -p psiv-gate";
+          cargoExtraArgs = "--locked -p psiv-native-verify -p psiv-check -p psiv-gate -p psiv-oracle";
           doCheck = false;
           strictDeps = true;
         };
@@ -227,7 +227,9 @@
           });
           rust-test = craneLib.cargoTest (common // {
             inherit cargoArtifacts;
-            nativeBuildInputs = [ pkgs.git ];
+            # Use the same software display wrapper as the shipped client.
+            # The certification launch tests exercise real concurrent X servers.
+            nativeBuildInputs = [ pkgs.git (godotFor pkgs).xvfb ];
             passthru.testFiles = [ "rust/**" ];
             cargoTestExtraArgs = "--no-fail-fast -- --exact "
               + lib.concatMapStringsSep " " (name: "--skip ${name}") packTests;
@@ -250,6 +252,7 @@
       docsCheck = pkgs:
         let
           gate = gateFor pkgs;
+          helpers = helpersFor pkgs;
           platformTests = [
             "tests.test_native_rss"
             "tests.test_verify_native_tape"
@@ -264,7 +267,7 @@
           cp -r --no-preserve=mode ${self} tree
           cd tree
           git init -q
-          ${helpersFor pkgs}/bin/psiv-check docs
+          ${helpers}/bin/psiv-check docs
           touch $out
         '';
         # The gate's own tests (every tests/test_gate*.py), which need no
@@ -282,6 +285,7 @@
           ];
           nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];
           PSIV_GATE_BINARY = lib.getExe gate;
+          PSIV_ORACLE_BINARY = "${helpers}/bin/psiv-oracle";
         } ''
           cp -r --no-preserve=mode ${self} tree
           cd tree
@@ -295,7 +299,8 @@
           passthru.testFiles = map (name: "${lib.replaceStrings [ "." ] [ "/" ] name}.py") platformTests;
           nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];
           PSIV_GATE_BINARY = lib.getExe gate;
-          PSIV_NATIVE_VERIFY_BINARY = "${helpersFor pkgs}/bin/psiv-native-verify";
+          PSIV_NATIVE_VERIFY_BINARY = "${helpers}/bin/psiv-native-verify";
+          PSIV_ORACLE_BINARY = "${helpers}/bin/psiv-oracle";
         } ''
           cp -r --no-preserve=mode ${self} tree
           cd tree
@@ -311,11 +316,45 @@
         # (burrow's negative), which a check that only reads them can't.
         # Found by name, like gate-tests. runCommandCC supplies the compiler
         # for the actual observer and host transport probes.
-        oracle-fixture-tests = pkgs.runCommandCC "psiv-oracle-fixture-tests" { passthru.testFiles = [ "tests/test_oracle_battle_fixture*.py" ]; nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ]; } ''
+        oracle-fixture-tests = pkgs.runCommandCC "psiv-oracle-fixture-tests" {
+          passthru.testFiles = [ "tests/test_oracle_battle_fixture*.py" ];
+          nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];
+          PSIV_ORACLE_BINARY = "${helpers}/bin/psiv-oracle";
+        } ''
           cp -r --no-preserve=mode ${self} tree
           cd tree
           export HOME=$TMPDIR
           python3 -m unittest $(printf '%s\n' tests/test_oracle_battle_fixture*.py | sed 's/\.py$//; s#/#.#g')
+          touch $out
+        '';
+        # Oracle host helper and transport tests (every
+        # tests/test_oracle_host*.py), which exercise the host builder and
+        # manager without private inputs. Found by name, like gate-tests, so
+        # a new host transport suite joins automatically without dropping the
+        # existing host tests and can fail on its base in burrow's negative.
+        # runCommandCC supplies gcc for the C host compile cases, and git init
+        # backs repo_files wiring scans.
+        oracle-host-tests = pkgs.runCommandCC "psiv-oracle-host-tests" {
+          passthru.testFiles = [ "tests/test_oracle_host*.py" ];
+          nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];
+          PSIV_ORACLE_BINARY = "${helpers}/bin/psiv-oracle";
+        } ''
+          cp -r --no-preserve=mode ${self} tree
+          cd tree
+          git init -q
+          export HOME=$TMPDIR
+          shopt -s nullglob
+          files=(tests/test_oracle_host*.py)
+          if [ ''${#files[@]} -eq 0 ]; then
+            echo "oracle-host-tests: no tests/test_oracle_host*.py files found" >&2
+            exit 1
+          fi
+          modules=()
+          for f in "''${files[@]}"; do
+            f=''${f%.py}
+            modules+=("''${f//\//.}")
+          done
+          python3 -m unittest "''${modules[@]}"
           touch $out
         '';
         # The certify pair table's tests (every tests/test_certify*.py),
@@ -327,6 +366,8 @@
           passthru.testFiles = [ "tests/test_certify*.py" ];
           nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];
           PSIV_GATE_BINARY = lib.getExe gate;
+          PSIV_NATIVE_VERIFY_BINARY = "${helpers}/bin/psiv-native-verify";
+          PSIV_ORACLE_BINARY = "${helpers}/bin/psiv-oracle";
         } ''
           cp -r --no-preserve=mode ${self} tree
           cd tree
@@ -340,7 +381,7 @@
           cp -r --no-preserve=mode ${self} tree
           cd tree
           git init -q
-          ${helpersFor pkgs}/bin/psiv-check size
+          ${helpers}/bin/psiv-check size
           touch $out
         '';
         # The source-level float guard (rust/psiv-check/src/float_guard/mod.rs).
@@ -348,7 +389,7 @@
           cp -r --no-preserve=mode ${self} tree
           cd tree
           git init -q
-          ${helpersFor pkgs}/bin/psiv-check float
+          ${helpers}/bin/psiv-check float
           touch $out
         '';
       };
