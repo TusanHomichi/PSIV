@@ -162,10 +162,9 @@
         "strip_lights_use_the_local_duration_byte_and_park_it_in_a_menu"
       ];
 
-      # Build the repository checks, native verdicts and lock helper together.
-      # Pass their paths only into the sandboxes that exercise those clients.
-      # The development shell must keep picking up local edits. In particular,
-      # the local gate cannot inherit a packaged copy of its own executor.
+      # Compile the repository checks, native verdicts and gate once.
+      # Only the test sandboxes export executable overrides. The development
+      # shell must keep building the gate from the worktree under test.
       # The helpers' Rust tests run in rust-test with the rest of the workspace.
       helpersFor = pkgs:
         let craneLib = (burrow.inputs.crane.mkLib pkgs).overrideToolchain (toolchainFor pkgs [ ]); in
@@ -180,6 +179,19 @@
           doCheck = false;
           strictDeps = true;
         };
+
+      # A caller preparing a worktree needs the gate from the trusted
+      # revision. Give it the same executable the sandbox tests exercise,
+      # without carrying psiv-check and psiv-native-verify in its closure.
+      gateFor = pkgs:
+        let helpers = helpersFor pkgs; in
+        pkgs.runCommand "psiv-gate" {
+          meta.mainProgram = "psiv-gate";
+          disallowedReferences = [ helpers ];
+        } ''
+          install -Dm755 ${helpers}/bin/psiv-gate "$out/bin/psiv-gate"
+          "$out/bin/psiv-gate" --help >/dev/null
+        '';
 
       # The Rust checks over the whole tree: fmt, clippy on all targets with
       # warnings as errors, the workspace tests, and cargo-deny's licence and
@@ -237,6 +249,7 @@
       # repository holding the tree.
       docsCheck = pkgs:
         let
+          gate = gateFor pkgs;
           platformTests = [
             "tests.test_native_rss"
             "tests.test_verify_native_tape"
@@ -261,13 +274,14 @@
         # only reads them can't. Found by name, so a new gate test file joins
         # without this list changing (the negative runs the base's flake).
         gate-tests = pkgs.runCommand "psiv-gate-tests" {
+          passthru.gatePackage = gate;
           passthru.testFiles = [
             "tests/test_gate*.py"
             "tests/test_heavy_lock.py"
             "tests/test_heavy_lock_runner_wait.py"
           ];
           nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];
-          PSIV_GATE_BINARY = "${helpersFor pkgs}/bin/psiv-gate";
+          PSIV_GATE_BINARY = lib.getExe gate;
         } ''
           cp -r --no-preserve=mode ${self} tree
           cd tree
@@ -280,7 +294,7 @@
         platform-tests = pkgs.runCommand "psiv-platform-tests" {
           passthru.testFiles = map (name: "${lib.replaceStrings [ "." ] [ "/" ] name}.py") platformTests;
           nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];
-          PSIV_GATE_BINARY = "${helpersFor pkgs}/bin/psiv-gate";
+          PSIV_GATE_BINARY = lib.getExe gate;
           PSIV_NATIVE_VERIFY_BINARY = "${helpersFor pkgs}/bin/psiv-native-verify";
         } ''
           cp -r --no-preserve=mode ${self} tree
@@ -312,7 +326,7 @@
         certify-tests = pkgs.runCommand "psiv-certify-tests" {
           passthru.testFiles = [ "tests/test_certify*.py" ];
           nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];
-          PSIV_GATE_BINARY = "${helpersFor pkgs}/bin/psiv-gate";
+          PSIV_GATE_BINARY = lib.getExe gate;
         } ''
           cp -r --no-preserve=mode ${self} tree
           cd tree
@@ -420,6 +434,11 @@
       };
     in
     project // {
+      # Reuse the tested package, including the project's toolchain overlay.
+      packages = lib.mapAttrs (_: checks: {
+        psiv-gate = checks.gate-tests.gatePackage;
+      }) project.checks;
+
       devShells = lib.mapAttrs (system: shells: shells // {
         default = shells.default.overrideAttrs (old:
           let
