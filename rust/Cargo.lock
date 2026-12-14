@@ -1034,6 +1034,7 @@ dependencies = [
 name = "psiv-frame"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "kit-oracle",
  "psiv-compare",
  "psiv-core",

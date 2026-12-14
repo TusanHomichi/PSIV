@@ -10,9 +10,13 @@
 
 use std::collections::BTreeMap;
 
-use psiv_core::{CELL_PIXELS, Cell, Direction};
+use psiv_core::{
+    CELL_PIXELS, Camera, CameraEdges, Cell, Direction, ONE_PIXEL, PARTY_SLOTS, SPRITE_ORIGIN,
+};
 use psiv_data::Sheet;
 use psiv_runtime::Runtime;
+
+use crate::scene::SceneVisuals;
 
 /// A sheet's sequences as `name -> (frames as (index, duration_ticks),
 /// total duration)`, the total at least one tick ([`sequence_frame`]).
@@ -138,6 +142,67 @@ pub const fn frame_top_left(origin: (i32, i32), anchor: (i32, i32)) -> (i32, i32
     (anchor.0 - origin.0, anchor.1 - origin.1)
 }
 
+/// Where an object anchored at `anchor` in map pixels lands on the 320x224
+/// screen under `camera`: the cartridge's `FieldObj_CalcSpritePos`
+/// (`ps4.asm:89801`, wrapping via `loc_4509C`, `ps4.asm:89860`) with the
+/// `$80` sprite-plane origin removed (`docs/field/CAMERA.md`).
+///
+/// Reuses [`Camera::sprite_pos`] directly whenever the wrapped anchor fits in
+/// 16.16 fixed point (all retail maps) and avoids overflow on extreme
+/// synthetic coordinates.
+#[must_use]
+pub const fn screen_anchor(camera: &Camera, anchor: (i32, i32)) -> (i32, i32) {
+    let bounds = camera.bounds_on(camera.active_plane());
+    let (ax, ay) = match bounds.edges {
+        CameraEdges::Clamped => anchor,
+        CameraEdges::Wrapping => (
+            if bounds.width > 0 {
+                anchor.0.rem_euclid(bounds.width)
+            } else {
+                anchor.0
+            },
+            if bounds.height > 0 {
+                anchor.1.rem_euclid(bounds.height)
+            } else {
+                anchor.1
+            },
+        ),
+    };
+    if let (Some(fx), Some(fy)) = (ax.checked_mul(ONE_PIXEL), ay.checked_mul(ONE_PIXEL)) {
+        let (sx, sy) = camera.sprite_pos(fx, fy);
+        return (sx - SPRITE_ORIGIN, sy - SPRITE_ORIGIN);
+    }
+    let (cam_x, cam_y) = camera.position();
+    match bounds.edges {
+        CameraEdges::Clamped => (ax.wrapping_sub(cam_x), ay.wrapping_sub(cam_y)),
+        CameraEdges::Wrapping => {
+            let x = if bounds.width > 0 && ax < cam_x / 2 {
+                ax.wrapping_sub(cam_x.wrapping_sub(bounds.width))
+            } else {
+                ax.wrapping_sub(cam_x)
+            };
+            let y = if bounds.height > 0 && ay < cam_y / 2 {
+                ay.wrapping_sub(cam_y.wrapping_sub(bounds.height))
+            } else {
+                ay.wrapping_sub(cam_y)
+            };
+            (x, y)
+        }
+    }
+}
+
+/// The screen-space top-left of a sprite frame anchored at `anchor` in map
+/// pixels with sheet `origin` under `camera`: [`frame_top_left`] applied to
+/// [`screen_anchor`].
+#[must_use]
+pub const fn screen_frame_top_left(
+    camera: &Camera,
+    origin: (i32, i32),
+    anchor: (i32, i32),
+) -> (i32, i32) {
+    frame_top_left(origin, screen_anchor(camera, anchor))
+}
+
 /// One map object the field draws a sprite for: a record NPC with a sprite,
 /// or a treasure chest, while the engine holds it active.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,6 +285,130 @@ pub fn member_sheet(runtime: &Runtime, slot: usize) -> Option<&Sheet> {
         .party_slot(slot)
         .map_or(slot, |character| usize::from(character.0));
     runtime.data().party_sheet(character)
+}
+
+/// The sheet vehicle selector `index` draws with on the current map: the
+/// map's CRAM-line-3 palette variant, else the selector's base sheet.
+#[must_use]
+pub fn vehicle_sheet(runtime: &Runtime, index: u16) -> Option<&Sheet> {
+    runtime
+        .data()
+        .vehicle_sheet_for_map(runtime.map_id().0, index)
+}
+
+/// The active field vehicle body (`Runtime::vehicle_draw_state`), with its
+/// resolved map sheet, sequence and pixel anchor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FieldVehicle<'a> {
+    /// The vehicle selector (`1..=3`).
+    pub index: u16,
+    /// Number of successive ticks the body has moved, zero at rest.
+    motion_ticks: u64,
+    /// Its sheet on the current map, when the pack provides one.
+    pub sheet: Option<&'a Sheet>,
+    /// The sequence this snapshot plays (`idle_*` or `walk_*`).
+    pub sequence: &'static str,
+    /// Its pixel anchor in map pixels ([`npc_pixel_position`]).
+    pub anchor: (i32, i32),
+}
+
+impl FieldVehicle<'_> {
+    /// FieldObj_Animate ($044728) advances the mapping when the previous
+    /// duration underflows. At rest both bytes end at zero, so movement
+    /// starts with entry 1. The pack already counts duration plus one.
+    #[must_use]
+    pub fn frame(&self, sequences: &SpriteSequences) -> i32 {
+        let Some(elapsed) = self.motion_ticks.checked_sub(1) else {
+            return sequence_frame(sequences, self.sequence, 0, false);
+        };
+        let offset = sequences
+            .get(self.sequence)
+            .and_then(|(frames, _)| frames.first())
+            .map_or(0, |(_, duration)| u64::from(*duration));
+        sequence_frame(
+            sequences,
+            self.sequence,
+            elapsed.wrapping_add(offset),
+            false,
+        )
+    }
+}
+
+/// The active field vehicle body, if any: the persistent mounted machine, or
+/// the boarding pan's temporary body before `Vehicle_Index` is written.
+/// `None` while the party is on foot.
+#[must_use]
+pub fn field_vehicle(runtime: &Runtime) -> Option<FieldVehicle<'_>> {
+    let vehicle = runtime.vehicle_draw_state()?;
+    Some(FieldVehicle {
+        index: vehicle.index(),
+        sheet: vehicle_sheet(runtime, vehicle.index()),
+        motion_ticks: vehicle.motion_ticks(),
+        sequence: sequence_name(vehicle.motion_ticks() != 0, vehicle.facing()),
+        anchor: npc_pixel_position(vehicle.cell(), vehicle.render_offset_16ths()),
+    })
+}
+
+/// Which field sprites show on this frame: field-wide scene visibility, the
+/// active vehicle body, and each party slot.
+///
+/// While a vehicle body is active (mounted or during a boarding pan), it
+/// replaces the party leader and every follower; map NPCs are unaffected.
+/// Scene presentation (`SceneVisuals`) can still hide all field sprites or
+/// individual party members.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FieldSpriteVisibility {
+    /// Whether field sprites show at all (`false` under a panel dialogue or
+    /// blanked VRAM during a scene).
+    pub field: bool,
+    /// Whether the vehicle sprite shows.
+    pub vehicle: bool,
+    /// Whether each party slot shows (`false` while mounted or hidden by a
+    /// scene).
+    pub party: [bool; PARTY_SLOTS],
+}
+
+impl FieldSpriteVisibility {
+    /// Visibility for the live runtime and optional scene presentation state.
+    #[must_use]
+    pub fn resolve(runtime: &Runtime, scene: Option<&SceneVisuals>) -> Self {
+        let field = scene.is_none_or(|scene| {
+            scene.sprites_visible(runtime.scene_event(), runtime.panel_dialogue_mode())
+        });
+        let vehicle_active = runtime.vehicle_draw_state().is_some();
+        let members = runtime.game().party_members();
+        let party = std::array::from_fn(|slot| {
+            field
+                && !vehicle_active
+                && members
+                    .get(slot)
+                    .is_none_or(|id| scene.is_none_or(|scene| scene.character_visible(id.0)))
+        });
+        Self {
+            field,
+            vehicle: field && vehicle_active,
+            party,
+        }
+    }
+
+    /// Whether a follower node at zero-based follower index `index` (party
+    /// slot `index + 1`) shows, given whether its sheet drew this frame.
+    #[must_use]
+    pub fn follower(&self, index: usize, drawn: bool) -> bool {
+        drawn
+            && self
+                .party
+                .get(index + 1)
+                .copied()
+                .unwrap_or(self.field && !self.vehicle)
+    }
+
+    /// Whether an ordinary map NPC node shows (unaffected by mounting a
+    /// vehicle).
+    #[must_use]
+    pub const fn npc(&self, active: bool, custom_slot: bool, pose_visible: bool) -> bool {
+        self.field && active && !custom_slot && pose_visible
+    }
 }
 
 #[cfg(test)]

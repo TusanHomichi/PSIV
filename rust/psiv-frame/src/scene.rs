@@ -22,6 +22,17 @@ pub struct SceneVisuals {
     loaded_art: BTreeSet<(u32, u16)>,
     npc_art_tiles: BTreeMap<usize, u16>,
     rewritten_since: BTreeMap<usize, u64>,
+    /// `CreateFieldObject` and `ObjectOp::Spawn` ops observed since the last
+    /// field-object reload, for verifying parity with [`crate::animation::FieldAnimation`].
+    scene_creations_seen: u64,
+    /// All temporary-object mutations observed since the last field-object reload.
+    temporary_ops_seen: u64,
+    /// `reset_scene` calls observed since the last field-object reload.
+    resets_seen: u64,
+    /// Monotonic count of `reload_field_objects` calls (`MapChanged`,
+    /// `FieldReload`, or title entry), so a stale `SceneVisuals` carrying
+    /// retained temporary actors cannot leak across a map reload.
+    reloads_seen: u64,
     /// ROM address selected by the latest `SetDialogueTree` in this scene.
     pub current_dialogue_tree: Option<u32>,
     #[cfg(test)]
@@ -50,8 +61,14 @@ pub struct TemporaryObject {
 }
 
 impl TemporaryObject {
+    #[must_use]
     pub fn is_walking(&self) -> bool {
         self.walk.is_some()
+    }
+
+    #[must_use]
+    pub const fn is_persistent(&self) -> bool {
+        self.persistent
     }
 }
 
@@ -74,6 +91,7 @@ impl SceneVisuals {
         self.temporary_objects.retain(|_, object| object.persistent);
         self.hidden_characters.clear();
         self.current_dialogue_tree = None;
+        self.resets_seen += 1;
     }
 
     pub fn set_character_visible(&mut self, who: u8, visible: bool) {
@@ -131,6 +149,14 @@ impl SceneVisuals {
         tick.saturating_sub(start)
     }
 
+    /// Tick when `slot`'s rewritten routine first drew on this map, if already
+    /// observed. Read-only counterpart to [`Self::rewritten_age`] for software
+    /// draws that must not mutate presentation history.
+    #[must_use]
+    pub fn rewritten_start(&self, slot: usize) -> Option<u64> {
+        self.rewritten_since.get(&slot).copied()
+    }
+
     #[cfg(test)]
     fn configure_dialogue_trees(&mut self, set: &DialogueSet) {
         self.dialogue_trees = set
@@ -161,8 +187,37 @@ impl SceneVisuals {
         &self.temporary_objects
     }
 
+    /// Whether `slot` currently holds an unexpired temporary object.
+    #[must_use]
+    pub fn has_active_temporary(&self, slot: usize) -> bool {
+        self.temporary_objects
+            .get(&slot)
+            .is_some_and(|object| object.frames_left > 0)
+    }
+
+    pub(crate) fn scene_creations_seen(&self) -> u64 {
+        self.scene_creations_seen
+    }
+
+    pub(crate) fn temporary_ops_seen(&self) -> u64 {
+        self.temporary_ops_seen
+    }
+
+    pub(crate) fn resets_seen(&self) -> u64 {
+        self.resets_seen
+    }
+
+    pub(crate) fn reloads_seen(&self) -> u64 {
+        self.reloads_seen
+    }
+
+    fn insert_temporary(&mut self, slot: usize, object: TemporaryObject) {
+        self.temporary_objects.insert(slot, object);
+    }
+
     pub fn object_animation(&mut self, slot: usize, object_id: u16, art_tile: u16, frames: u16) {
-        self.temporary_objects.insert(
+        self.temporary_ops_seen += 1;
+        self.insert_temporary(
             slot,
             TemporaryObject {
                 object_id,
@@ -180,12 +235,14 @@ impl SceneVisuals {
     }
 
     pub fn set_object_facing_word(&mut self, slot: usize, word: u16) {
+        self.temporary_ops_seen += 1;
         if let Some(object) = self.temporary_objects.get_mut(&slot) {
             object.facing_word = Some(word);
         }
     }
 
     pub fn object_destination(&mut self, slot: usize, x: i32, y: i32) {
+        self.temporary_ops_seen += 1;
         if let Some(object) = self.temporary_objects.get_mut(&slot) {
             object.destination = Some((x, y));
             object.motion = None;
@@ -196,6 +253,7 @@ impl SceneVisuals {
     /// step, `$0200`): X first, then Y, unless `Char_Move_Flags` bit 1 asks
     /// for Y first.
     pub fn walk_object(&mut self, slot: usize, x: i32, y: i32, y_first: bool) {
+        self.temporary_ops_seen += 1;
         if let Some(object) = self.temporary_objects.get_mut(&slot) {
             object.motion = None;
             object.walk = Some((x, y, y_first));
@@ -203,21 +261,57 @@ impl SceneVisuals {
     }
 
     pub fn create_field_object(&mut self, slot: usize, id: u16, tile: u16, x: i32, y: i32) {
-        self.object_animation(slot, id, tile, u16::MAX);
-        let object = self.temporary_objects.get_mut(&slot).unwrap();
-        object.persistent = true;
-        object.destination = Some((x, y));
+        self.scene_creations_seen += 1;
+        self.temporary_ops_seen += 1;
+        self.insert_temporary(
+            slot,
+            TemporaryObject {
+                object_id: id,
+                art_tile: tile,
+                frames_left: u16::MAX,
+                elapsed: 0,
+                destination: Some((x, y)),
+                persistent: true,
+                motion: None,
+                walk: None,
+                walk_dir: None,
+                facing_word: None,
+            },
+        );
     }
 
     /// Registers an `ObjectOp::Spawn` actor whose live position and facing come
     /// from the runtime's scene cast (`destination: None`) until despawn/reload.
     pub fn spawn_cast_object(&mut self, slot: usize, id: u16, tile: u16) {
-        self.object_animation(slot, id, tile, u16::MAX);
-        let object = self.temporary_objects.get_mut(&slot).unwrap();
-        object.persistent = true;
+        self.scene_creations_seen += 1;
+        self.temporary_ops_seen += 1;
+        self.insert_temporary(
+            slot,
+            TemporaryObject {
+                object_id: id,
+                art_tile: tile,
+                frames_left: u16::MAX,
+                elapsed: 0,
+                destination: None,
+                persistent: true,
+                motion: None,
+                walk: None,
+                walk_dir: None,
+                facing_word: None,
+            },
+        );
+    }
+
+    /// Records an `ObjectOp::Spawn` with zero routine or zero art tile (an
+    /// invisible blocker such as `Event_FaintingPriest`'s slot 10) so observed
+    /// software draws know no temporary sprite was missed.
+    pub fn observe_invisible_spawn(&mut self) {
+        self.scene_creations_seen += 1;
+        self.temporary_ops_seen += 1;
     }
 
     pub fn step_field_object(&mut self, slot: usize, step_x: i32, step_y: i32, frames: u16) {
+        self.temporary_ops_seen += 1;
         if let Some(object) = self.temporary_objects.get_mut(&slot)
             && let Some((x, y)) = object.destination
         {
@@ -234,8 +328,10 @@ impl SceneVisuals {
     }
 
     pub fn despawn_objects(&mut self, first: usize, count: usize) {
+        self.temporary_ops_seen += 1;
+        let end = first.saturating_add(count);
         self.temporary_objects
-            .retain(|slot, _| !(first..first + count).contains(slot));
+            .retain(|slot, _| !(first..end).contains(slot));
     }
 
     pub fn reload_field_objects(&mut self) {
@@ -243,6 +339,124 @@ impl SceneVisuals {
         self.loaded_art.clear();
         self.npc_art_tiles.clear();
         self.rewritten_since.clear();
+        self.scene_creations_seen = 0;
+        self.temporary_ops_seen = 0;
+        self.resets_seen = 0;
+        self.reloads_seen += 1;
+    }
+
+    /// Applies one runtime event's scene-visual state transitions, matching
+    /// `psiv-godot` (`runtime_events.rs`, `cutscene/ops.rs`, `field_map.rs`).
+    /// `rebuild` is the boolean returned by
+    /// [`crate::animation::FieldAnimation::event`] for the same event.
+    pub fn observe_event(&mut self, event: &psiv_runtime::RuntimeEvent, rebuild: bool) {
+        use psiv_runtime::RuntimeEvent;
+        match event {
+            RuntimeEvent::MapChanged { .. } => {
+                self.reload_field_objects();
+                self.set_vram_blanked(false);
+            }
+            RuntimeEvent::MapRefreshed => {
+                self.set_vram_blanked(false);
+            }
+            RuntimeEvent::NpcRestored { .. } => {
+                if rebuild {
+                    self.set_vram_blanked(false);
+                }
+            }
+            RuntimeEvent::NpcsDespawned { first, count } => {
+                self.despawn_objects(*first, *count);
+            }
+            RuntimeEvent::SceneEnded => {
+                if rebuild {
+                    self.reset_scene();
+                    self.set_vram_blanked(false);
+                }
+            }
+            RuntimeEvent::ScenePresentation { op, .. } => {
+                self.observe_scene_op(op);
+            }
+            _ => {}
+        }
+    }
+
+    /// Applies one scene presentation op's visual state transitions, matching
+    /// `psiv-godot`'s `cutscene/ops.rs`.
+    pub fn observe_scene_op(&mut self, op: &psiv_core::SceneOp) {
+        use psiv_core::{ActorRef, ObjectOp, PresentationOp, SceneOp};
+        match op {
+            SceneOp::InitVramAndCram => self.set_vram_blanked(true),
+            SceneOp::LoadArt { rom_addr, tile } => self.load_art(*rom_addr, *tile),
+            SceneOp::ObjectAnimation {
+                slot,
+                object_id,
+                art_tile,
+                frames,
+            } => self.object_animation(*slot, *object_id, *art_tile, *frames),
+            SceneOp::CreateFieldObject {
+                slot,
+                object_id,
+                art_tile,
+                x,
+                y,
+            } => self.create_field_object(*slot, *object_id, *art_tile, *x, *y),
+            SceneOp::Object(ObjectOp::Spawn {
+                slot,
+                routine,
+                art_tile,
+                ..
+            }) => {
+                if *routine != 0 && *art_tile != 0 {
+                    self.spawn_cast_object(*slot, *routine, *art_tile);
+                } else {
+                    self.observe_invisible_spawn();
+                }
+            }
+            SceneOp::StepFieldObject {
+                slot,
+                step_x,
+                step_y,
+                frames,
+            } => self.step_field_object(*slot, *step_x, *step_y, *frames),
+            SceneOp::SetArtTile {
+                actor: ActorRef::Npc(slot),
+                tile,
+            } => self.set_npc_art_tile(*slot, *tile),
+            SceneOp::SetDialogueTree(rom_addr) => {
+                self.current_dialogue_tree = Some(*rom_addr);
+            }
+            SceneOp::Presentation(op) => match op {
+                PresentationOp::SetCharacterVisible { who, visible } => {
+                    self.set_character_visible(who.0, *visible);
+                }
+                PresentationOp::FieldReload { .. } => {
+                    self.reload_field_objects();
+                    self.reset_scene();
+                }
+                PresentationOp::ReloadMapChunks | PresentationOp::RebuildSprites => {
+                    self.set_vram_blanked(false);
+                }
+                PresentationOp::SetObjectDestination { slot, x, y } => {
+                    self.object_destination(*slot, *x, *y);
+                }
+                PresentationOp::WalkObject {
+                    slot,
+                    x,
+                    y,
+                    y_first,
+                } => self.walk_object(*slot, *x, *y, *y_first),
+                PresentationOp::DriftObject {
+                    slot,
+                    step_x,
+                    step_y,
+                } => self.step_field_object(*slot, *step_x, *step_y, u16::MAX),
+                PresentationOp::SetObjectFacingWord { slot, facing_word } => {
+                    self.set_object_facing_word(*slot, *facing_word);
+                }
+                _ => {}
+            },
+            _ => {}
+        }
     }
 
     /// Advance the cast on field-owned ticks. A debug fixture without a
@@ -547,5 +761,119 @@ mod tests {
         assert_eq!(state.rewritten_age(9, 145), 45);
         state.reload_field_objects();
         assert_eq!(state.rewritten_age(9, 200), 0);
+    }
+
+    #[test]
+    fn observe_event_tracks_creations_invisible_spawns_despawns_reloads_and_resets() {
+        use psiv_core::{ActorRef, CharId, ObjectOp, PresentationOp, SceneOp};
+        use psiv_runtime::RuntimeEvent;
+
+        let mut state = SceneVisuals::default();
+        let present = |op| RuntimeEvent::ScenePresentation {
+            op,
+            panel_dialogue_mode: false,
+        };
+
+        state.observe_event(
+            &present(SceneOp::ObjectAnimation {
+                slot: 3,
+                object_id: 0x214,
+                art_tile: 0x179,
+                frames: 1,
+            }),
+            false,
+        );
+        assert!(state.has_active_temporary(3));
+        assert!(!state.temporary_draws()[&3].is_persistent());
+        assert_eq!(state.scene_creations_seen(), 0);
+        assert_eq!(state.temporary_ops_seen(), 1);
+        state.advance_objects();
+        assert!(!state.has_active_temporary(3));
+
+        state.observe_event(
+            &present(SceneOp::CreateFieldObject {
+                slot: 1,
+                object_id: 0x35C,
+                art_tile: 0x3BA,
+                x: 64,
+                y: 80,
+            }),
+            false,
+        );
+        state.observe_event(
+            &present(SceneOp::Object(ObjectOp::Spawn {
+                slot: 10,
+                routine: 0,
+                art_tile: 0,
+                x: 32,
+                y: 32,
+                solid: true,
+            })),
+            false,
+        );
+        state.observe_event(
+            &present(SceneOp::SetArtTile {
+                actor: ActorRef::Npc(0),
+                tile: 0x372,
+            }),
+            false,
+        );
+        state.observe_event(
+            &present(SceneOp::Presentation(PresentationOp::SetCharacterVisible {
+                who: CharId(0),
+                visible: false,
+            })),
+            false,
+        );
+        assert_eq!(state.scene_creations_seen(), 2);
+        assert_eq!(state.temporary_ops_seen(), 3);
+        assert!(!state.temporary_draws().contains_key(&10));
+        assert!(!state.character_visible(0));
+
+        // Normal SceneEnded resets non-persistent objects and hides, keeping slot 1.
+        state.observe_event(&RuntimeEvent::SceneEnded, true);
+        assert_eq!(state.resets_seen(), 1);
+        assert!(!state.temporary_draws().contains_key(&3));
+        assert!(state.has_active_temporary(1));
+        assert!(state.character_visible(0));
+
+        // Saturated despawn range does not panic and clears matching slots.
+        state.observe_event(
+            &RuntimeEvent::NpcsDespawned {
+                first: 1,
+                count: usize::MAX,
+            },
+            false,
+        );
+        assert!(state.temporary_draws().is_empty());
+        assert_eq!(state.temporary_ops_seen(), 4);
+
+        // FieldReload clears all temporary state and counts one reset after reload.
+        state.observe_event(
+            &present(SceneOp::CreateFieldObject {
+                slot: 2,
+                object_id: 0x124,
+                art_tile: 0,
+                x: 48,
+                y: 48,
+            }),
+            false,
+        );
+        state.observe_event(
+            &present(SceneOp::Presentation(PresentationOp::FieldReload {
+                setup: 1,
+                fade: 0,
+            })),
+            true,
+        );
+        assert!(state.temporary_draws().is_empty());
+        assert_eq!(state.npc_art_tile(0), None);
+        assert_eq!(state.scene_creations_seen(), 0);
+        assert_eq!(state.temporary_ops_seen(), 0);
+        assert_eq!(state.resets_seen(), 1);
+
+        // Zero-return SceneEnded (`rebuild == false`) does not increment resets.
+        state.observe_event(&RuntimeEvent::SceneEnded, false);
+        assert_eq!(state.resets_seen(), 1);
     }
 }

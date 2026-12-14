@@ -32,18 +32,7 @@ impl Sheet {
     /// The indexed pictures in an extracted pack. An engine that also
     /// supports mod-supplied formats can pass its decoded RGBA directly.
     pub fn read_indexed(pack: &PackOverlay, path: &str) -> Result<Self, ArtError> {
-        let image = Indexed::read(pack, path)?;
-        let bytes = image
-            .index
-            .iter()
-            .zip(&image.opaque)
-            .flat_map(|(&index, &opaque)| {
-                let [r, g, b] = image.palette[usize::from(index)];
-                [r, g, b, if opaque { 255 } else { 0 }]
-            })
-            .collect();
-        Self::from_rgba(image.width as i32, image.height as i32, bytes)
-            .ok_or_else(|| ArtError(format!("invalid dimensions for {path}")))
+        Indexed::read(pack, path)?.to_sheet(path)
     }
 
     #[must_use]
@@ -233,7 +222,7 @@ impl Surface {
 
 // Extracted tiles have binary alpha. Mod images can also have translucent
 // pixels. Combine them in straight alpha, rounding once per output channel.
-fn over(dst: &mut [u8; 4], src: [u8; 4]) {
+pub(crate) fn over(dst: &mut [u8; 4], src: [u8; 4]) {
     if src[3] == 0 {
         return;
     }

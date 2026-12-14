@@ -266,3 +266,40 @@ impl Layer {
         self.0.covered(region)
     }
 }
+
+/// Shared pixel and conservative-coverage destination for 320x224 [`Layer`]
+/// draws and variable-viewport field canvases so map, belt, sprite and
+/// priority-overlay passes never duplicate rasterization logic.
+pub(crate) trait FieldTarget {
+    fn width(&self) -> usize;
+    fn height(&self) -> usize;
+    fn put_rgb(&mut self, x: i32, y: i32, colour: [u8; 3]);
+    fn put_rgba(&mut self, x: i32, y: i32, pixel: [u8; 4]);
+    fn uncover(&mut self, x: i32, y: i32);
+}
+
+impl FieldTarget for Layer {
+    fn width(&self) -> usize {
+        WIDTH
+    }
+
+    fn height(&self) -> usize {
+        HEIGHT
+    }
+
+    fn put_rgb(&mut self, x: i32, y: i32, colour: [u8; 3]) {
+        self.put(x, y, colour);
+    }
+
+    fn put_rgba(&mut self, x: i32, y: i32, [r, g, b, a]: [u8; 4]) {
+        match a {
+            0 => {}
+            255 => self.put(x, y, [r, g, b]),
+            _ => self.uncover(x, y),
+        }
+    }
+
+    fn uncover(&mut self, x: i32, y: i32) {
+        Layer::uncover(self, x, y);
+    }
+}

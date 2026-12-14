@@ -4,13 +4,13 @@
 
 use std::collections::BTreeMap;
 
+use psiv_core::CameraEdges;
 use psiv_data::{PatchTiles, UpdateProgram};
 use psiv_runtime::Runtime;
 
-use crate::indexed::Indexed;
 use crate::software::ArtError;
 
-use super::MapPictures;
+use super::{BeltLayer, MapPicture, MapPictures};
 
 /// One picture and the atlas whose tiles replace parts of that picture.
 #[derive(Clone, Copy, Debug)]
@@ -24,7 +24,7 @@ pub struct MapPlane<'a> {
 }
 
 impl<'a> MapPlane<'a> {
-    fn picture(self, frame: u8) -> Result<&'a str, ArtError> {
+    pub(crate) fn picture(self, frame: u8) -> Result<&'a str, ArtError> {
         if self.cycle.is_empty() {
             return Ok(self.name);
         }
@@ -32,6 +32,12 @@ impl<'a> MapPlane<'a> {
             .get(usize::from(frame))
             .map(String::as_str)
             .ok_or_else(|| ArtError(format!("{}: missing art frame {frame}", self.name)))
+    }
+
+    /// Effective cached frame slot for `frame`: `0` when the plane has no art
+    /// cycle so cycle ticks do not duplicate invariant planes.
+    pub(crate) fn effective_frame(self, frame: u8) -> u8 {
+        if self.cycle.is_empty() { 0 } else { frame }
     }
 }
 
@@ -82,13 +88,13 @@ impl<'a> MapPlan<'a> {
         }
     }
 
-    pub(super) fn pictures(
+    /// Validates base picture, art-cycle frame, patch atlas and belt atlas
+    /// presence before decoding any plane, returning the base plane.
+    pub(crate) fn validate(
         &self,
         frame: u8,
         belts: &[(u32, u32, u32)],
-        indexed: bool,
-        read: impl Fn(&str) -> Result<Indexed, ArtError>,
-    ) -> Result<MapPictures, ArtError> {
+    ) -> Result<MapPlane<'a>, ArtError> {
         let base = self
             .base
             .ok_or_else(|| ArtError("map has no picture".into()))?;
@@ -104,29 +110,78 @@ impl<'a> MapPlan<'a> {
         if (self.has_belts || !belts.is_empty()) && self.belt_image.is_none() {
             return Err(ArtError("conveyor writes have no belt atlas".into()));
         }
-        let load = |plane: MapPlane<'_>, moving: &[(u32, u32, u32)]| {
-            let mut image = read(plane.picture(frame)?)?;
-            let belt_image = self.belt_image.filter(|_| !moving.is_empty());
-            if let Some(name) = plane.patches.or(belt_image) {
+        Ok(base)
+    }
+
+    pub(super) fn pictures(
+        &self,
+        frame: u8,
+        belts: &[(u32, u32, u32)],
+        live: bool,
+        edges: CameraEdges,
+        read: impl Fn(&str, bool) -> Result<MapPicture, ArtError>,
+    ) -> Result<MapPictures, ArtError> {
+        let base = self.validate(frame, belts)?;
+        let load_plane = |plane: MapPlane<'_>| -> Result<MapPicture, ArtError> {
+            let active = plane.picture(frame)?;
+            // Match `psiv-godot`'s `field_map.rs`: the plane's primary picture
+            // decides indexed vs baked, and every art-cycle frame and layout
+            // patch atlas for that plane must follow the same colour mode.
+            let (mut image, plane_indexed) = if active == plane.name {
+                let image = read(plane.name, live)?;
+                let indexed = image.is_indexed();
+                (image, indexed)
+            } else {
+                let base_indexed = read(plane.name, live)?.is_indexed();
+                let image = read(active, base_indexed)?;
+                if image.is_indexed() != base_indexed {
+                    return Err(ArtError(format!(
+                        "art-cycle frame {active} does not match the map's colours"
+                    )));
+                }
+                (image, base_indexed)
+            };
+            if let Some(atlas_name) = plane.patches {
                 let atlas = self
                     .atlas
                     .as_ref()
-                    .ok_or_else(|| ArtError(format!("{name}: missing tile offsets")))?;
-                let source = read(name)?;
-                // Layout writes replace even transparent pixels. In particular
-                // a transparent overlay patch erases old priority pixels. Belts
-                // instead draw on top of the patched base, below the actors.
-                if plane.patches.is_some() {
-                    atlas.draw(&mut image, &source, self.writes, indexed, Ink::Replace)?;
+                    .ok_or_else(|| ArtError(format!("{atlas_name}: missing tile offsets")))?;
+                let source = read(atlas_name, plane_indexed)?;
+                if source.is_indexed() != plane_indexed {
+                    return Err(ArtError(format!(
+                        "patch atlas {atlas_name} does not match the map's colours"
+                    )));
                 }
-                atlas.draw(&mut image, &source, moving, indexed, Ink::Over)?;
+                // Layout writes replace even transparent pixels. In particular
+                // a transparent overlay patch erases old priority pixels.
+                atlas.replace(&mut image, &source, self.writes)?;
             }
-            Ok::<_, ArtError>(image)
+            Ok(image)
         };
+        let base_picture = load_plane(base)?;
+        let belt_layer = if belts.is_empty() {
+            None
+        } else {
+            let belt_name = self
+                .belt_image
+                .ok_or_else(|| ArtError("conveyor writes have no belt atlas".into()))?;
+            let atlas = self
+                .atlas
+                .as_ref()
+                .ok_or_else(|| ArtError(format!("{belt_name}: missing tile offsets")))?;
+            // Belts are drawn as a separate layer over the patched base, so
+            // their atlas decides indexed vs baked from `live` independently of
+            // whether the base map fell back to baked RGBA.
+            let source = read(belt_name, live)?;
+            let blits = atlas.resolve_blits(&base_picture, &source, belts)?;
+            Some(BeltLayer::new(source, blits))
+        };
+        let over_picture = self.priority.map(load_plane).transpose()?;
         Ok(MapPictures {
-            base: load(base, belts)?,
-            over: self.priority.map(|plane| load(plane, &[])).transpose()?,
-            indexed,
+            base: base_picture,
+            belts: belt_layer,
+            over: over_picture,
+            edges,
         })
     }
 }
@@ -140,15 +195,9 @@ pub struct TileBlit {
     pub edge: i32,
 }
 
-#[derive(Clone, Copy)]
-enum Ink {
-    Replace,
-    Over,
-}
-
 /// A pack assigns each tile an x offset. Its numeric ID need not be its
 /// column number. Retain the lookup while the conveyor phase changes.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TileAtlas {
     offsets: BTreeMap<u32, u32>,
     edge: u32,
@@ -188,82 +237,87 @@ impl TileAtlas {
         })
     }
 
-    fn draw(
+    pub(crate) fn resolve_blits(
         &self,
-        image: &mut Indexed,
-        atlas: &Indexed,
+        target: &MapPicture,
+        atlas: &MapPicture,
         writes: &[(u32, u32, u32)],
-        live: bool,
-        ink: Ink,
-    ) -> Result<(), ArtError> {
-        // A baked mod atlas may use a different local palette. Preserve
-        // exact RGB even if two files use the same slot for different ink.
-        let mut remap = (!live && image.palette != atlas.palette).then_some([None; 256]);
+    ) -> Result<Vec<TileBlit>, ArtError> {
+        let mut blits = Vec::with_capacity(writes.len());
         for &write in writes {
-            let TileBlit {
-                x,
-                y,
-                source_x,
-                edge,
-            } = self.resolve(write)?;
-            if (source_x + edge) as usize > atlas.width
-                || edge as usize > atlas.height
-                || (x + edge) as usize > image.width
-                || (y + edge) as usize > image.height
+            let blit = self.resolve(write)?;
+            if (blit.source_x + blit.edge) as usize > atlas.width()
+                || blit.edge as usize > atlas.height()
+                || (blit.x + blit.edge) as usize > target.width()
+                || (blit.y + blit.edge) as usize > target.height()
             {
                 return Err(ArtError(format!(
                     "patch tile {} outside its picture",
                     write.2
                 )));
             }
-            for row in 0..edge as usize {
-                let src = row * atlas.width + source_x as usize;
-                let dst = (y as usize + row) * image.width + x as usize;
-                for column in 0..edge as usize {
-                    let opaque = atlas.opaque[src + column];
-                    if !opaque && matches!(ink, Ink::Over) {
-                        continue;
-                    }
-                    image.opaque[dst + column] = opaque;
-                    if !opaque {
-                        continue;
-                    }
-                    let slot = atlas.index[src + column];
-                    image.index[dst + column] = match &mut remap {
-                        Some(entries) => {
-                            translated(slot, &atlas.palette, &mut image.palette, entries)?
-                        }
-                        None => slot,
-                    };
-                }
-            }
+            blits.push(blit);
         }
-        Ok(())
+        Ok(blits)
     }
-}
 
-/// Reuse an existing colour before allocating another baked slot. The
-/// mapping depends only on the two palettes, not on the draw order.
-fn translated(
-    slot: u8,
-    source: &[[u8; 3]],
-    destination: &mut Vec<[u8; 3]>,
-    entries: &mut [Option<u8>; 256],
-) -> Result<u8, ArtError> {
-    let entry = &mut entries[usize::from(slot)];
-    if let Some(value) = *entry {
-        return Ok(value);
+    /// Replaces `writes`' tiles on `image` with pixels from `atlas`, overwriting
+    /// transparent and partial-alpha pixels alike.
+    ///
+    /// # Errors
+    /// Missing tile, invalid or out-of-bounds geometry, or mismatched colour
+    /// modes between `image` and `atlas`.
+    pub fn replace(
+        &self,
+        image: &mut MapPicture,
+        atlas: &MapPicture,
+        writes: &[(u32, u32, u32)],
+    ) -> Result<(), ArtError> {
+        let blits = self.resolve_blits(image, atlas, writes)?;
+        match (image, atlas) {
+            (MapPicture::Indexed(dst), MapPicture::Indexed(src)) => {
+                for TileBlit {
+                    x,
+                    y,
+                    source_x,
+                    edge,
+                } in blits
+                {
+                    for row in 0..edge as usize {
+                        let s = row * src.width + source_x as usize;
+                        let d = (y as usize + row) * dst.width + x as usize;
+                        dst.index[d..d + edge as usize]
+                            .copy_from_slice(&src.index[s..s + edge as usize]);
+                        dst.opaque[d..d + edge as usize]
+                            .copy_from_slice(&src.opaque[s..s + edge as usize]);
+                    }
+                }
+                Ok(())
+            }
+            (MapPicture::Baked(dst), MapPicture::Baked(src)) => {
+                let dst_width = dst.bounds().width as usize;
+                let src_width = src.bounds().width as usize;
+                let dst_rgba = dst.rgba_mut();
+                let src_rgba = src.rgba();
+                for TileBlit {
+                    x,
+                    y,
+                    source_x,
+                    edge,
+                } in blits
+                {
+                    let row_bytes = edge as usize * 4;
+                    for row in 0..edge as usize {
+                        let s = (row * src_width + source_x as usize) * 4;
+                        let d = ((y as usize + row) * dst_width + x as usize) * 4;
+                        dst_rgba[d..d + row_bytes].copy_from_slice(&src_rgba[s..s + row_bytes]);
+                    }
+                }
+                Ok(())
+            }
+            _ => Err(ArtError(
+                "patch atlas does not match the map's colours".into(),
+            )),
+        }
     }
-    let rgb = source[usize::from(slot)];
-    let position = destination
-        .iter()
-        .position(|&p| p == rgb)
-        .unwrap_or(destination.len());
-    let value = u8::try_from(position)
-        .map_err(|_| ArtError("baked tile needs more than 256 colours".into()))?;
-    if position == destination.len() {
-        destination.push(rgb);
-    }
-    *entry = Some(value);
-    Ok(value)
 }

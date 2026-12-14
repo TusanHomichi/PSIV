@@ -374,8 +374,9 @@ and its portrait sit at their retail coordinates in the surface.
   frame-25000 plane and VRAM cells; the battle chrome carries the
   `$0620 → $0600` fill remap in the strip, the font sheet and `palette[14]`;
   camp's HP/TP colon is menu-font glyph 51 (tile `$6B4`); and the receipt NPC
-  renders walk-down frame 1, a bridge-only fixture pin (`camp_receipt_frame`)
-  that the software field layer does not share: it withholds that object.
+  renders walk-down frame 1 through the shared, explicitly fixture-only
+  `DebugCampReceiptPin::tape_22()` API (`psiv-frame/src/animation.rs`), which
+  ordinary gameplay never enables (keeping unknown routine motion withheld).
 
 ### The battle and camp receipts
 

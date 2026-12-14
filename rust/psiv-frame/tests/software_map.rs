@@ -11,18 +11,24 @@
 //! - a comparison names the first pixel that differs.
 
 use psiv_compare::{Mismatch, Region, Rgb, first_mismatch, region_rmse};
+use psiv_core::CameraEdges;
 use psiv_data::color::cram_rgb;
 use psiv_data::{GameData, PackOverlay};
-use psiv_frame::map::map_layer;
+use psiv_frame::map::{MapPictures, map_layer, map_views};
 use psiv_frame::software::{Renderer, Unsupported};
-use psiv_frame::{HEIGHT, Layer, Rect, WIDTH};
+use psiv_frame::{Coverage, HEIGHT, Layer, Rect, WIDTH};
 use psiv_pack::png;
 use psiv_runtime::{Button, Pad, Session};
 
+#[path = "support/png.rs"]
+mod png_support;
 #[path = "support/sandbox.rs"]
 mod sandbox;
 
-use sandbox::{TOWN_INDICES, field, lit_field, lit_sandbox, town_picture, words};
+use sandbox::{
+    TOWN_INDICES, field, lit_field, lit_sandbox, town_picture, words, world_session,
+    wrapping_sandbox,
+};
 
 const SCREEN: Rect = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
 
@@ -445,4 +451,366 @@ fn the_layer_refuses_incomplete_active_cycles_and_missing_atlases() {
         },
         "no belt atlas",
     );
+}
+
+fn expected_world_pixel(w: usize, h: usize, camera: (i32, i32), x: usize, y: usize) -> [u8; 3] {
+    let px = (i64::from(camera.0) + x as i64).rem_euclid(w as i64) as usize;
+    let py = (i64::from(camera.1) + y as i64).rem_euclid(h as i64) as usize;
+    let index = if py < 8 {
+        29
+    } else {
+        ((px / 16 + 5 * (py / 16)) % 28 + 1) as u8
+    };
+    [index, 0, 0]
+}
+
+#[test]
+fn wrapping_sandbox_draws_interior_edge_corner_and_repeating_views_and_refuses_size_mismatch() {
+    let scratch = wrapping_sandbox("frame-wrap-map", 12, 10, serde_json::json!([]));
+    let overlay = PackOverlay::base(scratch.path());
+    let (w, h) = (384_usize, 320_usize);
+
+    // Interior (1 view), horizontal edge (2), vertical edge (2), and corner (4).
+    for (cell_x, cell_y, expected_cam, expected_views) in [
+        (10, 8, (8, 24), 1),
+        (2, 8, (264, 24), 2),
+        (10, 2, (8, 248), 2),
+        (2, 2, (264, 248), 4),
+    ] {
+        let session = world_session(scratch.path(), cell_x, cell_y);
+        assert_eq!(
+            session.runtime().camera().bounds().edges,
+            CameraEdges::Wrapping
+        );
+        assert_eq!(session.runtime().camera().position(), expected_cam);
+        assert_eq!(
+            map_views((w, h), expected_cam, CameraEdges::Wrapping).len(),
+            expected_views
+        );
+        let layer = map_layer(&session, &overlay).expect("wrapping map draws");
+        layer
+            .covered(SCREEN)
+            .expect("wrapping covers the whole screen");
+        for y in 0..HEIGHT {
+            for x in 0..WIDTH {
+                assert_eq!(
+                    layer.pixel(x, y),
+                    Some(expected_world_pixel(w, h, expected_cam, x, y)),
+                    "cell ({cell_x},{cell_y}) pixel ({x},{y})"
+                );
+            }
+        }
+    }
+
+    // Walking left across cell x = 0 wraps the camera and preserves exact sampling.
+    let mut walking = world_session(scratch.path(), 2, 2);
+    for _ in 0..24 {
+        walking.frame(Pad::new(Button::Left));
+    }
+    let moved_cam = walking.runtime().camera().position();
+    assert_eq!(
+        walking.runtime().state().cell(),
+        psiv_core::Cell::new(23, 2)
+    );
+    assert_ne!(moved_cam, (264, 248));
+    let moved = map_layer(&walking, &overlay).expect("walked wrapping map draws");
+    moved.covered(SCREEN).expect("still covers the screen");
+    for (x, y) in [(0, 0), (119, 71), (120, 72), (319, 223)] {
+        assert_eq!(
+            moved.pixel(x, y),
+            Some(expected_world_pixel(w, h, moved_cam, x, y))
+        );
+    }
+
+    // A wrapping map smaller than the screen still tiles across all 320x224 pixels.
+    let small = wrapping_sandbox("frame-wrap-map-small", 8, 6, serde_json::json!([]));
+    let small_session = world_session(small.path(), 2, 2);
+    let small_cam = small_session.runtime().camera().position();
+    assert_eq!(small_cam, (136, 120));
+    let tiled = map_layer(&small_session, &PackOverlay::base(small.path()))
+        .expect("small wrapping map tiles");
+    tiled.covered(SCREEN).expect("tiled map covers the screen");
+    for y in [0, 71, 72, 191, 223] {
+        for x in [0, 119, 120, 255, 319] {
+            assert_eq!(
+                tiled.pixel(x, y),
+                Some(expected_world_pixel(256, 192, small_cam, x, y)),
+                "small ({x},{y})"
+            );
+        }
+    }
+
+    // Negative control: a wrapping picture whose dimensions disagree with the
+    // camera's wrapping extent is refused rather than tiled at the wrong period.
+    let palette: Vec<[u8; 3]> = (0..32u8).map(|i| [i, 0, 0]).collect();
+    std::fs::write(
+        scratch.join("maps/000_SandboxWorld.png"),
+        png::encode_indexed(320, 224, &[1u8; 320 * 224], &palette, &[0]).unwrap(),
+    )
+    .unwrap();
+    let Err(Unsupported::Art(reason)) = map_layer(&walking, &overlay) else {
+        panic!("mismatched wrapping picture size must be refused");
+    };
+    assert!(reason.contains("does not match camera extent"), "{reason}");
+}
+
+fn encode_truecolour_png(
+    width: u32,
+    height: u32,
+    colour: u8,
+    trns: Option<&[u8]>,
+    pixels: &[u8],
+) -> Vec<u8> {
+    assert!(matches!(colour, 2 | 6), "unexpected colour type {colour}");
+    png_support::RawPng {
+        width,
+        height,
+        depth: 8,
+        colour,
+        plte: None,
+        trns,
+        pixels,
+    }
+    .encode()
+}
+
+#[test]
+fn baked_rgba_base_keeps_live_overlay_and_belts_and_follows_baked_patches_and_cycles() {
+    let tmp = updated_town(|_| {});
+    // Replace the active layout variant with a 320x224 baked RGBA PNG carrying >256 colours.
+    let base_rgba: Vec<u8> = (0..WIDTH * HEIGHT)
+        .flat_map(|i| [(i % WIDTH) as u8, (i / WIDTH) as u8, 77, 255])
+        .collect();
+    std::fs::write(
+        tmp.join("maps/variant.png"),
+        encode_truecolour_png(WIDTH as u32, HEIGHT as u32, 6, None, &base_rgba),
+    )
+    .unwrap();
+
+    let mut session = lit_field(tmp.path());
+    let pack = PackOverlay::base(tmp.path());
+    let mut saw_phases = std::collections::BTreeSet::new();
+    for _ in 0..16 {
+        session.frame(Pad::NEUTRAL);
+        let rt = session.runtime();
+        let view = rt.map_updates();
+        if view.belt_blits.is_empty() {
+            continue;
+        }
+        let belt = match view.belt_blits.as_slice() {
+            [(2, 1, 0)] => 7usize,
+            [(2, 1, 2)] => 6usize,
+            _ => panic!("unexpected conveyor"),
+        };
+        let phase = rt.tile_art_frame();
+        saw_phases.insert(phase);
+
+        let pics = MapPictures::load(rt, &pack).unwrap();
+        assert!(!pics.base().is_indexed(), "baked RGBA base");
+        assert!(pics.over().unwrap().is_indexed(), "untouched live overlay");
+        assert!(
+            pics.belts().unwrap().atlas().is_indexed(),
+            "untouched live belt atlas"
+        );
+
+        let layer = map_layer(&session, &pack).unwrap();
+        layer.covered(SCREEN).unwrap();
+        let ink = |i: usize| Some(cram_rgb(rt.cram().words[i]));
+        // Phase 0/2 draws the baked RGBA base (>256 colours); phase 1 follows
+        // the baked plane mode and ignores `next`'s `map_update_images` redirect.
+        assert_eq!(
+            layer.pixel(12, 34),
+            Some(if phase == 1 { [2, 0, 0] } else { [12, 34, 77] })
+        );
+        // Layout patch on the baked base uses baked patch colours (ignoring CRAM).
+        assert_eq!(layer.pixel(64, 32), Some([5, 42, 84]));
+        // Belt tiles draw through live CRAM on top of the baked base.
+        assert_eq!(layer.pixel(65, 32), ink(belt));
+        // Untouched priority overlay still draws through live CRAM.
+        assert_eq!(layer.pixel(95, 63), ink(8));
+    }
+    assert_eq!(saw_phases, [0, 1, 2].into());
+}
+
+#[test]
+fn rgb_trns_overlay_and_partial_alpha_patches_and_belts_match_semantics() {
+    let tmp = updated_town(|_| {});
+    // Replace priority overlay with RGB (colour type 2) + 6-byte tRNS key (1, 2, 3).
+    // Pixels at (64..96, 32..64) and (10, 10) are opaque non-keyed RGB; everywhere else keyed transparent.
+    let mut over_rgb = Vec::with_capacity(WIDTH * HEIGHT * 3);
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            if (64..96).contains(&x) && (32..64).contains(&y) {
+                over_rgb.extend_from_slice(&[90, 80, 70]);
+            } else if (x, y) == (10, 10) {
+                over_rgb.extend_from_slice(&[200, 150, 100]);
+            } else {
+                over_rgb.extend_from_slice(&[1, 2, 3]);
+            }
+        }
+    }
+    std::fs::write(
+        tmp.join("maps/over.png"),
+        encode_truecolour_png(
+            WIDTH as u32,
+            HEIGHT as u32,
+            2,
+            Some(&[0, 1, 0, 2, 0, 3]),
+            &over_rgb,
+        ),
+    )
+    .unwrap();
+
+    // Replace priority patch atlas with RGBA: tile 1 (x=0..32) erases most pixels
+    // (alpha=0), puts partial alpha at (30, 31) and opaque RGB at (31, 31).
+    let mut above_rgba = vec![0u8; 96 * 32 * 4];
+    let put = |buf: &mut [u8], x: usize, y: usize, px: [u8; 4]| {
+        let at = (y * 96 + x) * 4;
+        buf[at..at + 4].copy_from_slice(&px);
+    };
+    put(&mut above_rgba, 30, 31, [210, 40, 20, 128]);
+    put(&mut above_rgba, 31, 31, [120, 220, 160, 255]);
+    std::fs::write(
+        tmp.join("maps/priority.png"),
+        encode_truecolour_png(96, 32, 6, None, &above_rgba),
+    )
+    .unwrap();
+
+    let session = lit_field(tmp.path());
+    let pack = PackOverlay::base(tmp.path());
+    let rt = session.runtime();
+    let pics = MapPictures::load(rt, &pack).unwrap();
+    assert!(pics.base().is_indexed());
+    assert!(!pics.over().unwrap().is_indexed());
+    // Partial alpha in the patched overlay is preserved verbatim in the Sheet.
+    let over_sheet = pics.over().unwrap().to_rgba(&rt.cram().words);
+    let partial_at = (63 * WIDTH + 94) * 4;
+    assert_eq!(
+        &over_sheet.rgba()[partial_at..partial_at + 4],
+        &[210, 40, 20, 128]
+    );
+
+    let layer = map_layer(&session, &pack).unwrap();
+    // Keyed transparent pixel lets the live-CRAM base show through.
+    assert_eq!(layer.pixel(0, 0), Some(cram_rgb(rt.cram().words[1])));
+    // Non-keyed RGB pixel covers on the overlay.
+    assert_eq!(layer.pixel(10, 10), Some([200, 150, 100]));
+    // Transparent patch pixel at (64, 32) erased the old priority ink so base patch shows.
+    assert_eq!(layer.pixel(64, 32), Some(cram_rgb(rt.cram().words[5])));
+    // Partial-alpha overlay patch at (94, 63) leaves the Layer pixel uncovered.
+    assert_eq!(
+        layer.covered(Rect::new(94, 63, 1, 1)),
+        Err(Coverage::Uncovered { x: 94, y: 63 })
+    );
+    // Opaque overlay patch at (95, 63) covers with its baked RGB.
+    assert_eq!(layer.pixel(95, 63), Some([120, 220, 160]));
+}
+
+#[test]
+fn baked_rgba_belt_atlas_draws_over_live_indexed_base_when_no_layout_writes_conflict() {
+    let tmp = updated_town(|r| {
+        // Keep layout_replace only (no layout_write patches on base), keep conveyor belts.
+        r["map_effects"][0]["paths"][0]["writes"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(1);
+        r["layout_variants"][0]["png_over"] = serde_json::Value::Null;
+    });
+    // Replace belt atlas with baked RGBA: tile 0 (x=64..96) and tile 2 (x=32..64)
+    // have column 0 transparent, column 1 partial alpha, remaining columns opaque RGB.
+    let mut belt_rgba = vec![0u8; 96 * 32 * 4];
+    for y in 0..32 {
+        for x in 32..96 {
+            let at = (y * 96 + x) * 4;
+            let px = match x % 32 {
+                0 => [0, 0, 0, 0],
+                1 => [100, 200, 50, 128],
+                _ => [180, 90, 240, 255],
+            };
+            belt_rgba[at..at + 4].copy_from_slice(&px);
+        }
+    }
+    std::fs::write(
+        tmp.join("maps/patches.png"),
+        encode_truecolour_png(96, 32, 6, None, &belt_rgba),
+    )
+    .unwrap();
+
+    let mut session = lit_field(tmp.path());
+    let pack = PackOverlay::base(tmp.path());
+    for _ in 0..8 {
+        session.frame(Pad::NEUTRAL);
+        if !session.runtime().map_updates().belt_blits.is_empty() {
+            break;
+        }
+    }
+    let rt = session.runtime();
+    assert!(!rt.map_updates().belt_blits.is_empty());
+    let pics = MapPictures::load(rt, &pack).unwrap();
+    assert!(pics.base().is_indexed());
+    assert!(!pics.belts().unwrap().atlas().is_indexed());
+    let belt_atlas = pics.belts().unwrap().atlas().to_rgba(&rt.cram().words);
+    assert_eq!(&belt_atlas.rgba()[33 * 4..34 * 4], &[100, 200, 50, 128]);
+
+    let layer = map_layer(&session, &pack).unwrap();
+    // Column 0 of belt (x=64) is transparent -> live-CRAM base shows through.
+    let base_slot = if rt.tile_art_frame() == 1 { 28 } else { 1 };
+    assert_eq!(
+        layer.pixel(64, 32),
+        Some(cram_rgb(rt.cram().words[base_slot]))
+    );
+    // Column 1 of belt (x=65) has partial alpha -> uncovered in Layer.
+    assert_eq!(
+        layer.covered(Rect::new(65, 32, 1, 1)),
+        Err(Coverage::Uncovered { x: 65, y: 32 })
+    );
+    // Column 2 of belt (x=66) is opaque baked RGBA -> covers with exact RGB.
+    assert_eq!(layer.pixel(66, 32), Some([180, 90, 240]));
+}
+
+#[test]
+fn live_indexed_plane_refuses_baked_rgba_patch_atlas_and_cycle_frame() {
+    // 1. Live indexed base + baked RGBA patch atlas -> refused, matching field_map.rs.
+    let tmp_patch = updated_town(|_| {});
+    let rgba_atlas = encode_truecolour_png(96, 32, 6, None, &vec![255; 96 * 32 * 4]);
+    std::fs::write(tmp_patch.join("maps/patches.png"), &rgba_atlas).unwrap();
+    let Err(Unsupported::Art(reason)) = map_layer(
+        &lit_field(tmp_patch.path()),
+        &PackOverlay::base(tmp_patch.path()),
+    ) else {
+        panic!("expected colour-mode mismatch error for baked patch atlas");
+    };
+    assert!(
+        reason.contains("does not match the map's colours"),
+        "{reason}"
+    );
+
+    // 2. Live indexed base + baked RGBA art-cycle frame (no redirect) -> refused on frame 1.
+    let tmp_cycle = updated_town(|r| {
+        r["map_update_images"] = serde_json::json!({});
+    });
+    let rgba_frame = encode_truecolour_png(
+        WIDTH as u32,
+        HEIGHT as u32,
+        6,
+        None,
+        &vec![255; WIDTH * HEIGHT * 4],
+    );
+    std::fs::write(tmp_cycle.join("maps/next.png"), &rgba_frame).unwrap();
+    let mut session = lit_field(tmp_cycle.path());
+    let pack = PackOverlay::base(tmp_cycle.path());
+    for _ in 0..16 {
+        session.frame(Pad::NEUTRAL);
+        if session.runtime().tile_art_frame() == 1 {
+            let Err(Unsupported::Art(reason)) = map_layer(&session, &pack) else {
+                panic!("expected colour-mode mismatch error for baked art-cycle frame");
+            };
+            assert!(
+                reason.contains("does not match the map's colours"),
+                "{reason}"
+            );
+            return;
+        }
+    }
+    panic!("never reached art-cycle frame 1");
 }

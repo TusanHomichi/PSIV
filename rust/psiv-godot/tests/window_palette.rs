@@ -92,18 +92,11 @@ fn art(baked: &[u16; 16]) -> Vec<[u8; 4]> {
     pixels
 }
 
-/// The colour the window shader draws a pixel of baked art in: the live
-/// colour at the first index 1-15 whose baked colour the pixel is, else
-/// the pixel as it is, alpha kept. Index 0 is the VDP's transparent
-/// colour and is never looked up.
+/// The colour the window shader draws a pixel of baked art in: the shared
+/// [`WindowLine::recolor`] rule with alpha preserved.
 fn line_colour(line: &WindowLine, rgba: [u8; 4]) -> [u8; 4] {
-    let rgb = [rgba[0], rgba[1], rgba[2]];
-    (1..16)
-        .find(|&index| cram_rgb(line.baked[index]) == rgb)
-        .map_or(rgba, |index| {
-            let [r, g, b] = cram_rgb(line.live[index]);
-            [r, g, b, rgba[3]]
-        })
+    let [r, g, b] = line.recolor([rgba[0], rgba[1], rgba[2]]);
+    [r, g, b, rgba[3]]
 }
 
 fn draw(line: &WindowLine, pixels: &[[u8; 4]]) -> Vec<[u8; 4]> {

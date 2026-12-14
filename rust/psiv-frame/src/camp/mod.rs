@@ -35,7 +35,7 @@ struct DrawList {
 
 /// STATUS uses each character's own portrait, when supplied by the pack.
 /// All other window and font art is shared with the counter and field menus.
-#[derive(Default)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CampMenu {
     portraits: BTreeMap<u8, Arc<Sheet>>,
 }

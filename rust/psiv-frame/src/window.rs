@@ -274,6 +274,18 @@ impl WindowLine {
             live,
         }
     }
+
+    /// Maps an opaque window-plane RGB colour through this line, matching
+    /// Godot's window shader (`psiv-godot/src/cram_art.rs`): the live colour
+    /// at the first index `1..16` whose baked colour equals `rgb`, or `rgb`
+    /// unchanged. Index 0 is the VDP's transparent colour and is never looked
+    /// up.
+    #[must_use]
+    pub fn recolor(&self, rgb: [u8; 3]) -> [u8; 3] {
+        (1..16)
+            .find(|&index| psiv_data::color::cram_rgb(self.baked[index]) == rgb)
+            .map_or(rgb, |index| psiv_data::color::cram_rgb(self.live[index]))
+    }
 }
 
 #[cfg(test)]

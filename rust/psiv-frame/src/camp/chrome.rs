@@ -29,6 +29,7 @@ const WINDOW_WORDS: [u16; 9] = [
     0x6FA,
 ];
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CampChrome {
     tiles: WindowTiles,
     window_words: BTreeMap<u16, Arc<Sheet>>,

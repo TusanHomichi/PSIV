@@ -25,10 +25,12 @@ use psiv_pack::png;
 use psiv_runtime::{Button, Pad, Session};
 use serde_json::{Value, json};
 
+mod actors;
 #[path = "support/sandbox.rs"]
 mod sandbox;
+mod vehicle;
 
-use sandbox::{TOWN_JSON, field, lit_field, lit_sandbox, words};
+use sandbox::{TOWN_JSON, field, lit_field, lit_sandbox, words, world_session, wrapping_sandbox};
 
 /// A sheet strip as the pack stores it: width, indices, palette, and which
 /// indices are transparent.
@@ -746,4 +748,112 @@ fn opening_a_counter_does_not_replace_a_direct_talk_turn() {
     let observed = history.sample(&session, None).field_sprites().unwrap();
     assert_eq!(sprite(&observed, guide).frame, Some(4));
     assert_eq!(sprite(&field_sprites(&session).unwrap(), guide).frame, None);
+}
+
+fn world_guide(x_cell: u32, y_cell: u32, x_pixels: u32, y_pixels: u32) -> Value {
+    json!([{
+        "art_tile": 0,
+        "dialogue_id": 0,
+        "facing": { "id": 0, "name": "down" },
+        "index": 0,
+        "object_id": 56,
+        "record_offset": "0x000000",
+        "sprite": {
+            "idle_sequence": "idle_down",
+            "sheet": "Guide",
+            "sheets": "sprites/npcs.json",
+            "walk_sequence": "walk_down"
+        },
+        "sprite_reason": null,
+        "symbol": "NPCType1",
+        "x_cell": x_cell,
+        "x_pixels": x_pixels,
+        "y_cell": y_cell,
+        "y_pixels": y_pixels
+    }])
+}
+
+#[test]
+fn wrapping_field_places_sprites_across_seams_and_refuses_unresolved_aliases_and_small_maps() {
+    let scratch = wrapping_sandbox("frame-wrap-field", 12, 10, world_guide(23, 1, 368, 0));
+    let pack = scratch.path();
+    let overlay = PackOverlay::base(pack);
+    let mut session = world_session(pack, 2, 2);
+    // Open the camp so the leader is at rest alongside the static guide.
+    assert!(session.open_camp_menu());
+    session.frame(Pad::NEUTRAL);
+    assert_eq!(session.runtime().camera().position(), (264, 248));
+
+    let sprites = field_sprites(&session).expect("wrapping field sprites place");
+    let leader = sprite(&sprites, FieldObject::Leader);
+    let guide = sprite(&sprites, FieldObject::Object(0));
+    // Leader anchor (32, 16) wraps to screen (152, 88) -> rect (144, 64, 16, 24),
+    // straddling the vertical seam at screen y = 72 where the priority overlay starts.
+    assert_eq!(leader.rect, Rect::new(144, 64, 16, 24));
+    assert_eq!(leader.frame, Some(0));
+    // Guide anchor (368, 0) wraps vertically to screen (104, 72) -> rect (96, 48, 16, 24).
+    assert_eq!(guide.rect, Rect::new(96, 48, 16, 24));
+    assert_eq!(guide.frame, Some(0));
+
+    let map = map_layer(&session, &overlay).expect("wrapping map draws");
+    let layer = field_layer(&session, &overlay).expect("wrapping field draws");
+    layer
+        .covered(Rect::new(0, 0, WIDTH as i32, HEIGHT as i32))
+        .expect("whole screen covered");
+    assert_drawn_unlit(&layer, &map, pack, guide);
+
+    let data = GameData::load(pack).expect("the pack loads");
+    let hero_strip = strip(pack, &data.sheet(&leader.sheet).expect("hero sheet").png);
+    let mut hidden_by_wrapped_overlay = 0;
+    let mut drawn_over_base = 0;
+    for (x, y) in pixels(leader.rect) {
+        let own = hero_strip.at(0, leader.rect.width, (x - leader.rect.x, y - leader.rect.y));
+        let expected = if (72..80).contains(&y) {
+            hidden_by_wrapped_overlay += usize::from(own.is_some());
+            Some([29, 0, 0])
+        } else if let Some(index) = own {
+            drawn_over_base += 1;
+            Some(hero_strip.palette[usize::from(index)])
+        } else {
+            map.pixel(x as usize, y as usize)
+        };
+        assert_eq!(layer.pixel(x as usize, y as usize), expected, "({x}, {y})");
+    }
+    assert!(hidden_by_wrapped_overlay > 0);
+    assert!(drawn_over_base > 0);
+
+    // Negative control 1: a wrapping map smaller than 320x224 refuses sprites.
+    let small = wrapping_sandbox("frame-wrap-field-small", 8, 6, json!([]));
+    let small_session = world_session(small.path(), 2, 2);
+    assert!(matches!(
+        field_sprites(&small_session),
+        Err(Unsupported::Sprite(ref msg)) if msg.contains("smaller than the screen")
+    ));
+    assert!(matches!(
+        field_layer(&small_session, &PackOverlay::base(small.path())),
+        Err(Unsupported::Sprite(ref msg)) if msg.contains("smaller than the screen")
+    ));
+
+    // Negative control 2: an object standing just behind a near-zero camera
+    // across the seam (anchor x = 380 on a 384px torus, cam_x = 0) aliases
+    // onto screen [0..4] outside Camera::sprite_pos's seam test and is refused.
+    let alias = wrapping_sandbox(
+        "frame-wrap-field-alias",
+        12,
+        10,
+        world_guide(23, 8, 380, 112),
+    );
+    let mut alias_session = world_session(alias.path(), 10, 8);
+    for _ in 0..4 {
+        alias_session.frame(Pad::new(Button::Left));
+    }
+    assert_eq!(alias_session.runtime().camera().position(), (0, 24));
+    assert!(matches!(
+        field_sprites(&alias_session),
+        Err(Unsupported::Sprite(ref msg)) if msg.contains("straddling the wrapping seam")
+    ));
+    assert!(matches!(
+        field_layer(&alias_session, &PackOverlay::base(alias.path())),
+        Err(Unsupported::Sprite(ref msg)) if msg.contains("straddling the wrapping seam")
+    ));
 }
