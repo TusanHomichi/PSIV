@@ -15,7 +15,7 @@ use std::process::ExitCode;
 fn usage(program: &str) -> String {
     format!(
         "usage: {program} <command> [options]\n\
-         commands: tree-rss{}",
+         commands: tree-rss, worktree{}",
         if cfg!(target_os = "linux") {
             ", gate, lock"
         } else {
@@ -53,6 +53,12 @@ fn main() -> ExitCode {
             let mut stdout = io::stdout().lock();
             let mut stderr = io::stderr().lock();
             let code = psiv_gate::tree_rss::run_cli(&args[2..], &mut stdout, &mut stderr);
+            ExitCode::from((code & 0xff) as u8)
+        }
+        "worktree" => {
+            let mut stdout = io::stdout().lock();
+            let mut stderr = io::stderr().lock();
+            let code = psiv_gate::worktree::run_cli(&args[2..], &mut stdout, &mut stderr);
             ExitCode::from((code & 0xff) as u8)
         }
         other => {

@@ -204,7 +204,7 @@ pub const EXEMPT: &[Exempt] = &[
     ("rust/psiv-check/tests/repo_files.rs", None),
     ("rust/psiv-check/tests/size.rs", None),
     ("tests/test_repo_files.py", None),
-    ("tests/test_gate_worktree.py", None),
+    ("rust/psiv-gate/tests/worktree.rs", None),
     // The orphan guard's negative control builds a throwaway crate.
     (
         "rust/psiv-pack/tests/source_files.rs",

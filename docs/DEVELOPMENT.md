@@ -169,7 +169,7 @@ gate result from that receipt. Old timestamped receipts under `build/gate/` and
 `build/certify/` can be reclaimed with
 `cargo run --manifest-path rust/Cargo.toml -p psiv-release -- prune-receipts --dry-run`.
 
-For full hosted-CI coverage, steward worktree isolation (`tools/gate_worktree.py`),
+For full hosted-CI coverage, steward worktree isolation (`psiv-gate worktree`),
 `psiv-check candidate` / `psiv-campaign resume-check`, float guard rules, verification
 tiers, flaky-test quarantine, and native/original-game comparison policy, see
 [verification and gate coverage](development/verification.md#hosted-ci-steward-gate-and-candidate-verification).

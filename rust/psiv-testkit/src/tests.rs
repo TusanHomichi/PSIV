@@ -300,3 +300,34 @@ fn repo_and_sandbox_pack_paths_resolve_and_missing_marker_skips() {
     assert!(sandbox_pack().join("manifest.json").is_file());
     assert_eq!(runtime_pack("definitely-missing-marker"), None);
 }
+
+#[test]
+fn cached_test_binary_uses_the_checkout_that_runs_it() {
+    // A cached test helper can be linked into a test in another checkout.
+    // Ask this same binary for the sandbox a sibling package would use.
+    const CHILD: &str = "PSIV_TESTKIT_EXPECTED_ROOT";
+    if let Some(expected) = std::env::var_os(CHILD) {
+        assert_eq!(repo_root(), Path::new(&expected));
+        assert_eq!(sandbox_pack(), Path::new(&expected).join("packs/sandbox"));
+        std::fs::write(repo_root().join("observed"), []).unwrap();
+        return;
+    }
+    let checkout = scratch_dir("testkit-caller");
+    let package = checkout.join("rust").join("consumer");
+    std::fs::create_dir_all(&package).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tests::cached_test_binary_uses_the_checkout_that_runs_it",
+        ])
+        .env("CARGO_MANIFEST_DIR", package)
+        .env(CHILD, checkout.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(checkout.join("observed").is_file());
+}
