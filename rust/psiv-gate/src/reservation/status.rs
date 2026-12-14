@@ -3,19 +3,14 @@
 #[cfg(test)]
 mod tests;
 
-use crate::admission::{
-    CLASS_FILE_KIND, GODOT_FILE_KIND, LockClass, Queue, UNIT_FILE_KIND, UNIT_MB, UNITS_ENV,
-    parse_numbered_index, read_recorded,
-};
+use super::evidence::{LockEvidence, LockInventory};
+use crate::admission::{LockClass, Queue, UNIT_MB, UNITS_ENV};
 use crate::flock::{HeldLock, ProcEnv, ProcLocksRead};
 use crate::lock_reporting::{
     self, BoundedOutputStatus, BoundedWriter, DEFAULT_COMMAND_CHARS, DEFAULT_STATUS_TIMEOUT,
     DEFAULT_WRITE_TIMEOUT, HolderObservation, HolderObserver, LockOwner, ProcessMetadata,
 };
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -33,83 +28,17 @@ fn sample(env: &ProcEnv, path: &Path, policy: ProcLocksRead) -> io::Result<Sampl
 }
 
 fn classify(env: &ProcEnv, path: &Path, held: &[HeldLock]) -> io::Result<Sample> {
-    let inode = path.metadata()?.ino();
-    let devices = env.file_devices(path)?;
-    let dir_devices = env.lock_devices(path)?;
-    let mut actors = BTreeMap::new();
-    let mut units = BTreeSet::new();
-    let mut slots = BTreeSet::new();
-    let mut class = BTreeMap::new();
-    let name = path
-        .file_name()
-        .ok_or_else(|| io::Error::other("missing lock file name"))?;
-    let dir = path
-        .parent()
-        .ok_or_else(|| io::Error::other("missing lock directory"))?;
-    let mut numbered = BTreeMap::new();
-    for entry in fs::read_dir(dir)? {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-            Err(err) => return Err(err),
-        };
-        let file_name = entry.file_name();
-        let kind = [GODOT_FILE_KIND, UNIT_FILE_KIND, CLASS_FILE_KIND]
-            .into_iter()
-            .find(|kind| parse_numbered_index(name, kind, &file_name).is_some());
-        if let Some(kind) = kind {
-            let metadata = match entry.metadata() {
-                Ok(metadata) if metadata.is_file() => metadata,
-                Ok(_) => continue,
-                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-                Err(err) => return Err(err),
-            };
-            numbered.insert(metadata.ino(), (kind, entry.path()));
-        }
-    }
-    for lock in held {
-        if lock.inode == inode && devices.contains(&lock.device) {
-            if let Some(pid) = lock.pid {
-                *actors.entry(pid).or_insert(false) |= lock.mode.is_write();
-            }
-            continue;
-        }
-        let Some((kind, file)) = numbered.get(&lock.inode) else {
-            continue;
-        };
-        if !dir_devices.contains(&lock.device) {
-            continue;
-        }
-        if *kind == UNIT_FILE_KIND {
-            units.insert(lock.inode);
-        }
-        let Some(pid) = lock.pid else { continue };
-        if *kind == GODOT_FILE_KIND {
-            slots.insert(pid);
-        } else if let Ok(record) = read_recorded(file)
-            && let Some(label) = record.lock_class
-            && let Ok(label) = label.parse::<LockClass>()
-            && !label.is_exclusive()
-        {
-            class.insert(pid, label);
-        }
-    }
-    let owners = actors
+    let inventory = LockInventory::scan(env, path)?;
+    let evidence = LockEvidence::collect(&inventory, held);
+    let owners = evidence
+        .by_pid
         .into_iter()
-        .map(|(pid, write)| {
-            let label = if write {
-                "exclusive"
-            } else if slots.contains(&pid) {
-                "godot"
-            } else {
-                class.get(&pid).map_or("shared", |c| c.as_str())
-            };
-            LockOwner::new(pid, label)
-        })
+        .filter(|(_, pid_evidence)| pid_evidence.holds_main())
+        .map(|(pid, pid_evidence)| LockOwner::new(pid, pid_evidence.status_label()))
         .collect();
     Ok(Sample {
         owners,
-        units: units.len(),
+        units: evidence.units.len(),
     })
 }
 
