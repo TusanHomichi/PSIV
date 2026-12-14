@@ -102,6 +102,39 @@ fn a_region_outside_the_frame_or_malformed_is_refused() {
 }
 
 #[test]
+fn whole_frame_comparison_detects_a_one_device_pixel_shift_at_either_edge() {
+    let mut oracle = frame();
+    oracle.pixels.fill(238);
+    for (dx, dy, expected) in [
+        (0, 0, 0),
+        (1, 0, HEIGHT),
+        (0, 1, WIDTH),
+        (1, 1, WIDTH + HEIGHT - 1),
+    ] {
+        let mut capture = Rgb {
+            width: 1280,
+            height: 800,
+            pixels: vec![0; 1280 * 800 * 3],
+        };
+        for y in 64 + dy..736 + dy {
+            let start = (y * capture.width + 160 + dx) * 3;
+            capture.pixels[start..start + 960 * 3].fill(238);
+        }
+        let normalized = normalize_godot(&capture).unwrap();
+        let mismatches = normalized
+            .pixels
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(oracle.pixels.as_chunks::<3>().0)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(mismatches, expected);
+        assert_eq!(rmse(&normalized, &oracle).unwrap() == 0.0, expected == 0);
+    }
+}
+
+#[test]
 fn a_3x_capture_samples_one_pixel_from_each_block_of_its_centred_surface() {
     // A 1280x800 viewport: the 960x672 surface sits at (160,64).
     let mut capture = Rgb {

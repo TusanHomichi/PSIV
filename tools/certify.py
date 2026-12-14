@@ -196,10 +196,6 @@ TAPE_37 = {
                 "7000:FFFFEF00:0008", "7000:FFFFF406:01F0", "7000:FFFFF408:0310",
                 "7000:FFFFF11B:40"],
     "frames": [7384],
-    # All but the frame's top row and left column: the native field leaves
-    # the first device pixel of each black, a shell edge separate from the
-    # palette this pair certifies (#409).
-    "region": [1, 1, 319, 223],
 }
 
 # The same tape's message closing after the acknowledgement on 8355: frame
@@ -219,10 +215,8 @@ TAPE_42 = {
     "tape": "oracle/tapes/42_recovery_flash.tape",
     "patches": ["7200:FFFFECA8:0021", "7200:FFFFEC20:000C"],
     "frames": [7246],
-    # Rows 72 down, all but the first column: the map's wandering NPC above
-    # stands where its own walk left it, which neither fixture pins, and the
-    # native field's first column is black (#409).
-    "region": [1, 72, 319, 152],
+    # Keep the full width below the wandering NPC, whose walk is unpinned.
+    "region": [0, 72, 320, 152],
 }
 
 # Then the town list's own close: 8365 is its second step, 10 cells wide at
@@ -251,9 +245,6 @@ TAPE_38 = {
 TAPE_38_TONE = {
     **TAPE_38,
     "frames": [8984],
-    # All but the frame's top row and left column: the native field leaves
-    # the first device pixel of each black (#409), as for the barrier pair.
-    "region": [1, 1, 319, 223],
 }
 
 # The same tape's first 60-frame `Pal_IncreaseTone` loop (`$078F9C`), after
@@ -262,13 +253,12 @@ TAPE_38_TONE = {
 # 9920 to the fade-out at 10086. With the `$F2` VInts and the measured
 # panel lag (#667), the native window is up through tick 2657, and the chosen
 # pins use t + 7236 through this loop. The fourth step matches 2672-2675;
-# 2674 sits inside it. Regions and oracle hashes stay fixed.
+# 2674 sits inside it.
 # The scene retains the window and portrait through this loop (#636), so
-# all three pairs use the full 1,1,319,223 region.
+# all three comparisons cover the entire surface.
 TAPE_38_LOOP = {
     **TAPE_38,
     "frames": [9893, 9910, 9950],
-    "region": [1, 1, 319, 223],
 }
 
 # Rykros's third cycle row: the planet has appeared but is still dark,
@@ -290,11 +280,10 @@ TAPE_43 = {
 # phase from the tape, so these are matching palette plateaus, not one tick
 # offset. The samples retain the untoned frame (8141), fourth step up (8157,
 # backdrop `$888`), third step back (8185, every word floored at `$888`),
-# and restored frame (8201). Region `1,1,319,223` excludes the shell edge (#409).
+# and restored frame (8201).
 TAPE_43_TONE = {
     **TAPE_43,
     "frames": [8141, 8157, 8185, 8201],
-    "region": [1, 1, 319, 223],
 }
 
 # The same run's window after the tone (#625): `Event_RunDialogue3` opens the
@@ -315,7 +304,6 @@ TAPE_44 = {
                 "7000:FFFFF40A:0005030406", "7000:FFFFF10C:10",
                 "7202:FFFFECA8:0030", "7202:FFFFEC20:000C"],
     "frames": [7462],
-    "region": [1, 1, 319, 223],  # The field surface edge, #409.
 }
 
 # Tape 45: `Event_FractOozeFound` (`$7D`), whose text runs through
@@ -326,14 +314,13 @@ TAPE_44 = {
 # plane-A band, the portrait by 7805 and the window by 7812. The pair compares
 # the last page before the press, over the window's box: the field around it
 # carries a wandering NPC neither fixture pins.
-TAPE_45 = {
+TAPE_45_RUN = {
     "tape": "oracle/tapes/45_retained_window_battle.tape",
     "patches": ["7000:FFFFEC28:0073", "7000:FFFFEC2A:0000", "7000:FFFFEC4E:02",
                 "7000:FFFFEF00:0008", "7000:FFFFF406:0120", "7000:FFFFF408:02C0",
                 "7224:FFFFECA8:007D", "7224:FFFFEC20:000C"],
-    "frames": [7797],
-    "region": [24, 160, 272, 48],
 }
+TAPE_45 = {**TAPE_45_RUN, "frames": [7797], "region": [24, 160, 272, 48]}
 
 # The held page after the dismiss press, then the expanding plane-A band
 # (#665). The crops certify only the named window/portrait or covered rows;
@@ -347,8 +334,8 @@ TAPE_45_WINDOW_COVERED = {**TAPE_45_BAND, "region": [0, 16, 320, 192]}
 # The same run's battle entry (#663, #679): white hold, fade from white,
 # then the two planes sweep in through `loc_6BA4`'s uploaded rows. The stage
 # is settled before `loc_B62A` rolls. Clone tick t shows frame t + 7286.
-TAPE_45_ENTRY = {**TAPE_45, "frames": [7814, 7840, 7857, 7859], "region": [1, 1, 319, 223]}
-TAPE_45_SWEEP = {**TAPE_45, "frames": [7863, 7870, 7873], "region": [1, 1, 319, 223]}
+TAPE_45_ENTRY = {**TAPE_45_RUN, "frames": [7814, 7840, 7857, 7859]}
+TAPE_45_SWEEP = {**TAPE_45_RUN, "frames": [7863, 7870, 7873]}
 
 # The name's first two cells and the first whole options window. The roll
 # runs on 7875; video shows its writes from 7876. One lag frame follows it.
@@ -358,7 +345,7 @@ TAPE_45_OPTIONS = {**TAPE_45_ENTRY, "frames": [7876, 7891]}
 # the result of a session tick is captured on the next tick. This certifies the backdrop, not the later plane sweep (#679).
 TAPE_07_ENTRY = {
     "tape": "oracle/tapes/07_first_battle.tape", "patches": [],
-    "frames": [24794, 24810, 24822, 24824], "region": [1, 1, 319, 223],
+    "frames": [24794, 24810, 24822, 24824],
 }
 
 # name, clone env, shot tick, oracle frame, frame SHA-256, regeneration recipe.
@@ -380,7 +367,6 @@ TAPE_46 = {
                 "7000:FFFFF408:00F0", "7000:FFFFF110:80", "7000:FFFFF113:10",
                 "7224:FFFFECA8:0047", "7224:FFFFEC20:000C"],
     "frames": [7355, 7396],
-    "region": [1, 1, 319, 223],  # The field surface edge, #409.
 }
 
 # Isolated #724 fixture: the cartridge rolls priority after a seed high-word
@@ -389,7 +375,6 @@ TAPE_07_PREEMPTIVE = {
     "tape": "oracle/tapes/07_first_battle.tape",
     "patches": ["24840:FFFFEF0C:58B4"],
     "frames": [24842, 24849, 24850, 24886, 24887, 24894, 24897, 24900],
-    "region": [1, 1, 319, 223],
 }
 PREEMPTIVE = {"PSIV_DEBUG_BATTLE_WINDOW": "preemptive", "PSIV_DEBUG_BATTLE_PHASE": "2"}
 

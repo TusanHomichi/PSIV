@@ -132,8 +132,8 @@ Both paths prepare the stage in `PreparedBattle` and expose a
 settled stage before `loc_B62A` rolls (#679, implemented in #703).
 The drawing code now lives in `psiv_frame::battle::loading` (#935).
 The `encounter-*` pairs certify the white hold at 24794 and 24810 and
-the first uniform fade steps at 24822 and 24824. They cover
-`1,1,319,223` at 320×224. Later sweep frames are outside those pairs.
+the first uniform fade steps at 24822 and 24824. They cover the full
+320×224 frame. Later sweep frames are outside those pairs.
 Stage-load lag varies with decompression. For all formations the port
 uses tape 07's 23 frames for encounters and tape 45's 37 for event
 battles ([source notes](../source-notes/README.md)).

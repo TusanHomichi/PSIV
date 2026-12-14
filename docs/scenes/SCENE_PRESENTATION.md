@@ -45,7 +45,7 @@ The palette scenes' first pair joined them on 2026-11-08
 
 | pair | rmse | pairing |
 |---|---:|---|
-| `anger-tower-barrier` | **0.000000** | clone t108 (`PSIV_DEBUG_EVENT=0x99`) ↔ tape-37 frame 7384: `Event_EnterAngerTower`'s tone at saturation, lines 0, 1 and 3 white and line 2 held; region `1,1,319,223` (the native field's first row and column are black, [#409](https://github.com/TusanHomichi/PSIV/issues/409)) |
+| `anger-tower-barrier` | **0.000000** | clone t108 (`PSIV_DEBUG_EVENT=0x99`) ↔ tape-37 frame 7384: `Event_EnterAngerTower`'s tone at saturation, lines 0, 1 and 3 white and line 2 held across the full frame |
 
 With the hold dropped from the CRAM model the pair fails (`rmse=12.012963`).
 
@@ -55,7 +55,7 @@ camera other than (0,0):
 | pair | rmse | pairing |
 |---|---:|---|
 | `ending-elsydeon` | **0.000000** | clone t1744 (`PSIV_DEBUG_EVENT=0x8021`, no dialogue harness) ↔ tape-38 frame 8930: `Cutscene_Ending`'s panels and window over map `$13`, before the Elsydeon break |
-| `ending-elsydeon-tone` | **0.000000** | clone t1780 ↔ tape-38 frame 8984: the break's tone at its peak, every line and the backdrop `$AAA`; region `1,1,319,223` ([#409](https://github.com/TusanHomichi/PSIV/issues/409)) |
+| `ending-elsydeon-tone` | **0.000000** | clone t1780 ↔ tape-38 frame 8984: the break's tone at its peak, every line and the backdrop `$AAA` across the full frame |
 
 With the old floored surface origin and its one-pixel compensation, the pair
 fails (`rmse=55.057226`): panels, window and portrait one pixel right, and the
@@ -69,7 +69,7 @@ The recovery tile's flashes joined them on 2026-11-09
 
 | pair | rmse | pairing |
 |---|---:|---|
-| `recovery-flash` | **0.000000** | clone t78 (`PSIV_DEBUG_EVENT=0x21`) ↔ tape-42 frame 7246: `Event_Recovery`'s second flash at its peak; region `1,72,319,152` (the map's wandering NPC above, and #409's first column) |
+| `recovery-flash` | **0.000000** | clone t78 (`PSIV_DEBUG_EVENT=0x21`) ↔ tape-42 frame 7246: `Event_Recovery`'s second flash at its peak; region `0,72,320,152` (the map's wandering NPC is above this region) |
 
 Each step captured matches inside that region: the first flash's rise, peak
 and restore (ticks 30-58 against frames 7194-7226, the restore's first step
@@ -83,11 +83,11 @@ The table-driven scenes have two further pairs
 | pair | rmse | pairing |
 |---|---:|---|
 | `rykros-palette-cycle` | **0.000000** | clone t1327 (`PSIV_DEBUG_EVENT=0x801B`) ↔ tape-43 frame 8580: third nine-word row, planet visible but still dark; full 320×224 surface. The first three rows run ticks 1312-1333 against frames 8565-8586, including the fixed fades ([#637](https://github.com/TusanHomichi/PSIV/issues/637)) and four explicit panel DMA frames ([#595](https://github.com/TusanHomichi/PSIV/issues/595)) |
-| `zio-barrier-ramp` | **0.000000** | clone t290 (`PSIV_DEBUG_EVENT=0x30`, `PSIV_DEBUG_EVENT_FRAME=42`) ↔ tape-44 frame 7462: second three-word row, `$AAA/$0A8/$066`, and the scene's frozen beam mapping (41 pre-scene calls, 41 ≡ 21 mod 20, plus 57 in-scene calls after [#784](https://github.com/TusanHomichi/PSIV/pull/784) implemented retail's 16-frame `SetStepOffset(0)` reach age 98 ≡ 78 mod 20); region `1,1,319,223` (#409) |
+| `zio-barrier-ramp` | **0.000000** | clone t290 (`PSIV_DEBUG_EVENT=0x30`, `PSIV_DEBUG_EVENT_FRAME=42`) ↔ tape-44 frame 7462: second three-word row, `$AAA/$0A8/$066`, and the scene's frozen beam mapping (41 pre-scene calls, 41 ≡ 21 mod 20, plus 57 in-scene calls after [#784](https://github.com/TusanHomichi/PSIV/pull/784) implemented retail's 16-frame `SetStepOffset(0)` reach age 98 ≡ 78 mod 20) across the full frame |
 
 Rykros's tone before that cycle joined them on 2026-11-14
 ([#534](https://github.com/TusanHomichi/PSIV/issues/534)), from the same tape
-and fixture, region `1,1,319,223` ([#409](https://github.com/TusanHomichi/PSIV/issues/409)):
+and fixture, over the full 320×224 frame.
 
 | pair | rmse | pairing |
 |---|---:|---|
@@ -103,8 +103,14 @@ Both still step by `Main_Frame_Count` modulo four. The debug fixture pages
 dialogue on different frames from the tape, so its phase differs: the rise
 now matches at 945, while the third restore step still matches at 970.
 The pairs pin those palette plateaus individually; they do not establish
-one frame offset for the whole scene. The full frame differs only in #409's
-first row and column, black against the toned backdrop.
+one frame offset for the whole scene.
+
+The native check now includes the first row and column. At 1280×800 the
+960×672 game image starts at (160,64). Snapping the bars' outer origins
+to whole world pixels used to cover one device pixel along both edges
+([#409](https://github.com/TusanHomichi/PSIV/issues/409)). The framing bars
+now start at the aperture and round their thickness outward. Each 3×3
+block inside the opening represents one 320×224 sample.
 
 The window `Event_RunDialogue3` opens after the restore, and its portrait,
 joined them the same day:
@@ -135,7 +141,7 @@ from tape 38's own run and fixture, after the first dialogue's last pages.
 The configured ticks include the inline action waits and measured panel lag
 ([action timing](DIALOGUE_ACTIONS.md#retail-timing-and-semantics)). The runtime
 retains the window and portrait through this loop until `$078FAE` (#636), so
-all three recipes use `1,1,319,223`, including the rise's window and portrait.
+all three recipes use the full 320×224 frame, including the rise's window and portrait.
 The earlier cropped-rise sweep below measures the panels and backdrop; it
 cannot certify the newly included window and portrait. `tools/certify.py`
 checks the full region at each configured pin.
@@ -208,7 +214,7 @@ Each battle pair names a `Session` fixture (`PSIV_DEBUG_BATTLE_WINDOW`,
 
 `Event_EclipseTorchUsed`'s two white flashes joined them with
 [#593](https://github.com/TusanHomichi/PSIV/issues/593), against tape 46's
-Dezolis fixture (`TAPE_46`), both inside `1,1,319,223`:
+Dezolis fixture (`TAPE_46`), both over the full frame.
 
 | pair | rmse | pairing |
 |---|---:|---|
