@@ -216,8 +216,16 @@ tree, with every command exiting 0 and no input missing.
 
 The Linux entry point `tools/gate.py` reads `rust/psiv-gate/commands.json`
 for `--list` without building anything. For either tier it probes the toolchain
-first (exit 126 if missing), then takes the [locks](heavy-lock.md) in order,
-gate first and exclusive heavy second. Refusal exits 2 before the build.
+first (exit 126 if missing). The lock helper must be available before admission.
+`tools/gate_binary.py` uses the packaged `PSIV_GATE_BINARY` in Nix tests.
+Otherwise it asks Cargo to check or build just `psiv-gate` with `--locked -j1`
+in the worktree's `rust/target/psiv-gate`. This first step ignores the caller's
+target directory. It does not build the game or run a gate command.
+
+The launcher then requests the [locks](heavy-lock.md) from that helper in
+order, gate first and exclusive heavy second. Refusal exits 2 before the
+executor build. The full gate has priority over ordinary priority jobs.
+The fast tier queues at the normal rank unless explicitly prioritized.
 Under that grant it builds `psiv-gate` with `cargo build --locked` in the
 `psiv-gate` subdirectory of the Cargo target and replaces itself with the
 executable Cargo reported. The PID, caller streams and lock descriptors survive
@@ -237,9 +245,12 @@ compiler processes if the handoff fails. A stopped run exits 128 plus the
 first signal without a receipt. The executor stages the receipt privately
 and publishes it after the final progress write and cleanup both finish.
 
-`tests/test_gate.py` and `tests/test_gate_lanes.py` exercise preflight, lock
-admission and the build and exec boundary without a compiler. The Rust unit
-tests cover lane validation, sampling and counts. `rust/psiv-gate/tests/gate.rs`
+`tests/test_gate.py` and `tests/test_gate_lanes.py` exercise preflight, real
+lock admission and the build and exec boundary using a stand-in compiler.
+`tests/test_gate_binary.py` also tests the cold start. The Rust suites
+`rust/psiv-gate/tests/lock_cli/` and `rust/psiv-gate/tests/lock_grants/`
+exercise the queue, reservations and descriptor transfer across processes.
+The Rust unit tests cover lane validation, sampling and counts. `rust/psiv-gate/tests/gate.rs`
 runs the executor against stand-in commands for concurrent execution, receipt
 and log contents, failures, signals and descendant lifetimes.
 

@@ -5,23 +5,19 @@ against its limit while a file there is held).
 
     PYTHONPATH=. python3 -m unittest tests.test_heavy_lock_runner_wait -v
 
-`RunnerWaitCase` checks `runner_wait` alone: for the block, one file, held
-flocked, whose line says what the wait is for, gone afterwards; nothing
-without the variable, and a directory that is gone does not stop the wait.
-Two waiters with the same pid (each in a pid namespace of its own, sharing
-the folder) neither block on nor remove each other's file.
-`LockWaitCase` waits behind a real holder: a heavy-lock waiter and a gate
-waiting for the gate lock each keep one held file naming their lock while
-they wait, and none once granted; the negative control, a free lock, never
-makes one. A waiter killed mid-wait leaves a file nobody holds, which is how
-the runner knows to count again. The gate's own commands get no wait
-directory: their waits are the gate's work.
+`LockWaitCase` waits behind a real holder through the Rust `psiv-gate lock`
+CLI: a heavy-lock waiter and a gate waiting for the gate lock each keep one
+held file naming their lock while they wait, and none once granted; an
+unremovable wait file (in a read-only wait directory) is left unheld without
+stranding the lock; the negative control, a free lock, never makes one. A
+waiter killed mid-wait leaves a file nobody holds, which is how the runner
+knows to count again. The gate's own commands get no wait directory: their
+waits are the gate's work.
 """
 
 import contextlib
 import fcntl
 import io
-import itertools
 import os
 import subprocess
 import sys
@@ -34,7 +30,7 @@ from unittest import mock
 
 from tests.test_heavy_lock import HOLDER, TIMEOUT, TOOLS, clean_env, stop
 from tools.gate import gate_environment, gate_lock
-from tools.heavy_lock import RUNNER_WAIT_ENV, gate_lock_path, hold_heavy_lock, runner_wait
+from tools.heavy_lock import RUNNER_WAIT_ENV, gate_lock_path, hold_heavy_lock
 
 #: Waits for the heavy lock `argv[1]` in a process of its own.
 WAITER = f"""
@@ -80,69 +76,6 @@ class WaitDir(unittest.TestCase):
             time.sleep(0.05)
 
 
-class RunnerWaitCase(WaitDir):
-    def test_a_wait_is_a_held_file_saying_what_for_until_it_ends(self):
-        with runner_wait("PSIV's gate lock", {RUNNER_WAIT_ENV: str(self.waits)}):
-            [path] = self.files()
-            self.assertEqual(path.read_text(), "PSIV's gate lock\n")
-            self.assertTrue(held(path))
-        self.assertEqual(self.files(), [])
-
-    def test_without_the_variable_there_is_no_file(self):
-        with runner_wait("PSIV's gate lock", {}):
-            self.assertEqual(self.files(), [])
-
-    def test_a_directory_that_is_gone_does_not_stop_the_wait(self):
-        ran = []
-        with runner_wait("PSIV's gate lock", {RUNNER_WAIT_ENV: str(self.base / "gone")}):
-            ran.append(True)
-        self.assertEqual(ran, [True])
-
-    def test_a_file_it_cannot_lock_or_remove_does_not_stop_the_wait(self):
-        ran = []
-        with mock.patch("tools.heavy_lock.fcntl.flock", side_effect=OSError("no locks here")), \
-                mock.patch.object(Path, "unlink", side_effect=PermissionError("read-only")), \
-                runner_wait("PSIV's gate lock", {RUNNER_WAIT_ENV: str(self.waits)}):
-            ran.append(True)
-        self.assertEqual(ran, [True])
-
-    def test_a_file_it_cannot_remove_is_left_unheld_and_hides_no_error(self):
-        with mock.patch.object(Path, "unlink", side_effect=PermissionError("read-only")):
-            with runner_wait("PSIV's gate lock", {RUNNER_WAIT_ENV: str(self.waits)}):
-                pass
-            with self.assertRaisesRegex(ValueError, "the wait's own"), \
-                    runner_wait("PSIV's gate lock", {RUNNER_WAIT_ENV: str(self.waits)}):
-                raise ValueError("the wait's own")
-        self.assertEqual(len(self.files()), 2)
-        self.assertFalse(any(held(path) for path in self.files()))
-
-
-    def test_waiters_with_one_pid_neither_block_nor_remove_each_other(self):
-        """A job's sandboxed commands can share a pid and the folder. The
-        second waiter must not wait on the first's file (it once held the
-        heavy lock's mutex doing so), nor remove it when it is done."""
-        environ = {RUNNER_WAIT_ENV: str(self.waits)}
-        seen = []
-
-        def second():
-            with runner_wait("PSIV's heavy-run lock", environ):
-                seen.append(sorted((path.name, held(path)) for path in self.files()))
-
-        with mock.patch("tools.heavy_lock.os.getpid", return_value=3), \
-                mock.patch("tools.heavy_lock._RUNNER_WAITS", itertools.repeat(0)):
-            with runner_wait("PSIV's gate lock", environ):
-                [first] = self.files()
-                thread = threading.Thread(target=second, daemon=True)  # a hang must not hold the run
-                thread.start()
-                thread.join(TIMEOUT)
-                self.assertFalse(thread.is_alive(), "the second waiter blocked on the first's file")
-                self.assertEqual(len(seen[0]), 2)
-                self.assertTrue(all(holding for _, holding in seen[0]))
-                self.assertEqual(self.files(), [first])
-                self.assertTrue(held(first))
-        self.assertEqual(self.files(), [])
-
-
 class LockWaitCase(WaitDir):
     def hold(self, lock):
         """An unrelated holder of `lock`, started and holding."""
@@ -152,7 +85,7 @@ class LockWaitCase(WaitDir):
         self.assertEqual(holder.stdout.readline().strip(), "held")
         return holder
 
-    def wait_behind(self, holder, wait):
+    def wait_behind(self, holder, wait, before_release=None):
         """Run `wait()` in a thread behind `holder`: the wait file it keeps
         while it waits, and whether any is left once it is through."""
         thread = threading.Thread(target=wait, daemon=True)  # a hang must not hold the run
@@ -160,6 +93,8 @@ class LockWaitCase(WaitDir):
         path = self.one_file()
         line, was_held = path.read_text(), held(path)
         self.assertTrue(thread.is_alive(), "the wait must block while the holder holds")
+        if before_release is not None:
+            before_release(path)
         stop(holder)
         thread.join(timeout=TIMEOUT)
         self.assertFalse(thread.is_alive())
@@ -183,7 +118,8 @@ class LockWaitCase(WaitDir):
                          ("PSIV's heavy-run lock (exclusive class)\n", True, []))
 
     def test_a_gate_waiting_for_the_gate_lock_says_so_while_it_waits(self):
-        lock = gate_lock_path(self.base)
+        env = clean_env()
+        lock = gate_lock_path(self.base, environ=env)
         lock.parent.mkdir(parents=True)
         holder = self.hold(lock)
 
@@ -191,7 +127,7 @@ class LockWaitCase(WaitDir):
             with contextlib.redirect_stdout(io.StringIO()), gate_lock(lock, wait=True):
                 pass
 
-        with mock.patch.dict(os.environ, {RUNNER_WAIT_ENV: str(self.waits)}):
+        with mock.patch.dict(os.environ, {**env, RUNNER_WAIT_ENV: str(self.waits)}, clear=True):
             self.assertEqual(self.wait_behind(holder, wait),
                              ("PSIV's gate lock, while another gate runs\n", True, []))
 
@@ -205,8 +141,15 @@ class LockWaitCase(WaitDir):
                                  report=io.StringIO()):
                 ran.append(True)
 
-        with mock.patch.object(Path, "unlink", side_effect=PermissionError("read-only")):
-            _, _, left = self.wait_behind(holder, wait)
+        def lock_wait_dir(path):
+            # Leave a non-directory in the helper's path so unlink fails
+            # even as root. The live file remains observable by inode.
+            previous = self.waits
+            self.waits = previous.rename(self.base / "moved")
+            previous.touch()
+            self.assertTrue(held(self.waits / path.name))
+
+        _, _, left = self.wait_behind(holder, wait, before_release=lock_wait_dir)
         self.assertEqual(ran, [True])
         self.assertEqual(len(left), 1)
         self.assertFalse(held(left[0]))
@@ -232,6 +175,9 @@ class LockWaitCase(WaitDir):
         self.assertTrue(held(path))
         waiter.kill()
         waiter.wait(timeout=TIMEOUT)
+        deadline = time.monotonic() + TIMEOUT
+        while held(path) and time.monotonic() < deadline:
+            time.sleep(0.02)
         self.assertFalse(held(path))
 
 

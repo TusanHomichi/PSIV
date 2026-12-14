@@ -15,6 +15,7 @@ import time
 import unittest
 
 from tests import test_gate as fixture
+from tools.gate_binary import gate_binary
 from tools.heavy_lock import gate_lock_path, heavy_lock_path, hold_heavy_lock
 
 
@@ -36,6 +37,7 @@ class HandoffCase(unittest.TestCase):
 import json, os, sys
 from pathlib import Path
 assert sys.argv[1] == "run-admitted"
+assert Path(os.environ["PSIV_GATE_BINARY"]) == Path(sys.argv[0]).resolve()
 request = json.loads(Path("/proc/self/fd", sys.argv[2]).read_text())
 for fd in request['locks']:
     assert 'FLOCK' in Path(f"/proc/self/fdinfo/{fd}").read_text()
@@ -68,7 +70,10 @@ for lock in ["build/gate/.lock", os.environ["PSIV_HEAVY_LOCK_HELD"]]:
         raise AssertionError("build did not have exclusive admission")
 Path("build/started").touch()
 """ + build)
-        env = dict(os.environ, PATH=f"{self.root}/build:{os.environ['PATH']}",
+        # Only the executor build is a stand-in. Admission uses this
+        # tree's real Rust CLI on the fixture's lock files.
+        env = dict(os.environ, PSIV_GATE_BINARY=os.fspath(gate_binary()),
+                   PATH=f"{self.root}/build:{os.environ['PATH']}",
                    PYTHONPATH=str(fixture.REPO_ROOT), CARGO_BUILD_JOBS="1",
                    PROJ_WAIT_DIR=str(self.root / "waits"), PSIV_GATE_RECEIPT="build/mine")
         script = ("from tools import gate; import sys; "

@@ -85,20 +85,17 @@ SLOW_PYTHON_MODULES = {
 #: moved to their own target: 1,938 tests in 52 s, none skipped.
 #: Every name must be a module under tests/ (tests/test_py_suite.py checks).
 SCHEDULE_SECONDS = {
-    "test_heavy_lock_budget": 20.8,
     "test_pr_gate_verdict": 15.9,
     "test_pr_gate_steps": 15.1,
     "test_gate_heavy_lock": 9.0,
     "test_heavy_lock": 8.7,
     "test_gate_lanes": 8.4,
-    "test_heavy_lock_wait": 8.0,
     "test_oracle_host_binary": 7.7,
     "test_oracle_battle_fixture_reload": 7.7,
     "test_gate": 7.3,
     "test_run_root": 6.0,
     "test_pr_gate_scope": 5.9,
     "test_local_inputs": 4.4,
-    "test_gate_lock_reads": 3.4,
 }
 
 #: The most worker processes the suite runs: the measured fastest count (#166,
@@ -353,16 +350,18 @@ def _spawn_pool(workers, start, cwd):
 
 
 def prepare_helpers():
-    """Each Rust helper a module runs, by its override variable: provisioned
-    together, before any worker starts, under the build reservation."""
+    """Resolve the lock client once, then the helpers under its reservation."""
     try:
-        from tools import godot, native_verifier, rust_helper
+        from tools import gate_binary, godot, native_verifier, rust_helper
     except ModuleNotFoundError:
+        import gate_binary
         import godot
         import native_verifier
         import rust_helper
-    return rust_helper.provision(Path(TOOLS_DIR).parent, (
+    gate = gate_binary.gate_binary()
+    helpers = rust_helper.provision(Path(TOOLS_DIR).parent, (
         native_verifier.HELPER, godot.EXIT_LEAKS, rust_helper.SCENE_LOADS))
+    return {gate_binary.GATE_BINARY_ENV: str(gate), **helpers}
 
 
 def main(argv=None):

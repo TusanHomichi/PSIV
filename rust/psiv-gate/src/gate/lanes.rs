@@ -105,6 +105,7 @@ impl Running {
         let handle = File::create(&log)?;
         let child = Command::new("bash")
             .current_dir(root)
+            .env_remove("PROJ_WAIT_DIR")
             .args(["-c", &step.command])
             .stdout(handle.try_clone()?)
             .stderr(handle)

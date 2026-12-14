@@ -95,6 +95,7 @@ class StartupTests(unittest.TestCase):
             metadata = subprocess.CompletedProcess([], 0, json.dumps({"target_directory": temp}), "")
             with mock.patch.dict(os.environ, {}, clear=True), policy_cache(), \
                     mock.patch("subprocess.run", return_value=metadata), \
+                    mock.patch("tools.heavy_lock.heavy_lock_path", return_value=root / "lock"), \
                     mock.patch("tools.heavy_lock.hold_heavy_lock", side_effect=SystemExit(2)) as hold:
                 with self.assertRaisesRegex(ValueError, "missing or stale"):
                     memory_policy._resolve(root)

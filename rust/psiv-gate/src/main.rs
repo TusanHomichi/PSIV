@@ -4,20 +4,38 @@
 
 #[cfg(target_os = "linux")]
 mod gate;
+#[cfg(target_os = "linux")]
+mod lock_cli;
 
 use std::env;
+use std::ffi::OsString;
 use std::io;
 use std::process::ExitCode;
 
 fn usage(program: &str) -> String {
     format!(
         "usage: {program} <command> [options]\n\
-         commands: tree-rss"
+         commands: tree-rss{}",
+        if cfg!(target_os = "linux") {
+            ", lock"
+        } else {
+            ""
+        }
     )
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().collect();
+    #[cfg(target_os = "linux")]
+    if env::args_os().nth(1).is_some_and(|s| s == "lock") {
+        return lock_cli::main(&env::args_os().skip(2).collect::<Vec<_>>());
+    }
+    let Ok(args) = env::args_os()
+        .map(OsString::into_string)
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        eprintln!("psiv-gate: arguments to this command must be valid UTF-8");
+        return ExitCode::from(2);
+    };
     let program = args.first().map_or("psiv-gate", String::as_str);
     if args.len() < 2 {
         eprintln!("psiv-gate: missing required argument <command>");

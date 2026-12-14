@@ -1,17 +1,18 @@
 """Both default gates provision every Rust helper before Python workers start:
-one Cargo run into the helpers' own target, never the workspace target the
-gate's Rust lane holds Cargo's lock on."""
+one lock bootstrap and one build in the helpers' own target. Neither waits
+for Cargo's lock on the workspace target."""
 import contextlib
 import io
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tools import native_verifier, py_suite, rust_helper
+from tools import gate_binary, native_verifier, py_suite, rust_helper
 from tools.gate import FAST_COMMANDS, GATE_COMMANDS
 from tools.py_suite import SLOW_PYTHON_MODULES
 
@@ -70,11 +71,13 @@ class SuiteHelperPrerequisite(unittest.TestCase):
                     return contextlib.nullcontext()
 
                 def suite(*args, **kwargs):
+                    self.assertEqual(os.environ[gate_binary.GATE_BINARY_ENV], str(workspace / "gate"))
                     seen.update({variable: os.environ.get(variable) for variable in HELPERS.values()})
                     self.assertEqual(args[1], SLOW_PYTHON_MODULES if argv else ())
                     return 0
 
                 with patch.dict(os.environ, {"CARGO_TARGET_DIR": str(workspace)}), \
+                        patch.object(gate_binary, "gate_binary", return_value=workspace / "gate") as gate, \
                         patch("subprocess.run", side_effect=cargo), \
                         patch("tools.heavy_lock.heavy_lock_path", return_value=Path(tmp) / "lock"), \
                         patch("tools.heavy_lock.hold_heavy_lock", side_effect=hold), \
@@ -82,6 +85,7 @@ class SuiteHelperPrerequisite(unittest.TestCase):
                     for variable in HELPERS.values():
                         os.environ.pop(variable, None)
                     self.assertEqual(py_suite.main(argv), 0)
+                    gate.assert_called_once_with()
                     # The caller's environment is as it was.
                     self.assertEqual([v for v in HELPERS.values() if v in os.environ], [])
                 builds = cargo.builds()
@@ -97,25 +101,39 @@ class SuiteHelperPrerequisite(unittest.TestCase):
 
     def test_supplied_helpers_need_no_cargo_and_the_callers_values_come_back(self):
         supplied = {variable: f"/supplied/{package}" for package, variable in HELPERS.items()}
+        supplied[gate_binary.GATE_BINARY_ENV] = sys.executable
         for command, argv in suite_commands():
             seen = {}
 
             def suite(*args, **kwargs):
-                seen.update({variable: os.environ.get(variable) for variable in HELPERS.values()})
+                seen.update({variable: os.environ.get(variable) for variable in supplied})
                 return 0
 
             with self.subTest(command=command), patch.dict(os.environ, supplied), \
                     patch("subprocess.run", side_effect=AssertionError("cargo")), \
                     patch.object(py_suite, "run_suite", side_effect=suite):
                 self.assertEqual(py_suite.main(argv), 0)
-                self.assertEqual({v: os.environ.get(v) for v in HELPERS.values()}, supplied)
+                self.assertEqual({v: os.environ.get(v) for v in supplied}, supplied)
             self.assertEqual(seen, supplied)
+
+    def test_absent_packaged_gate_prevents_builds_and_workers(self):
+        for argv in ([], ["--fast"]):
+            with self.subTest(argv=argv), tempfile.TemporaryDirectory() as tmp, \
+                    patch.dict(os.environ, {gate_binary.GATE_BINARY_ENV: str(Path(tmp) / "absent")}), \
+                    patch.object(rust_helper, "provision") as build, \
+                    patch.object(py_suite, "run_suite") as suite, \
+                    patch("sys.stderr", new_callable=io.StringIO) as error:
+                self.assertEqual(py_suite.main(argv), 1)
+                build.assert_not_called()
+                suite.assert_not_called()
+                self.assertIn("absent", error.getvalue())
 
     def test_failed_prerequisite_fails_before_creating_workers(self):
         failed = SimpleNamespace(returncode=101, stdout="", stderr="build failed")
         for argv in ([], ["--fast"]):
             with self.subTest(argv=argv), tempfile.TemporaryDirectory() as tmp, \
                     patch.dict(os.environ, {"CARGO_TARGET_DIR": tmp}), \
+                    patch.object(gate_binary, "gate_binary", return_value=Path(tmp) / "gate"), \
                     patch("subprocess.run", return_value=failed), \
                     patch("tools.heavy_lock.heavy_lock_path", return_value=Path(tmp) / "lock"), \
                     patch("tools.heavy_lock.hold_heavy_lock", return_value=contextlib.nullcontext()), \

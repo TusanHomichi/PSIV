@@ -841,14 +841,14 @@ class MainLocksTest(unittest.TestCase):
                              record={"root": str(root), "created_s": 0.1})
 
         self.prepared = []
+        self.run_calls = mock.Mock(return_value=mock.Mock(returncode=0))
         with mock.patch.object(certify, "hold_heavy_lock", self.hold), \
                 mock.patch.object(certify, "require_godot", require), \
                 mock.patch.object(certify, "exit_leaks_binary"), \
                 mock.patch.object(certify, "logged_exit_leaks", side_effect=leaks) as self.leaks, \
                 mock.patch.object(certify, "create_run_root", run_root), \
                 mock.patch.dict(os.environ, {"PSIV_GODOT_SLOTS": slots}), \
-                mock.patch.object(certify.subprocess, "run",
-                                  return_value=mock.Mock(returncode=0)) as self.run_calls, \
+                mock.patch.object(certify, "subprocess", run=self.run_calls), \
                 mock.patch.object(certify, "git_info", return_value={"short_sha": "abc"}), \
                 mock.patch.object(certify, "receipt_dir", return_value=self.tmp / "receipt"), \
                 mock.patch.object(certify, "oracle_frame", return_value=(frame, None)), \
