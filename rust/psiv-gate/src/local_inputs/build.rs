@@ -244,7 +244,7 @@ impl SourceCleanup {
 impl Drop for SourceCleanup {
     fn drop(&mut self) {
         if self.armed {
-            let _ = fs_ops::remove_tree(&self.path);
+            let _ = crate::cleanup::remove_tree(&self.path);
         }
     }
 }

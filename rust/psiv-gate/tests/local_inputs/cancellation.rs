@@ -330,14 +330,15 @@ impl Drop for ChildGuard {
 /// leave orphan test helpers running.
 #[derive(Default)]
 struct PidCleanupGuard {
-    tracked: Vec<(u32, Option<u64>)>,
+    tracked: Vec<(u32, u64)>,
 }
 
 impl PidCleanupGuard {
     fn track(&mut self, pid: u32) {
         let start_ticks = read_stat(pid, Path::new(PROC_ROOT))
             .ok()
-            .and_then(|stat| stat.start_ticks);
+            .and_then(|stat| stat.start_ticks)
+            .expect("record the blocked test child before signalling it");
         self.tracked.push((pid, start_ticks));
     }
 }
@@ -345,13 +346,10 @@ impl PidCleanupGuard {
 impl Drop for PidCleanupGuard {
     fn drop(&mut self) {
         for &(pid, expected_start) in &self.tracked {
-            let same_process = match expected_start {
-                Some(expected) => read_stat(pid, Path::new(PROC_ROOT))
-                    .ok()
-                    .and_then(|stat| stat.start_ticks)
-                    .is_some_and(|actual| actual == expected),
-                None => kill(Pid::from_raw(pid as i32), None).is_ok(),
-            };
+            let same_process = read_stat(pid, Path::new(PROC_ROOT))
+                .ok()
+                .and_then(|stat| stat.start_ticks)
+                == Some(expected_start);
             if same_process {
                 let _ = kill(Pid::from_raw(pid as i32), Signal::SIGKILL);
             }

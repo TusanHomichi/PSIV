@@ -1,10 +1,9 @@
 //! Link the main checkout's local inputs into a worktree, with `runtime-pack`
 //! built once per builder and shared across worktrees.
 //!
-//! Rust port of `tools/local_inputs.py` (PSIV #887) preserving git input
-//! identities, cache keys (`KEY_FORMAT = 3`), safe symlink semantics,
-//! read-only frozen cache entries, flock-based concurrency and wait reporting,
-//! staging/atomic rename, and pruning under per-entry locks.
+//! Identify each build by its Git inputs, ROM hash and builder. An entry
+//! stays locked through the private snapshot, build, freeze and atomic
+//! publication. Pruning tries the same lock before removing old entries.
 
 mod build;
 mod cli;
@@ -28,7 +27,7 @@ pub use build::{
 };
 pub use cli::{run_cli, run_cli_in, usage};
 
-/// Process exit codes matching `tools/local_inputs.py`.
+/// Command exit codes.
 pub const EXIT_OK: u8 = 0;
 pub const EXIT_FAILED: u8 = 1;
 pub const EXIT_REFUSED: u8 = 2;
@@ -124,7 +123,7 @@ pub const ENTRIES: &[Entry] = &[Entry {
     copies: &["oracle/fixtures", "rust"],
 }];
 
-/// Canonical cache key structure serialized identically to `tools/local_inputs.py`.
+/// Canonical cache identity for format 3.
 ///
 /// Field declaration order MUST remain strictly alphabetical (`format`,
 /// `input`, `rom_sha256`, `trees`) so `serde_json` matches Python's
@@ -203,7 +202,7 @@ pub enum Error {
 }
 
 impl Error {
-    /// CLI exit code matching `tools/local_inputs.py`.
+    /// CLI exit code.
     #[must_use]
     pub const fn exit_code(&self) -> u8 {
         match self {
@@ -212,7 +211,7 @@ impl Error {
         }
     }
 
-    /// Single-line stderr message matching `tools/local_inputs.py::main`.
+    /// Single-line diagnostic for the CLI.
     #[must_use]
     pub fn cli_message(&self) -> String {
         match self {
@@ -383,7 +382,7 @@ impl StagingCleanup {
 impl Drop for StagingCleanup {
     fn drop(&mut self) {
         if self.armed {
-            let _ = fs_ops::remove_tree(&self.path);
+            let _ = crate::cleanup::remove_tree(&self.path);
         }
     }
 }
@@ -450,7 +449,7 @@ where
                     staging.display()
                 ))
             })?;
-            fs_ops::remove_tree(&staging)?;
+            crate::cleanup::remove_tree(&staging)?;
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => {}
         Err(err) => return Err(Error::Io(err)),
@@ -476,7 +475,7 @@ where
     build(entry, worktree, &source, &staging.join(entry.name))?;
     // Remove the snapshot (including the copied private ROM) before writing
     // `key.json`, freezing, and publishing the cache entry.
-    fs_ops::remove_tree(&source)?;
+    crate::cleanup::remove_tree(&source)?;
     if fs_ops::lexists(&staging.join(USED_FILE)) {
         return Err(Error::BuildFailed(format!(
             "{}: build created unexpected {USED_FILE} in staging",
@@ -776,7 +775,7 @@ pub fn prune_with(cache: &Path, options: &PruneOptions) -> Result<Vec<String>, E
                 fs::rename(&path, &target)?;
                 target
             };
-            fs_ops::remove_tree(&doomed)?;
+            crate::cleanup::remove_tree(&doomed)?;
             Ok(true)
         })();
 

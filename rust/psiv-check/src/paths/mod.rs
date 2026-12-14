@@ -215,8 +215,8 @@ pub const EXEMPT: &[Exempt] = &[
     ),
     // Relative lock normalization and traversal refusal use synthetic names.
     (
-        "rust/psiv-gate/src/local_inputs/fs_ops.rs",
-        Some(&["../other/./a.lock"]),
+        "rust/psiv-gate/src/local_inputs/fs_ops/tests.rs",
+        Some(&["../other/./a.lock", "../escape"]),
     ),
     (
         "rust/psiv-gate/tests/local_inputs/safety_and_parity.rs",

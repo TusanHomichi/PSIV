@@ -16,7 +16,7 @@ const FROZEN_FILE_MODE: u32 = 0o400;
 const OWNER_RWX_MASK: u32 = 0o0700;
 const OWNER_RX_MASK: u32 = 0o0500;
 
-/// Format a duration identically to `tools/local_inputs.py::_duration`.
+/// Show elapsed time to whole seconds in status lines.
 pub(crate) fn format_duration(duration: Duration) -> String {
     let total = duration.as_secs();
     let minutes = total / 60;
@@ -469,34 +469,6 @@ fn restrict_tree(root: &Path, mask: u32) -> io::Result<()> {
         let mode = meta.mode() & mask;
         if (meta.mode() & 0o7777) != mode {
             fs::set_permissions(&path, Permissions::from_mode(mode))?;
-        }
-    }
-    Ok(())
-}
-
-/// Remove a directory tree (or file/symlink) that [`freeze_tree`] may have made
-/// read-only. Does not follow symlinks.
-pub(crate) fn remove_tree(path: &Path) -> io::Result<()> {
-    let meta = fs::symlink_metadata(path)?;
-    if meta.file_type().is_symlink() || !meta.is_dir() {
-        return fs::remove_file(path);
-    }
-    make_dirs_writable(path)?;
-    fs::remove_dir_all(path)
-}
-
-fn make_dirs_writable(dir: &Path) -> io::Result<()> {
-    let meta = fs::symlink_metadata(dir)?;
-    if meta.file_type().is_symlink() || !meta.is_dir() {
-        return Ok(());
-    }
-    fs::set_permissions(dir, Permissions::from_mode(PRIVATE_DIR_MODE))?;
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let child_meta = fs::symlink_metadata(&path)?;
-        if !child_meta.file_type().is_symlink() && child_meta.is_dir() {
-            make_dirs_writable(&path)?;
         }
     }
     Ok(())

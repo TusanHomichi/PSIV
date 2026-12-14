@@ -1,6 +1,6 @@
 //! SHA-256 helpers (`sha2`) and Python-compatible JSON key formatting (`serde_json`).
 //!
-//! Cache keys must match `tools/local_inputs.py` byte-for-byte:
+//! The v3 digest covers the exact bytes of the original JSON format.
 //! `hashlib.sha256(json.dumps(key, sort_keys=True).encode("utf-8")).hexdigest()[:24]`.
 //! Python's `json.dumps` uses `(", ", ": ")` separators, `ensure_ascii=True`,
 //! and sorted keys; `key.json` uses `indent=2` with `(",", ": ")` and a
