@@ -8,10 +8,13 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+psiv-compare.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
+psiv-pack.workspace = true
 psiv-testkit.workspace = true
 
 [lints]

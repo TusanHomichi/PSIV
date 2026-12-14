@@ -54,11 +54,22 @@ The UI unit test checks nontrivial pick/undo restoration and auto-completion.
 pick/undo/cancel, commits Gryz/Alys/Chaz/Hahn and saves through the menu.
 The original emulator can load the very same native SRAM without RAM
 patches; an oracle run of the same ORDER sequence on it (a local tape, not
-committed) supplies the RAM and frames `verify_native_order.py` reads. Its RAM dump at frame 1985 contains `[4,1,0,2,255]` at `$F40A`.
+committed) supplies the RAM and frames `psiv-native-verify order` reads. Its RAM dump at frame 1985 contains `[4,1,0,2,255]` at `$F40A`.
 
-`tools/native/verify_native_order.py` compares the ordinary-input receipt, exact
-save bytes and original RAM. It also compares native captures with original
-frames, allowing their independently timed cursors to reach the same phase.
-No pixels inside the compared rectangles are masked. This is a bounded
-ORDER-window comparison: the surrounding camp's single-character summary,
-added SAVE row and field camera do not have whole-screen parity.
+`psiv-native-verify order` (`rust/psiv-native-verify/src/order.rs`) compares
+the ordinary-input receipt, exact save bytes and original RAM. It also compares
+native captures with original frames, allowing their independently timed cursors
+to reach the same phase. No pixels inside the compared rectangles are masked.
+This is a bounded ORDER-window comparison: the surrounding camp's
+single-character summary, added SAVE row and field camera do not have
+whole-screen parity.
+
+```sh
+rust/target/debug/psiv-native-verify order \
+  --source OUT/source.sram \
+  --ordered OUT/ordered.sram \
+  --route OUT/route.json \
+  --oracle-ram OUT/oracle_ram.bin \
+  --oracle-frames OUT/oracle-frames \
+  --out OUT/order-verdict.json
+```

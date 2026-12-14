@@ -1,19 +1,23 @@
-//! Native observation contracts. Image decoding and pixel comparisons stay with
-//! the image-library caller; schema, recorded state and file identity live here.
+//! Native observation contracts, standalone presentation verifiers (BioPlant
+//! alarm, BioPlant ORDER, Zema), recorded state validation, file identity, and
+//! memory verdict calculations.
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+pub mod alarm;
 pub mod ending_credits;
 pub mod ending_staff;
 pub mod identity;
 pub mod memory_verdict;
 pub mod native_rss;
+pub mod order;
+pub mod zema;
 
 /// What the staff and credits endings share: pinned oracle frames, ordered
 /// observations, exact comparisons and the verdict that records them. Each
@@ -408,7 +412,7 @@ mod ending_shared {
     }
 }
 
-type Result<T> = std::result::Result<T, String>;
+pub(crate) type Result<T> = std::result::Result<T, String>;
 
 pub fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
@@ -419,20 +423,20 @@ pub fn sha256(bytes: &[u8]) -> String {
         })
 }
 
-fn array(v: &Value) -> Result<&Vec<Value>> {
+pub(crate) fn array(v: &Value) -> Result<&Vec<Value>> {
     v.as_array().ok_or_else(|| "expected an array".into())
 }
 
 // Godot's JSON state serializes integer-valued Variant numbers as floats.
 // Request/result frame addresses deliberately use strict JSON integers instead.
-fn number(v: &Value) -> Option<u64> {
+pub(crate) fn number(v: &Value) -> Option<u64> {
     v.as_u64().or_else(|| {
         let n = v.as_f64()?;
         (n >= 0.0 && n < u64::MAX as f64 && n.fract() == 0.0).then_some(n as u64)
     })
 }
 
-fn require(ok: bool, message: &str) -> Result<()> {
+pub(crate) fn require(ok: bool, message: &str) -> Result<()> {
     if ok { Ok(()) } else { Err(message.into()) }
 }
 
@@ -536,172 +540,6 @@ pub fn receipt(wanted: &Value, report: &Value, directory: &Path) -> Result<()> {
     Ok(())
 }
 
-fn observations(native: &Value) -> Result<BTreeMap<&str, &Value>> {
-    let mut rows = BTreeMap::new();
-    for row in array(&native["observations"])? {
-        let label = row["label"].as_str().ok_or("missing observation label")?;
-        require(
-            rows.insert(label, row).is_none(),
-            "duplicate observation label",
-        )?;
-    }
-    Ok(rows)
-}
-
-/// The capture observation `label` wrote: a path whose file is `<label>.png`,
-/// as [`receipt`] names it, never a missing, foreign or non-text capture.
-fn capture<'a>(row: &'a Value, label: &str) -> Result<&'a str> {
-    let file = format!("{label}.png");
-    row["capture"]
-        .as_str()
-        .filter(|path| Path::new(path).file_name().and_then(|name| name.to_str()) == Some(&file))
-        .ok_or_else(|| format!("{label} capture is missing or is not {file}"))
-}
-
-fn indices(rows: &Value) -> Result<BTreeSet<u64>> {
-    let rows = array(rows)?;
-    let set: BTreeSet<_> = rows
-        .iter()
-        .map(|v| number(v).ok_or("invalid resident index".into()))
-        .collect::<Result<_>>()?;
-    require(
-        rows.len() == 7 && set.len() == 7,
-        "expected seven distinct active resident indices",
-    )?;
-    Ok(set)
-}
-
-/// US MapDataMan_ChkZemaNormal ($051E56): all restored active residents must
-/// receive their extracted replacement sheets, alongside the live palette copy.
-pub fn zema(native: &Value, map: &Value) -> Result<Value> {
-    let rows = observations(native)?;
-    let row = |label: &str| {
-        rows.get(label)
-            .copied()
-            .ok_or_else(|| format!("missing {label}"))
-    };
-    let mut pages = BTreeSet::new();
-    let mut frames = Vec::new();
-    let mut captures = Vec::new();
-    for n in 1..=50 {
-        let label = format!("zema-page-{n:02}");
-        let r = row(&label)?;
-        let page = &r["state"]["dialogue_page"];
-        require(
-            number(&r["state"]["map"]) == Some(0x24)
-                && page["ready"] == true
-                && page.get("tree").is_some()
-                && page.get("lines").is_some(),
-            "Zema page is not a ready page in Zema",
-        )?;
-        pages.insert(
-            serde_json::to_string(&(page["tree"].clone(), page["lines"].clone()))
-                .map_err(|e| e.to_string())?,
-        );
-        frames.push(r["frame"].as_u64().ok_or("invalid Zema page frame")?);
-        captures.push(json!({"label":label,"path":capture(r, &label)?}));
-    }
-    require(
-        pages.len() == 50 && frames.windows(2).all(|p| p[0] < p[1]),
-        "Zema must have 50 distinct pages at increasing tape frames",
-    )?;
-    for (label, y) in [("igglanova-halfway", 176), ("igglanova-arrived", 192)] {
-        let r = row(label)?;
-        let state = &r["state"];
-        require(
-            number(&state["map"]) == Some(0x24)
-                && array(&state["temporary_objects"])?.iter().any(|o| {
-                    number(&o["id"]) == Some(0x188)
-                        && o["position"].as_array().is_some_and(|p| {
-                            p.len() == 2 && number(&p[0]) == Some(480) && number(&p[1]) == Some(y)
-                        })
-                }),
-            "missing Igglanova at recorded entrance position",
-        )?;
-        captures.push(json!({"label":label,"path":capture(r, label)?}));
-    }
-    let r = row("zema-restored")?;
-    let restored = &r["state"];
-    require(
-        number(&restored["map"]) == Some(0x24)
-            && array(&restored["flags"])?
-                .iter()
-                .any(|v| number(v) == Some(0x37)),
-        "Zema aftermath not restored",
-    )?;
-    let active = indices(&restored["active_npcs"])?;
-    let mut copies = Vec::new();
-    for entry in array(&map["map_effects"])? {
-        for path in array(&entry["paths"])? {
-            if let Some(effects) = path.get("deferred_effects") {
-                copies.extend(array(effects)?.iter().filter(|e| e["at"] == "0x051E56"));
-            }
-        }
-    }
-    require(
-        copies.len() == 1,
-        "pack must contain one US Zema palette copy at $051E56",
-    )?;
-    let copy = copies[0];
-    let words: Vec<_> = array(&copy["words_hex"])?
-        .iter()
-        .map(|v| {
-            v.as_str()
-                .and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
-                .ok_or("invalid palette word".into())
-        })
-        .collect::<Result<_>>()?;
-    let cram = array(&restored["cram"]["words"])?;
-    require(
-        words.len() == 16
-            && cram.len() == 64
-            && restored["cram"]["live"] == true
-            && cram[48..]
-                .iter()
-                .map(number)
-                .eq(words.iter().copied().map(Some)),
-        "restored Zema CRAM line 3 differs from extracted palette copy",
-    )?;
-    let mut targets = BTreeMap::new();
-    for target in array(&copy["affects"]["npc_sheets"])? {
-        let index = number(&target["npc_index"]).ok_or("invalid replacement resident index")?;
-        let sheet = target["to"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or("invalid replacement sheet")?;
-        require(
-            targets.insert(index, sheet).is_none(),
-            "duplicate replacement resident index",
-        )?;
-    }
-    require(
-        targets.keys().copied().collect::<BTreeSet<_>>() == active,
-        "replacement mapping must cover all seven active residents",
-    )?;
-    let mut sheets = BTreeMap::new();
-    for sheet in array(&restored["npc_sheets"])? {
-        let index = number(&sheet["index"]).ok_or("invalid captured resident index")?;
-        require(
-            sheets.insert(index, sheet["sheet"].as_str()).is_none(),
-            "duplicate captured resident index",
-        )?;
-    }
-    require(
-        sheets.keys().copied().collect::<BTreeSet<_>>() == active,
-        "captured sheets must cover exactly the seven active residents",
-    )?;
-    for (index, target) in &targets {
-        require(
-            sheets.get(index) == Some(&Some(*target)),
-            "resident has not taken its restored palette sheet",
-        )?;
-    }
-    captures.push(json!({"label":"zema-restored","path":capture(r, "zema-restored")?}));
-    Ok(
-        json!({"pass":true,"pages":50,"resident_sheets":7,"palette_copy":"0x051E56","cram_line":3,"frames":frames,"captures":captures}),
-    )
-}
-
 pub fn exchange(request: &Value) -> Result<Value> {
     match request["operation"].as_str() {
         Some("requests") => requests(&request["manifest"], request["tape_sha256"].as_str()),
@@ -713,7 +551,6 @@ pub fn exchange(request: &Value) -> Result<Value> {
             )?;
             Ok(json!({"pass":true}))
         }
-        Some("zema") => zema(&request["native"], &request["map"]),
         Some(operation) => {
             if let Some(rest) = operation.strip_prefix("ending-staff") {
                 ending_staff::STAFF.exchange(rest, request)

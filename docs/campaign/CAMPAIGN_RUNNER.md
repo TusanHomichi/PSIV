@@ -480,8 +480,8 @@ captured their required labels:
 ```sh
 python3 tools/verify_native_route.py --run-dir RUN --out OUT \
   --observations REQUESTS.json --pack runtime-pack
-python3 tools/native/verify_native_alarm.py OUT/native-tape
-python3 tools/native/verify_native_zema.py OUT/native-tape --pack runtime-pack
+rust/target/debug/psiv-native-verify alarm OUT/native-tape
+rust/target/debug/psiv-native-verify zema OUT/native-tape --pack runtime-pack
 ```
 
 The alarm comparator needs `alarm-out-1` through `alarm-out-8` and
@@ -494,16 +494,16 @@ input tape before accepting the requests, so changed pads cannot silently
 reuse old addresses.
 
 Observation request schemas, pinned tape SHA-256, result frames and capture-file
-identity, and the Zema state checks are owned by
-[`psiv-native-verify`](../../rust/psiv-native-verify/src/lib.rs). Build it under
-the build lock before the Python native entry points. The fast and full gates
-provision it once at Python-suite startup, before spawning workers; standalone
-validation remains read-only and never builds inside Godot. Standalone suite
-startup needs a build reservation; prepare the binary before entering a narrow
-Python or Godot holder. A stale local binary is
-rejected by a source-identity handshake. `PSIV_NATIVE_VERIFY_BINARY` selects an
-explicit packaged binary (as the Nix platform check does). Python retains
-Pillow image decoding and NumPy pixel comparisons.
+identity, and the standalone alarm, ORDER and Zema presentation verifiers
+(including PNG decoding and pixel comparisons through `psiv-compare`) are owned
+by [`psiv-native-verify`](../../rust/psiv-native-verify/src/lib.rs). Build it
+under the build lock before the Python native entry points. The fast and full
+gates provision it once at Python-suite startup, before spawning workers;
+standalone validation remains read-only and never builds inside Godot.
+Standalone suite startup needs a build reservation; prepare the binary before
+entering a narrow Python or Godot holder. A stale local binary is rejected by a
+source-identity handshake. `PSIV_NATIVE_VERIFY_BINARY` selects an explicit
+packaged binary (as the Nix platform check does).
 
 `tools/native/campaign_presentations.json` declares the 69 captures for a
 continuous New Game prefix through the BioPlant alarm. It pins the tape hash;
@@ -545,8 +545,8 @@ heavy -- rust/target/debug/psiv-campaign run build/presentation-prefix/route.jso
 heavy -- python3 tools/verify_native_route.py --run-dir build/presentation-prefix/run \
   --out build/presentation-prefix/native --pack runtime-pack \
   --observations tools/native/campaign_presentations.json
-python3 tools/native/verify_native_alarm.py build/presentation-prefix/native/native-tape
-python3 tools/native/verify_native_zema.py build/presentation-prefix/native/native-tape \
+rust/target/debug/psiv-native-verify alarm build/presentation-prefix/native/native-tape
+rust/target/debug/psiv-native-verify zema build/presentation-prefix/native/native-tape \
   --pack runtime-pack
 ```
 

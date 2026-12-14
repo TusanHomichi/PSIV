@@ -18,10 +18,13 @@ except ModuleNotFoundError:
 
 ROOT = Path(__file__).resolve().parents[1]
 INPUTS = (
+    "rust/psiv-native-verify/src/alarm.rs",
     "rust/psiv-native-verify/src/identity.rs", "rust/psiv-native-verify/src/lib.rs",
     "rust/psiv-native-verify/src/main.rs", "rust/psiv-native-verify/src/memory_verdict.rs",
     "rust/psiv-native-verify/src/native_rss.rs",
     "rust/psiv-native-verify/src/native_rss/bracket.rs",
+    "rust/psiv-native-verify/src/order.rs",
+    "rust/psiv-native-verify/src/zema.rs",
     "rust/psiv-native-verify/src/ending_credits.rs", "rust/psiv-native-verify/src/ending_staff.rs",
     "rust/psiv-native-verify/Cargo.toml", "rust/Cargo.toml", "rust/Cargo.lock",
     "rust-toolchain.toml",
