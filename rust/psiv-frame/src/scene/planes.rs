@@ -1,9 +1,18 @@
-//! Ordered scene pictures, panel backups and the dialogue flash clock.
-//! Reads never advance a clock or publish staged changes.
+//! Ordered scene pictures, panel backups, reusable plane composition and the
+//! dialogue flash clock. Reads never advance a clock or publish staged changes.
 //!
 //! `LoadSceneAsset` of a picture's cells stages it once the `LoadArt` its
 //! cells index has run; `DmaPlanes` shows what is staged; a plane redraw
 //! (`InitVramAndCram`, `ReloadMapChunks`: `RefreshPlaneFG`/`BG`) clears it.
+
+mod art;
+mod compose;
+
+pub use art::{IndexedSheet, PlaneResidency, SceneArt, SceneArtSource};
+pub use compose::{
+    OPENING_BACKGROUND_PATH, OPENING_BAND_HEIGHT, OPENING_DEFAULT_SCREEN_Y, OpeningPlane,
+    PlaneStatus, ScenePanels, ScenePictureLayer, parse_hex, stage_colour,
+};
 
 use psiv_core::{PresentationOp, SceneOp};
 
@@ -84,7 +93,7 @@ impl PicturePlane {
 }
 
 /// Retail panel backup stack and its DMA-visible snapshot.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct PanelStack {
     staged: Vec<u16>,
     visible: Vec<u16>,
@@ -94,6 +103,11 @@ impl PanelStack {
     /// Panels to draw in order, as of the most recent plane transfer.
     pub fn visible(&self) -> &[u16] {
         &self.visible
+    }
+
+    /// Panels currently staged for the next plane transfer.
+    pub fn staged(&self) -> &[u16] {
+        &self.staged
     }
 
     pub fn push(&mut self, id: u16) {

@@ -1,94 +1,75 @@
-//! The presentation pack: `presentation/panels.json` and the art it names.
+//! The presentation pack: `presentation/panels.json` and on-demand scene art
+//! loading.
 //!
-//! The manifest lists the panel planes, temporary objects and
-//! shopkeeper portrait the pack decoded; this module turns that file and the
-//! PNGs beside it into the texture tables the layer draws from. It decides no
-//! scene semantics: what is on screen is the runtime's op order.
+//! Startup registers compact manifest metadata only (panel IDs, paths, palette
+//! layouts, picture offsets and opening band path). Pixels are decoded lazily
+//! through [`SceneArtSource`] when a plane becomes visible and dropped once
+//! no longer shown. It decides no scene semantics: what is on screen is the
+//! runtime's op order.
 
-use std::collections::BTreeMap;
-
-use godot::classes::ImageTexture;
 use godot::prelude::*;
-use psiv_data::panel_manifest::PanelManifest;
-
-use super::picture::PictureAsset;
-use crate::pack_assets::PackAssets;
 use psiv_data::color::IndexLayout;
+use psiv_data::panel_manifest::{PanelManifest, PanelRecord, ScenePictureRecord};
+use psiv_frame::scene::planes::{OPENING_BACKGROUND_PATH, SceneArt, SceneArtSource, parse_hex};
+use psiv_frame::software::ArtError;
 
-/// Every table and image `presentation/panels.json` decodes to, in the shape
-/// the layer stores them. `None` and an empty table mean "the pack has no such
-/// record"; the caller keeps whatever it already had.
+use crate::pack_assets::PackAssets;
+use crate::plane::sheet;
+
+/// Compact manifest metadata read from `presentation/panels.json` without
+/// decoding any panel, picture or opening pixels up front.
 pub(super) struct SceneAssets {
     /// Oracle-measured top of the narration image band, when the manifest
     /// carries an opening background at all.
-    pub(super) opening_screen_y: Option<f32>,
-    pub(super) textures: BTreeMap<u16, Gd<ImageTexture>>,
-    /// Each panel's PNG and the lines its layers draw from, for the live
-    /// palette (`cram_art`); loaded on the panel's first draw.
-    pub(super) indexed_panels: BTreeMap<u16, (String, IndexLayout)>,
-    pub(super) opening_background: Option<Gd<ImageTexture>>,
-    /// The opening background's indexed PNG, drawn in the live palette
-    /// (`IndexLayout::Plane`) once one is known.
+    pub(super) opening_screen_y: Option<i32>,
+    /// Panel records whose PNG resolves in the active pack overlay.
+    pub(super) panels: Vec<PanelRecord>,
     pub(super) opening_background_path: Option<String>,
     pub(super) portrait_path: Option<String>,
-    /// The plane-A pictures, by the ROM address of their cells.
-    pub(super) pictures: BTreeMap<u32, PictureAsset>,
+    /// Plane-A scene picture records (retained even if their image is missing
+    /// so staging and map hiding keep retail behaviour).
+    pub(super) pictures: Vec<ScenePictureRecord>,
 }
 
 impl SceneAssets {
-    /// Loads the manifest and every pack image the layer draws.
+    /// Reads the manifest and collects compact metadata without decoding any
+    /// panel, picture or opening image bytes.
     pub(super) fn load(pack: &PackAssets) -> SceneAssets {
         let mut assets = SceneAssets {
             opening_screen_y: None,
-            textures: BTreeMap::new(),
-            indexed_panels: BTreeMap::new(),
-            opening_background: None,
+            panels: Vec::new(),
             opening_background_path: None,
             portrait_path: None,
-            pictures: BTreeMap::new(),
+            pictures: Vec::new(),
         };
         match pack.read_json::<PanelManifest>("presentation/panels.json") {
             Ok(manifest) => {
                 if let Some(opening) = &manifest.opening_background {
-                    assets.opening_screen_y = Some(opening.screen_y as f32);
+                    assets.opening_screen_y = Some(opening.screen_y);
                 }
                 for panel in manifest.panels {
-                    let layout = IndexLayout::Panel {
-                        a: IndexLayout::art_tile_line(panel.art_tile_a),
-                        b: IndexLayout::art_tile_line(panel.art_tile_b),
-                    };
-                    assets
-                        .indexed_panels
-                        .insert(panel.id, (panel.png.clone(), layout));
-                    if let Some(texture) = pack.load_texture(&panel.png) {
-                        assets.textures.insert(panel.id, texture);
+                    if pack.overlay().is_file(&panel.png) {
+                        assets.panels.push(panel);
                     } else {
                         godot_error!("scene panel {} failed to load: {}", panel.id, panel.png);
                     }
                 }
                 for picture in manifest.scene_pictures {
-                    let (Some(source), Some(art)) =
-                        (parse_hex(&picture.source_rom_addr), parse_hex(&picture.art))
-                    else {
+                    let Some(source) = parse_hex(&picture.source_rom_addr) else {
                         godot_error!("scene picture record unreadable: {picture:?}");
                         continue;
                     };
-                    let baked = pack.load_texture(&picture.png);
-                    if baked.is_none() {
+                    if parse_hex(&picture.art).is_none() {
+                        godot_error!("scene picture record unreadable: {picture:?}");
+                        continue;
+                    }
+                    if !pack.overlay().is_file(&picture.png) {
                         godot_error!(
                             "scene picture {source:#08x} failed to load: {}",
                             picture.png
                         );
                     }
-                    assets.pictures.insert(
-                        source,
-                        PictureAsset {
-                            art: (art, picture.tile_index()),
-                            screen_pos: (picture.screen_x, picture.screen_y),
-                            path: picture.png,
-                            baked,
-                        },
-                    );
+                    assets.pictures.push(picture);
                 }
                 for portrait in manifest.portraits {
                     if portrait.id == "shopkeeper_2" {
@@ -101,26 +82,46 @@ impl SceneAssets {
             }
         }
 
-        let background = "presentation/opening_background.png";
-        assets.opening_background = pack.load_texture(background);
-        if assets.opening_background.is_none() {
-            godot_error!("opening background failed to load: {background}");
+        if pack.overlay().is_file(OPENING_BACKGROUND_PATH) {
+            assets.opening_background_path = Some(OPENING_BACKGROUND_PATH.to_owned());
+        } else {
+            godot_error!("opening background failed to load: {OPENING_BACKGROUND_PATH}");
         }
-        assets.opening_background_path = Some(background.to_owned());
 
         assets
     }
 }
 
-fn parse_hex(value: &str) -> Option<u32> {
-    u32::from_str_radix(value.trim_start_matches("0x"), 16).ok()
+impl SceneArtSource for &PackAssets {
+    fn load_scene_art(
+        &mut self,
+        path: &str,
+        layout: IndexLayout,
+        prefer_live: bool,
+    ) -> Result<Option<SceneArt>, ArtError> {
+        match SceneArt::read_pack(self.overlay(), path, layout, prefer_live) {
+            Ok(art) => Ok(Some(art)),
+            Err(png_error) => {
+                // Preserve Godot's decoder fallback for non-PNG or non-8-bit/
+                // interlaced mod images while logging missing/broken art once
+                // per visibility span.
+                if self.resolve_path(path).is_some()
+                    && let Some(baked) = self.load_image(path).and_then(sheet)
+                {
+                    return Ok(Some(SceneArt::Baked(baked)));
+                }
+                godot_error!("scene art {path}: {png_error}");
+                Ok(None)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::cram_art::{CramState, IndexedPixels};
     use psiv_data::color::IndexLayout;
     use psiv_data::panel_manifest::{PanelManifest, TemporaryObjectRecord};
+    use psiv_frame::palette::{CramState, IndexedPixels};
 
     fn record(palette: &str) -> TemporaryObjectRecord {
         serde_json::from_str(&format!(
@@ -140,27 +141,30 @@ mod tests {
         };
         // Pixels: index 1, transparent index 0, index 2, and index 1 whose
         // alpha is zero (a hole in a partial sheet).
-        let mut pixels = IndexedPixels::new(layout, vec![1, 0, 2, 1], vec![255, 255, 255, 0]);
+        let mut pixels = IndexedPixels::new(layout, [[1, 255], [0, 255], [2, 255], [1, 0]]);
+        let mut rgba = [0; 16];
         let mut words = [0x0222; 64];
         words[49] = 0x000E;
         words[50] = 0x00E0;
         let mut cram = CramState::default();
         cram.update(true, &words, 1);
         let mut failures = Vec::new();
-        let first = pixels.recolor(&cram).unwrap_or_default();
+        assert!(pixels.recolor_into(&cram, &mut rgba).unwrap());
+        let first = rgba;
         if first[..12] != [238, 0, 0, 255, 0, 0, 0, 0, 0, 238, 0, 255] {
             failures.push("pixels must read line 3");
         }
         if first.get(12..16) != Some(&[0; 4][..]) {
             failures.push("a transparent pixel drew");
         }
-        if pixels.recolor(&cram).is_some() {
+        if pixels.recolor_into(&cram, &mut rgba).unwrap() {
             failures.push("redrew an unchanged revision");
         }
         words[49] = 0x0E00;
         cram.update(true, &words, 2);
-        let changed = pixels.recolor(&cram).unwrap_or_default();
-        if changed.get(..4) != Some(&[0, 0, 238, 255][..]) {
+        let redrawn = pixels.recolor_into(&cram, &mut rgba).unwrap();
+        let changed = rgba;
+        if !redrawn || changed[..4] != [0, 0, 238, 255] {
             failures.push("a CRAM revision did not recolour its line");
         }
         if changed.get(4..8) != Some(&[0; 4][..]) || changed.get(12..16) != Some(&[0; 4][..]) {
@@ -169,7 +173,7 @@ mod tests {
         words[33] = 0x0EEE;
         words[34] = 0x0EEE;
         cram.update(true, &words, 3);
-        if pixels.recolor(&cram).is_some() {
+        if pixels.recolor_into(&cram, &mut rgba).unwrap() {
             failures.push("another line changed the object");
         }
         failures
@@ -192,6 +196,10 @@ mod tests {
         );
         assert!(
             failures.contains(&"a CRAM revision did not recolour its line"),
+            "{failures:?}"
+        );
+        assert!(
+            failures.contains(&"another line changed the object"),
             "{failures:?}"
         );
     }

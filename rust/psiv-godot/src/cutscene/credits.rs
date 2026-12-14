@@ -10,7 +10,7 @@ use psiv_frame::{HEIGHT, WIDTH};
 use psiv_runtime::EndingCreditsView;
 
 use super::{CutsceneLayer, SCREEN};
-use crate::cram_art::CramState;
+use psiv_frame::palette::CramState;
 
 /// Godot-side texture buffer holding the latest composited credits frame.
 pub(super) struct CreditsSurface {

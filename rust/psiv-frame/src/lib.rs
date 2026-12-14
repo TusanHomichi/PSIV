@@ -18,7 +18,9 @@
 //! - [`title`]: the title art, menus, replay keyframes and fade levels,
 //! - [`software`]: the rasterizer for the title, observed field, observed
 //!   battle and dialogue, with explicit coverage for the parts it can draw,
-//! - [`scene`]: temporary actors, scene visibility, art and dialogue selection;
+//! - [`palette`]: shared CRAM line history and indexed RGBA8 recolouring;
+//! - [`scene`]: temporary actors, scene visibility, art, dialogue selection,
+//!   generic scene window and reusable scene panel/picture/opening planes;
 //! - [`map`]: the field map layer, the map's pictures at the camera through
 //!   the field's CRAM lines, with the picture and palette rules the shell's
 //!   map shader uses;
@@ -53,6 +55,7 @@ mod indexed;
 pub mod map;
 pub mod menu_font;
 pub mod overview;
+pub mod palette;
 pub mod scene;
 pub mod software;
 pub mod sprites;

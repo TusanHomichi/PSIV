@@ -172,6 +172,45 @@ impl Surface {
         self.copy(sheet, src, dest, false, None)
     }
 
+    /// Blit an entire sheet at `(x, y)` without scaling, clipping cleanly to
+    /// the 320×224 surface for any integer offset.
+    pub fn blit_at(&mut self, sheet: &Sheet, x: i32, y: i32) {
+        let bounds = sheet.bounds();
+        let x0 = i64::from(x);
+        let y0 = i64::from(y);
+        let vis_x0 = x0.max(0);
+        let vis_y0 = y0.max(0);
+        let vis_x1 = (x0 + i64::from(bounds.width)).min(WIDTH as i64);
+        let vis_y1 = (y0 + i64::from(bounds.height)).min(HEIGHT as i64);
+        if vis_x0 >= vis_x1 || vis_y0 >= vis_y1 {
+            return;
+        }
+        let w = (vis_x1 - vis_x0) as i32;
+        let h = (vis_y1 - vis_y0) as i32;
+        let src = Rect::new((vis_x0 - x0) as i32, (vis_y0 - y0) as i32, w, h);
+        let dest = Rect::new(vis_x0 as i32, vis_y0 as i32, w, h);
+        self.blit(sheet, src, dest)
+            .expect("clipped full-sheet blit is in bounds");
+    }
+
+    /// Repeat `sheet` across `dest`, clipping incomplete tiles at `dest`'s far
+    /// edges and clipping the result to the 320×224 surface.
+    pub fn blit_tiled(&mut self, sheet: &Sheet, dest: Rect) {
+        if dest.width <= 0 || dest.height <= 0 {
+            return;
+        }
+        for (src_y, dst_y, h) in tiled_spans(dest.y, dest.height, sheet.height, HEIGHT) {
+            for (src_x, dst_x, w) in tiled_spans(dest.x, dest.width, sheet.width, WIDTH) {
+                self.blit(
+                    sheet,
+                    Rect::new(src_x, src_y, w, h),
+                    Rect::new(dst_x, dst_y, w, h),
+                )
+                .expect("clipped tiled blit is in bounds");
+            }
+        }
+    }
+
     /// An unscaled sprite, optionally mirrored in its canvas and tinted
     /// with the four 8-bit modulation channels of an attack flash.
     pub(crate) fn sprite(
@@ -229,6 +268,38 @@ impl Surface {
         }
         Some(())
     }
+}
+
+// Visible 1D tile slices `(src_offset, dst_offset, span_len)` for repeating
+// `tile_len` across `[dest_start, dest_start + dest_len)` clipped to `[0, limit)`.
+fn tiled_spans(
+    dest_start: i32,
+    dest_len: i32,
+    tile_len: usize,
+    limit: usize,
+) -> impl Iterator<Item = (i32, i32, i32)> {
+    let start = i64::from(dest_start);
+    let len = i64::from(dest_len).max(0);
+    let tile = tile_len as i64;
+    let limit = limit as i64;
+    let vis_start = start.max(0);
+    let vis_end = (start + len).min(limit);
+    let range = if vis_start < vis_end {
+        let first = (vis_start - start) / tile;
+        let last = (vis_end - 1 - start) / tile;
+        first..last + 1
+    } else {
+        0..0
+    };
+    range.map(move |index| {
+        let offset = index * tile;
+        let tile_span = (offset + tile).min(len) - offset;
+        let dst = start + offset;
+        let clip_start = (-dst).max(0);
+        let clip_end = (dst + tile_span - limit).max(0);
+        let span = tile_span - clip_start - clip_end;
+        (clip_start as i32, (dst + clip_start) as i32, span as i32)
+    })
 }
 
 // Extracted tiles have binary alpha. Mod images can also have translucent
@@ -351,5 +422,55 @@ mod tests {
                 .unwrap();
         }
         assert!(plane.rgba().iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn blit_at_and_blit_tiled_clip_offsets_and_preserve_tile_phase() {
+        // 3x2 tile whose pixels encode (x, y) in R, G.
+        let pixels = vec![
+            10, 0, 1, 255, 20, 0, 1, 255, 30, 0, 1, 255, // row 0
+            10, 100, 2, 255, 20, 100, 2, 255, 30, 100, 2, 255, // row 1
+        ];
+        let tile = Sheet::from_rgba(3, 2, pixels).unwrap();
+        let mut plane = Surface::default();
+        // Negative origin shifts phase; far edges crop partial tiles.
+        plane.blit_tiled(&tile, Rect::new(-1, -1, 6, 4));
+        let at =
+            |plane: &Surface, x: usize, y: usize| plane.rgba().as_chunks::<4>().0[y * WIDTH + x];
+        // Screen (0..5, 0..3) maps to tile coordinates ((x + 1) % 3, (y + 1) % 2).
+        for y in 0..4 {
+            for x in 0..6 {
+                let expected = if x < 5 && y < 3 {
+                    let tx = (x + 1) % 3;
+                    let ty = (y + 1) % 2;
+                    [[10, 20, 30][tx], [0, 100][ty], (ty + 1) as u8, 255]
+                } else {
+                    [0, 0, 0, 0]
+                };
+                assert_eq!(at(&plane, x, y), expected, "tiled ({x}, {y})");
+            }
+        }
+        // Extreme offscreen offsets and empty rects draw nothing and never overflow.
+        plane.clear();
+        for rect in [
+            Rect::new(0, 0, 0, 10),
+            Rect::new(0, 0, 10, -1),
+            Rect::new(i32::MIN, 0, 100, 100),
+            Rect::new(i32::MAX, i32::MAX, 100, 100),
+            Rect::new(WIDTH as i32, 0, 16, 16),
+            Rect::new(0, HEIGHT as i32, 16, 16),
+        ] {
+            plane.blit_tiled(&tile, rect);
+        }
+        for (x, y) in [(i32::MIN, 0), (i32::MAX, 0), (-3, 0), (WIDTH as i32, 0)] {
+            plane.blit_at(&tile, x, y);
+        }
+        assert!(plane.rgba().iter().all(|&b| b == 0));
+
+        // Partial offscreen clip for blit_at keeps the visible corner.
+        plane.blit_at(&tile, -2, -1);
+        assert_eq!(at(&plane, 0, 0), [30, 100, 2, 255]);
+        assert_eq!(at(&plane, 1, 0), [0, 0, 0, 0]);
+        assert_eq!(at(&plane, 0, 1), [0, 0, 0, 0]);
     }
 }

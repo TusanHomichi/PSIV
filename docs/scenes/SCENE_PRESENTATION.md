@@ -13,14 +13,14 @@ The ordering contract is covered by
 `presentation_events_keep_scene_order_and_tick_boundaries` in
 `rust/psiv-runtime/src/suites/presentation_order.rs`.
 [Scene planes](../../rust/psiv-frame/src/scene/planes.rs) keep staged
-pictures and panel backups separate from what the last DMA made visible.
-The dialogue flash clock advances once per client tick, including the redraw
-that removes the overlay. Godot selects its tint and applies the reduced-flash
-setting. These operations determine visibility and duration. The client
-still draws the pixels.
+pictures and panel backups separate from what the last DMA made visible, and
+compose visible panels, plane-A pictures and the opening stage onto reusable
+320×224 surfaces that Godot uploads. The dialogue flash clock advances once per
+client tick, including the redraw that removes the overlay; Godot selects its
+tint and applies the reduced-flash setting.
 
-Run the ROM-free snapshot and transfer tests with
-`cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test scene_visibility --test scene_picture`
+Run the ROM-free snapshot, transfer and composition tests with
+`cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test scene_visibility --test scene_picture --test scene_planes`
 under the [build lock](../DEVELOPMENT.md#heavy-run-lock).
 
 ## Certified pairs
@@ -809,10 +809,12 @@ directly for the composited field surface:
 - the backdrop, CRAM word 0 (VDP register 7 `$8700`: palette 0, colour 0),
   as the renderer's clear colour.
 
-Sheets, temporary objects and panels keep each pixel's palette index
-(`psiv_data::color::index_png`) and are recoloured
-(`psiv_data::color::recolor`) when the words change, on the frame they are
-drawn (`rust/psiv-godot/src/cram_art.rs`). A map record without the 64-word
+Sheets, temporary objects and panels retain a palette index and alpha
+per pixel. [The shared palette](../../rust/psiv-frame/src/palette.rs)
+tracks the words and generation of each line an image uses. Two independent
+sessions can have the same generation and different colours. The client
+reuses its texture and uploads changed pixels on the next draw
+(`rust/psiv-godot/src/cram_art.rs`). A map record without the 64-word
 shadow is not live (`CramView::live`): every surface on it, the map's base,
 overlay, layout variant and patch atlas pictures included, draws its baked
 colours. The windows' art is baked in

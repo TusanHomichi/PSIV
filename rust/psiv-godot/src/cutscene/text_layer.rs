@@ -1,12 +1,13 @@
 //! RunText2 plane text for the opening and staff roll.
 
-use crate::cram_art::{CramState, IndexedArt, SharedCram};
+use crate::cram_art::{IndexedArt, SharedCram};
 use crate::plane::frame_rect;
 use godot::classes::{INode2D, ImageTexture, Node2D};
 use godot::prelude::*;
 use psiv_core::SceneOp;
 use psiv_data::color::IndexLayout;
 use psiv_data::{DialogueEntry, DialogueSet};
+use psiv_frame::palette::CramState;
 use psiv_frame::text_plane::{Ink, TextPlane};
 
 /// The opening crawl is a separate drawable child so its CRAM text ramp does

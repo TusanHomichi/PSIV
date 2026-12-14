@@ -150,6 +150,43 @@ matched with zero tolerance, including 24 partial fade samples that failed
 with fixed-function blending. The walk test also checks that a partial
 fade does not grant coverage outside the hall.
 
+## Scene panels, pictures and opening stage
+
+`psiv_frame::scene::planes` composes the three scene-picture planes onto
+reusable 320×224 RGBA surfaces shared with Godot's single plane upload:
+
+- `ScenePanels` composes the `PanelStack` in visible DMA order, tiling and
+  clipping each panel into `(0, 0, 320, 224)` with straight-alpha compositing.
+- `ScenePictureLayer` places the visible `PicturePlane` entry at its manifest
+  `(screen_x, screen_y)` offset without tiling, clipped to 320×224.
+- `OpeningPlane` fills the 320×224 stage with live CRAM word 0 (or black while
+  no palette is live) and tiles the opening background into
+  `(0, screen_y, 320, 128)`.
+
+Each plane registers compact metadata only (panel IDs, pack paths, palette
+layouts, picture offsets and opening band path — no eager pixel buffers at
+startup or while inactive) and loads pixels lazily through `SceneArtSource`
+(`PackOverlay` in engine-free code, with Godot's engine-format fallback for
+non-PNG or non-8-bit/interlaced mod images). Each visible image retains at most
+one pixel representation at a time: a live `IndexedSheet` when CRAM is live and
+the source is an 8-bit indexed PNG (`IndexLayout::Panel` for panels,
+`IndexLayout::Plane` for scene pictures and the opening background, preserving
+full 8-bit `tRNS` index alpha), or a baked straight-alpha `Sheet` when CRAM is
+unlit or a mod supplies a valid non-indexed image. Repeated draws skip I/O,
+decoding, recolouring and plane repaints when visible state and tracked CRAM
+lines are unchanged; transitioning panels (`dma`), replacing or clearing
+pictures, ending the opening (`end`), `destroy_all`, `invalidate` and
+reconfiguration immediately drop resident art and surfaces no longer needed by
+the visible stack while retaining still-visible panel IDs without reloading.
+These are individual scene planes, not whole-frame coverage: `Renderer::render`
+and `Renderer::render_field` still refuse active/panel scenes, and unrelated
+overlays, credits, field maps and unsupported scene effects remain separate.
+
+Run `cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test scene_planes`
+for the synthetic and sandbox checks (stack ordering, DMA boundaries, offsets
+and tiled clipping, live vs baked palette selection, error atomicity, bounded
+residency across many scenes, zero steady-state I/O/decoding and surface reuse).
+
 ## The generic scene window
 
 The scene window and the field menus share the frame tiles and the ordered
@@ -514,7 +551,7 @@ packed temporary sheets:
 - **Indexed strips on a live CRAM line (`0..4`)**: an 8-bit indexed PNG (colour
   type 3) draws through its sheet's CRAM line while CRAM is live (colour 0
   transparent), and draws its own PNG palette and `tRNS` alpha while CRAM is
-  unlit. Unlike `psiv-godot`'s `IndexedPixels::recolor_into` (which passes
+  unlit. Unlike `psiv_frame::palette::IndexedPixels::recolor_into` (which passes
   partial `tRNS` alpha through and turns indices `> 15` transparent),
   `psiv-frame` conservatively refuses partial `tRNS` alpha (`1..=254`) and
   opaque indices `> 15` on live-indexed strips rather than falling back to

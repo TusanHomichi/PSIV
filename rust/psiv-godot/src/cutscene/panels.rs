@@ -1,34 +1,33 @@
-//! The staged panel-plane stack, the palette effects that act on it and the
-//! red-flash overlay.
+//! The staged panel-plane stack, palette notifications and the red-flash
+//! overlay.
 //!
-//! `staged` mirrors the cartridge's panel stack and `visible` changes only on
-//! `DmaPlanes`, so a scene can build the next frame without exposing half of it
-//! for a single Godot draw. A panel draws from the field's live palette
-//! (`cram_art`): each layer's pixels on the line its art tile selects, so a
-//! palette record reaches the panel on the frame the runtime's CRAM model
-//! applies it. The file's baked colours draw only while no live palette is
-//! known.
+//! [`psiv_frame::scene::planes::ScenePanels`] owns the backup stack, DMA
+//! visibility, palette selection and tiled 320×224 composition. This bridge
+//! forwards scene ops and uploads the single composed plane texture.
 
-use godot::classes::ImageTexture;
 use godot::prelude::*;
 
-use crate::cram_art::{IndexedArt, SharedCram};
+use crate::cram_art::SharedCram;
 
 use super::{CutsceneLayer, SCREEN};
 
 impl CutsceneLayer {
-    /// Draws the panels the last `DmaPlanes` made visible.
+    /// Draws the composed panel plane for the last `DmaPlanes`.
     pub(super) fn draw_planes(&mut self) {
-        let visible = self.panels.visible().to_vec();
-        for id in visible {
-            let live = self.live_panel(id);
-            if let Some(texture) = live.or_else(|| self.textures.get(&id).cloned()) {
-                self.base_mut().draw_texture_rect(
-                    &texture,
-                    Rect2::new(Vector2::ZERO, SCREEN),
-                    true,
-                );
-            }
+        let texture = {
+            let cram = self.cram.as_ref().map(|c| c.borrow());
+            let status = match self.panels.sync(cram.as_deref(), &self.pack_assets) {
+                Ok(status) => status,
+                Err(error) => {
+                    godot_error!("scene panels: {error}");
+                    self.panel_texture.invalidate();
+                    return;
+                }
+            };
+            self.panel_texture.sync(status, "scene panels")
+        };
+        if let Some(texture) = texture {
+            self.base_mut().draw_texture(&texture, Vector2::ZERO);
         }
     }
 
@@ -40,7 +39,7 @@ impl CutsceneLayer {
         self.cram = Some(cram);
     }
 
-    /// The live palette changed: redraw any visible panel or picture in it.
+    /// The live palette changed: redraw any visible panel, picture or opening.
     pub(crate) fn palette_changed(&mut self) {
         if let Some(text) = self.text_layer.as_mut() {
             text.bind_mut().refresh();
@@ -51,32 +50,13 @@ impl CutsceneLayer {
         if self.picture_visible() {
             self.sync_picture();
         }
-        if self.opening_visible {
+        if self.opening.visible() {
             self.base_mut().queue_redraw();
         }
     }
 
-    /// Panel `id` in the live palette, its indices read on its first draw;
-    /// `None` while no live palette is known or the indices did not load.
-    fn live_panel(&mut self, id: u16) -> Option<Gd<ImageTexture>> {
-        let cram = self.cram.clone()?;
-        let cram = cram.borrow();
-        if !cram.live() {
-            return None;
-        }
-        if !self.panel_art.contains_key(&id) {
-            let art = self
-                .indexed_panels
-                .get(&id)
-                .and_then(|(rel, layout)| IndexedArt::load(&self.pack_assets, rel, *layout));
-            self.panel_art.insert(id, art);
-        }
-        self.panel_art.get_mut(&id)?.as_mut()?.texture(&cram)
-    }
-
     pub(crate) fn panel_create(&mut self, id: u16) {
-        if self.textures.contains_key(&id) {
-            self.panels.push(id);
+        if self.panels.create(id) {
             godot_print!("scene panel staged: {id:#05x}");
         } else {
             godot_error!("scene panel {id:#05x} is not decoded in the runtime pack");
@@ -84,7 +64,7 @@ impl CutsceneLayer {
     }
 
     pub(crate) fn panel_destroy_last(&mut self) {
-        match self.panels.pop() {
+        match self.panels.destroy_last() {
             Some(id) => godot_print!("scene panel destroyed: last {id:#05x}"),
             None => {
                 godot_warn!("Panel_Destroy stack underflow: no staged panel");
@@ -120,7 +100,7 @@ impl CutsceneLayer {
     }
 
     pub(crate) fn panel_destroy_all(&mut self) {
-        self.panels.clear();
+        self.panels.destroy_all();
         let visible = self.shows_anything();
         self.base_mut().set_visible(visible);
         self.base_mut().queue_redraw();
@@ -153,7 +133,7 @@ impl CutsceneLayer {
         self.text_layer
             .as_ref()
             .is_some_and(|text| text.is_visible())
-            || self.opening_visible
+            || self.opening.visible()
             || self.credits_visible()
             || self.window.visible()
             || !self.panels.visible().is_empty()
