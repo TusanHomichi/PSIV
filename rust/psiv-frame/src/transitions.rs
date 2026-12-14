@@ -78,6 +78,25 @@ impl TransitionVisual {
         }))
     }
 
+    /// Whether this visual opaquely fills every pixel of the 320x224 retail
+    /// surface, completely occluding all lower layers.
+    #[must_use]
+    pub(crate) const fn is_opaque_full_screen(self) -> bool {
+        if self.level != PALETTE_LEVELS {
+            return false;
+        }
+        match self.geometry {
+            TransitionGeometry::Full => true,
+            TransitionGeometry::Band(rect) => {
+                rect.x <= 0
+                    && rect.y <= 0
+                    && rect.x.saturating_add(rect.width) >= WIDTH as i32
+                    && rect.y.saturating_add(rect.height) >= HEIGHT as i32
+            }
+            TransitionGeometry::Wipe(_) => false,
+        }
+    }
+
     /// The geometry and palette level on an unscaled retail surface.
     pub(crate) fn draw(self, frame: &mut crate::Frame) {
         let colour = match self.color {

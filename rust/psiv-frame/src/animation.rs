@@ -526,6 +526,7 @@ impl FieldAnimation {
                 SceneOp::JobBoard(_)
                 | SceneOp::PlaySound(_)
                 | SceneOp::SetDialogueTree(_)
+                | SceneOp::SetDialogueTreeById(_)
                 | SceneOp::WaitFrames(_)
                 | SceneOp::Presentation(PresentationOp::PlaceNameWindow) => false,
                 SceneOp::CreateFieldObject { .. } | SceneOp::Object(ObjectOp::Spawn { .. }) => {

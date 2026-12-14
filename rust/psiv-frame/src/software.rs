@@ -18,6 +18,7 @@
 //! What the slice cannot draw it refuses ([`Unsupported`]) or leaves
 //! uncovered ([`Frame::covered`]); it never draws a guess.
 
+mod above_windows;
 mod overlays;
 
 use std::collections::BTreeMap;
@@ -39,7 +40,7 @@ use crate::window::{
     WINDOW_LINE, WINDOW_LINE_ROM, WindowLine, pack_window_atlas, role_specs, strip_cell,
 };
 
-pub(crate) use self::overlays::refuse_field_layer;
+pub(crate) use self::overlays::{FieldLayerGate, refuse_field_layer_with_gate};
 
 /// Art the rasterizer cannot draw, or a pack it cannot load.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -322,10 +323,12 @@ impl Renderer {
     /// Composes an observed field with live sprite playback, fades, the
     /// dialogue window, shop/inn, Hunter's Guild board, ship destination
     /// screen (including post-reload landing place names), overworld planet
-    /// map, camp menu and display state. Drawing never steps the clock. Use
-    /// [`Frame::covered`] even when the draw succeeds. An opaque cover, full
-    /// screen display or menu window resolves the pixels it hides, while a
-    /// partial fade or transparent window gap preserves coverage.
+    /// map, camp menu, display state and observed pre-load
+    /// `CoverPlane::AboveWindows` battle entry bands and screens. Drawing
+    /// never steps the clock. Use [`Frame::covered`] even when the draw
+    /// succeeds. An opaque cover, full screen display, band or menu window
+    /// resolves the pixels it hides, while a partial fade, partial band over
+    /// unmodeled scene planes or transparent window gap preserves coverage.
     ///
     /// # Errors
     ///

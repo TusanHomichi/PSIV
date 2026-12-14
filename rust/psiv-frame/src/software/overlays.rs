@@ -22,11 +22,23 @@ use crate::window::{
     GUILD_CLOSED_LINE, GUILD_DONE_LINE, Quad, WINDOW_LINE, WindowLine, rasterize, unlit_line,
 };
 
-use super::{CampAssets, Renderer, Unsupported, refuse_unsupported};
+use super::{CampAssets, Renderer, Unsupported, above_windows, refuse_unsupported};
 
-/// Refuses modes and overlays that never belong to the observed field path.
-fn refuse_always_unsupported(session: &Session) -> Result<(), Unsupported> {
-    let runtime = session.runtime();
+/// Whether a field-layer check is for a standalone layer draw or for the field
+/// plane underneath a reconciled partial `CoverPlane::AboveWindows` band
+/// inside [`Renderer::render_field`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FieldLayerGate {
+    /// Standalone `map_layer`, `field_layer`, `field_sprites`, `FieldCanvas`,
+    /// or `render_field` without an active `AboveWindows` band.
+    Standard,
+    /// Underlying field layer composed beneath an already-reconciled partial
+    /// `CoverPlane::AboveWindows` band inside [`Renderer::render_field`].
+    UnderAboveWindowsBand,
+}
+
+/// Refuses modes that never belong to the observed field path.
+fn refuse_non_field_modes(session: &Session) -> Result<(), Unsupported> {
     let modes = [
         (session.title().is_some(), "title"),
         (session.game_over_active(), "game over"),
@@ -35,6 +47,13 @@ fn refuse_always_unsupported(session: &Session) -> Result<(), Unsupported> {
     if let Some((_, mode)) = modes.into_iter().find(|(active, _)| *active) {
         return Err(Unsupported::Mode(mode));
     }
+    Ok(())
+}
+
+/// Refuses modes and overlays that never belong to a standalone field layer.
+fn refuse_always_unsupported(session: &Session) -> Result<(), Unsupported> {
+    refuse_non_field_modes(session)?;
+    let runtime = session.runtime();
     let overlays = [
         (
             runtime.event_battle_entry_band().is_some(),
@@ -83,9 +102,10 @@ fn is_clean_field_scene(session: &Session, anim: &FieldAnimation) -> bool {
 /// scenes, shop, job board, destination, world map and flight are all refused.
 /// Observed fields (`animation == Some(_)`) also allow field-underneath shop,
 /// clean guild-board scenes and post-`FieldReload` landing arrival windows.
-pub(crate) fn refuse_field_layer(
+pub(crate) fn refuse_field_layer_with_gate(
     session: &Session,
     animation: Option<&FieldAnimation>,
+    gate: FieldLayerGate,
 ) -> Result<(), Unsupported> {
     let Some(anim) = animation else {
         refuse_unsupported(session, true)?;
@@ -96,7 +116,19 @@ pub(crate) fn refuse_field_layer(
         }
         return Ok(());
     };
-    refuse_always_unsupported(session)?;
+    let runtime = session.runtime();
+    match gate {
+        FieldLayerGate::Standard => refuse_always_unsupported(session)?,
+        FieldLayerGate::UnderAboveWindowsBand => {
+            refuse_non_field_modes(session)?;
+            let Some(visual) = above_windows::resolve(runtime, anim.display.transition())? else {
+                return Err(Unsupported::Overlay("a battle entry cover"));
+            };
+            if visual.is_opaque_full_screen() {
+                return Err(Unsupported::Overlay("a battle's entry screen"));
+            }
+        }
+    }
     let arrival = arrival_label(session)?;
     if session.destination_view().is_some() {
         return Err(Unsupported::Mode("destination menu"));
@@ -109,14 +141,17 @@ pub(crate) fn refuse_field_layer(
             "a faulted scene with retained visibility",
         ));
     }
-    let runtime = session.runtime();
     if runtime.scene_active() {
         let panel_cutscene = runtime
             .scene_event()
             .is_some_and(|event| event.0 & 0x8000 != 0);
         let clean = is_clean_field_scene(session, anim);
         let allowed = (session.job_board_view().is_some() && !panel_cutscene && clean)
-            || (arrival.is_some() && anim.field_reloaded && clean);
+            || (arrival.is_some() && anim.field_reloaded && clean)
+            || (gate == FieldLayerGate::UnderAboveWindowsBand
+                && !panel_cutscene
+                && clean
+                && !anim.scene_window);
         if !allowed {
             return Err(Unsupported::Overlay(if panel_cutscene {
                 "a panel cutscene"
@@ -130,7 +165,8 @@ pub(crate) fn refuse_field_layer(
 
 /// Composes an observed field with live sprite playback, covers, dialogue,
 /// shop/inn, destination (including post-reload landing place names), world
-/// map, guild board, camp menu and the VDP display-off state.
+/// map, guild board, camp menu, VDP display-off state and observed pre-load
+/// `CoverPlane::AboveWindows` battle entry covers.
 pub(super) fn render_field(
     renderer: &Renderer,
     field: &AnimatedField<'_>,
@@ -140,22 +176,24 @@ pub(super) fn render_field(
     let runtime = session.runtime();
     let anim = field.animation;
 
-    refuse_always_unsupported(session)?;
+    refuse_non_field_modes(session)?;
     let cover = anim.display.transition();
-    // An entry cover can draw above even the disabled-display backdrop.
-    if cover.is_some_and(|cover| cover.kind().plane() == CoverPlane::AboveWindows) {
-        return Err(Unsupported::Overlay("a battle entry cover"));
-    }
+    let above_windows = above_windows::resolve(runtime, cover)?;
+    let lower_cover = cover.filter(|cover| cover.kind().plane() != CoverPlane::AboveWindows);
+
     let arrival = arrival_label(session)?;
     if anim.faulted {
         return Err(Unsupported::Overlay(
             "a faulted scene with retained visibility",
         ));
     }
-    if anim.scene_window {
-        return Err(Unsupported::Overlay(
-            "active or retained scene presentation",
-        ));
+
+    // Full-screen opaque `CoverPlane::AboveWindows` (`z_index = 1100`, e.g.,
+    // `TransitionKind::Screen`) completely occludes every lower layer,
+    // including active/panel scenes, windows (`z = 1000`) and `display_off`
+    // (`z = 1001`).
+    if let Some(visual) = above_windows.filter(|visual| visual.is_opaque_full_screen()) {
+        return Ok(above_windows::apply(Frame::new(), Some(visual)));
     }
 
     let dest = DestinationState::from_session(session);
@@ -169,28 +207,40 @@ pub(super) fn render_field(
     let has_job_board_visible = job_board_visible(session.job_board_view());
     let has_camp = session.camp_view().is_some();
 
-    if runtime.scene_active() {
-        let panel_cutscene = runtime
-            .scene_event()
-            .is_some_and(|event| event.0 & 0x8000 != 0);
-        let clean = is_clean_field_scene(session, anim);
-        let allowed = has_destination_page
-            || (has_job_board_mode && !panel_cutscene && clean)
-            || (has_arrival && anim.field_reloaded && clean);
-        if !allowed {
-            return Err(Unsupported::Overlay(if panel_cutscene {
-                "a panel cutscene"
-            } else {
-                "active or retained scene presentation"
-            }));
+    let panel_cutscene = runtime
+        .scene_event()
+        .is_some_and(|event| event.0 & 0x8000 != 0);
+    let clean = is_clean_field_scene(session, anim);
+    let clean_field_scene = !panel_cutscene && clean;
+
+    // Without an `AboveWindows` cover, preserve the existing strict scene
+    // refusals before `display_off` and lower layers.
+    if above_windows.is_none() {
+        if anim.scene_window {
+            return Err(Unsupported::Overlay(
+                "active or retained scene presentation",
+            ));
+        }
+        if runtime.scene_active() {
+            let allowed = has_destination_page
+                || (has_job_board_mode && clean_field_scene)
+                || (has_arrival && anim.field_reloaded && clean);
+            if !allowed {
+                return Err(Unsupported::Overlay(if panel_cutscene {
+                    "a panel cutscene"
+                } else {
+                    "active or retained scene presentation"
+                }));
+            }
         }
     }
 
-    // `DISPLAY_OFF_Z = 1001` sits above every z-index 1000 field display.
+    // `DISPLAY_OFF_Z = 1001` sits above every z-index 1000 field display and
+    // below `CoverPlane::AboveWindows` (`z_index = 1100`).
     if let Some(rgb) = display_off_colour(runtime.cram()) {
         let mut frame = Frame::new();
         frame.fill(rgb);
-        return Ok(frame);
+        return Ok(above_windows::apply(frame, above_windows));
     }
 
     if anim.display.poison_flash() {
@@ -211,7 +261,7 @@ pub(super) fn render_field(
         }
         let mut frame = Frame::new();
         frame.fill([255, 0, 0]);
-        return Ok(frame);
+        return Ok(above_windows::apply(frame, above_windows));
     }
 
     let modal_count = usize::from(has_shop)
@@ -231,25 +281,45 @@ pub(super) fn render_field(
     }
 
     // Full-screen opaque z-index 1000 displays completely occlude the field
-    // and any lower scene or transition covers.
+    // and any lower scene or transition covers, while sitting below
+    // `CoverPlane::AboveWindows` (`z_index = 1100`).
     if let Some((view, picture)) = dest.page {
-        return render_destination_page(renderer, session, view, picture, arrival);
+        let frame = render_destination_page(renderer, session, view, picture, arrival)?;
+        return Ok(above_windows::apply(frame, above_windows));
     }
     if let Some(view) = session.world_map_view() {
-        return render_world_map(renderer, session, &view, pack);
+        let frame = render_world_map(renderer, session, &view, pack)?;
+        return Ok(above_windows::apply(frame, above_windows));
     }
 
-    // Field-underneath path in `psiv-godot`'s `Field::ready()` z-index 1000
-    // child order: Dialogue -> Shop -> Destination arrival -> JobBoard -> Camp.
-    let mut frame = Frame::from_layer(field.field_layer(pack)?);
-    if let Some(visual) = cover.and_then(|cover| cover.visual()) {
+    // Field-underneath path in `psiv-godot`'s `Field::ready()` z-index order:
+    // Field (`z = 5`) -> lower covers (`z = 25`/`600`) ->
+    // Dialogue -> Shop -> Destination arrival -> JobBoard -> Camp (`z = 1000`) ->
+    // `CoverPlane::AboveWindows` (`z = 1100`).
+    //
+    // Under a partial `AboveWindows` band, if unmodeled scene/cutscene planes
+    // (`z = 550`) sit below `z = 1000`, leave those lower pixels uncovered
+    // rather than guessing them; opaque windows (`z = 1000`) and the band
+    // (`z = 1100`) still cover only their own pixels.
+    let mut frame = if above_windows.is_some() {
+        let can_draw_field = !anim.scene_window && (!runtime.scene_active() || clean_field_scene);
+        if can_draw_field {
+            Frame::from_layer(field.field_layer_under_above_windows(pack)?)
+        } else {
+            Frame::new()
+        }
+    } else {
+        Frame::from_layer(field.field_layer(pack)?)
+    };
+    if let Some(visual) = lower_cover.and_then(crate::transitions::Transition::visual) {
         visual.draw(&mut frame);
     }
     let frame = renderer.with_dialogue(session, frame)?;
     let frame = render_shop(renderer, session, pack, frame)?;
     let frame = render_destination_arrival(renderer, session, arrival, frame)?;
     let frame = render_job_board(renderer, session, frame)?;
-    render_camp(renderer, session, frame)
+    let frame = render_camp(renderer, session, frame)?;
+    Ok(above_windows::apply(frame, above_windows))
 }
 
 fn camp_assets(renderer: &Renderer) -> Result<&CampAssets, Unsupported> {

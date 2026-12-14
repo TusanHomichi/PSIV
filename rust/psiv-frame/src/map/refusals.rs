@@ -6,7 +6,7 @@ use psiv_data::{MapUpdate, UpdateProgram};
 use psiv_runtime::{EffectOutcome, MapUpdateView, Runtime, Session};
 
 use crate::animation::FieldAnimation;
-use crate::software::{Unsupported, refuse_field_layer};
+use crate::software::{FieldLayerGate, Unsupported, refuse_field_layer_with_gate};
 
 /// Refuses a map effect or camera state that the map pictures cannot represent,
 /// used by strict verification draws and checked as a coverage gate by live
@@ -44,7 +44,15 @@ pub(crate) fn field_map_refusal(
     session: &Session,
     animation: Option<&FieldAnimation>,
 ) -> Result<(), Unsupported> {
-    refuse_field_layer(session, animation)?;
+    field_map_refusal_with_gate(session, animation, FieldLayerGate::Standard)
+}
+
+pub(crate) fn field_map_refusal_with_gate(
+    session: &Session,
+    animation: Option<&FieldAnimation>,
+    gate: FieldLayerGate,
+) -> Result<(), Unsupported> {
+    refuse_field_layer_with_gate(session, animation, gate)?;
     let runtime = session.runtime();
     if !runtime.cram().display {
         return Err(Unsupported::Overlay("the backdrop of a blanked display"));
