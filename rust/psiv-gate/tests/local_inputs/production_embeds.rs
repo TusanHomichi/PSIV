@@ -537,3 +537,107 @@ mod broken_mod;
         "expected unparseable source finding, got {found:#?}"
     );
 }
+
+#[test]
+fn embed_conditional_path_missing_and_present_paired_controls() {
+    // Paired positive controls: existing conditional targets (with or without
+    // a default module) and a test-only conditional path whose target is absent.
+    let clean = scratch_dir("li-embed-cond-path-ok");
+    let clean_root = clean.path();
+    write_file(
+        clean_root,
+        "rust/psiv-pack/src/lib.rs",
+        r#"
+#[cfg_attr(unix, path = "ok_unix.rs")]
+mod ok_with_default;
+
+#[cfg_attr(unix, path = "pair_unix.rs")]
+#[cfg_attr(windows, path = "pair_win.rs")]
+mod ok_pair_no_default;
+
+#[cfg_attr(test, path = "missing_test_only.rs")]
+mod test_only_missing_path;
+"#,
+    );
+    for file in [
+        "rust/psiv-pack/src/ok_unix.rs",
+        "rust/psiv-pack/src/ok_with_default.rs",
+        "rust/psiv-pack/src/pair_unix.rs",
+        "rust/psiv-pack/src/pair_win.rs",
+        "rust/psiv-pack/src/test_only_missing_path.rs",
+    ] {
+        write_file(clean_root, file, "pub const OK: u8 = 1;\n");
+    }
+    assert_eq!(
+        find_unkeyed_embeds(
+            clean_root,
+            &["rust/psiv-pack".to_owned()],
+            &["rust/psiv-pack"]
+        ),
+        Vec::<String>::new()
+    );
+
+    // Paired negative controls: missing conditional `#[path]` is reported even
+    // when the default module or another conditional/unconditional target exists,
+    // while still auditing existing default and conditional targets.
+    let bad = scratch_dir("li-embed-cond-path-bad");
+    let bad_root = bad.path();
+    write_file(bad_root, "docs/default_embed.md", "x\n");
+    write_file(bad_root, "docs/cond_embed.md", "x\n");
+    write_file(
+        bad_root,
+        "rust/psiv-pack/src/lib.rs",
+        r#"
+#[cfg_attr(unix, path = "missing_unix.rs")]
+mod with_default;
+
+#[cfg_attr(unix, path = "present_unix.rs")]
+#[cfg_attr(windows, path = "missing_win.rs")]
+mod partial_pair;
+
+#[cfg_attr(unix, path = "missing_alt.rs")]
+mod missing_and_unkeyed;
+
+#[cfg_attr(not(test), path = "prod_base.rs")]
+#[cfg_attr(unix, path = "missing_extra.rs")]
+mod combined_paths;
+
+#[cfg_attr(unix, path = "unkeyed_cond.rs")]
+mod clean_default;
+"#,
+    );
+    for file in [
+        "rust/psiv-pack/src/with_default.rs",
+        "rust/psiv-pack/src/present_unix.rs",
+        "rust/psiv-pack/src/prod_base.rs",
+        "rust/psiv-pack/src/clean_default.rs",
+    ] {
+        write_file(bad_root, file, "pub const OK: u8 = 1;\n");
+    }
+    write_file(
+        bad_root,
+        "rust/psiv-pack/src/missing_and_unkeyed.rs",
+        "const E: &str = include_str!(\"../../../docs/default_embed.md\");\n",
+    );
+    write_file(
+        bad_root,
+        "rust/psiv-pack/src/unkeyed_cond.rs",
+        "const E: &str = include_str!(\"../../../docs/cond_embed.md\");\n",
+    );
+
+    assert_eq!(
+        find_unkeyed_embeds(
+            bad_root,
+            &["rust/psiv-pack".to_owned()],
+            &["rust/psiv-pack"]
+        ),
+        vec![
+            "rust/psiv-pack/src/lib.rs: unresolved module combined_paths (missing_extra.rs)",
+            "rust/psiv-pack/src/lib.rs: unresolved module missing_and_unkeyed (missing_alt.rs)",
+            "rust/psiv-pack/src/lib.rs: unresolved module partial_pair (missing_win.rs)",
+            "rust/psiv-pack/src/lib.rs: unresolved module with_default (missing_unix.rs)",
+            "rust/psiv-pack/src/missing_and_unkeyed.rs: ../../../docs/default_embed.md",
+            "rust/psiv-pack/src/unkeyed_cond.rs: ../../../docs/cond_embed.md",
+        ]
+    );
+}

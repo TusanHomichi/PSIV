@@ -505,6 +505,39 @@ fn fenced_block_boundaries_come_from_the_markdown_parser() {
 }
 
 #[test]
+fn unclosed_indented_and_container_fences_at_eof_are_rejected() {
+    for block in [
+        "  ```bash\n  cargo test\n  ",
+        "   ```bash\n   cargo test\n   ",
+        "  ```bash\n  ",
+        "```bash\ncargo test\n   ",
+        "> ```bash\n> cargo test\n>",
+        "> ~~~bash\n> cargo test\n>   ",
+        "- ```bash\n  cargo test\n  ",
+        "  ````bash\n  cargo test\n  ```\n  ",
+    ] {
+        let doc = format!("## Run checks\n\n{block}");
+        let err = run_checks_blocks(&doc).unwrap_err();
+        assert!(err.contains("is unclosed"), "{block:?}: {err}");
+    }
+    for block in [
+        "  ```bash\n  cargo test\n  ```",
+        "   ```bash\n   cargo test\n   ```  ",
+        "> ```bash\n> cargo test\n> ```",
+        "> ~~~bash\n> cargo test\n> ~~~~  ",
+        "- ```bash\n  cargo test\n  ```",
+        "  ````bash\n  cargo test\n  ````",
+    ] {
+        let doc = format!("## Run checks\n\n{block}");
+        assert_eq!(
+            run_checks_blocks(&doc).unwrap(),
+            [vec!["cargo test"]],
+            "{block:?}"
+        );
+    }
+}
+
+#[test]
 fn invalid_or_incomplete_inventory_is_rejected() {
     let dev = committed(DEVELOPMENT);
 

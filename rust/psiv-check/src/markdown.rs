@@ -129,6 +129,44 @@ fn end_of(tag: &Tag) -> TagEnd {
     tag.to_end()
 }
 
+/// Whether the final line in `range` (starting at `last_line_start`) closes
+/// the fenced block that opened at `range.start`.
+///
+/// `pulldown-cmark` starts a fenced block at its first opening fence byte and
+/// ends a closed block right after the closing fence run and any trailing
+/// spaces. On an unclosed block whose final EOF line carries only container
+/// prefixes or stripped indentation, `range.end` can advance onto that line
+/// without emitting body text for it.
+fn has_closing_fence(text: &str, range: &Range<usize>, last_line_start: usize) -> bool {
+    let bytes = text.as_bytes();
+    let Some(open) = bytes.get(range.start..range.end) else {
+        return false;
+    };
+    let Some(marker) = open.first().copied().filter(|&b| matches!(b, b'`' | b'~')) else {
+        return false;
+    };
+    let open_len = open.iter().take_while(|&&b| b == marker).count();
+    if open_len < 3 {
+        return false;
+    }
+    let Some(tail) = bytes.get(last_line_start..range.end) else {
+        return false;
+    };
+    let Some(end) = tail
+        .iter()
+        .rposition(|&b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+    else {
+        return false;
+    };
+    let trimmed = &tail[..=end];
+    let close_len = trimmed.iter().rev().take_while(|&&b| b == marker).count();
+    if close_len < open_len {
+        return false;
+    }
+    let prefix = &trimmed[..trimmed.len() - close_len];
+    prefix.iter().all(|&b| matches!(b, b' ' | b'\t' | b'>'))
+}
+
 impl Document {
     /// `text` parsed.
     pub fn parse(text: &str) -> Self {
@@ -170,9 +208,11 @@ impl Document {
                 Event::End(TagEnd::CodeBlock) if fence.is_some() => {
                     if let Some((mut done, range, body_end)) = fence.take() {
                         let last = line_of(range.end.saturating_sub(1).max(range.start));
-                        // CommonMark accepts unclosed blocks. Only an explicit
-                        // fence extends the block past the opening and body.
-                        done.closed = last > body_end;
+                        // CommonMark accepts unclosed blocks, and `pulldown-cmark`
+                        // can extend an unclosed span onto a trailing indented or
+                        // container-only EOF line without emitting body text.
+                        done.closed =
+                            last > body_end && has_closing_fence(text, &range, starts[last - 1]);
                         document.fenced.extend(done.line..=last);
                         document.fences.push(done);
                     }
@@ -478,6 +518,43 @@ mod tests {
             }]
         );
         assert_eq!(document.fenced, (1..=5).collect());
+    }
+
+    #[test]
+    fn indented_and_container_fences_distinguish_closed_from_eof_prefixes() {
+        for unclosed in [
+            "  ```bash\n  cmd\n  ",
+            "   ```bash\n   cmd\n   ",
+            "  ```bash\n  ",
+            "```bash\ncmd\n   ",
+            "> ```bash\n> cmd\n>",
+            "> ~~~bash\n> cmd\n>   ",
+            "> > ```bash\n> > cmd\n> > ",
+            "- ```bash\n  cmd\n  ",
+            "  ````bash\n  cmd\n  ```\n  ",
+            "  ~~~bash\n  cmd\n  ```\n  ",
+        ] {
+            let document = Document::parse(unclosed);
+            assert_eq!(document.fences.len(), 1, "{unclosed:?}");
+            assert!(
+                !document.fences[0].closed,
+                "expected unclosed: {unclosed:?}"
+            );
+        }
+        for closed in [
+            "  ```bash\n  cmd\n  ```",
+            "  ```bash\n  cmd\n  ```  ",
+            "  ```bash\n  cmd\n  ````  \r\n",
+            "  ```bash\n  ```",
+            "   ~~~bash\n   cmd\n~~~",
+            "> ```bash\n> cmd\n> ```",
+            "> > ~~~bash\n> > cmd\n> > ~~~~  \n",
+            "- ```bash\n  cmd\n  ```",
+        ] {
+            let document = Document::parse(closed);
+            assert_eq!(document.fences.len(), 1, "{closed:?}");
+            assert!(document.fences[0].closed, "expected closed: {closed:?}");
+        }
     }
 
     #[test]

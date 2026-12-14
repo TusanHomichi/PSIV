@@ -295,6 +295,7 @@ impl<'ast> Visit<'ast> for FileScanner<'_, '_> {
                     paths
                         .unconditional
                         .iter()
+                        .chain(&paths.conditional)
                         .map(|p| attr_base.join(p))
                         .collect()
                 } else if !paths.conditional.is_empty() {
@@ -318,8 +319,8 @@ impl<'ast> Visit<'ast> for FileScanner<'_, '_> {
                 }
             }
             None => {
-                if !paths.unconditional.is_empty() {
-                    for p in &paths.unconditional {
+                if !paths.unconditional.is_empty() || !paths.conditional.is_empty() {
+                    for p in paths.unconditional.iter().chain(&paths.conditional) {
                         if !self.enqueue_module(attr_base.join(p), true, &mod_name, Some(p)) {
                             self.audit.findings.insert(format!(
                                 "{}: unresolved module {mod_name} ({p})",
@@ -327,20 +328,11 @@ impl<'ast> Visit<'ast> for FileScanner<'_, '_> {
                             ));
                         }
                     }
-                } else if !paths.conditional.is_empty() {
-                    let mut found = false;
-                    for p in &paths.conditional {
-                        found |= self.enqueue_module(attr_base.join(p), true, &mod_name, Some(p));
-                    }
-                    let file_cand = self.current_dir.join(format!("{mod_name}.rs"));
-                    let dir_cand = self.current_dir.join(&mod_name).join("mod.rs");
-                    found |= self.enqueue_module(file_cand, false, &mod_name, None);
-                    found |= self.enqueue_module(dir_cand, true, &mod_name, None);
-                    if !found {
-                        self.audit.findings.insert(format!(
-                            "{}: unresolved module {mod_name}",
-                            self.audit.rel_display(self.file)
-                        ));
+                    if paths.unconditional.is_empty() {
+                        let file_cand = self.current_dir.join(format!("{mod_name}.rs"));
+                        let dir_cand = self.current_dir.join(&mod_name).join("mod.rs");
+                        self.enqueue_module(file_cand, false, &mod_name, None);
+                        self.enqueue_module(dir_cand, true, &mod_name, None);
                     }
                 } else if !paths.dynamic {
                     let file_cand = self.current_dir.join(format!("{mod_name}.rs"));
