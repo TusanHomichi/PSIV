@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT))
 from oracle import host_binary  # noqa: E402
 from tools.certify import GODOT_FLAGS, compare, xvfb_display  # noqa: E402
 from tools import native_verifier  # noqa: E402
-from tools.gate import git_info, utc_stamp  # noqa: E402
+from tools.native_verifier import git_info, utc_stamp  # noqa: E402
 from tools.godot import (create_run_root, exit_leaks_binary, godot_command,  # noqa: E402
                          logged_exit_leaks)
 from tools.heavy_lock import EXTENSION, GODOT, hold_heavy_lock  # noqa: E402

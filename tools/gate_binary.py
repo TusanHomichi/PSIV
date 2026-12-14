@@ -285,12 +285,12 @@ def _parse_executable(stdout: str, target_dir: Path) -> Path:
     return resolved
 
 
-def _run_cargo(root: Path, manifest: Path, target_dir: Path, cargo: Path, env: Mapping[str, str]) -> Path:
-    argv = [
-        str(cargo), "build", "--manifest-path", str(manifest), "--target-dir", str(target_dir),
-        "--locked", "-j1", "--quiet", "-p", PACKAGE, "--bin", PACKAGE,
-        "--message-format=json-render-diagnostics",
-    ]
+def _invoke_cargo(
+    root: Path, cargo: Path, args: list[str], env: Mapping[str, str], *, capture: bool,
+) -> str:
+    """Reap the whole process tree on probe or build failure and interruption."""
+    argv = [str(cargo), *args]
+    stream = subprocess.PIPE if capture else subprocess.DEVNULL
     sub_env = {key: value for key, value in env.items() if key not in _IGNORED_CARGO_ENV}
     supervised = sys.platform == "linux"
     if supervised:
@@ -301,7 +301,7 @@ def _run_cargo(root: Path, manifest: Path, target_dir: Path, cargo: Path, env: M
     try:
         process = subprocess.Popen(
             argv, cwd=str(root), env=sub_env, stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+            stdout=stream, stderr=stream, text=True, start_new_session=True,
         )
     except OSError as exc:
         raise ValueError(f"cannot build {PACKAGE}: failed to run cargo ({cargo}): {exc}") from exc
@@ -318,9 +318,31 @@ def _run_cargo(root: Path, manifest: Path, target_dir: Path, cargo: Path, env: M
             _stop_process_group(process)
         raise
     if process.returncode != 0:
-        detail = stderr.strip() or stdout.strip()
+        detail = (stderr or "").strip() or (stdout or "").strip()
         suffix = f": {detail}" if detail else ""
         raise ValueError(f"cannot build {PACKAGE} (cargo exit {process.returncode}){suffix}")
+    return stdout or ""
+
+
+def tool_usable(name: str, root: Path, env: Mapping[str, str]) -> bool:
+    """Probe a tool with the same cancellation guarantees as a build."""
+    executable = shutil.which(name, path=env.get("PATH", ""))
+    if executable is None:
+        return False
+    try:
+        _invoke_cargo(root, Path(executable), ["--version"], env, capture=False)
+    except ValueError:
+        return False
+    return True
+
+
+def _run_cargo(root: Path, manifest: Path, target_dir: Path, cargo: Path, env: Mapping[str, str]) -> Path:
+    args = [
+        "build", "--manifest-path", str(manifest), "--target-dir", str(target_dir),
+        "--locked", "-j1", "--quiet", "-p", PACKAGE, "--bin", PACKAGE,
+        "--message-format=json-render-diagnostics",
+    ]
+    stdout = _invoke_cargo(root, cargo, args, env, capture=True)
     return _parse_executable(stdout, target_dir)
 
 

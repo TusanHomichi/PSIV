@@ -1,18 +1,31 @@
-//! Execution after tools/gate.py has acquired both locks. This is a private
-//! exec boundary, never a second public way to start a gate.
+//! Gate CLI (`psiv-gate gate`), sole executor of the repository gate.
+//!
+//! Runs toolchain preflight before locking, acquires the outer gate lock and
+//! inner exclusive heavy reservation in order (or validates a genuine exclusive
+//! ancestor for nested runs), then owns subreaper supervision, lane scheduling,
+//! progress reporting, and atomic receipt publication.
 
-mod admission;
 mod counts;
 mod lanes;
+mod preflight;
 mod supervise;
 
+use crate::lock_cli::{
+    self, ObtainError, Reservation,
+    gate_lock::{GateLock, GateLockError},
+};
 use lanes::Record;
+use psiv_gate::admission::LockClass;
+use psiv_gate::flock::{self, AncestorScope};
+use psiv_gate::locations::LockPaths;
 use psiv_gate::tree_rss::format_utc;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
-use std::os::fd::RawFd;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Instant, SystemTime};
@@ -26,14 +39,14 @@ const GATE_INPUTS: [&str; 3] = [
 // which never waits back. Repository checks build into their own target.
 const GATE_LANES: [[&str; 2]; 3] = [["test", "clippy"], ["checks", "suite"], ["fmt", "certify"]];
 
-#[derive(Deserialize, Serialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Tier {
     Full,
     Fast,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Serialize)]
 struct Git {
     candidate_sha: Option<String>,
     short_sha: String,
@@ -41,16 +54,6 @@ struct Git {
     dirty_paths: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     git_error: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Admission {
-    locks: Vec<RawFd>,
-    receipt_dir: PathBuf,
-    git: Git,
-    cpu_count: usize,
-    tier: Tier,
-    lock_class: String,
 }
 
 #[derive(Deserialize)]
@@ -206,14 +209,6 @@ impl Receipt {
     }
 }
 
-fn parallelism(key: &str) -> io::Result<usize> {
-    std::env::var(key)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .filter(|&v| v > 0)
-        .ok_or_else(|| io::Error::other(format!("invalid {key}")))
-}
-
 // Do not expose a successful receipt until the final progress write has
 // returned, all children are gone and no stop is pending. A private file
 // also avoids writing through an existing link at the destination.
@@ -241,17 +236,26 @@ impl Drop for Pending {
     }
 }
 
-fn execute(admission: Admission, plan: Plan) -> io::Result<Pending> {
+struct RunSpec {
+    receipt_dir: PathBuf,
+    git: Git,
+    cpu_count: usize,
+    tier: Tier,
+    lock_class: String,
+    cargo_build_jobs: usize,
+    rust_test_threads: usize,
+    child_env: BTreeMap<OsString, OsString>,
+}
+
+fn execute(spec: RunSpec, plan: Plan) -> io::Result<Pending> {
     let root = std::env::current_dir()?;
-    let dir = &admission.receipt_dir;
+    let dir = &spec.receipt_dir;
     let receipt_dir = display_path(dir, &root);
     let missing_inputs = GATE_INPUTS
         .into_iter()
         .filter(|name| !root.join(name).exists())
         .collect();
     let started_utc = utc();
-    let cargo_build_jobs = parallelism("CARGO_BUILD_JOBS")?;
-    let rust_test_threads = parallelism("RUST_TEST_THREADS")?;
     fs::create_dir_all(dir)?;
     progress(format_args!(
         "gate: {} commands in {} lane(s) -> {}",
@@ -260,9 +264,16 @@ fn execute(admission: Admission, plan: Plan) -> io::Result<Pending> {
         receipt_dir.display()
     ))?;
     let started = Instant::now();
-    let records = lanes::run(&plan, &root, dir, &admission.lock_class, lanes::sample)?;
+    let records = lanes::run(
+        &plan,
+        &root,
+        dir,
+        &spec.lock_class,
+        &spec.child_env,
+        lanes::sample,
+    )?;
     let mut receipt = Receipt {
-        git: admission.git,
+        git: spec.git,
         missing_inputs,
         started_utc,
         finished_utc: utc(),
@@ -270,11 +281,11 @@ fn execute(admission: Admission, plan: Plan) -> io::Result<Pending> {
         lanes: plan.lanes,
         exit_code: u8::from(records.iter().any(|r| r.exit_code != 0)),
         receipt_dir,
-        tier: admission.tier,
-        heavy_lock_class: admission.lock_class,
-        cpu_count: admission.cpu_count,
-        cargo_build_jobs,
-        rust_test_threads,
+        tier: spec.tier,
+        heavy_lock_class: spec.lock_class,
+        cpu_count: spec.cpu_count,
+        cargo_build_jobs: spec.cargo_build_jobs,
+        rust_test_threads: spec.rust_test_threads,
         commands: records,
         summary: String::new(),
     };
@@ -296,30 +307,312 @@ fn execute(admission: Admission, plan: Plan) -> io::Result<Pending> {
     Ok(pending)
 }
 
-fn admitted(args: &[String]) -> io::Result<Pending> {
-    let [fd] = args else {
-        return Err(io::Error::other("expected admission from tools/gate.py"));
-    };
-    let fd: RawFd = fd.parse().map_err(io::Error::other)?;
-    if fd < 3 {
-        return Err(io::Error::other("expected an inherited request descriptor"));
-    }
-    supervise::protect_descriptors()?;
-    let admission: Admission =
-        serde_json::from_reader(fs::File::open(format!("/proc/self/fd/{fd}"))?)?;
-    admission::check(&admission.locks, &admission.lock_class)?;
+fn load_plan(tier: &Tier) -> io::Result<Plan> {
     let inventory: Inventory = serde_json::from_str(include_str!("../commands.json"))?;
-    let plan = inventory.plan(&admission.tier)?;
-    supervise::check_stop()?;
-    execute(admission, plan)
+    inventory.plan(tier)
 }
 
-pub fn run_admitted(args: &[String]) -> ExitCode {
-    let result = supervise::install().and_then(|()| admitted(args));
-    // Covers bootstrap children even when admission or setup failed before
-    // the first lane. The lane guard also reaps on panic or command error.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct GateArgs {
+    fast: bool,
+    wait: bool,
+    list: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CliAction {
+    Help,
+    Run(GateArgs),
+}
+
+fn gate_usage() -> &'static str {
+    "usage: psiv-gate gate [--fast] [--wait] [--list]"
+}
+
+fn parse_gate_args(args: &[String]) -> Result<CliAction, String> {
+    let mut parsed = GateArgs::default();
+    for arg in args {
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(CliAction::Help),
+            "--fast" => parsed.fast = true,
+            "--wait" => parsed.wait = true,
+            "--list" => parsed.list = true,
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    Ok(CliAction::Run(parsed))
+}
+
+// Field order matters: release the inner heavy reservation before the outer
+// gate lock once descendants are reaped and publication has finished.
+struct GateLocks {
+    _heavy: Reservation,
+    _gate: GateLock,
+}
+
+enum GateError {
+    Unequipped(Vec<String>),
+    Refused(String),
+    Stopped,
+    Failed(io::Error),
+}
+
+impl From<io::Error> for GateError {
+    fn from(err: io::Error) -> Self {
+        if err.kind() == io::ErrorKind::Interrupted {
+            Self::Stopped
+        } else {
+            Self::Failed(err)
+        }
+    }
+}
+
+fn regular_lock_identity(
+    path: &Path,
+    metadata: io::Result<fs::Metadata>,
+) -> Result<(u64, u64), GateError> {
+    let meta = metadata
+        .map_err(|err| GateError::Refused(format!("lock file {}: {err}", path.display())))?;
+    if !meta.is_file() {
+        return Err(GateError::Refused(format!(
+            "lock file {}: expected a regular lock file",
+            path.display()
+        )));
+    }
+    Ok((meta.dev(), meta.ino()))
+}
+
+fn same_lock_target(gate_canonical: &Path, gate_inode: (u64, u64), heavy_path: &Path) -> bool {
+    if let Ok(heavy_abs) = std::path::absolute(heavy_path)
+        && heavy_abs == gate_canonical
+    {
+        return true;
+    }
+    if let Ok(heavy_meta) = fs::metadata(heavy_path) {
+        return (heavy_meta.dev(), heavy_meta.ino()) == gate_inode;
+    }
+    false
+}
+
+fn validate_nested_exclusive_ancestor(heavy_path: &Path) -> Result<(), GateError> {
+    let is_regular = fs::metadata(heavy_path).is_ok_and(|meta| meta.is_file());
+    if !is_regular {
+        return Err(GateError::Refused(format!(
+            "heavy lock {}: marked held ({}) without an exclusive ancestor lock",
+            heavy_path.display(),
+            lock_cli::HELD
+        )));
+    }
+    let holders =
+        flock::ancestor_holders(heavy_path, std::process::id(), AncestorScope::ExcludeSelf)
+            .map_err(|err| {
+                GateError::Refused(format!(
+                    "cannot verify nested heavy lock {}: {err}",
+                    heavy_path.display()
+                ))
+            })?;
+    if !holders.iter().any(|holder| holder.mode.is_write()) {
+        return Err(GateError::Refused(format!(
+            "heavy lock {}: marked held ({}) without an exclusive ancestor lock",
+            heavy_path.display(),
+            lock_cli::HELD
+        )));
+    }
+    Ok(())
+}
+
+fn is_stopped() -> bool {
+    supervise::stopped().ok().flatten().is_some()
+}
+
+fn run_gate(
+    opts: GateArgs,
+    tier: Tier,
+    plan: Plan,
+    held_locks: &mut Option<GateLocks>,
+) -> Result<Pending, GateError> {
+    let root = env::current_dir()?;
+    let preflight_cores = preflight::available_cores();
+    let preflight_env = preflight::gate_environment(env::vars_os(), preflight_cores);
+    let missing = preflight::toolchain_missing(&preflight_env, &root)?;
+    if !missing.is_empty() {
+        return Err(GateError::Unequipped(missing));
+    }
+
+    supervise::check_stop()?;
+    let paths = LockPaths::detect(&root, env::var_os("PSIV_HEAVY_LOCK").as_deref(), |cmd| {
+        preflight::run_cancellable(cmd.env_clear().envs(&preflight_env))
+    })?;
+    supervise::check_stop()?;
+
+    // Refuse existing special files before waiting or creating queue
+    // sidecars. Recheck the opened handles in case a path was replaced.
+    for path in [&paths.gate, &paths.heavy] {
+        match fs::metadata(path) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            result => {
+                regular_lock_identity(path, result)?;
+            }
+        }
+    }
+
+    // Under a heavy holder the heavy lock is already taken, so waiting on the
+    // outer gate lock would invert the lock order and could deadlock: refuse.
+    let nested_marker = lock_cli::is_heavy_lock_marked(&paths.heavy);
+    let gate_lock = lock_cli::gate_lock::acquire_file(
+        &paths.gate,
+        opts.wait && !nested_marker,
+        Some(&is_stopped),
+    )
+    .map_err(|err| match err {
+        GateLockError::Refused(msg) => GateError::Refused(msg),
+        GateLockError::Cancelled => GateError::Stopped,
+    })?;
+    let gate_inode = regular_lock_identity(&gate_lock.path, gate_lock.file.metadata())?;
+
+    if same_lock_target(&gate_lock.path, gate_inode, &paths.heavy) {
+        return Err(GateError::Refused(format!(
+            "gate refuses to start: gate lock and heavy lock resolve to the same file {}",
+            gate_lock.path.display()
+        )));
+    }
+
+    let heavy = lock_cli::obtain_for_gate(
+        &paths.heavy,
+        matches!(tier, Tier::Full),
+        Box::new(is_stopped),
+    )
+    .map_err(|err| match err {
+        ObtainError::Refused(msg) => GateError::Refused(msg),
+        ObtainError::Cancelled => GateError::Stopped,
+    })?;
+    if heavy.class() != LockClass::Exclusive {
+        return Err(GateError::Refused(format!(
+            "gate refuses to start: expected exclusive heavy lock, got {}",
+            heavy.class()
+        )));
+    }
+
+    if heavy.is_nested() {
+        if same_lock_target(&gate_lock.path, gate_inode, heavy.path()) {
+            return Err(GateError::Refused(format!(
+                "gate refuses to start: gate lock and heavy lock resolve to the same file {}",
+                gate_lock.path.display()
+            )));
+        }
+        validate_nested_exclusive_ancestor(heavy.path())?;
+    } else {
+        let primary = heavy.primary_file().ok_or_else(|| {
+            GateError::Refused("gate refuses to start: missing exclusive heavy lock handle".into())
+        })?;
+        let heavy_inode = regular_lock_identity(heavy.path(), primary.metadata())?;
+        if heavy_inode == gate_inode || heavy.path() == gate_lock.path {
+            return Err(GateError::Refused(format!(
+                "gate refuses to start: gate lock and heavy lock resolve to the same file {}",
+                gate_lock.path.display()
+            )));
+        }
+    }
+
+    let heavy_path = heavy.path().to_path_buf();
+    let heavy_class = heavy.class().as_str().to_owned();
+    let heavy_slots = heavy.slots();
+    *held_locks = Some(GateLocks {
+        _heavy: heavy,
+        _gate: gate_lock,
+    });
+
+    // Post-admission: read Git state, derive receipt directory, and execute
+    // under both held locks.
+    supervise::check_stop()?;
+    let cores = preflight::available_cores();
+    let jobs = preflight::cargo_parallelism(cores);
+    let mut child_env = preflight::gate_environment(env::vars_os(), cores);
+    child_env.insert(OsString::from(lock_cli::HELD), heavy_path.into_os_string());
+    child_env.insert(
+        OsString::from(lock_cli::CLASS),
+        OsString::from(&heavy_class),
+    );
+    child_env.insert(
+        OsString::from(lock_cli::SLOTS),
+        OsString::from(heavy_slots.to_string()),
+    );
+    let exe = fs::canonicalize(env::current_exe()?)?;
+    child_env.insert(
+        OsString::from(preflight::GATE_BINARY_ENV),
+        exe.into_os_string(),
+    );
+
+    let git = preflight::git_info(&root, &child_env)?;
+    let receipt_dir = preflight::receipt_dir_for(
+        &root,
+        matches!(tier, Tier::Fast),
+        env::var_os(preflight::RECEIPT_ENV).as_deref(),
+        &git.short_sha,
+        SystemTime::now(),
+    )?;
+    supervise::check_stop()?;
+
+    execute(
+        RunSpec {
+            receipt_dir,
+            git,
+            cpu_count: cores,
+            tier,
+            lock_class: heavy_class,
+            cargo_build_jobs: jobs,
+            rust_test_threads: jobs,
+            child_env,
+        },
+        plan,
+    )
+    .map_err(GateError::from)
+}
+
+pub fn run_cli(args: &[String]) -> ExitCode {
+    let opts = match parse_gate_args(args) {
+        Ok(CliAction::Help) => {
+            println!("{}", gate_usage());
+            return ExitCode::SUCCESS;
+        }
+        Ok(CliAction::Run(opts)) => opts,
+        Err(msg) => {
+            eprintln!("psiv-gate gate: {msg}");
+            eprintln!("{}", gate_usage());
+            return ExitCode::from(preflight::EXIT_REFUSED);
+        }
+    };
+    let tier = if opts.fast { Tier::Fast } else { Tier::Full };
+    let plan = match load_plan(&tier) {
+        Ok(plan) => plan,
+        Err(error) => {
+            eprintln!("gate: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if opts.list {
+        for step in &plan.steps {
+            println!("{}", step.command);
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    let mut held_locks: Option<GateLocks> = None;
+    let outcome = supervise::install()
+        .map_err(GateError::Failed)
+        .and_then(|()| supervise::protect_descriptors().map_err(GateError::Failed))
+        .and_then(|()| run_gate(opts, tier, plan, &mut held_locks));
+
+    // Reap every descendant before publishing a receipt or releasing locks.
     supervise::stop_descendants();
-    match result.and_then(Pending::publish) {
+
+    let published = match outcome {
+        Ok(pending) => pending.publish().map_err(GateError::from),
+        Err(err) => Err(err),
+    };
+    drop(held_locks);
+
+    match published {
         Ok(code) => code.into(),
         Err(_) if let Ok(Some(signal)) = supervise::stopped() => {
             eprintln!(
@@ -327,7 +620,22 @@ pub fn run_admitted(args: &[String]) -> ExitCode {
             );
             (128 + signal).into()
         }
-        Err(error) => {
+        Err(GateError::Stopped) => {
+            eprintln!("gate: stopped; every command it started was stopped, no receipt");
+            ExitCode::FAILURE
+        }
+        Err(GateError::Unequipped(missing)) => {
+            eprintln!(
+                "gate: this environment can't run the gate, nothing was run: no {} (docs/DEVELOPMENT.md, \"Current environment\"; `nix develop` has all of it)",
+                missing.join(", ")
+            );
+            ExitCode::from(preflight::EXIT_UNEQUIPPED)
+        }
+        Err(GateError::Refused(msg)) => {
+            eprintln!("{msg}");
+            ExitCode::from(preflight::EXIT_REFUSED)
+        }
+        Err(GateError::Failed(error)) => {
             eprintln!("gate: {error}");
             ExitCode::FAILURE
         }

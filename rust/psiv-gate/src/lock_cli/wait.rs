@@ -35,12 +35,21 @@ pub(super) fn lock_exclusive(file: &std::fs::File) -> io::Result<()> {
 /// Poll interval for queue displacement, async parent-check polling, and
 /// shared-resource retries.
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
+const CANCEL_SLEEP_STEP: Duration = Duration::from_millis(25);
+
+/// Failure modes for cancellable heavy-lock acquisition.
+#[derive(Debug)]
+pub(crate) enum WaitError {
+    Refused(String),
+    Cancelled,
+}
 
 type HeldHereFn = Box<dyn Fn(&Path) -> io::Result<bool> + Send>;
 type BlockerFactoryFn = Box<dyn FnMut() -> LockFn + Send>;
 type SnapshotFactoryFn = Box<dyn FnMut(&Path) -> Snapshot<Vec<ReportedHolder>> + Send>;
 type RefusalFn = Box<dyn Fn(&Path, u32) -> String + Send>;
 type WriterFactoryFn = Box<dyn FnOnce() -> BoundedWriter + Send>;
+type ShouldStopFn = Box<dyn Fn() -> bool + Send>;
 
 /// Acquire `path` in `need`'s class and `rank`, preserving queue fairness,
 /// blocking kernel `flock(2)` waiting for a contested head, async raw-ancestor
@@ -49,13 +58,13 @@ type WriterFactoryFn = Box<dyn FnOnce() -> BoundedWriter + Send>;
 /// Preconditions enforced by the caller: `path` is absolute, its parent
 /// directory exists, environment caps are validated, and nested-hold handling
 /// (`PSIV_HEAVY_LOCK_HELD`) has already run.
-pub(super) fn acquire(
+pub(crate) fn acquire_with_channel(
     path: &Path,
     need: Need,
     rank: QueueRank,
-    gate: bool,
-) -> Result<Grant, String> {
-    let channel = channel_for(gate);
+    channel: NativeChannel,
+    should_stop: ShouldStopFn,
+) -> Result<Grant, WaitError> {
     let runner_wait_dir = env::var_os(RUNNER_WAIT_ENV)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
@@ -77,11 +86,12 @@ pub(super) fn acquire(
         }),
         refusal: Box::new(super::refusal),
         make_writer: Box::new(move || channel.bounded_writer()),
+        should_stop,
     };
-    acquire_with(path, need, rank, runtime)
+    acquire_cancellable(path, need, rank, runtime)
 }
 
-const fn channel_for(gate: bool) -> NativeChannel {
+pub(super) const fn channel_for(gate: bool) -> NativeChannel {
     if gate {
         NativeChannel::GateWaitStdout
     } else {
@@ -101,6 +111,7 @@ struct WaitRuntime {
     start_holders_snapshot: SnapshotFactoryFn,
     refusal: RefusalFn,
     make_writer: WriterFactoryFn,
+    should_stop: ShouldStopFn,
 }
 
 enum HeadLock {
@@ -113,24 +124,53 @@ enum HeadLock {
     Held(File),
 }
 
+#[cfg(test)]
 fn acquire_with(
     path: &Path,
     need: Need,
     rank: QueueRank,
-    mut runtime: WaitRuntime,
+    runtime: WaitRuntime,
 ) -> Result<Grant, String> {
+    acquire_cancellable(path, need, rank, runtime).map_err(|err| match err {
+        WaitError::Refused(msg) => msg,
+        WaitError::Cancelled => "cancelled".into(),
+    })
+}
+
+fn acquire_cancellable(
+    path: &Path,
+    need: Need,
+    rank: QueueRank,
+    mut runtime: WaitRuntime,
+) -> Result<Grant, WaitError> {
+    if (runtime.should_stop)() {
+        return Err(WaitError::Cancelled);
+    }
     // Check own fdinfo only (never `/proc/locks`) so uncontested fast grants
     // never stall on the kernel lock table while self-held locks still refuse
     // without joining the queue.
-    let held_by_self = (runtime.held_here)(path).map_err(|err| err.to_string())?;
+    let held_by_self =
+        (runtime.held_here)(path).map_err(|err| WaitError::Refused(err.to_string()))?;
     let initial = AdmissionObservation {
         held_by_self,
         raw_flock_parent: None,
     };
     let (mut waiter, mut position) = match try_own_or_wait(path, need, rank, initial) {
-        Ok(Admission::Owned(grant)) => return Ok(grant),
+        Ok(Admission::Owned(grant)) => {
+            if (runtime.should_stop)() {
+                drop(grant);
+                return Err(WaitError::Cancelled);
+            }
+            return Ok(grant);
+        }
         Ok(Admission::Waiting(waiter, position)) => (waiter, position),
-        Err(err) => return Err(format_admission_error(path, err, &*runtime.refusal)),
+        Err(err) => {
+            return Err(WaitError::Refused(format_admission_error(
+                path,
+                err,
+                &*runtime.refusal,
+            )));
+        }
     };
 
     let _runner_wait = RunnerWait::enter(
@@ -141,7 +181,7 @@ fn acquire_with(
         Ok(queue) => queue,
         Err(err) => {
             let _ = waiter.release();
-            return Err(err.to_string());
+            return Err(WaitError::Refused(err.to_string()));
         }
     };
     let parent_check = match ParentCheck::start_with(
@@ -152,7 +192,7 @@ fn acquire_with(
         Ok(check) => check,
         Err(err) => {
             let _ = waiter.release();
-            return Err(err.to_string());
+            return Err(WaitError::Refused(err.to_string()));
         }
     };
     let writer = (runtime.make_writer)();
@@ -171,6 +211,9 @@ fn acquire_with(
     let mut initial_turn = true;
 
     loop {
+        if (runtime.should_stop)() {
+            return cancel_wait(head_lock, Some(waiter), parent_check, &mut reporter);
+        }
         if initial_turn {
             initial_turn = false;
             if position.is_head() {
@@ -221,7 +264,13 @@ fn acquire_with(
                 HeadLock::Held(main) => {
                     match handle_head_lock(path, waiter, main, &*runtime.refusal) {
                         HeadStep::Granted(grant) => {
-                            return finish_grant(head_lock, parent_check, &mut reporter, grant);
+                            return finish_grant(
+                                head_lock,
+                                parent_check,
+                                &mut reporter,
+                                grant,
+                                &*runtime.should_stop,
+                            );
                         }
                         HeadStep::Continue {
                             waiter: next_waiter,
@@ -250,7 +299,13 @@ fn acquire_with(
                     match ready {
                         Ok(main) => match handle_head_lock(path, waiter, main, &*runtime.refusal) {
                             HeadStep::Granted(grant) => {
-                                return finish_grant(head_lock, parent_check, &mut reporter, grant);
+                                return finish_grant(
+                                    head_lock,
+                                    parent_check,
+                                    &mut reporter,
+                                    grant,
+                                    &*runtime.should_stop,
+                                );
                             }
                             HeadStep::Continue {
                                 waiter: next_waiter,
@@ -328,7 +383,13 @@ fn acquire_with(
                 },
                 HeadLock::None => match waiter.retry(AdmissionObservation::default()) {
                     Ok(RetryOutcome::Owned(grant)) => {
-                        return finish_grant(head_lock, parent_check, &mut reporter, grant);
+                        return finish_grant(
+                            head_lock,
+                            parent_check,
+                            &mut reporter,
+                            grant,
+                            &*runtime.should_stop,
+                        );
                     }
                     Ok(RetryOutcome::Waiting(next_waiter, next_pos)) => {
                         waiter = next_waiter;
@@ -372,12 +433,18 @@ fn acquire_with(
             let _ = writer.write_line_bounded(&line, runtime.write_timeout);
         }
 
-        match &head_lock {
-            HeadLock::Blocking(blocker) => {
-                let _ = blocker.wait_timeout(runtime.poll_interval);
-            }
-            HeadLock::None | HeadLock::Held(_) => {
-                let _ = parent_check.wait_timeout(runtime.poll_interval);
+        let wake_by = Instant::now() + runtime.poll_interval;
+        while !(runtime.should_stop)() {
+            let Some(remaining) = wake_by.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            let step = remaining.min(CANCEL_SLEEP_STEP);
+            let ready = match &head_lock {
+                HeadLock::Blocking(blocker) => blocker.wait_timeout(step),
+                HeadLock::None | HeadLock::Held(_) => parent_check.wait_timeout(step),
+            };
+            if ready {
+                break;
             }
         }
     }
@@ -424,11 +491,16 @@ fn finish_grant(
     parent_check: ParentCheck,
     reporter: &mut HeavyWaitReporter,
     grant: Grant,
-) -> Result<Grant, String> {
+    should_stop: &dyn Fn() -> bool,
+) -> Result<Grant, WaitError> {
     drop(head_lock);
     reporter.close();
     // Do not wait on a slow `/proc/locks` check once the lock is granted.
     drop(parent_check);
+    if should_stop() {
+        drop(grant);
+        return Err(WaitError::Cancelled);
+    }
     Ok(grant)
 }
 
@@ -438,14 +510,29 @@ fn fail_wait(
     parent_check: ParentCheck,
     reporter: &mut HeavyWaitReporter,
     message: String,
-) -> Result<Grant, String> {
+) -> Result<Grant, WaitError> {
     drop(head_lock);
     if let Some(waiter) = waiter {
         let _ = waiter.release();
     }
     reporter.close();
     drop(parent_check);
-    Err(message)
+    Err(WaitError::Refused(message))
+}
+
+fn cancel_wait(
+    head_lock: HeadLock,
+    waiter: Option<Waiter>,
+    parent_check: ParentCheck,
+    reporter: &mut HeavyWaitReporter,
+) -> Result<Grant, WaitError> {
+    drop(head_lock);
+    if let Some(waiter) = waiter {
+        let _ = waiter.release();
+    }
+    reporter.close();
+    drop(parent_check);
+    Err(WaitError::Cancelled)
 }
 
 fn format_admission_error(

@@ -220,45 +220,52 @@ To build just the gate executable from a trusted checkout, use
 certification test sandboxes. The development shell leaves
 `PSIV_GATE_BINARY` unset so local changes still reach the gate.
 
-The Linux entry point `tools/gate.py` reads `rust/psiv-gate/commands.json`
-for `--list` without building anything. For either tier it probes the toolchain
-first (exit 126 if missing). The lock helper must be available before admission.
-`tools/gate_binary.py` uses the packaged `PSIV_GATE_BINARY` in Nix tests.
-Otherwise it asks Cargo to check or build just `psiv-gate` with `--locked -j1`
-in the worktree's `rust/target/psiv-gate`. This first step ignores the caller's
-target directory. It does not build the game or run a gate command.
+On Linux, `python3 tools/gate.py` replaces itself with `psiv-gate gate`
+and forwards its arguments. The runner reads the plan from its compiled
+`rust/psiv-gate/commands.json`. To inspect the command list on a cold
+checkout without Rust installed, use `--list` or `--fast --list`. With no
+configured runner, the launcher reads that same file directly and handles
+help and argument errors before invoking Cargo.
 
-The launcher then requests the [locks](heavy-lock.md) from that helper in
-order, gate first and exclusive heavy second. Refusal exits 2 before the
-executor build. The full gate has priority over ordinary priority jobs.
-The fast tier queues at the normal rank unless explicitly prioritized.
-Under that grant it builds `psiv-gate` with `cargo build --locked` in the
-`psiv-gate` subdirectory of the Cargo target and replaces itself with the
-executable Cargo reported. The PID, caller streams and lock descriptors survive
-this exec. The executor checks the exclusive grants against the actual lock
-files by device and inode. A nested run must have an ancestor holding the
-heavy file exclusively. Lane commands inherit the markers. All descriptors
-above standard error close on the next exec, including the caller’s own.
+For a run, `tools/gate_binary.py` uses the packaged `PSIV_GATE_BINARY` in
+Nix tests. Otherwise it asks Cargo to check or build just `psiv-gate` with
+`--locked -j1` in the worktree's `rust/target/psiv-gate`, independent of
+the caller's target directory. An unavailable Cargo or a failed build
+with a missing compiler exits 126. A stopped bootstrap reaps detached
+compiler processes. The launcher blocks stop signals across exec until
+the Rust runner has installed its own handlers.
 
-`rust/psiv-gate/src/gate.rs` validates the lanes against that same inventory
-and writes the receipt. Inside `rust/psiv-gate/src/gate/`, `lanes.rs` runs each
-command through `bash -c`, samples clocks and load, and logs both streams.
-`counts.rs` reads the test summaries. A command failure leaves all later
-commands scheduled and sets the verdict to 1. On a driver error or TERM, INT
-or HUP, `supervise.rs` stops and reaps descendants across process groups and
-sessions before releasing the locks. The launcher also reaps detached
-compiler processes if the handoff fails. A stopped run exits 128 plus the
-first signal without a receipt. The executor stages the receipt privately
-and publishes it after the final progress write and cleanup both finish.
+`rust/psiv-gate/src/gate.rs` validates the plan, probes the toolchain
+(exit 126 if missing), then takes the [locks](heavy-lock.md) in order,
+gate first and exclusive heavy second. Refusal exits 2. A nested run
+must have an ancestor holding the heavy file exclusively and can only take
+the gate lock immediately. Waiting would invert the lock order. The full
+gate queues ahead of ordinary priority jobs. The fast tier queues at the
+normal rank unless explicitly prioritized.
 
-`tests/test_gate.py` and `tests/test_gate_lanes.py` exercise preflight, real
-lock admission and the build and exec boundary using a stand-in compiler.
-`tests/test_gate_binary.py` also tests the cold start. The Rust suites
+Once admitted, the same process reads the Git identity and chooses the receipt
+directory. Lane commands inherit the reservation markers and the runner path
+in `PSIV_GATE_BINARY`. Descriptors above standard error close on exec,
+including those inherited from the caller.
+
+In `rust/psiv-gate/src/gate/`, `lanes.rs` runs each command through
+`bash -c`, samples clocks and load, and logs both streams. `counts.rs` reads
+the test summaries. A command failure leaves all later commands scheduled
+and sets the verdict to 1. On a driver error or TERM, INT or HUP,
+`supervise.rs` stops and reaps descendants across process groups and sessions
+before releasing the locks. A stopped run exits 128 plus the first signal
+without a receipt. The runner stages the receipt privately and publishes it
+after the final progress write and cleanup both finish.
+
+`tests/test_gate.py`, `tests/test_gate_lanes.py` and `tests/test_gate_binary.py`
+exercise the launcher, cold start and handoff. The Rust suites
 `rust/psiv-gate/tests/lock_cli/` and `rust/psiv-gate/tests/lock_grants/`
 exercise the queue, reservations and descriptor transfer across processes.
-The Rust unit tests cover lane validation, sampling and counts. `rust/psiv-gate/tests/gate.rs`
-runs the executor against stand-in commands for concurrent execution, receipt
-and log contents, failures, signals and descendant lifetimes.
+`rust/psiv-gate/tests/gate_cli/` covers preflight, admission, signals and
+Git identity. The Rust unit tests cover lane validation, sampling and counts.
+`rust/psiv-gate/tests/gate.rs` runs the gate against stand-in commands for
+concurrent execution, receipt and log contents, failures and descendant
+lifetimes.
 
 The full gate (`python3 tools/gate.py`) runs its six commands in three lanes
 side by side (`GATE_LANES`), each running its commands one at a time in order:

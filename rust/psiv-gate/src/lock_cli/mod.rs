@@ -1,19 +1,21 @@
 //! Coordination shared by command wrappers and Python clients. Admission
 //! either produces a live set of lock files or reuses the caller's grant.
 mod args;
-mod gate_lock;
+pub(crate) mod gate_lock;
 mod status;
 #[cfg(test)]
 pub(crate) mod test_holder;
 mod wait;
 
 use self::args::{Action, Request};
+use self::wait::WaitError;
 use psiv_gate::admission::{
     GODOT_SLOTS_ENV, LockClass, Need, QueueRank, UNITS_ENV, parse_godot_slots, parse_lock_units,
 };
 use psiv_gate::flock::{self, AncestorScope};
 use psiv_gate::handoff;
 use psiv_gate::locations::LockPaths;
+use psiv_gate::lock_reporting::NativeChannel;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
@@ -23,9 +25,9 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-const HELD: &str = "PSIV_HEAVY_LOCK_HELD";
-const CLASS: &str = "PSIV_HEAVY_LOCK_CLASS";
-const SLOTS: &str = "PSIV_HEAVY_LOCK_SLOTS";
+pub(crate) const HELD: &str = "PSIV_HEAVY_LOCK_HELD";
+pub(crate) const CLASS: &str = "PSIV_HEAVY_LOCK_CLASS";
+pub(crate) const SLOTS: &str = "PSIV_HEAVY_LOCK_SLOTS";
 const PRIORITY: &str = "PSIV_LOCK_PRIORITY";
 
 fn usage() {
@@ -84,6 +86,15 @@ fn marked(path: &Path) -> bool {
     env::var_os(HELD).as_deref() == Some(path.as_os_str())
 }
 
+/// Whether `PSIV_HEAVY_LOCK_HELD` currently names `path`'s canonical location.
+pub(crate) fn is_heavy_lock_marked(path: &Path) -> bool {
+    let Ok(absolute) = std::path::absolute(path) else {
+        return false;
+    };
+    let candidate = resolved(&absolute).unwrap_or(absolute);
+    marked(&candidate)
+}
+
 fn check_parent(path: &Path) -> Result<(), String> {
     if path.try_exists().map_err(|e| e.to_string())? {
         let path = path.canonicalize().map_err(|e| e.to_string())?;
@@ -97,7 +108,13 @@ fn check_parent(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-struct Reservation {
+#[derive(Debug)]
+pub(crate) enum ObtainError {
+    Refused(String),
+    Cancelled,
+}
+
+pub(crate) struct Reservation {
     path: PathBuf,
     class: LockClass,
     slots: usize,
@@ -105,52 +122,114 @@ struct Reservation {
     files: Vec<File>,
 }
 
+impl Reservation {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) const fn class(&self) -> LockClass {
+        self.class
+    }
+
+    pub(crate) const fn slots(&self) -> usize {
+        self.slots
+    }
+
+    pub(crate) fn is_nested(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    pub(crate) fn primary_file(&self) -> Option<&File> {
+        self.files.first()
+    }
+}
+
 enum Client {
     Command,
     Grant { gate: bool },
+    Gate { full: bool },
+}
+
+pub(crate) fn obtain_for_gate(
+    path: &Path,
+    full: bool,
+    should_stop: Box<dyn Fn() -> bool + Send>,
+) -> Result<Reservation, ObtainError> {
+    let request = Request {
+        class: LockClass::Exclusive.as_str(),
+        slots: 1,
+        priority: false,
+    };
+    Reservation::obtain_with(path, request, Client::Gate { full }, should_stop)
 }
 
 impl Reservation {
     fn obtain(path: &Path, request: Request<'_>, client: Client) -> Result<Self, String> {
+        Self::obtain_with(path, request, client, Box::new(|| false)).map_err(|err| match err {
+            ObtainError::Refused(msg) => msg,
+            ObtainError::Cancelled => "cancelled".into(),
+        })
+    }
+
+    fn obtain_with(
+        path: &Path,
+        request: Request<'_>,
+        client: Client,
+        should_stop: Box<dyn Fn() -> bool + Send>,
+    ) -> Result<Self, ObtainError> {
+        if should_stop() {
+            return Err(ObtainError::Cancelled);
+        }
         let class = request
             .class
             .parse::<LockClass>()
-            .map_err(|e| e.to_string())?;
-        let limit = cap()?;
-        let units = budget()?;
-        let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
-        let dir = absolute.parent().ok_or("missing lock directory")?;
-        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let path = resolved(&absolute).map_err(|e| format!("{}: {e}", absolute.display()))?;
+            .map_err(|e| ObtainError::Refused(e.to_string()))?;
+        let limit = cap().map_err(ObtainError::Refused)?;
+        let units = budget().map_err(ObtainError::Refused)?;
+        let absolute =
+            std::path::absolute(path).map_err(|e| ObtainError::Refused(e.to_string()))?;
+        let dir = absolute
+            .parent()
+            .ok_or_else(|| ObtainError::Refused("missing lock directory".into()))?;
+        fs::create_dir_all(dir)
+            .map_err(|e| ObtainError::Refused(format!("{}: {e}", dir.display())))?;
+        let path = resolved(&absolute)
+            .map_err(|e| ObtainError::Refused(format!("{}: {e}", absolute.display())))?;
         if marked(&path) {
-            let outer = config(CLASS)?
+            let outer = config(CLASS)
+                .map_err(ObtainError::Refused)?
                 .as_deref()
                 .unwrap_or("exclusive")
                 .parse::<LockClass>()
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| ObtainError::Refused(e.to_string()))?;
             if outer != LockClass::Exclusive && outer != class {
                 let article = if matches!(class, LockClass::Exclusive | LockClass::Extension) {
                     "an"
                 } else {
                     "a"
                 };
-                return Err(format!(
+                return Err(ObtainError::Refused(format!(
                     "heavy lock {}: {article} {class} run was started under a {outer}-class holder; run it under an exclusive holder or on its own",
                     path.display()
-                ));
+                )));
             }
             let slots = match outer {
                 LockClass::Exclusive => limit,
-                LockClass::Godot => config(SLOTS)?.map_or(Ok(limit), |s| {
-                    s.parse::<usize>().map_err(|_| format!("invalid {SLOTS}"))
-                })?,
+                LockClass::Godot => {
+                    config(SLOTS)
+                        .map_err(ObtainError::Refused)?
+                        .map_or(Ok(limit), |s| {
+                            s.parse::<usize>()
+                                .map_err(|_| ObtainError::Refused(format!("invalid {SLOTS}")))
+                        })?
+                }
                 _ => 0,
             };
             if class == LockClass::Godot && request.slots > slots {
-                return Err(format!(
+                return Err(ObtainError::Refused(format!(
                     "{} godot slots requested under a holder with {slots}",
                     request.slots
-                ));
+                )));
             }
             return Ok(Self {
                 path,
@@ -159,32 +238,47 @@ impl Reservation {
                 files: Vec::new(),
             });
         }
-        let need =
-            Need::validated(class, request.slots, limit, units).map_err(|e| e.to_string())?;
+        let need = Need::validated(class, request.slots, limit, units)
+            .map_err(|e| ObtainError::Refused(e.to_string()))?;
         // The helper inherits the socket alone. A lock already held by
         // the requesting process (including a CLOEXEC shared descriptor)
         // cannot be detected from our own fdinfo. Check before a compatible
         // shared request can take the uncontested path.
         if let Client::Grant { .. } = client {
-            let pid = u32::try_from(nix::unistd::getppid().as_raw()).map_err(|e| e.to_string())?;
+            let pid = u32::try_from(nix::unistd::getppid().as_raw())
+                .map_err(|e| ObtainError::Refused(e.to_string()))?;
             if !flock::held_by_pid(pid, &path)
-                .map_err(|e| e.to_string())?
+                .map_err(|e| ObtainError::Refused(e.to_string()))?
                 .is_empty()
             {
-                return Err(refusal(&path, pid));
+                return Err(ObtainError::Refused(refusal(&path, pid)));
             }
         }
-        let gate = matches!(client, Client::Grant { gate: true });
+        let gate_rank = matches!(
+            client,
+            Client::Grant { gate: true } | Client::Gate { full: true }
+        );
         let priority =
             request.priority || env::var_os(PRIORITY).as_deref() == Some(OsStr::new("1"));
-        let rank = if gate {
+        let rank = if gate_rank {
             QueueRank::Gate
         } else if priority {
             QueueRank::Priority
         } else {
             QueueRank::Normal
         };
-        let grant = wait::acquire(&path, need, rank, gate)?;
+        let channel = match client {
+            Client::Gate { .. } => NativeChannel::GateWaitStdout,
+            Client::Grant { gate } => wait::channel_for(gate),
+            Client::Command => wait::channel_for(false),
+        };
+        let grant =
+            wait::acquire_with_channel(&path, need, rank, channel, should_stop).map_err(|err| {
+                match err {
+                    WaitError::Refused(msg) => ObtainError::Refused(msg),
+                    WaitError::Cancelled => ObtainError::Cancelled,
+                }
+            })?;
         Ok(Self {
             path,
             class,
