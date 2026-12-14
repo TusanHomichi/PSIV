@@ -24,6 +24,7 @@
 //! Exit 0 ready, 1 a Git or filesystem operation failed, 2 refused (`DIR` is
 //! not the gate's worktree of this repository, or invalid CLI arguments).
 
+use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
@@ -276,6 +277,33 @@ pub fn is_gate_worktree(repo: &Path, path: &Path) -> bool {
             .is_ok_and(|marker| marker.file_type().is_file())
 }
 
+/// Git for Windows interprets a canonical drive path as a network share
+/// named `?`. Only translate the destination argument at the Git boundary.
+/// Keep the canonical paths for filesystem operations and identity checks.
+fn git_destination(path: &Path) -> Cow<'_, Path> {
+    use std::path::{Component, Prefix};
+
+    let mut parts = path.components();
+    let (Some(Component::Prefix(prefix)), Some(Component::RootDir)) = (parts.next(), parts.next())
+    else {
+        return Cow::Borrowed(path);
+    };
+    let mut root = match prefix.kind() {
+        Prefix::VerbatimDisk(drive) => OsString::from(format!(r"{}:\", char::from(drive))),
+        Prefix::VerbatimUNC(server, share) => {
+            let mut unc = OsString::from(r"\\");
+            unc.push(server);
+            unc.push(r"\");
+            unc.push(share);
+            unc.push(r"\");
+            unc
+        }
+        _ => return Cow::Borrowed(path),
+    };
+    root.push(parts.as_path());
+    Cow::Owned(PathBuf::from(root))
+}
+
 fn add_worktree(repo: &Path, worktree: &Path, sha: &str) -> Result<(), WorktreeError> {
     // --force: a gate worktree whose directory was deleted is still registered,
     // and `worktree add` would refuse its path.
@@ -287,7 +315,7 @@ fn add_worktree(repo: &Path, worktree: &Path, sha: &str) -> Result<(), WorktreeE
             OsStr::new("--force"),
             OsStr::new("--detach"),
             OsStr::new("--"),
-            worktree.as_os_str(),
+            git_destination(worktree).as_os_str(),
             OsStr::new(sha),
         ],
     )?;
@@ -684,4 +712,21 @@ pub fn run_cli<W: Write, E: Write>(args: &[String], stdout: &mut W, stderr: &mut
         }
     };
     run_cli_in(&cwd, args, stdout, stderr)
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn git_accepts_drive_and_share_roots_without_the_verbatim_prefix() {
+    for (input, expected) in [
+        (r"\\?\C:\build cache\checkout", r"C:\build cache\checkout"),
+        (r"\\?\UNC\server\share\gate", r"\\server\share\gate"),
+        (r"\\server\share\gate", r"\\server\share\gate"),
+        (r"C:\gate", r"C:\gate"),
+        (r"..\gate", r"..\gate"),
+    ] {
+        assert_eq!(
+            git_destination(Path::new(input)).as_ref(),
+            Path::new(expected)
+        );
+    }
 }

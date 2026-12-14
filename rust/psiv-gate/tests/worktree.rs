@@ -47,12 +47,13 @@ fn init_scratch_git(repo: &Path) {
     fs::create_dir_all(repo).expect("create scratch repo dir");
     let status = Command::new("git")
         .args(["init", "-q", "-b", "main"])
-        .arg(repo)
+        .current_dir(repo)
         .status()
         .expect("git init");
     assert!(status.success(), "git init failed");
     // Disable automatic maintenance to prevent races with `git worktree add` (#371).
     git(repo, &["config", "maintenance.auto", "false"]);
+    git(repo, &["config", "core.autocrlf", "false"]);
     git(repo, &["config", "user.email", "test@example.invalid"]);
     git(repo, &["config", "user.name", "test"]);
     git(repo, &["config", "commit.gpgsign", "false"]);
@@ -70,6 +71,7 @@ struct ScratchRepo {
 impl ScratchRepo {
     fn new(label: &str) -> Self {
         let guard = scratch_dir(label);
+        // Exercise the actual verbatim drive path returned by Windows.
         let tmp = fs::canonicalize(guard.path()).expect("canonicalize scratch dir");
         let repo = tmp.join("repo");
         fs::create_dir_all(repo.join("rust/core")).expect("create rust/core");
@@ -395,14 +397,7 @@ fn refuses_the_main_checkout_foreign_worktrees_plain_dirs_and_subdirectories() {
     let lane = s.tmp.join("lane");
     git(
         &s.repo,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "--detach",
-            lane.to_str().unwrap(),
-            &s.second,
-        ],
+        &["worktree", "add", "-q", "--detach", "../lane", &s.second],
     );
     s.assert_left_alone(&lane, &s.first);
     assert_eq!(git(&lane, &["rev-parse", "HEAD"]), s.second);
