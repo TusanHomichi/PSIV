@@ -85,7 +85,10 @@ fn receipts_require_exact_frames_complete_state_and_unchanged_capture_bytes() {
 #[test]
 fn zema_pages_entrance_live_cram_and_every_restored_sheet_are_required() {
     let (native, map) = fixture();
-    assert_eq!(zema(&native, &map).unwrap()["resident_sheets"], 7);
+    assert_eq!(
+        zema::verify_state(&native, &map).unwrap().resident_sheets,
+        7
+    );
     for (pointer, value) in [
         ("/observations/0/state/dialogue_page/ready", json!(false)),
         ("/observations/1/state/dialogue_page/lines", json!(["1"])),
@@ -106,26 +109,26 @@ fn zema_pages_entrance_live_cram_and_every_restored_sheet_are_required() {
     ] {
         let mut bad = native.clone();
         *bad.pointer_mut(pointer).unwrap() = value;
-        assert!(zema(&bad, &map).is_err(), "{pointer}");
+        assert!(zema::verify_state(&bad, &map).is_err(), "{pointer}");
     }
     let mut extra = native.clone();
     extra["observations"][52]["state"]["npc_sheets"]
         .as_array_mut()
         .unwrap()
         .push(json!({"index":7,"sheet":"extra"}));
-    assert!(zema(&extra, &map).is_err());
+    assert!(zema::verify_state(&extra, &map).is_err());
     let mut wrong = native.clone();
     wrong["observations"][52]["state"]["npc_sheets"][0]["index"] = json!(7);
-    assert!(zema(&wrong, &map).is_err());
+    assert!(zema::verify_state(&wrong, &map).is_err());
     let mut bad = native.clone();
     bad["observations"].as_array_mut().unwrap().remove(0);
-    assert!(zema(&bad, &map).is_err());
+    assert!(zema::verify_state(&bad, &map).is_err());
     let mut bad = native.clone();
     bad["observations"]
         .as_array_mut()
         .unwrap()
         .push(native["observations"][0].clone());
-    assert!(zema(&bad, &map).is_err());
+    assert!(zema::verify_state(&bad, &map).is_err());
 }
 
 #[test]
@@ -149,33 +152,33 @@ fn replacement_mapping_must_cover_seven_distinct_active_residents() {
         {
             sheet["sheet"] = json!("petrified");
         }
-        assert!(zema(&petrified, &bad_map).is_err());
-        assert!(zema(&native, &bad_map).is_err());
+        assert!(zema::verify_state(&petrified, &bad_map).is_err());
+        assert!(zema::verify_state(&native, &bad_map).is_err());
     }
     for replacement in [json!(1), json!(7)] {
         let mut bad = map.clone();
         bad.pointer_mut(pointer).unwrap()[0]["npc_index"] = replacement;
-        assert!(zema(&native, &bad).is_err());
+        assert!(zema::verify_state(&native, &bad).is_err());
     }
     let mut bad = map.clone();
     bad.pointer_mut(pointer).unwrap()[0]["to"] = json!("wrong-target");
-    assert!(zema(&native, &bad).is_err());
+    assert!(zema::verify_state(&native, &bad).is_err());
     let mut bad = map.clone();
     bad["map_effects"][0]["paths"][0]["deferred_effects"][0]["words_hex"]
         .as_array_mut()
         .unwrap()
         .pop();
-    assert!(zema(&native, &bad).is_err());
+    assert!(zema::verify_state(&native, &bad).is_err());
 }
 
 /// Every observation Zema hands on for decoding is the capture its own label
 /// wrote (`<label>.png`, as [`receipt`] pins it): a missing capture, another
-/// observation's file or a non-path is refused before Pillow opens anything.
+/// observation's file or a non-path is refused before decoding opens anything.
 #[test]
 fn zema_captures_are_each_observations_own_file() {
     let (native, map) = fixture();
-    let result = zema(&native, &map).unwrap();
-    assert_eq!(result["captures"][0]["path"], "/run/zema-page-01.png");
+    let result = zema::verify_state(&native, &map).unwrap();
+    assert_eq!(result.captures[0].path, "/run/zema-page-01.png");
     for (index, capture) in [
         (0, Value::Null),
         (0, json!("/run/zema-page-02.png")),
@@ -186,7 +189,7 @@ fn zema_captures_are_each_observations_own_file() {
     ] {
         let mut bad = native.clone();
         bad["observations"][index]["capture"] = capture.clone();
-        let error = zema(&bad, &map).unwrap_err();
+        let error = zema::verify_state(&bad, &map).unwrap_err();
         assert!(error.contains("capture"), "{index} {capture}: {error}");
     }
     let mut missing = native.clone();
@@ -194,7 +197,11 @@ fn zema_captures_are_each_observations_own_file() {
         .as_object_mut()
         .unwrap()
         .remove("capture");
-    assert!(zema(&missing, &map).unwrap_err().contains("capture"));
+    assert!(
+        zema::verify_state(&missing, &map)
+            .unwrap_err()
+            .contains("capture")
+    );
 }
 
 /// A capture directory whose path is not UTF-8 can name no capture a JSON

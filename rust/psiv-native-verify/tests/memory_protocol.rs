@@ -58,16 +58,48 @@ fn identity_matches_current_build_input_contents() {
             "{name}"
         );
     }
-    assert_eq!(library_id.as_object().unwrap().len(), 12);
+    assert_eq!(library_id.as_object().unwrap().len(), 15);
 
-    // Retired JSON memory operations are refused by the sole native CLI.
+    // Retired JSON operations are refused by the stdin bridge.
     for retired in [
         br#"{"operation":"prepare"}"#.as_slice(),
         br#"{"operation":"finalize"}"#,
+        br#"{"operation":"zema"}"#,
     ] {
         let output = run_stdin(retired);
         assert_eq!(output.status.code(), Some(1));
         let response: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(response["error"], "unknown native verification operation");
+    }
+}
+
+#[test]
+fn subcommand_usage_errors_exit_two_and_help_exits_zero() {
+    let help = Command::new(env!("CARGO_BIN_EXE_psiv-native-verify"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("usage: psiv-native-verify"));
+
+    for args in [
+        ["alarm"].as_slice(),
+        &["alarm", "a", "b"],
+        &["zema"],
+        &["zema", "dir-only"],
+        &["zema", "--pack", "pack-only"],
+        &["order"],
+        &["order", "--source", "a"],
+        &["order", "--unknown", "x"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_psiv-native-verify"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("usage: psiv-native-verify"),
+            "{args:?}"
+        );
     }
 }

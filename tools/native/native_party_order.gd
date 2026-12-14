@@ -3,7 +3,8 @@
 # title's CONTINUE. The tape replay's `bioplant-order` chapter proves the
 # committed ORDER and its SAVE byte for byte (docs/campaign/NATIVE_DRIVERS.md);
 # this fixture adds the pick, undo and cancel paths and the captures that
-# tools/native/verify_native_order.py compares with the original game.
+# `psiv-native-verify order` (`rust/psiv-native-verify/src/order.rs`) compares
+# with the original game.
 extends SceneTree
 
 const WANTED = [4, 1, 0, 2]
