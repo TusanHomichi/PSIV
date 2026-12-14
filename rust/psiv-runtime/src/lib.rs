@@ -85,6 +85,8 @@ mod travel_tests;
 pub use travel::{CampTravelMenu, ESCAPIPE, HINAS, RYUKA, TELEPIPE, start_cell};
 mod vehicle;
 mod view;
+#[cfg(test)]
+mod wander_animation_tests;
 pub use bridge::{BridgeError, field_map, field_map_entered, field_map_patched};
 pub use camp::{
     CampAbility, CampAbilityKind, CampCharacter, CampEquipResult, CampItem, CampState,

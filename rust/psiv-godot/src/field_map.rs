@@ -91,11 +91,11 @@ impl Field {
                     sprite.set_texture(&layer.texture);
                     self.map_palette.attach(sprite, layer.indexed);
                     any_indexed |= layer.indexed;
-                    // A scene's InitVramAndCram may have blanked the
-                    // field; a map redraw is what restores it — the
-                    // actor sprites ride the same reload.
+                    // A scene's InitVramAndCram, ClearPlanes or picture DMA may
+                    // have blanked the field; a map redraw is what restores it
+                    // — the actor sprites ride the same reload.
                     sprite.set_visible(true);
-                    self.presentation.visuals.set_vram_blanked(false);
+                    self.presentation.visuals.restore_field_planes();
                     self.map_art_frames = layer.art_frames;
                 }
             }
@@ -176,13 +176,30 @@ impl Field {
                 continue;
             };
             let mut node = StripNode::alloc(5);
-            let frame = camp_receipt
-                .and_then(|pin| {
-                    pin.frame(map_id, camp_open, field_suspended, draw.index, &draw.sheet)
-                })
-                .unwrap_or_else(|| view.frame_at(&draw.idle, 0));
-            view.apply(&mut node, frame, &self.cram.borrow());
-            node.set_position(view.node_position(draw.anchor));
+            let pinned = camp_receipt.and_then(|pin| {
+                pin.frame(map_id, camp_open, field_suspended, draw.index, &draw.sheet)
+            });
+            let (frame, anchor) = match self.animation.npc(draw.index) {
+                Some(pose) => (
+                    pose.try_frame(&view.sequences, pinned),
+                    pose.moved_to().unwrap_or(draw.anchor),
+                ),
+                None => (
+                    Some(pinned.unwrap_or_else(|| view.frame_at(&draw.idle, 0))),
+                    draw.anchor,
+                ),
+            };
+            if let Some(frame) = frame {
+                view.apply(&mut node, frame, &self.cram.borrow());
+            } else {
+                godot_error!(
+                    "npc {} sheet {} missing strip frame for tracked mapping",
+                    draw.index,
+                    draw.sheet
+                );
+                node.set_visible(false);
+            }
+            node.set_position(view.node_position(anchor));
             self.base_mut().add_child(node.node());
             self.npc_nodes.push(NpcNode {
                 node,

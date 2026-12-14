@@ -11,15 +11,24 @@
 //! pooled-node visibility decision lives here so Godot and software never
 //! diverge.
 
+#[cfg(test)]
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use psiv_core::{Camera, ScriptedActor, StepFrames};
+#[cfg(test)]
+use psiv_core::Camera;
+use psiv_core::{ScriptedActor, StepFrames};
 use psiv_runtime::Runtime;
 
 use crate::animation::FieldAnimation;
-use crate::field::actors::{TemporarySheetSpec, TemporarySheets};
-use crate::field::{FieldObject, FieldSprite, SpriteViewport, viewport_rect};
+#[cfg(test)]
+use crate::field::SpriteViewport;
+use crate::field::actors::TemporarySheetSpec;
+#[cfg(test)]
+use crate::field::actors::TemporarySheets;
+use crate::field::{
+    CustomActorSink, CustomPlaceCtx, FieldObject, FieldSprite, RenderMode, viewport_rect,
+};
 use crate::scene::{SceneVisuals, TemporaryObject};
 use crate::software::Unsupported;
 use crate::sprites::{SpriteSequences, npc_pixel_position, sequence_frame, sequence_name};
@@ -448,10 +457,21 @@ pub(crate) fn temporary_history_refusal(
     None
 }
 
+/// Fallback pose applied to an existing map NPC node when a scene temporary
+/// object has no packed temporary sheet (matching `psiv-godot`'s
+/// `field_visuals.rs` `TemporaryDecision::FallbackMapNpc` branch).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FallbackMapNpcOverride {
+    pub(crate) sequence: &'static str,
+    pub(crate) tick: u64,
+    pub(crate) destination: Option<(i32, i32)>,
+}
+
 /// Places every scene-created temporary field object for the exact software
 /// field layer using the shared decision model, recording drawn slots in
 /// `custom_slots` so underlying map sprites and rewritten NPCs stay
 /// suppressed.
+#[cfg(test)]
 pub(crate) fn place_temporary_objects(
     runtime: &Runtime,
     animation: &FieldAnimation,
@@ -461,17 +481,40 @@ pub(crate) fn place_temporary_objects(
     viewport: SpriteViewport,
     custom_slots: &mut BTreeSet<usize>,
 ) -> Result<Vec<FieldSprite>, Unsupported> {
-    let ctx = TemporaryContext {
+    let ctx = CustomPlaceCtx {
         visuals,
+        sheets,
+        camera,
+        viewport,
+        mode: RenderMode::Strict,
+    };
+    let mut sink = CustomActorSink {
+        custom_slots: std::mem::take(custom_slots),
+        ..CustomActorSink::default()
+    };
+    let result = place_temporary_objects_with_mode(runtime, animation, &ctx, &mut sink);
+    *custom_slots = sink.custom_slots;
+    result
+}
+
+pub(crate) fn place_temporary_objects_with_mode(
+    runtime: &Runtime,
+    animation: &FieldAnimation,
+    place: &CustomPlaceCtx<'_>,
+    sink: &mut CustomActorSink,
+) -> Result<Vec<FieldSprite>, Unsupported> {
+    let ctx = TemporaryContext {
+        visuals: place.visuals,
         animation,
         step_frames: runtime.step_frames(),
-        sprites_visible: visuals
+        sprites_visible: place
+            .visuals
             .sprites_visible(runtime.scene_event(), runtime.panel_dialogue_mode()),
     };
     let planned = plan_temporary_objects(
         &ctx,
         |slot| animation.npc(slot).map(|pose| pose.object.anchor),
-        |object_id, art_tile| sheets.get(object_id, art_tile),
+        |object_id, art_tile| place.sheets.get(object_id, art_tile),
     );
     let mut sprites = Vec::new();
     for (decision, spec) in planned {
@@ -490,9 +533,17 @@ pub(crate) fn place_temporary_objects(
                     )));
                 }
                 if !draw.visible {
-                    return Err(Unsupported::Overlay(
-                        "hidden field sprites for temporary object",
-                    ));
+                    match place.mode {
+                        RenderMode::Strict => {
+                            return Err(Unsupported::Overlay(
+                                "hidden field sprites for temporary object",
+                            ));
+                        }
+                        RenderMode::Presentation => {
+                            sink.custom_slots.insert(draw.slot);
+                            continue;
+                        }
+                    }
                 }
                 let object = match draw.layer {
                     TemporaryLayer::BelowActors => FieldObject::TemporaryPlatform(draw.slot),
@@ -500,13 +551,13 @@ pub(crate) fn place_temporary_objects(
                 };
                 let rect = viewport_rect(
                     object,
-                    camera,
-                    viewport,
+                    place.camera,
+                    place.viewport,
                     (spec.origin_x, spec.origin_y),
                     draw.anchor,
                     (spec.frame_width, spec.frame_height),
                 )?;
-                if !custom_slots.insert(draw.slot) {
+                if !sink.custom_slots.insert(draw.slot) {
                     return Err(Unsupported::Sprite(format!(
                         "temporary object slot {} collides with another custom actor",
                         draw.slot
@@ -523,12 +574,27 @@ pub(crate) fn place_temporary_objects(
                 slot,
                 object_id,
                 art_tile,
-                ..
-            } => {
-                return Err(Unsupported::Sprite(format!(
-                    "temporary object {slot} ({object_id:#06x}/{art_tile:#05x}) without temporary sheet"
-                )));
-            }
+                sequence,
+                tick,
+                destination,
+            } => match place.mode {
+                RenderMode::Strict => {
+                    return Err(Unsupported::Sprite(format!(
+                        "temporary object {slot} ({object_id:#06x}/{art_tile:#05x}) without temporary sheet"
+                    )));
+                }
+                RenderMode::Presentation => {
+                    sink.incomplete = true;
+                    sink.fallbacks.insert(
+                        slot,
+                        FallbackMapNpcOverride {
+                            sequence,
+                            tick,
+                            destination,
+                        },
+                    );
+                }
+            },
             TemporaryDecision::Absent {
                 slot,
                 object_id,
@@ -536,21 +602,36 @@ pub(crate) fn place_temporary_objects(
                 reason,
             } => match reason {
                 TemporaryAbsence::Expired => {}
-                TemporaryAbsence::MissingSheet => {
-                    return Err(Unsupported::Sprite(format!(
-                        "temporary object {slot} ({object_id:#06x}/{art_tile:#05x}) without temporary sheet"
-                    )));
-                }
-                TemporaryAbsence::ArtNotLoaded { rom_addr, tile } => {
-                    return Err(Unsupported::Art(format!(
-                        "temporary object {slot} ({object_id:#06x}/{art_tile:#05x}) art {rom_addr:#08x} -> {tile:#05x} not loaded"
-                    )));
-                }
-                TemporaryAbsence::NoPosition => {
-                    return Err(Unsupported::Sprite(format!(
-                        "temporary object {slot} ({object_id:#06x}/{art_tile:#05x}) has no anchor"
-                    )));
-                }
+                TemporaryAbsence::MissingSheet => match place.mode {
+                    RenderMode::Strict => {
+                        return Err(Unsupported::Sprite(format!(
+                            "temporary object {slot} ({object_id:#06x}/{art_tile:#05x}) without temporary sheet"
+                        )));
+                    }
+                    RenderMode::Presentation => {
+                        sink.incomplete = true;
+                    }
+                },
+                TemporaryAbsence::ArtNotLoaded { rom_addr, tile } => match place.mode {
+                    RenderMode::Strict => {
+                        return Err(Unsupported::Art(format!(
+                            "temporary object {slot} ({object_id:#06x}/{art_tile:#05x}) art {rom_addr:#08x} -> {tile:#05x} not loaded"
+                        )));
+                    }
+                    RenderMode::Presentation => {
+                        sink.incomplete = true;
+                    }
+                },
+                TemporaryAbsence::NoPosition => match place.mode {
+                    RenderMode::Strict => {
+                        return Err(Unsupported::Sprite(format!(
+                            "temporary object {slot} ({object_id:#06x}/{art_tile:#05x}) has no anchor"
+                        )));
+                    }
+                    RenderMode::Presentation => {
+                        sink.incomplete = true;
+                    }
+                },
             },
         }
     }

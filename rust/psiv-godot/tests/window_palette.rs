@@ -13,8 +13,9 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use psiv_data::color::cram_rgb;
+use psiv_frame::window::cram_words;
 use window_palette::{
-    WINDOW_LINE, WINDOW_LINE_ROM, WindowFamily, WindowLine, WindowNode, cram_words, unlit_line,
+    WINDOW_LINE, WINDOW_LINE_ROM, WindowFamily, WindowLine, WindowNode, unlit_line,
 };
 
 /// A binding under test: the line a window draws with from `words`

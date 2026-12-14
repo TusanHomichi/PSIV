@@ -193,6 +193,9 @@ pub struct TextFlow {
     /// The walk stopped at a control behind a pending `$F4`
     /// ([`TextFlow::finish_portrait`] resumes it).
     portrait_hold: bool,
+    /// Preamble `$F3` (`KeepNpcFacing`, `ps4.asm:118644-118646`) suppressed
+    /// `Interaction_UpdateObj`, keeping the NPC's facing and animation phase.
+    keep_npc_facing: bool,
 }
 
 impl TextFlow {
@@ -235,8 +238,10 @@ impl TextFlow {
         if let Some(Segment::Control(Ctrl::Event { id, .. })) = entry.segments.get(index) {
             return Opening::Event(*id);
         }
+        let mut keep_npc_facing = false;
         if let Some(Segment::Control(Ctrl::KeepNpcFacing { .. })) = entry.segments.get(index) {
-            log.push("keep_npc_facing: the NPC keeps its facing (not modelled yet)".to_owned());
+            keep_npc_facing = true;
+            log.push("keep_npc_facing: the NPC keeps its facing and animation".to_owned());
             index += 1;
         }
 
@@ -262,12 +267,20 @@ impl TextFlow {
             choice: None,
             portrait_changes: VecDeque::new(),
             portrait_hold: false,
+            keep_npc_facing,
         };
         flow.pump(game);
         if flow.done && flow.stop.is_none() {
             return Opening::Silent;
         }
         Opening::Window(Box::new(flow))
+    }
+
+    /// Whether preamble `$F3` (`ps4.asm:118644-118646`) suppressed
+    /// `Interaction_UpdateObj` for this entry.
+    #[must_use]
+    pub const fn keep_npc_facing(&self) -> bool {
+        self.keep_npc_facing
     }
 
     /// The one or two lines currently on screen.

@@ -156,6 +156,20 @@ pub enum MapError {
         /// The cartridge's cap.
         max: usize,
     },
+    /// A restored wanderer animation state had an out-of-range mapping index
+    /// or duration for its `FieldObj_Animate2` table.
+    WanderAnimationOutOfRange {
+        /// Object slot index.
+        npc_index: usize,
+        /// Supplied mapping index (`$10(a4)`).
+        index: u8,
+        /// Sequence entry count for that wanderer family.
+        count: u8,
+        /// Supplied duration (`$11(a4)`).
+        duration: u8,
+        /// Reload duration for that wanderer family.
+        max_duration: u8,
+    },
 }
 
 impl fmt::Display for MapError {
@@ -260,6 +274,17 @@ impl fmt::Display for MapError {
             MapError::TooManyPartyMembers { requested, max } => write!(
                 f,
                 "a party of {requested} exceeds the cartridge's {max} field slots"
+            ),
+            MapError::WanderAnimationOutOfRange {
+                npc_index,
+                index,
+                count,
+                duration,
+                max_duration,
+            } => write!(
+                f,
+                "npc {npc_index} wander animation (index={index}, duration={duration}) \
+                 exceeds table bounds (count={count}, max_duration={max_duration})"
             ),
         }
     }

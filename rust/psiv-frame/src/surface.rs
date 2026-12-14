@@ -35,6 +35,17 @@ impl Sheet {
         Indexed::read(pack, path)?.to_sheet(path)
     }
 
+    /// Any 8-bit non-interlaced PNG in a pack (indexed, greyscale, RGB or
+    /// RGBA, honoring `tRNS`), expanded into straight-alpha RGBA8.
+    pub fn read_rgba(pack: &PackOverlay, path: &str) -> Result<Self, ArtError> {
+        let data = pack
+            .read_asset_bytes(path)
+            .map_err(|error| ArtError(format!("{path}: {error}")))?;
+        let image = psiv_pack::png::decode(&data)
+            .map_err(|error| ArtError(format!("{path}: {}", error.0)))?;
+        crate::indexed::rgba_from_png(path, image)
+    }
+
     #[must_use]
     pub fn bounds(&self) -> Rect {
         Rect::new(0, 0, self.width as i32, self.height as i32)

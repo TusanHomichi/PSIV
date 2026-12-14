@@ -355,6 +355,7 @@ fn rewritten_npcs_draw_with_scene_state_and_refuse_missing_state_art_or_history(
         "load_art": {"source_rom_addr": "0x14A1CC", "destination_tile": "0x372"},
         "palette": {"cram_line": 3}
     }));
+    let playback_sheets = TemporarySheets::load(&overlay).unwrap();
     let mut playback_scene = SceneVisuals::default();
     playback_scene.load_art(0x14A1CC, 0x372);
     // Unobserved rewritten_start is refused without mutating playback_scene.
@@ -363,9 +364,11 @@ fn rewritten_npcs_draw_with_scene_state_and_refuse_missing_state_art_or_history(
         Err(Unsupported::Sprite(_))
     ));
     assert_eq!(playback_scene.rewritten_start(0), None);
-    // After latching start at tick 0, frame 0 draws at tick 0, then frame 1 at ticks 2 and 6.
-    assert_eq!(playback_scene.rewritten_age(0, start_tick), 0);
-    let tick0 = field_draw
+    // Shared observation latches start at tick 0; frame 0 draws at tick 0, then frame 1 at ticks 2 and 6.
+    let tick0_draw =
+        animation.sample_with_scene(&session, None, &mut playback_scene, &playback_sheets);
+    assert_eq!(playback_scene.rewritten_start(0), Some(start_tick));
+    let tick0 = tick0_draw
         .field_layer_with_scene(&playback_scene, &overlay)
         .unwrap();
     assert_eq!(tick0.pixel(128, 40), map.pixel(128, 40));
@@ -373,7 +376,9 @@ fn rewritten_npcs_draw_with_scene_state_and_refuse_missing_state_art_or_history(
     for tick in 1..=6 {
         animation.begin_tick(&mut playback_scene, Some(session.activity()));
         let frame = session.frame(Pad::NEUTRAL);
-        let step = animation.observe(&session, &frame).unwrap();
+        let step = animation
+            .observe_with_scene(&session, &frame, &mut playback_scene, &playback_sheets)
+            .unwrap();
         if tick == 2 || tick == 6 {
             let drawn = step
                 .field_layer_with_scene(&playback_scene, &overlay)
@@ -541,7 +546,7 @@ fn scene_created_temporary_objects_draw_with_full_state_and_refuse_unsafe_cases(
         animation.begin_tick(&mut scene, Some(session.activity()));
         let frame = session.frame(Pad::NEUTRAL);
         animation
-            .observe_with_scene(&session, &frame, &mut scene)
+            .observe_with_scene(&session, &frame, &mut scene, &sheets)
             .unwrap();
     }
     let tick2 = animation
@@ -555,7 +560,7 @@ fn scene_created_temporary_objects_draw_with_full_state_and_refuse_unsafe_cases(
     animation.begin_tick(&mut scene, Some(session.activity()));
     let frame = session.frame(Pad::NEUTRAL);
     let walked = animation
-        .observe_with_scene(&session, &frame, &mut scene)
+        .observe_with_scene(&session, &frame, &mut scene, &sheets)
         .unwrap();
     let walked_sprites = walked.field_sprites_with_scene(&scene, &sheets).unwrap();
     let moved = sprite(&walked_sprites, FieldObject::Temporary(0));

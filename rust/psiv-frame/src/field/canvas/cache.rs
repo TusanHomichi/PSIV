@@ -514,10 +514,11 @@ fn read_map_picture(
 struct StripDescriptor {
     png: String,
     resolved: Option<PathBuf>,
-    frame_width: i32,
-    frame_height: i32,
-    frame_count: Option<i32>,
+    frame_width: i64,
+    frame_height: i64,
+    frame_count: Option<u32>,
     line: Option<u8>,
+    wants_live: bool,
     temporary: bool,
 }
 
@@ -568,15 +569,18 @@ impl StripCache {
         temporary: Option<&TemporarySheets>,
         strip_decodes: &mut u64,
     ) -> Result<(), Unsupported> {
+        let live = runtime.cram().live;
         for sprite in sprites {
             if let Some(spec) = temporary.and_then(|table| table.by_sheet_id(&sprite.sheet)) {
+                let line = spec.cram_line.filter(|&line| line < 4);
                 let desc = StripDescriptor {
                     png: spec.png.clone(),
                     resolved: pack.resolve_asset(&spec.png),
-                    frame_width: spec.frame_width,
-                    frame_height: spec.frame_height,
+                    frame_width: i64::from(spec.frame_width),
+                    frame_height: i64::from(spec.frame_height),
                     frame_count: None,
-                    line: spec.cram_line,
+                    line,
+                    wants_live: live && line.is_some(),
                     temporary: true,
                 };
                 if self.descriptors.get(&sprite.sheet) == Some(&desc)
@@ -584,7 +588,7 @@ impl StripCache {
                 {
                     continue;
                 }
-                let strip = load_temporary_strip(pack, spec)?;
+                let strip = load_temporary_strip(pack, spec, live)?;
                 *strip_decodes += 1;
                 self.strips.strips.insert(sprite.sheet.clone(), strip);
                 self.descriptors.insert(sprite.sheet.clone(), desc);
@@ -594,13 +598,15 @@ impl StripCache {
                     .data()
                     .sheet(&sprite.sheet)
                     .ok_or_else(|| Unsupported::Art(format!("sheet {}", sprite.sheet)))?;
+                let line = sheet.cram_line();
                 let desc = StripDescriptor {
                     png: sheet.png.clone(),
                     resolved: pack.resolve_asset(&sheet.png),
-                    frame_width: sheet.frame_width as i32,
-                    frame_height: sheet.frame_height as i32,
-                    frame_count: Some(sheet.frame_count as i32),
-                    line: sheet.cram_line(),
+                    frame_width: i64::from(sheet.frame_width),
+                    frame_height: i64::from(sheet.frame_height),
+                    frame_count: Some(sheet.frame_count),
+                    line,
+                    wants_live: live && line.is_some(),
                     temporary: false,
                 };
                 if self.descriptors.get(&sprite.sheet) == Some(&desc)
@@ -608,7 +614,7 @@ impl StripCache {
                 {
                     continue;
                 }
-                let strip = load_sheet_strip(pack, sheet)?;
+                let strip = load_sheet_strip(pack, sheet, live)?;
                 *strip_decodes += 1;
                 self.strips.strips.insert(sprite.sheet.clone(), strip);
                 self.descriptors.insert(sprite.sheet.clone(), desc);

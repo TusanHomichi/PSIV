@@ -274,8 +274,12 @@ pub(crate) trait FieldTarget {
     fn width(&self) -> usize;
     fn height(&self) -> usize;
     fn put_rgb(&mut self, x: i32, y: i32, colour: [u8; 3]);
+    fn put_rgb_uncovered(&mut self, _x: i32, _y: i32, _colour: [u8; 3]) {}
     fn put_rgba(&mut self, x: i32, y: i32, pixel: [u8; 4]);
     fn uncover(&mut self, x: i32, y: i32);
+    fn mark_uncovered(&mut self, x: i32, y: i32) {
+        self.uncover(x, y);
+    }
 }
 
 impl FieldTarget for Layer {

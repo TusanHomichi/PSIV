@@ -106,8 +106,7 @@ impl WorldMapScreen {
         if let Some(layer) = self.windows.as_ref() {
             return layer.clone();
         }
-        let mut layer = WindowLayer::named("Windows");
-        layer.set_z_index(10);
+        let layer = WindowLayer::named("Windows");
         self.base_mut().add_child(&layer);
         self.windows = Some(layer.clone());
         layer

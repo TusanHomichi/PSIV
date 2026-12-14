@@ -375,6 +375,7 @@ impl Runtime {
                 cell,
                 solid,
             } => {
+                self.wander.remove(slot);
                 let mut object = Npc::new(NpcId(routine), cell, Direction::Down);
                 object.interactable = solid;
                 object.talkable = solid;
@@ -389,6 +390,7 @@ impl Runtime {
                     .retain(|slot, _| !(npc_index..npc_index + count).contains(slot));
                 for i in npc_index..npc_index + count {
                     let _ = self.map.set_npc_active(i, false);
+                    self.wander.invalidate_motion(i);
                 }
                 events.push(RuntimeEvent::NpcsDespawned {
                     first: npc_index,
@@ -398,6 +400,7 @@ impl Runtime {
             SceneEffect::NpcRestored { npc_index, facing } => {
                 let _ = self.map.set_npc_active(npc_index, true);
                 let _ = self.map.set_npc_facing(npc_index, facing);
+                self.wander.invalidate_motion(npc_index);
                 events.push(RuntimeEvent::NpcRestored { index: npc_index });
             }
             SceneEffect::PartyMemberWalksIn { slot } => self.scene_walk_in = Some(slot),
@@ -411,6 +414,7 @@ impl Runtime {
             }
             SceneEffect::NpcPromoted { npc, .. } => {
                 let _ = self.map.set_npc_active(npc, false);
+                self.wander.invalidate_motion(npc);
                 events.push(RuntimeEvent::NpcsDespawned {
                     first: npc,
                     count: 1,
@@ -856,6 +860,7 @@ impl Runtime {
                         y,
                     }) => {
                         let _ = self.map.set_npc_pixel_position(npc, x, y);
+                        self.wander.invalidate_motion(npc);
                     }
                     _ => {}
                 }
@@ -875,6 +880,7 @@ impl Runtime {
                 facing,
             } => {
                 let _ = self.map.set_npc_facing(index, facing);
+                self.wander.clear_animation(index);
             }
             // Scripted movement has two consumers: the runner's actor list for
             // interpolation, and the live FieldMap for collision/comparator
@@ -896,6 +902,7 @@ impl Runtime {
                 at: to,
             } => {
                 let _ = self.map.set_npc_cell(index, to);
+                self.wander.invalidate_motion(index);
             }
             // Party/character objects are represented by the scene cast for
             // now; their authoritative live positions are rebuilt by the

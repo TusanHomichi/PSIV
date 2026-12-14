@@ -892,6 +892,7 @@ mod tests {
                         timer: 7,
                         leash: leash(16, 16, 3, 9),
                         step: Some((Direction::Left, 5, origin)),
+                        animation: None,
                     },
                 )
                 .unwrap();

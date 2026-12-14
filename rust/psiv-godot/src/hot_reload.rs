@@ -487,7 +487,13 @@ impl Field {
         let watch_roots = watch_roots_for_source(&mod_boot.source);
         self.mod_title_state = Some(title_state);
         if !on_title {
-            self.animation.reload_field(&new_session);
+            let sheets =
+                crate::rewritten_npcs::CutsceneTemporarySheets(self.cutscene_layer.as_ref());
+            self.animation.reload_field_with_scene(
+                &new_session,
+                &mut self.presentation.visuals,
+                &sheets,
+            );
         }
         self.session = Some(new_session);
         let _ = self.hot_reload.sync_watch_roots(&watch_roots);

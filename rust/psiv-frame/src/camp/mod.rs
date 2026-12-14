@@ -15,7 +15,7 @@ mod status;
 use crate::surface::Sheet;
 use crate::window::Quad;
 pub use chrome::CampChrome;
-pub use places::{BoardQuads, DestinationPicture};
+pub use places::{BoardQuads, DestinationPicture, DestinationState, job_board_visible};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

@@ -8,7 +8,47 @@ use super::{
 };
 use psiv_core::JobColour;
 use psiv_data::{GuildBoard, ShipMenu, ShipPalette};
-use psiv_runtime::{DestinationPhase, DestinationView, JobBoardView, WorldMapView};
+use psiv_runtime::{DestinationPhase, DestinationView, JobBoardView, Session, WorldMapView};
+
+/// The session's active destination screen state, shared between the Godot
+/// bridge (`DestinationScreen`) and the software field compositor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DestinationState<'a> {
+    /// Active destination menu view and its planetary picture key.
+    pub page: Option<(&'a DestinationView, DestinationPicture)>,
+    /// Landing place-name label from `FieldRoutine_PlaceName`, if up.
+    pub arrival: Option<&'a str>,
+}
+
+impl<'a> DestinationState<'a> {
+    /// Reads the current destination page and arrival label from `session`.
+    #[must_use]
+    pub fn from_session(session: &'a Session) -> Self {
+        let page = session.destination_view().map(|view| {
+            (
+                view,
+                DestinationPicture::new(view, &session.runtime().cram().words),
+            )
+        });
+        let arrival = session
+            .flight_view()
+            .and_then(|flight| flight.arrival.as_deref());
+        Self { page, arrival }
+    }
+
+    /// Whether `DestinationScreen` is visible on this frame.
+    #[must_use]
+    pub const fn is_visible(self) -> bool {
+        self.page.is_some() || self.arrival.is_some()
+    }
+}
+
+/// Whether `JobBoardScreen` is visible on this frame: hidden before
+/// `Window_Draw` uploads its first columns.
+#[must_use]
+pub fn job_board_visible(view: Option<&JobBoardView>) -> bool {
+    view.is_some_and(|view| view.columns > 0)
+}
 
 /// The only inputs that change the planetary picture. The arrival
 /// label and the list have independent lifetimes.
@@ -72,11 +112,14 @@ impl CampChrome {
     /// together once the upload finishes.
     #[must_use]
     pub fn guild_board(&self, guild: &GuildBoard, view: &JobBoardView) -> BoardQuads {
+        let mut quads = BoardQuads::default();
+        if view.columns == 0 {
+            return quads;
+        }
         let window = guild.window;
         let (x, y) = (i32::from(window.x), i32::from(window.y));
         let width = i32::from(window.width);
         let columns = i32::from(view.columns);
-        let mut quads = BoardQuads::default();
         self.push_frame_cells(
             &mut quads.window,
             x + (width - columns) / 2,

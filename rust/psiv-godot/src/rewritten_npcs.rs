@@ -1,11 +1,31 @@
 //! Godot upload for rewritten map NPCs; candidate selection, art-tile
-//! resolution and sequence/age decisions live in `psiv_frame::field::actors`.
+//! resolution, observation latching and read-only frame lookup live in
+//! `psiv_frame::field::actors`.
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
-use psiv_frame::field::actors::{rewritten_npc_frame, rewritten_npcs};
+use godot::prelude::Gd;
+use psiv_frame::field::actors::{TemporarySheetLookup, rewritten_npc_frame, rewritten_npcs};
 
 use super::Field;
+use super::cutscene::{CutsceneLayer, TemporarySpriteAsset};
+
+/// Read-only adapter exposing [`CutsceneLayer`]'s loaded temporary sprite
+/// assets to shared `psiv-frame` simulation-step observation.
+pub(crate) struct CutsceneTemporarySheets<'a>(pub(crate) Option<&'a Gd<CutsceneLayer>>);
+
+impl TemporarySheetLookup for CutsceneTemporarySheets<'_> {
+    type Sheet<'a>
+        = Rc<TemporarySpriteAsset>
+    where
+        Self: 'a;
+
+    fn lookup_temporary_sheet(&self, object_id: u16, art_tile: u16) -> Option<Self::Sheet<'_>> {
+        self.0
+            .and_then(|layer| layer.bind().temporary_asset(object_id, art_tile))
+    }
+}
 
 impl Field {
     pub(crate) fn sync_rewritten_npcs(
@@ -32,14 +52,16 @@ impl Field {
             if !asset.art_loaded(&self.presentation.visuals) {
                 continue;
             }
-            let frame = rewritten_npc_frame(
+            let Some(frame) = rewritten_npc_frame(
                 &npc,
                 &asset.strip.sequences,
                 asset.playback_sequence.as_deref(),
                 asset.playback_once,
-                self.animation.tick(),
-                &mut self.presentation.visuals,
-            );
+                Some(self.animation.tick()),
+                &self.presentation.visuals,
+            ) else {
+                continue;
+            };
             self.ensure_temporary_node(npc.slot);
             if let Some(node) = self.temporary_nodes.get_mut(&npc.slot) {
                 let strip = &asset.strip;

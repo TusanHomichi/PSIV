@@ -17,11 +17,14 @@ pub struct SceneVisuals {
     /// redraw reloads the art. Distinct from `render_sprites`, which mirrors
     /// retail's explicit cutscene sprite toggle and survives map loads.
     vram_blanked: bool,
+    /// `ClearPlanes` or a scene picture `DmaPlanes` hid the field map planes
+    /// while leaving sprites and CRAM intact until a map redraw restores them.
+    map_blanked: bool,
     temporary_objects: BTreeMap<usize, TemporaryObject>,
     hidden_characters: BTreeSet<u8>,
     loaded_art: BTreeSet<(u32, u16)>,
     npc_art_tiles: BTreeMap<usize, u16>,
-    rewritten_since: BTreeMap<usize, u64>,
+    rewritten_since: BTreeMap<usize, RewrittenStart>,
     /// `CreateFieldObject` and `ObjectOp::Spawn` ops observed since the last
     /// field-object reload, for verifying parity with [`crate::animation::FieldAnimation`].
     scene_creations_seen: u64,
@@ -37,6 +40,15 @@ pub struct SceneVisuals {
     pub current_dialogue_tree: Option<u32>,
     #[cfg(test)]
     dialogue_trees: BTreeMap<u32, u8>,
+}
+
+/// Latched observation start tick for one rewritten map NPC slot, bound to the
+/// `(object_id, art_tile)` pair that was active when it first became drawable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RewrittenStart {
+    object_id: u16,
+    art_tile: u16,
+    tick: u64,
 }
 
 /// The literal fields of a retail temporary object.  A matching map sprite is
@@ -85,6 +97,7 @@ struct ObjectMotion {
 impl SceneVisuals {
     pub fn reset_scene(&mut self) {
         self.vram_blanked = false;
+        self.map_blanked = false;
         // Persistent scene-created field objects (e.g. StripClub dancers and
         // third flying coat) and VRAM LoadArt uploads survive scene end on the
         // cartridge until `reload_field_objects` runs on map change or title.
@@ -126,6 +139,36 @@ impl SceneVisuals {
         self.vram_blanked = blanked;
     }
 
+    #[must_use]
+    pub const fn vram_blanked(&self) -> bool {
+        self.vram_blanked
+    }
+
+    pub fn set_map_blanked(&mut self, blanked: bool) {
+        self.map_blanked = blanked;
+    }
+
+    #[must_use]
+    pub const fn map_blanked(&self) -> bool {
+        self.map_blanked
+    }
+
+    /// Clears both VRAM and map-plane blanking after a map redraw restores the
+    /// field's tile planes (`load_map_visuals`, `ReloadMapChunks`,
+    /// `RebuildSprites`, `MapChanged`, `MapRefreshed`, `SceneEnded`).
+    pub fn restore_field_planes(&mut self) {
+        self.vram_blanked = false;
+        self.map_blanked = false;
+    }
+
+    /// Whether the field's map planes (base, conveyor belts and priority
+    /// overlay) are currently visible rather than blanked by `InitVramAndCram`,
+    /// `ClearPlanes`, or a scene picture `DmaPlanes`.
+    #[must_use]
+    pub const fn map_visible(&self) -> bool {
+        !self.vram_blanked && !self.map_blanked
+    }
+
     pub fn load_art(&mut self, rom_addr: u32, tile: u16) {
         self.loaded_art.insert((rom_addr, tile));
     }
@@ -136,25 +179,60 @@ impl SceneVisuals {
 
     pub fn set_npc_art_tile(&mut self, slot: usize, tile: u16) {
         self.npc_art_tiles.insert(slot, tile);
+        if self
+            .rewritten_since
+            .get(&slot)
+            .is_some_and(|start| start.art_tile != tile)
+        {
+            self.rewritten_since.remove(&slot);
+        }
     }
 
     pub fn npc_art_tile(&self, slot: usize) -> Option<u16> {
         self.npc_art_tiles.get(&slot).copied()
     }
 
-    /// Ticks elapsed since `slot`'s rewritten routine first drew on this map,
-    /// so play-once animations (e.g. `FieldObj_FaintedPriest`) play from frame 0.
-    pub fn rewritten_age(&mut self, slot: usize, tick: u64) -> u64 {
-        let start = *self.rewritten_since.entry(slot).or_insert(tick);
-        tick.saturating_sub(start)
-    }
-
-    /// Tick when `slot`'s rewritten routine first drew on this map, if already
-    /// observed. Read-only counterpart to [`Self::rewritten_age`] for software
-    /// draws that must not mutate presentation history.
+    /// Tick when `slot`'s rewritten routine first became observable with an
+    /// authored playback sequence on this map, if already observed.
     #[must_use]
     pub fn rewritten_start(&self, slot: usize) -> Option<u64> {
-        self.rewritten_since.get(&slot).copied()
+        self.rewritten_since.get(&slot).map(|start| start.tick)
+    }
+
+    /// Observed start tick for `slot` only when it matches the live
+    /// `(object_id, art_tile)` identity, refusing stale routine/tile history.
+    #[must_use]
+    pub(crate) fn rewritten_start_for(
+        &self,
+        slot: usize,
+        object_id: u16,
+        art_tile: u16,
+    ) -> Option<u64> {
+        let start = self.rewritten_since.get(&slot)?;
+        (start.object_id == object_id && start.art_tile == art_tile).then_some(start.tick)
+    }
+
+    /// Synchronizes rewritten NPC playback start ticks for one observed
+    /// simulation step: prunes slots that left rewritten playback (unless
+    /// temporarily shadowed by a drawn temporary object with the same live
+    /// identity) and latches newly observable slots at `tick`.
+    pub(crate) fn sync_rewritten_starts(
+        &mut self,
+        active_playback: &[(usize, u16, u16)],
+        shadowed_same: &BTreeSet<(usize, u16, u16)>,
+        tick: u64,
+    ) {
+        self.rewritten_since.retain(|&slot, start| {
+            let key = (slot, start.object_id, start.art_tile);
+            active_playback.contains(&key) || shadowed_same.contains(&key)
+        });
+        for &(slot, object_id, art_tile) in active_playback {
+            self.rewritten_since.entry(slot).or_insert(RewrittenStart {
+                object_id,
+                art_tile,
+                tick,
+            });
+        }
     }
 
     #[cfg(test)]
@@ -332,6 +410,8 @@ impl SceneVisuals {
         let end = first.saturating_add(count);
         self.temporary_objects
             .retain(|slot, _| !(first..end).contains(slot));
+        self.rewritten_since
+            .retain(|slot, _| !(first..end).contains(slot));
     }
 
     pub fn reload_field_objects(&mut self) {
@@ -354,14 +434,14 @@ impl SceneVisuals {
         match event {
             RuntimeEvent::MapChanged { .. } => {
                 self.reload_field_objects();
-                self.set_vram_blanked(false);
+                self.restore_field_planes();
             }
             RuntimeEvent::MapRefreshed => {
-                self.set_vram_blanked(false);
+                self.restore_field_planes();
             }
             RuntimeEvent::NpcRestored { .. } => {
                 if rebuild {
-                    self.set_vram_blanked(false);
+                    self.restore_field_planes();
                 }
             }
             RuntimeEvent::NpcsDespawned { first, count } => {
@@ -370,7 +450,7 @@ impl SceneVisuals {
             RuntimeEvent::SceneEnded => {
                 if rebuild {
                     self.reset_scene();
-                    self.set_vram_blanked(false);
+                    self.restore_field_planes();
                 }
             }
             RuntimeEvent::ScenePresentation { op, .. } => {
@@ -433,8 +513,11 @@ impl SceneVisuals {
                     self.reload_field_objects();
                     self.reset_scene();
                 }
+                PresentationOp::ClearPlanes => {
+                    self.set_map_blanked(true);
+                }
                 PresentationOp::ReloadMapChunks | PresentationOp::RebuildSprites => {
-                    self.set_vram_blanked(false);
+                    self.restore_field_planes();
                 }
                 PresentationOp::SetObjectDestination { slot, x, y } => {
                     self.object_destination(*slot, *x, *y);
@@ -514,366 +597,4 @@ impl SceneVisuals {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::SceneVisuals;
-
-    #[test]
-    fn field_object_keeps_its_identity_and_fractional_position_until_despawn() {
-        let mut state = SceneVisuals::default();
-        state.create_field_object(7, 0x188, 0x3A5, 480, 160);
-        for _ in 0..500 {
-            state.advance_objects();
-        }
-        assert_eq!(state.temporary_objects[&7].destination, Some((480, 160)));
-        assert!(state.temporary_objects[&7].frames_left > 0);
-        state.step_field_object(7, 0, 0x8000, 64);
-        for _ in 0..63 {
-            state.advance_objects();
-        }
-        assert_eq!(state.temporary_objects[&7].destination, Some((480, 191)));
-        state.advance_objects();
-        assert_eq!(state.temporary_objects[&7].destination, Some((480, 192)));
-        for _ in 0..100 {
-            state.advance_objects();
-        }
-        assert_eq!(state.temporary_objects[&7].destination, Some((480, 192)));
-        assert_eq!(state.temporary_objects[&7].object_id, 0x188);
-        state.step_field_object(7, -0x8000, 0, 1);
-        state.advance_objects();
-        assert_eq!(state.temporary_objects[&7].destination, Some((479, 192)));
-        state.step_field_object(7, 0x8000, 0, 1);
-        state.advance_objects();
-        assert_eq!(
-            state.temporary_objects[&7].destination,
-            Some((480, 192)),
-            "successive calls preserve the fraction"
-        );
-        state.despawn_objects(0, 7);
-        assert_eq!(state.temporary_objects.len(), 1);
-        state.despawn_objects(7, 1);
-        assert!(state.temporary_objects.is_empty());
-    }
-
-    #[test]
-    fn every_scene_dialogue_tree_resolves_from_the_original_pack() {
-        let Some(pack) = psiv_testkit::runtime_pack("manifest.json") else {
-            return;
-        };
-        let set = psiv_data::DialogueSet::load(&pack).expect("original dialogue pack");
-        let mut state = SceneVisuals::default();
-        state.configure_dialogue_trees(&set);
-        assert_eq!(state.dialogue_trees.len(), 43);
-        assert_eq!(state.scene_dialogue_tree(4), Some(4));
-        for scene in psiv_core::SCENES {
-            for op in scene.ops {
-                if let psiv_core::SceneOp::SetDialogueTree(rom_addr) = op {
-                    state.current_dialogue_tree = Some(*rom_addr);
-                    assert!(
-                        state.scene_dialogue_tree(4).is_some(),
-                        "{}: {rom_addr:#x}",
-                        scene.name
-                    );
-                }
-            }
-        }
-        // Alshline explicitly switches away from Zema's map tree. Its first
-        // conversation pauses and resumes; the map-tree entries are empty.
-        state.current_dialogue_tree = Some(0x1E0BA0);
-        assert_eq!(state.scene_dialogue_tree(4), Some(3));
-        for entry in [0x67, 0x68, 0x69] {
-            assert!(!set.entry(3, entry).unwrap().text.is_empty());
-            assert!(set.entry(4, entry).unwrap().text.is_empty());
-        }
-        state.current_dialogue_tree = Some(0x123456);
-        assert_eq!(
-            state.scene_dialogue_tree(4),
-            None,
-            "unknown addresses must not silently use town text"
-        );
-        state.reset_scene();
-        assert_eq!(state.scene_dialogue_tree(4), Some(4));
-        assert_eq!(
-            state.dialogue_trees.len(),
-            43,
-            "scene reset retains pack metadata"
-        );
-    }
-
-    #[test]
-    fn the_panel_byte_hides_sprites_only_in_a_scene_and_a_blank_vram_hides_them_too() {
-        let mut state = SceneVisuals::default();
-        let cutscene = Some(psiv_core::EventIndex(0x8005));
-        assert!(state.sprites_visible(cutscene, false));
-        assert!(!state.sprites_visible(cutscene, true));
-        assert!(state.sprites_visible(None, true));
-        state.set_vram_blanked(true);
-        assert!(!state.sprites_visible(cutscene, false));
-        state.set_vram_blanked(false);
-        assert!(state.sprites_visible(cutscene, false));
-    }
-
-    /// `FieldObj_GetAutoInput`'s order: the X gap closes first, then Y, two
-    /// pixels a frame, and the object stays where it stops.
-    #[test]
-    fn a_walking_object_closes_x_then_y_at_two_pixels_a_frame() {
-        let mut state = SceneVisuals::default();
-        state.create_field_object(1, 0x344, 0x3BA, 0x160, 0x190);
-        state.walk_object(1, 0x220, 0x210, false);
-        for _ in 0..96 {
-            state.advance_objects();
-        }
-        assert_eq!(
-            state.temporary_objects[&1].destination,
-            Some((0x220, 0x190))
-        );
-        state.advance_objects();
-        assert_eq!(
-            state.temporary_objects[&1].destination,
-            Some((0x220, 0x192))
-        );
-        for _ in 0..63 {
-            state.advance_objects();
-        }
-        assert_eq!(
-            state.temporary_objects[&1].destination,
-            Some((0x220, 0x210))
-        );
-        for _ in 0..10 {
-            state.advance_objects();
-        }
-        assert_eq!(
-            state.temporary_objects[&1].destination,
-            Some((0x220, 0x210))
-        );
-    }
-
-    /// Under `Char_Move_Flags` bit 1 the Y gap closes first: Monsen's second
-    /// villager leaves `($2E0,$230)` up a cell before it walks left to
-    /// `($230,$220)`, and stays there.
-    #[test]
-    fn a_walking_object_closes_y_then_x_when_bit_1_is_set() {
-        let mut state = SceneVisuals::default();
-        state.create_field_object(9, 0x194, 0x3E3, 0x2E0, 0x230);
-        state.walk_object(9, 0x230, 0x220, true);
-        for _ in 0..8 {
-            state.advance_objects();
-        }
-        assert_eq!(
-            state.temporary_objects[&9].destination,
-            Some((0x2E0, 0x220))
-        );
-        state.advance_objects();
-        assert_eq!(
-            state.temporary_objects[&9].destination,
-            Some((0x2DE, 0x220))
-        );
-        for _ in 0..87 {
-            state.advance_objects();
-        }
-        assert_eq!(
-            state.temporary_objects[&9].destination,
-            Some((0x230, 0x220))
-        );
-        for _ in 0..10 {
-            state.advance_objects();
-        }
-        assert_eq!(
-            state.temporary_objects[&9].destination,
-            Some((0x230, 0x220))
-        );
-    }
-
-    /// A Y-first walk with no Y gap is an X walk.
-    #[test]
-    fn a_y_first_walk_on_one_row_closes_x() {
-        let mut state = SceneVisuals::default();
-        state.create_field_object(10, 0x194, 0x42B, 0x310, 0x210);
-        state.walk_object(10, 0x3D0, 0x210, true);
-        state.advance_objects();
-        assert_eq!(
-            state.temporary_objects[&10].destination,
-            Some((0x312, 0x210))
-        );
-    }
-
-    #[test]
-    fn reset_scene_retains_persistent_field_objects_and_loaded_art_until_reload() {
-        let mut state = SceneVisuals::default();
-        state.load_art(0x14A1CC, 0x372);
-        state.object_animation(4, 0x214, 0x179, 20);
-        state.create_field_object(1, 0x35C, 0x3BA, 0x220, 0x210);
-        state.set_object_facing_word(1, 0x10);
-        assert_eq!(state.temporary_objects[&1].facing_word, Some(0x10));
-
-        state.reset_scene();
-        assert!(!state.temporary_objects.contains_key(&4));
-        assert!(state.temporary_objects.contains_key(&1));
-        assert!(state.art_loaded(0x14A1CC, 0x372));
-
-        // Replacing the routine clears any earlier facing_word override.
-        state.create_field_object(1, 0x35C, 0x3BA, 0x220, 0x210);
-        assert_eq!(state.temporary_objects[&1].facing_word, None);
-
-        state.reload_field_objects();
-        assert!(state.temporary_objects.is_empty());
-        assert!(!state.art_loaded(0x14A1CC, 0x372));
-    }
-
-    #[test]
-    fn completed_walk_retains_last_facing_for_idle_pose() {
-        let mut state = SceneVisuals::default();
-        state.create_field_object(9, 0x194, 0x202, 0x3E0, 0x130);
-        state.walk_object(9, 0x3E0, 0x120, false);
-        for _ in 0..7 {
-            state.advance_objects();
-            assert!(state.temporary_objects[&9].is_walking());
-            assert_eq!(
-                state.temporary_objects[&9].walk_dir,
-                Some(psiv_core::Direction::Up)
-            );
-        }
-        state.advance_objects();
-        assert_eq!(
-            state.temporary_objects[&9].destination,
-            Some((0x3E0, 0x120))
-        );
-        assert!(!state.temporary_objects[&9].is_walking());
-        assert_eq!(
-            state.temporary_objects[&9].walk_dir,
-            Some(psiv_core::Direction::Up)
-        );
-    }
-
-    #[test]
-    fn spawn_cast_object_follows_cast_until_despawn_and_rewritten_age_starts_at_zero() {
-        let mut state = SceneVisuals::default();
-        state.spawn_cast_object(2, 0x368, 0x342);
-        let obj = state.temporary_objects[&2];
-        assert_eq!((obj.object_id, obj.art_tile), (0x368, 0x342));
-        assert_eq!(obj.destination, None);
-        assert!(obj.persistent);
-        state.reset_scene();
-        assert!(state.temporary_objects.contains_key(&2));
-        state.despawn_objects(2, 1);
-        assert!(!state.temporary_objects.contains_key(&2));
-
-        assert_eq!(state.rewritten_age(9, 100), 0);
-        assert_eq!(state.rewritten_age(9, 145), 45);
-        state.reload_field_objects();
-        assert_eq!(state.rewritten_age(9, 200), 0);
-    }
-
-    #[test]
-    fn observe_event_tracks_creations_invisible_spawns_despawns_reloads_and_resets() {
-        use psiv_core::{ActorRef, CharId, ObjectOp, PresentationOp, SceneOp};
-        use psiv_runtime::RuntimeEvent;
-
-        let mut state = SceneVisuals::default();
-        let present = |op| RuntimeEvent::ScenePresentation {
-            op,
-            panel_dialogue_mode: false,
-        };
-
-        state.observe_event(
-            &present(SceneOp::ObjectAnimation {
-                slot: 3,
-                object_id: 0x214,
-                art_tile: 0x179,
-                frames: 1,
-            }),
-            false,
-        );
-        assert!(state.has_active_temporary(3));
-        assert!(!state.temporary_draws()[&3].is_persistent());
-        assert_eq!(state.scene_creations_seen(), 0);
-        assert_eq!(state.temporary_ops_seen(), 1);
-        state.advance_objects();
-        assert!(!state.has_active_temporary(3));
-
-        state.observe_event(
-            &present(SceneOp::CreateFieldObject {
-                slot: 1,
-                object_id: 0x35C,
-                art_tile: 0x3BA,
-                x: 64,
-                y: 80,
-            }),
-            false,
-        );
-        state.observe_event(
-            &present(SceneOp::Object(ObjectOp::Spawn {
-                slot: 10,
-                routine: 0,
-                art_tile: 0,
-                x: 32,
-                y: 32,
-                solid: true,
-            })),
-            false,
-        );
-        state.observe_event(
-            &present(SceneOp::SetArtTile {
-                actor: ActorRef::Npc(0),
-                tile: 0x372,
-            }),
-            false,
-        );
-        state.observe_event(
-            &present(SceneOp::Presentation(PresentationOp::SetCharacterVisible {
-                who: CharId(0),
-                visible: false,
-            })),
-            false,
-        );
-        assert_eq!(state.scene_creations_seen(), 2);
-        assert_eq!(state.temporary_ops_seen(), 3);
-        assert!(!state.temporary_draws().contains_key(&10));
-        assert!(!state.character_visible(0));
-
-        // Normal SceneEnded resets non-persistent objects and hides, keeping slot 1.
-        state.observe_event(&RuntimeEvent::SceneEnded, true);
-        assert_eq!(state.resets_seen(), 1);
-        assert!(!state.temporary_draws().contains_key(&3));
-        assert!(state.has_active_temporary(1));
-        assert!(state.character_visible(0));
-
-        // Saturated despawn range does not panic and clears matching slots.
-        state.observe_event(
-            &RuntimeEvent::NpcsDespawned {
-                first: 1,
-                count: usize::MAX,
-            },
-            false,
-        );
-        assert!(state.temporary_draws().is_empty());
-        assert_eq!(state.temporary_ops_seen(), 4);
-
-        // FieldReload clears all temporary state and counts one reset after reload.
-        state.observe_event(
-            &present(SceneOp::CreateFieldObject {
-                slot: 2,
-                object_id: 0x124,
-                art_tile: 0,
-                x: 48,
-                y: 48,
-            }),
-            false,
-        );
-        state.observe_event(
-            &present(SceneOp::Presentation(PresentationOp::FieldReload {
-                setup: 1,
-                fade: 0,
-            })),
-            true,
-        );
-        assert!(state.temporary_draws().is_empty());
-        assert_eq!(state.npc_art_tile(0), None);
-        assert_eq!(state.scene_creations_seen(), 0);
-        assert_eq!(state.temporary_ops_seen(), 0);
-        assert_eq!(state.resets_seen(), 1);
-
-        // Zero-return SceneEnded (`rebuild == false`) does not increment resets.
-        state.observe_event(&RuntimeEvent::SceneEnded, false);
-        assert_eq!(state.resets_seen(), 1);
-    }
-}
+mod tests;

@@ -281,8 +281,13 @@ impl Field {
         self.tape_frames = 0;
         self.tape_last_pad = None;
         self.tape_save_writes = [0; 3];
+        self.presentation.visuals.reload_field_objects();
+        self.presentation.reset_scene();
         if let Some(session) = self.session.as_ref() {
-            self.animation.enter_field(session);
+            let sheets =
+                crate::rewritten_npcs::CutsceneTemporarySheets(self.cutscene_layer.as_ref());
+            self.animation
+                .enter_field_with_scene(session, &mut self.presentation.visuals, &sheets);
         }
         match entry {
             TitleEntry::Started { event_started } => {
@@ -290,8 +295,6 @@ impl Field {
                 self.sync_visuals();
                 if event_started {
                     godot_print!("title: START — new game, firing Event_GameStart");
-                    self.presentation.visuals.reload_field_objects();
-                    self.presentation.reset_scene();
                     self.set_letterbox(true);
                 } else {
                     let direct_entry = self.pack_assets.overlay().entry_override().is_some()

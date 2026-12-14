@@ -191,6 +191,46 @@ fn window_line_recolor_skips_index_zero_and_leaves_unmatched_rgb_unchanged() {
 }
 
 #[test]
+fn cram_words_and_unlit_line_cover_guild_lines_and_reject_off_ramp_colours() {
+    use psiv_data::color::cram_rgb;
+    let line_words = |line: u16| -> [u16; 16] {
+        std::array::from_fn(|i| ((i as u16 & 7) << 1) | (((i as u16) >> 3) << 5) | (line << 9))
+    };
+    let done = line_words(1);
+    let closed = line_words(3);
+    assert_eq!(super::cram_words(&done.map(cram_rgb)), Some(done));
+    assert_eq!(super::cram_words(&[[1, 0, 0]; 16]), None);
+    assert_eq!(super::cram_words(&[[0, 0, 0]; 15]), None);
+
+    let guild = psiv_data::GuildBoard {
+        window: psiv_data::ShipWindow {
+            id: 11,
+            width: 16,
+            height: 17,
+            x: 16,
+            y: 2,
+        },
+        names: Vec::new(),
+        pending: String::new(),
+        rows: Vec::new(),
+        money: Vec::new(),
+        font_line: line_words(2).map(cram_rgb).to_vec(),
+        done_line: done.map(cram_rgb).to_vec(),
+        closed_line: closed.map(cram_rgb).to_vec(),
+    };
+    assert_eq!(
+        super::unlit_line(super::GUILD_DONE_LINE, Some(&guild)),
+        Some(done)
+    );
+    assert_eq!(
+        super::unlit_line(super::GUILD_CLOSED_LINE, Some(&guild)),
+        Some(closed)
+    );
+    assert_eq!(super::unlit_line(super::WINDOW_LINE, Some(&guild)), None);
+    assert_eq!(super::unlit_line(super::GUILD_DONE_LINE, None), None);
+}
+
+#[test]
 fn clipping_preserves_the_original_roles_and_order() {
     for cols in 2..=8 {
         for rows in 2..=6 {

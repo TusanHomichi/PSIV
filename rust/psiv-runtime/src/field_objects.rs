@@ -128,9 +128,10 @@ impl Runtime {
             flags: BespokeFlags::from_state(&self.game),
         };
         for index in 0..self.map.npcs().len() {
-            if self.offscreen.get(index).copied().unwrap_or(true) {
+            if !self.map.npcs()[index].active {
                 continue;
             }
+            let visible = !self.offscreen.get(index).copied().unwrap_or(true);
             if self.wander.get(index).is_some() {
                 self.wander.tick_one_for_npc(
                     index,
@@ -138,8 +139,9 @@ impl Runtime {
                     &mut self.rng,
                     party_cells,
                     context.driver_pixels,
+                    visible,
                 );
-            } else {
+            } else if visible {
                 self.bespoke
                     .tick_one_for_npc(index, &mut self.map, &mut self.rng, context);
             }

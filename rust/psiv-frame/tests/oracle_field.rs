@@ -16,19 +16,21 @@
 //! input (`support/camp_root.rs`).
 
 use psiv_compare::{Rgb, first_mismatch, region_rmse};
-use psiv_data::{GameData, PackOverlay};
-use psiv_frame::animation::{AnimatedField, DebugCampReceiptPin};
+use psiv_core::{Cell, CharId, Direction, Flag, Leash, RetailLocation, RetailSave, WanderState};
+use psiv_data::{BattleFiles, GameData, PackOverlay};
+use psiv_frame::animation::{AnimatedField, DebugCampReceiptPin, FieldAnimation};
 use psiv_frame::camp::{CampChrome, CampMenu};
 use psiv_frame::field::{
     FieldCanvas, FieldObject, FieldSprite, FieldViewport, SpriteStrips, compose, field_layer,
     field_sprites,
 };
 use psiv_frame::map::{MapPictures, map_layer};
+use psiv_frame::scene::SceneVisuals;
 use psiv_frame::software::{Renderer, Unsupported};
 use psiv_frame::surface::{Sheet, Surface};
 use psiv_frame::window::rasterize;
-use psiv_frame::{Coverage, Frame, HEIGHT, Layer, Rect, WIDTH};
-use psiv_runtime::{Button, Pad};
+use psiv_frame::{Frame, HEIGHT, Layer, Rect, WIDTH};
+use psiv_runtime::{Button, Pad, Session};
 
 #[path = "support/camp_root.rs"]
 mod camp_root;
@@ -431,8 +433,11 @@ fn observed_field_with_camp_matches_oracle_frame_7675() {
     // Bare-session render still refuses camp; only the observed field path draws it.
     assert_eq!(renderer.render(&session), Err(Unsupported::Mode("camp")));
 
-    // Ordinary observed playback never inherits the debug fixture pin:
-    // object 0 (the wandering NPC at (136, -8)) remains withheld and uncovered.
+    // Setup receipt (`camp_fixture` / `PSIV_DEBUG_CAMP=1`): without the
+    // explicit pin, the fixture's 29-tick lead-in idles slot 0 so ordinary
+    // playback honestly renders idle frame 0 at (136, -8) — matching every
+    // pixel outside slot 0 while differing from oracle's mid-step frame 1
+    // inside slot 0's visible rect.
     let ordinary = animation.sample(&session, None);
     let mut canvas = FieldCanvas::new();
     check_cached_field(&mut canvas, &ordinary, &overlay);
@@ -442,48 +447,44 @@ fn observed_field_with_camp_matches_oracle_frame_7675() {
         .find(|sprite| sprite.object == FieldObject::Object(0))
         .expect("wanderer is present");
     assert_eq!(
-        wanderer.frame, None,
-        "ordinary gameplay never pins object 0"
+        wanderer.frame,
+        Some(0),
+        "camp_fixture's 29 idle lead-in ticks leave slot 0 on idle frame 0 without the pin"
     );
     let wanderer_visible = on_screen(wanderer.rect).expect("wanderer is partly on screen");
     let ordinary_frame = renderer
         .render_field(&ordinary, &overlay)
         .expect("ordinary observed camp renders");
-    assert_eq!(
-        ordinary_frame.covered(SCREEN),
-        Err(Coverage::Uncovered {
-            x: wanderer_visible.x as usize,
-            y: wanderer_visible.y as usize,
-        })
-    );
-    // Every pixel outside the withheld wanderer's visible rect is covered and exact.
-    let mut ordinary_covered = 0usize;
+    ordinary_frame
+        .covered(SCREEN)
+        .expect("tracked wanderer covers all 320x224 pixels");
+    let mut outside_wanderer = 0usize;
+    let mut wanderer_diffs = 0usize;
     for (x, y) in pixels(SCREEN) {
-        let cell = Rect::new(x as i32, y as i32, 1, 1);
         let in_wanderer = x >= wanderer_visible.x as usize
             && x < (wanderer_visible.x + wanderer_visible.width) as usize
             && y >= wanderer_visible.y as usize
             && y < (wanderer_visible.y + wanderer_visible.height) as usize;
         if in_wanderer {
-            assert!(
-                ordinary_frame.covered(cell).is_err(),
-                "withheld wanderer pixel ({x}, {y}) must stay uncovered"
-            );
+            if ordinary_frame.pixel(x, y) != oracle_pixel(&oracle, x, y) {
+                wanderer_diffs += 1;
+            }
         } else {
-            ordinary_frame
-                .covered(cell)
-                .unwrap_or_else(|err| panic!("expected ({x}, {y}) covered: {err}"));
             assert_eq!(
                 ordinary_frame.pixel(x, y),
                 oracle_pixel(&oracle, x, y),
-                "ordinary camp pixel ({x}, {y})"
+                "ordinary camp pixel outside slot 0 ({x}, {y})"
             );
-            ordinary_covered += 1;
+            outside_wanderer += 1;
         }
     }
     assert_eq!(
-        ordinary_covered,
+        outside_wanderer,
         WIDTH * HEIGHT - (wanderer_visible.width * wanderer_visible.height) as usize
+    );
+    assert!(
+        wanderer_diffs > 0,
+        "unpinned camp_fixture idle frame 0 must differ from oracle's mid-step frame 1"
     );
 
     // Explicit fixture-only opt-in resolves tape 22's suspended wanderer on
@@ -587,10 +588,395 @@ fn observed_field_with_camp_matches_oracle_frame_7675() {
     );
 
     eprintln!(
-        "observed camp-root matched {ORACLE_FRAME} across all {}x{} (71680) pixels \
-         (ordinary gameplay withheld {} wanderer pixels, fixture pin resolved them)",
-        WIDTH,
-        HEIGHT,
-        wanderer_visible.width * wanderer_visible.height
+        "camp_fixture setup matched {ORACLE_FRAME} across all {}x{} (71680) pixels \
+         (unpinned fixture lead-in had {} idle-vs-step diffs in slot 0, explicit fixture pin resolved them)",
+        WIDTH, HEIGHT, wanderer_diffs
+    );
+}
+
+/// Builds an ordinary post-opening session on map `$13` at tape 22's pre-camp
+/// idle frame `f7605`: Chaz at `(0x2F0, 0x150)`, slot 0 IDLE at cell `(46, 15)`
+/// (`(736, 224)`, facing Up, `timer: 1`, `step: None`, `animation: None`), and
+/// RNG seeded at `0xAD43_F2F3`. No `camp_fixture`, no `DebugCampReceiptPin`,
+/// and no injected `WanderAnimation`.
+fn pre_camp_idle_session(data: GameData, overlay: &PackOverlay) -> (Session, FieldAnimation) {
+    let mut game = Session::start(data.clone())
+        .new_game()
+        .expect("new game builds")
+        .runtime()
+        .game()
+        .clone();
+    for id in [7, 21] {
+        game.set(Flag::event(id)).expect("post-opening flag");
+    }
+    game.set_party([Some(CharId(0)), None, None, None, None]);
+    game.set_money(500);
+    let files = BattleFiles::load_overlay(overlay).expect("battle records");
+    let mut session = Session::start(data)
+        .with_battles(files)
+        .from_save(RetailSave {
+            snapshot: game.snapshot(),
+            location: RetailLocation {
+                world_index: 0,
+                map_index_2: 0xFFFF,
+                map_index: MAP,
+                char_x: 0x2F0,
+                char_y: 0x140 + 16,
+            },
+        })
+        .expect("map $13 save loads");
+    session
+        .debug_restore_object(
+            0,
+            Cell::new(46, 15),
+            Direction::Up,
+            WanderState {
+                timer: 1,
+                leash: Leash {
+                    x_max: 4,
+                    y_max: 4,
+                    x: 4,
+                    y: 1,
+                },
+                step: None,
+                animation: None,
+            },
+        )
+        .expect("slot 0 pre-camp idle state");
+    session.debug_set_rng_seed(0xAD43_F2F3);
+    let mut animation = FieldAnimation::default();
+    animation.enter_field(&session);
+    animation.display.clear();
+    (session, animation)
+}
+
+fn step_observed_field(
+    session: &mut Session,
+    animation: &mut FieldAnimation,
+    scene: &mut SceneVisuals,
+    pad: Pad,
+) {
+    animation.begin_tick(scene, Some(session.activity()));
+    let frame = session.frame(pad);
+    animation
+        .observe(session, &frame)
+        .expect("field stays observed");
+}
+
+/// Runs `pre_camp_ticks` ordinary neutral field ticks from `f7605`, then opens
+/// camp via `Button::Camp` and holds for `camp_hold_ticks` neutral ticks.
+/// For tape 22's exact timing (`f7606` idle + `f7607..f7610` 4 Down steps +
+/// `f7611` Camp + `f7612..f7675` hold): `pre_camp_ticks = 5, camp_hold_ticks = 64`.
+fn run_ordinary_camp_from_idle(
+    data: GameData,
+    overlay: &PackOverlay,
+    pre_camp_ticks: u32,
+    camp_hold_ticks: u32,
+) -> (Session, FieldAnimation) {
+    let (mut session, mut animation) = pre_camp_idle_session(data, overlay);
+    let mut scene = SceneVisuals::default();
+    for _ in 0..pre_camp_ticks {
+        step_observed_field(&mut session, &mut animation, &mut scene, Pad::NEUTRAL);
+    }
+    step_observed_field(
+        &mut session,
+        &mut animation,
+        &mut scene,
+        Pad::new(Button::Camp),
+    );
+    assert!(
+        session.camp_view().is_some(),
+        "ordinary Button::Camp opens camp"
+    );
+    for _ in 0..camp_hold_ticks {
+        step_observed_field(&mut session, &mut animation, &mut scene, Pad::NEUTRAL);
+    }
+    (session, animation)
+}
+
+/// Ordinary-play proof on the retail pack (runs whenever `PSIV_RUNTIME_PACK`
+/// or `runtime-pack/` is present, independent of `oracle/frames/`): stepping
+/// from idle at `f7605` with `animation: None` through `f7606` (idle) and
+/// `f7607..f7610` (4 real Down steps) into `Button::Camp` at `f7611` reproduces
+/// frame 7675's exact pose and pixels with NO `DebugCampReceiptPin` and NO
+/// injected `WanderAnimation`.
+#[test]
+fn ordinary_wander_into_camp_reproduces_7675_pose_on_retail_pack() {
+    let Some(pack) = psiv_testkit::runtime_pack("manifest.json") else {
+        return;
+    };
+    let data = GameData::load(&pack).expect("the pack loads");
+    let overlay = PackOverlay::base(&pack);
+    let renderer = Renderer::load(&data, &overlay).expect("the software renderer loads");
+
+    // Step tick-by-tick from f7605 idle (animation: None) -> f7606 idle -> f7607..f7610 Down.
+    let (mut session, mut animation) = pre_camp_idle_session(data.clone(), &overlay);
+    let mut scene = SceneVisuals::default();
+    let slot0 = |s: &Session| {
+        s.runtime()
+            .object_motions()
+            .into_iter()
+            .find(|m| m.npc_index == 0)
+            .expect("slot 0 motion")
+    };
+    assert_eq!(
+        slot0(&session).mapping,
+        None,
+        "f7605 starts with no injected animation"
+    );
+    // f7606: ordinary idle tick establishes (0, 0).
+    step_observed_field(&mut session, &mut animation, &mut scene, Pad::NEUTRAL);
+    let m7606 = slot0(&session);
+    assert!(!m7606.stepping);
+    assert_eq!(m7606.mapping, Some(0));
+    assert_eq!(
+        psiv_core::PixelPos::from_cell(m7606.cell),
+        psiv_core::PixelPos { x: 736, y: 224 }
+    );
+
+    // f7607..f7610: 4 ordinary Down step ticks reach (736, 226) with mapping 1.
+    for _ in 0..4 {
+        step_observed_field(&mut session, &mut animation, &mut scene, Pad::NEUTRAL);
+    }
+    let m7610 = slot0(&session);
+    assert!(m7610.stepping);
+    assert_eq!(m7610.facing, Direction::Down);
+    assert_eq!(m7610.mapping, Some(1));
+    let base = psiv_core::PixelPos::from_cell(m7610.cell);
+    assert_eq!(
+        (base.x + m7610.offset_16ths.0, base.y + m7610.offset_16ths.1),
+        (736, 226)
+    );
+
+    // f7611: ordinary Button::Camp opens camp and suspends the field; f7612..f7675 hold.
+    step_observed_field(
+        &mut session,
+        &mut animation,
+        &mut scene,
+        Pad::new(Button::Camp),
+    );
+    assert!(session.camp_view().is_some());
+    for _ in 0..64 {
+        step_observed_field(&mut session, &mut animation, &mut scene, Pad::NEUTRAL);
+    }
+
+    // Ordinary sample (NO DebugCampReceiptPin): slot 0 holds frame 1 at (136, -8)
+    // and matches the explicit pinned setup receipt pixel-for-pixel across all 71,680 pixels.
+    let ordinary = animation.sample(&session, None);
+    let wanderer = ordinary
+        .field_sprites()
+        .expect("sprites place")
+        .into_iter()
+        .find(|s| s.object == FieldObject::Object(0))
+        .expect("slot 0 sprite");
+    assert_eq!(wanderer.frame, Some(1));
+    assert_eq!(wanderer.rect, Rect::new(136, -8, 16, 32));
+    let ordinary_frame = renderer
+        .render_field(&ordinary, &overlay)
+        .expect("ordinary camp renders");
+    ordinary_frame
+        .covered(SCREEN)
+        .expect("all 71,680 pixels covered with no debug pin");
+
+    let (setup_session, mut setup_anim) = observed_at_shot(data.clone(), &overlay);
+    let setup_pinned = setup_anim
+        .sample(&setup_session, None)
+        .with_debug_camp_receipt(DebugCampReceiptPin::tape_22());
+    let setup_frame = renderer
+        .render_field(&setup_pinned, &overlay)
+        .expect("setup pinned renders");
+    assert_eq!(
+        ordinary_frame, setup_frame,
+        "ordinary f7605->f7610->f7675 playback matches pinned camp_fixture across all 71,680 pixels"
+    );
+
+    // Perturbation 1 (early camp at f7607 instead of f7611): slot 0 stayed idle
+    // facing Up at (736, 224) with mapping 0 (`walk_up[0]`, strip frame 3),
+    // differing from the baseline frame.
+    let (early_session, mut early_anim) =
+        run_ordinary_camp_from_idle(data.clone(), &overlay, 1, 64);
+    assert_eq!(slot0(&early_session).facing, Direction::Up);
+    assert_eq!(slot0(&early_session).mapping, Some(0));
+    let early_field = early_anim.sample(&early_session, None);
+    let early_wanderer = early_field
+        .field_sprites()
+        .unwrap()
+        .into_iter()
+        .find(|s| s.object == FieldObject::Object(0))
+        .unwrap();
+    assert_eq!(early_wanderer.frame, Some(3));
+    assert_eq!(early_wanderer.rect, Rect::new(136, -10, 16, 32));
+    let early_frame = renderer.render_field(&early_field, &overlay).unwrap();
+    assert_ne!(
+        early_frame, ordinary_frame,
+        "opening camp early changes slot 0"
+    );
+
+    // Perturbation 2 (late camp at f7613, 2 extra step ticks): slot 0 advances
+    // to (736, 227) at screen (136, -7), differing from the baseline frame.
+    let (late_session, mut late_anim) = run_ordinary_camp_from_idle(data, &overlay, 7, 64);
+    let late_field = late_anim.sample(&late_session, None);
+    let late_wanderer = late_field
+        .field_sprites()
+        .unwrap()
+        .into_iter()
+        .find(|s| s.object == FieldObject::Object(0))
+        .unwrap();
+    assert_eq!(late_wanderer.rect, Rect::new(136, -7, 16, 32));
+    let late_frame = renderer.render_field(&late_field, &overlay).unwrap();
+    assert_ne!(
+        late_frame, ordinary_frame,
+        "opening camp late shifts slot 0"
+    );
+
+    // Perturbation 3: closing camp resumes slot 0's step and advances to mapping 2.
+    step_observed_field(
+        &mut session,
+        &mut animation,
+        &mut scene,
+        Pad::new(Button::Cancel),
+    );
+    assert!(session.camp_view().is_none());
+    let mut hit_mapping_2 = false;
+    for _ in 0..8 {
+        step_observed_field(&mut session, &mut animation, &mut scene, Pad::NEUTRAL);
+        if slot0(&session).mapping == Some(2) {
+            hit_mapping_2 = true;
+            break;
+        }
+    }
+    assert!(
+        hit_mapping_2,
+        "closing camp resumes FieldObj_Animate2 to mapping 2"
+    );
+}
+
+/// Separate ordinary-play oracle proof (NO `camp_fixture`, NO
+/// `DebugCampReceiptPin`, NO injected `WanderAnimation`): drives map `$13`
+/// from idle at `f7605` through `f7606..f7610` real steps into `Button::Camp`
+/// at `f7611` and verifies all 320x224 = 71,680 pixels against `frame_7675.png`
+/// at `rmse=0`, with baseline and perturbation controls.
+#[test]
+fn ordinary_wander_into_camp_matches_oracle_frame_7675() {
+    let Some(pack) = psiv_testkit::runtime_pack("manifest.json") else {
+        return;
+    };
+    let (Some(frame_bytes), Some(vdp_bytes)) = (
+        pinned(ORACLE_FRAME, ORACLE_SHA256),
+        pinned(VDP_STATE, VDP_SHA256),
+    ) else {
+        return;
+    };
+    let oracle = camp_root::oracle_frame(&frame_bytes);
+    let vdp = Vdp::parse(&vdp_bytes);
+    let data = GameData::load(&pack).expect("the pack loads");
+    let overlay = PackOverlay::base(&pack);
+    let renderer = Renderer::load(&data, &overlay).expect("the software renderer loads");
+
+    let (mut session, mut animation) = run_ordinary_camp_from_idle(data.clone(), &overlay, 5, 64);
+    assert_eq!(session.runtime().map_id().0, MAP);
+    assert_eq!(session.runtime().camera().position(), CAMERA);
+    assert!(session.camp_view().is_some());
+
+    let ordinary = animation.sample(&session, None);
+    let mut canvas = FieldCanvas::new();
+    check_cached_field(&mut canvas, &ordinary, &overlay);
+    let sprites = ordinary.field_sprites().expect("sprites place");
+    let wanderer = sprites
+        .iter()
+        .find(|sprite| sprite.object == FieldObject::Object(0))
+        .expect("wanderer is present");
+    assert_eq!(
+        wanderer.frame,
+        Some(1),
+        "ordinary playback reaches walk-down frame 1 without DebugCampReceiptPin"
+    );
+    let wanderer_visible = on_screen(wanderer.rect).expect("wanderer is partly on screen");
+    let table = vdp.sprites().expect("sprite table ends");
+    let wanderer_entry = table
+        .iter()
+        .find(|entry| entry.rect == wanderer.rect)
+        .expect("oracle sprite entry for wanderer");
+    let wanderer_line = session
+        .runtime()
+        .data()
+        .sheet(&wanderer.sheet)
+        .and_then(psiv_data::Sheet::cram_line)
+        .expect("wanderer sheet CRAM line");
+    vdp.field_only(
+        wanderer_visible,
+        CAMERA,
+        &[(wanderer_entry.link, wanderer_line)],
+    )
+    .expect("wanderer rect is unobscured field + sprite");
+
+    let full = renderer
+        .render_field(&ordinary, &overlay)
+        .expect("ordinary camp-root renders");
+    full.covered(SCREEN)
+        .expect("all 320x224 pixels are covered on ordinary playback");
+    assert_eq!(
+        first_mismatch(&frame_rgb(&full), &oracle, region(SCREEN)).expect("comparable"),
+        None,
+        "full 320x224 ordinary camp-root mismatch"
+    );
+    assert_eq!(
+        region_rmse(&frame_rgb(&full), &oracle, region(SCREEN)).expect("comparable"),
+        0.0
+    );
+
+    // Perturbation 1: flipping a pixel in camp, band, leader, or wanderer is located.
+    for (x, y) in [
+        (40, 24),
+        (160, 150),
+        (160, 100),
+        (wanderer_visible.x + 8, wanderer_visible.y + 8),
+    ] {
+        let original = full.pixel(x as usize, y as usize).expect("inside");
+        let mut perturbed = full.clone();
+        perturbed.put(x, y, [original[0] ^ 1, original[1], original[2]]);
+        let diff = first_mismatch(&frame_rgb(&perturbed), &oracle, region(SCREEN))
+            .expect("comparable")
+            .expect("perturbation differs");
+        assert_eq!((diff.x, diff.y), (x as usize, y as usize));
+    }
+
+    // Perturbation 2: opening camp early (at f7607 while idle) mismatches inside slot 0.
+    let (early_session, mut early_anim) =
+        run_ordinary_camp_from_idle(data.clone(), &overlay, 1, 64);
+    let early = renderer
+        .render_field(&early_anim.sample(&early_session, None), &overlay)
+        .unwrap();
+    let early_diff = first_mismatch(&frame_rgb(&early), &oracle, region(SCREEN))
+        .expect("comparable")
+        .expect("early camp must differ from frame 7675");
+    assert!(
+        (wanderer_visible.x as usize..(wanderer_visible.x + wanderer_visible.width) as usize)
+            .contains(&early_diff.x),
+        "early camp diff {early_diff} should land in slot 0"
+    );
+
+    // Perturbation 3: moving the camp cursor via Button::Down breaks the oracle match.
+    let mut scene = SceneVisuals::default();
+    step_observed_field(
+        &mut session,
+        &mut animation,
+        &mut scene,
+        Pad::new(Button::Down),
+    );
+    let moved = renderer
+        .render_field(&animation.sample(&session, None), &overlay)
+        .unwrap();
+    assert!(
+        first_mismatch(&frame_rgb(&moved), &oracle, region(SCREEN))
+            .expect("comparable")
+            .is_some(),
+        "cursor movement breaks oracle match"
+    );
+
+    eprintln!(
+        "ordinary observed camp-root (f7605->f7610->f7675, no pin) matched {ORACLE_FRAME} \
+         across all {}x{} (71680) pixels at rmse=0",
+        WIDTH, HEIGHT
     );
 }

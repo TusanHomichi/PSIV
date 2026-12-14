@@ -23,6 +23,10 @@ pub struct ObjectMotion {
     pub stepping: bool,
     /// Sub-cell displacement in sixteenths, back from `cell`.
     pub offset_16ths: (i32, i32),
+    /// Current `FieldObj_Animate2` mapping index (`$10(a4)`) when the routine
+    /// tracks it (`Wanderer::mapping`), or `None` when the routine does not
+    /// track animation phase or was repositioned/turned without one.
+    pub mapping: Option<u8>,
 }
 
 impl Runtime {
@@ -203,6 +207,7 @@ impl Runtime {
                     facing: npc.facing,
                     stepping: w.is_stepping(),
                     offset_16ths: w.render_offset_16ths(),
+                    mapping: w.mapping(),
                 })
             })
             .chain(
@@ -218,6 +223,7 @@ impl Runtime {
                             facing: npc.facing,
                             stepping: actor.is_stepping(),
                             offset_16ths: actor.render_offset_16ths(),
+                            mapping: None,
                         })
                     }),
             )

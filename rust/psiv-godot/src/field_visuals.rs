@@ -57,7 +57,14 @@ impl Field {
 
     pub(super) fn sample_field(&mut self, input: Option<psiv_core::Input>) {
         if let Some(session) = self.session.as_ref() {
-            self.animation.sample(session, input);
+            let sheets =
+                super::rewritten_npcs::CutsceneTemporarySheets(self.cutscene_layer.as_ref());
+            self.animation.sample_with_scene(
+                session,
+                input,
+                &mut self.presentation.visuals,
+                &sheets,
+            );
         }
     }
 
@@ -150,6 +157,7 @@ impl Field {
             }
         }
 
+        let mut missing_mapping_slots = HashSet::new();
         for entry in &mut self.npc_nodes {
             let Some(view) = self.sheet_views.get(&entry.sheet) else {
                 continue;
@@ -157,18 +165,24 @@ impl Field {
             let Some(pose) = self.animation.npc(entry.index) else {
                 continue;
             };
-            let frame = pose.frame(
-                &view.sequences,
-                camp_receipt.and_then(|pin| {
-                    pin.frame(
-                        map_id,
-                        camp_open,
-                        field_suspended,
-                        entry.index,
-                        &entry.sheet,
-                    )
-                }),
-            );
+            let pinned = camp_receipt.and_then(|pin| {
+                pin.frame(
+                    map_id,
+                    camp_open,
+                    field_suspended,
+                    entry.index,
+                    &entry.sheet,
+                )
+            });
+            let Some(frame) = pose.try_frame(&view.sequences, pinned) else {
+                godot_error!(
+                    "npc {} sheet {} missing strip frame for tracked mapping",
+                    entry.index,
+                    entry.sheet
+                );
+                missing_mapping_slots.insert(entry.index);
+                continue;
+            };
             view.apply(&mut entry.node, frame, &self.cram.borrow());
             if let Some(anchor) = pose.moved_to() {
                 entry.node.set_position(view.node_position(anchor));
@@ -275,9 +289,11 @@ impl Field {
                 visibility.npc(
                     active,
                     custom_slots.contains(&npc.index),
-                    self.animation
-                        .npc(npc.index)
-                        .is_some_and(|pose| pose.visible()),
+                    !missing_mapping_slots.contains(&npc.index)
+                        && self
+                            .animation
+                            .npc(npc.index)
+                            .is_some_and(|pose| pose.visible()),
                 ),
             );
         }
