@@ -773,10 +773,13 @@ def xvfb_display(log):
             server.wait()
 
 
-#: The single-capture selectors, never inherited by a launch: its schedule
-#: alone names what it captures.
-SINGLE_SHOT = ("PSIV_DEBUG_SHOT", "PSIV_DEBUG_SHOT_FRAME", "PSIV_DEBUG_SHOT_LAST",
-               "PSIV_DEBUG_STATE")
+# A scheduled launch uses its own X server and shot selectors. Leaving
+# PSIV_SETTINGS unset keeps the client's in-memory verification settings
+# active even when the caller uses a custom preferences file.
+CAPTURE_EXCLUDED = frozenset({
+    "XAUTHORITY", "PSIV_SETTINGS", "PSIV_DEBUG_SHOT", "PSIV_DEBUG_SHOT_FRAME",
+    "PSIV_DEBUG_SHOT_LAST", "PSIV_DEBUG_STATE",
+})
 
 
 def capture_group(name, env, items, receipt, display, project, run_root):
@@ -793,7 +796,7 @@ def capture_group(name, env, items, receipt, display, project, run_root):
     # the autostart picks a different row) when any slot is valid.
     saves = receipt / f"{name}-saves"
     saves.mkdir(parents=True, exist_ok=True)
-    inherited = {k: v for k, v in os.environ.items() if k != "XAUTHORITY" and k not in SINGLE_SHOT}
+    inherited = {k: v for k, v in os.environ.items() if k not in CAPTURE_EXCLUDED}
     full_env = {**inherited, "DISPLAY": display, "LIBGL_ALWAYS_SOFTWARE": "1",
                 "PSIV_DEBUG_SCENE_TICKS": "1", "PSIV_SAVE_DIR": str(saves),
                 "PSIV_DEBUG_SHOT_SCHEDULE": str(schedule), **env,
