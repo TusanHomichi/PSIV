@@ -11,7 +11,7 @@
 use std::env;
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -551,14 +551,6 @@ fn spawn_holder(mut cmd: Command, lock_path: &Path, label: &str) -> ChildGuard {
     guard
 }
 
-fn spawn_cache_lock_holder(lock_path: &Path) -> ChildGuard {
-    let mut cmd = Command::new(env::current_exe().expect("current test exe"));
-    cmd.args(["--exact", HELPER_TEST_NAME, "--nocapture"])
-        .env(HELPER_ROLE_ENV, "hold_exclusive")
-        .env("PSIV_CANCEL_LOCK_PATH", lock_path);
-    spawn_holder(cmd, lock_path, "cache lock holder")
-}
-
 fn spawn_heavy_lock_holder(heavy_lock: &Path) -> ChildGuard {
     let mut cmd = Command::new(EXE);
     scrub_lock_env(&mut cmd);
@@ -621,22 +613,6 @@ fn cancellation_helper() {
         return;
     };
     match role.as_str() {
-        "hold_exclusive" => {
-            let lock_path = PathBuf::from(env::var("PSIV_CANCEL_LOCK_PATH").expect("lock path"));
-            let file = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(&lock_path)
-                .expect("open cache lock file");
-            file.lock().expect("acquire exclusive cache lock");
-            let mut stdout = io::stdout().lock();
-            writeln!(stdout, "held").expect("write held notice");
-            stdout.flush().expect("flush held notice");
-            let mut line = String::new();
-            let _ = io::stdin().read_line(&mut line);
-        }
         "builder" => {
             let mode = env::var("PSIV_CANCEL_MODE").expect("PSIV_CANCEL_MODE");
             let out_dir = PathBuf::from(
@@ -728,7 +704,15 @@ fn signal_cancels_cache_file_lock_wait_cleanly() {
         let fx = CancelFixture::new("li-cancel-cache-lock");
         let cargo_ran = fx.repo.root.join("cargo.ran");
 
-        let mut holder = spawn_cache_lock_holder(&fx.cache_lock);
+        // The parent can hold the per-entry lock directly. Wait for the
+        // real command to open that same inode before delivering the signal.
+        fs::create_dir_all(fx.repo.cache()).unwrap();
+        let holder = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&fx.cache_lock)
+            .unwrap();
+        holder.lock().unwrap();
         let mut gate = fx.spawn_link(
             "gate",
             &[
@@ -745,7 +729,7 @@ fn signal_cancels_cache_file_lock_wait_cleanly() {
         assert_eq!(
             probe_lock_state(&fx.cache_lock),
             LockState::HeldExclusive,
-            "cache lock must remain exclusively held by sibling holder"
+            "cache lock must remain exclusively held by the parent"
         );
         assert!(
             dir_names(&fx.repo.cache()).is_empty(),
@@ -771,11 +755,7 @@ fn signal_cancels_cache_file_lock_wait_cleanly() {
         fx.assert_no_wait_files("cache-lock cancel");
         fx.assert_heavy_lock_clean();
 
-        let holder_status = holder.release_stdin_and_wait(TIMEOUT, "cache lock holder");
-        assert!(
-            holder_status.success(),
-            "cache lock holder exited with {holder_status:?}"
-        );
+        drop(holder);
         assert_unlocked(&fx.cache_lock);
 
         fx.assert_uncancelled_followup_succeeds(&cargo_ran);
