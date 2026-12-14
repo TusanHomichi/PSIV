@@ -248,7 +248,14 @@ impl FieldAnimation {
         } else {
             runtime.battle_load_view().is_some()
         };
-        if session.battle_active() || loading || session.game_over_active() {
+        if let Some(fade) = &frame.game_over {
+            self.display.game_over(fade);
+        }
+        if session.battle_active()
+            || loading
+            || session.game_over_active()
+            || frame.game_over.is_some()
+        {
             return None;
         }
         Some(self.sample(session, frame.field_input))

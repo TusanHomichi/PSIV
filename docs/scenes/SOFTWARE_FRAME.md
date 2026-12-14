@@ -284,6 +284,17 @@ Fusion, high objects, then windows. A rejected view or reset clears a reused
 surface and cannot leave the preceding frame drawable. `software_battle.rs`
 exercises this session-driven lifecycle against the committed MIT sandbox pack.
 
+`Renderer::render_battle` composes an observed battle, entry load or defeat
+game-over hold into a 320×224 `Frame` from `Session`, its owned `&Stage` and
+`FieldDisplay` without mutating the session or stepping any clock. Bare
+`Renderer::render` still refuses battles, entry covers and game over.
+`render_battle` enforces active, drawable stage identity (matching loading
+snapshot, vehicle mode, party/enemy roster and visible enemy bodies), refuses
+non-battle modes, pre-load entry covers, panel cutscenes and field poison
+flashes, ignores lower field-plane covers behind the opaque battle plane, and
+applies scene-plane covers (including the 14-frame defeat `SceneFadeOut` until
+title restore) and game-over `display_off_colour` in client layer order.
+
 The third command also compares all 71,680 pixels of that idle screen.
 Omitting any party member breaks the comparison. The fourth checks the
 following 18 complete 320×224 screens with local reference captures.

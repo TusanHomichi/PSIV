@@ -187,3 +187,25 @@ fn a_zero_return_keeps_the_last_cast_position_until_the_next_rebuild() {
     assert!(animation.event(runtime, &RuntimeEvent::MapRefreshed));
     assert_eq!(position(&mut animation), original);
 }
+
+#[test]
+fn battle_defeat_frame_starts_the_game_over_fade_without_yielding_a_field() {
+    let data = psiv_data::GameData::load(&psiv_testkit::sandbox_pack()).unwrap();
+    let session = Session::start(data).field().unwrap();
+    let mut animation = FieldAnimation::default();
+    animation.enter_field(&session);
+    animation.display.clear();
+    let defeat = psiv_runtime::Frame {
+        mode: FrameMode::Battle,
+        game_over: Some(psiv_runtime::GameOverFrame {
+            frames: 0,
+            title_restored: false,
+        }),
+        ..psiv_runtime::Frame::default()
+    };
+    assert!(animation.observe(&session, &defeat).is_none());
+    assert_eq!(
+        animation.display.transition().map(|cover| cover.kind()),
+        Some(crate::transitions::TransitionKind::SceneFadeOut)
+    );
+}

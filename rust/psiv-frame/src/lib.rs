@@ -16,8 +16,8 @@
 //! - [`dialogue`]: the message box as a draw list (frame, glyphs, portrait,
 //!   YES/NO window, scroll arrow);
 //! - [`title`]: the title art, menus, replay keyframes and fade levels,
-//! - [`software`]: the rasterizer for the title, observed field and dialogue,
-//!   with explicit coverage for the parts it can draw,
+//! - [`software`]: the rasterizer for the title, observed field, observed
+//!   battle and dialogue, with explicit coverage for the parts it can draw,
 //! - [`scene`]: temporary actors, scene visibility, art and dialogue selection;
 //! - [`map`]: the field map layer, the map's pictures at the camera through
 //!   the field's CRAM lines, with the picture and palette rules the shell's
@@ -32,8 +32,11 @@
 //!   priority overlay.
 //!
 //! [`software::Renderer::render_field`] draws an observed field, its
-//! covers and dialogue. A [`Frame`] reports final pixels only where all
-//! visible planes are known. Check [`Frame::covered`] before comparing.
+//! covers and dialogue. [`software::Renderer::render_battle`] draws an
+//! observed battle, entry load or defeat hold through its owned
+//! [`battle::stage::Stage`] and [`display::FieldDisplay`]. A [`Frame`] reports
+//! final pixels only where all visible planes are known. Check
+//! [`Frame::covered`] before comparing.
 //! A [`Layer`] only reports its own pixels. The layer comparisons require
 //! independent evidence that no other plane obscures the chosen area.
 

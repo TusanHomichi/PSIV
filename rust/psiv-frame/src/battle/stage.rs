@@ -259,8 +259,7 @@ impl Stage {
     }
 
     fn loading_start(&self) -> Option<BattleStart> {
-        let (_, view) = self.encounter.as_ref()?.load.as_ref()?;
-        Some(view.start)
+        self.loading_view().map(|view| view.start)
     }
 
     /// The first frame snapshots the formation. Further frames of the same
@@ -396,7 +395,20 @@ impl Stage {
 
     #[must_use]
     pub fn loading(&self) -> bool {
-        self.loading_start().is_some()
+        self.loading_view().is_some()
+    }
+
+    /// The last observed entry-sweep snapshot while loading owns the stage.
+    #[must_use]
+    pub fn loading_view(&self) -> Option<BattleLoadView> {
+        let (_, view) = self.encounter.as_ref()?.load.as_ref()?;
+        Some(*view)
+    }
+
+    /// The mounted vehicle selector prepared for the active encounter, if any.
+    #[must_use]
+    pub fn vehicle_index(&self) -> Option<u16> {
+        self.encounter.as_ref()?.vehicle_index
     }
 
     /// Whether [`Self::draw`] currently has a valid loading snapshot or
