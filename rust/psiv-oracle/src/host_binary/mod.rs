@@ -57,7 +57,11 @@ pub const NO_REBUILD_ENV: &str = "PSIV_ORACLE_NO_REBUILD";
 pub const OFF_VALUES: [&str; 4] = ["1", "yes", "true", "on"];
 
 /// Repository-relative default path of the compiled oracle host binary.
-pub const DEFAULT_BINARY_REL: &str = "oracle/bin/psiv_oracle";
+pub const DEFAULT_BINARY_REL: &str = if cfg!(windows) {
+    "oracle/bin/psiv_oracle.exe"
+} else {
+    "oracle/bin/psiv_oracle"
+};
 
 /// Repository-relative default path of the host C sources.
 pub const DEFAULT_HOST_DIR_REL: &str = "oracle/host";

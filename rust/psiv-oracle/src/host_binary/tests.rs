@@ -83,8 +83,8 @@ fn display_path_relativizes_nonexistent_leaf_inside_repo() {
     fs::create_dir_all(root.join("oracle")).expect("create oracle dir");
     let absent_binary = root.join("oracle/bin/psiv_oracle");
     assert_eq!(
-        display_path(&absent_binary, Some(&root)),
-        "oracle/bin/psiv_oracle"
+        Path::new(&display_path(&absent_binary, Some(&root))),
+        Path::new("oracle/bin/psiv_oracle")
     );
 
     let outside = dir.join("elsewhere/host");

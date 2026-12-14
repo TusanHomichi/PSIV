@@ -151,6 +151,9 @@ fn staging_path(binary: &Path) -> Result<PathBuf, HostBinaryError> {
     temp_name.push(file_name);
     let seq = STAGE_COUNTER.fetch_add(1, Ordering::Relaxed);
     temp_name.push(format!(".{}.{seq}.tmp", std::process::id()));
+    // The Windows loader and linkers expect the executable suffix even
+    // while the candidate is still staged and being probed.
+    temp_name.push(std::env::consts::EXE_SUFFIX);
     let parent = binary
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

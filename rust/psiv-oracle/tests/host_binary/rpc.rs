@@ -4,96 +4,19 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-use psiv_oracle::host_binary::{NO_REBUILD_ENV, SOURCES, repo_root_from, source_fingerprint};
-use psiv_testkit::{TempDir, scratch_dir};
+use psiv_oracle::host_binary::{NO_REBUILD_ENV, repo_root_from, source_fingerprint};
 use serde_json::{Value, json};
 
-const BIN_EXE: &str = env!("CARGO_BIN_EXE_psiv-oracle");
+use super::{BIN_EXE, SyntheticTree};
 
-#[cfg(unix)]
-fn make_executable(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let mut perms = fs::metadata(path).expect("metadata").permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(path, perms).expect("chmod +x");
-}
-
-#[cfg(not(unix))]
-fn make_executable(_path: &Path) {}
-
-fn write_script(path: &Path, body: &str) {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).expect("mkdir parent");
-    }
-    fs::write(path, body).expect("write script");
-    make_executable(path);
-}
-
-struct SyntheticRepo {
-    _scratch: TempDir,
-    root: PathBuf,
-    host_dir: PathBuf,
-    binary: PathBuf,
-    fake_cc: PathBuf,
-}
-
-impl SyntheticRepo {
-    fn new(tag: &str) -> Self {
-        let scratch = scratch_dir(tag);
-        let root = scratch.path().to_path_buf();
-        let host_dir = root.join("oracle/host");
-        let binary = root.join("oracle/bin/psiv_oracle");
-        fs::create_dir_all(&host_dir).expect("mkdir host");
-        fs::create_dir_all(root.join("rust")).expect("mkdir rust");
-        fs::write(root.join("rust/Cargo.toml"), "[workspace]\n").expect("write Cargo.toml");
-        for name in SOURCES {
-            fs::write(host_dir.join(name), format!("/* {tag} {name} */\n")).expect("write c");
-        }
-        fs::write(host_dir.join("tape.h"), format!("/* {tag} header */\n")).expect("write h");
-
-        let fake_cc = root.join("fake_cc.sh");
-        write_script(
-            &fake_cc,
-            r#"#!/bin/sh
-set -eu
-build_id="unknown"
-out=""
-while [ $# -gt 0 ]; do
-    case "$1" in
-        -DPSIV_ORACLE_BUILD_ID=*)
-            build_id=${1#-DPSIV_ORACLE_BUILD_ID=}
-            build_id=${build_id#\"}
-            build_id=${build_id%\"}
-            ;;
-        -o)
-            shift
-            out=$1
-            ;;
-    esac
-    shift
-done
-cat >"$out" <<EOF
-#!/bin/sh
-if [ "\${1:-}" = "--build-id" ]; then
-    printf '%s\n' '$build_id'
-    exit 0
-fi
-exit 0
-EOF
-chmod +x "$out"
-"#,
-        );
-        Self {
-            _scratch: scratch,
-            root,
-            host_dir,
-            binary,
-            fake_cc,
-        }
-    }
+fn repo(tag: &str) -> SyntheticTree {
+    let tree = SyntheticTree::new(tag);
+    fs::create_dir_all(tree.root.join("rust")).expect("mkdir rust");
+    fs::write(tree.root.join("rust/Cargo.toml"), "[workspace]\n").expect("write Cargo.toml");
+    tree
 }
 
 fn call_rpc(payload: &str, cwd: &Path, env: &[(&str, Option<&str>)]) -> Output {
@@ -123,10 +46,10 @@ fn call_rpc(payload: &str, cwd: &Path, env: &[(&str, Option<&str>)]) -> Output {
     child.wait_with_output().expect("wait psiv-oracle rpc")
 }
 
-#[cfg(unix)]
 #[test]
 fn rpc_ensure_build_and_fingerprint_round_trip() {
-    let repo = SyntheticRepo::new("rpc-roundtrip");
+    let repo = repo("rpc-roundtrip");
+    let cc = repo.compiler(None);
     let want = source_fingerprint(&repo.host_dir).expect("fingerprint");
 
     // 1. fingerprint
@@ -149,7 +72,7 @@ fn rpc_ensure_build_and_fingerprint_round_trip() {
         "operation": "build",
         "binary": repo.binary,
         "host_dir": repo.host_dir,
-        "cc": repo.fake_cc,
+        "cc": cc,
         "repo_root": repo.root,
     });
     let build_out = call_rpc(
@@ -165,7 +88,7 @@ fn rpc_ensure_build_and_fingerprint_round_trip() {
     let build_json: Value = serde_json::from_slice(&build_out.stdout).expect("build json");
     assert_eq!(build_json["binary"], repo.binary.to_string_lossy().as_ref());
     assert_eq!(build_json["fingerprint"], want.as_str());
-    assert_eq!(build_json["source_count"], SOURCES.len());
+    assert_eq!(build_json["source_count"], super::SOURCES.len());
     assert!(
         build_json["summary"]
             .as_str()
@@ -178,7 +101,7 @@ fn rpc_ensure_build_and_fingerprint_round_trip() {
         "operation": "ensure",
         "binary": repo.binary,
         "host_dir": repo.host_dir,
-        "cc": repo.fake_cc,
+        "cc": cc,
         "repo_root": repo.root,
     });
     let ensure_out = call_rpc(
@@ -196,10 +119,10 @@ fn rpc_ensure_build_and_fingerprint_round_trip() {
     assert_eq!(ensure_json["build_id"], want.as_str());
 }
 
-#[cfg(unix)]
 #[test]
 fn rpc_refuses_stale_host_via_flag_and_env_with_structured_error() {
-    let repo = SyntheticRepo::new("rpc-stale");
+    let repo = repo("rpc-stale");
+    let cc = repo.compiler(None);
     let want = source_fingerprint(&repo.host_dir).expect("fingerprint");
 
     // Stale refusal via request flag `no_rebuild: true`
@@ -207,7 +130,7 @@ fn rpc_refuses_stale_host_via_flag_and_env_with_structured_error() {
         "operation": "ensure",
         "binary": repo.binary,
         "host_dir": repo.host_dir,
-        "cc": repo.fake_cc,
+        "cc": cc,
         "repo_root": repo.root,
         "no_rebuild": true,
     });
@@ -228,7 +151,7 @@ fn rpc_refuses_stale_host_via_flag_and_env_with_structured_error() {
         "operation": "ensure",
         "binary": repo.binary,
         "host_dir": repo.host_dir,
-        "cc": repo.fake_cc,
+        "cc": cc,
         "repo_root": repo.root,
     });
     let out_env = call_rpc(
@@ -250,7 +173,7 @@ fn rpc_refuses_stale_host_via_flag_and_env_with_structured_error() {
 
 #[test]
 fn rpc_rejects_malformed_json_unknown_fields_and_extra_cli_args() {
-    let repo = SyntheticRepo::new("rpc-invalid");
+    let repo = repo("rpc-invalid");
 
     for payload in [
         "not json",
@@ -282,7 +205,7 @@ fn rpc_rejects_malformed_json_unknown_fields_and_extra_cli_args() {
 
 #[test]
 fn cwd_repo_root_discovery_overrides_compile_time_manifest_dir() {
-    let repo = SyntheticRepo::new("rpc-cwd-root");
+    let repo = repo("rpc-cwd-root");
     let expected = source_fingerprint(&repo.host_dir).expect("synthetic fingerprint");
     let nested = repo.root.join("oracle").join("host");
 

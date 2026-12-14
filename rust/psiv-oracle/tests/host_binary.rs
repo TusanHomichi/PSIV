@@ -6,7 +6,6 @@
 
 use std::ffi::OsString;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Barrier};
@@ -19,6 +18,27 @@ use psiv_oracle::host_binary::{
     prepare_ending_verify_frame_dump, reported_build_id, source_fingerprint,
 };
 use psiv_testkit::{TempDir, scratch_dir};
+
+#[path = "host_binary/compiler.rs"]
+mod compiler;
+#[path = "host_binary/program.rs"]
+mod program;
+#[path = "host_binary/rpc.rs"]
+mod rpc;
+
+use compiler::{FakeCcBehavior, fake_cc};
+
+fn source(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/host_binary")
+        .join(name)
+}
+
+fn rustc(source: &Path, path: &Path) -> Command {
+    let mut command = Command::new("rustc");
+    command.args(["--edition=2024", "-o"]).arg(path).arg(source);
+    command
+}
 
 const BIN_EXE: &str = env!("CARGO_BIN_EXE_psiv-oracle");
 
@@ -34,7 +54,7 @@ impl SyntheticTree {
         let dir = scratch_dir(label);
         let root = dir.path().to_path_buf();
         let host_dir = root.join("oracle/host");
-        let binary = root.join("oracle/bin/psiv_oracle");
+        let binary = HostConfig::for_repo(&root).binary;
         fs::create_dir_all(&host_dir).expect("create synthetic host dir");
         for source in SOURCES {
             fs::write(
@@ -63,122 +83,12 @@ impl SyntheticTree {
         if let Some(parent) = self.binary.parent() {
             fs::create_dir_all(parent).expect("create bin parent");
         }
-        write_executable(
-            &self.binary,
-            &format!(
-                "#!/bin/sh\nif [ \"$1\" = \"--build-id\" ]; then\n  printf '%s\\n' '{build_id}'\n  exit 0\nfi\nprintf 'args:%s\\n' \"$*\"\n"
-            ),
-        );
+        program::compile(&self.binary, build_id);
     }
 
-    fn install_fake_cc(
-        &self,
-        name: &str,
-        counter_file: Option<&Path>,
-        argv_log: Option<&Path>,
-        behavior: FakeCcBehavior,
-    ) -> PathBuf {
-        let script_path = self.root.join(name);
-        let counter_snippet = match counter_file {
-            Some(path) => format!("printf '1\\n' >> '{}'\n", shell_single_quote(path)),
-            None => String::new(),
-        };
-        let argv_snippet = match argv_log {
-            Some(path) => format!(
-                "for arg in \"$@\"; do printf '%s\\n' \"$arg\" >> '{}'; done\n",
-                shell_single_quote(path)
-            ),
-            None => String::new(),
-        };
-        let body = match behavior {
-            FakeCcBehavior::Normal { delay_ms } => {
-                let sleep_line = if delay_ms > 0 {
-                    format!("sleep 0.{delay_ms:03}\n")
-                } else {
-                    String::new()
-                };
-                format!(
-                    r#"#!/bin/sh
-set -eu
-{counter_snippet}{argv_snippet}{sleep_line}out=""
-build_id="unknown"
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    -o)
-      out="$2"
-      shift 2
-      ;;
-    -D{BUILD_ID_DEFINE}=*)
-      raw="${{1#-D{BUILD_ID_DEFINE}=}}"
-      raw="${{raw#\"}}"
-      build_id="${{raw%\"}}"
-      shift
-      ;;
-    *)
-      shift
-      ;;
-  esac
-done
-cat > "$out" <<EOF
-#!/bin/sh
-if [ "\$1" = "--build-id" ]; then
-  printf '%s\n' '$build_id'
-  exit 0
-fi
-for arg in "\$@"; do
-  printf 'ARG=%s\n' "\$arg"
-done
-EOF
-chmod +x "$out"
-"#
-                )
-            }
-            FakeCcBehavior::Fail { code, stderr } => format!(
-                "#!/bin/sh\n{counter_snippet}{argv_snippet}printf '%s\\n' '{stderr}' >&2\nexit {code}\n"
-            ),
-            FakeCcBehavior::IgnoreBuildId => format!(
-                r#"#!/bin/sh
-set -eu
-{counter_snippet}{argv_snippet}out=""
-while [ "$#" -gt 0 ]; do
-  if [ "$1" = "-o" ]; then
-    out="$2"
-    shift 2
-  else
-    shift
-  fi
-done
-cat > "$out" <<'EOF'
-#!/bin/sh
-if [ "$1" = "--build-id" ]; then
-  printf 'unknown\n'
-  exit 0
-fi
-EOF
-chmod +x "$out"
-"#
-            ),
-        };
-        write_executable(&script_path, &body);
-        script_path
+    fn compiler(&self, counter: Option<&Path>) -> PathBuf {
+        fake_cc(&self.root, "cc", counter, None, FakeCcBehavior::Normal)
     }
-}
-
-enum FakeCcBehavior {
-    Normal { delay_ms: u32 },
-    Fail { code: i32, stderr: &'static str },
-    IgnoreBuildId,
-}
-
-fn shell_single_quote(path: &Path) -> String {
-    path.display().to_string().replace('\'', "'\\''")
-}
-
-fn write_executable(path: &Path, body: &str) {
-    fs::write(path, body).expect("write script");
-    let mut perms = fs::metadata(path).expect("stat script").permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(path, perms).expect("chmod +x script");
 }
 
 fn count_lines(path: &Path) -> usize {
@@ -267,12 +177,7 @@ fn hand_built_host_is_replaced_with_current_build_id() {
     tree.write_fake_host("unknown");
     assert_eq!(reported_build_id(&tree.binary).as_deref(), Some("unknown"));
 
-    let cc = tree.install_fake_cc(
-        "fake-cc.sh",
-        None,
-        None,
-        FakeCcBehavior::Normal { delay_ms: 0 },
-    );
+    let cc = tree.compiler(None);
     let ensured = ensure(&tree.config(&cc)).expect("ensure replaces hand-built");
     let want = source_fingerprint(&tree.host_dir).expect("want");
     assert_eq!(ensured.path(), tree.binary);
@@ -287,12 +192,7 @@ fn hand_built_host_is_replaced_with_current_build_id() {
 fn host_from_changed_sources_is_replaced_and_current_host_is_untouched() {
     let tree = SyntheticTree::new("oracle-changed-sources");
     let counter = tree.root.join("compiles.count");
-    let cc = tree.install_fake_cc(
-        "fake-cc.sh",
-        Some(&counter),
-        None,
-        FakeCcBehavior::Normal { delay_ms: 0 },
-    );
+    let cc = tree.compiler(Some(&counter));
     let cfg = tree.config(&cc);
 
     let first = ensure(&cfg).expect("initial build");
@@ -331,12 +231,7 @@ fn host_from_changed_sources_is_replaced_and_current_host_is_untouched() {
 #[test]
 fn rebuilding_refused_names_both_fingerprints_and_builds_nothing() {
     let tree = SyntheticTree::new("oracle-refuse");
-    let cc = tree.install_fake_cc(
-        "fake-cc.sh",
-        None,
-        None,
-        FakeCcBehavior::Normal { delay_ms: 0 },
-    );
+    let cc = tree.compiler(None);
     let want = source_fingerprint(&tree.host_dir).expect("want");
 
     // Missing binary refusal.
@@ -363,9 +258,12 @@ fn compile_command_and_no_shell_interpolation_preserve_exact_argv() {
     let dir = scratch_dir("oracle-no-shell");
     let marker = dir.join("pwned");
     // Host directory containing spaces and shell metacharacters.
+    #[cfg(windows)]
+    let weird = dir.join("dir with spaces & (echo %PATH%)");
+    #[cfg(not(windows))]
     let weird = dir.join(format!("dir with spaces; $(touch '{}')", marker.display()));
     let host_dir = weird.join("host");
-    let binary = weird.join("bin/psiv_oracle");
+    let binary = weird.join(format!("bin/psiv_oracle{}", std::env::consts::EXE_SUFFIX));
     fs::create_dir_all(&host_dir).expect("create weird host dir");
     for source in SOURCES {
         fs::write(host_dir.join(source), b"/* ok */\n").expect("write source");
@@ -373,32 +271,7 @@ fn compile_command_and_no_shell_interpolation_preserve_exact_argv() {
 
     let fp = source_fingerprint(&host_dir).expect("fp");
     let argv_log = dir.join("argv.log");
-    let cc = dir.join("fake-cc.sh");
-    write_executable(
-        &cc,
-        &format!(
-            r#"#!/bin/sh
-set -eu
-for arg in "$@"; do printf '%s\n' "$arg" >> '{}'; done
-out=""
-build_id="unknown"
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    -o) out="$2"; shift 2 ;;
-    -D{BUILD_ID_DEFINE}=*)
-      raw="${{1#-D{BUILD_ID_DEFINE}=}}"
-      raw="${{raw#\"}}"
-      build_id="${{raw%\"}}"
-      shift ;;
-    *) shift ;;
-  esac
-done
-printf '#!/bin/sh\nprintf "%%s\\n" "%s"\n' "$build_id" > "$out"
-chmod +x "$out"
-"#,
-            shell_single_quote(&argv_log)
-        ),
-    );
+    let cc = fake_cc(&dir, "cc", None, Some(&argv_log), FakeCcBehavior::Normal);
 
     let cmd = compile_command(&binary, &host_dir, &fp, &cc);
     let mut expected_args: Vec<OsString> = CFLAGS.into_iter().map(OsString::from).collect();
@@ -431,7 +304,8 @@ chmod +x "$out"
     assert_eq!(logged[3], format!("-D{BUILD_ID_DEFINE}=\"{fp}\""));
     assert_eq!(logged[4], "-o");
     assert!(
-        logged[5].contains(".psiv_oracle.") && logged[5].ends_with(".tmp"),
+        logged[5].contains(".psiv_oracle")
+            && logged[5].ends_with(&format!(".tmp{}", std::env::consts::EXE_SUFFIX)),
         "expected hidden temp staging path beside target, got {}",
         logged[5]
     );
@@ -447,15 +321,7 @@ fn staging_preserves_previous_binary_and_cleans_temp_on_failures() {
     tree.write_fake_host("previous-good");
 
     // 1. Compiler fails -> previous binary stays, temp removed, stderr surfaced.
-    let failing_cc = tree.install_fake_cc(
-        "fail-cc.sh",
-        None,
-        None,
-        FakeCcBehavior::Fail {
-            code: 7,
-            stderr: "syntax error at synthetic line 1",
-        },
-    );
+    let failing_cc = fake_cc(&tree.root, "fail-cc", None, None, FakeCcBehavior::Fail);
     let err = build(&tree.config(&failing_cc)).expect_err("compile failure");
     assert!(matches!(err, HostBinaryError::CompilerFailed { .. }));
     let msg = err.to_string();
@@ -468,8 +334,13 @@ fn staging_preserves_previous_binary_and_cleans_temp_on_failures() {
     assert_no_tmp_files(tree.binary.parent().expect("bin dir"));
 
     // 2. Compiler ignores -D build id -> BuildIdVerification error, previous binary stays, temp removed.
-    let ignoring_cc =
-        tree.install_fake_cc("ignore-cc.sh", None, None, FakeCcBehavior::IgnoreBuildId);
+    let ignoring_cc = fake_cc(
+        &tree.root,
+        "ignore-cc",
+        None,
+        None,
+        FakeCcBehavior::IgnoreBuildId,
+    );
     let err2 = build(&tree.config(&ignoring_cc)).expect_err("wrong build id");
     assert!(matches!(err2, HostBinaryError::BuildIdVerification { .. }));
     assert!(err2.to_string().contains("unknown"));
@@ -481,12 +352,7 @@ fn staging_preserves_previous_binary_and_cleans_temp_on_failures() {
 
     // 3. Missing required source in SOURCES -> fails before running compiler.
     let counter = tree.root.join("missing.count");
-    let ok_cc = tree.install_fake_cc(
-        "ok-cc.sh",
-        Some(&counter),
-        None,
-        FakeCcBehavior::Normal { delay_ms: 0 },
-    );
+    let ok_cc = tree.compiler(Some(&counter));
     fs::remove_file(tree.host_dir.join("tape.c")).expect("remove tape.c");
     let err3 = build(&tree.config(&ok_cc)).expect_err("missing tape.c");
     assert!(matches!(err3, HostBinaryError::MissingSources { .. }));
@@ -505,7 +371,7 @@ fn assert_no_tmp_files(dir: &Path) {
         let name = entry.expect("entry").file_name();
         let name = name.to_string_lossy();
         assert!(
-            !name.ends_with(".tmp"),
+            !name.ends_with(&format!(".tmp{}", std::env::consts::EXE_SUFFIX)),
             "leftover staging file found: {name}"
         );
     }
@@ -515,12 +381,7 @@ fn assert_no_tmp_files(dir: &Path) {
 fn concurrent_ensure_serializes_on_lock_and_compiles_once() {
     let tree = SyntheticTree::new("oracle-concurrent-threads");
     let counter = tree.root.join("concurrent.count");
-    let cc = tree.install_fake_cc(
-        "slow-cc.sh",
-        Some(&counter),
-        None,
-        FakeCcBehavior::Normal { delay_ms: 120 },
-    );
+    let cc = tree.compiler(Some(&counter));
     let cfg = Arc::new(tree.config(&cc));
     let want = source_fingerprint(&tree.host_dir).expect("want");
 
@@ -556,12 +417,7 @@ fn concurrent_ensure_serializes_on_lock_and_compiles_once() {
 fn concurrent_cli_processes_serialize_and_compile_once() {
     let tree = SyntheticTree::new("oracle-concurrent-procs");
     let counter = tree.root.join("proc.count");
-    let cc = tree.install_fake_cc(
-        "slow-cc.sh",
-        Some(&counter),
-        None,
-        FakeCcBehavior::Normal { delay_ms: 150 },
-    );
+    let cc = tree.compiler(Some(&counter));
     let want = source_fingerprint(&tree.host_dir).expect("want");
 
     let mut children = Vec::new();
@@ -608,12 +464,7 @@ fn concurrent_cli_processes_serialize_and_compile_once() {
 #[test]
 fn cli_supports_path_build_id_ensure_build_fingerprint_and_env_refusal() {
     let tree = SyntheticTree::new("oracle-cli");
-    let cc = tree.install_fake_cc(
-        "fake-cc.sh",
-        None,
-        None,
-        FakeCcBehavior::Normal { delay_ms: 0 },
-    );
+    let cc = tree.compiler(None);
     let want = source_fingerprint(&tree.host_dir).expect("want");
 
     // 1. `fingerprint` works without a binary.
@@ -726,9 +577,16 @@ fn cli_supports_path_build_id_ensure_build_fingerprint_and_env_refusal() {
         .expect("run build");
     assert!(build_out.status.success());
     let summary = String::from_utf8_lossy(&build_out.stdout);
+    let rel: PathBuf = tree
+        .binary
+        .strip_prefix(&tree.root)
+        .unwrap()
+        .components()
+        .collect();
     assert!(
         summary.contains(&format!(
-            "host built: oracle/bin/psiv_oracle build-id {want} (10 sources)"
+            "host built: {} build-id {want} (10 sources)",
+            rel.display()
         )),
         "{summary}"
     );
@@ -755,12 +613,7 @@ fn cli_supports_path_build_id_ensure_build_fingerprint_and_env_refusal() {
 #[test]
 fn certify_and_ending_verify_typed_apis_ensure_and_run_without_shell() {
     let tree = SyntheticTree::new("oracle-typed-launch");
-    let cc = tree.install_fake_cc(
-        "fake-cc.sh",
-        None,
-        None,
-        FakeCcBehavior::Normal { delay_ms: 0 },
-    );
+    let cc = tree.compiler(None);
     let cfg = tree.config(&cc);
     let want = source_fingerprint(&tree.host_dir).expect("want");
 
@@ -826,7 +679,8 @@ fn certify_and_ending_verify_typed_apis_ensure_and_run_without_shell() {
         args.windows(2)
             .any(|w| w == ["--dump-frames", "42503,42525,42966"])
     );
-    assert!(args.windows(2).any(|w| w == ["--out", "/dev/null"]));
+    let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    assert!(args.windows(2).any(|w| w == ["--out", null]));
 
     // Negative control: empty frames rejected.
     let empty_frames = CertifyFrameDump::new(
@@ -847,6 +701,8 @@ fn certify_and_ending_verify_typed_apis_ensure_and_run_without_shell() {
     assert!(err.is_stale_host());
 }
 
+// The real host links POSIX libdl. The native probes above run everywhere.
+#[cfg(unix)]
 #[test]
 fn real_gcc_compiles_synthetic_c_host_with_quoted_build_id_macro() {
     let has_gcc = Command::new("gcc")
