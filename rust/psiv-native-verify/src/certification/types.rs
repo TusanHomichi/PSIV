@@ -244,7 +244,14 @@ impl Recipe<'_> {
         if self.name.is_empty() {
             return Err("recipe name must not be empty".to_owned());
         }
-        if !self.tape.starts_with("oracle/tapes/") || !self.tape.ends_with(".tape") {
+        if !self.tape.starts_with("oracle/tapes/")
+            || !self.tape.ends_with(".tape")
+            || self.tape.contains(['\\', '\0'])
+            || self
+                .tape
+                .split('/')
+                .any(|part| matches!(part, "" | "." | ".."))
+        {
             return Err(format!(
                 "recipe {} tape {:?} must live under oracle/tapes/*.tape",
                 self.name, self.tape

@@ -13,8 +13,8 @@ psiv-compare.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", features = ["fs"] }
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["event", "fs", "process"] }
 
 [dev-dependencies]
 psiv-pack.workspace = true

@@ -231,17 +231,17 @@ fn launch_schedule_env_and_godot_args_match_capture_doctrine() {
     assert_eq!(
         group.schedule_json(receipt).unwrap(),
         json!([
-            {"tick": 511, "shot": "/tmp/receipt/page-t511.png", "state": "/tmp/receipt/page-state.json"},
-            {"tick": 514, "shot": "/tmp/receipt/window-t514.png", "state": "/tmp/receipt/window-state.json"},
-            {"tick": 514, "shot": "/tmp/receipt/portrait-t514.png", "state": "/tmp/receipt/portrait-state.json"},
-            {"tick": 526, "shot": "/tmp/receipt/covered-t526.png", "state": "/tmp/receipt/covered-state.json"},
+            {"tick": 511, "shot": receipt.join("page-t511.png"), "state": receipt.join("page-state.json")},
+            {"tick": 514, "shot": receipt.join("window-t514.png"), "state": receipt.join("window-state.json")},
+            {"tick": 514, "shot": receipt.join("portrait-t514.png"), "state": receipt.join("portrait-state.json")},
+            {"tick": 526, "shot": receipt.join("covered-t526.png"), "state": receipt.join("covered-state.json")},
         ])
     );
 
     assert_eq!(group.timeout_prefix(), ["timeout", "259s"]);
     let args = group.godot_args(receipt, &flags).unwrap();
     assert_eq!(args[0], "--log-file");
-    assert_eq!(args[1], "/tmp/receipt/page-godot.log");
+    assert_eq!(args[1], receipt.join("page-godot.log").to_str().unwrap());
     assert_eq!(&args[args.len() - 2..], ["--quit-after", "556"]);
 
     let mut caller = env_of(&[
@@ -277,11 +277,11 @@ fn launch_schedule_env_and_godot_args_match_capture_doctrine() {
     );
     assert_eq!(
         full_env.get("PSIV_SAVE_DIR").map(String::as_str),
-        Some("/tmp/receipt/page-saves")
+        receipt.join("page-saves").to_str()
     );
     assert_eq!(
         full_env.get("PSIV_DEBUG_SHOT_SCHEDULE").map(String::as_str),
-        Some("/tmp/receipt/page-schedule.json")
+        receipt.join("page-schedule.json").to_str()
     );
     assert_eq!(
         full_env.get("HOME").map(String::as_str),

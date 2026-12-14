@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
-use super::types::{Pair, Recipe, Region, validate_sha256_hex};
+use super::types::{Pair, Recipe, Region, validate_pair_name, validate_sha256_hex};
 
 /// Expected exact-zero RMSE text emitted by `presentation-rmse`.
 pub const EXACT_ZERO_RMSE: &str = "0.000000";
@@ -51,6 +51,7 @@ pub fn resolve_oracle_frame<F>(
 where
     F: FnOnce(&Recipe<'_>, &Path, &Path) -> Result<i32, String>,
 {
+    validate_pair_name(pair_name)?;
     validate_sha256_hex(expected_digest)?;
     if !frame_path.exists()
         && let Some(recipe) = recipe
@@ -69,17 +70,19 @@ where
 /// Extract the numeric `rmse=<value>` token from `presentation-rmse` stdout.
 #[must_use]
 pub fn parse_rmse(output: &str) -> Option<&str> {
-    let start = output.find("rmse=")? + "rmse=".len();
-    let rest = &output[start..];
-    let len = rest
-        .bytes()
-        .take_while(|b| b.is_ascii_digit() || *b == b'.')
-        .count();
-    let token = &rest[..len];
-    let has_digit = token.bytes().any(|b| b.is_ascii_digit());
-    let dots = token.bytes().filter(|&b| b == b'.').count();
-    let edge_dot = token.starts_with('.') || token.ends_with('.');
-    (has_digit && dots <= 1 && !edge_dot).then_some(token)
+    let mut metrics = output
+        .split_ascii_whitespace()
+        .filter_map(|field| field.strip_prefix("rmse="));
+    let token = metrics.next()?;
+    if metrics.next().is_some() {
+        return None;
+    }
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    match token.split_once('.') {
+        Some((whole, fraction)) if digits(whole) && digits(fraction) => Some(token),
+        None if digits(token) => Some(token),
+        _ => None,
+    }
 }
 
 /// Certified pairs pass only on the exact six-decimal zero string `0.000000`.
@@ -186,6 +189,7 @@ impl PairVerdict {
 /// - A missing capture entry after preparation means interruption before capture finished.
 /// - A launch whose capture PNG was not written fails with `no capture (godot exit N)`.
 /// - Any exit leak reported for the pair's launch fails every pair of that launch.
+/// - An unsuccessful Godot launch fails even when a completed capture exists.
 /// - Only `error.is_none()` and `rmse == "0.000000"` with a valid capture digest passes.
 pub fn evaluate_pair(pair: &Pair<'_>, report: &PairCaptureReport) -> Result<PairVerdict, String> {
     pair.validate()?;
@@ -237,6 +241,9 @@ pub fn evaluate_pair(pair: &Pair<'_>, report: &PairCaptureReport) -> Result<Pair
                 } else {
                     verdict.error =
                         Some(format!("no capture (godot exit {})", captured.godot_exit));
+                }
+                if verdict.error.is_none() && captured.godot_exit != 0 {
+                    verdict.error = Some(format!("Godot exited {}", captured.godot_exit));
                 }
                 verdict.exit_leaks = Some(captured.exit_leaks.clone());
                 if verdict.error.is_none() && !captured.exit_leaks.is_empty() {

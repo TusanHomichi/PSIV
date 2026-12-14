@@ -13,9 +13,8 @@ use psiv_native_verify::certification::{
 use serde_json::Value;
 
 use crate::{
-    BATTLE, BATTLE_OPENING, ECLIPSE_TORCH, ENCOUNTER_ENTRY, ENDING_LOOP, EVENT_BATTLE_ENTRY,
-    EVENT_BATTLE_FIELD, EVENT_BATTLE_SWEEP, PREEMPTIVE, RYKROS_TONE, env_of, expected_names,
-    pair_named,
+    BATTLE, ECLIPSE_TORCH, ENDING_LOOP, EVENT_BATTLE_ENTRY, EVENT_BATTLE_FIELD, EVENT_BATTLE_SWEEP,
+    PREEMPTIVE, RYKROS_TONE, env_of, expected_names, pair_named,
 };
 
 #[test]
@@ -40,7 +39,7 @@ fn preemptive_pairs_preserve_the_measured_fixture_and_boundaries() {
         let recipe = pair.recipe.expect("preemptive recipe");
         assert_eq!(recipe.patches, ["24840:FFFFEF0C:58B4"]);
         assert!(recipe.frames.contains(&frame));
-        assert_eq!(recipe.region, Some(Region::new(1, 1, 319, 223)));
+        assert_eq!(recipe.region, None);
     }
 }
 
@@ -177,12 +176,7 @@ fn the_event_battle_entry_pairs_share_the_last_pages_run() {
         assert_eq!(pair.env_map().unwrap(), page_env, "{}", pair.name);
         let recipe = pair.recipe.expect("event battle entry recipe");
         assert_eq!(recipe.patches, page_recipe.patches, "{}", pair.name);
-        assert_eq!(
-            recipe.region,
-            Some(Region::new(1, 1, 319, 223)),
-            "{}",
-            pair.name
-        );
+        assert_eq!(recipe.region, None, "{}", pair.name);
         let number = pair.oracle_frame_number().unwrap();
         assert_eq!(number - pair.tick, 7286, "{}", pair.name);
         assert!(recipe.frames.contains(&number), "{}", pair.name);
@@ -210,25 +204,20 @@ fn the_teleport_pair_certifies_its_window_region_only() {
         .filter(|entry| entry.region().is_some())
         .map(|entry| entry.name)
         .collect();
-    let mut expected_cropped = vec!["anger-tower-barrier", "ending-elsydeon-tone"];
-    expected_cropped.extend_from_slice(&ENDING_LOOP);
-    expected_cropped.extend_from_slice(&[
+    let mut expected_cropped = vec![
         "teleport-towns",
         "teleport-message",
         "teleport-close",
         "teleport-close-towns",
         "recovery-flash",
-    ]);
-    expected_cropped.extend_from_slice(&RYKROS_TONE);
-    expected_cropped.extend_from_slice(&["zio-barrier-ramp", "retained-window-page"]);
+        "retained-window-page",
+    ];
     expected_cropped.extend_from_slice(&EVENT_BATTLE_FIELD);
-    expected_cropped.extend_from_slice(&EVENT_BATTLE_ENTRY);
-    expected_cropped.extend_from_slice(&EVENT_BATTLE_SWEEP);
-    expected_cropped.extend_from_slice(&BATTLE_OPENING);
-    expected_cropped.extend_from_slice(&ENCOUNTER_ENTRY);
-    expected_cropped.extend_from_slice(&ECLIPSE_TORCH);
-    expected_cropped.extend_from_slice(&PREEMPTIVE);
     assert_eq!(cropped, expected_cropped);
+    assert_eq!(
+        pair_named("recovery-flash").region(),
+        Some(Region::new(0, 72, 320, 152))
+    );
 
     let message = pair_named("teleport-message");
     assert_eq!(message.region(), Some(Region::new(56, 168, 208, 40)));
@@ -304,7 +293,7 @@ fn table_palette_pairs_capture_active_rows_and_real_scene_art() {
     assert_eq!(portrait.region(), None);
     let rykros_recipe = rykros.recipe.expect("rykros recipe");
     let zio_recipe = zio.recipe.expect("zio recipe");
-    assert_eq!(zio_recipe.region, Some(Region::new(1, 1, 319, 223)));
+    assert_eq!(zio_recipe.region, None);
     assert_eq!(rykros_recipe.frames, [8580]);
     assert_eq!(zio_recipe.frames, [7462]);
     assert_eq!(
@@ -370,7 +359,7 @@ fn eclipse_torch_pairs_certify_both_white_flashes_from_one_fixture() {
         &TAPE_46.patches[TAPE_46.patches.len() - 2..],
         ["7224:FFFFECA8:0047", "7224:FFFFEC20:000C"]
     );
-    assert_eq!(TAPE_46.region, Some(Region::new(1, 1, 319, 223)));
+    assert_eq!(TAPE_46.region, None);
     assert_eq!(
         flashes.iter().map(|pair| pair.tick).collect::<Vec<_>>(),
         [159, 200]
@@ -418,7 +407,7 @@ fn rykros_tone_pairs_share_one_run_and_pin_each_plateau() {
     assert_eq!(TAPE_43_TONE.frames, [8141, 8157, 8185, 8201]);
     assert_eq!(TAPE_43_TONE.patches, TAPE_43.patches);
     assert_eq!(TAPE_43_TONE.tape, TAPE_43.tape);
-    assert_eq!(TAPE_43_TONE.region, Some(Region::new(1, 1, 319, 223)));
+    assert_eq!(TAPE_43_TONE.region, None);
     assert_eq!(tone[0].oracle_sha256, tone[3].oracle_sha256);
 }
 
@@ -450,7 +439,7 @@ fn ending_loop_pairs_share_one_run_at_one_tick_offset() {
         [2657, 2674, 2714]
     );
     assert_eq!(TAPE_38_LOOP.frames, [9893, 9910, 9950]);
-    assert_eq!(TAPE_38_LOOP.region, Some(Region::new(1, 1, 319, 223)));
+    assert_eq!(TAPE_38_LOOP.region, None);
     assert!(
         RECIPES
             .iter()

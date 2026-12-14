@@ -29,7 +29,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tools import certify, certify_workers
+from tools import certify, certify_workers, native_verifier, rust_helper
 from tools.heavy_lock import Hold
 
 SIX = ["opening-p1", "opening-p2", "meeting-rika", "anger-tower-barrier", "ending-elsydeon",
@@ -59,6 +59,28 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class PairTableCase(unittest.TestCase):
+    def test_native_plan_matches_the_running_driver(self):
+        plan = native_verifier.verify({"operation": "certification-plan"})
+        self.assertEqual(plan["flags"], certify._CERTIFY_FLAGS)
+        self.assertEqual(set(plan["stripped_inherited_env_keys"]), certify.CAPTURE_EXCLUDED)
+        for pair, (name, env, tick, frame, digest, recipe) in zip(plan["pairs"], certify.PAIRS, strict=True):
+            with self.subTest(pair=name):
+                self.assertEqual(pair, dict(name=name, env=env, tick=tick, oracle_frame=frame,
+                                            oracle_sha256=digest, recipe=recipe, region=(recipe or {}).get("region")))
+        groups = certify_workers.group_tasks([pair[:3] for pair in certify.PAIRS])
+        for actual, group in zip(plan["groups"], groups, strict=True):
+            self.assertEqual(actual, dict(name=group.name, env=group.env, last_tick=group.last_tick,
+                                          items=[dict(pair=p, tick=t) for p, t in group.items],
+                                          quit_after=group.last_tick + certify.QUIT_MARGIN,
+                                          timeout_s=certify.capture_timeout(group.last_tick)))
+
+    def test_native_identity_matches_the_inputs_used_by_the_driver(self):
+        expected = rust_helper.source_inputs(ROOT, native_verifier.HELPER.inputs)
+        actual = native_verifier.verify({"operation": "identity"})
+        self.assertEqual(actual.keys(), expected.keys())
+        for path, contents in expected.items():
+            self.assertTrue(actual[path] == contents, path)
+
     def test_the_certified_pairs_are_present_once_in_order(self):
         self.assertEqual([pair[0] for pair in certify.PAIRS], NAMES)
 

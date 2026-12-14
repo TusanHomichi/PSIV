@@ -24,7 +24,15 @@ fn synthetic_negative_tests_reject_corrupted_pairs() {
     assert!(validate_pairs(&dup).is_err());
 
     // Invalid pair names (empty, uppercase, path traversal, slash, spaces).
-    for bad_name in ["", "-lead", "Title", "../escape", "a/b", "a b"] {
+    let traversal = Path::new("..").join(PAIRS[0].name);
+    for bad_name in [
+        "",
+        "-lead",
+        "Title",
+        traversal.to_str().unwrap(),
+        "a/b",
+        "a b",
+    ] {
         let mut pairs = PAIRS.to_vec();
         pairs[0].name = bad_name;
         assert!(validate_pairs(&pairs).is_err(), "{bad_name:?}");
@@ -90,7 +98,11 @@ fn synthetic_negative_tests_reject_corrupted_recipes_patches_and_regions() {
 
     // Tape outside oracle/tapes/ or without .tape suffix.
     let bad_suffix = format!("{}not_a_tape.txt", "oracle/tapes/");
-    for bad_tape in ["synthetic/bad.tape", bad_suffix.as_str(), ""] {
+    let outside = format!(
+        "oracle/tapes/../{}",
+        TAPE_28.tape.rsplit('/').next().unwrap()
+    );
+    for bad_tape in ["synthetic/bad.tape", bad_suffix.as_str(), &outside, ""] {
         let bad = Recipe {
             tape: bad_tape,
             ..TAPE_28

@@ -275,3 +275,42 @@ fn missing_capture_interruption_nonzero_rmse_and_oracle_errors_fail_closed() {
     let bad_oracle_pin = verify_oracle_file(Path::new("frame_1.png"), "BAD");
     assert!(bad_oracle_pin.is_err());
 }
+
+#[test]
+fn verdict_rejects_ambiguous_or_malformed_metrics() {
+    for line in [
+        "other_rmse=0.000000",
+        "rmse=0.000000oops",
+        "rmse=0.000000e9",
+        "rmse=0.000000\nrmse=1.000000",
+        "rmse=NaN rmse=0.000000",
+        "rmse=0.000000 rmse=0.000000",
+        "rmse=0.000000.1",
+    ] {
+        assert_eq!(parse_rmse(line), None, "{line}");
+    }
+    assert_eq!(parse_rmse("a=1\trmse=0.000000\r\n"), Some("0.000000"));
+}
+
+#[test]
+fn verdict_requires_a_successful_launch_even_if_a_png_survived() {
+    for code in [0, 9, 124, 137] {
+        let captured = CapturedPair {
+            godot_exit: code,
+            seconds: 1.0,
+            capture_group: "retained-window-press".into(),
+            capture_sha256: Some(sha256(b"shot")),
+            rmse: Some("0.000000".into()),
+            compare: Some("rmse=0.000000".into()),
+            exit_leaks: Vec::new(),
+        };
+        let report = PairCaptureReport {
+            oracle_error: None,
+            captured: Some(captured),
+        };
+        let verdict = evaluate_pair(pair_named("retained-window-press"), &report).unwrap();
+        assert_eq!(verdict.godot_exit, Some(code));
+        assert_eq!(verdict.pass, code == 0, "{verdict:?}");
+        assert_eq!(verdict.error.is_some(), code != 0, "{verdict:?}");
+    }
+}

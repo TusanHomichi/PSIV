@@ -292,7 +292,7 @@ pub fn godot_command_with<W, P>(
     probe: P,
 ) -> Result<GodotCommand, GodotError>
 where
-    W: FnMut(&str, Option<&str>) -> Option<PathBuf>,
+    W: FnMut(&str, Option<&OsStr>) -> Option<PathBuf>,
     P: FnMut(&Path) -> Result<VersionProbeOutput, VersionProbeError>,
 {
     let project = select_project(run_root, options.project.as_deref())?;

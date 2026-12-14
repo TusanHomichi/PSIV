@@ -89,28 +89,6 @@ fn identity_matches_current_build_input_contents() {
         "verifier identity must cover exactly its production build inputs"
     );
 
-    let python_glue = root.join("tools/native_verifier.py");
-    if python_glue.is_file() {
-        let glue_text = std::fs::read_to_string(&python_glue).unwrap();
-        let inputs_block = glue_text
-            .split_once("INPUTS = (")
-            .and_then(|(_, rest)| rest.split_once(')'))
-            .expect("INPUTS tuple in tools/native_verifier.py")
-            .0;
-        let py_inputs: std::collections::BTreeSet<String> = inputs_block
-            .split('"')
-            .skip(1)
-            .step_by(2)
-            .map(str::to_owned)
-            .collect();
-        let rust_keys: std::collections::BTreeSet<String> =
-            library_id.as_object().unwrap().keys().cloned().collect();
-        assert_eq!(
-            py_inputs, rust_keys,
-            "tools/native_verifier.py INPUTS must match identity::build_inputs()"
-        );
-    }
-
     // Retired JSON operations are refused by the stdin bridge.
     for retired in [
         br#"{"operation":"prepare"}"#.as_slice(),

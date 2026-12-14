@@ -7,11 +7,6 @@
 
 use super::types::{Recipe, Region};
 
-/// All but the frame's top row and left column: the native field leaves the
-/// first device pixel of each black, a shell edge separate from the palette or
-/// scene surface these pairs certify (#409).
-pub const FIELD_SURFACE_EDGE: Region = Region::new(1, 1, 319, 223);
-
 /// The town list's own window, (18,13) 14x12 cells: the ITEM path's windows
 /// around it are not this pair's to certify.
 pub const TELEPORT_TOWNS_REGION: Region = Region::new(144, 104, 112, 96);
@@ -211,7 +206,7 @@ pub const TAPE_37: Recipe<'static> = Recipe {
         "7000:FFFFF11B:40",
     ],
     frames: &[7384],
-    region: Some(FIELD_SURFACE_EDGE),
+    region: None,
 };
 
 /// The same tape's message closing after the acknowledgement on 8355: frame
@@ -229,15 +224,14 @@ pub const TAPE_36_CLOSE: Recipe<'static> = Recipe {
 /// fixture at frame 7200 on map $13, where tape 28 leaves Chaz. Its three
 /// flashes (`loc_6D3BA` brightens, `loc_6D40A` restores, sixteen frames each)
 /// step every fourth frame from 7202: the peaks hold 7214, 7246 and 7278.
-/// Region covers rows 72 down, all but the first column: the map's wandering
-/// NPC above stands where its own walk left it, which neither fixture pins,
-/// and the native field's first column is black (#409).
+/// Compare the full width from row 72 down. The wandering NPC above
+/// this band can stand at a different point in its walk in either fixture.
 pub const TAPE_42: Recipe<'static> = Recipe {
     name: "TAPE_42",
     tape: "oracle/tapes/42_recovery_flash.tape",
     patches: &["7200:FFFFECA8:0021", "7200:FFFFEC20:000C"],
     frames: &[7246],
-    region: Some(Region::new(1, 72, 319, 152)),
+    region: Some(Region::new(0, 72, 320, 152)),
 };
 
 /// Then the town list's own close: 8365 is its second step, 10 cells wide at
@@ -273,7 +267,7 @@ pub const TAPE_38_TONE: Recipe<'static> = Recipe {
     tape: TAPE_38_PATH,
     patches: TAPE_38_PATCHES,
     frames: &[8984],
-    region: Some(FIELD_SURFACE_EDGE),
+    region: None,
 };
 
 /// The same tape's first 60-frame `Pal_IncreaseTone` loop (`$078F9C`), after
@@ -284,13 +278,13 @@ pub const TAPE_38_TONE: Recipe<'static> = Recipe {
 /// pins use t + 7236 through this loop. The fourth step matches 2672-2675;
 /// 2674 sits inside it. Regions and oracle hashes stay fixed.
 /// The scene retains the window and portrait through this loop (#636), so
-/// all three pairs use the full 1,1,319,223 region.
+/// all three pairs cover the full frame.
 pub const TAPE_38_LOOP: Recipe<'static> = Recipe {
     name: "TAPE_38_LOOP",
     tape: TAPE_38_PATH,
     patches: TAPE_38_PATCHES,
     frames: &[9893, 9910, 9950],
-    region: Some(FIELD_SURFACE_EDGE),
+    region: None,
 };
 
 /// Rykros's third cycle row: the planet has appeared but is still dark,
@@ -314,13 +308,13 @@ pub const TAPE_43: Recipe<'static> = Recipe {
 /// phase from the tape, so these are matching palette plateaus, not one tick
 /// offset. The samples retain the untoned frame (8141), fourth step up (8157,
 /// backdrop `$888`), third step back (8185, every word floored at `$888`),
-/// and restored frame (8201). Region `1,1,319,223` excludes the shell edge (#409).
+/// and restored frame (8201).
 pub const TAPE_43_TONE: Recipe<'static> = Recipe {
     name: "TAPE_43_TONE",
     tape: TAPE_43_PATH,
     patches: TAPE_43_PATCHES,
     frames: &[8141, 8157, 8185, 8201],
-    region: Some(FIELD_SURFACE_EDGE),
+    region: None,
 };
 
 /// The same run's window after the tone (#625): `Event_RunDialogue3` opens the
@@ -356,7 +350,7 @@ pub const TAPE_44: Recipe<'static> = Recipe {
         "7202:FFFFEC20:000C",
     ],
     frames: &[7462],
-    region: Some(FIELD_SURFACE_EDGE),
+    region: None,
 };
 
 /// Tape 45: `Event_FractOozeFound` (`$7D`), whose text runs through
@@ -430,7 +424,7 @@ pub const TAPE_45_ENTRY: Recipe<'static> = Recipe {
     tape: TAPE_45_PATH,
     patches: TAPE_45_PATCHES,
     frames: &[7814, 7840, 7857, 7859],
-    region: Some(FIELD_SURFACE_EDGE),
+    region: None,
 };
 
 /// Event battle plane sweep and settled stage before the battle roll (#663, #679).
@@ -439,7 +433,7 @@ pub const TAPE_45_SWEEP: Recipe<'static> = Recipe {
     tape: TAPE_45_PATH,
     patches: TAPE_45_PATCHES,
     frames: &[7863, 7870, 7873],
-    region: Some(FIELD_SURFACE_EDGE),
+    region: None,
 };
 
 /// The name's first two cells and the first whole options window. The roll
@@ -449,7 +443,7 @@ pub const TAPE_45_OPTIONS: Recipe<'static> = Recipe {
     tape: TAPE_45_PATH,
     patches: TAPE_45_PATCHES,
     frames: &[7876, 7891],
-    region: Some(FIELD_SURFACE_EDGE),
+    region: None,
 };
 
 /// Tape 07's ordinary encounter: fire 24777, white 24794-24821, uniform
@@ -461,7 +455,7 @@ pub const TAPE_07_ENTRY: Recipe<'static> = Recipe {
     tape: "oracle/tapes/07_first_battle.tape",
     patches: &[],
     frames: &[24794, 24810, 24822, 24824],
-    region: Some(FIELD_SURFACE_EDGE),
+    region: None,
 };
 
 /// Tape 46: `Event_EclipseTorchUsed` (`$47`) on foot on Dezolis (#593). Frame 7000
@@ -489,7 +483,7 @@ pub const TAPE_46: Recipe<'static> = Recipe {
         "7224:FFFFEC20:000C",
     ],
     frames: &[7355, 7396],
-    region: Some(FIELD_SURFACE_EDGE),
+    region: None,
 };
 
 /// Isolated #724 fixture: the cartridge rolls priority after a seed high-word
@@ -499,7 +493,7 @@ pub const TAPE_07_PREEMPTIVE: Recipe<'static> = Recipe {
     tape: "oracle/tapes/07_first_battle.tape",
     patches: &["24840:FFFFEF0C:58B4"],
     frames: &[24842, 24849, 24850, 24886, 24887, 24894, 24897, 24900],
-    region: Some(FIELD_SURFACE_EDGE),
+    region: None,
 };
 
 /// Every distinct oracle regeneration recipe referenced by the pair table.

@@ -12,6 +12,101 @@ use psiv_native_verify::godot::{
 
 use crate::helpers::{FakeGodotFixture, probe_returning};
 
+#[cfg(unix)]
+#[test]
+fn named_editor_wins_over_a_shadow_on_path() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::process::Command;
+
+    // Isolate cwd and the process environment from other test threads.
+    if let Some(version_file) = std::env::var_os("PSIV_TEST_RESOLVER_PIN") {
+        let env = GodotEnv::from_process();
+        let resolved =
+            psiv_native_verify::godot::resolve(&env, &PathBuf::from(version_file)).unwrap();
+        assert_eq!(
+            resolved.path(),
+            std::env::current_dir().unwrap().join("editor")
+        );
+        assert!(!format!("{env:?}").contains("UNRELATED_VALUE"));
+        return;
+    }
+
+    let fixture = FakeGodotFixture::new("godot-override");
+    fixture.make_executable_placeholder(
+        "editor",
+        "#!/bin/sh\necho probed > marker\necho 4.7.1.stable.official\n",
+    );
+    fixture.fake_script("other/editor", "4.6.stable.official", 0);
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "resolution::named_editor_wins_over_a_shadow_on_path",
+        ])
+        .current_dir(&fixture.dir)
+        .env("PSIV_TEST_RESOLVER_PIN", &fixture.version_file)
+        .env("PSIV_GODOT", "editor")
+        .env("PATH", fixture.dir.join("other"))
+        .env("UNRELATED_VALUE", OsStr::from_bytes(b"\xff"))
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stdout)
+    );
+    assert!(fixture.dir.join("marker").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn probe_drains_both_streams_and_refuses_excess_output() {
+    use psiv_native_verify::godot::probe_version_with_timeout;
+
+    let fixture = FakeGodotFixture::new("godot-probe-volume");
+    let script = fixture.make_executable_placeholder(
+        "bin/godot",
+        "#!/bin/sh\nprintf '%131072s' x >&2\necho 4.7.1.stable\n",
+    );
+    let result = probe_version_with_timeout(&script, Duration::from_secs(5)).unwrap();
+    assert_eq!(result.stderr.len(), 131072);
+    assert_eq!(result.stdout.trim(), "4.7.1.stable");
+
+    let noisy =
+        fixture.make_executable_placeholder("bin/noisy", "#!/bin/sh\nprintf '%1048577s' x\n");
+    let error = probe_version_with_timeout(&noisy, Duration::from_secs(5)).unwrap_err();
+    assert!(error.to_string().contains("excessive"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_wrapper_cannot_hold_the_version_probe_open_through_an_inherited_pipe() {
+    use psiv_native_verify::godot::probe_version_with_timeout;
+    use std::time::Instant;
+
+    let fixture = FakeGodotFixture::new("godot-probe-pipes");
+    // The wrapper exits successfully, but its helper holds both pipes.
+    // Give that helper a finite lifetime even if the implementation regresses.
+    let fake = fixture.make_executable_placeholder(
+        "bin/godot",
+        "#!/bin/sh\necho 4.7.1.stable.official\nsleep 4 &\nexit 0\n",
+    );
+    let timeout = Duration::from_millis(300);
+    let started = Instant::now();
+    let result = probe_version_with_timeout(&fake, timeout);
+    assert_eq!(result, Err(VersionProbeError::Timeout(timeout)));
+    assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_resolves_the_editor_executable_on_path() {
+    let fixture = FakeGodotFixture::new("godot-windows-path");
+    let fake = fixture.make_executable_placeholder("bin/godot.exe", "");
+    let env = GodotEnv::new().with_var("Path", fixture.path_str("bin"));
+    assert_eq!(find(&env), Some(fake));
+}
+
 #[test]
 fn find_expands_tilde_using_env_home_and_honors_override_precedence() {
     let fixture = FakeGodotFixture::new("godot-find-tilde");

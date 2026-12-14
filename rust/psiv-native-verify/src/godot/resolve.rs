@@ -2,6 +2,7 @@
 //! lookup, and pinned-version validation (`check` / `resolve` / `require`).
 
 use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,11 +11,13 @@ use super::probe::{VersionProbeError, VersionProbeOutput, is_executable_file, pr
 use super::version::{ReportedVersion, reported_version, required_version, same_version};
 use super::{ENV, GodotError, LINUX_RUNTIME_ENV_RELATIVE, VERSION_FILE};
 
-/// Isolated environment snapshot used for Godot discovery (`PSIV_GODOT`,
-/// `PATH`, `HOME`).
+const DISCOVERY_KEYS: [&str; 4] = [ENV, "PATH", "HOME", "USERPROFILE"];
+
+/// Keep only discovery variables. Paths need not be UTF-8, and a debug
+/// representation of the resolver must not expose unrelated variables.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GodotEnv {
-    vars: BTreeMap<String, String>,
+    vars: BTreeMap<&'static str, OsString>,
 }
 
 impl GodotEnv {
@@ -27,78 +30,87 @@ impl GodotEnv {
     /// Snapshot the current process environment.
     #[must_use]
     pub fn from_process() -> Self {
-        Self {
-            vars: std::env::vars().collect(),
-        }
+        Self::from_pairs(
+            DISCOVERY_KEYS
+                .into_iter()
+                .filter_map(|key| std::env::var_os(key).map(|value| (key, value))),
+        )
     }
 
     /// Wrap an existing variable map.
     #[must_use]
     pub fn from_map(vars: BTreeMap<String, String>) -> Self {
-        Self { vars }
+        Self::from_pairs(vars)
     }
 
     /// Construct from an iterator of `(key, value)` pairs.
     #[must_use]
     pub fn from_pairs<K, V>(pairs: impl IntoIterator<Item = (K, V)>) -> Self
     where
-        K: Into<String>,
-        V: Into<String>,
+        K: AsRef<str>,
+        V: Into<OsString>,
     {
-        Self {
-            vars: pairs
-                .into_iter()
-                .map(|(key, value)| (key.into(), value.into()))
-                .collect(),
-        }
+        pairs
+            .into_iter()
+            .fold(Self::new(), |env, (key, value)| env.with_var(key, value))
     }
 
-    /// Insert or replace `key` with `value`.
+    /// Insert or replace a discovery variable, ignoring unrelated keys.
     #[must_use]
-    pub fn with_var(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
-        self.vars.insert(key.into(), value.into());
+    pub fn with_var(mut self, key: impl AsRef<str>, value: impl Into<OsString>) -> Self {
+        let key = key.as_ref();
+        if let Some(name) = DISCOVERY_KEYS
+            .into_iter()
+            .find(|&name| name == key || (cfg!(windows) && name.eq_ignore_ascii_case(key)))
+        {
+            self.vars.insert(name, value.into());
+        }
         self
     }
 
     /// Set `PSIV_GODOT`.
     #[must_use]
-    pub fn with_godot(self, value: impl Into<String>) -> Self {
+    pub fn with_godot(self, value: impl Into<OsString>) -> Self {
         self.with_var(ENV, value)
     }
 
     /// Set `PATH`.
     #[must_use]
-    pub fn with_path(self, value: impl Into<String>) -> Self {
+    pub fn with_path(self, value: impl Into<OsString>) -> Self {
         self.with_var("PATH", value)
     }
 
     /// Set `HOME` (used for leading `~` expansion in `PSIV_GODOT`).
     #[must_use]
-    pub fn with_home(self, value: impl Into<String>) -> Self {
+    pub fn with_home(self, value: impl Into<OsString>) -> Self {
         self.with_var("HOME", value)
     }
 
     /// Look up `key`.
     #[must_use]
-    pub fn get(&self, key: &str) -> Option<&str> {
-        self.vars.get(key).map(String::as_str)
+    fn get(&self, key: &str) -> Option<&OsStr> {
+        self.vars.get(key).map(OsString::as_os_str)
     }
 
     /// Value of `PSIV_GODOT`, if present.
     #[must_use]
-    pub fn psiv_godot(&self) -> Option<&str> {
+    pub fn psiv_godot(&self) -> Option<&OsStr> {
         self.get(ENV)
     }
 
     /// Value of `PATH`, if present.
     #[must_use]
-    pub fn path(&self) -> Option<&str> {
+    pub fn path(&self) -> Option<&OsStr> {
         self.get("PATH")
     }
 
     /// Value of `HOME`, if present.
     #[must_use]
-    pub fn home(&self) -> Option<&str> {
+    pub fn home(&self) -> Option<&OsStr> {
+        #[cfg(windows)]
+        if let Some(home) = self.get("USERPROFILE") {
+            return Some(home);
+        }
         self.get("HOME")
     }
 }
@@ -156,19 +168,11 @@ impl fmt::Display for GodotExecutable {
     }
 }
 
-fn expand_tilde(raw: &str, home: Option<&str>) -> PathBuf {
-    let Some(home_dir) = home.filter(|value| !value.is_empty()) else {
-        return PathBuf::from(raw);
-    };
-    if raw == "~" {
-        return PathBuf::from(home_dir);
-    }
-    if let Some(rest) = raw.strip_prefix("~/") {
-        let trimmed = rest.trim_start_matches('/');
-        if trimmed.is_empty() {
-            return PathBuf::from(home_dir);
-        }
-        return Path::new(home_dir).join(trimmed);
+fn expand_tilde(raw: &OsStr, home: Option<&OsStr>) -> PathBuf {
+    if let Some(home) = home.filter(|value| !value.is_empty())
+        && let Ok(rest) = Path::new(raw).strip_prefix("~")
+    {
+        return Path::new(home).join(rest);
     }
     PathBuf::from(raw)
 }
@@ -178,13 +182,19 @@ fn expand_tilde(raw: &str, home: Option<&str>) -> PathBuf {
 /// Returns `None` when `path_var` is `None` or empty, and skips directories or
 /// non-executable entries just as `shutil.which` does.
 #[must_use]
-pub fn find_on_path(program: &str, path_var: Option<&str>) -> Option<PathBuf> {
+pub fn find_on_path(program: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
     let path_str = path_var.filter(|value| !value.is_empty())?;
     for dir in std::env::split_paths(path_str) {
         if dir.as_os_str().is_empty() {
             continue;
         }
         let candidate = dir.join(program);
+        #[cfg(windows)]
+        let candidate = if candidate.extension().is_none() {
+            candidate.with_extension("exe")
+        } else {
+            candidate
+        };
         if is_executable_file(&candidate) {
             return Some(candidate);
         }
@@ -203,7 +213,7 @@ pub fn find(env: &GodotEnv) -> Option<PathBuf> {
 #[must_use]
 pub fn find_with<F>(env: &GodotEnv, mut which: F) -> Option<PathBuf>
 where
-    F: FnMut(&str, Option<&str>) -> Option<PathBuf>,
+    F: FnMut(&str, Option<&OsStr>) -> Option<PathBuf>,
 {
     if let Some(named) = env.psiv_godot().filter(|value| !value.is_empty()) {
         return Some(expand_tilde(named, env.home()));
@@ -234,7 +244,7 @@ pub fn linux_runtime_env_file(env: &GodotEnv) -> Option<PathBuf> {
 #[must_use]
 pub fn linux_runtime_env_file_with<F>(env: &GodotEnv, which: F) -> Option<PathBuf>
 where
-    F: FnMut(&str, Option<&str>) -> Option<PathBuf>,
+    F: FnMut(&str, Option<&OsStr>) -> Option<PathBuf>,
 {
     let found = find_with(env, which)?;
     linux_runtime_env_file_for_executable(&found)
@@ -272,7 +282,11 @@ where
             path.display()
         )));
     }
-    let output = probe(path).map_err(|error| {
+    // Command::new would otherwise search the process PATH for a bare
+    // filename, potentially probing a different file from the one checked.
+    let path = std::path::absolute(path)
+        .map_err(|error| GodotError::new(format!("cannot resolve {}: {error}", path.display())))?;
+    let output = probe(&path).map_err(|error| {
         GodotError::new(format!("cannot run {} --version: {error}", path.display()))
     })?;
     let reported = reported_version(&output.stdout);
@@ -302,10 +316,7 @@ where
             reported.version
         )));
     }
-    Ok(GodotExecutable {
-        path: path.to_path_buf(),
-        reported,
-    })
+    Ok(GodotExecutable { path, reported })
 }
 
 /// Find and validate the pinned Godot executable from `env` and `version_file`.
@@ -322,7 +333,7 @@ pub fn resolve_with<W, P>(
     probe: P,
 ) -> Result<GodotExecutable, GodotError>
 where
-    W: FnMut(&str, Option<&str>) -> Option<PathBuf>,
+    W: FnMut(&str, Option<&OsStr>) -> Option<PathBuf>,
     P: FnMut(&Path) -> Result<VersionProbeOutput, VersionProbeError>,
 {
     let found = find_with(env, which);

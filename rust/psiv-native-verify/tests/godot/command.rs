@@ -221,7 +221,7 @@ fn godot_command_refuses_foreign_project_empty_root_and_unsafe_arguments() {
 
     let err = godot_command_with(
         &run_root,
-        &GodotCommandOptions::new().with_args(["--script", "bad\0.gd"]),
+        &GodotCommandOptions::new().with_args(["--script", "broken\0path"]),
         &env,
         &fixture.version_file,
         |_, _| None,
