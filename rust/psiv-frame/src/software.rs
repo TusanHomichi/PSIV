@@ -25,7 +25,7 @@ use psiv_data::color::cram_rgb;
 use psiv_data::{DialogueSet, GameData, PackOverlay};
 use psiv_runtime::{BattleView, DialogueView, Runtime, Session};
 
-use crate::battle::stage::{BattleDriver, ObservedBattle, ObservedPhase, Stage};
+use crate::battle::stage::{ObservedBattle, ObservedPhase, Stage};
 use crate::dialogue::{Art, CHOICE_CURSOR_PATTERN, DialogueLayout, MENU_FONT_PNG, Pictures};
 use crate::display::{CoverPlane, FieldDisplay, display_off_colour};
 use crate::frame::{Frame, HEIGHT, Rect, WIDTH};
@@ -308,8 +308,8 @@ impl Renderer {
         battle: &ObservedBattle<'_>,
         display: FieldDisplay,
     ) -> Result<Frame, Unsupported> {
-        let session = battle.session;
-        let stage = battle.stage;
+        let session = battle.session();
+        let stage = battle.stage();
         refuse_other_modes(session, false, true)?;
         let runtime = session.runtime();
         let load_view = runtime.battle_load_view();
@@ -325,139 +325,39 @@ impl Renderer {
             return Err(Unsupported::Overlay("a field poison flash over battle"));
         }
 
-        if game_over {
-            let Some((defeat_sequence, _)) = session.battle_game_over() else {
-                return Err(Unsupported::Mode("game over"));
-            };
-            if !stage.active() || !stage.holding_game_over() {
-                return Err(Unsupported::Mode("game over"));
-            }
-            if battle.phase != ObservedPhase::GameOverHold {
-                return Err(Unsupported::Stage(
-                    "a stage not observed on the active game-over hold".into(),
-                ));
-            }
-            if battle_active || load_view.is_some() || stage.loading() {
-                return Err(Unsupported::Stage(
-                    "a stage whose phase disagrees with game-over hold".into(),
-                ));
-            }
-            if !stage.drawable() || stage.driver(Some(session)) != BattleDriver::GameOverHold {
-                return Err(Unsupported::Stage("a non-drawable game-over hold".into()));
-            }
-            let Some(identity) = stage.battle_identity() else {
-                return Err(Unsupported::Stage(
-                    "a game-over hold with no observed battle identity".into(),
-                ));
-            };
-            if identity.sequence != defeat_sequence {
-                return Err(Unsupported::Stage(
-                    "a game-over hold whose battle disagrees with the session".into(),
-                ));
-            }
-            let Some(view) = stage.view() else {
-                return Err(Unsupported::Stage("a stage with no accepted view".into()));
-            };
-            if !view.close_ready {
-                return Err(Unsupported::Stage(
-                    "a battle view that has not closed for game over".into(),
-                ));
-            }
-            if !stage.matches_runtime_setup(runtime, identity.start) {
-                return Err(Unsupported::Stage(
-                    "a stage whose setup disagrees with the session".into(),
-                ));
-            }
-            verify_visible_stage_enemies(stage, view)?;
-            // During GameOverHold the shell runs display_off above Scene covers.
-            if let Some(rgb) = display_off_colour(runtime.cram()) {
-                let mut frame = Frame::new();
-                frame.fill(rgb);
-                return Ok(frame);
-            }
-        } else if let Some(expected_load) = load_view {
-            if battle_active {
-                return Err(Unsupported::Stage(
-                    "a session reporting both battle loading and active battle".into(),
-                ));
-            }
-            if battle.phase != ObservedPhase::Loading {
-                return Err(Unsupported::Stage(
-                    "a stage not observed on the current loading snapshot".into(),
-                ));
-            }
-            if !stage.active() {
-                return Err(Unsupported::Stage(
-                    "an inactive stage during battle loading".into(),
-                ));
-            }
-            if stage.holding_game_over() || !stage.loading() {
-                return Err(Unsupported::Stage("a stage not in loading phase".into()));
-            }
-            if !stage.drawable() || stage.driver(Some(session)) != BattleDriver::Loading {
-                return Err(Unsupported::Stage("a non-drawable loading stage".into()));
-            }
-            if stage.loading_view() != Some(expected_load) {
-                return Err(Unsupported::Stage(
-                    "a loading snapshot that disagrees with the session".into(),
-                ));
-            }
-            if !stage.matches_runtime_setup(runtime, expected_load.start) {
-                return Err(Unsupported::Stage(
-                    "a loading stage whose setup disagrees with the session".into(),
-                ));
-            }
-            for (slot, &visible) in expected_load.visible_enemies.iter().enumerate() {
-                let fighter = (PARTY_SLOTS + slot + 1) as u8;
-                if visible && !stage.enemies().any(|enemy| enemy.fighter.get() == fighter) {
-                    return Err(Unsupported::Stage(format!(
-                        "visible loading enemy fighter {fighter} missing on the stage"
-                    )));
+        if game_over && (session.battle_game_over().is_none() || !stage.holding_game_over()) {
+            return Err(Unsupported::Mode("game over"));
+        }
+        if !game_over && load_view.is_none() && !battle_active {
+            return Err(Unsupported::Mode("field"));
+        }
+
+        // Observation checks identity and continuity. Coverage still needs
+        // every visible sprite, including on hosts with lenient art sources.
+        match battle
+            .phase()
+            .map_err(|why| Unsupported::Stage(why.into()))?
+        {
+            ObservedPhase::Loading(load) => {
+                for (slot, &visible) in load.visible_enemies.iter().enumerate() {
+                    let fighter = (PARTY_SLOTS + slot + 1) as u8;
+                    if visible && !stage.enemies().any(|enemy| enemy.fighter.get() == fighter) {
+                        return Err(Unsupported::Stage(format!(
+                            "visible loading enemy fighter {fighter} missing on the stage"
+                        )));
+                    }
                 }
             }
-        } else if battle_active {
-            if battle.phase != ObservedPhase::Active {
-                return Err(Unsupported::Stage(
-                    "a stage not observed on the current battle frame".into(),
-                ));
+            ObservedPhase::Active(view) => verify_visible_stage_enemies(stage, view)?,
+            ObservedPhase::GameOverHold(view) => {
+                verify_visible_stage_enemies(stage, view)?;
+                // During the defeat hold the display switch sits above scene covers.
+                if let Some(rgb) = display_off_colour(runtime.cram()) {
+                    let mut frame = Frame::new();
+                    frame.fill(rgb);
+                    return Ok(frame);
+                }
             }
-            if !stage.active() {
-                return Err(Unsupported::Stage("an inactive stage during battle".into()));
-            }
-            if stage.loading() || stage.holding_game_over() {
-                return Err(Unsupported::Stage(
-                    "a stage whose phase disagrees with active battle".into(),
-                ));
-            }
-            if !stage.drawable() || stage.driver(Some(session)) != BattleDriver::Session {
-                return Err(Unsupported::Stage("a non-drawable battle stage".into()));
-            }
-            let Some(identity) = session.battle_identity() else {
-                return Err(Unsupported::Stage(
-                    "an active battle without session identity".into(),
-                ));
-            };
-            if stage.battle_identity() != Some(identity) {
-                return Err(Unsupported::Stage(
-                    "a stage whose battle identity disagrees with the session".into(),
-                ));
-            }
-            if !stage.matches_runtime_setup(runtime, identity.start) {
-                return Err(Unsupported::Stage(
-                    "a stage whose setup disagrees with the session".into(),
-                ));
-            }
-            let Some(view) = stage.view() else {
-                return Err(Unsupported::Stage("a stage with no accepted view".into()));
-            };
-            if !session.battle_view_matches(view) {
-                return Err(Unsupported::Stage(
-                    "a battle view that disagrees with the session".into(),
-                ));
-            }
-            verify_visible_stage_enemies(stage, view)?;
-        } else {
-            return Err(Unsupported::Mode("field"));
         }
 
         let mut surface = Surface::default();

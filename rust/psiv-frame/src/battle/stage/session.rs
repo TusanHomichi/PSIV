@@ -11,20 +11,20 @@
 
 use psiv_data::BattleFiles;
 use psiv_runtime::{
-    BattleFrame, BattleIdentity, BattleLoadView, BattleStart, GameOverFrame, Runtime, Session,
+    BattleFrame, BattleIdentity, BattleLoadView, BattleStart, BattleView, GameOverFrame, Runtime,
+    Session,
 };
 
 use super::{Source, Stage};
 use crate::battle::setup::BattleSetup;
 
-/// Which battle presentation phase was established on the current observation
-/// of a [`Session`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ObservedPhase {
-    None,
-    Loading,
-    Active,
-    GameOverHold,
+/// Only the observation which accepted this step can lend its view to a
+/// renderer. The stage and session stay borrowed together until the last draw.
+#[derive(Clone, Copy)]
+pub(crate) enum ObservedPhase<'a> {
+    Loading(BattleLoadView),
+    Active(&'a BattleView),
+    GameOverHold(&'a BattleView),
 }
 
 /// A battle, entry load or defeat game-over hold observed together with its
@@ -37,9 +37,9 @@ pub(crate) enum ObservedPhase {
 /// pure and never step any clock.
 #[derive(Clone, Copy)]
 pub struct ObservedBattle<'a> {
-    pub(crate) session: &'a Session,
-    pub(crate) stage: &'a Stage,
-    pub(crate) phase: ObservedPhase,
+    session: &'a Session,
+    stage: &'a Stage,
+    phase: Result<ObservedPhase<'a>, &'static str>,
 }
 
 impl<'a> ObservedBattle<'a> {
@@ -51,6 +51,10 @@ impl<'a> ObservedBattle<'a> {
     #[must_use]
     pub fn stage(&self) -> &'a Stage {
         self.stage
+    }
+
+    pub(crate) fn phase(&self) -> Result<ObservedPhase<'a>, &'static str> {
+        self.phase
     }
 }
 
@@ -187,7 +191,7 @@ impl Stage {
     /// Whether the prepared encounter matches `runtime`'s current map, vehicle
     /// and battle background selection for `start`.
     #[must_use]
-    pub(crate) fn matches_runtime_setup(&self, runtime: &Runtime, start: BattleStart) -> bool {
+    fn matches_runtime_setup(&self, runtime: &Runtime, start: BattleStart) -> bool {
         self.map_id() == Some(runtime.map_id().0)
             && self.vehicle_index() == runtime.vehicle_index()
             && self.background() == Some(expected_battle_background(runtime, start))
@@ -313,42 +317,7 @@ impl Stage {
     ) -> (BattleStep, ObservedBattle<'a>) {
         let was_holding_game_over = self.holding_game_over();
         let step = self.observe_session(assets, session, battle, game_over);
-        let phase = if step.error.is_some() || step.closed {
-            ObservedPhase::None
-        } else if let Some((seq, fade_frame)) = session.battle_game_over() {
-            let matching_game_over =
-                game_over.is_some_and(|fade| !fade.title_restored && fade.frames == fade_frame);
-            let entered = step.updated && fade_frame == 0 && matching_game_over;
-            let continued = was_holding_game_over && matching_game_over;
-            if (entered || continued)
-                && self.holding_game_over()
-                && self.drawable()
-                && self.battle_identity().is_some_and(|id| id.sequence == seq)
-            {
-                ObservedPhase::GameOverHold
-            } else {
-                ObservedPhase::None
-            }
-        } else if session.runtime().battle_load_view().is_some() {
-            if !session.battle_active() && step.updated && self.loading() && self.drawable() {
-                ObservedPhase::Loading
-            } else {
-                ObservedPhase::None
-            }
-        } else if let Some(identity) = session.battle_identity() {
-            if step.updated
-                && !self.loading()
-                && !self.holding_game_over()
-                && self.drawable()
-                && self.battle_identity() == Some(identity)
-            {
-                ObservedPhase::Active
-            } else {
-                ObservedPhase::None
-            }
-        } else {
-            ObservedPhase::None
-        };
+        let phase = self.observed_phase(session, &step, game_over, was_holding_game_over);
         (
             step,
             ObservedBattle {
@@ -357,6 +326,70 @@ impl Stage {
                 phase,
             },
         )
+    }
+
+    /// Validate once, while both the previous state and the observation
+    /// that led to this one are available. An old drawable stage alone is
+    /// insufficient after a skipped step, a rematch or a rejected update.
+    fn observed_phase(
+        &self,
+        session: &Session,
+        step: &BattleStep,
+        game_over: Option<GameOverFrame>,
+        was_holding: bool,
+    ) -> Result<ObservedPhase<'_>, &'static str> {
+        if step.error.is_some() || step.closed || !self.drawable() {
+            return Err("a closed or undrawable battle stage");
+        }
+        let runtime = session.runtime();
+        let load = runtime.battle_load_view();
+        if let Some((sequence, fade_frame)) = session.battle_game_over() {
+            let matching_fade =
+                game_over.is_some_and(|fade| !fade.title_restored && fade.frames == fade_frame);
+            let entered = step.updated && fade_frame == 0;
+            if !matching_fade
+                || !(entered || was_holding)
+                || !self.holding_game_over()
+                || self.loading()
+                || load.is_some()
+                || session.battle_active()
+            {
+                return Err("a stage not observed on the current game-over hold");
+            }
+            if !self.battle_identity().is_some_and(|id| {
+                id.sequence == sequence && self.matches_runtime_setup(runtime, id.start)
+            }) {
+                return Err("a held battle from another encounter");
+            }
+            return self
+                .view()
+                .filter(|view| view.close_ready)
+                .map(ObservedPhase::GameOverHold)
+                .ok_or("a held battle view that has not closed");
+        }
+        if !step.updated || self.holding_game_over() || session.game_over_active() {
+            return Err("a battle stage not updated by this observation");
+        }
+        if let Some(load) = load {
+            if session.battle_active()
+                || self.loading_view() != Some(load)
+                || !self.matches_runtime_setup(runtime, load.start)
+            {
+                return Err("a loading stage that disagrees with the session");
+            }
+            return Ok(ObservedPhase::Loading(load));
+        }
+        // reconcile_session_identity only stamps an updated active view
+        // after checking the whole view, setup and consecutive battle tick.
+        let identity = session
+            .battle_identity()
+            .ok_or("no current battle identity")?;
+        if self.loading() || self.battle_identity() != Some(identity) {
+            return Err("a battle stage out of sync with the session");
+        }
+        self.view()
+            .map(ObservedPhase::Active)
+            .ok_or("a stage with no accepted battle view")
     }
 
     /// Observe a standalone [`BattleFrame`] against `session` (for direct
