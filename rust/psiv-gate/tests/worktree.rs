@@ -296,12 +296,19 @@ fn removes_rust_target_past_the_cap_and_keeps_it_at_the_cap() {
     fs::create_dir_all(built.parent().unwrap()).unwrap();
     fs::write(&built, b"built").unwrap();
     let mut measured_paths = Vec::new();
-    let done = prepare_with_measure(&s.repo, &s.gate, &s.second, CAP, |path| {
+    let done = prepare_with_measure(&s.repo, &s.gate, &s.second, CAP, |path, _| {
         measured_paths.push(path.to_path_buf());
-        Ok(CAP + 1)
+        Ok(if path == built { CAP + 1 } else { 0 })
     })
     .unwrap();
-    assert_eq!(measured_paths, vec![s.gate.join(TARGET)]);
+    assert_eq!(
+        measured_paths,
+        [
+            s.gate.join(TARGET).join("debug"),
+            s.gate.join(TARGET).join("debug/deps"),
+            built.clone()
+        ]
+    );
     assert!(!s.gate.join(TARGET).exists());
     assert!(
         done.iter()
@@ -316,12 +323,19 @@ fn removes_rust_target_past_the_cap_and_keeps_it_at_the_cap() {
     fs::create_dir_all(built.parent().unwrap()).unwrap();
     fs::write(&built, b"built").unwrap();
     let mut measured_paths = Vec::new();
-    let done = prepare_with_measure(&s.repo, &s.gate, &s.second, CAP, |path| {
+    let done = prepare_with_measure(&s.repo, &s.gate, &s.second, CAP, |path, _| {
         measured_paths.push(path.to_path_buf());
-        Ok(CAP)
+        Ok(if path == built { CAP } else { 0 })
     })
     .unwrap();
-    assert_eq!(measured_paths, vec![s.gate.join(TARGET)]);
+    assert_eq!(
+        measured_paths,
+        [
+            s.gate.join(TARGET).join("debug"),
+            s.gate.join(TARGET).join("debug/deps"),
+            built.clone()
+        ]
+    );
     assert!(built.is_file());
     assert!(
         done.iter().any(|line| line.starts_with("kept rust/target")),
@@ -727,7 +741,7 @@ fn a_linked_rust_root_cannot_redirect_cache_eviction() {
     git(&s.repo, &["add", "rust"]);
     git(&s.repo, &["commit", "-qm", "link the top directory"]);
     let mut measured = false;
-    let result = prepare_with_measure(&s.repo, &s.gate, "HEAD", 0, |_| {
+    let result = prepare_with_measure(&s.repo, &s.gate, "HEAD", 0, |_, _| {
         measured = true;
         Ok(1)
     });
@@ -743,4 +757,94 @@ fn the_disk_counter_does_not_walk_a_linked_root() {
     let root = s.tmp.join("link");
     symlink(&s.repo, &root).unwrap();
     assert!(disk_bytes_with(&root, |_, _| panic!("followed a root link")).is_err());
+}
+
+#[cfg(unix)]
+fn add_frozen_subtree(s: &ScratchRepo) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let read_only = s.gate.join(TARGET).join("release/build/frozen");
+    fs::create_dir_all(&read_only).unwrap();
+    fs::write(read_only.join("artifact"), "stale").unwrap();
+    let outside = s.tmp.join("protected");
+    fs::create_dir(&outside).unwrap();
+    symlink(&outside, read_only.join("external")).unwrap();
+    for dir in [&read_only, &outside] {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o555)).unwrap();
+    }
+    outside
+}
+
+#[cfg(unix)]
+#[test]
+fn cap_eviction_can_remove_a_frozen_directory_without_changing_a_link_target() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = ScratchRepo::new("worktree-frozen-target");
+    s.prepare(&s.first, CAP);
+    let outside = add_frozen_subtree(&s);
+    let result = prepare_with_measure(&s.repo, &s.gate, &s.second, 0, |_, _| Ok(1));
+    let mode = fs::metadata(&outside).unwrap().permissions().mode() & 0o777;
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(mode, 0o555);
+    result.expect("cold build after cap eviction");
+    assert!(!s.gate.join(TARGET).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn interrupted_checkout_with_frozen_build_artifacts_can_be_replaced() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = ScratchRepo::new("worktree-frozen-recovery");
+    s.prepare(&s.first, CAP);
+    let outside = add_frozen_subtree(&s);
+    let admin = PathBuf::from(git(&s.gate, &["rev-parse", "--absolute-git-dir"]));
+    fs::write(admin.join("index.lock"), "").unwrap();
+    let result = prepare(&s.repo, &s.gate, &s.second, CAP);
+    let mode = fs::metadata(&outside).unwrap().permissions().mode() & 0o777;
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(mode, 0o555);
+    result.expect("replace interrupted checkout");
+    assert_eq!(git(&s.gate, &["rev-parse", "HEAD"]), s.second);
+    assert!(!s.gate.join(TARGET).exists());
+    assert!(is_gate_worktree(&s.repo, &s.gate));
+}
+
+#[cfg(unix)]
+#[test]
+fn nested_cache_link_forces_a_cold_build_and_leaves_the_destination_alone() {
+    let s = ScratchRepo::new("worktree-nested-link");
+    s.prepare(&s.first, CAP);
+    let outside = s.tmp.join("outside-cache");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("keep"), b"keep").unwrap();
+    let deps = s.gate.join(TARGET).join("release/deps");
+    fs::create_dir_all(&deps).unwrap();
+    symlink(&outside, deps.join("library")).unwrap();
+    let done = s.prepare(&s.second, CAP);
+    assert!(!s.gate.join(TARGET).exists());
+    assert_eq!(fs::read(outside.join("keep")).unwrap(), b"keep");
+    assert!(
+        done.iter()
+            .any(|line| line.contains("non-regular") && line.contains("builds cold")),
+        "{done:?}"
+    );
+}
+
+#[test]
+fn future_cache_artifact_forces_a_cold_build_even_under_the_cap() {
+    use std::time::{Duration, SystemTime};
+    let s = ScratchRepo::new("worktree-future-artifact");
+    s.prepare(&s.first, CAP);
+    let deps = s.gate.join(TARGET).join("debug/deps");
+    fs::create_dir_all(&deps).unwrap();
+    fs::File::create(deps.join("cached"))
+        .unwrap()
+        .set_modified(SystemTime::now() + Duration::from_secs(86_400))
+        .unwrap();
+    let done = s.prepare(&s.second, CAP);
+    assert!(!s.gate.join(TARGET).exists());
+    assert!(
+        done.iter()
+            .any(|line| line.contains("timestamp") && line.contains("builds cold")),
+        "{done:?}"
+    );
 }

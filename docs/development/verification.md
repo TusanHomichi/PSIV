@@ -207,7 +207,10 @@ Git object database via `nix build` with restricted flake evaluation into an
 isolated `--out-link` GC root kept alive for the scope, ignoring inherited
 `PSIV_*_BINARY` overrides) moves it to that commit with
 every untracked and ignored file gone but `rust/target`, so the gate's Rust
-build starts warm, and the inputs are linked in by main's
+build usually starts warm. This is a cache for reviewed heads on one trusted
+machine. The helper discards it if it exceeds the size limit, contains a link
+or special file, or holds an artifact newer than the start of checkout.
+The inputs are linked in by main's
 `tools/local_inputs.py` ([worktree local-input cache](toolchains.md#worktree-local-input-cache)).
 The candidate gate runs with inherited `PSIV_*_BINARY` overrides scrubbed so it
 always builds and exercises its own helpers.

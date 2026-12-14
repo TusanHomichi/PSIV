@@ -8,6 +8,7 @@
 
 #[cfg(target_os = "linux")]
 pub mod admission;
+mod cleanup;
 pub mod flock;
 #[cfg(target_os = "linux")]
 pub mod handoff;

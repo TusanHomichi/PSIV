@@ -18,7 +18,8 @@
 //! * the GDExtension libraries ([`LIBRARIES`]) are removed so a Godot run never
 //!   loads another commit's binary before cargo builds;
 //! * `rust/target` is removed whole once its on-disk allocation exceeds
-//!   `--cap-gib` (default [`CAP_GIB`] GiB), and that gate builds cold.
+//!   `--cap-gib` (default [`CAP_GIB`] GiB), or it contains any special
+//!   file, link, or artifact newer than the checkout began.
 //!
 //! Exit 0 ready, 1 a Git or filesystem operation failed, 2 refused (`DIR` is
 //! not the gate's worktree of this repository, or invalid CLI arguments).
@@ -29,6 +30,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::SystemTime;
 
 /// Worktree prepared and ready for the gate.
 pub const EXIT_OK: i32 = 0;
@@ -334,10 +336,12 @@ pub fn prepare(
     commit: &str,
     cap_bytes: u64,
 ) -> Result<Vec<String>, WorktreeError> {
-    prepare_with_measure(repo, worktree, commit, cap_bytes, disk_bytes)
+    prepare_with_measure(repo, worktree, commit, cap_bytes, |_, meta| {
+        Ok(allocated_bytes(meta))
+    })
 }
 
-/// Like [`prepare`], routing `rust/target` disk-usage measurement through
+/// Like [`prepare`], routing `rust/target` per-entry disk usage through
 /// `measure` so tests can exercise the cap deterministically.
 pub fn prepare_with_measure<F>(
     repo: &Path,
@@ -347,8 +351,10 @@ pub fn prepare_with_measure<F>(
     mut measure: F,
 ) -> Result<Vec<String>, WorktreeError>
 where
-    F: FnMut(&Path) -> io::Result<u64>,
+    F: FnMut(&Path, &fs::Metadata) -> io::Result<u64>,
 {
+    // Files checked out below must be newer than the preceding build.
+    let started = SystemTime::now();
     let mut done = Vec::new();
     let sha = git_text(
         repo,
@@ -397,7 +403,7 @@ where
                     // A gate stopped mid-checkout can leave its worktree unable to
                     // move, as with a stale index lock. It is the gate's own, so
                     // it is replaced, and that gate builds cold.
-                    fs::remove_dir_all(worktree).map_err(|err| {
+                    crate::cleanup::remove_tree(worktree).map_err(|err| {
                         WorktreeError::Failed(format!(
                             "cannot remove broken worktree {}: {err}",
                             worktree.display()
@@ -442,18 +448,32 @@ where
     if target.try_exists().map_err(|err| {
         WorktreeError::Failed(format!("cannot inspect {}: {err}", target.display()))
     })? {
-        let used = measure(&target).map_err(|err| {
+        let mut discard = None;
+        let used = disk_bytes_with(&target, |path, meta| {
+            if !meta.is_dir() {
+                if !meta.is_file() {
+                    discard = Some("non-regular cache entry");
+                } else if meta.modified()? > started {
+                    discard = Some("artifact timestamp ahead of checkout");
+                }
+            }
+            measure(path, meta)
+        })
+        .map_err(|err| {
             WorktreeError::Failed(format!("cannot measure {}: {err}", target.display()))
         })?;
-        if used > cap_bytes {
-            fs::remove_dir_all(&target).map_err(|err| {
+        if used > cap_bytes || discard.is_some() {
+            crate::cleanup::remove_tree(&target).map_err(|err| {
                 WorktreeError::Failed(format!("cannot remove {}: {err}", target.display()))
             })?;
-            done.push(format!(
-                "removed {TARGET}: {:.1} GiB, over the {} GiB cap; this gate builds cold",
-                used as f64 / GIB as f64,
-                cap_bytes as f64 / GIB as f64,
-            ));
+            let reason = discard.map(str::to_owned).unwrap_or_else(|| {
+                format!(
+                    "{:.1} GiB, over the {} GiB cap",
+                    used as f64 / GIB as f64,
+                    cap_bytes as f64 / GIB as f64,
+                )
+            });
+            done.push(format!("removed {TARGET}: {reason}; this gate builds cold"));
         } else {
             done.push(format!(
                 "kept {TARGET}: {:.1} GiB",

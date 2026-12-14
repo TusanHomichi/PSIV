@@ -188,13 +188,17 @@ pub fn editable_copy(from: &Path, to: &Path) {
     }
 }
 
-/// The repository root, resolved from this crate's manifest directory.
+/// The checkout of the package being tested. Cargo supplies its manifest
+/// directory at run time, even if a cached testkit was built elsewhere.
+/// Direct invocations outside Cargo use the original build directory.
 #[must_use]
 pub fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    let package = std::env::var_os("CARGO_MANIFEST_DIR")
+        .map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")), PathBuf::from);
+    package
         .parent()
         .and_then(Path::parent)
-        .expect("psiv-testkit lives under <repo>/rust/psiv-testkit")
+        .expect("workspace packages live under <repo>/rust/<package>")
         .to_path_buf()
 }
 

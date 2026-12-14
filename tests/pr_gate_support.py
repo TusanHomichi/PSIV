@@ -88,6 +88,10 @@ if log_path:
     with open(log_path, "a") as handle:
         handle.write(json.dumps(entry) + "\\n")
 
+if MODE == "worktree_signal":
+    import signal
+    os.kill(os.getpid(), signal.SIGTERM)
+
 if MODE == "worktree_fail":
     print(f"poisoned fake psiv-gate ({{TAG}}) executed", file=sys.stderr)
     sys.exit(9)

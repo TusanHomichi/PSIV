@@ -253,7 +253,7 @@ def stop_scope(scope: str, cgroups: Path = CGROUPS) -> None:
 
 def run_step(command: list[str], cwd: Path, scope: str, source: str | None = None,
              env: dict[str, str] | None = None) -> int:
-    """COMMAND's exit in cwd (negative for a signal), in the scope, `source` on
+    """COMMAND's exit in cwd (raise Stopped on a signal), in the scope, `source` on
     its stdin; its output passes through. The scope is stopped before this
     returns, however it returns."""
     marks = Path(tempfile.mkdtemp(prefix="pr-gate-"))
@@ -287,6 +287,8 @@ def run_step(command: list[str], cwd: Path, scope: str, source: str | None = Non
                 signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
         if not started.exists():
             raise Unsupervised("a step's scope never ran its command")
+        if code < 0:
+            raise Stopped(-code)
         return code
     finally:
         shutil.rmtree(marks, ignore_errors=True)

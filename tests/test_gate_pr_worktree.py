@@ -179,6 +179,15 @@ class TrustedMainWorktreeCase(ScratchRepo):
         self.assertIsNone(self.ran())
         self.assert_no_gc_roots_left()
 
+    def test_signal_during_worktree_preparation_does_not_blame_the_commit(self):
+        spec = json.dumps({"tag": "worker", "mode": "worktree_signal"})
+        self.advance_main(MAIN_GATE_SPEC_PATH, spec)
+        code, said, output = self.run_pr_gate(self.gate(missing=[]))
+        self.assertEqual(code, 128 + signal.SIGTERM, output)
+        self.assertIn("stopped by signal 15", said)
+        self.assertIsNone(self.ran())
+        self.assert_no_gc_roots_left()
+
 
 class HelperUnitCase(unittest.TestCase):
     def test_main_gate_installable_uses_path_as_uri_and_rejects_non_sha(self):
