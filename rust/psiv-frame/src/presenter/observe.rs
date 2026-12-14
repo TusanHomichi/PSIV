@@ -24,11 +24,32 @@ impl PresentationState {
         self.animation.begin_tick(&mut self.visuals, activity);
         let red_flash_ticked = self.red_flash.tick();
         let text_plane_ticked = self.text_plane.tick();
+        let tick = self.animation.tick();
+        self.pending_tick = Some(tick);
         TickToken {
-            tick: self.animation.tick(),
+            presenter_id: self.presenter_id,
+            tick,
             red_flash_ticked,
             text_plane_ticked,
         }
+    }
+
+    fn consume_token(&mut self, token: TickToken) -> (bool, bool) {
+        assert_eq!(
+            token.presenter_id, self.presenter_id,
+            "TickToken must belong to this PresentationState"
+        );
+        assert_eq!(
+            self.pending_tick.take(),
+            Some(token.tick),
+            "TickToken must match the active PresentationState::begin_tick"
+        );
+        assert_eq!(
+            token.tick,
+            self.animation.tick(),
+            "TickToken must match this PresentationState's current tick"
+        );
+        (token.red_flash_ticked, token.text_plane_ticked)
     }
 
     /// Headless convenience step: ticks presentation clocks, runs one
@@ -41,7 +62,33 @@ impl PresentationState {
     ) -> HostEffects {
         let token = self.begin_tick(Some(session.activity()));
         let frame = session.frame(pad);
-        self.observe_frame(token, session, frame, battle_assets)
+        let mut effects = self.observe_frame(token, session, frame, battle_assets);
+        if effects.battle.abort_battle {
+            session.abort_battle();
+            self.sample_after_battle_abort(session, &mut effects);
+        }
+        effects
+    }
+
+    /// Samples field presentation once after the caller runs
+    /// `session.abort_battle()` in response to `effects.battle.abort_battle`.
+    pub fn sample_after_battle_abort(&mut self, session: &Session, effects: &mut HostEffects) {
+        if !effects.field_sampled
+            && !effects.title_restored
+            && !self.stage.active()
+            && !session.game_over_active()
+        {
+            self.animation.sample_with_scene(
+                session,
+                effects.field_input,
+                &mut self.visuals,
+                &self.temporary_sheets,
+            );
+            effects.field_sampled = true;
+            if let Some(last) = self.last_observed.as_mut() {
+                last.field_sampled = true;
+            }
+        }
     }
 
     /// Consumes one [`TickToken`] and one [`Frame`] by value in exact cartridge
@@ -54,12 +101,7 @@ impl PresentationState {
         mut frame: Frame,
         battle_assets: &impl BattlePictures,
     ) -> HostEffects {
-        debug_assert_eq!(
-            token.tick,
-            self.animation.tick(),
-            "TickToken must match this PresentationState's current tick"
-        );
-        let _ = token;
+        let (red_flash_ticked, text_plane_ticked) = self.consume_token(token);
         let battle_was_active = self.stage.active();
         let was_holding_game_over = self.stage.holding_game_over();
         let was_battle_session =
@@ -122,6 +164,8 @@ impl PresentationState {
             }
         }
 
+        effects.cutscene_changed |= red_flash_ticked;
+        effects.text_changed |= text_plane_ticked;
         effects.letterbox = self.letterbox;
         effects.camera_target =
             self.logical_camera_target(session, effects.mode, effects.title_restored);
@@ -392,7 +436,11 @@ impl PresentationState {
 
         // Single per-tick field sample: closing a battle load inside field mode
         // falls through here once with `frame.field_input` (no double sample).
-        if !self.stage.active() && !session.game_over_active() && game_over.is_none() {
+        if !self.stage.active()
+            && !battle_step.abort_battle
+            && !session.game_over_active()
+            && game_over.is_none()
+        {
             let sample_input = if is_menu_mode {
                 None
             } else {
@@ -428,8 +476,7 @@ impl PresentationState {
         token: TickToken,
         battle_assets: &impl BattlePictures,
     ) -> HostEffects {
-        debug_assert_eq!(token.tick, self.animation.tick());
-        let _ = token;
+        let (red_flash_ticked, text_plane_ticked) = self.consume_token(token);
         let battle_was_active = self.stage.active();
         let step = self.stage.advance_fixture(battle_assets);
         let mut effects = HostEffects::new(
@@ -450,6 +497,8 @@ impl PresentationState {
             }
         }
         effects.battle = step;
+        effects.cutscene_changed |= red_flash_ticked;
+        effects.text_changed |= text_plane_ticked;
         effects
     }
 
@@ -519,7 +568,10 @@ impl PresentationState {
         view: BattleView,
     ) -> Result<HostEffects, String> {
         self.stage.begin(battle_assets, setup)?;
-        let _ = self.stage.observe(battle_assets, fixture_frame(view))?;
+        if let Err(error) = self.stage.observe(battle_assets, fixture_frame(view)) {
+            self.stage.reset();
+            return Err(error);
+        }
         let mut effects = HostEffects::new(
             FrameMode::Battle,
             self.letterbox,

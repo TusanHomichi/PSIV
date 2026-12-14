@@ -49,9 +49,10 @@ impl Field {
     }
 
     /// Applies typed [`HostEffects`] produced by [`PresentationState`] to Godot
-    /// nodes, audio output, camera, overlays and logs. Never mutates
-    /// [`Field::presenter`].
-    pub(crate) fn apply_host_effects(&mut self, effects: HostEffects) {
+    /// nodes, audio output, camera, overlays and logs. Only mutates
+    /// [`Field::presenter`] via [`PresentationState::sample_after_battle_abort`]
+    /// on the failed-battle abort path after calling `Session::abort_battle`.
+    pub(crate) fn apply_host_effects(&mut self, mut effects: HostEffects) {
         if let Some(input) = effects.field_input {
             debug_trace(input);
         }
@@ -90,11 +91,14 @@ impl Field {
             // The shell cannot draw this battle at all, so it must not leave
             // the fight running unseen.
             session.abort_battle();
+            self.presenter
+                .borrow_mut()
+                .sample_after_battle_abort(session, &mut effects);
         }
         if let Some(entered) = effects.battle.entered {
             self.enter_battle_viewport(&entered.label());
         }
-        if effects.battle.closed {
+        if effects.battle.closed && !effects.title_restored {
             self.restore_field_after_battle_close();
         }
         if effects.title_restored {

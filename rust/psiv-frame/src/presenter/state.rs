@@ -1,6 +1,9 @@
 //! Owned observed presentation state, linear tick token and typed host effects.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_PRESENTER_ID: AtomicU64 = AtomicU64::new(1);
 
 use psiv_core::Input;
 use psiv_data::panel_manifest::PanelManifest;
@@ -36,6 +39,7 @@ pub const SABOTAGE_ALARM_RED_FRAMES: u8 = 18;
 #[must_use = "consume TickToken via observe_frame, advance_battle_fixture, or finish_without_frame"]
 #[derive(Debug)]
 pub struct TickToken {
+    pub(super) presenter_id: u64,
     pub(super) tick: u64,
     pub(super) red_flash_ticked: bool,
     pub(super) text_plane_ticked: bool,
@@ -200,8 +204,9 @@ pub(super) struct ObservedSnapshot {
 /// Mutated exclusively through `enter_field`, `begin_tick`, `observe_frame`,
 /// `step`, `advance_battle_fixture`, `reload_pack`, `take_down_for_title` and
 /// explicit debug-hook entry points. All render and probe reads borrow `&self`.
-#[derive(Default)]
 pub struct PresentationState {
+    pub(super) presenter_id: u64,
+    pub(super) pending_tick: Option<u64>,
     pub(super) animation: FieldAnimation,
     pub(super) visuals: SceneVisuals,
     pub(super) cram: CramState,
@@ -219,6 +224,32 @@ pub struct PresentationState {
     pub(super) registered_panels: BTreeSet<u16>,
     pub(super) picture_art: BTreeMap<u32, (u32, u16)>,
     pub(super) last_observed: Option<ObservedSnapshot>,
+}
+
+impl Default for PresentationState {
+    fn default() -> Self {
+        Self {
+            presenter_id: NEXT_PRESENTER_ID.fetch_add(1, Ordering::Relaxed),
+            pending_tick: None,
+            animation: FieldAnimation::default(),
+            visuals: SceneVisuals::default(),
+            cram: CramState::default(),
+            panels: PanelStack::default(),
+            picture: PicturePlane::default(),
+            opening_visible: false,
+            scene_window: SceneWindow::default(),
+            red_flash: RedFlash::default(),
+            text_plane: TextPlane::default(),
+            flight_caption: None,
+            letterbox: false,
+            scene_music_retained: false,
+            stage: Stage::default(),
+            temporary_sheets: TemporarySheets::default(),
+            registered_panels: BTreeSet::default(),
+            picture_art: BTreeMap::default(),
+            last_observed: None,
+        }
+    }
 }
 
 impl PresentationState {
@@ -448,6 +479,7 @@ impl PresentationState {
     /// Initial field entry at boot (tick zero). Starts the `GameStart` wipe
     /// when `session` boots directly onto the field.
     pub fn enter_field(&mut self, session: &Session) -> HostEffects {
+        self.pending_tick = None;
         let on_title = session.title().is_some();
         let mode = if on_title {
             FrameMode::Title
@@ -491,10 +523,11 @@ impl PresentationState {
             FrameMode::Field
         };
         let manifest_errors = self.configure_manifest(pack);
+        self.pending_tick = None;
         self.stage = stage;
         self.visuals.reload_field_objects();
         self.reset_scene_state();
-        self.scene_window.destroy();
+        self.scene_window = SceneWindow::default();
         self.red_flash.clear();
         self.flight_caption = None;
         self.letterbox = false;
@@ -537,6 +570,7 @@ impl PresentationState {
     }
 
     pub(super) fn take_down_for_title_inner(&mut self, effects: &mut HostEffects) {
+        self.pending_tick = None;
         self.stage.reset();
         self.visuals.reload_field_objects();
         self.reset_scene_state();

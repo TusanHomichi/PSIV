@@ -127,6 +127,7 @@ impl CutsceneLayer {
         if let Some(path) = assets.opening_background_path {
             self.opening.load_background(path);
         }
+        *scene_window = SceneWindow::default();
         if let Some(path) = assets.portrait_path {
             scene_window.load_portrait(pack_assets.load_image(&path).and_then(sheet));
         }

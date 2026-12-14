@@ -617,7 +617,7 @@ pre-draw temporary-slot observation. All renders and probes borrow
 `FieldCanvas::present_live`, `Stage::draw`, and `reconcile_visible` on lazy
 `ScenePanels`/`ScenePictureLayer`/`OpeningPlane` caches), guaranteeing that
 repeated or skipped draws never advance clocks or mutate observed state while
-preserving strict `Frame::covered` and `ae8cf3dd` bounded residency.
+preserving strict `Frame::covered` and bounded scene-plane residency.
 
 Run `cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test presenter`
 for the zero-ROM sandbox and synthetic contract checks.

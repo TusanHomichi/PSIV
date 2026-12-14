@@ -9,6 +9,7 @@ use psiv_core::{Direction, Input, PresentationOp, SceneOp};
 use psiv_data::color::IndexLayout;
 use psiv_data::{BattleFiles, GameData, PackOverlay, parse_scene_script};
 use psiv_frame::battle::art::Pictures;
+use psiv_frame::battle::setup::BattleSetup;
 use psiv_frame::battle::stage::{BattleDriver, BattleEntered, Stage};
 use psiv_frame::field::{FieldCanvas, FieldObject, FieldViewport};
 use psiv_frame::presenter::{
@@ -20,7 +21,8 @@ use psiv_frame::surface::{Sheet, Surface};
 use psiv_frame::{HEIGHT, Rect, WIDTH};
 use psiv_pack::png;
 use psiv_runtime::{
-    Button, DialogueAction, DialogueSignal, Frame, FrameMode, Pad, RuntimeEvent, Session,
+    BattleView, Button, DialogueAction, DialogueSignal, Frame, FrameMode, Pad, RuntimeEvent,
+    Session,
 };
 use serde_json::{Value, json};
 
@@ -412,7 +414,7 @@ fn temporary_slot_tie_order_is_observed_before_read_only_field_draws() {
     assert_eq!(live_canvas.rgba(), canvas.rgba());
 }
 
-/// Regression negative check (`49d54e27`): when a battle entry load closes
+/// Regression negative check: when a battle entry load closes
 /// inside a `FrameMode::Field` frame, `observe_frame` closes the stage and
 /// samples the field **exactly once** with `frame.field_input`.
 #[test]
@@ -798,4 +800,137 @@ fn reload_pack_preserves_tick_omits_game_start_wipe_and_clears_stale_state() {
     assert!(opening_cache.reconcile_visible(state.opening_visible()));
     assert_eq!(opening_cache.residency().images, 0);
     assert_eq!(opening_cache.residency().surface_bytes, 0);
+}
+
+#[test]
+fn reload_pack_clears_scene_window_art() {
+    let (overlay, _assets, session, _renderer, mut state) = sandbox_setup(false, BTreeMap::new());
+    let portrait = Sheet::from_rgba(8, 8, vec![255; 8 * 8 * 4]).expect("solid portrait sheet");
+    state.scene_window_mut().load_portrait(Some(portrait));
+    state.scene_window_mut().create();
+    assert!(state.scene_window().has_portrait());
+    assert!(state.scene_window().visible());
+
+    let reload = state.reload_pack(&session, false, &overlay, Stage::default());
+    assert!(reload.errors.is_empty());
+    assert!(!state.scene_window().visible());
+    assert!(!state.scene_window().has_portrait());
+}
+
+#[test]
+fn begin_battle_fixture_resets_stage_when_observe_fails() {
+    let (_overlay, assets, mut session, _renderer, mut state) =
+        sandbox_setup(true, BTreeMap::new());
+    let bad_setup = BattleSetup {
+        map_id: 0,
+        background: None,
+        vehicle_index: Some(0x9999),
+        enemy_animation_phase_ticks: 0,
+        party: Vec::new(),
+        enemies: Vec::new(),
+    };
+    let err = state
+        .begin_battle_fixture(&assets, &bad_setup, BattleView::default())
+        .expect_err("unknown vehicle chrome must fail Stage::observe");
+    assert!(!err.is_empty());
+    assert!(
+        !state.stage().active(),
+        "failed Stage::observe must reset stage instead of wedging field presentation"
+    );
+
+    let field_fx = state.step(&mut session, Pad::default(), &assets);
+    assert!(field_fx.field_sampled);
+    assert!(state.animated_field(&session).is_some());
+}
+
+#[test]
+fn scene_music_retention_resets_after_scene_end_and_field_reload_does_not_double_restore() {
+    let (_overlay, _assets, session, _renderer, mut state) = sandbox_setup(false, BTreeMap::new());
+
+    let retained = state.observe_events(
+        &session,
+        &[RuntimeEvent::SceneMusicRetained, RuntimeEvent::SceneEnded],
+    );
+    assert_eq!(retained.audio, vec![HostAudio::SceneMusicRetained]);
+
+    let next_unretained = state.observe_events(&session, &[RuntimeEvent::SceneEnded]);
+    assert_eq!(next_unretained.audio, vec![HostAudio::RestoreSceneMusic]);
+
+    let reload_retained = state.observe_events(
+        &session,
+        &[
+            RuntimeEvent::SceneMusicRetained,
+            RuntimeEvent::ScenePresentation {
+                op: SceneOp::Presentation(PresentationOp::FieldReload { setup: 0, fade: 0 }),
+                panel_dialogue_mode: false,
+            },
+            RuntimeEvent::SceneEnded,
+        ],
+    );
+    assert_eq!(reload_retained.audio, vec![HostAudio::SceneMusicRetained]);
+
+    let reload_unretained = state.observe_events(
+        &session,
+        &[
+            RuntimeEvent::ScenePresentation {
+                op: SceneOp::Presentation(PresentationOp::FieldReload { setup: 0, fade: 0 }),
+                panel_dialogue_mode: false,
+            },
+            RuntimeEvent::SceneEnded,
+        ],
+    );
+    assert_eq!(reload_unretained.audio, vec![HostAudio::RestoreSceneMusic]);
+}
+
+#[test]
+fn step_and_observe_frame_propagate_red_flash_and_text_plane_tick_flags() {
+    let (_overlay, assets, mut session, _renderer, mut state) =
+        sandbox_setup(false, BTreeMap::new());
+
+    let token = state.begin_tick(Some(session.activity()));
+    let flash_frame = Frame {
+        mode: FrameMode::Field,
+        signals: vec![DialogueSignal::Action(DialogueAction::ZioEyesRed)],
+        ..Frame::default()
+    };
+    let _ = state.observe_frame(token, &session, flash_frame, &assets);
+
+    let step_flash = state.step(&mut session, Pad::default(), &assets);
+    assert!(step_flash.cutscene_changed);
+    for _ in 1..(ZIO_EYES_RED_FRAMES - 1) {
+        let tok = state.begin_tick(Some(session.activity()));
+        let fx = state.observe_frame(tok, &session, Frame::default(), &assets);
+        assert!(fx.cutscene_changed);
+    }
+    let last_flash_tok = state.begin_tick(Some(session.activity()));
+    let last_flash = state.observe_frame(last_flash_tok, &session, Frame::default(), &assets);
+    assert!(last_flash.cutscene_changed);
+    assert!(!state.red_flash().active());
+
+    let _ = state.observe_events(
+        &session,
+        &[RuntimeEvent::ScenePresentation {
+            op: SceneOp::IntroTextFadeUp,
+            panel_dialogue_mode: false,
+        }],
+    );
+    for tick in 1..=4 {
+        let tok = state.begin_tick(Some(session.activity()));
+        let fx = state.observe_frame(tok, &session, Frame::default(), &assets);
+        assert_eq!(fx.text_changed, tick == 4);
+    }
+    for tick in 1..=4 {
+        let fx = state.step(&mut session, Pad::default(), &assets);
+        assert_eq!(fx.text_changed, tick == 4);
+    }
+}
+
+#[test]
+#[should_panic(expected = "TickToken must belong to this PresentationState")]
+fn tick_token_from_another_presenter_panics() {
+    let (_overlay, assets, session, _renderer, mut presenter_a) =
+        sandbox_setup(false, BTreeMap::new());
+    let mut presenter_b = PresentationState::default();
+    let foreign_token = presenter_b.begin_tick(Some(session.activity()));
+    let _ = presenter_a.observe_frame(foreign_token, &session, Frame::default(), &assets);
 }
