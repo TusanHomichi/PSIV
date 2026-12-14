@@ -9,7 +9,7 @@ use crate::admission::{
     parse_numbered_index, read_recorded,
 };
 use crate::flock::{DeviceId, HeldLock, ProcEnv};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -143,10 +143,10 @@ pub(super) struct PidEvidence {
     exclusive_godot_slots: BTreeMap<usize, BTreeSet<usize>>,
     /// Distinct canonical `.unitN` indices held exclusively (`LOCK_EX`),
     /// grouped by `(class, cap)` (`cap >= MAX_CLASS_UNITS` and `index < cap`).
-    exclusive_units: BTreeMap<(LockClass, usize), BTreeSet<usize>>,
+    exclusive_units: HashMap<(LockClass, usize), BTreeSet<usize>>,
     /// Non-exclusive classes recorded on canonical `.classN` files held
     /// exclusively (`LOCK_EX`) with no numeric cap (`"none <class>"`).
-    exclusive_class_files: BTreeSet<LockClass>,
+    exclusive_class_files: HashSet<LockClass>,
 }
 
 impl PidEvidence {
