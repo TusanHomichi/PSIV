@@ -11,7 +11,9 @@
 //! Nothing in this module is a product path: it is not reachable from
 //! [`Session::frame`], and the tests that use it are named fixtures throughout.
 
-use psiv_core::{CharId, Direction, Flag, GameState, RetailLocation, RetailSave, StepFrames};
+use psiv_core::{
+    Cell, CharId, Direction, Flag, GameState, RetailLocation, RetailSave, StepFrames, WanderState,
+};
 use psiv_data::GameData;
 
 use crate::events::BattleTimeline;
@@ -428,5 +430,27 @@ impl Session {
     /// mount the current map cannot carry.
     pub fn debug_mount_vehicle(&mut self, index: u16) -> Result<(), crate::BridgeError> {
         self.runtime.set_vehicle_index(index)
+    }
+
+    /// Debug/replay setup seam: restores one object's cell, facing and wander
+    /// state before driving ordinary frames.
+    ///
+    /// # Errors
+    ///
+    /// Whatever [`Runtime::restore_object`] rejects.
+    pub fn debug_restore_object(
+        &mut self,
+        npc_index: usize,
+        cell: Cell,
+        facing: Direction,
+        state: WanderState,
+    ) -> Result<(), psiv_core::MapError> {
+        self.runtime.restore_object(npc_index, cell, facing, state)
+    }
+
+    /// Debug/replay setup seam: seeds the shared field RNG word before driving
+    /// ordinary frames.
+    pub fn debug_set_rng_seed(&mut self, seed: u32) {
+        self.runtime.set_rng_seed(seed);
     }
 }

@@ -3,14 +3,22 @@
 //!
 //! The title fills the screen ([`crate::title`]). A bare field snapshot
 //! supplies the dialogue window ([`crate::dialogue`]). A continuously
-//! observed field also supplies the map, sprites, covers and camp menu
-//! ([`Renderer::render_field`]). An observed battle, entry load or defeat hold
-//! draws through its [`crate::battle::stage::Stage`] and [`FieldDisplay`]
-//! ([`Renderer::render_battle`]). Each pixel of a window uses the live CRAM
-//! [`WindowLine`] when the pack supplies one and its baked colour otherwise.
+//! observed field also supplies the map, sprites, covers, camp menu, shop/inn,
+//! Hunter's Guild board, ship destination screen (including post-reload
+//! landing place names) and overworld planet map ([`Renderer::render_field`],
+//! [`crate::camp`], [`crate::overview`]). An observed battle, entry load or
+//! defeat hold draws through its owned [`crate::battle::stage::Stage`]
+//! presenter and [`crate::display::FieldDisplay`]
+//! ([`Renderer::render_battle`]). Each pixel of a window is drawn through the
+//! live CRAM window line ([`crate::window::WindowLine`]), matching Godot's
+//! window shader (`cram_rgb`). With no window line known (a pack without
+//! `Pal_Init_Line_3`), the art's own colours draw, as the shell draws them
+//! while no live palette is known.
 //!
 //! What the slice cannot draw it refuses ([`Unsupported`]) or leaves
 //! uncovered ([`Frame::covered`]); it never draws a guess.
+
+mod overlays;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -18,7 +26,7 @@ use std::fmt;
 use psiv_core::battle::PARTY_SLOTS;
 use psiv_data::color::cram_rgb;
 use psiv_data::{CharactersFile, DialogueSet, GameData, PackOverlay};
-use psiv_runtime::{BattleView, CampPage, DialogueView, Runtime, Session};
+use psiv_runtime::{BattleView, CramView, DialogueView, Runtime, Session};
 
 use crate::battle::stage::{ObservedBattle, ObservedPhase, Stage};
 use crate::camp::{CampChrome, CampMenu};
@@ -28,8 +36,10 @@ use crate::frame::{Frame, HEIGHT, Rect, WIDTH};
 use crate::indexed::Indexed;
 use crate::surface::{Sheet, Surface};
 use crate::window::{
-    WINDOW_LINE, WINDOW_LINE_ROM, WindowLine, pack_window_atlas, rasterize, role_specs, strip_cell,
+    WINDOW_LINE, WINDOW_LINE_ROM, WindowLine, pack_window_atlas, role_specs, strip_cell,
 };
+
+pub(crate) use self::overlays::refuse_field_layer;
 
 /// Art the rasterizer cannot draw, or a pack it cannot load.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -310,9 +320,11 @@ impl Renderer {
     }
 
     /// Composes an observed field with live sprite playback, fades, the
-    /// dialogue window, the camp menu and the display state. Drawing never
-    /// steps the clock. Use [`Frame::covered`] even when the draw succeeds.
-    /// An opaque cover or menu window resolves the pixels it hides, while a
+    /// dialogue window, shop/inn, Hunter's Guild board, ship destination
+    /// screen (including post-reload landing place names), overworld planet
+    /// map, camp menu and display state. Drawing never steps the clock. Use
+    /// [`Frame::covered`] even when the draw succeeds. An opaque cover, full
+    /// screen display or menu window resolves the pixels it hides, while a
     /// partial fade or transparent window gap preserves coverage.
     ///
     /// # Errors
@@ -323,89 +335,7 @@ impl Renderer {
         field: &crate::animation::AnimatedField<'_>,
         pack: &PackOverlay,
     ) -> Result<Frame, Unsupported> {
-        let session = field.session;
-        refuse_unsupported(session, true)?;
-        let runtime = session.runtime();
-        if runtime.scene_active() || field.animation.faulted || field.animation.scene_window {
-            return Err(Unsupported::Overlay(
-                "active or retained scene presentation",
-            ));
-        }
-        let display = field.animation.display;
-        let cover = display.transition();
-        // An entry cover can draw above even the disabled-display backdrop.
-        if cover.is_some_and(|cover| cover.kind().plane() == CoverPlane::AboveWindows) {
-            return Err(Unsupported::Overlay("a battle entry cover"));
-        }
-        if let Some(rgb) = display_off_colour(runtime.cram()) {
-            let mut frame = Frame::new();
-            frame.fill(rgb);
-            return Ok(frame);
-        }
-        let has_dialogue = runtime.dialogue_view().is_some();
-        let has_camp = session.camp_view().is_some();
-        if display.poison_flash() {
-            if has_dialogue {
-                // They share a z-index. Node creation order would decide.
-                return Err(Unsupported::Overlay("a dialogue during a poison flash"));
-            }
-            if has_camp {
-                // They share a z-index. Node creation order would decide.
-                return Err(Unsupported::Overlay("a camp menu during a poison flash"));
-            }
-            let mut frame = Frame::new();
-            frame.fill([255, 0, 0]);
-            return Ok(frame);
-        }
-        if has_dialogue && has_camp {
-            // Both window planes share z-index 1000. Node creation order would decide.
-            return Err(Unsupported::Overlay("a camp menu with a dialogue window"));
-        }
-        let mut frame = Frame::from_layer(field.field_layer(pack)?);
-        if let Some(visual) = cover.and_then(|cover| cover.visual()) {
-            visual.draw(&mut frame);
-        }
-        let frame = self.with_dialogue(session, frame)?;
-        self.with_camp(session, frame)
-    }
-
-    fn with_camp(&self, session: &Session, mut frame: Frame) -> Result<Frame, Unsupported> {
-        let Some(view) = session.camp_view() else {
-            return Ok(frame);
-        };
-        let camp = self
-            .camp
-            .as_ref()
-            .map_err(|error| Unsupported::Art(error.0.clone()))?;
-        if view.page == CampPage::Status
-            && view
-                .teardown
-                .as_ref()
-                .is_none_or(|teardown| teardown.view().open.len() == teardown.stack().len())
-        {
-            if let Some(error) = &camp.characters_error {
-                return Err(Unsupported::Art(error.0.clone()));
-            }
-            if let Some(character) = view.snapshot.party.get(view.status_selection)
-                && let Some(error) = camp.portrait_errors.get(&character.id)
-            {
-                return Err(Unsupported::Art(error.0.clone()));
-            }
-        }
-        let quads = camp.menu.draw_list(view, &camp.chrome);
-        if quads.is_empty() {
-            return Ok(frame);
-        }
-        let mut plane = Surface::default();
-        rasterize(&quads, &mut plane).map_err(|(src, dest)| {
-            Unsupported::Art(format!("camp blit {src} at {dest} leaves its sheet"))
-        })?;
-        let cram = session.runtime().cram();
-        let line = self
-            .baked
-            .and_then(|baked| WindowLine::new(WINDOW_LINE, &cram.words, cram.live, &baked, None));
-        composite_window(&mut frame, &plane, line.as_ref())?;
-        Ok(frame)
+        overlays::render_field(self, field, pack)
     }
 
     /// Composes an observed battle, entry load or defeat game-over hold from
@@ -493,13 +423,24 @@ impl Renderer {
         Ok(frame)
     }
 
-    fn with_dialogue(&self, session: &Session, mut frame: Frame) -> Result<Frame, Unsupported> {
+    pub(super) fn window_line(
+        &self,
+        line: usize,
+        cram: &CramView,
+        unlit: Option<[u16; 16]>,
+    ) -> Option<WindowLine> {
+        self.baked
+            .and_then(|baked| WindowLine::new(line, &cram.words, cram.live, &baked, unlit))
+    }
+
+    pub(super) fn with_dialogue(
+        &self,
+        session: &Session,
+        mut frame: Frame,
+    ) -> Result<Frame, Unsupported> {
         let runtime = session.runtime();
         if let Some(view) = runtime.dialogue_view() {
-            let cram = runtime.cram();
-            let line = self.baked.and_then(|baked| {
-                WindowLine::new(WINDOW_LINE, &cram.words, cram.live, &baked, None)
-            });
+            let line = self.window_line(WINDOW_LINE, runtime.cram(), None);
             self.draw_dialogue(&mut frame, &view, line.as_ref())?;
         }
         Ok(frame)
@@ -576,37 +517,6 @@ fn verify_visible_stage_enemies(stage: &Stage, view: &BattleView) -> Result<(), 
                 "visible enemy fighter {} missing or mismatched on the stage",
                 status.fighter
             )));
-        }
-    }
-    Ok(())
-}
-
-/// Composites a transparent window [`Surface`] onto `frame` using Godot's
-/// [`WindowLine`] colour rule: transparent pixels preserve the field and its
-/// coverage, opaque pixels write recoloured pixels and cover them, and partial
-/// alpha is refused rather than guessed.
-fn composite_window(
-    frame: &mut Frame,
-    plane: &Surface,
-    line: Option<&WindowLine>,
-) -> Result<(), Unsupported> {
-    for (at, &[r, g, b, alpha]) in plane.rgba().as_chunks::<4>().0.iter().enumerate() {
-        match alpha {
-            0 => continue,
-            255 => {
-                let rgb = [r, g, b];
-                let colour = line.map_or(rgb, |line| line.recolor(rgb));
-                frame.put(
-                    (at % crate::WIDTH) as i32,
-                    (at / crate::WIDTH) as i32,
-                    colour,
-                );
-            }
-            _ => {
-                return Err(Unsupported::Art(format!(
-                    "translucent pixel (alpha {alpha}) on the window plane"
-                )));
-            }
         }
     }
     Ok(())

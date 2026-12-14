@@ -310,7 +310,12 @@ fn restore_objects_from(
                 slot,
                 cell,
                 facing,
-                psiv_core::WanderState { timer, leash, step },
+                psiv_core::WanderState {
+                    timer,
+                    leash,
+                    step,
+                    animation: None,
+                },
             )
             .map_err(|e| format!("slot {slot}: {e}"))?;
         *slot_bounds = (x_bnd, y_bnd);

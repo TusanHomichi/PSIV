@@ -13,7 +13,7 @@ use crate::Field;
 use crate::plane::init_overlay_node;
 use crate::window_layer::WindowLayer;
 use crate::window_palette::WindowNode;
-use psiv_frame::camp::{BoardQuads, CampChrome};
+use psiv_frame::camp::{BoardQuads, CampChrome, job_board_visible};
 
 /// The board's three layers, made on first use.
 struct Layers {
@@ -95,7 +95,7 @@ impl JobBoardScreen {
             layers.done.bind_mut().show(quads.done);
             layers.closed.bind_mut().show(quads.closed);
         }
-        let visible = view.is_some_and(|view| view.columns > 0);
+        let visible = job_board_visible(view);
         self.base_mut().set_visible(visible);
         if visible && let Some(top_left) = top_left {
             self.base_mut().set_position(top_left);

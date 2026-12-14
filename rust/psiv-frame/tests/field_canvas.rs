@@ -3,6 +3,9 @@
 //!
 //! * `fixture` -- shared sandbox builders and RGBA PNG test helper;
 //! * `viewport` -- widescreen guard, wrapping seam, clipping and aliasing tests;
+//! * `presentation` — live scene draws and strict coverage controls.
+//! * `rewritten_clock` — shared simulation-step rewritten NPC playback latching.
+//! * `strips` — baked RGBA, unlined and indexed sprite strip rules and cache invalidation.
 //! * `invalidation` -- CRAM dirty, sprite order, hot-reload and overlay tests.
 
 use psiv_data::PackOverlay;
@@ -22,6 +25,12 @@ mod sandbox;
 mod fixture;
 #[path = "field_canvas/invalidation.rs"]
 mod invalidation;
+#[path = "field_canvas/presentation.rs"]
+mod presentation;
+#[path = "field_canvas/rewritten_clock.rs"]
+mod rewritten_clock;
+#[path = "field_canvas/strips.rs"]
+mod strips;
 #[path = "field_canvas/viewport.rs"]
 mod viewport;
 

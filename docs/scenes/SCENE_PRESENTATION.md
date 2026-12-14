@@ -373,10 +373,13 @@ and its portrait sit at their retail coordinates in the surface.
   capture), with retail's tuple `(2,2,1)` proven per piece against the decoded
   frame-25000 plane and VRAM cells; the battle chrome carries the
   `$0620 → $0600` fill remap in the strip, the font sheet and `palette[14]`;
-  camp's HP/TP colon is menu-font glyph 51 (tile `$6B4`); and the receipt NPC
-  renders walk-down frame 1 through the shared, explicitly fixture-only
-  `DebugCampReceiptPin::tape_22()` API (`psiv-frame/src/animation.rs`), which
-  ordinary gameplay never enables (keeping unknown routine motion withheld).
+  camp's HP/TP colon is menu-font glyph 51 (tile `$6B4`); ordinary gameplay
+  tracks each wanderer's live `FieldObj_Animate2` phase (`ObjectMotion::mapping`,
+  `$10/$11`, `ps4.asm:88830-88855`) across field ticks and holds it frozen
+  under camp without any pin, while the `PSIV_DEBUG_CAMP=1` receipt fixture
+  (which pixel-places objects and idles through a 29-frame lead-in before camp)
+  retains the explicit fixture-only `DebugCampReceiptPin::tape_22()` opt-in
+  (`psiv-frame/src/animation.rs`).
 
 ### The battle and camp receipts
 

@@ -16,6 +16,7 @@ use psiv_core::{PresentationOp, SceneFault, SceneOp};
 use psiv_data::color::cram_rgb;
 use psiv_data::{GameData, PackOverlay};
 use psiv_frame::animation::{DebugCampReceiptPin, FieldAnimation};
+use psiv_frame::field::{FieldObject, field_sprites};
 use psiv_frame::scene::SceneVisuals;
 use psiv_frame::software::{Renderer, Unsupported};
 use psiv_frame::window::{WINDOW_LINE_ROM, WindowLine};
@@ -535,4 +536,236 @@ fn camp_overlays_wrapping_field_and_receipt_pin_is_inert_outside_camp() {
         .unwrap();
     moved.covered(FULL).expect("moved cursor still covers");
     assert_ne!(before_cursor, moved, "cursor movement changes camp pixels");
+}
+
+#[test]
+fn ordinary_camp_retains_tracked_wanderer_phase_and_fails_closed_without_phase_or_art() {
+    let wander_dir = psiv_testkit::scratch_dir("camp-wanderer-phase");
+    psiv_testkit::editable_copy(&psiv_testkit::sandbox_pack(), wander_dir.path());
+    let npcs_path = wander_dir.join("sprites/npcs.json");
+    let mut npcs_json: Value = serde_json::from_slice(&std::fs::read(&npcs_path).unwrap()).unwrap();
+    // Give Guide 4-frame walk sequences matching retail NPCType2's 4-entry table.
+    let guide_seqs = npcs_json["sheets"][0]["sequences"].as_object_mut().unwrap();
+    for (name, frames) in [
+        (
+            "walk_down",
+            json!([{"index": 0, "duration_ticks": 8}, {"index": 1, "duration_ticks": 8}, {"index": 0, "duration_ticks": 8}, {"index": 1, "duration_ticks": 8}]),
+        ),
+        (
+            "walk_up",
+            json!([{"index": 2, "duration_ticks": 8}, {"index": 3, "duration_ticks": 8}, {"index": 2, "duration_ticks": 8}, {"index": 3, "duration_ticks": 8}]),
+        ),
+        (
+            "walk_left",
+            json!([{"index": 4, "duration_ticks": 8}, {"index": 5, "duration_ticks": 8}, {"index": 4, "duration_ticks": 8}, {"index": 5, "duration_ticks": 8}]),
+        ),
+        (
+            "walk_right",
+            json!([{"index": 6, "duration_ticks": 8}, {"index": 7, "duration_ticks": 8}, {"index": 6, "duration_ticks": 8}, {"index": 7, "duration_ticks": 8}]),
+        ),
+    ] {
+        guide_seqs.insert(name.to_owned(), json!({ "frames": frames, "loop": true }));
+    }
+    std::fs::write(&npcs_path, serde_json::to_vec_pretty(&npcs_json).unwrap()).unwrap();
+
+    let town_path = wander_dir.join(sandbox::TOWN_JSON);
+    let mut town: Value = serde_json::from_slice(&std::fs::read(&town_path).unwrap()).unwrap();
+    town["npcs"][0]["symbol"] = json!("NPCType2");
+    town["npcs"][0]["object_id"] = json!(0x3C);
+    town["npcs"][1]["symbol"] = json!("NPCType5");
+    town["npcs"][1]["object_id"] = json!(0x48);
+    let bespoke_npc = town["npcs"][1].clone();
+    town["npcs"].as_array_mut().unwrap().truncate(1);
+    std::fs::write(&town_path, serde_json::to_vec_pretty(&town).unwrap()).unwrap();
+
+    let w_pack = PackOverlay::base(wander_dir.path());
+    let w_data = GameData::load(wander_dir.path()).unwrap();
+    let w_renderer = Renderer::load(&w_data, &w_pack).unwrap();
+    let mut w_session = Session::start(w_data)
+        .with_battles(psiv_data::BattleFiles::load(wander_dir.path()).unwrap())
+        .field()
+        .unwrap();
+    let mut w_anim = FieldAnimation::default();
+    let mut w_scene = SceneVisuals::default();
+    w_anim.enter_field(&w_session);
+    w_anim.display.clear();
+
+    // Advance ordinary field ticks until slot 0 is mid-step on mapping index 1.
+    let mut hit_mapping_1 = false;
+    for _ in 0..400 {
+        step_observed(&mut w_session, &mut w_anim, &mut w_scene, Pad::NEUTRAL);
+        if w_session
+            .runtime()
+            .object_motions()
+            .iter()
+            .any(|m| m.npc_index == 0 && m.stepping && m.mapping == Some(1))
+        {
+            hit_mapping_1 = true;
+            break;
+        }
+    }
+    assert!(
+        hit_mapping_1,
+        "NPCType2 wanderer reaches mid-step mapping 1"
+    );
+
+    let pre_camp_motion = w_session
+        .runtime()
+        .object_motions()
+        .into_iter()
+        .find(|m| m.npc_index == 0)
+        .unwrap();
+    let expected_frame = match pre_camp_motion.facing {
+        psiv_core::Direction::Down => 1,
+        psiv_core::Direction::Up => 3,
+        psiv_core::Direction::Left => 5,
+        psiv_core::Direction::Right => 7,
+    };
+
+    // Open camp through ordinary input and hold for 40 presentation ticks.
+    press_observed(&mut w_session, &mut w_anim, &mut w_scene, Button::Camp);
+    assert!(w_session.camp_view().is_some());
+    let first_camp = w_renderer
+        .render_field(&w_anim.sample(&w_session, None), &w_pack)
+        .expect("ordinary observed camp with mid-step wanderer renders");
+    first_camp
+        .covered(FULL)
+        .expect("mid-step wanderer stays fully covered under camp");
+    let camp_sprite = w_anim
+        .sample(&w_session, None)
+        .field_sprites()
+        .unwrap()
+        .into_iter()
+        .find(|s| s.object == FieldObject::Object(0))
+        .unwrap();
+    assert_eq!(camp_sprite.frame, Some(expected_frame));
+
+    // Bare snapshot without observed history still withholds the wanderer.
+    let snap_sprite = field_sprites(&w_session)
+        .unwrap()
+        .into_iter()
+        .find(|s| s.object == FieldObject::Object(0))
+        .unwrap();
+    assert_eq!(
+        snap_sprite.frame, None,
+        "snapshot without observed history must stay fail-closed"
+    );
+
+    // Presentation ticks advance under camp, but the wanderer's frozen frame does not drift.
+    for _ in 0..40 {
+        step_observed(&mut w_session, &mut w_anim, &mut w_scene, Pad::NEUTRAL);
+    }
+    let later_camp = w_renderer
+        .render_field(&w_anim.sample(&w_session, None), &w_pack)
+        .unwrap();
+    assert_eq!(
+        later_camp, first_camp,
+        "wanderer stays frozen across 40 camp ticks"
+    );
+
+    // Closing camp resumes stepping and advances FieldObj_Animate2 to mapping 2.
+    press_observed(&mut w_session, &mut w_anim, &mut w_scene, Button::Cancel);
+    assert!(w_session.camp_view().is_none());
+    let mut advanced_after_camp = false;
+    for _ in 0..16 {
+        step_observed(&mut w_session, &mut w_anim, &mut w_scene, Pad::NEUTRAL);
+        if w_session
+            .runtime()
+            .object_motions()
+            .iter()
+            .any(|m| m.npc_index == 0 && m.mapping == Some(2))
+        {
+            advanced_after_camp = true;
+            break;
+        }
+    }
+    assert!(
+        advanced_after_camp,
+        "wanderer resumes FieldObj_Animate2 progression after camp closes"
+    );
+
+    // Negative control 1: bespoke NPCType5 (`mapping == None`) still fails closed under camp.
+    let bespoke_dir = psiv_testkit::scratch_dir("camp-untracked-bespoke");
+    psiv_testkit::editable_copy(wander_dir.path(), bespoke_dir.path());
+    let b_town_path = bespoke_dir.join(sandbox::TOWN_JSON);
+    let mut b_town: Value = serde_json::from_slice(&std::fs::read(&b_town_path).unwrap()).unwrap();
+    b_town["npcs"] = json!([bespoke_npc]);
+    std::fs::write(&b_town_path, serde_json::to_vec_pretty(&b_town).unwrap()).unwrap();
+    let b_pack = PackOverlay::base(bespoke_dir.path());
+    let b_data = GameData::load(bespoke_dir.path()).unwrap();
+    let b_renderer = Renderer::load(&b_data, &b_pack).unwrap();
+    let mut b_session = Session::start(b_data)
+        .with_battles(psiv_data::BattleFiles::load(bespoke_dir.path()).unwrap())
+        .field()
+        .unwrap();
+    let mut b_anim = FieldAnimation::default();
+    let mut b_scene = SceneVisuals::default();
+    b_anim.enter_field(&b_session);
+    b_anim.display.clear();
+    step_observed(&mut b_session, &mut b_anim, &mut b_scene, Pad::NEUTRAL);
+    assert_eq!(
+        b_session.runtime().object_motions()[0].mapping,
+        None,
+        "NPCType5 reports motion without tracked FieldObj_Animate2 mapping"
+    );
+    press_observed(&mut b_session, &mut b_anim, &mut b_scene, Button::Camp);
+    let b_field = b_anim.sample(&b_session, None);
+    let b_sprite = b_field
+        .field_sprites()
+        .unwrap()
+        .into_iter()
+        .find(|s| s.object == FieldObject::Object(0))
+        .unwrap();
+    assert_eq!(
+        b_sprite.frame, None,
+        "routine-driven NPC without tracked mapping must fail closed under camp"
+    );
+    let b_frame = b_renderer.render_field(&b_field, &b_pack).unwrap();
+    assert!(
+        b_frame.covered(FULL).is_err(),
+        "untracked bespoke actor leaves uncovered pixels under camp"
+    );
+
+    // Negative control 2: wanderer whose sheet lacks mapping 1 fails closed in
+    // BOTH software rendering (`Unsupported::Art`) and `NpcPlayback::try_frame`.
+    let short_dir = psiv_testkit::scratch_dir("camp-short-wander-sheet");
+    psiv_testkit::editable_copy(wander_dir.path(), short_dir.path());
+    let s_npcs_path = short_dir.join("sprites/npcs.json");
+    let mut s_npcs: Value = serde_json::from_slice(&std::fs::read(&s_npcs_path).unwrap()).unwrap();
+    let s_seqs = s_npcs["sheets"][0]["sequences"].as_object_mut().unwrap();
+    for name in ["walk_down", "walk_up", "walk_left", "walk_right"] {
+        s_seqs.insert(
+            name.to_owned(),
+            json!({ "frames": [{"index": 0, "duration_ticks": 8}], "loop": true }),
+        );
+    }
+    std::fs::write(&s_npcs_path, serde_json::to_vec_pretty(&s_npcs).unwrap()).unwrap();
+    let s_data = GameData::load(short_dir.path()).unwrap();
+    let s_sheet = s_data.sheet("Guide").unwrap().clone();
+    let mut s_session = Session::start(s_data).field().unwrap();
+    let mut s_anim = FieldAnimation::default();
+    let mut s_scene = SceneVisuals::default();
+    s_anim.enter_field(&s_session);
+    s_anim.display.clear();
+    for _ in 0..400 {
+        step_observed(&mut s_session, &mut s_anim, &mut s_scene, Pad::NEUTRAL);
+        if s_session
+            .runtime()
+            .object_motions()
+            .iter()
+            .any(|m| m.npc_index == 0 && m.mapping == Some(1))
+        {
+            break;
+        }
+    }
+    assert!(matches!(
+        s_anim.sample(&s_session, None).field_sprites(),
+        Err(Unsupported::Art(msg)) if msg.contains("mapping 1")
+    ));
+    let sequences = psiv_frame::sprites::sheet_sequences(&s_sheet);
+    assert_eq!(
+        s_anim.npc(0).unwrap().try_frame(&sequences, None),
+        None,
+        "Godot's NpcPlayback::try_frame also fails closed on missing tracked mapping"
+    );
 }

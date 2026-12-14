@@ -50,22 +50,29 @@
 //! or blank the planes, so it is refused too. On clamped maps, pixels past
 //! the picture's edge stay uncovered.
 
+mod refusals;
 mod updates;
+#[cfg(test)]
+use refusals::effect_refusal;
+pub(crate) use refusals::{
+    active_camera_geometry_refusal, camera_refusal, field_map_effect_gap, field_map_refusal,
+};
 pub use updates::{MapPlan, MapPlane, TileAtlas, TileBlit};
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
+use psiv_core::CameraEdges;
 use psiv_core::palette::PALETTE_WORDS;
-use psiv_core::{Camera, CameraEdges, CameraPlane};
+use psiv_data::PackOverlay;
 use psiv_data::color::cram_rgb;
-use psiv_data::{MapUpdate, PackOverlay, UpdateProgram};
 use psiv_pack::png;
-use psiv_runtime::{EffectOutcome, MapUpdateView, Runtime, Session};
+use psiv_runtime::{Runtime, Session};
 
+use crate::animation::FieldAnimation;
 use crate::frame::{FieldTarget, HEIGHT, Layer, Rect, WIDTH};
 use crate::indexed::{Indexed, rgba_from_png};
-use crate::software::{ArtError, Unsupported, refuse_unsupported};
+use crate::software::{ArtError, Unsupported};
 use crate::surface::Sheet;
 
 /// The colours a map picture draws: CRAM lines 0 and 1. The pack's map
@@ -876,115 +883,20 @@ fn index_past_field_lines(picture: &Indexed) -> Option<u8> {
 /// display, or a map effect the pictures cannot show; or the pictures cannot
 /// be drawn ([`MapPictures::load`]).
 pub fn map_layer(session: &Session, pack: &PackOverlay) -> Result<Layer, Unsupported> {
-    let pictures = field_pictures(session, pack)?;
+    let pictures = field_pictures(session, None, pack)?;
     let runtime = session.runtime();
     Ok(pictures.draw(runtime.camera().position(), &runtime.cram().words))
-}
-
-/// Refuses a session whose map planes cannot be drawn ([`map_layer`]'s
-/// refusals), shared by [`field_pictures`] and cached field canvases.
-pub(crate) fn field_map_refusal(session: &Session) -> Result<(), Unsupported> {
-    refuse_unsupported(session, true)?;
-    let runtime = session.runtime();
-    if runtime.scene_active() {
-        return Err(Unsupported::Overlay(
-            "a scene, whose planes the shell blanks and replaces",
-        ));
-    }
-    if !runtime.cram().display {
-        return Err(Unsupported::Overlay("the backdrop of a blanked display"));
-    }
-    let programs = runtime
-        .map_record()
-        .and_then(|record| record.map_updates.as_deref())
-        .unwrap_or_default();
-    if let Some(what) = effect_refusal(runtime.map_effects(), runtime.map_updates(), programs)
-        .or_else(|| camera_refusal(runtime.camera()))
-    {
-        return Err(Unsupported::Effect(what));
-    }
-    Ok(())
 }
 
 /// The pictures of the field `session` shows, once nothing on it is
 /// something the pictures cannot show ([`map_layer`]'s refusals).
 pub(crate) fn field_pictures(
     session: &Session,
+    animation: Option<&FieldAnimation>,
     pack: &PackOverlay,
 ) -> Result<MapPictures, Unsupported> {
-    field_map_refusal(session)?;
+    field_map_refusal(session, animation)?;
     MapPictures::load(session.runtime(), pack)
-}
-
-/// What of the map's effects and updates the pictures cannot show, if
-/// anything. Scroll writes report only the latest call, so refuse those
-/// programs by kind. The runtime retains belt blits and the art frame.
-fn effect_refusal(
-    effects: &EffectOutcome,
-    updates: &MapUpdateView,
-    programs: &[MapUpdate],
-) -> Option<String> {
-    if let Some(update) = updates.unsupported.first() {
-        return Some(format!(
-            "map update {:#04x}, which needs {}",
-            update.index, update.missing
-        ));
-    }
-    let gaps = [
-        (
-            effects.unresolved_layout_writes > 0,
-            "layout writes the pack has not resolved",
-        ),
-        (
-            effects.undecoded_entries > 0,
-            "map effect entries the pack has not decoded",
-        ),
-        (
-            programs.iter().any(|update| {
-                matches!(
-                    update.program,
-                    UpdateProgram::Tunnels | UpdateProgram::Scroll { .. }
-                )
-            }),
-            "line scroll",
-        ),
-    ];
-    gaps.into_iter()
-        .find(|(active, _)| *active)
-        .map(|(_, what)| what.to_owned())
-}
-
-/// What of the camera the pictures cannot show, if anything: they hold both
-/// planes together, so foreground and background must share position, edge
-/// rule, and (when wrapping) a positive map extent.
-pub(crate) fn camera_refusal(camera: &Camera) -> Option<String> {
-    let (fg, bg) = (CameraPlane::Foreground, CameraPlane::Background);
-    if camera.position_on(fg) != camera.position_on(bg) {
-        return Some(format!(
-            "the planes scrolled apart (foreground {:?}, background {:?})",
-            camera.position_on(fg),
-            camera.position_on(bg)
-        ));
-    }
-    let (fg_bounds, bg_bounds) = (camera.bounds_on(fg), camera.bounds_on(bg));
-    if fg_bounds.edges != bg_bounds.edges {
-        return Some(format!(
-            "planes with different edge rules (foreground {:?}, background {:?})",
-            fg_bounds.edges, bg_bounds.edges
-        ));
-    }
-    if fg_bounds.edges == CameraEdges::Wrapping {
-        if fg_bounds.width != bg_bounds.width || fg_bounds.height != bg_bounds.height {
-            return Some(format!(
-                "wrapping planes with different extents (foreground {}x{}, background {}x{})",
-                fg_bounds.width, fg_bounds.height, bg_bounds.width, bg_bounds.height
-            ));
-        }
-        if fg_bounds.width <= 0 || fg_bounds.height <= 0 {
-            return Some("a wrapping map with empty extent".to_owned());
-        }
-    }
-    None
 }
 
 #[cfg(test)]

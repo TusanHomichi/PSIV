@@ -1,0 +1,529 @@
+//! Observed field overlay composition: shop/inn, Hunter's Guild board, ship
+//! destination screen (including post-reload landing place names), overworld
+//! planet map, and camp menu.
+//!
+//! Each screen reuses `CampChrome`, `overview::world_map`,
+//! `DestinationPicture` / `DestinationState`, `job_board_visible` and
+//! `WindowLine` palette rules from `psiv-frame`, following `psiv-godot`'s
+//! `Field` layer order (z-index 1000 creation order, `DISPLAY_OFF_Z = 1001`,
+//! and `CoverPlane::AboveWindows = 1100`) and `Session::activity` gates.
+
+use std::sync::Arc;
+
+use psiv_data::{PackOverlay, ShipMenu};
+use psiv_runtime::{CampPage, DestinationPhase, DestinationView, Session, WorldMapView};
+
+use crate::animation::{AnimatedField, FieldAnimation};
+use crate::camp::{DestinationPicture, DestinationState, job_board_visible};
+use crate::display::{CoverPlane, display_off_colour};
+use crate::frame::{Frame, HEIGHT, WIDTH};
+use crate::surface::{Sheet, Surface};
+use crate::window::{
+    GUILD_CLOSED_LINE, GUILD_DONE_LINE, Quad, WINDOW_LINE, WindowLine, rasterize, unlit_line,
+};
+
+use super::{CampAssets, Renderer, Unsupported, refuse_unsupported};
+
+/// Refuses modes and overlays that never belong to the observed field path.
+fn refuse_always_unsupported(session: &Session) -> Result<(), Unsupported> {
+    let runtime = session.runtime();
+    let modes = [
+        (session.title().is_some(), "title"),
+        (session.game_over_active(), "game over"),
+        (session.battle_active(), "battle"),
+    ];
+    if let Some((_, mode)) = modes.into_iter().find(|(active, _)| *active) {
+        return Err(Unsupported::Mode(mode));
+    }
+    let overlays = [
+        (
+            runtime.event_battle_entry_band().is_some(),
+            "a battle's entry band",
+        ),
+        (
+            runtime.battle_entry_screen().is_some(),
+            "a battle's entry screen",
+        ),
+    ];
+    if let Some((_, overlay)) = overlays.into_iter().find(|(active, _)| *active) {
+        return Err(Unsupported::Overlay(overlay));
+    }
+    Ok(())
+}
+
+/// Returns the post-reload arrival place name when `session.flight_view()`
+/// holds only a `PlaceNameWindow` label; refuses any in-flight planet or
+/// caption presentation as [`Unsupported::Mode("flight")`].
+fn arrival_label(session: &Session) -> Result<Option<&str>, Unsupported> {
+    let Some(flight) = session.flight_view() else {
+        return Ok(None);
+    };
+    if flight.caption.is_some() || flight.arrival.is_none() {
+        return Err(Unsupported::Mode("flight"));
+    }
+    Ok(flight.arrival.as_deref())
+}
+
+/// Whether an active scene has no unmodeled cutscene planes, map blanks,
+/// walking/animated scene cast actors or scene-created temporary objects.
+fn is_clean_field_scene(session: &Session, anim: &FieldAnimation) -> bool {
+    let runtime = session.runtime();
+    !anim.scene_presentation_dirty
+        && !runtime.scene_created_field_objects()
+        && !runtime
+            .scene_actor_draws()
+            .iter()
+            .any(|actor| actor.is_walking() || actor.animation.is_some())
+}
+
+/// Refuses a session whose underlying field layer (`map_layer`, `field_layer`,
+/// `field_sprites`, `FieldCanvas`) cannot be drawn.
+///
+/// Bare snapshots (`animation == None`) keep the strict refusal rules: active
+/// scenes, shop, job board, destination, world map and flight are all refused.
+/// Observed fields (`animation == Some(_)`) also allow field-underneath shop,
+/// clean guild-board scenes and post-`FieldReload` landing arrival windows.
+pub(crate) fn refuse_field_layer(
+    session: &Session,
+    animation: Option<&FieldAnimation>,
+) -> Result<(), Unsupported> {
+    let Some(anim) = animation else {
+        refuse_unsupported(session, true)?;
+        if session.runtime().scene_active() {
+            return Err(Unsupported::Overlay(
+                "a scene, whose planes the shell blanks and replaces",
+            ));
+        }
+        return Ok(());
+    };
+    refuse_always_unsupported(session)?;
+    let arrival = arrival_label(session)?;
+    if session.destination_view().is_some() {
+        return Err(Unsupported::Mode("destination menu"));
+    }
+    if session.world_map_view().is_some() {
+        return Err(Unsupported::Mode("world map"));
+    }
+    if anim.faulted {
+        return Err(Unsupported::Overlay(
+            "a faulted scene with retained visibility",
+        ));
+    }
+    let runtime = session.runtime();
+    if runtime.scene_active() {
+        let panel_cutscene = runtime
+            .scene_event()
+            .is_some_and(|event| event.0 & 0x8000 != 0);
+        let clean = is_clean_field_scene(session, anim);
+        let allowed = (session.job_board_view().is_some() && !panel_cutscene && clean)
+            || (arrival.is_some() && anim.field_reloaded && clean);
+        if !allowed {
+            return Err(Unsupported::Overlay(if panel_cutscene {
+                "a panel cutscene"
+            } else {
+                "a scene, whose planes the shell blanks and replaces"
+            }));
+        }
+    }
+    Ok(())
+}
+
+/// Composes an observed field with live sprite playback, covers, dialogue,
+/// shop/inn, destination (including post-reload landing place names), world
+/// map, guild board, camp menu and the VDP display-off state.
+pub(super) fn render_field(
+    renderer: &Renderer,
+    field: &AnimatedField<'_>,
+    pack: &PackOverlay,
+) -> Result<Frame, Unsupported> {
+    let session = field.session;
+    let runtime = session.runtime();
+    let anim = field.animation;
+
+    refuse_always_unsupported(session)?;
+    let cover = anim.display.transition();
+    // An entry cover can draw above even the disabled-display backdrop.
+    if cover.is_some_and(|cover| cover.kind().plane() == CoverPlane::AboveWindows) {
+        return Err(Unsupported::Overlay("a battle entry cover"));
+    }
+    let arrival = arrival_label(session)?;
+    if anim.faulted {
+        return Err(Unsupported::Overlay(
+            "a faulted scene with retained visibility",
+        ));
+    }
+    if anim.scene_window {
+        return Err(Unsupported::Overlay(
+            "active or retained scene presentation",
+        ));
+    }
+
+    let dest = DestinationState::from_session(session);
+    let has_dialogue = runtime.dialogue_view().is_some();
+    let has_shop = session.shop_view().is_some();
+    let has_destination_page = dest.page.is_some();
+    let has_arrival = arrival.is_some();
+    let has_destination = dest.is_visible();
+    let has_world_map = session.world_map_view().is_some();
+    let has_job_board_mode = session.job_board_view().is_some();
+    let has_job_board_visible = job_board_visible(session.job_board_view());
+    let has_camp = session.camp_view().is_some();
+
+    if runtime.scene_active() {
+        let panel_cutscene = runtime
+            .scene_event()
+            .is_some_and(|event| event.0 & 0x8000 != 0);
+        let clean = is_clean_field_scene(session, anim);
+        let allowed = has_destination_page
+            || (has_job_board_mode && !panel_cutscene && clean)
+            || (has_arrival && anim.field_reloaded && clean);
+        if !allowed {
+            return Err(Unsupported::Overlay(if panel_cutscene {
+                "a panel cutscene"
+            } else {
+                "active or retained scene presentation"
+            }));
+        }
+    }
+
+    // `DISPLAY_OFF_Z = 1001` sits above every z-index 1000 field display.
+    if let Some(rgb) = display_off_colour(runtime.cram()) {
+        let mut frame = Frame::new();
+        frame.fill(rgb);
+        return Ok(frame);
+    }
+
+    if anim.display.poison_flash() {
+        for (active, label) in [
+            (has_dialogue, "a dialogue during a poison flash"),
+            (has_shop, "a shop window during a poison flash"),
+            (
+                has_destination,
+                "a destination screen during a poison flash",
+            ),
+            (has_world_map, "a world map during a poison flash"),
+            (has_job_board_visible, "a guild board during a poison flash"),
+            (has_camp, "a camp menu during a poison flash"),
+        ] {
+            if active {
+                return Err(Unsupported::Overlay(label));
+            }
+        }
+        let mut frame = Frame::new();
+        frame.fill([255, 0, 0]);
+        return Ok(frame);
+    }
+
+    let modal_count = usize::from(has_shop)
+        + usize::from(has_destination)
+        + usize::from(has_world_map)
+        + usize::from(has_job_board_visible)
+        + usize::from(has_camp);
+    if modal_count > 1 {
+        return Err(Unsupported::Overlay(
+            "multiple modal overlays at z-index 1000",
+        ));
+    }
+    if has_dialogue && (has_camp || has_shop || has_destination || has_world_map) {
+        return Err(Unsupported::Overlay(
+            "a modal overlay with a dialogue window",
+        ));
+    }
+
+    // Full-screen opaque z-index 1000 displays completely occlude the field
+    // and any lower scene or transition covers.
+    if let Some((view, picture)) = dest.page {
+        return render_destination_page(renderer, session, view, picture, arrival);
+    }
+    if let Some(view) = session.world_map_view() {
+        return render_world_map(renderer, session, &view, pack);
+    }
+
+    // Field-underneath path in `psiv-godot`'s `Field::ready()` z-index 1000
+    // child order: Dialogue -> Shop -> Destination arrival -> JobBoard -> Camp.
+    let mut frame = Frame::from_layer(field.field_layer(pack)?);
+    if let Some(visual) = cover.and_then(|cover| cover.visual()) {
+        visual.draw(&mut frame);
+    }
+    let frame = renderer.with_dialogue(session, frame)?;
+    let frame = render_shop(renderer, session, pack, frame)?;
+    let frame = render_destination_arrival(renderer, session, arrival, frame)?;
+    let frame = render_job_board(renderer, session, frame)?;
+    render_camp(renderer, session, frame)
+}
+
+fn camp_assets(renderer: &Renderer) -> Result<&CampAssets, Unsupported> {
+    renderer
+        .camp
+        .as_ref()
+        .map_err(|error| Unsupported::Art(error.0.clone()))
+}
+
+fn render_shop(
+    renderer: &Renderer,
+    session: &Session,
+    pack: &PackOverlay,
+    mut frame: Frame,
+) -> Result<Frame, Unsupported> {
+    let Some(view) = session.shop_view() else {
+        return Ok(frame);
+    };
+    let camp = camp_assets(renderer)?;
+    let portrait = match view.counter.portrait_png.as_deref() {
+        Some(path) => Some(Arc::new(
+            Sheet::read_indexed(pack, path).map_err(|error| Unsupported::Art(error.0))?,
+        )),
+        None => None,
+    };
+    let quads = camp.chrome.shop(view, portrait.as_ref());
+    let line = renderer.window_line(WINDOW_LINE, session.runtime().cram(), None);
+    composite_quads(&mut frame, &quads, line.as_ref(), "shop")?;
+    Ok(frame)
+}
+
+fn render_job_board(
+    renderer: &Renderer,
+    session: &Session,
+    mut frame: Frame,
+) -> Result<Frame, Unsupported> {
+    let Some(view) = session.job_board_view() else {
+        return Ok(frame);
+    };
+    if !job_board_visible(Some(view)) {
+        return Ok(frame);
+    }
+    let camp = camp_assets(renderer)?;
+    let runtime = session.runtime();
+    let guild = runtime
+        .data()
+        .guild()
+        .ok_or_else(|| Unsupported::Art("guild board data missing".into()))?;
+    let quads = camp.chrome.guild_board(guild, view);
+    if !quads.missing_names.is_empty() {
+        return Err(Unsupported::Art(format!(
+            "guild board rows {:?} have no job name",
+            quads.missing_names
+        )));
+    }
+    let cram = runtime.cram();
+    // Exact `JobBoardScreen::layers()` child order: Window (line 2),
+    // Done (line 1), Closed (line 3).
+    for (layer_quads, cram_line, label) in [
+        (&quads.window, WINDOW_LINE, "guild board window"),
+        (&quads.done, GUILD_DONE_LINE, "guild board done rows"),
+        (&quads.closed, GUILD_CLOSED_LINE, "guild board closed rows"),
+    ] {
+        let line = renderer.window_line(cram_line, cram, unlit_line(cram_line, Some(guild)));
+        composite_quads(&mut frame, layer_quads, line.as_ref(), label)?;
+    }
+    Ok(frame)
+}
+
+fn validate_destination_windows(
+    menu: &ShipMenu,
+    view: Option<&DestinationView>,
+    arrival: Option<&str>,
+) -> Result<(), Unsupported> {
+    const PROMPT_WINDOW: u8 = 5;
+    if view.is_some_and(|view| view.phase == DestinationPhase::Fading) {
+        return Ok(());
+    }
+    if let Some(name) = arrival {
+        if menu.place_window(name.chars().count()).is_none() {
+            return Err(Unsupported::Art(format!(
+                "destination menu has no place window for {name:?}"
+            )));
+        }
+        return Ok(());
+    }
+    let Some(view) = view else {
+        return Ok(());
+    };
+    if (view.prompt_columns > 0 || view.phase != DestinationPhase::Opening)
+        && menu.window(PROMPT_WINDOW).is_none()
+    {
+        return Err(Unsupported::Art(format!(
+            "destination menu has no prompt window {PROMPT_WINDOW}"
+        )));
+    }
+    if !view.rows.is_empty() && (view.list_columns > 0 || view.phase != DestinationPhase::Opening) {
+        let list_id = view.rows.len() as u8 + PROMPT_WINDOW;
+        if menu.window(list_id).is_none() {
+            return Err(Unsupported::Art(format!(
+                "destination menu has no list window {list_id}"
+            )));
+        }
+        if view.phase != DestinationPhase::Opening {
+            for &world in &view.rows {
+                if menu.name(world).is_none() {
+                    return Err(Unsupported::Art(format!(
+                        "destination menu has no name for world {world}"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn render_destination_page(
+    renderer: &Renderer,
+    session: &Session,
+    view: &DestinationView,
+    picture: DestinationPicture,
+    arrival: Option<&str>,
+) -> Result<Frame, Unsupported> {
+    let camp = camp_assets(renderer)?;
+    let runtime = session.runtime();
+    let menu = runtime
+        .data()
+        .ship_menu()
+        .ok_or_else(|| Unsupported::Art("ship destination menu data missing".into()))?;
+    let pixels = picture.rgba(menu).ok_or_else(|| {
+        Unsupported::Art(format!(
+            "destination menu has no background for cover set {}",
+            picture.covers()
+        ))
+    })?;
+    let mut frame = frame_from_opaque_rgba(&pixels, "destination background")?;
+    validate_destination_windows(menu, Some(view), arrival)?;
+    let quads = camp.chrome.destination(menu, Some(view), arrival);
+    let line = renderer.window_line(WINDOW_LINE, runtime.cram(), None);
+    composite_quads(&mut frame, &quads, line.as_ref(), "destination")?;
+    Ok(frame)
+}
+
+fn render_destination_arrival(
+    renderer: &Renderer,
+    session: &Session,
+    arrival: Option<&str>,
+    mut frame: Frame,
+) -> Result<Frame, Unsupported> {
+    let Some(name) = arrival else {
+        return Ok(frame);
+    };
+    let camp = camp_assets(renderer)?;
+    let runtime = session.runtime();
+    let menu = runtime
+        .data()
+        .ship_menu()
+        .ok_or_else(|| Unsupported::Art("ship destination menu data missing".into()))?;
+    validate_destination_windows(menu, None, Some(name))?;
+    let quads = camp.chrome.destination(menu, None, Some(name));
+    let line = renderer.window_line(WINDOW_LINE, runtime.cram(), None);
+    composite_quads(&mut frame, &quads, line.as_ref(), "destination arrival")?;
+    Ok(frame)
+}
+
+fn render_world_map(
+    renderer: &Renderer,
+    session: &Session,
+    view: &WorldMapView,
+    pack: &PackOverlay,
+) -> Result<Frame, Unsupported> {
+    let camp = camp_assets(renderer)?;
+    let picture = Sheet::read_rgba(pack, &view.png).map_err(|error| Unsupported::Art(error.0))?;
+    let plane = crate::overview::world_map(view, Some(&picture));
+    let mut frame = frame_from_opaque_rgba(plane.rgba(), "world map")?;
+    let quads = camp.chrome.world_label(view);
+    let line = renderer.window_line(WINDOW_LINE, session.runtime().cram(), None);
+    composite_quads(&mut frame, &quads, line.as_ref(), "world map label")?;
+    Ok(frame)
+}
+
+pub(super) fn render_camp(
+    renderer: &Renderer,
+    session: &Session,
+    mut frame: Frame,
+) -> Result<Frame, Unsupported> {
+    let Some(view) = session.camp_view() else {
+        return Ok(frame);
+    };
+    let camp = camp_assets(renderer)?;
+    if view.page == CampPage::Status
+        && view
+            .teardown
+            .as_ref()
+            .is_none_or(|teardown| teardown.view().open.len() == teardown.stack().len())
+    {
+        if let Some(error) = &camp.characters_error {
+            return Err(Unsupported::Art(error.0.clone()));
+        }
+        if let Some(character) = view.snapshot.party.get(view.status_selection)
+            && let Some(error) = camp.portrait_errors.get(&character.id)
+        {
+            return Err(Unsupported::Art(error.0.clone()));
+        }
+    }
+    let quads = camp.menu.draw_list(view, &camp.chrome);
+    let line = renderer.window_line(WINDOW_LINE, session.runtime().cram(), None);
+    composite_quads(&mut frame, &quads, line.as_ref(), "camp")?;
+    Ok(frame)
+}
+
+/// Fills a full `320x224` [`Frame`] from an opaque RGBA8 buffer, refusing
+/// wrong dimensions or non-opaque pixels rather than fabricating coverage.
+fn frame_from_opaque_rgba(pixels: &[u8], label: &str) -> Result<Frame, Unsupported> {
+    let expected = WIDTH * HEIGHT * 4;
+    if pixels.len() != expected {
+        return Err(Unsupported::Art(format!(
+            "{label} has {} bytes, expected {expected}",
+            pixels.len()
+        )));
+    }
+    let mut frame = Frame::new();
+    for (at, &[r, g, b, alpha]) in pixels.as_chunks::<4>().0.iter().enumerate() {
+        if alpha != 255 {
+            return Err(Unsupported::Art(format!(
+                "non-opaque pixel (alpha {alpha}) on {label}"
+            )));
+        }
+        frame.put((at % WIDTH) as i32, (at / WIDTH) as i32, [r, g, b]);
+    }
+    Ok(frame)
+}
+
+/// Rasterizes `quads` into a transparent window plane and composites opaque
+/// pixels onto `frame` through `line`.
+fn composite_quads(
+    frame: &mut Frame,
+    quads: &[Quad],
+    line: Option<&WindowLine>,
+    label: &str,
+) -> Result<(), Unsupported> {
+    if quads.is_empty() {
+        return Ok(());
+    }
+    let mut plane = Surface::default();
+    rasterize(quads, &mut plane).map_err(|(src, dest)| {
+        Unsupported::Art(format!("{label} blit {src} at {dest} leaves its sheet"))
+    })?;
+    composite_window(frame, &plane, line)
+}
+
+/// Composites a transparent window [`Surface`] onto `frame` using Godot's
+/// [`WindowLine`] colour rule: transparent pixels preserve the field and its
+/// coverage, opaque pixels write recoloured pixels and cover them, and partial
+/// alpha is refused rather than guessed.
+fn composite_window(
+    frame: &mut Frame,
+    plane: &Surface,
+    line: Option<&WindowLine>,
+) -> Result<(), Unsupported> {
+    for (at, &[r, g, b, alpha]) in plane.rgba().as_chunks::<4>().0.iter().enumerate() {
+        match alpha {
+            0 => continue,
+            255 => {
+                let rgb = [r, g, b];
+                let colour = line.map_or(rgb, |line| line.recolor(rgb));
+                frame.put((at % WIDTH) as i32, (at / WIDTH) as i32, colour);
+            }
+            _ => {
+                return Err(Unsupported::Art(format!(
+                    "translucent pixel (alpha {alpha}) on the window plane"
+                )));
+            }
+        }
+    }
+    Ok(())
+}

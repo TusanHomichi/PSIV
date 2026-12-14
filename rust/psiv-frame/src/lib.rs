@@ -31,12 +31,13 @@
 //!   whose frame the session or its observed history determines, then the
 //!   priority overlay.
 //!
-//! [`software::Renderer::render_field`] draws an observed field, its
-//! covers, dialogue and camp menu. [`software::Renderer::render_battle`] draws an
-//! observed battle, entry load or defeat hold through its owned
-//! [`battle::stage::Stage`] and [`display::FieldDisplay`]. A [`Frame`] reports
-//! final pixels only where all visible planes are known. Check
-//! [`Frame::covered`] before comparing.
+//! [`software::Renderer::render_field`] draws an observed field, its covers,
+//! dialogue, camp menu, shop/inn, Hunter's Guild board, ship destination
+//! screen (including post-reload landing place names) and overworld planet
+//! map. [`software::Renderer::render_battle`] draws an observed battle, entry
+//! load or defeat hold through its owned [`battle::stage::Stage`] and
+//! [`display::FieldDisplay`]. A [`Frame`] reports final pixels only where all
+//! visible planes are known. Check [`Frame::covered`] before comparing.
 //! A [`Layer`] only reports its own pixels. The layer comparisons require
 //! independent evidence that no other plane obscures the chosen area.
 
@@ -60,5 +61,9 @@ pub mod text_plane;
 pub mod title;
 pub mod transitions;
 pub mod window;
+
+#[cfg(test)]
+#[path = "../tests/support/png.rs"]
+mod png_support;
 
 pub use frame::{Coverage, Frame, HEIGHT, Layer, Rect, WIDTH};

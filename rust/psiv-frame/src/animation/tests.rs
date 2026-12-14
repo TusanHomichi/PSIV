@@ -83,7 +83,7 @@ fn followers_share_the_walk_flag_but_keep_their_own_facing_phase_and_freeze() {
 fn ordinary_npcs_use_absolute_ticks_but_direct_mappings_and_receipts_override_them() {
     let sequences = sprite_sequences([
         ("idle_down".into(), vec![(1, 2), (2, 2)]),
-        ("walk_down".into(), vec![(3, 4), (4, 4)]),
+        ("walk_down".into(), vec![(3, 4), (4, 4), (3, 4), (5, 4)]),
         ("walk_facing_0x0B".into(), vec![(8, 3), (9, 3)]),
     ]);
     let mut npc = NpcPlayback {
@@ -98,17 +98,45 @@ fn ordinary_npcs_use_absolute_ticks_but_direct_mappings_and_receipts_override_th
         anchor: (0, 0),
         tick: 6,
     };
-    assert_eq!(npc.frame(&sequences, None), 2);
-    npc.pose = Pose::Motion("walk_down");
-    assert_eq!(npc.frame(&sequences, None), 4);
-    assert_eq!(npc.frame(&sequences, Some(1)), 1);
+    assert_eq!(npc.try_frame(&sequences, None), Some(2));
+    npc.pose = Pose::Motion {
+        sequence: "walk_down",
+        mapping_sequence: "walk_down",
+        mapping: None,
+    };
+    assert_eq!(npc.try_frame(&sequences, None), Some(4));
+    assert_eq!(npc.try_frame(&sequences, Some(1)), Some(1));
+    npc.pose = Pose::Motion {
+        sequence: "walk_down",
+        mapping_sequence: "walk_down",
+        mapping: Some(3),
+    };
+    assert_eq!(npc.try_frame(&sequences, None), Some(5));
+    npc.tick = 100;
+    assert_eq!(
+        npc.try_frame(&sequences, None),
+        Some(5),
+        "tracked FieldObj_Animate2 mapping does not drift with presentation ticks"
+    );
+    assert_eq!(
+        npc.try_frame(&sequences, Some(1)),
+        Some(1),
+        "explicit debug receipt overrides motion mapping when opted in"
+    );
+    // Out-of-range tracked mapping fails closed in `try_frame` (matching `psiv-frame::field`).
+    npc.pose = Pose::Motion {
+        sequence: "walk_down",
+        mapping_sequence: "walk_down",
+        mapping: Some(9),
+    };
+    assert_eq!(npc.try_frame(&sequences, None), None);
     npc.pose = Pose::Cast(Some((11, 1)));
-    assert_eq!(npc.frame(&sequences, Some(1)), 9);
+    assert_eq!(npc.try_frame(&sequences, Some(1)), Some(9));
     npc.pose = Pose::Beam(BeamPose {
         visible: false,
         mapping: 0,
     });
-    assert_eq!(npc.frame(&sequences, Some(1)), 3);
+    assert_eq!(npc.try_frame(&sequences, Some(1)), Some(3));
     assert!(!npc.visible());
 }
 

@@ -7,7 +7,7 @@ use super::{
     BEAM_SEQUENCE, ECLIPSE_TORCH_ART_TILE, ECLIPSE_TORCH_OBJECT_ID, EclipseTorchDraw, RewrittenNpc,
     TemporarySheetSpec, TemporarySheets, beam_frame, eclipse_torch_draw, eclipse_torch_frame,
     eclipse_torch_sequence_name, place_eclipse_torch, rewritten_npc_art_tile, rewritten_npc_frame,
-    rewritten_npc_frame_exact, temporary_sheet_id,
+    temporary_sheet_id,
 };
 use crate::field::FieldObject;
 use crate::frame::Rect;
@@ -128,7 +128,7 @@ fn rewritten_npc_lookup_requires_matching_art_tile_as_well_as_routine() {
 }
 
 #[test]
-fn rewritten_npc_frames_match_shell_and_exact_and_refuse_unknown_history() {
+fn rewritten_npc_frames_are_read_only_and_refuse_unknown_or_stale_history() {
     let sequences = sprite_sequences([
         ("idle_down".to_owned(), vec![(1, 2), (2, 2)]),
         ("idle_up".to_owned(), vec![(3, 4)]),
@@ -145,16 +145,12 @@ fn rewritten_npc_frames_match_shell_and_exact_and_refuse_unknown_history() {
 
     // Facing-driven animated sequence needs a presentation tick.
     assert_eq!(
-        rewritten_npc_frame_exact(&npc, &sequences, None, false, None, &visuals),
+        rewritten_npc_frame(&npc, &sequences, None, false, None, &visuals),
         None
     );
     assert_eq!(
-        rewritten_npc_frame_exact(&npc, &sequences, None, false, Some(2), &visuals),
+        rewritten_npc_frame(&npc, &sequences, None, false, Some(2), &visuals),
         Some(2)
-    );
-    assert_eq!(
-        rewritten_npc_frame(&npc, &sequences, None, false, 2, &mut visuals),
-        2
     );
     // Clock-free facing sequence resolves even without a tick.
     let up = RewrittenNpc {
@@ -162,13 +158,13 @@ fn rewritten_npc_frames_match_shell_and_exact_and_refuse_unknown_history() {
         ..npc
     };
     assert_eq!(
-        rewritten_npc_frame_exact(&up, &sequences, None, false, None, &visuals),
+        rewritten_npc_frame(&up, &sequences, None, false, None, &visuals),
         Some(3)
     );
 
     // Authored play-once sequence refuses unobserved start tick without mutating visuals.
     assert_eq!(
-        rewritten_npc_frame_exact(
+        rewritten_npc_frame(
             &npc,
             &sequences,
             Some("collapse"),
@@ -180,24 +176,57 @@ fn rewritten_npc_frames_match_shell_and_exact_and_refuse_unknown_history() {
     );
     assert_eq!(visuals.rewritten_start(npc.slot), None);
 
-    // Missing playback sequence is refused even after latching.
-    assert_eq!(
-        rewritten_npc_frame(&npc, &sequences, Some("collapse"), true, 100, &mut visuals),
-        4
+    // After observation latches (slot, object_id, art_tile) at tick 100, reads are exact.
+    visuals.sync_rewritten_starts(
+        &[(npc.slot, npc.object_id, npc.art_tile)],
+        &BTreeSet::new(),
+        100,
     );
     assert_eq!(visuals.rewritten_start(npc.slot), Some(100));
+    // Missing playback sequence is refused even after latching.
     assert_eq!(
-        rewritten_npc_frame_exact(&npc, &sequences, Some("missing"), true, Some(100), &visuals),
+        rewritten_npc_frame(&npc, &sequences, Some("missing"), true, Some(100), &visuals),
         None
     );
     // Inconsistent tick before start is refused rather than clamped to 0.
     assert_eq!(
-        rewritten_npc_frame_exact(&npc, &sequences, Some("collapse"), true, Some(99), &visuals),
+        rewritten_npc_frame(&npc, &sequences, Some("collapse"), true, Some(99), &visuals),
+        None
+    );
+    // Stale routine or art_tile identity on the same slot is refused.
+    let other_routine = RewrittenNpc {
+        object_id: 0x180,
+        ..npc
+    };
+    let other_tile = RewrittenNpc {
+        art_tile: 0x24D,
+        ..npc
+    };
+    assert_eq!(
+        rewritten_npc_frame(
+            &other_routine,
+            &sequences,
+            Some("collapse"),
+            true,
+            Some(100),
+            &visuals
+        ),
+        None
+    );
+    assert_eq!(
+        rewritten_npc_frame(
+            &other_tile,
+            &sequences,
+            Some("collapse"),
+            true,
+            Some(100),
+            &visuals
+        ),
         None
     );
     for (tick, expected) in [(100, 4), (102, 5), (104, 6), (120, 6)] {
         assert_eq!(
-            rewritten_npc_frame_exact(
+            rewritten_npc_frame(
                 &npc,
                 &sequences,
                 Some("collapse"),
@@ -207,11 +236,6 @@ fn rewritten_npc_frames_match_shell_and_exact_and_refuse_unknown_history() {
             ),
             Some(expected),
             "tick {tick}"
-        );
-        assert_eq!(
-            rewritten_npc_frame(&npc, &sequences, Some("collapse"), true, tick, &mut visuals),
-            expected,
-            "shell tick {tick}"
         );
     }
 }

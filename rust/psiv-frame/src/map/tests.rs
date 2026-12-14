@@ -12,15 +12,14 @@ use psiv_runtime::{EffectOutcome, MapUpdateView, UnsupportedMapUpdate};
 
 use super::{
     BeltLayer, MAP_COLOURS, MapImageSource, MapPicture, MapPictures, MapView, TileBlit,
-    camera_refusal, effect_refusal, index_past_field_lines, map_image_source, map_palette,
-    map_views,
+    active_camera_geometry_refusal, camera_refusal, effect_refusal, index_past_field_lines,
+    map_image_source, map_palette, map_views,
 };
 use crate::frame::{Coverage, HEIGHT, Rect, WIDTH};
 use crate::indexed::Indexed;
 use crate::surface::Sheet;
 
-#[path = "../../tests/support/png.rs"]
-mod png_support;
+use crate::png_support::RawPng;
 
 /// Indexed pictures only with a live palette, for every picture of the
 /// map alike; the pack's index image wins over the load-time rewrite.
@@ -364,6 +363,63 @@ fn camera_refusal_enforces_aligned_planes_and_valid_wrapping_extents() {
 }
 
 #[test]
+fn active_camera_geometry_refusal_only_blocks_empty_active_wrapping_extent() {
+    let clamped = CameraBounds::from_cells(64, 32, CameraEdges::Clamped);
+    let wrapping = CameraBounds::from_cells(64, 32, CameraEdges::Wrapping);
+    let smaller = CameraBounds::from_cells(32, 32, CameraEdges::Wrapping);
+    let empty_w = CameraBounds {
+        width: 0,
+        height: 512,
+        edges: CameraEdges::Wrapping,
+    };
+    let empty_h = CameraBounds {
+        width: 512,
+        height: 0,
+        edges: CameraEdges::Wrapping,
+    };
+
+    // Split FG/BG positions, mixed edge rules and mismatched wrapping extents
+    // remain refused by strict `camera_refusal`, while live presentation can
+    // still sample a valid active camera plane.
+    let mut split = Camera::new_planes(wrapping, wrapping, CameraGates::field_default());
+    split.set_position_on(CameraPlane::Foreground, 100, 50);
+    split.set_position_on(CameraPlane::Background, 200, 50);
+    assert!(camera_refusal(&split).is_some());
+    assert_eq!(active_camera_geometry_refusal(&split), None);
+
+    let mixed = Camera::new_planes(wrapping, clamped, CameraGates::field_default());
+    assert!(camera_refusal(&mixed).is_some());
+    assert_eq!(active_camera_geometry_refusal(&mixed), None);
+
+    let mismatched = Camera::new_planes(wrapping, smaller, CameraGates::field_default());
+    assert!(camera_refusal(&mismatched).is_some());
+    assert_eq!(active_camera_geometry_refusal(&mismatched), None);
+
+    let empty_inactive = Camera::new_planes(empty_w, wrapping, CameraGates::field_default());
+    assert!(camera_refusal(&empty_inactive).is_some());
+    assert_eq!(active_camera_geometry_refusal(&empty_inactive), None);
+
+    // An empty wrapping extent on the active plane is still refused even for
+    // live presentation (both when BG is active and when FG is active).
+    let fg_active = CameraGates {
+        ec24: 0,
+        ec25: 1,
+        ec26: 1,
+    };
+    for camera in [
+        Camera::new_planes(wrapping, empty_w, CameraGates::field_default()),
+        Camera::new_planes(wrapping, empty_h, CameraGates::field_default()),
+        Camera::new_planes(empty_w, wrapping, fg_active),
+        Camera::new_planes(empty_h, wrapping, fg_active),
+    ] {
+        assert_eq!(
+            active_camera_geometry_refusal(&camera).as_deref(),
+            Some("a wrapping map with empty extent")
+        );
+    }
+}
+
+#[test]
 fn map_views_splits_clamped_origins_and_wrapped_edge_corner_and_repeating_views() {
     let view = |sx, sy, w, h, dx, dy| MapView {
         source: Rect::new(sx, sy, w, h),
@@ -521,7 +577,7 @@ fn raw_png(
     trns: Option<&[u8]>,
     pixels: &[u8],
 ) -> Vec<u8> {
-    png_support::RawPng {
+    RawPng {
         width,
         height,
         depth,

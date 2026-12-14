@@ -190,5 +190,6 @@ pub use vehicle::{
     directional_collision, dismount_allowed, encounter_suppressed, profile, standing_collision,
 };
 pub use wander::{
-    Leash, WANDER_STEP_FRAMES, WanderKind, WanderSet, WanderSpeed, WanderState, Wanderer,
+    Leash, WANDER_STEP_FRAMES, WanderAnimation, WanderKind, WanderSet, WanderSpeed, WanderState,
+    Wanderer,
 };

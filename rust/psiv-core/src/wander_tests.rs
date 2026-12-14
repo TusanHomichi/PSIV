@@ -410,6 +410,7 @@ fn a_restored_wanderer_carries_its_timer_leash_and_step() {
                 y: 2,
             },
             step: Some((Direction::Left, 1, Cell::new(2, 1))),
+            animation: None,
         },
     )
     .unwrap();
@@ -427,7 +428,8 @@ fn a_restored_wanderer_carries_its_timer_leash_and_step() {
             WanderState {
                 timer: 0,
                 leash: Leash::default(),
-                step: None
+                step: None,
+                animation: None,
             }
         ),
         Err(MapError::NpcIndexOutOfRange { .. })
@@ -656,4 +658,307 @@ fn a_set_built_out_of_order_keeps_object_order() {
     assert_eq!(set.get(3).unwrap().kind(), WanderKind::Type2);
     assert_eq!(set.get(1).unwrap().kind(), WanderKind::Type3);
     assert!(set.get(2).is_none());
+}
+
+#[test]
+fn type2_animation_matches_spawn_delay_and_post_idle_step_phase() {
+    let mut map = map_with_npc(&["......", "......", "......", "......"], Cell::new(2, 1));
+    let mut set = WanderSet::build(&map, &[(0, WanderKind::Type2)]).unwrap();
+    // Spawn init: $11(a4) = 4 (ps4.asm:95087).
+    assert_eq!(
+        set.get(0).unwrap().animation(),
+        Some(WanderAnimation {
+            index: 0,
+            duration: 4,
+        })
+    );
+
+    // First step directly from spawn (roll 0x0A => Down, timer reload 10):
+    // frames 1..=4 stay on index 0 (4->3->2->1->0), then 5..=12 on 1, 13..=20 on 2,
+    // 21..=28 on 3, 29..=32 on 0.
+    let mut rolls = SliceRolls::new(&[0x000A]);
+    let mut first_step_indices = Vec::new();
+    for _ in 0..32 {
+        set.tick(&mut map, &mut rolls, &[], |_| true);
+        first_step_indices.push(set.get(0).unwrap().mapping().unwrap());
+    }
+    let expected_first: Vec<u8> = [0; 4]
+        .into_iter()
+        .chain([1; 8])
+        .chain([2; 8])
+        .chain([3; 8])
+        .chain([0; 4])
+        .collect();
+    assert_eq!(first_step_indices, expected_first);
+
+    // Idle ticks reset mappings_idx = 0, mappings_duration = 1 -> FieldObj_Animate2 -> 0.
+    for _ in 0..10 {
+        set.tick(&mut map, &mut rolls, &[], |_| true);
+        assert_eq!(
+            set.get(0).unwrap().animation(),
+            Some(WanderAnimation {
+                index: 0,
+                duration: 0,
+            })
+        );
+    }
+
+    // Subsequent step after idle (tape 22 frames 7607..7610: progress 1..=8 => idx 1,
+    // progress 4 => idx 1, duration 4; 9..=16 => idx 2; 17..=24 => idx 3; 25..=32 => idx 0).
+    let mut second_rolls = SliceRolls::new(&[0x001A]); // 0x1A & 7 == 2 (Down), timer = 26
+    let mut second_step_indices = Vec::new();
+    let mut at_progress_4 = None;
+    for step in 1..=32 {
+        set.tick(&mut map, &mut second_rolls, &[], |_| true);
+        let w = set.get(0).unwrap();
+        second_step_indices.push(w.mapping().unwrap());
+        if step == 4 {
+            at_progress_4 = w.animation();
+        }
+    }
+    assert_eq!(
+        at_progress_4,
+        Some(WanderAnimation {
+            index: 1,
+            duration: 4,
+        })
+    );
+    let expected_second: Vec<u8> = [1; 8]
+        .into_iter()
+        .chain([2; 8])
+        .chain([3; 8])
+        .chain([0; 8])
+        .collect();
+    assert_eq!(second_step_indices, expected_second);
+}
+
+#[test]
+fn unknown_restored_animation_fails_closed_until_an_idle_tick() {
+    let mut map = map_with_npc(&["......", "......", "......"], Cell::new(2, 1));
+    let mut set = WanderSet::build(&map, &[(0, WanderKind::Type2)]).unwrap();
+    set.restore(
+        0,
+        WanderState {
+            timer: 5,
+            leash: Leash::default(),
+            step: Some((Direction::Down, 30, Cell::new(2, 1))),
+            animation: None,
+        },
+    )
+    .unwrap();
+    let mut rolls = SliceRolls::new(&[0]);
+    // Still mid-step (progress 31, 32): mapping stays None.
+    for _ in 0..2 {
+        set.tick(&mut map, &mut rolls, &[], |_| true);
+        assert_eq!(set.get(0).unwrap().mapping(), None);
+    }
+    // Next tick is idle: FieldObj_NPCMove resets (0, 1) -> FieldObj_Animate2 -> (0, 0).
+    set.tick(&mut map, &mut rolls, &[], |_| true);
+    assert_eq!(
+        set.get(0).unwrap().animation(),
+        Some(WanderAnimation {
+            index: 0,
+            duration: 0,
+        })
+    );
+}
+
+#[test]
+fn restore_rejects_out_of_range_animation_atomically_and_tick_clamps() {
+    let map = map_with_npc(&["......", "......", "......"], Cell::new(2, 1));
+    let mut set = WanderSet::build(&map, &[(0, WanderKind::Type2)]).unwrap();
+    let before = set.get(0).unwrap().clone();
+    // Type2 timing is (count=4, reload=7).
+    for bad in [
+        WanderAnimation {
+            index: 4,
+            duration: 0,
+        },
+        WanderAnimation {
+            index: 0,
+            duration: 8,
+        },
+        WanderAnimation {
+            index: 0,
+            duration: 0xFF,
+        },
+    ] {
+        assert!(matches!(
+            set.restore(
+                0,
+                WanderState {
+                    timer: 99,
+                    leash: Leash::ZERO,
+                    step: Some((Direction::Down, 1, Cell::new(2, 1))),
+                    animation: Some(bad),
+                }
+            ),
+            Err(MapError::WanderAnimationOutOfRange { npc_index: 0, .. })
+        ));
+        assert_eq!(
+            set.get(0).unwrap(),
+            &before,
+            "rejected restore must leave wanderer state untouched"
+        );
+    }
+
+    // `FieldObj_Animate2` clears `mappings_idx` to 0 on every call when
+    // `index >= count` (`ps4.asm:88845-88848`), even without duration underflow.
+    let mut stray = WanderAnimation {
+        index: 6,
+        duration: 5,
+    };
+    stray.tick(WanderKind::Type2);
+    assert_eq!(
+        stray,
+        WanderAnimation {
+            index: 0,
+            duration: 4,
+        }
+    );
+}
+
+#[test]
+fn interaction_update_reloads_duration_and_holds_index_zero_across_mid_step() {
+    let mut map = map_with_npc(&["......", "......", "......", "......"], Cell::new(2, 1));
+    let mut set = WanderSet::build(&map, &[(0, WanderKind::Type2)]).unwrap();
+    set.restore(
+        0,
+        WanderState {
+            timer: 20,
+            leash: Leash::default(),
+            step: Some((Direction::Down, 10, Cell::new(2, 0))),
+            animation: Some(WanderAnimation {
+                index: 2,
+                duration: 3,
+            }),
+        },
+    )
+    .unwrap();
+
+    // `Interaction_UpdateObj` (`ps4.asm:118677-118686`) writes duration=0,
+    // index=-1, then runs `FieldObj_Animate2` -> (index=0, duration=reload=7).
+    set.interaction_update(0);
+    assert_eq!(
+        set.get(0).unwrap().animation(),
+        Some(WanderAnimation {
+            index: 0,
+            duration: 7,
+        })
+    );
+    let mut rolls = SliceRolls::new(&[0]);
+    // 7 stepping frames decrement duration 7->6..->0 while keeping index 0.
+    for expected_dur in (0..=6).rev() {
+        set.tick(&mut map, &mut rolls, &[], |_| true);
+        assert_eq!(
+            set.get(0).unwrap().animation(),
+            Some(WanderAnimation {
+                index: 0,
+                duration: expected_dur,
+            })
+        );
+    }
+    // 8th stepping frame underflows 0 -> -1, reloading duration 7 and advancing to index 1.
+    set.tick(&mut map, &mut rolls, &[], |_| true);
+    assert_eq!(
+        set.get(0).unwrap().animation(),
+        Some(WanderAnimation {
+            index: 1,
+            duration: 7,
+        })
+    );
+
+    // `Type3` reloads duration 14.
+    let mut set3 = WanderSet::build(&map, &[(0, WanderKind::Type3)]).unwrap();
+    set3.interaction_update(0);
+    assert_eq!(
+        set3.get(0).unwrap().animation(),
+        Some(WanderAnimation {
+            index: 0,
+            duration: 14,
+        })
+    );
+}
+
+#[test]
+fn inactive_offscreen_and_xanafalgue_escape_rules_match_retail() {
+    let grid = CollisionGrid::filled(40, 12, 0).unwrap();
+    let npcs = vec![
+        Npc::new(NpcId(0x3C), Cell::new(2, 2), Direction::Down), // Type2
+        Npc::new(NpcId(0x138), Cell::new(4, 2), Direction::Down), // Butterfly
+        Npc::new(NpcId(0x184), Cell::new(30, 5), Direction::Down), // Xanafalgue
+    ];
+    let mut map = FieldMap::new(MapId(0), grid, vec![], npcs).unwrap();
+    let mut set = WanderSet::build(
+        &map,
+        &[
+            (0, WanderKind::Type2),
+            (1, WanderKind::Butterfly),
+            (2, WanderKind::Xanafalgue),
+        ],
+    )
+    .unwrap();
+    let mut rolls = SliceRolls::new(&[0]);
+
+    // Off-screen active actors: Type2 stays frozen, Butterfly and Xanafalgue
+    // still run `FieldObj_Animate2`.
+    set.tick_with_driver_pixels(&mut map, &mut rolls, &[], (0, 0x80), |_| false);
+    assert_eq!(
+        set.get(0).unwrap().animation(),
+        Some(WanderAnimation::SPAWN)
+    );
+    assert_eq!(
+        set.get(1).unwrap().animation(),
+        Some(WanderAnimation {
+            index: 0,
+            duration: 3,
+        })
+    );
+    assert_eq!(
+        set.get(2).unwrap().animation(),
+        Some(WanderAnimation {
+            index: 0,
+            duration: 3,
+        })
+    );
+
+    // Inactive Butterfly (despawned/hidden) must NOT advance animation in
+    // vehicle/batch tick or single-NPC tick.
+    map.set_npc_active(1, false).unwrap();
+    let butterfly_before = set.get(1).unwrap().animation();
+    set.tick_with_driver_pixels(&mut map, &mut rolls, &[], (0, 0x80), |_| false);
+    set.tick_one_for_npc(1, &mut map, &mut rolls, &[], (0, 0x80), false);
+    assert_eq!(set.get(1).unwrap().animation(), butterfly_before);
+
+    // Off-screen active Xanafalgue still enters escape when leader y > $100
+    // (`ps4.asm:98578-98597`), moving left by 4px and ticking animation.
+    set.tick_with_driver_pixels(&mut map, &mut rolls, &[], (0, 0x101), |_| false);
+    assert_eq!(map.npcs()[2].cell, Cell::new(29, 5));
+    assert_eq!(map.npcs()[2].offset.x, 12);
+    assert_eq!(
+        set.get(2).unwrap().animation(),
+        Some(WanderAnimation {
+            index: 0,
+            duration: 1,
+        })
+    );
+
+    // `invalidate_motion` clears both active step and tracked animation.
+    set.restore(
+        0,
+        WanderState {
+            timer: 10,
+            leash: Leash::default(),
+            step: Some((Direction::Down, 4, Cell::new(2, 1))),
+            animation: Some(WanderAnimation {
+                index: 1,
+                duration: 4,
+            }),
+        },
+    )
+    .unwrap();
+    set.invalidate_motion(0);
+    assert!(!set.get(0).unwrap().is_stepping());
+    assert_eq!(set.get(0).unwrap().render_offset_16ths(), (0, 0));
+    assert_eq!(set.get(0).unwrap().mapping(), None);
 }

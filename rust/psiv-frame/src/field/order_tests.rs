@@ -15,8 +15,8 @@ use psiv_runtime::{Pad, RuntimeEvent, Session};
 use serde_json::{Value, json};
 
 use super::{
-    FieldObject, FieldSprite, FieldSpriteOrder, SpriteStrips, Strip, compare_sprites, compose,
-    compose_ordered, feet_y, field_layer, field_sprites,
+    FieldObject, FieldSprite, FieldSpriteOrder, SpriteStrips, Strip, StripPicture, compare_sprites,
+    compose, compose_ordered, feet_y, field_layer, field_sprites,
 };
 use crate::animation::FieldAnimation;
 use crate::frame::{Coverage, HEIGHT, Layer, Rect, WIDTH};
@@ -65,7 +65,7 @@ fn pictures(width: usize) -> MapPictures {
 fn make_strip(w: usize, h: usize, line: Option<u8>, index0: u8, index1: u8) -> Strip {
     let half = w / 2;
     Strip {
-        picture: picture(w * 2, h, |x, _| {
+        picture: StripPicture::Indexed(picture(w * 2, h, |x, _| {
             if x < half {
                 index0
             } else if x >= w {
@@ -73,7 +73,7 @@ fn make_strip(w: usize, h: usize, line: Option<u8>, index0: u8, index1: u8) -> S
             } else {
                 0
             }
-        }),
+        })),
         line,
         frame_count: 2,
         frame: (w as i32, h as i32),
@@ -407,7 +407,10 @@ fn party_npc_equal_feet_y_ties_follow_godot_tree_lifecycle_and_stay_ambiguous_on
 #[test]
 fn preserves_transparency_priority_withheld_edge_facing_and_duplicate_ambiguity() {
     let mut colour0_opaque = make_strip(8, 16, Some(2), 5, 6);
-    colour0_opaque.picture.opaque.fill(true);
+    let StripPicture::Indexed(picture) = &mut colour0_opaque.picture else {
+        panic!("expected indexed strip");
+    };
+    picture.opaque.fill(true);
     let strips = strips_from(&[
         ("front_half", colour0_opaque),
         ("back_full", make_strip(8, 16, Some(3), 7, 8)),

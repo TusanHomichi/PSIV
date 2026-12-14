@@ -58,8 +58,7 @@ mod order;
 mod strips;
 pub mod temporary;
 
-use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use psiv_core::palette::PALETTE_WORDS;
 use psiv_core::{Camera, CameraBounds, CameraEdges};
@@ -67,23 +66,27 @@ use psiv_data::{PackOverlay, Sheet};
 use psiv_runtime::{Runtime, Session};
 
 use self::actors::{
-    TemporarySheets, beam_frame, beam_pose, place_eclipse_torch, place_rewritten_npcs,
+    TemporarySheets, beam_frame, beam_pose, place_eclipse_torch_with_mode,
+    place_rewritten_npcs_with_mode,
 };
 pub use self::canvas::{FieldCanvas, FieldCanvasStats, FieldRender, FieldViewport};
 pub use self::order::{FieldSpriteOrder, compare_sprites, feet_y, z_index};
 pub use self::strips::SpriteStrips;
+use self::strips::{SpritePass, compose_sprites_into};
 #[cfg(test)]
-use self::strips::Strip;
-use self::temporary::{place_temporary_objects, temporary_history_refusal};
+use self::strips::{Strip, StripPicture};
+use self::temporary::{
+    FallbackMapNpcOverride, place_temporary_objects_with_mode, temporary_history_refusal,
+};
 use crate::animation::{AnimatedField, DebugCampReceiptPin, FieldAnimation};
-use crate::frame::{FieldTarget, HEIGHT, Layer, Rect, WIDTH};
-use crate::map::{MapPictures, camera_refusal, field_pictures, picture_shows_in};
+use crate::frame::{HEIGHT, Layer, Rect, WIDTH};
+use crate::map::{MapPictures, active_camera_geometry_refusal, camera_refusal, field_pictures};
 use crate::scene::SceneVisuals;
-use crate::software::{Unsupported, refuse_unsupported};
+use crate::software::{Unsupported, refuse_field_layer};
 use crate::sprites::{
     FieldSpriteVisibility, clock_free_frame, field_vehicle, map_objects, member_sheet,
-    motion_pixel_position, npc_pixel_position, screen_frame_top_left, sequence_name,
-    sheet_sequences,
+    motion_pixel_position, npc_pixel_position, screen_frame_top_left, sequence_frame,
+    sequence_name, sheet_sequences,
 };
 
 /// The object a field sprite stands for.
@@ -138,6 +141,52 @@ pub fn field_sprites(session: &Session) -> Result<Vec<FieldSprite>, Unsupported>
 pub(super) struct SceneContext<'a> {
     pub(super) visuals: &'a SceneVisuals,
     pub(super) sheets: &'a TemporarySheets,
+}
+
+/// Distinguishes strict verification draws (which refuse active/faulted scenes,
+/// scene covers, blanking and incomplete custom actors) from live presentation
+/// draws (which keep rendering the retained field behind active scenes and
+/// covers while withholding strict coverage).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RenderMode {
+    Strict,
+    Presentation,
+}
+
+impl RenderMode {
+    /// Live draws keep the world behind a cover. Only the strict renderer
+    /// can claim the visible pixels once the covering layer is known.
+    fn has_overlay(
+        self,
+        session: &Session,
+        animation: Option<&FieldAnimation>,
+    ) -> Result<bool, Unsupported> {
+        match refuse_field_layer(session, animation) {
+            Ok(()) => Ok(false),
+            Err(Unsupported::Overlay(_)) if self == Self::Presentation => Ok(true),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+pub(crate) struct CustomPlaceCtx<'a> {
+    pub(crate) visuals: &'a SceneVisuals,
+    pub(crate) sheets: &'a TemporarySheets,
+    pub(crate) camera: &'a Camera,
+    pub(crate) viewport: SpriteViewport,
+    pub(crate) mode: RenderMode,
+}
+
+#[derive(Default)]
+pub(crate) struct CustomActorSink {
+    pub(crate) custom_slots: BTreeSet<usize>,
+    pub(crate) fallbacks: BTreeMap<usize, FallbackMapNpcOverride>,
+    pub(crate) incomplete: bool,
+}
+
+pub(super) struct SpritePlan {
+    pub(super) sprites: Vec<FieldSprite>,
+    pub(super) incomplete_custom: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -320,7 +369,15 @@ fn sprites(
     debug_camp_receipt: Option<DebugCampReceiptPin>,
     scene: Option<SceneContext<'_>>,
 ) -> Result<Vec<FieldSprite>, Unsupported> {
-    sprites_in_viewport(session, animation, debug_camp_receipt, scene, None)
+    sprites_in_viewport(
+        session,
+        animation,
+        debug_camp_receipt,
+        scene,
+        None,
+        RenderMode::Strict,
+    )
+    .map(|plan| plan.sprites)
 }
 
 pub(super) fn sprites_in_viewport(
@@ -329,35 +386,36 @@ pub(super) fn sprites_in_viewport(
     debug_camp_receipt: Option<DebugCampReceiptPin>,
     scene: Option<SceneContext<'_>>,
     viewport: Option<SpriteViewport>,
-) -> Result<Vec<FieldSprite>, Unsupported> {
-    refuse_unsupported(session, true)?;
+    mode: RenderMode,
+) -> Result<SpritePlan, Unsupported> {
+    mode.has_overlay(session, animation)?;
     let runtime = session.runtime();
-    if runtime.scene_active() {
-        return Err(Unsupported::Overlay(
-            "a scene, whose actors the shell places",
-        ));
-    }
-    if animation.is_some_and(|history| history.faulted) {
-        return Err(Unsupported::Overlay(
-            "a faulted scene with retained visibility",
-        ));
-    }
-    if let Some(ctx) = scene
-        && runtime
+    if mode == RenderMode::Strict
+        && let Some(ctx) = scene
+    {
+        if !ctx.visuals.map_visible() {
+            return Err(Unsupported::Overlay("a scene-blanked field map"));
+        }
+        if runtime
             .game()
             .party_members()
             .into_iter()
             .any(|id| !ctx.visuals.character_visible(id.0))
-    {
-        return Err(Unsupported::Overlay(
-            "a retained scene character visibility hide",
-        ));
+        {
+            return Err(Unsupported::Overlay(
+                "a retained scene character visibility hide",
+            ));
+        }
     }
     if let Some(what) = object_refusal(runtime, animation, scene.map(|ctx| ctx.visuals)) {
         return Err(Unsupported::Sprite(what));
     }
     let camera = runtime.camera();
-    if let Some(what) = camera_refusal(camera) {
+    let camera_error = match mode {
+        RenderMode::Strict => camera_refusal(camera),
+        RenderMode::Presentation => active_camera_geometry_refusal(camera),
+    };
+    if let Some(what) = camera_error {
         return Err(Unsupported::Effect(what));
     }
     let viewport = viewport.unwrap_or_else(|| SpriteViewport::native(camera.position()));
@@ -372,38 +430,45 @@ pub(super) fn sprites_in_viewport(
         };
         return Err(Unsupported::Sprite(what.to_owned()));
     }
-    let mut custom_slots = BTreeSet::new();
+    let visibility = FieldSpriteVisibility::resolve(runtime, scene.map(|ctx| ctx.visuals));
+    if !visibility.field {
+        return Ok(SpritePlan {
+            sprites: Vec::new(),
+            incomplete_custom: false,
+        });
+    }
+    let mut sink = CustomActorSink::default();
     let mut custom_sprites = Vec::new();
     if let Some(ctx) = scene {
+        let place_ctx = CustomPlaceCtx {
+            visuals: ctx.visuals,
+            sheets: ctx.sheets,
+            camera,
+            viewport,
+            mode,
+        };
         if let Some(animation) = animation {
-            custom_sprites.extend(place_temporary_objects(
-                runtime,
-                animation,
-                ctx.visuals,
-                ctx.sheets,
-                camera,
-                viewport,
-                &mut custom_slots,
+            custom_sprites.extend(place_temporary_objects_with_mode(
+                runtime, animation, &place_ctx, &mut sink,
             )?);
         }
-        custom_sprites.extend(place_rewritten_npcs(
+        custom_sprites.extend(place_rewritten_npcs_with_mode(
             runtime,
-            ctx.visuals,
-            ctx.sheets,
             animation.map(FieldAnimation::tick),
-            camera,
-            viewport,
-            &mut custom_slots,
+            &place_ctx,
+            &mut sink,
         )?);
-        custom_sprites.extend(place_eclipse_torch(
+        custom_sprites.extend(place_eclipse_torch_with_mode(
             runtime.eclipse_torch_objects(),
-            ctx.visuals,
-            ctx.sheets,
-            camera,
-            viewport,
-            &mut custom_slots,
+            &place_ctx,
+            &mut sink,
         )?);
     }
+    let CustomActorSink {
+        custom_slots,
+        fallbacks: fallback_npcs,
+        incomplete: incomplete_custom,
+    } = sink;
     let place = |object: FieldObject,
                  sheet: &Sheet,
                  anchor: (i32, i32),
@@ -428,7 +493,6 @@ pub(super) fn sprites_in_viewport(
     // frames carry no field input, so the shell draws the party at rest.
     // Outside the camp the shell's walk flag reads the pad.
     let at_rest = session.camp_view().is_some();
-    let visibility = FieldSpriteVisibility::resolve(runtime, None);
     let mut sprites = Vec::new();
     if visibility.vehicle
         && let Some(vehicle) = field_vehicle(runtime)
@@ -544,11 +608,19 @@ pub(super) fn sprites_in_viewport(
                         object.index
                     ))
                 })?;
-            // Ordinary gameplay withholds a routine-moved object under camp
-            // because the runtime keeps no frozen walk phase. Only an explicit
-            // fixture-only pin resolves tape 22's suspended wanderer in camp.
-            let frame = if at_rest && motion.is_some() {
-                debug_camp_receipt
+            let sequences = sheet_sequences(sheet);
+            if let Some(fallback) = fallback_npcs.get(&object.index) {
+                let frame = sequence_frame(&sequences, fallback.sequence, fallback.tick, false);
+                let anchor = fallback.destination.unwrap_or(pose.anchor);
+                place(id, sheet, anchor, Some(frame))?
+            } else {
+                // Field_MenuLoop freezes the last mapping. A routine whose phase
+                // is unknown still leaves its rectangle uncovered under a menu.
+                let suspended = at_rest
+                    || session.shop_view().is_some()
+                    || (session.job_board_view().is_some() && runtime.field_suspended());
+                let pinned = debug_camp_receipt
+                    .filter(|_| motion.is_some())
                     .and_then(|pin| {
                         pin.frame(
                             runtime.map_id().0,
@@ -557,12 +629,24 @@ pub(super) fn sprites_in_viewport(
                             object.index,
                             &object.sheet,
                         )
-                    })
-                    .map(|pinned| pose.frame(&sheet_sequences(sheet), Some(pinned)))
-            } else {
-                Some(pose.frame(&sheet_sequences(sheet), None))
-            };
-            place(id, sheet, pose.anchor, frame)?
+                    });
+                let frame = if suspended
+                    && motion.is_some()
+                    && pose.motion_mapping().is_none()
+                    && pinned.is_none()
+                {
+                    None
+                } else {
+                    Some(pose.try_frame(&sequences, pinned).ok_or_else(|| {
+                        let missing = match pose.motion_mapping() {
+                            Some((sequence, index)) => format!("mapping {index} of {sequence}"),
+                            None => format!("missing mapping for object {}", object.index),
+                        };
+                        Unsupported::Art(format!("{missing} on sheet {}", object.sheet))
+                    })?)
+                };
+                place(id, sheet, pose.anchor, frame)?
+            }
         } else if let Some(motion) = motion {
             let offset = runtime
                 .map()
@@ -585,7 +669,10 @@ pub(super) fn sprites_in_viewport(
         sprites.push(sprite);
     }
     sprites.extend(custom_sprites);
-    Ok(sprites)
+    Ok(SpritePlan {
+        sprites,
+        incomplete_custom,
+    })
 }
 
 fn resting_frame(
@@ -626,13 +713,6 @@ fn object_refusal(
             .map(|index| format!("object {index}, which a scene rewrote"));
     }
     None
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum SpritePixel {
-    Empty,
-    Known(usize),
-    Ambiguous,
 }
 
 /// Whether a sprite placed at screen `rect` on a wrapping camera has a
@@ -751,81 +831,11 @@ pub fn compose_ordered(
         sprites,
         strips,
         order,
+        mode: RenderMode::Strict,
     };
     compose_sprites_into(&mut layer, &pass, &mut drawn)?;
     pictures.draw_over(&mut layer, camera, words);
     Ok(layer)
-}
-
-pub(super) struct SpritePass<'a> {
-    pub(super) base_size: (usize, usize),
-    pub(super) origin: (i32, i32),
-    pub(super) edges: CameraEdges,
-    pub(super) words: &'a [u16; PALETTE_WORDS],
-    pub(super) live: bool,
-    pub(super) sprites: &'a [FieldSprite],
-    pub(super) strips: &'a SpriteStrips,
-    pub(super) order: Option<&'a FieldSpriteOrder>,
-}
-
-/// Shared sprite composition pass for both 320x224 [`Layer`] draws and
-/// variable-viewport [`FieldCanvas`] renders. `target` must already hold the
-/// base picture and conveyor-belt tiles for `(pass.origin, target.width(), target.height())`.
-pub(super) fn compose_sprites_into<T: FieldTarget>(
-    target: &mut T,
-    pass: &SpritePass<'_>,
-    drawn: &mut Vec<SpritePixel>,
-) -> Result<(), Unsupported> {
-    let (vw, vh) = (target.width(), target.height());
-    drawn.clear();
-    drawn.resize(vw * vh, SpritePixel::Empty);
-    for index in order::front_to_back_drawn(pass.sprites, pass.order) {
-        let sprite = &pass.sprites[index];
-        pass.strips
-            .each_pixel_in(sprite, pass.words, pass.live, (vw, vh), |x, y, colour| {
-                if !picture_shows_in(
-                    pass.base_size.0,
-                    pass.base_size.1,
-                    pass.origin,
-                    (vw, vh),
-                    pass.edges,
-                    x,
-                    y,
-                ) {
-                    return;
-                }
-                let at = y as usize * vw + x as usize;
-                match drawn[at] {
-                    SpritePixel::Empty => {
-                        drawn[at] = SpritePixel::Known(index);
-                        target.put_rgb(x, y, colour);
-                    }
-                    SpritePixel::Known(front) => {
-                        if compare_sprites(&pass.sprites[front], sprite, pass.order)
-                            != Some(Ordering::Greater)
-                        {
-                            drawn[at] = SpritePixel::Ambiguous;
-                            target.uncover(x, y);
-                        }
-                    }
-                    SpritePixel::Ambiguous => {}
-                }
-            })?;
-    }
-    let (vp_w, vp_h) = (vw as i32, vh as i32);
-    for sprite in pass.sprites.iter().filter(|sprite| sprite.frame.is_none()) {
-        let rect = sprite.rect;
-        let x0 = rect.x.max(0);
-        let y0 = rect.y.max(0);
-        let x1 = rect.x.saturating_add(rect.width).min(vp_w);
-        let y1 = rect.y.saturating_add(rect.height).min(vp_h);
-        for y in y0..y1 {
-            for x in x0..x1 {
-                target.uncover(x, y);
-            }
-        }
-    }
-    Ok(())
 }
 
 /// The field layer `session` shows: the map at the runtime's camera with
@@ -847,7 +857,7 @@ fn layer(
     debug_camp_receipt: Option<DebugCampReceiptPin>,
     scene_visuals: Option<&SceneVisuals>,
 ) -> Result<Layer, Unsupported> {
-    let pictures = field_pictures(session, pack)?;
+    let pictures = field_pictures(session, animation, pack)?;
     let loaded = match scene_visuals {
         Some(_) => TemporarySheets::load(pack)?,
         None => TemporarySheets::default(),

@@ -212,9 +212,14 @@ impl Runtime {
         if !self.dialogue.open_entry(tree, dialogue_id, &self.game) {
             return NpcDialogueOpen::Nothing;
         }
-        let toward = self.party.leader().facing().opposite();
-        self.face_npc(npc_index, toward);
-        self.talk_facings.insert(npc_index, toward);
+        // `Interaction_ProcessDialogueTree` skips `Interaction_UpdateObj` when
+        // the resolved entry begins with `$F3` (`ps4.asm:118644-118646`).
+        if !self.dialogue.keep_npc_facing() {
+            let toward = self.party.leader().facing().opposite();
+            self.face_npc(npc_index, toward);
+            self.wander.interaction_update(npc_index);
+            self.talk_facings.insert(npc_index, toward);
+        }
         NpcDialogueOpen::Opened
     }
 

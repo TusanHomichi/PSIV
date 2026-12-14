@@ -30,19 +30,29 @@ impl Runtime {
         facing: Direction,
         state: psiv_core::WanderState,
     ) -> Result<(), psiv_core::MapError> {
+        // Validate wander animation bounds before mutating map state so a
+        // rejected restore leaves both map and wanderer untouched.
+        self.wander.validate_animation(npc_index, state.animation)?;
         self.map.set_npc_cell(npc_index, cell)?;
         self.map.set_npc_facing(npc_index, facing)?;
         // Objects that do not wander (Alys on the academy floor) have position
         // and facing but no wander state; a missing wanderer is not an error.
-        let _ = self.wander.restore(npc_index, state);
+        if self.wander.get(npc_index).is_some() {
+            self.wander.restore(npc_index, state)?;
+        }
         Ok(())
     }
 
     /// Turns an object to face a direction — the cartridge's default when
     /// spoken to (`$F3` exists to suppress it). Out-of-range indices are the
     /// renderer's bug to log, not the engine's to crash on.
+    ///
+    /// Clears any tracked wanderer animation phase so turning outside
+    /// `Interaction_UpdateObj` (e.g. across a shop counter) does not pair a
+    /// stale mid-walk mapping with the new facing.
     pub(crate) fn face_npc(&mut self, index: usize, facing: Direction) {
         let _ = self.map.set_npc_facing(index, facing);
+        self.wander.clear_animation(index);
     }
 
     /// Places a field object at a cartridge pixel position.
@@ -62,7 +72,9 @@ impl Runtime {
         x: i32,
         y: i32,
     ) -> Result<(), psiv_core::MapError> {
-        self.map.set_npc_pixel_position(index, x, y)
+        self.map.set_npc_pixel_position(index, x, y)?;
+        self.wander.invalidate_motion(index);
+        Ok(())
     }
 
     /// Mirrors the cartridge's window-up suspension of field-object updates.

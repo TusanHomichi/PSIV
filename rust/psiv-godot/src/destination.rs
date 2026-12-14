@@ -28,7 +28,7 @@ use psiv_runtime::DestinationView;
 use crate::Field;
 use crate::plane::init_overlay_node;
 use crate::window_layer::WindowLayer;
-use psiv_frame::camp::{CampChrome, DestinationPicture};
+use psiv_frame::camp::{CampChrome, DestinationPicture, DestinationState};
 
 /// The destination screen node. `Field` owns it and hands it the session's
 /// view each frame.
@@ -182,16 +182,10 @@ impl Field {
     pub(crate) fn present_destination(&mut self) {
         let top_left = self.surface_top_left();
         let session = self.session.as_ref();
-        let page = session.and_then(|s| {
-            let view = s.destination_view()?;
-            Some((
-                view,
-                DestinationPicture::new(view, &s.runtime().cram().words),
-            ))
-        });
-        let flight = session.and_then(|session| session.flight_view());
-        let arrival = flight.and_then(|view| view.arrival.as_deref());
-        let open = page.is_some() || arrival.is_some();
+        let state = session.map(DestinationState::from_session);
+        let page = state.and_then(|state| state.page);
+        let arrival = state.and_then(|state| state.arrival);
+        let open = state.is_some_and(DestinationState::is_visible);
         if let Some(screen) = self.destination.as_mut() {
             screen.bind_mut().sync(page, arrival);
             if open && let Some(top_left) = top_left {
@@ -199,9 +193,10 @@ impl Field {
             }
         }
         if let Some(layer) = self.cutscene_layer.as_mut() {
-            layer
-                .bind_mut()
-                .sync_flight_caption(flight.and_then(|view| view.caption.as_deref()));
+            let caption = session
+                .and_then(|session| session.flight_view())
+                .and_then(|view| view.caption.as_deref());
+            layer.bind_mut().sync_flight_caption(caption);
         }
     }
 }

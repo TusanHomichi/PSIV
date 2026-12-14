@@ -23,7 +23,9 @@
 //! This module touches no Godot type, so the binding is tested without the
 //! engine (`rust/psiv-godot/tests/window_palette.rs`).
 
-pub(crate) use psiv_frame::window::{WINDOW_LINE, WINDOW_LINE_ROM, WindowLine};
+pub(crate) use psiv_frame::window::{
+    GUILD_CLOSED_LINE, GUILD_DONE_LINE, WINDOW_LINE, WINDOW_LINE_ROM, WindowLine, unlit_line,
+};
 
 /// A native window whose art is baked in line 2's colours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,8 +108,8 @@ impl WindowNode {
     /// bits 13-14 (`$C000` line 2, `$A000` line 1, `$E000` line 3).
     pub(crate) const fn line(self) -> usize {
         match self {
-            Self::JobDone => 1,
-            Self::JobClosed => 3,
+            Self::JobDone => GUILD_DONE_LINE,
+            Self::JobClosed => GUILD_CLOSED_LINE,
             Self::Dialogue
             | Self::Camp
             | Self::Shop
@@ -115,31 +117,5 @@ impl WindowNode {
             | Self::Destination
             | Self::WorldMap => WINDOW_LINE,
         }
-    }
-}
-
-/// The CRAM words that show `colours` (the inverse of
-/// `psiv_data::color::cram_rgb`), or `None` unless there are sixteen and
-/// each is on the ramps. The guild's lines are carried as colours; this is
-/// what they draw while no live palette is known.
-pub(crate) fn cram_words(colours: &[[u8; 3]]) -> Option<[u16; 16]> {
-    let colours: &[[u8; 3]; 16] = colours.try_into().ok()?;
-    let mut words = [0u16; 16];
-    for (word, &colour) in words.iter_mut().zip(colours) {
-        *word = psiv_data::color::cram_word(colour)?;
-    }
-    Some(words)
-}
-
-/// What CRAM `line` holds for the window art while no live palette is
-/// known, when that is not the baked line 2: the guild map's lines 1 and 3,
-/// which `guild/guild.json` carries as the colours a collected job and a job
-/// that is not open are drawn in. No other window draws off line 2.
-pub(crate) fn unlit_line(line: usize, guild: Option<&psiv_data::GuildBoard>) -> Option<[u16; 16]> {
-    let guild = guild?;
-    match line {
-        1 => cram_words(&guild.done_line),
-        3 => cram_words(&guild.closed_line),
-        _ => None,
     }
 }

@@ -21,6 +21,13 @@ impl DialogueRunner {
         self.open_resolved_tree(tree, dialogue_id, game, false, false)
     }
 
+    /// Whether the active flow's preamble had `$F3` (`KeepNpcFacing`),
+    /// suppressing `Interaction_UpdateObj` (`ps4.asm:118644-118646`).
+    #[must_use]
+    pub(crate) fn keep_npc_facing(&self) -> bool {
+        self.flow.as_ref().is_some_and(TextFlow::keep_npc_facing)
+    }
+
     /// Opens a scene-owned line, preserving `$F7` pauses regardless of whether
     /// the original flags select the field or panel portrait position.
     pub(crate) fn open_scene_entry(

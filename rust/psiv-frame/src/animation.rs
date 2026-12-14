@@ -12,7 +12,9 @@ use psiv_runtime::{
 };
 
 use crate::field::FieldSpriteOrder;
-use crate::field::actors::{BeamPose, beam_frame, beam_pose};
+use crate::field::actors::{
+    BeamPose, TemporarySheetLookup, TemporarySheets, beam_frame, beam_pose, observe_rewritten_npcs,
+};
 use crate::scene::{SceneVisuals, TemporaryObject};
 use crate::sprites::{
     MapObject, SpriteSequences, map_objects, mapping_frame, member_sheet, motion_pixel_position,
@@ -74,7 +76,11 @@ impl Playback {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pose {
     Idle,
-    Motion(&'static str),
+    Motion {
+        sequence: &'static str,
+        mapping_sequence: &'static str,
+        mapping: Option<u8>,
+    },
     Cast(Option<(u16, u8)>),
     Beam(BeamPose),
 }
@@ -95,7 +101,7 @@ impl NpcPlayback {
     /// At rest the assigned anchor survives even after a scene returns.
     #[must_use]
     pub fn moved_to(&self) -> Option<(i32, i32)> {
-        matches!(self.pose, Pose::Cast(_) | Pose::Motion(_)).then_some(self.anchor)
+        matches!(self.pose, Pose::Cast(_) | Pose::Motion { .. }).then_some(self.anchor)
     }
 
     fn cast(&mut self, actor: &ScriptedActor, frames: psiv_core::StepFrames) {
@@ -116,25 +122,58 @@ impl NpcPlayback {
         }
     }
 
-    /// The debug camp receipt can pin an ordinary node. Explicit scene
-    /// mappings and the beam routine always take precedence.
+    pub(crate) const fn motion_mapping(&self) -> Option<(&'static str, u8)> {
+        match self.pose {
+            Pose::Motion {
+                mapping_sequence,
+                mapping: Some(index),
+                ..
+            } => Some((mapping_sequence, index)),
+            _ => None,
+        }
+    }
+
+    /// Selects the strip frame for this NPC's current pose, returning `None`
+    /// when a runtime-tracked `FieldObj_Animate2` mapping (beam, scene cast
+    /// mapping, or wanderer motion mapping) is absent from `sequences`.
+    ///
+    /// The debug camp receipt can pin an ordinary or routine-motion node;
+    /// explicit scene mappings and the beam routine always take precedence.
     #[must_use]
-    pub fn frame(&self, sequences: &SpriteSequences, receipt: Option<i32>) -> i32 {
+    pub fn try_frame(&self, sequences: &SpriteSequences, receipt: Option<i32>) -> Option<i32> {
         let tick = self.tick;
         let idle = self.turned.unwrap_or(&self.object.idle);
         match self.pose {
             // FieldObj_Animate2 (ps4.asm:88830-88855, 99234) selects a
             // mapping directly, independent of walk_down's durations.
-            Pose::Beam(beam) => beam_frame(sequences, beam.mapping).unwrap_or(0),
+            Pose::Beam(beam) => beam_frame(sequences, beam.mapping),
             Pose::Cast(Some((word, index))) => {
-                mapping_frame(sequences, &format!("walk_facing_0x{word:02X}"), index).unwrap_or(0)
+                mapping_frame(sequences, &format!("walk_facing_0x{word:02X}"), index)
             }
-            Pose::Cast(None) => sequence_frame(sequences, idle, tick, false),
-            Pose::Motion(name) => {
-                receipt.unwrap_or_else(|| sequence_frame(sequences, name, tick, false))
+            Pose::Cast(None) => Some(sequence_frame(sequences, idle, tick, false)),
+            Pose::Motion {
+                mapping_sequence,
+                mapping: Some(index),
+                ..
+            } => receipt.or_else(|| mapping_frame(sequences, mapping_sequence, index)),
+            Pose::Motion {
+                sequence,
+                mapping: None,
+                ..
+            } => Some(receipt.unwrap_or_else(|| sequence_frame(sequences, sequence, tick, false))),
+            Pose::Idle => {
+                Some(receipt.unwrap_or_else(|| sequence_frame(sequences, idle, tick, false)))
             }
-            Pose::Idle => receipt.unwrap_or_else(|| sequence_frame(sequences, idle, tick, false)),
         }
+    }
+
+    /// The debug camp receipt can pin an ordinary or routine-motion node.
+    /// Explicit scene mappings and the beam routine always take precedence.
+    /// Prefer [`Self::try_frame`] when missing tracked mappings must fail
+    /// closed rather than defaulting to `0`.
+    #[must_use]
+    pub fn frame(&self, sequences: &SpriteSequences, receipt: Option<i32>) -> i32 {
+        self.try_frame(sequences, receipt).unwrap_or(0)
     }
 }
 
@@ -153,11 +192,15 @@ pub struct FieldAnimation {
     npcs: BTreeMap<usize, NpcPlayback>,
     order: FieldSpriteOrder,
     stepped: bool,
-    field_reloaded: bool,
+    pub(crate) field_reloaded: bool,
     /// Faults leave the shell's scene visibility in place.
     pub(crate) faulted: bool,
     /// WindowCreate and DrawPortrait survive the normal scene reset.
     pub(crate) scene_window: bool,
+    /// True if a scene started unobserved or emitted a presentation op that
+    /// alters cutscene planes, map visibility or actor presentation before
+    /// `FieldReload` or `SceneEnded`.
+    pub(crate) scene_presentation_dirty: bool,
     /// True if `enter_field` or `reload_field` saw `Runtime::scene_created_field_objects()`
     /// already set on this map (missing prior creation history).
     pub(crate) scene_objects_unobserved: bool,
@@ -264,6 +307,21 @@ impl FieldAnimation {
         self.enter_field_with_sync(session, 0, 0)
     }
 
+    /// Initial field or a new runtime when also maintaining [`SceneVisuals`]
+    /// (including rewritten NPC playback start ticks) against packed temporary
+    /// sheets.
+    pub fn enter_field_with_scene<'a>(
+        &'a mut self,
+        session: &'a Session,
+        scene: &mut SceneVisuals,
+        sheets: &impl TemporarySheetLookup,
+    ) -> AnimatedField<'a> {
+        if session.title().is_none() {
+            self.display.game_start();
+        }
+        self.reload_field_with_scene(session, scene, sheets)
+    }
+
     fn enter_field_with_sync<'a>(
         &'a mut self,
         session: &'a Session,
@@ -281,15 +339,33 @@ impl FieldAnimation {
         self.reload_field_with_sync(session, 0, 0)
     }
 
+    /// A mod reload replacing the runtime while also observing [`SceneVisuals`]
+    /// against packed temporary sheets.
+    pub fn reload_field_with_scene<'a>(
+        &'a mut self,
+        session: &'a Session,
+        scene: &mut SceneVisuals,
+        sheets: &impl TemporarySheetLookup,
+    ) -> AnimatedField<'a> {
+        self.reset_field_history(session, scene.reloads_seen(), scene.resets_seen());
+        self.sample_with_scene(session, None, scene, sheets)
+    }
+
     fn reload_field_with_sync<'a>(
         &'a mut self,
         session: &'a Session,
         reloads_seen: u64,
         resets_seen: u64,
     ) -> AnimatedField<'a> {
+        self.reset_field_history(session, reloads_seen, resets_seen);
+        self.sample(session, None)
+    }
+
+    fn reset_field_history(&mut self, session: &Session, reloads_seen: u64, resets_seen: u64) {
         self.field_reloaded = false;
         self.scene_window = false;
         self.faulted = false;
+        self.scene_presentation_dirty = session.runtime().scene_active();
         self.scene_objects_unobserved = session.runtime().scene_created_field_objects();
         self.scene_creations_seen = 0;
         self.temporary_ops_seen = 0;
@@ -297,7 +373,6 @@ impl FieldAnimation {
         self.scene_resets_seen = resets_seen;
         self.field_reloads_seen = reloads_seen;
         self.rebuild(session.runtime());
-        self.sample(session, None)
     }
 
     fn rebuild(&mut self, runtime: &Runtime) {
@@ -327,37 +402,38 @@ impl FieldAnimation {
         session: &'a Session,
         frame: &Frame,
     ) -> Option<AnimatedField<'a>> {
-        self.observe_inner(session, frame, None)
+        self.observe_inner::<TemporarySheets>(session, frame, None)
     }
 
     /// Headless counterpart of the shell's ordered dispatch when also updating
     /// [`SceneVisuals`] for scene-created temporary objects, loaded art,
-    /// despawns, reloads and scene resets.
+    /// despawns, reloads, scene resets and rewritten NPC playback clocks.
     pub fn observe_with_scene<'a>(
         &'a mut self,
         session: &'a Session,
         frame: &Frame,
         scene: &mut SceneVisuals,
+        sheets: &impl TemporarySheetLookup,
     ) -> Option<AnimatedField<'a>> {
-        self.observe_inner(session, frame, Some(scene))
+        self.observe_inner(session, frame, Some((scene, sheets)))
     }
 
-    fn observe_inner<'a>(
+    fn observe_inner<'a, S: TemporarySheetLookup>(
         &'a mut self,
         session: &'a Session,
         frame: &Frame,
-        mut scene: Option<&mut SceneVisuals>,
+        mut scene: Option<(&mut SceneVisuals, &S)>,
     ) -> Option<AnimatedField<'a>> {
         if frame.mode == FrameMode::Title {
             frame.title.as_ref()?.entered.as_ref()?;
-            let (reloads_seen, resets_seen) = if let Some(scene) = scene {
-                scene.reload_field_objects();
-                scene.reset_scene();
-                (scene.reloads_seen(), scene.resets_seen())
-            } else {
-                (0, 0)
-            };
-            return Some(self.enter_field_with_sync(session, reloads_seen, resets_seen));
+            return Some(match scene {
+                Some((scene, sheets)) => {
+                    scene.reload_field_objects();
+                    scene.reset_scene();
+                    self.enter_field_with_scene(session, scene, sheets)
+                }
+                None => self.enter_field_with_sync(session, 0, 0),
+            });
         }
         if frame.mode == FrameMode::GameOver {
             if let Some(fade) = &frame.game_over {
@@ -373,14 +449,14 @@ impl FieldAnimation {
         }
         for event in &frame.menu_events {
             let rebuild = self.event(runtime, event);
-            if let Some(scene) = scene.as_deref_mut() {
+            if let Some((scene, _)) = scene.as_mut() {
                 scene.observe_event(event, rebuild);
             }
         }
         self.routed(runtime, &frame.routed);
         for event in &frame.events {
             let rebuild = self.event(runtime, event);
-            if let Some(scene) = scene.as_deref_mut() {
+            if let Some((scene, _)) = scene.as_mut() {
                 scene.observe_event(event, rebuild);
             }
         }
@@ -399,7 +475,12 @@ impl FieldAnimation {
         {
             return None;
         }
-        Some(self.sample(session, frame.field_input))
+        Some(match scene {
+            Some((scene, sheets)) => {
+                self.sample_with_scene(session, frame.field_input, scene, sheets)
+            }
+            None => self.sample(session, frame.field_input),
+        })
     }
 
     /// Returns whether the shell should rebuild its map nodes. A zero-return
@@ -434,6 +515,7 @@ impl FieldAnimation {
             }
             RuntimeEvent::SceneEnded => {
                 let reset = !std::mem::take(&mut self.field_reloaded);
+                self.scene_presentation_dirty = false;
                 if reset {
                     self.faulted = false;
                     self.scene_resets_seen += 1;
@@ -441,13 +523,20 @@ impl FieldAnimation {
                 reset
             }
             RuntimeEvent::ScenePresentation { op, .. } => match op {
+                SceneOp::JobBoard(_)
+                | SceneOp::PlaySound(_)
+                | SceneOp::SetDialogueTree(_)
+                | SceneOp::WaitFrames(_)
+                | SceneOp::Presentation(PresentationOp::PlaceNameWindow) => false,
                 SceneOp::CreateFieldObject { .. } | SceneOp::Object(ObjectOp::Spawn { .. }) => {
+                    self.scene_presentation_dirty = true;
                     self.scene_creations_seen += 1;
                     self.temporary_ops_seen += 1;
                     self.field_reloaded_since_creation = false;
                     false
                 }
                 SceneOp::ObjectAnimation { .. } | SceneOp::StepFieldObject { .. } => {
+                    self.scene_presentation_dirty = true;
                     self.temporary_ops_seen += 1;
                     false
                 }
@@ -455,6 +544,7 @@ impl FieldAnimation {
                     PresentationOp::FieldReload { .. } => {
                         self.field_reloaded = true;
                         self.faulted = false;
+                        self.scene_presentation_dirty = false;
                         self.scene_objects_unobserved = false;
                         self.scene_creations_seen = 0;
                         self.temporary_ops_seen = 0;
@@ -465,23 +555,34 @@ impl FieldAnimation {
                     }
                     PresentationOp::WindowCreate { .. } | PresentationOp::DrawPortrait { .. } => {
                         self.scene_window = true;
+                        self.scene_presentation_dirty = true;
                         false
                     }
                     PresentationOp::WindowDestroy { .. } => {
                         self.scene_window = false;
                         false
                     }
-                    PresentationOp::ReloadMapChunks | PresentationOp::RebuildSprites => true,
+                    PresentationOp::ReloadMapChunks | PresentationOp::RebuildSprites => {
+                        self.scene_presentation_dirty = true;
+                        true
+                    }
                     PresentationOp::SetObjectDestination { .. }
                     | PresentationOp::WalkObject { .. }
                     | PresentationOp::DriftObject { .. }
                     | PresentationOp::SetObjectFacingWord { .. } => {
+                        self.scene_presentation_dirty = true;
                         self.temporary_ops_seen += 1;
                         false
                     }
-                    _ => false,
+                    _ => {
+                        self.scene_presentation_dirty = true;
+                        false
+                    }
                 },
-                _ => false,
+                _ => {
+                    self.scene_presentation_dirty = true;
+                    false
+                }
             },
             _ => false,
         };
@@ -514,6 +615,33 @@ impl FieldAnimation {
         session: &'a Session,
         input: Option<Input>,
     ) -> AnimatedField<'a> {
+        self.sample_poses(session, input);
+        AnimatedField {
+            session,
+            animation: self,
+            debug_camp_receipt: None,
+        }
+    }
+
+    /// Select all poses after dispatch and observe rewritten NPC playback start
+    /// ticks for this simulation step, before any optional drawing.
+    pub fn sample_with_scene<'a>(
+        &'a mut self,
+        session: &'a Session,
+        input: Option<Input>,
+        scene: &mut SceneVisuals,
+        sheets: &impl TemporarySheetLookup,
+    ) -> AnimatedField<'a> {
+        self.sample_poses(session, input);
+        observe_rewritten_npcs(session, self, scene, sheets);
+        AnimatedField {
+            session,
+            animation: self,
+            debug_camp_receipt: None,
+        }
+    }
+
+    fn sample_poses(&mut self, session: &Session, input: Option<Input>) {
         let runtime = session.runtime();
         // A window-owned tick has no input even during a step. On a
         // landing the step is over but a held direction bridges the gap.
@@ -536,11 +664,6 @@ impl FieldAnimation {
             }
         }
         self.sample_npcs(runtime);
-        AnimatedField {
-            session,
-            animation: self,
-            debug_camp_receipt: None,
-        }
     }
 
     fn sample_npcs(&mut self, runtime: &Runtime) {
@@ -556,7 +679,11 @@ impl FieldAnimation {
                     .get(slot)
                     .map_or((0, 0), crate::sprites::npc_offset);
                 npc.anchor = motion_pixel_position(motion.cell, offset, motion.offset_16ths);
-                npc.pose = Pose::Motion(sequence_name(motion.stepping, motion.facing));
+                npc.pose = Pose::Motion {
+                    sequence: sequence_name(motion.stepping, motion.facing),
+                    mapping_sequence: sequence_name(true, motion.facing),
+                    mapping: motion.mapping,
+                };
             } else {
                 if runtime.map().chest_at_slot(slot).is_some()
                     && let Some(chest) = runtime.map().npcs().get(slot)

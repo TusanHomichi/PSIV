@@ -8,7 +8,8 @@ use psiv_core::{CameraBounds, CameraEdges};
 use psiv_data::color::cram_rgb;
 
 use super::{
-    FieldObject, FieldSprite, SpriteStrips, Strip, compose, wrapping_sprite_aliases_on_screen,
+    FieldObject, FieldSprite, SpriteStrips, Strip, StripPicture, compose,
+    wrapping_sprite_aliases_on_screen,
 };
 use crate::frame::{Coverage, HEIGHT, Layer, Rect, WIDTH};
 use crate::indexed::Indexed;
@@ -51,11 +52,11 @@ fn pictures(width: usize) -> MapPictures {
 /// 5 in its left half, frame 1 index 6 everywhere; index 0 elsewhere.
 fn strips(sheets: &[(&str, Option<u8>)]) -> SpriteStrips {
     let strip = |line| Strip {
-        picture: picture(16, 16, |x, _| match x {
+        picture: StripPicture::Indexed(picture(16, 16, |x, _| match x {
             0..4 => 5,
             8.. => 6,
             _ => 0,
-        }),
+        })),
         line,
         frame_count: 2,
         frame: (8, 16),
@@ -264,7 +265,10 @@ fn art_the_layer_cannot_draw_is_refused() {
     // Index 16 is past any line.
     let mut wide = strips(&[("a", Some(2))]);
     let strip = wide.strips.get_mut("a").unwrap();
-    strip.picture.index[0] = 16;
+    let StripPicture::Indexed(picture) = &mut strip.picture else {
+        panic!("expected indexed strip");
+    };
+    picture.index[0] = 16;
     assert!(matches!(draw(leader(0), wide), Err(Unsupported::Art(_))));
     // A rect that is not the sheet's frame.
     let mut odd = leader(0);
@@ -283,7 +287,10 @@ fn art_the_layer_cannot_draw_is_refused() {
 fn colour_0_is_transparent_on_a_live_line() {
     let mut zero = strips(&[("a", Some(2))]);
     let strip = zero.strips.get_mut("a").unwrap();
-    strip.picture.opaque.fill(true);
+    let StripPicture::Indexed(picture) = &mut strip.picture else {
+        panic!("expected indexed strip");
+    };
+    picture.opaque.fill(true);
     let layer = compose(
         &pictures(WIDTH),
         (0, 0),

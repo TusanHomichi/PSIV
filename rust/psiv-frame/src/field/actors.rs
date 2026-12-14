@@ -15,9 +15,17 @@ use psiv_core::{Camera, Direction, EclipseTorchObject, EclipseTorchSequence};
 use psiv_data::color::IndexLayout;
 use psiv_data::panel_manifest::{PanelManifest, TemporaryObjectRecord};
 use psiv_data::{PRESENTATION_FILE, PackOverlay};
-use psiv_runtime::Runtime;
+use psiv_runtime::{Runtime, Session};
 
-use crate::field::{FieldObject, FieldSprite, SpriteViewport, viewport_rect};
+use crate::animation::FieldAnimation;
+#[cfg(test)]
+use crate::field::SpriteViewport;
+use crate::field::temporary::{
+    TemporaryContext, TemporaryDecision, TemporarySheet, plan_temporary_objects,
+};
+use crate::field::{
+    CustomActorSink, CustomPlaceCtx, FieldObject, FieldSprite, RenderMode, viewport_rect,
+};
 use crate::frame::Rect;
 use crate::scene::SceneVisuals;
 use crate::software::Unsupported;
@@ -185,33 +193,16 @@ pub fn rewritten_npcs(
         .collect()
 }
 
-/// Strip frame for a rewritten NPC in the Godot shell, latching
-/// [`SceneVisuals::rewritten_age`] on the first draw of an authored
-/// `playback_sequence` (such as `FieldObj_FaintedPriest`, `$180`).
-#[must_use]
-pub fn rewritten_npc_frame(
-    npc: &RewrittenNpc,
-    sequences: &SpriteSequences,
-    playback_sequence: Option<&str>,
-    playback_once: bool,
-    tick: u64,
-    visuals: &mut SceneVisuals,
-) -> i32 {
-    let (seq, age) = match playback_sequence {
-        Some(playback) => (playback, visuals.rewritten_age(npc.slot, tick)),
-        None => (sequence_name(false, npc.facing), tick),
-    };
-    sequence_frame(sequences, seq, age, playback_once)
-}
-
-/// Read-only strip frame for a rewritten NPC in the exact software field layer.
+/// Read-only strip frame for a rewritten NPC, shared by the Godot shell
+/// (`rewritten_npcs.rs`) and the software field layer.
 ///
 /// Never mutates `visuals`. Returns `None` when an authored `playback_sequence`
 /// is missing from `sequences`, when an animated playback sequence has no
-/// observed start tick (or `tick < start`), or when a facing sequence animates
-/// without a presentation tick.
+/// observed start tick for `(npc.slot, npc.object_id, npc.art_tile)` (or
+/// `tick < start`), or when a facing sequence animates without a presentation
+/// tick.
 #[must_use]
-pub fn rewritten_npc_frame_exact(
+pub fn rewritten_npc_frame(
     npc: &RewrittenNpc,
     sequences: &SpriteSequences,
     playback_sequence: Option<&str>,
@@ -224,7 +215,10 @@ pub fn rewritten_npc_frame_exact(
             if !sequences.contains_key(playback) {
                 return None;
             }
-            if let (Some(start), Some(tick)) = (visuals.rewritten_start(npc.slot), tick) {
+            if let (Some(start), Some(tick)) = (
+                visuals.rewritten_start_for(npc.slot, npc.object_id, npc.art_tile),
+                tick,
+            ) {
                 let age = tick.checked_sub(start)?;
                 Some(sequence_frame(sequences, playback, age, playback_once))
             } else {
@@ -239,6 +233,95 @@ pub fn rewritten_npc_frame_exact(
             }
         }
     }
+}
+
+/// Read-only lookup of packed temporary sheets by `(object_id, art_tile)`,
+/// implemented by [`TemporarySheets`] for software callers and by the Godot
+/// shell's loaded temporary assets.
+pub trait TemporarySheetLookup {
+    type Sheet<'a>: TemporarySheet
+    where
+        Self: 'a;
+
+    fn lookup_temporary_sheet(&self, object_id: u16, art_tile: u16) -> Option<Self::Sheet<'_>>;
+}
+
+/// Latches rewritten map NPC playback start ticks for one observed field step,
+/// shared by [`FieldAnimation`] observation and `psiv-godot`.
+///
+/// Honors hidden-screen policy (no latching on title, battle, battle-entry
+/// loading, or game-over screens), drawn temporary-object slot precedence,
+/// `SetArtTile` overrides, packed temporary sheet availability, `LoadArt`
+/// prerequisites, and valid authored `playback_sequence` presence. Never runs
+/// during drawing or readback.
+pub(crate) fn observe_rewritten_npcs(
+    session: &Session,
+    animation: &FieldAnimation,
+    visuals: &mut SceneVisuals,
+    sheets: &impl TemporarySheetLookup,
+) {
+    let runtime = session.runtime();
+    if session.title().is_some()
+        || session.battle_active()
+        || session.game_over_active()
+        || runtime.battle_load_view().is_some()
+    {
+        return;
+    }
+    let mut claimed_temporary_slots = BTreeSet::new();
+    {
+        let ctx = TemporaryContext {
+            visuals,
+            animation,
+            step_frames: runtime.step_frames(),
+            sprites_visible: visuals
+                .sprites_visible(runtime.scene_event(), runtime.panel_dialogue_mode()),
+        };
+        for (decision, _) in plan_temporary_objects(
+            &ctx,
+            |slot| animation.npc(slot).map(|pose| pose.object.anchor),
+            |object_id, art_tile| sheets.lookup_temporary_sheet(object_id, art_tile),
+        ) {
+            if let TemporaryDecision::Draw(draw) = decision {
+                claimed_temporary_slots.insert(draw.slot);
+            }
+        }
+    }
+
+    let mut active_playback = Vec::new();
+    for npc in rewritten_npcs(runtime, visuals, |slot| {
+        claimed_temporary_slots.contains(&slot)
+    }) {
+        let Some(spec) = sheets.lookup_temporary_sheet(npc.object_id, npc.art_tile) else {
+            continue;
+        };
+        if let Some((rom_addr, tile)) = spec.load_art()
+            && !visuals.art_loaded(rom_addr, tile)
+        {
+            continue;
+        }
+        if spec
+            .playback_sequence()
+            .is_some_and(|name| spec.sequences().contains_key(name))
+        {
+            active_playback.push((npc.slot, npc.object_id, npc.art_tile));
+        }
+    }
+
+    let mut shadowed_same = BTreeSet::new();
+    if let Some(record) = runtime.map_record() {
+        for &slot in &claimed_temporary_slots {
+            if let (Some(npc), Some(rec)) = (runtime.map().npcs().get(slot), record.npcs.get(slot))
+                && npc.active
+                && npc.id.0 != rec.object_id
+            {
+                let art_tile = rewritten_npc_art_tile(visuals.npc_art_tile(slot), rec.art_tile);
+                shadowed_same.insert((slot, npc.id.0, art_tile));
+            }
+        }
+    }
+
+    visuals.sync_rewritten_starts(&active_playback, &shadowed_same, animation.tick());
 }
 
 /// Synthetic sheet key for a packed temporary sheet `(object_id, art_tile)`.
@@ -443,35 +526,60 @@ impl TemporarySheets {
     }
 }
 
+impl TemporarySheetLookup for TemporarySheets {
+    type Sheet<'a> = &'a TemporarySheetSpec;
+
+    fn lookup_temporary_sheet(&self, object_id: u16, art_tile: u16) -> Option<Self::Sheet<'_>> {
+        self.get(object_id, art_tile)
+    }
+}
+
 fn parse_hex(value: &str) -> Option<u32> {
     u32::from_str_radix(value.trim_start_matches("0x"), 16).ok()
 }
 
 /// Places every active rewritten map NPC using observed scene visuals and
 /// packed temporary sheets, refusing missing sheets, unloaded art, missing
-/// playback sequences, unobserved playback history or wrapping seam aliases.
-pub(crate) fn place_rewritten_npcs(
+/// playback sequences, unobserved playback history or wrapping seam aliases in
+/// strict mode; in presentation mode, missing sheets or unloaded art are
+/// skipped (matching `psiv-godot`'s `rewritten_npcs.rs`) and mark `incomplete`.
+pub(crate) fn place_rewritten_npcs_with_mode(
     runtime: &Runtime,
-    visuals: &SceneVisuals,
-    sheets: &TemporarySheets,
     tick: Option<u64>,
-    camera: &Camera,
-    viewport: SpriteViewport,
-    custom_slots: &mut BTreeSet<usize>,
+    place: &CustomPlaceCtx<'_>,
+    sink: &mut CustomActorSink,
 ) -> Result<Vec<FieldSprite>, Unsupported> {
     let mut sprites = Vec::new();
-    for npc in rewritten_npcs(runtime, visuals, |slot| custom_slots.contains(&slot)) {
-        let spec = sheets.get(npc.object_id, npc.art_tile).ok_or_else(|| {
-            Unsupported::Sprite(format!(
-                "object {}, which a scene rewrote to {:#06x}/{:#05x}",
-                npc.slot, npc.object_id, npc.art_tile
-            ))
-        })?;
-        if !spec.art_loaded(visuals) {
-            return Err(Unsupported::Art(format!(
-                "rewritten object {} ({:#06x}/{:#05x}) art not loaded",
-                npc.slot, npc.object_id, npc.art_tile
-            )));
+    for npc in rewritten_npcs(runtime, place.visuals, |slot| {
+        sink.custom_slots.contains(&slot)
+    }) {
+        let Some(spec) = place.sheets.get(npc.object_id, npc.art_tile) else {
+            match place.mode {
+                RenderMode::Strict => {
+                    return Err(Unsupported::Sprite(format!(
+                        "object {}, which a scene rewrote to {:#06x}/{:#05x}",
+                        npc.slot, npc.object_id, npc.art_tile
+                    )));
+                }
+                RenderMode::Presentation => {
+                    sink.incomplete = true;
+                    continue;
+                }
+            }
+        };
+        if !spec.art_loaded(place.visuals) {
+            match place.mode {
+                RenderMode::Strict => {
+                    return Err(Unsupported::Art(format!(
+                        "rewritten object {} ({:#06x}/{:#05x}) art not loaded",
+                        npc.slot, npc.object_id, npc.art_tile
+                    )));
+                }
+                RenderMode::Presentation => {
+                    sink.incomplete = true;
+                    continue;
+                }
+            }
         }
         if let Some(playback) = spec.playback_sequence.as_deref()
             && !spec.sequences.contains_key(playback)
@@ -481,13 +589,13 @@ pub(crate) fn place_rewritten_npcs(
                 npc.slot
             )));
         }
-        let frame = rewritten_npc_frame_exact(
+        let frame = rewritten_npc_frame(
             &npc,
             &spec.sequences,
             spec.playback_sequence.as_deref(),
             spec.playback_once,
             tick,
-            visuals,
+            place.visuals,
         )
         .ok_or_else(|| {
             Unsupported::Sprite(format!(
@@ -498,13 +606,13 @@ pub(crate) fn place_rewritten_npcs(
         let object = FieldObject::RewrittenObject(npc.slot);
         let rect = viewport_rect(
             object,
-            camera,
-            viewport,
+            place.camera,
+            place.viewport,
             (spec.origin_x, spec.origin_y),
             npc.anchor,
             (spec.frame_width, spec.frame_height),
         )?;
-        custom_slots.insert(npc.slot);
+        sink.custom_slots.insert(npc.slot);
         sprites.push(FieldSprite {
             object,
             sheet: spec.sheet_id(),
@@ -518,6 +626,7 @@ pub(crate) fn place_rewritten_npcs(
 /// Places every `$338` Eclipse Torch object with a built runtime mapping,
 /// refusing missing `(0x338, 0x3AF)` art, unloaded `LoadArt`, missing
 /// mappings, colliding custom slots or wrapping seam aliases.
+#[cfg(test)]
 pub(crate) fn place_eclipse_torch<'a>(
     objects: impl IntoIterator<Item = &'a EclipseTorchObject>,
     visuals: &SceneVisuals,
@@ -526,42 +635,87 @@ pub(crate) fn place_eclipse_torch<'a>(
     viewport: SpriteViewport,
     custom_slots: &mut BTreeSet<usize>,
 ) -> Result<Vec<FieldSprite>, Unsupported> {
+    let ctx = CustomPlaceCtx {
+        visuals,
+        sheets,
+        camera,
+        viewport,
+        mode: RenderMode::Strict,
+    };
+    let mut sink = CustomActorSink {
+        custom_slots: std::mem::take(custom_slots),
+        ..CustomActorSink::default()
+    };
+    let result = place_eclipse_torch_with_mode(objects, &ctx, &mut sink);
+    *custom_slots = sink.custom_slots;
+    result
+}
+
+pub(crate) fn place_eclipse_torch_with_mode<'a>(
+    objects: impl IntoIterator<Item = &'a EclipseTorchObject>,
+    place: &CustomPlaceCtx<'_>,
+    sink: &mut CustomActorSink,
+) -> Result<Vec<FieldSprite>, Unsupported> {
     let mut sprites = Vec::new();
     for draw in eclipse_torch_draws(objects) {
-        if custom_slots.contains(&draw.slot) {
+        if sink.custom_slots.contains(&draw.slot) {
             return Err(Unsupported::Sprite(format!(
                 "eclipse torch slot {} collides with another custom actor",
                 draw.slot
             )));
         }
-        let spec = sheets.get(draw.object_id, draw.art_tile).ok_or_else(|| {
-            Unsupported::Art(format!(
-                "eclipse torch sheet {:#06x}/{:#05x}",
-                draw.object_id, draw.art_tile
-            ))
-        })?;
-        if !spec.art_loaded(visuals) {
-            return Err(Unsupported::Art(format!(
-                "eclipse torch slot {} art not loaded",
-                draw.slot
-            )));
+        let Some(spec) = place.sheets.get(draw.object_id, draw.art_tile) else {
+            match place.mode {
+                RenderMode::Strict => {
+                    return Err(Unsupported::Art(format!(
+                        "eclipse torch sheet {:#06x}/{:#05x}",
+                        draw.object_id, draw.art_tile
+                    )));
+                }
+                RenderMode::Presentation => {
+                    sink.incomplete = true;
+                    continue;
+                }
+            }
+        };
+        if !spec.art_loaded(place.visuals) {
+            match place.mode {
+                RenderMode::Strict => {
+                    return Err(Unsupported::Art(format!(
+                        "eclipse torch slot {} art not loaded",
+                        draw.slot
+                    )));
+                }
+                RenderMode::Presentation => {
+                    sink.incomplete = true;
+                    continue;
+                }
+            }
         }
-        let frame = eclipse_torch_frame(&spec.sequences, &draw).ok_or_else(|| {
-            Unsupported::Art(format!(
-                "eclipse torch mapping {} of sequence {}",
-                draw.mapping, draw.sequence
-            ))
-        })?;
+        let Some(frame) = eclipse_torch_frame(&spec.sequences, &draw) else {
+            match place.mode {
+                RenderMode::Strict => {
+                    return Err(Unsupported::Art(format!(
+                        "eclipse torch mapping {} of sequence {}",
+                        draw.mapping, draw.sequence
+                    )));
+                }
+                RenderMode::Presentation => {
+                    sink.incomplete = true;
+                    continue;
+                }
+            }
+        };
         let object = FieldObject::EclipseTorch(draw.slot);
         let rect = viewport_rect(
             object,
-            camera,
-            viewport,
+            place.camera,
+            place.viewport,
             (spec.origin_x, spec.origin_y),
             draw.anchor,
             (spec.frame_width, spec.frame_height),
         )?;
-        custom_slots.insert(draw.slot);
+        sink.custom_slots.insert(draw.slot);
         sprites.push(FieldSprite {
             object,
             sheet: spec.sheet_id(),

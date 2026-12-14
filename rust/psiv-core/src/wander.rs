@@ -28,6 +28,10 @@ use crate::field::StepFrames;
 use crate::geom::{Cell, Direction};
 use crate::map::FieldMap;
 
+#[path = "wander_animation.rs"]
+mod animation;
+pub use self::animation::WanderAnimation;
+
 /// Frames one wander step takes: speed selector 0, `$1000` of travel at
 /// `$80` per frame. Four times slower than the party's eight.
 pub const WANDER_STEP_FRAMES: u8 = WanderSpeed::Selector0.frames();
@@ -297,6 +301,9 @@ pub struct Wanderer {
     /// The `FieldObj_UpdateStepDuration` selector it was built with.
     speed: WanderSpeed,
     frames: StepFrames,
+    /// Live `FieldObj_Animate2` state (`$10/$11`), or `None` when restored or
+    /// externally moved/turned without a known animation phase.
+    animation: Option<WanderAnimation>,
 }
 
 impl Wanderer {
@@ -326,6 +333,7 @@ impl Wanderer {
             step: None,
             speed,
             frames: StepFrames::new(speed.frames()).unwrap_or(StepFrames::DEFAULT),
+            animation: Some(WanderAnimation::SPAWN),
         }
     }
 
@@ -370,6 +378,36 @@ impl Wanderer {
     #[must_use]
     pub const fn is_stepping(&self) -> bool {
         self.step.is_some()
+    }
+
+    /// Current `FieldObj_Animate2` mapping index (`$10(a4)`), or `None` when
+    /// the object was restored or repositioned without animation phase.
+    #[must_use]
+    pub const fn mapping(&self) -> Option<u8> {
+        match self.animation {
+            Some(animation) => Some(animation.index),
+            None => None,
+        }
+    }
+
+    /// Full `FieldObj_Animate2` state (`$10/$11`), or `None` when unknown.
+    #[must_use]
+    pub const fn animation(&self) -> Option<WanderAnimation> {
+        self.animation
+    }
+
+    fn tick_animation(&mut self) {
+        if let Some(animation) = self.animation.as_mut() {
+            animation.tick(self.kind);
+        }
+    }
+
+    fn reset_animation_idle(&mut self) {
+        self.animation = Some(WanderAnimation::after_idle(self.kind));
+    }
+
+    fn interaction_update_animation(&mut self) {
+        self.animation = Some(WanderAnimation::after_interaction(self.kind));
     }
 
     /// How far into its step it is, in frames. `0` at rest, `1..=frames` while
@@ -474,6 +512,9 @@ pub struct WanderState {
     /// origin is what the pixel position interpolates from, so a restore has to
     /// carry it rather than leave it to be guessed.
     pub step: Option<(Direction, u8, Cell)>,
+    /// Live `FieldObj_Animate2` state (`$10/$11`), when known; `None` fails
+    /// closed until an idle tick or `Interaction_UpdateObj` resets the phase.
+    pub animation: Option<WanderAnimation>,
 }
 
 /// Every wanderer on a map.
@@ -560,7 +601,9 @@ impl WanderSet {
     ///
     /// # Errors
     ///
-    /// [`MapError::NpcIndexOutOfRange`] when no wanderer drives that object.
+    /// [`MapError::NpcIndexOutOfRange`] when no wanderer drives that object, or
+    /// [`MapError::WanderAnimationOutOfRange`] when `state.animation` exceeds
+    /// the routine's `FieldObj_Animate2` table bounds.
     pub fn restore(&mut self, npc_index: usize, state: WanderState) -> Result<(), MapError> {
         let count = self.wanderers.len();
         let Some(index) = self.index_of(npc_index) else {
@@ -570,6 +613,9 @@ impl WanderSet {
             });
         };
         let wanderer = &mut self.wanderers[index];
+        if let Some(animation) = state.animation {
+            animation.validate(npc_index, wanderer.kind)?;
+        }
         wanderer.timer = state.timer;
         wanderer.leash = state.leash;
         wanderer.step = state.step.map(|(dir, progress, from)| WanderStep {
@@ -577,7 +623,52 @@ impl WanderSet {
             from,
             progress,
         });
+        wanderer.animation = state.animation;
         Ok(())
+    }
+
+    /// Validates `animation` against `npc_index`'s `FieldObj_Animate2` bounds
+    /// without mutating state (when `npc_index` is driven by a wanderer).
+    ///
+    /// # Errors
+    ///
+    /// [`MapError::WanderAnimationOutOfRange`] when `npc_index` is a wanderer
+    /// and `animation` is out of bounds for its family.
+    pub fn validate_animation(
+        &self,
+        npc_index: usize,
+        animation: Option<WanderAnimation>,
+    ) -> Result<(), MapError> {
+        if let (Some(animation), Some(index)) = (animation, self.index_of(npc_index)) {
+            animation.validate(npc_index, self.wanderers[index].kind)?;
+        }
+        Ok(())
+    }
+
+    /// Drops the tracked `FieldObj_Animate2` phase for `npc_index` (for a
+    /// facing write outside `Interaction_UpdateObj`).
+    pub fn clear_animation(&mut self, npc_index: usize) {
+        if let Some(index) = self.index_of(npc_index) {
+            self.wanderers[index].animation = None;
+        }
+    }
+
+    /// Drops both an in-flight step and tracked `FieldObj_Animate2` phase for
+    /// `npc_index` (for external pixel/cell placement, despawn, or restore).
+    pub fn invalidate_motion(&mut self, npc_index: usize) {
+        if let Some(index) = self.index_of(npc_index) {
+            self.wanderers[index].step = None;
+            self.wanderers[index].animation = None;
+        }
+    }
+
+    /// Updates `npc_index`'s `FieldObj_Animate2` state as
+    /// `Interaction_UpdateObj` does (`ps4.asm:118677-118686`: `duration = 0`,
+    /// `index = -1`, then `FieldObj_Animate2` -> `(0, reload)`).
+    pub fn interaction_update(&mut self, npc_index: usize) {
+        if let Some(index) = self.index_of(npc_index) {
+            self.wanderers[index].interaction_update_animation();
+        }
     }
 
     /// Gives object `npc_index` the walker `kind`, replacing any it had (a
@@ -647,17 +738,42 @@ impl WanderSet {
         driver_pixels: Option<(i32, i32)>,
     ) {
         for index in 0..self.wanderers.len() {
-            if !visible(self.wanderers[index].npc_index) {
-                continue;
-            }
-            if self.wanderers[index].kind == WanderKind::Xanafalgue
-                && driver_pixels.is_some_and(|(_, y)| y > 0x100)
-            {
-                self.tick_xanafalgue_escape(index, map);
-                continue;
-            }
-            self.tick_one(index, map, rolls, party);
+            let npc_index = self.wanderers[index].npc_index;
+            let is_visible = visible(npc_index);
+            self.tick_slot(index, map, rolls, party, driver_pixels, is_visible);
         }
+    }
+
+    fn tick_slot(
+        &mut self,
+        index: usize,
+        map: &mut FieldMap,
+        rolls: &mut impl Rolls,
+        party: &[Cell],
+        driver_pixels: Option<(i32, i32)>,
+        visible: bool,
+    ) {
+        let npc_index = self.wanderers[index].npc_index;
+        // Cleared / hidden slots (`clr.w (a4)`) never run their routine.
+        if !map.npcs().get(npc_index).is_some_and(|npc| npc.active) {
+            return;
+        }
+        // `FieldObj_Xanafalgue` checks `Character_1.curr_y_pos > $100` before
+        // `FieldObj_OnScreenTest` (`ps4.asm:98578-98597`), so it escapes even
+        // when off-screen.
+        if self.wanderers[index].kind == WanderKind::Xanafalgue
+            && driver_pixels.is_some_and(|(_, y)| y > 0x100)
+        {
+            self.tick_xanafalgue_escape(index, map);
+            return;
+        }
+        if !visible {
+            if self.wanderers[index].kind.animates_offscreen() {
+                self.wanderers[index].tick_animation();
+            }
+            return;
+        }
+        self.tick_one(index, map, rolls, party);
     }
 
     fn tick_xanafalgue_escape(&mut self, index: usize, map: &mut FieldMap) {
@@ -668,11 +784,13 @@ impl WanderSet {
         let base = crate::trigger::PixelPos::from_cell(npc.cell);
         let x = base.x + i32::from(npc.offset.x);
         let y = base.y + i32::from(npc.offset.y);
+        self.wanderers[index].step = None;
         if x < 0x1A0 {
             let _ = map.set_npc_active(npc_index, false);
-            self.wanderers[index].step = None;
+            self.wanderers[index].animation = None;
         } else {
             let _ = map.set_npc_pixel_position(npc_index, x - 4, y);
+            self.wanderers[index].tick_animation();
         }
     }
 
@@ -684,12 +802,14 @@ impl WanderSet {
         party: &[Cell],
     ) {
         // Mid-step: advance and land. `FieldObj_GetRandomMove` returns command
-        // 0 while either duration is nonzero, so nothing else happens.
+        // 0 while either duration is nonzero, so nothing else happens;
+        // `FieldObj_NPCMove` returns early and `FieldObj_Animate2` still runs.
         if let Some(step) = self.wanderers[index].step.as_mut() {
             step.progress = step.progress.saturating_add(1);
             if step.progress >= self.wanderers[index].frames.get() {
                 self.wanderers[index].step = None;
             }
+            self.wanderers[index].tick_animation();
             return;
         }
 
@@ -697,6 +817,7 @@ impl WanderSet {
         // `subq.w #1` then `bpl` means a timer of n waits n+1 frames.
         self.wanderers[index].timer -= 1;
         if self.wanderers[index].timer >= 0 {
+            self.wanderers[index].reset_animation_idle();
             return;
         }
 
@@ -710,11 +831,13 @@ impl WanderSet {
         let command = COMMAND_FOR_INDEX[usize::from((roll & 7) as u8)];
 
         let Some(dir) = direction_for_command(command) else {
+            self.wanderers[index].reset_animation_idle();
             return;
         };
 
         let npc_index = self.wanderers[index].npc_index;
         let Some(from) = map.npcs().get(npc_index).map(|npc| npc.cell) else {
+            self.wanderers[index].reset_animation_idle();
             return;
         };
 
@@ -726,14 +849,17 @@ impl WanderSet {
         let (dx, dy) = dir.delta();
         let accepted = self.wanderers[index].leash.accepts(dx as i8, dy as i8);
         if !accepted {
+            self.wanderers[index].reset_animation_idle();
             return;
         }
 
         // Gate 2: terrain, the same blocking set the party uses.
         let Some(to) = map.neighbor(from, dir) else {
+            self.wanderers[index].reset_animation_idle();
             return;
         };
         if map.grid().is_blocking(to) {
+            self.wanderers[index].reset_animation_idle();
             return;
         }
 
@@ -742,9 +868,11 @@ impl WanderSet {
         // occupancy is the same `active && interactable` predicate everything
         // else uses.
         if party.contains(&to) {
+            self.wanderers[index].reset_animation_idle();
             return;
         }
         if map.npc_at(to).is_some_and(|npc| npc.cell != from) {
+            self.wanderers[index].reset_animation_idle();
             return;
         }
 
@@ -762,6 +890,9 @@ impl WanderSet {
             };
             self.wanderers[index].step =
                 (step.progress < self.wanderers[index].frames.get()).then_some(step);
+            self.wanderers[index].tick_animation();
+        } else {
+            self.wanderers[index].reset_animation_idle();
         }
     }
 
@@ -774,15 +905,12 @@ impl WanderSet {
         rolls: &mut impl Rolls,
         party: &[Cell],
         driver_pixels: (i32, i32),
+        visible: bool,
     ) {
         let Some(index) = self.index_of(npc_index) else {
             return;
         };
-        if self.wanderers[index].kind == WanderKind::Xanafalgue && driver_pixels.1 > 0x100 {
-            self.tick_xanafalgue_escape(index, map);
-        } else {
-            self.tick_one(index, map, rolls, party);
-        }
+        self.tick_slot(index, map, rolls, party, Some(driver_pixels), visible);
     }
 }
 

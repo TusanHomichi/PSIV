@@ -711,7 +711,9 @@ impl INode2D for Field {
             audio.start();
         }
         self.audio = Some(audio);
-        self.animation.enter_field(&session);
+        let sheets = rewritten_npcs::CutsceneTemporarySheets(self.cutscene_layer.as_ref());
+        self.animation
+            .enter_field_with_scene(&session, &mut self.presentation.visuals, &sheets);
         self.session = Some(session);
         self.attach_window_line();
 
