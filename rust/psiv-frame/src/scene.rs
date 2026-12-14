@@ -459,8 +459,8 @@ impl SceneVisuals {
         }
     }
 
-    /// Applies one scene presentation op's visual state transitions, matching
-    /// `psiv-godot`'s `cutscene/ops.rs`.
+    /// Updates the field visuals for one scene operation. The shared
+    /// [`crate::presenter::PresentationState`] handles the other scene layers.
     pub fn observe_scene_op(&mut self, op: &psiv_core::SceneOp) {
         use psiv_core::{ActorRef, ObjectOp, PresentationOp, SceneOp};
         match op {

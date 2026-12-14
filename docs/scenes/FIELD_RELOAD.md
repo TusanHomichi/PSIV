@@ -275,11 +275,11 @@ forced fixture nor agreement with the three table overrides removes the
 The shell's fixed 55-frame `SceneEnd` cover, started at `SceneEnded` for every
 high-bit cutscene begun from an interaction, is retired
 (`rust/psiv-godot/src/transitions.rs`, `runtime_events.rs`, `field_visuals.rs`,
-`debug.rs`, `lib.rs`). A zero-returning cutscene's `FieldReload { setup, fade }`
-op now tears the scene presentation down, draws the field map under black and
-starts one `SceneFadeIn` of `setup + fade` frames
-(`rust/psiv-godot/src/cutscene/ops.rs`); `SceneEnded` then only hands control
-back and lifts the letterbox. A scene that does not reload (an event, a
+`debug.rs`, `lib.rs`). When a cutscene returns zero, `FieldReload { setup, fade }` ends the
+scene presentation and restores the field planes under black
+(`rust/psiv-frame/src/presenter/events.rs`). A single `SceneFadeIn` lasts
+`setup + fade` frames (`rust/psiv-frame/src/transitions.rs`). `SceneEnded`
+then hands control back and lifts the letterbox. A scene that does not reload (an event, a
 non-zero return) finishes its presentation at `SceneEnded` as before, with no
 cover. `FlightFieldReload` and `FlightArrivalName` are gone from `SceneOp`;
 the arrival name is `PlaceNameWindow`, read by the session's flight view.

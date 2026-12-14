@@ -1,8 +1,7 @@
 //! Shared engine-independent draw decisions for ordinary scene-created
 //! temporary field objects (`SceneOp::CreateFieldObject`,
-//! `SceneOp::ObjectAnimation`, and `ObjectOp::Spawn`), consumed by both the
-//! Godot shell (`psiv-godot`'s `field_visuals.rs` and `cutscene/ops.rs`) and
-//! the exact software field layer ([`crate::field`]).
+//! `SceneOp::ObjectAnimation`, and `ObjectOp::Spawn`). The live field canvas
+//! and the exact software layer use the same observed [`SceneVisuals`].
 //!
 //! Temporary objects are keyed by their scene slot in
 //! [`SceneVisuals::temporary_draws`], resolved against packed temporary sheets
