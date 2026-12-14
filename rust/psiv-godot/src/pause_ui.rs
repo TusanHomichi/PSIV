@@ -847,7 +847,8 @@ impl Field {
                     if let Some(session) = self.session.as_mut() {
                         session.start_title();
                     }
-                    self.take_down_stage_for_title();
+                    let effects = self.presenter.borrow_mut().take_down_for_title();
+                    self.apply_host_effects(effects);
                     self.play_sound(0xFB);
                     self.show_toast(
                         ToastTone::Info,

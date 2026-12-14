@@ -14,9 +14,6 @@
 //! shadow), [`IndexedArt::texture`] answers `None` and the caller draws the
 //! colours baked into the file.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use godot::classes::image::Format;
 use godot::classes::{Image, ImageTexture};
 use godot::prelude::*;
@@ -25,9 +22,6 @@ use psiv_data::color::{IndexLayout, index_png, is_baked_png};
 
 use crate::pack_assets::PackAssets;
 use psiv_frame::palette::{CramState, IndexedPixels};
-
-/// One [`CramState`] the field and the scene layer read.
-pub(crate) type SharedCram = Rc<RefCell<CramState>>;
 
 /// `rel_path`, an indexed PNG resolved through `assets`, decoded with each
 /// pixel's palette index in red and its transparency in alpha ([`index_png`]).

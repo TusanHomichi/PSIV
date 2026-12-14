@@ -163,6 +163,22 @@ impl ScenePanels {
         self.last_draw = None;
     }
 
+    /// Synchronizes the visible stack with an externally owned [`PanelStack`],
+    /// immediately dropping resident art and reusable surfaces no longer needed
+    /// by `visible`. Returns whether the visible stack changed.
+    pub fn reconcile_visible(&mut self, visible: &[u16]) -> bool {
+        let changed = self.stack.replace_visible(visible);
+        if changed {
+            self.revision += 1;
+            self.resident.retain(|id, _| visible.contains(id));
+            if visible.is_empty() {
+                self.surface = None;
+                self.last_draw = None;
+            }
+        }
+        changed
+    }
+
     /// Visible panel IDs in draw order (bottom to top), as of the last DMA.
     #[must_use]
     pub fn visible(&self) -> &[u16] {
@@ -463,6 +479,29 @@ impl ScenePictureLayer {
         self.last_draw = None;
     }
 
+    /// Synchronizes the visible picture with an externally owned
+    /// [`PicturePlane`], immediately dropping resident art and reusable
+    /// surfaces no longer needed by `visible`. Returns whether visibility
+    /// changed.
+    pub fn reconcile_visible(&mut self, visible: Option<u32>) -> bool {
+        let changed = self.plane.replace_visible(visible);
+        if changed {
+            self.revision += 1;
+            if self
+                .resident
+                .as_ref()
+                .is_some_and(|(id, _)| Some(*id) != visible)
+            {
+                self.resident = None;
+            }
+            if visible.is_none() {
+                self.surface = None;
+                self.last_draw = None;
+            }
+        }
+        changed
+    }
+
     /// Drops resident art and the reusable surface (for pack/mod reloads) while
     /// preserving registered metadata and visibility.
     pub fn invalidate(&mut self) {
@@ -664,6 +703,21 @@ impl OpeningPlane {
         self.resident = None;
         self.surface = None;
         self.last_draw = None;
+    }
+
+    /// Synchronizes opening visibility with externally owned presentation
+    /// state, immediately dropping resident art and reusable surfaces when
+    /// hidden. Returns whether visibility changed.
+    pub fn reconcile_visible(&mut self, visible: bool) -> bool {
+        if self.visible == visible {
+            return false;
+        }
+        if visible {
+            self.begin();
+        } else {
+            self.end();
+        }
+        true
     }
 
     #[must_use]

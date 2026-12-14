@@ -328,6 +328,25 @@ impl Stage {
         )
     }
 
+    /// Re-validates the already-observed stage against `session` without
+    /// mutating `self`, for repeatable clock-free battle rendering from
+    /// [`crate::presenter::PresentationState`].
+    #[must_use]
+    pub(crate) fn observed_battle_snapshot<'a>(
+        &'a self,
+        session: &'a Session,
+        step: &BattleStep,
+        game_over: Option<GameOverFrame>,
+        was_holding: bool,
+    ) -> ObservedBattle<'a> {
+        let phase = self.observed_phase(session, step, game_over, was_holding);
+        ObservedBattle {
+            session,
+            stage: self,
+            phase,
+        }
+    }
+
     /// Validate once, while both the previous state and the observation
     /// that led to this one are available. An old drawable stage alone is
     /// insufficient after a skipped step, a rematch or a rejected update.

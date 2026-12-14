@@ -1,14 +1,19 @@
 //! RunText2 plane text for the opening and staff roll.
+//!
+//! Observed text cells, crawl fade state, flight caption and CRAM live in
+//! `psiv_frame::presenter::PresentationState`. This node only holds Godot
+//! font textures and rasterizes what `&PresentationState` exposes.
 
-use crate::cram_art::{IndexedArt, SharedCram};
+use crate::SharedPresentation;
+use crate::cram_art::IndexedArt;
 use crate::plane::frame_rect;
 use godot::classes::{INode2D, ImageTexture, Node2D};
 use godot::prelude::*;
-use psiv_core::SceneOp;
+use psiv_data::DialogueSet;
 use psiv_data::color::IndexLayout;
-use psiv_data::{DialogueEntry, DialogueSet};
 use psiv_frame::palette::CramState;
-use psiv_frame::text_plane::{Ink, TextPlane};
+use psiv_frame::presenter::PresentationState;
+use psiv_frame::text_plane::Ink;
 
 /// The opening crawl is a separate drawable child so its CRAM text ramp does
 /// not modulate the opaque black/title image behind it. Its coordinates are
@@ -19,11 +24,9 @@ pub(super) struct TextPlaneLayer {
     base: Base<Node2D>,
     font: Option<Gd<ImageTexture>>,
     set: Option<DialogueSet>,
-    plane: TextPlane,
     /// The font on CRAM lines 0-3, one decode shared by the four.
     live_fonts: Vec<IndexedArt>,
-    cram: Option<SharedCram>,
-    flight_caption: Option<String>,
+    presenter: Option<SharedPresentation>,
 }
 
 #[godot_api]
@@ -33,10 +36,8 @@ impl INode2D for TextPlaneLayer {
             base,
             font: None,
             set: None,
-            plane: TextPlane::default(),
             live_fonts: Vec::new(),
-            cram: None,
-            flight_caption: None,
+            presenter: None,
         }
     }
 
@@ -53,25 +54,25 @@ impl INode2D for TextPlaneLayer {
         let Some(set) = self.set.as_ref() else {
             return;
         };
-        let [r, g, b] = self.plane.colour();
+        let Some(presenter) = self.presenter.clone() else {
+            return;
+        };
+        let state = presenter.borrow();
+        let plane = state.text_plane();
+        let cram = state.cram();
+        let [r, g, b] = plane.colour();
         let crawl = Color::from_rgb(r, g, b);
-        let caption = caption_colour(
-            self.cram.as_ref().map(|cram| cram.borrow()).as_deref(),
-            crawl,
-        );
+        let caption = caption_colour(Some(cram), crawl);
         let mut quads = Vec::new();
-        for blit in self.plane.glyphs(set, self.flight_caption.as_deref()) {
+        for blit in plane.glyphs(set, state.flight_caption()) {
             let (texture, colour) = match blit.ink {
                 Ink::Crawl => (font.clone(), crawl),
                 Ink::Caption => (font.clone(), caption),
                 Ink::Line(line) => {
-                    let Some(cram) = self.cram.as_ref() else {
-                        continue;
-                    };
                     let Some(live) = self
                         .live_fonts
                         .get_mut(usize::from(line))
-                        .and_then(|art| art.texture(&cram.borrow()))
+                        .and_then(|art| art.texture(cram))
                     else {
                         continue;
                     };
@@ -80,6 +81,7 @@ impl INode2D for TextPlaneLayer {
             };
             quads.push((texture, frame_rect(blit.dest), frame_rect(blit.src), colour));
         }
+        drop(state);
         for (texture, dest, src, colour) in quads {
             self.base_mut()
                 .draw_texture_rect_region_ex(&texture, dest, src)
@@ -90,15 +92,6 @@ impl INode2D for TextPlaneLayer {
 }
 
 impl TextPlaneLayer {
-    pub(super) fn flight_caption(&mut self, caption: Option<&str>) {
-        if self.flight_caption.as_deref() == caption {
-            return;
-        }
-        self.flight_caption = caption.map(str::to_owned);
-        let visible = self.flight_caption.is_some() || self.plane.is_visible();
-        self.base_mut().set_visible(visible);
-        self.base_mut().queue_redraw();
-    }
     pub(super) fn configure(&mut self, assets: &crate::pack_assets::PackAssets, set: DialogueSet) {
         self.font = assets.load_texture(&set.font.png);
         self.live_fonts =
@@ -108,61 +101,28 @@ impl TextPlaneLayer {
         self.base_mut().set_visible(false);
     }
 
-    pub(super) fn entry(&self, tree_rom_addr: Option<u32>, entry: u16) -> Option<&DialogueEntry> {
-        let set = self.set.as_ref()?;
-        let address = tree_rom_addr?;
-        let tree = set
-            .trees
-            .trees
-            .iter()
-            .find(|tree| tree.rom_address() == Some(address))?;
-        tree.entry(entry)
+    pub(super) fn set_presenter(&mut self, presenter: SharedPresentation) {
+        self.presenter = Some(presenter);
     }
 
-    pub(super) fn draw_entry(&mut self, entry: &DialogueEntry, plane: u32, tile: u32) {
-        if let Err(error) = self.plane.draw_entry(entry, plane, tile) {
-            godot_error!("{error}: {plane:#010x}, {tile:#06x}");
+    /// Reconciles visibility and redraw state from the read-only observed
+    /// presentation state. Returns whether any plane text or flight caption is
+    /// currently visible.
+    pub(super) fn sync_from_presentation(
+        &mut self,
+        state: &PresentationState,
+        dirty: bool,
+    ) -> bool {
+        let visible = state.text_plane().is_visible() || state.flight_caption().is_some();
+        let was_visible = self.base().is_visible();
+        if visible != was_visible {
+            self.base_mut().set_visible(visible);
         }
-        self.refresh();
-    }
-
-    pub(super) fn consume(&mut self, op: &SceneOp) {
-        self.plane.consume(op);
-        if matches!(op, SceneOp::InitVramAndCram | SceneOp::LoadMap { .. }) {
+        if visible != was_visible || (dirty && visible) {
             self.base_mut().set_modulate(Color::WHITE);
-        }
-        self.refresh();
-    }
-
-    pub(super) fn set_cram(&mut self, cram: SharedCram) {
-        self.cram = Some(cram);
-    }
-
-    pub(super) fn refresh(&mut self) {
-        let visible = self.plane.is_visible() || self.flight_caption.is_some();
-        self.base_mut().set_visible(visible);
-        self.base_mut().queue_redraw();
-    }
-
-    pub(super) fn clear(&mut self) {
-        self.plane.clear();
-        self.base_mut().set_modulate(Color::WHITE);
-        self.refresh();
-    }
-
-    pub(super) fn set_colour(&mut self, raw: u16) {
-        self.plane.set_colour(raw);
-        self.base_mut().queue_redraw();
-    }
-
-    pub(super) fn set_fade(&mut self, direction: i8) {
-        self.plane.set_fade(direction);
-    }
-
-    pub(super) fn tick(&mut self) {
-        if self.plane.tick() {
             self.base_mut().queue_redraw();
         }
+        visible
     }
 }
 

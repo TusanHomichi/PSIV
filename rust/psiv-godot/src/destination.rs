@@ -192,11 +192,5 @@ impl Field {
                 screen.set_position(top_left);
             }
         }
-        if let Some(layer) = self.cutscene_layer.as_mut() {
-            let caption = session
-                .and_then(|session| session.flight_view())
-                .and_then(|view| view.caption.as_deref());
-            layer.bind_mut().sync_flight_caption(caption);
-        }
     }
 }

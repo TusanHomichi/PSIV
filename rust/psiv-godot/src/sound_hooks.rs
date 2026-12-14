@@ -22,7 +22,7 @@ impl Field {
     /// Runtime-less debug fixtures retain their separate one-shot cue.
     pub(super) fn save_scene_music(&mut self, id: u8) {
         if self.runtime().is_none() {
-            self.presentation.set_debug_saved_music(id);
+            self.debug_music.set(id);
         }
         godot_print!("scene saved music: {id:#04x}");
     }
@@ -37,7 +37,7 @@ impl Field {
     /// answers `false` when it has none.
     pub(super) fn restore_saved_music(&mut self) -> bool {
         let runtime_saved = self.runtime().map(|runtime| runtime.saved_sound_index());
-        match self.presentation.restore_music_id(runtime_saved) {
+        match self.debug_music.restore_music_id(runtime_saved) {
             MusicRestore::Play(id) => {
                 self.play_sound(id);
                 godot_print!("restored saved music: {id:#04x}");

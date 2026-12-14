@@ -579,16 +579,48 @@ packed temporary sheets:
   so CRAM mutations on unused lines or baked/unlined strips reuse cached frames
   while `cram.live` flips, overlay swaps and `invalidate()` reload cleanly.
 
-Godot calls `FieldCanvas::present_live` with the poses selected for the
-current simulation step. `LiveDraw::Step` orders new temporary slots before
-composition and records them on success. `LiveDraw::Refresh` borrows those
-poses read-only for a camera or viewport change. Neither path advances the
-animation. A stationary cache hit reuses the uploaded texture.
+Godot calls `FieldCanvas::present_live` with immutable borrows of
+`FieldAnimation` and `SceneVisuals` from the shared
+[`PresentationState`](#shared-presentation-observer) for both simulation-step
+uploads and wall-clock camera or viewport refreshes. Pose selection,
+rewritten-NPC playback latching and dynamic temporary-node tie-order slots are
+observed once per step before drawing (`sample_with_scene` / `observe_frame`),
+so draws never mutate animation or order history. A stationary cache hit reuses
+the uploaded texture.
 
 Live draws take a session and history separately, so only their RGBA pixels
 are available. To certify pixels, pass an `AnimatedField` to
 `render_observed_with_scene` or `render_presentation`. The latter also draws
 incomplete scenes and withholds coverage where layer state is uncertain.
+
+### Shared presentation observer
+
+[`psiv_frame::presenter::PresentationState`](../../rust/psiv-frame/src/presenter.rs)
+owns the single per-tick observation boundary shared by `psiv-godot` and
+portable engine-free Rust callers: `FieldAnimation` (with `FieldDisplay` and
+`FieldSpriteOrder`), `SceneVisuals`, `PanelStack`, `PicturePlane`, opening
+visibility, `SceneWindow`, `RedFlash`, `TextPlane`, flight caption, cinema
+letterbox, `CramState` and `battle::stage::Stage`.
+
+Each unpaused step calls `begin_tick` once — returning a linear, non-`Copy`
+`TickToken` — and passes that token and the `Session::frame` output by value
+into `observe_frame` (or `step` for headless callers), returning typed
+`HostEffects` (`HostAudio`, `CameraTarget`, `BattleStep`, letterbox, title and
+diagnostics). Shell pauses and blocking title modals skip `begin_tick`, keeping
+every presentation clock frozen. `observe_frame` owns the retail cross-plane
+rules once: picture `DmaPlanes` blanking the field map, `DialogueSignal::Closed`
+clearing panels only on `DialogueWindow::Standard`, dialogue red-flash
+durations (`ZioEyesRed` = 6 ticks, `SabotageAlarmRedPalette` = 18 ticks),
+single-sample field updates when a battle load closes inside field mode, and
+pre-draw temporary-slot observation. All renders and probes borrow
+`&PresentationState` immutably (`animated_field`, `observed_battle`,
+`FieldCanvas::present_live`, `Stage::draw`, and `reconcile_visible` on lazy
+`ScenePanels`/`ScenePictureLayer`/`OpeningPlane` caches), guaranteeing that
+repeated or skipped draws never advance clocks or mutate observed state while
+preserving strict `Frame::covered` and bounded scene-plane residency.
+
+Run `cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test presenter`
+for the zero-ROM sandbox and synthetic contract checks.
 
 ### Animation at session ticks
 

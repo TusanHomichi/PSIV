@@ -88,15 +88,6 @@ impl Field {
         Some(camera.get_position() - super::retail_surface::SURFACE / 2.0)
     }
 
-    /// The dialogue and debug entry points can start a scene without
-    /// emitting a separate interaction event.
-    pub(super) fn start_scene_display(&mut self, event: u16) {
-        self.set_letterbox(true);
-        let live = self.runtime().is_some_and(|rt| rt.cram().live);
-        self.animation.display.scene_start(event, live);
-        self.sync_transition();
-    }
-
     /// Hands the window this frame's runtime view. The runtime owns the
     /// window's state; the node owns its pixels.
     pub(super) fn sync_dialogue_view(&mut self) {
@@ -110,16 +101,6 @@ impl Field {
         if let Some(window) = self.dialogue.as_mut() {
             window.bind_mut().set_view(view);
         }
-    }
-
-    /// Sync the entry band or uniform hold before setup. Once the runtime
-    /// produces a loaded stage, clear the cover here so the shared battle
-    /// presenter draws its stepped palette.
-    pub(super) fn sync_battle_entry_screen(&mut self) {
-        if let Some(session) = self.session.as_ref() {
-            let _ = self.animation.display.battle_entry(session.runtime());
-        }
-        self.sync_transition();
     }
 
     /// Cinema mode: letterbox bars over the world, under the dialogue box.
@@ -155,14 +136,6 @@ impl Field {
         place_frame_bars(&mut self.letterbox, center, view, aperture);
     }
 
-    /// `InitVramAndCram`, `ClearPlanes` or a scene picture `DmaPlanes` blanks
-    /// the tile planes on hardware; the shell mirrors that in `SceneVisuals`
-    /// so `FieldCanvas` omits the map and overlay planes until a map redraw
-    /// (`prepare_field_map`) restores them.
-    pub(super) fn set_field_map_visible(&mut self, visible: bool) {
-        self.presentation.visuals.set_map_blanked(!visible);
-    }
-
     fn ensure_transition_nodes(&mut self) {
         if !self.transition_nodes.is_empty() {
             return;
@@ -176,7 +149,7 @@ impl Field {
     }
 
     pub(super) fn sync_transition(&mut self) {
-        let Some(transition) = self.animation.display.transition() else {
+        let Some(transition) = self.presenter.borrow().display().transition() else {
             for node in &mut self.transition_nodes {
                 node.set_visible(false);
             }

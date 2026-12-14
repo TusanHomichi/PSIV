@@ -20,7 +20,6 @@ mod picture;
 mod plane;
 
 use self::live::History;
-pub use self::live::LiveDraw;
 
 pub use self::budget::{FieldCanvasAccounting, FieldCanvasBudget};
 pub use self::inspect::{FieldSpriteLookup, FieldSpriteSelector, FieldSpriteSnapshot};
@@ -429,10 +428,7 @@ impl FieldCanvas {
 
     fn render_guarded(&mut self, request: RenderRequest<'_>) -> Result<FieldRender, Unsupported> {
         match self.render_inner(&request) {
-            Ok(outcome) => {
-                request.history.completed(self.sprites());
-                Ok(outcome)
-            }
+            Ok(outcome) => Ok(outcome),
             Err(error) => {
                 self.clear_frame();
                 self.strips.evict_all_to_budget(self.budget);
@@ -578,16 +574,7 @@ impl FieldCanvas {
             }
         };
 
-        let mut order = animation.map(FieldAnimation::sprite_order).cloned();
-        if matches!(history, History::Live(LiveDraw::Step(_)))
-            && let Some(order) = &mut order
-        {
-            for sprite in &sprites {
-                if let Some(slot) = sprite.object.temporary_slot() {
-                    order.ensure_temporary_node(slot);
-                }
-            }
-        }
+        let order = animation.map(FieldAnimation::sprite_order).cloned();
         let mut sprite_palette = [None; 4];
         if cram.live {
             for sprite in &sprites {

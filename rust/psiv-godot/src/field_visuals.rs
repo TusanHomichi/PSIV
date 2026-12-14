@@ -30,12 +30,11 @@ impl Field {
 }
 
 impl Field {
-    /// Restores field planes and reports any runtime map-effect diagnostics on
-    /// map entry, refresh, scene reload, or hot-reload. Actual map picture,
-    /// belt and sprite decoding lives in `psiv_frame::field::FieldCanvas`.
+    /// Reports any runtime map-effect diagnostics on map entry, refresh, scene
+    /// reload, or hot-reload. Field plane restoration already ran in
+    /// [`psiv_frame::presenter::PresentationState`].
     pub(crate) fn prepare_field_map(&mut self) {
         self.sync_leader_char();
-        self.presentation.visuals.restore_field_planes();
         let Some(runtime) = self.session.as_ref().map(Session::runtime) else {
             return;
         };
@@ -65,31 +64,11 @@ impl Field {
         }
     }
 
-    /// Per-simulation observation: samples party/NPC poses and latches
-    /// rewritten NPC playback start ticks once per simulation step.
-    pub(super) fn sample_field(&mut self, input: Option<psiv_core::Input>) {
-        if let Some(session) = self.session.as_ref() {
-            self.animation.sample_with_scene(
-                session,
-                input,
-                &mut self.presentation.visuals,
-                &self.temporary_sheets,
-            );
-        }
-    }
-
-    /// Syncs CRAM, camera, `FieldCanvas` upload, letterbox and transitions for
-    /// the current simulation step.
+    /// Syncs credits, camera, `FieldCanvas` upload, letterbox and transitions
+    /// for the current observed simulation step.
     pub(super) fn sync_visuals(&mut self) {
-        self.sync_cram();
         self.sync_leader_char();
-        if let Some(layer) = self.cutscene_layer.as_mut() {
-            let credits = self
-                .session
-                .as_ref()
-                .and_then(|session| session.runtime().ending_credits());
-            layer.bind_mut().sync_credits(credits);
-        }
+        self.sync_credits_view();
         let Some(camera_position) = self.runtime().map(|rt| rt.camera().position()) else {
             return;
         };
@@ -102,33 +81,56 @@ impl Field {
         self.sync_transition();
     }
 
-    /// Copies the runtime's CRAM model into the shared live palette
-    /// (`cram_art`) for scene panels/opening/credits, window line shaders, and
-    /// the VDP backdrop clear colour. `FieldCanvas` reads `Runtime::cram`
-    /// directly when compositing the field surface.
-    fn sync_cram(&mut self) {
-        let Some(runtime) = self.session.as_ref().map(Session::runtime) else {
+    pub(super) fn sync_credits_view(&mut self) {
+        if let Some(layer) = self.cutscene_layer.as_mut() {
+            let credits = self
+                .session
+                .as_ref()
+                .and_then(|session| session.runtime().ending_credits());
+            layer.bind_mut().sync_credits(credits);
+        }
+    }
+
+    /// Reconciles Godot's VDP backdrop clear colour and native window-line
+    /// materials with the observed [`psiv_frame::palette::CramState`] on
+    /// [`Field::presenter`].
+    pub(super) fn sync_cram_gpu(&mut self, changed: bool) {
+        if !changed {
             return;
-        };
-        let view = runtime.cram();
-        let (live, words, revision) = (view.live, view.words, view.revision);
-        let changed = self.cram.borrow_mut().update(live, &words, revision);
-        if changed {
-            if let Some(layer) = self.cutscene_layer.as_mut() {
-                layer.bind_mut().palette_changed();
-            }
-            // The VDP's backdrop is CRAM word 0 (register 7 `$8700`: palette
-            // 0, colour 0, `ps4.asm:86053`): it shows wherever no plane or
-            // sprite pixel does, so a tone or a fade reaches it too. With no
-            // live palette it stays the project's black.
-            let [r, g, b] = if live {
-                psiv_data::color::cram_rgb(words[0])
+        }
+        let backdrop = {
+            let state = self.presenter.borrow();
+            let cram = state.cram();
+            if cram.live() {
+                psiv_data::color::cram_rgb(cram.words()[0])
             } else {
                 [0, 0, 0]
-            };
-            godot::classes::RenderingServer::singleton()
-                .set_default_clear_color(Color::from_rgba8(r, g, b, 255));
-            self.apply_window_line();
+            }
+        };
+        let [r, g, b] = backdrop;
+        godot::classes::RenderingServer::singleton()
+            .set_default_clear_color(Color::from_rgba8(r, g, b, 255));
+        self.apply_window_line();
+    }
+
+    /// Reconciles [`CutsceneLayer`] and [`TextPlaneLayer`] against the
+    /// immutable observed [`psiv_frame::presenter::PresentationState`].
+    pub(super) fn sync_cutscene_layer(
+        &mut self,
+        cram_changed: bool,
+        text_changed: bool,
+        palette_refresh: bool,
+        cutscene_changed: bool,
+    ) {
+        let state = self.presenter.borrow();
+        if let Some(layer) = self.cutscene_layer.as_mut() {
+            layer.bind_mut().sync_from_presentation(
+                &state,
+                cram_changed,
+                text_changed,
+                palette_refresh,
+                cutscene_changed,
+            );
         }
     }
 
@@ -188,7 +190,8 @@ impl Field {
         };
         let data = runtime.data();
         let baked = data.scene_palettes().words(WINDOW_LINE_ROM).unwrap_or(&[]);
-        let cram = self.cram.borrow();
+        let state = self.presenter.borrow();
+        let cram = state.cram();
         for (line, material) in self.window_line.materials.iter_mut().enumerate() {
             let Some(material) = material.as_mut() else {
                 continue;

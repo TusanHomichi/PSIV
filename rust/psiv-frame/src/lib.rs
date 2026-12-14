@@ -19,6 +19,9 @@
 //! - [`software`]: the rasterizer for the title, observed field, observed
 //!   battle and dialogue, with explicit coverage for the parts it can draw,
 //! - [`palette`]: shared CRAM line history and indexed RGBA8 recolouring;
+//! - [`presenter`]: single per-tick [`presenter::PresentationState`] observer
+//!   consuming [`psiv_runtime::Session::frame`] once with linear
+//!   [`presenter::TickToken`] enforcement and clock-free read-only draw borrows;
 //! - [`scene`]: temporary actors, scene visibility, art, dialogue selection,
 //!   generic scene window and reusable scene panel/picture/opening planes;
 //! - [`map`]: the field map layer, the map's pictures at the camera through
@@ -56,6 +59,7 @@ pub mod map;
 pub mod menu_font;
 pub mod overview;
 pub mod palette;
+pub mod presenter;
 pub mod scene;
 pub mod software;
 pub mod sprites;

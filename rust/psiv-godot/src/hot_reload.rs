@@ -421,8 +421,6 @@ impl Field {
         let credits_assets = new_session.runtime().data().ending_credits().cloned();
 
         self.pack_assets = PackAssets::new(mod_boot.overlay);
-        self.temporary_sheets =
-            crate::field_canvas::load_temporary_sheets(self.pack_assets.overlay());
         self.field_plane.invalidate();
         if let Some(audio) = self.audio.as_mut() {
             audio.reload(
@@ -462,40 +460,51 @@ impl Field {
             camp.bind_mut().sync(None);
         }
         if let Some(battle_screen) = self.battle_screen.as_mut() {
-            battle_screen
-                .bind_mut()
-                .configure(&self.pack_assets, &set, startup.command_art);
+            battle_screen.bind_mut().hide_display();
+        }
+
+        let stage = self.load_battle_stage(&set, &startup.command_art);
+        let reload_effects = self.presenter.borrow_mut().reload_pack(
+            &new_session,
+            on_title,
+            self.pack_assets.overlay(),
+            stage,
+        );
+        for error in &reload_effects.errors {
+            godot_error!("{error}");
         }
 
         if let Some(mut old_cutscene) = self.cutscene_layer.take() {
             old_cutscene.queue_free();
         }
         let mut cutscene_layer = CutsceneLayer::new_alloc();
-        cutscene_layer.bind_mut().configure(&self.pack_assets, &set);
+        {
+            let mut state = self.presenter.borrow_mut();
+            cutscene_layer
+                .bind_mut()
+                .configure(&self.pack_assets, &set, state.scene_window_mut());
+        }
         if let Some(assets) = credits_assets.as_ref() {
             cutscene_layer
                 .bind_mut()
                 .configure_credits(assets, &self.pack_assets, &set.font);
         }
-        cutscene_layer.bind_mut().set_cram(Rc::clone(&self.cram));
+        cutscene_layer
+            .bind_mut()
+            .set_presenter(Rc::clone(&self.presenter));
         self.base_mut().add_child(&cutscene_layer);
         self.cutscene_layer = Some(cutscene_layer);
 
-        self.presentation.visuals.reload_field_objects();
-        self.presentation.reset_scene();
-        self.set_letterbox(false);
+        self.set_letterbox(reload_effects.letterbox);
 
         let watch_roots = watch_roots_for_source(&mod_boot.source);
         self.mod_title_state = Some(title_state);
-        if !on_title {
-            self.animation.reload_field_with_scene(
-                &new_session,
-                &mut self.presentation.visuals,
-                &self.temporary_sheets,
-            );
-        }
         self.session = Some(new_session);
         let _ = self.hot_reload.sync_watch_roots(&watch_roots);
+
+        self.sync_cram_gpu(true);
+        self.sync_cutscene_layer(true, true, false, true);
+        self.sync_transition();
 
         if on_title {
             if let Some(screen) = self.title.take() {

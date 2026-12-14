@@ -242,8 +242,10 @@ pub trait TemporarySheetLookup {
     fn lookup_temporary_sheet(&self, object_id: u16, art_tile: u16) -> Option<Self::Sheet<'_>>;
 }
 
-/// Latches rewritten map NPC playback start ticks for one observed field step,
-/// shared by [`FieldAnimation`] observation and `psiv-godot`.
+/// Latches rewritten map NPC playback start ticks and records dynamic
+/// temporary-node tie-order slots for one observed field step, shared by
+/// [`FieldAnimation`] observation, [`crate::presenter::PresentationState`] and
+/// `psiv-godot`.
 ///
 /// Honors hidden-screen policy (no latching on title, battle, battle-entry
 /// loading, or game-over screens), drawn temporary-object slot precedence,
@@ -252,7 +254,7 @@ pub trait TemporarySheetLookup {
 /// during drawing or readback.
 pub(crate) fn observe_rewritten_npcs(
     session: &Session,
-    animation: &FieldAnimation,
+    animation: &mut FieldAnimation,
     visuals: &mut SceneVisuals,
     sheets: &impl TemporarySheetLookup,
 ) {
@@ -265,6 +267,7 @@ pub(crate) fn observe_rewritten_npcs(
         return;
     }
     let mut claimed_temporary_slots = BTreeSet::new();
+    let mut temporary_slots_in_order = Vec::new();
     {
         let ctx = TemporaryContext {
             visuals,
@@ -280,11 +283,13 @@ pub(crate) fn observe_rewritten_npcs(
         ) {
             if let TemporaryDecision::Draw(draw) = decision {
                 claimed_temporary_slots.insert(draw.slot);
+                temporary_slots_in_order.push(draw.slot);
             }
         }
     }
 
     let mut active_playback = Vec::new();
+    let mut active_rewritten_slots = Vec::new();
     for npc in rewritten_npcs(runtime, visuals, |slot| {
         claimed_temporary_slots.contains(&slot)
     }) {
@@ -296,12 +301,13 @@ pub(crate) fn observe_rewritten_npcs(
         {
             continue;
         }
-        if spec
-            .playback_sequence()
-            .is_some_and(|name| spec.sequences().contains_key(name))
-        {
+        if let Some(name) = spec.playback_sequence() {
+            if !spec.sequences().contains_key(name) {
+                continue;
+            }
             active_playback.push((npc.slot, npc.object_id, npc.art_tile));
         }
+        active_rewritten_slots.push(npc.slot);
     }
 
     let mut shadowed_same = BTreeSet::new();
@@ -318,6 +324,44 @@ pub(crate) fn observe_rewritten_npcs(
     }
 
     visuals.sync_rewritten_starts(&active_playback, &shadowed_same, animation.tick());
+
+    // Record dynamic temporary-node tie-order ranks during observation (never
+    // during draws) in the exact placement order of `sprites_in_viewport`:
+    // temporary objects, then rewritten map NPCs, then Eclipse Torch flames.
+    let non_field_overlay = session.destination_view().is_some()
+        || session.world_map_view().is_some()
+        || session
+            .flight_view()
+            .is_some_and(|flight| flight.caption.is_some() || flight.arrival.is_none());
+    let field_visible =
+        crate::sprites::FieldSpriteVisibility::resolve(runtime, Some(visuals)).field;
+    if !non_field_overlay && field_visible {
+        let mut custom_slots = claimed_temporary_slots;
+        for slot in temporary_slots_in_order {
+            animation.observe_temporary_node(slot);
+        }
+        for slot in active_rewritten_slots {
+            custom_slots.insert(slot);
+            animation.observe_temporary_node(slot);
+        }
+        for draw in eclipse_torch_draws(runtime.eclipse_torch_objects()) {
+            if custom_slots.contains(&draw.slot) {
+                continue;
+            }
+            let Some(spec) = sheets.lookup_temporary_sheet(draw.object_id, draw.art_tile) else {
+                continue;
+            };
+            if let Some((rom_addr, tile)) = spec.load_art()
+                && !visuals.art_loaded(rom_addr, tile)
+            {
+                continue;
+            }
+            if eclipse_torch_frame(spec.sequences(), &draw).is_some() {
+                custom_slots.insert(draw.slot);
+                animation.observe_temporary_node(draw.slot);
+            }
+        }
+    }
 }
 
 /// Synthetic sheet key for a packed temporary sheet `(object_id, art_tile)`.

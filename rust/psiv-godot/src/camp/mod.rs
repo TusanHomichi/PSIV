@@ -5,7 +5,7 @@ use crate::plane::{MenuTexture, init_overlay_node, sheet};
 use godot::classes::{INode2D, Node2D};
 use godot::prelude::*;
 use psiv_frame::camp::{CampChrome, CampMenu as CampArt};
-use psiv_runtime::{CampView, Frame, FrameMode};
+use psiv_runtime::CampView;
 use std::rc::Rc;
 
 pub(crate) fn load_chrome(
@@ -138,36 +138,6 @@ impl CampMenu {
 }
 
 impl Field {
-    /// Presents a frame the shop or the camp owned: a camp command's events and
-    /// sound first, then the tick's own events, then the window the session
-    /// shows now. Nothing here decides anything; the session already did.
-    pub(crate) fn present_menu_frame(&mut self, frame: Frame) {
-        debug_assert!(frame.mode != FrameMode::Field);
-        self.process_events(frame.menu_events);
-        if let Some(sound) = frame.sound {
-            godot_print!("camp SFX dispatch: {sound:#04x}");
-            self.play_sound(sound);
-        }
-        self.present_routed(&frame.routed);
-        self.process_events(frame.events);
-        // The camp's SAVE wrote its slot inside the session, which owns the
-        // run's save directory; a failed write is the frame's one report, so
-        // the shell logs it exactly as it logged its own attempt before.
-        if let Some(failure) = frame.camp_save_error {
-            godot_error!(
-                "camp: save slot {} failed: {}",
-                failure.slot + 1,
-                failure.error
-            );
-        }
-        self.present_shop();
-        self.present_camp();
-        self.present_destination();
-        self.present_world_map();
-        self.sample_field(None);
-        self.sync_visuals();
-    }
-
     /// Hands the camp node what the session shows, and places it.
     pub(crate) fn present_camp(&mut self) {
         let view = self

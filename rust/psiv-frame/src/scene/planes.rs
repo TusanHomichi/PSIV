@@ -90,6 +90,15 @@ impl PicturePlane {
     pub fn clear(&mut self) {
         *self = Self::default();
     }
+
+    pub(crate) fn replace_visible(&mut self, visible: Option<u32>) -> bool {
+        let changed = self.visible != visible;
+        if changed {
+            self.staged = visible;
+            self.visible = visible;
+        }
+        changed
+    }
 }
 
 /// Retail panel backup stack and its DMA-visible snapshot.
@@ -132,6 +141,17 @@ impl PanelStack {
     pub fn clear(&mut self) {
         self.staged.clear();
         self.visible.clear();
+    }
+
+    pub(crate) fn replace_visible(&mut self, visible: &[u16]) -> bool {
+        let changed = self.visible.as_slice() != visible;
+        if changed {
+            self.staged.clear();
+            self.staged.extend_from_slice(visible);
+            self.visible.clear();
+            self.visible.extend_from_slice(visible);
+        }
+        changed
     }
 }
 
