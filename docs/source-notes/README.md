@@ -770,6 +770,36 @@ agility and dexterity, and enemy paralysis clearing each turn.
     probes and 14,364 extended cases. The aligned comparison now matches
     112 of 120 audible records in each mode, including `$B1`. The shipped
     timing comparison gave the same results at both sample rates.
+  - [Envelope rates](https://github.com/TusanHomichi/opn2/pull/3) apply
+    the same delay to key scaling, second decay and release as to attack
+    and first decay. A key-on that overtakes an earlier write to `$50`
+    carries its attack rate and key scaling. Both chip modes matched
+    6,048 aligned synthetic cases apiece. The aligned comparison gained
+    `$89`, `$9B` and `$A0`, bringing it to 115 of 120 audible records per
+    mode. No previous exact match was lost. The shipped write timing
+    differs from the aligned test. At native rate, reported STFT error
+    on `$BF` fell by 0.01 dB in discrete mode and 0.02 dB in CMOS mode.
+  - [Detune and AM](https://github.com/TusanHomichi/opn2/pull/4) take
+    effect at operator slot 14 for detune and AM enable, and slot 8 for
+    AM sensitivity. Both chip modes matched all 672 detune and 48 AM
+    cases. In each mode 179 more of 3,000 synthetic voice rewrites
+    matched exactly, with no losses. The aligned comparison gained
+    `$BF` in both modes (116 of 120 audible records). At normal write
+    timing, all 122 records kept the same measurements at native rate
+    and 44.1 kHz in both modes.
+  - [Envelope key code](https://github.com/TusanHomichi/opn2/pull/5)
+    follows pitch by one native sample. A key-on that arrives first
+    carries the pitch committed at its register write. Both modes matched
+    all 1,863 pitch probes and 3,456 rate sweeps. With writes aligned,
+    `$AF`, `$B2`, `$E9` and `$EC` now match too. Both stereo channels of
+    all 122 records (120 audible) were sample-exact in each mode.
+    Compared with the detune and AM revision at the original write
+    times, only `$9A` and `$CA` changed in the reported measurements.
+    At native rate, STFT error fell by 0.01 dB
+    on `$9A` in discrete mode. At 44.1 kHz in both modes, STFT error
+    fell by 0.01 dB on `$CA` and spectral correlation fell by 0.0002.
+    Synthetic tests still show mismatches on sustain-level changes and
+    on 10 of 3,000 complete voice rewrites in discrete mode (9 in CMOS).
 
 - **Mods on reborn-kit, pack format 5 (2026-12-11, #885).** Mod loading, the
   load order, where saves go and `settings.json` persistence run on
