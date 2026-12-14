@@ -124,9 +124,8 @@ impl<'a> MapPlan<'a> {
         let base = self.validate(frame, belts)?;
         let load_plane = |plane: MapPlane<'_>| -> Result<MapPicture, ArtError> {
             let active = plane.picture(frame)?;
-            // Match `psiv-godot`'s `field_map.rs`: the plane's primary picture
-            // decides indexed vs baked, and every art-cycle frame and layout
-            // patch atlas for that plane must follow the same colour mode.
+            // The primary picture sets the colour mode for all frames and
+            // patch atlases on this plane.
             let (mut image, plane_indexed) = if active == plane.name {
                 let image = read(plane.name, live)?;
                 let indexed = image.is_indexed();
@@ -237,19 +236,23 @@ impl TileAtlas {
         })
     }
 
-    pub(crate) fn resolve_blits(
+    pub(crate) fn edge(&self) -> u32 {
+        self.edge
+    }
+
+    pub(crate) fn resolve_blits_for_dims(
         &self,
-        target: &MapPicture,
-        atlas: &MapPicture,
+        target_dims: (usize, usize),
+        atlas_dims: (usize, usize),
         writes: &[(u32, u32, u32)],
     ) -> Result<Vec<TileBlit>, ArtError> {
         let mut blits = Vec::with_capacity(writes.len());
         for &write in writes {
             let blit = self.resolve(write)?;
-            if (blit.source_x + blit.edge) as usize > atlas.width()
-                || blit.edge as usize > atlas.height()
-                || (blit.x + blit.edge) as usize > target.width()
-                || (blit.y + blit.edge) as usize > target.height()
+            if (blit.source_x + blit.edge) as usize > atlas_dims.0
+                || blit.edge as usize > atlas_dims.1
+                || (blit.x + blit.edge) as usize > target_dims.0
+                || (blit.y + blit.edge) as usize > target_dims.1
             {
                 return Err(ArtError(format!(
                     "patch tile {} outside its picture",
@@ -259,6 +262,19 @@ impl TileAtlas {
             blits.push(blit);
         }
         Ok(blits)
+    }
+
+    pub(crate) fn resolve_blits(
+        &self,
+        target: &MapPicture,
+        atlas: &MapPicture,
+        writes: &[(u32, u32, u32)],
+    ) -> Result<Vec<TileBlit>, ArtError> {
+        self.resolve_blits_for_dims(
+            (target.width(), target.height()),
+            (atlas.width(), atlas.height()),
+            writes,
+        )
     }
 
     /// Replaces `writes`' tiles on `image` with pixels from `atlas`, overwriting

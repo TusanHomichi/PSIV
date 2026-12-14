@@ -4,7 +4,7 @@ use psiv_core::CameraPlane;
 use psiv_data::{GameData, PackOverlay};
 use psiv_frame::animation::FieldAnimation;
 use psiv_frame::field::actors::TemporarySheets;
-use psiv_frame::field::{FieldCanvas, FieldObject, FieldViewport};
+use psiv_frame::field::{FieldCanvas, FieldObject, FieldViewport, LiveDraw};
 use psiv_frame::scene::SceneVisuals;
 use psiv_frame::software::Unsupported;
 use psiv_frame::{Coverage, HEIGHT, Rect, WIDTH};
@@ -569,9 +569,31 @@ fn interrupted_scenes_fallback_npcs_and_ties_preserve_strict_refusals() {
         "strict verification keeps exact uncover zeroing"
     );
 
-    // Observing the temporary node's allocation proves the tie order and
-    // restores strict coverage in live presentation too.
-    animation.observe_temporary_node(9);
+    // Refreshes must not register slots. A simulation draw resolves the tie
+    // on its first pass and the next refresh reuses that image.
+    let before = animation.sprite_order().clone();
+    let mut surface = FieldCanvas::new();
+    let draw = |surface: &mut FieldCanvas, draw: LiveDraw<'_>| {
+        surface
+            .present_live(&session, draw, &scene, &overlay, vp, None)
+            .unwrap()
+    };
+    draw(&mut surface, LiveDraw::Refresh(&animation));
+    assert_eq!(animation.sprite_order(), &before);
+    assert_eq!(surface.rgba(), live_canvas.rgba());
+    let draws = surface.stats().frame_redraws;
+    assert!(draw(&mut surface, LiveDraw::Step(&mut animation)).redrawn);
+    assert_ne!(animation.sprite_order(), &before);
+    let after = animation.sprite_order().clone();
+    assert!(!draw(&mut surface, LiveDraw::Refresh(&animation)).redrawn);
+    assert!(!draw(&mut surface, LiveDraw::Step(&mut animation)).redrawn);
+    assert_eq!(surface.stats().frame_redraws, draws + 1);
+    assert_eq!(animation.sprite_order(), &after);
+    assert!(
+        surface.covered(leader_rect).is_err(),
+        "unbound poses cannot certify pixels"
+    );
+
     let proven = animation.sample(&session, None);
     live_canvas
         .render_presentation(&proven, &scene, &overlay, vp)
@@ -579,6 +601,7 @@ fn interrupted_scenes_fallback_npcs_and_ties_preserve_strict_refusals() {
     live_canvas
         .covered(leader_rect)
         .expect("observed temporary node tie restores strict coverage");
+    assert_eq!(surface.rgba(), live_canvas.rgba());
     assert_eq!(
         live_canvas.to_layer().as_ref(),
         Some(&proven.field_layer_with_scene(&scene, &overlay).unwrap())

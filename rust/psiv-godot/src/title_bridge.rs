@@ -284,14 +284,15 @@ impl Field {
         self.presentation.visuals.reload_field_objects();
         self.presentation.reset_scene();
         if let Some(session) = self.session.as_ref() {
-            let sheets =
-                crate::rewritten_npcs::CutsceneTemporarySheets(self.cutscene_layer.as_ref());
-            self.animation
-                .enter_field_with_scene(session, &mut self.presentation.visuals, &sheets);
+            self.animation.enter_field_with_scene(
+                session,
+                &mut self.presentation.visuals,
+                &self.temporary_sheets,
+            );
         }
         match entry {
             TitleEntry::Started { event_started } => {
-                self.load_map_visuals();
+                self.prepare_field_map();
                 self.sync_visuals();
                 if event_started {
                     godot_print!("title: START — new game, firing Event_GameStart");
@@ -313,11 +314,12 @@ impl Field {
             }
             TitleEntry::Continued { slot } => {
                 godot_print!("title: CONTINUE loaded slot {}", slot + 1);
-                self.load_map_visuals();
+                self.prepare_field_map();
                 self.play_map_music();
                 self.sync_visuals();
             }
         }
+        self.snap_smooth_camera();
         self.sync_transition();
         // A later game over builds a new title. Release the old nodes instead
         // of accumulating hidden copies.
@@ -393,6 +395,7 @@ impl Field {
             screen.bind_mut().release_stage();
         }
         self.battle_field_visibility = None;
+        self.field_plane.invalidate();
         self.presentation.visuals.reload_field_objects();
         self.presentation.reset_scene();
         if let Some(board) = self.job_board.as_mut() {

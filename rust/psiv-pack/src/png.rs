@@ -7,7 +7,7 @@
 //! PNG matches the Python builder's by [`image_sha256`], taken over what the
 //! file decodes to, never by the file's own SHA-256.
 
-use std::io::{BufWriter, Read as _, Write as _};
+use std::io::{BufWriter, Write as _};
 
 use flate2::Compression;
 use flate2::read::ZlibDecoder;
@@ -276,60 +276,120 @@ fn filtered_size(stride: usize, height: usize) -> Result<usize, PngError> {
         .ok_or_else(|| PngError(format!("{height} rows of {stride} bytes are too many")))
 }
 
-fn unfilter(raw: &[u8], stride: usize, height: usize, bpp: usize) -> Result<Vec<u8>, PngError> {
-    let expected = filtered_size(stride, height)?;
-    if raw.len() != expected {
-        return Err(PngError(format!(
-            "IDAT inflates to {} bytes, expected {expected} ({height} rows of 1 + {stride})",
-            raw.len(),
-        )));
-    }
-    let mut out = vec![0u8; stride * height];
-    let zero = vec![0u8; stride];
-    for y in 0..height {
-        let line = &raw[y * (stride + 1)..(y + 1) * (stride + 1)];
-        let (before, rest) = out.split_at_mut(y * stride);
-        let previous: &[u8] = if y == 0 {
-            &zero
-        } else {
-            &before[(y - 1) * stride..]
-        };
-        let row = &mut rest[..stride];
-        row.copy_from_slice(&line[1..]);
-        match line[0] {
-            0 => {}
-            1 => {
-                for x in bpp..stride {
-                    row[x] = row[x].wrapping_add(row[x - bpp]);
-                }
-            }
-            2 => {
-                for x in 0..stride {
-                    row[x] = row[x].wrapping_add(previous[x]);
-                }
-            }
-            3 => {
-                for x in 0..stride {
-                    let left = if x >= bpp { row[x - bpp] } else { 0 };
-                    let mean = ((u16::from(left) + u16::from(previous[x])) >> 1) as u8;
-                    row[x] = row[x].wrapping_add(mean);
-                }
-            }
-            4 => {
-                for x in 0..stride {
-                    let left = if x >= bpp { row[x - bpp] } else { 0 };
-                    let corner = if x >= bpp { previous[x - bpp] } else { 0 };
-                    row[x] = row[x].wrapping_add(paeth(left, previous[x], corner));
-                }
-            }
-            kind => {
-                return Err(PngError(format!(
-                    "Scanline {y} has filter type {kind}, not 0-4"
-                )));
+fn unfilter_row(
+    filter: u8,
+    row: &mut [u8],
+    previous: &[u8],
+    bpp: usize,
+    y: usize,
+) -> Result<(), PngError> {
+    let stride = row.len();
+    match filter {
+        0 => {}
+        1 => {
+            for x in bpp..stride {
+                row[x] = row[x].wrapping_add(row[x - bpp]);
             }
         }
+        2 => {
+            for x in 0..stride {
+                row[x] = row[x].wrapping_add(previous[x]);
+            }
+        }
+        3 => {
+            for x in 0..stride {
+                let left = if x >= bpp { row[x - bpp] } else { 0 };
+                let mean = ((u16::from(left) + u16::from(previous[x])) >> 1) as u8;
+                row[x] = row[x].wrapping_add(mean);
+            }
+        }
+        4 => {
+            for x in 0..stride {
+                let left = if x >= bpp { row[x - bpp] } else { 0 };
+                let corner = if x >= bpp { previous[x - bpp] } else { 0 };
+                row[x] = row[x].wrapping_add(paeth(left, previous[x], corner));
+            }
+        }
+        kind => {
+            return Err(PngError(format!(
+                "Scanline {y} has filter type {kind}, not 0-4"
+            )));
+        }
     }
-    Ok(out)
+    Ok(())
+}
+
+fn bpp_for_colour(colour: u8) -> usize {
+    match colour {
+        0 | 3 => 1,
+        2 => 3,
+        4 => 2,
+        6 => 4,
+        _ => 0,
+    }
+}
+
+struct IdatReader<'a> {
+    data: &'a [u8],
+    slices: &'a [(usize, usize)],
+    index: usize,
+    offset: usize,
+}
+
+impl<'a> IdatReader<'a> {
+    fn new(data: &'a [u8], slices: &'a [(usize, usize)]) -> Self {
+        Self {
+            data,
+            slices,
+            index: 0,
+            offset: 0,
+        }
+    }
+}
+
+impl std::io::Read for IdatReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        while let Some(&(start, end)) = self.slices.get(self.index) {
+            let chunk = &self.data[start + self.offset..end];
+            if chunk.is_empty() {
+                self.index += 1;
+                self.offset = 0;
+                continue;
+            }
+            let n = chunk.len().min(buf.len());
+            buf[..n].copy_from_slice(&chunk[..n]);
+            self.offset += n;
+            return Ok(n);
+        }
+        Ok(0)
+    }
+}
+
+fn read_fill(reader: &mut impl std::io::Read, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        match reader.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(filled)
+}
+
+/// Parsed PNG header and palette/transparency chunks before streaming rows.
+/// 8-bit, non-interlaced images only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Header<'a> {
+    /// The IHDR payload, 13 bytes.
+    pub header: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+    /// The colour type: 0 grey, 2 RGB, 3 indexed, 4 grey and alpha, 6 RGBA.
+    pub colour: u8,
+    pub plte: &'a [u8],
+    pub trns: &'a [u8],
 }
 
 /// A PNG file's image: its IHDR, its PLTE and tRNS payloads (empty when
@@ -347,8 +407,15 @@ pub struct Image<'a> {
     pub pixels: Vec<u8>,
 }
 
-/// Decode a PNG file, checking every chunk's CRC.
-pub fn decode(data: &[u8]) -> Result<Image<'_>, PngError> {
+struct ParsedChunks<'a> {
+    header: Header<'a>,
+    bpp: usize,
+    stride: usize,
+    expected: usize,
+    idat_slices: Vec<(usize, usize)>,
+}
+
+fn parse_chunks(data: &[u8]) -> Result<ParsedChunks<'_>, PngError> {
     if data.len() < 8 || &data[..8] != SIGNATURE {
         return Err(PngError("missing PNG signature".into()));
     }
@@ -356,7 +423,7 @@ pub fn decode(data: &[u8]) -> Result<Image<'_>, PngError> {
     let mut header: Option<&[u8]> = None;
     let mut plte: &[u8] = b"";
     let mut trns: &[u8] = b"";
-    let mut compressed = Vec::new();
+    let mut idat_slices = Vec::new();
     while pos < data.len() {
         if pos + 12 > data.len() {
             return Err(PngError(format!("truncated chunk at byte {pos}")));
@@ -367,17 +434,19 @@ pub fn decode(data: &[u8]) -> Result<Image<'_>, PngError> {
         if end > data.len() {
             return Err(PngError(format!("truncated chunk at byte {pos}")));
         }
-        let payload = &data[pos + 8..pos + 8 + length];
+        let payload_start = pos + 8;
+        let payload_end = payload_start + length;
+        let payload = &data[payload_start..payload_end];
         let mut crc = flate2::Crc::new();
         crc.update(kind);
         crc.update(payload);
-        if crc.sum().to_be_bytes() != data[pos + 8 + length..end] {
+        if crc.sum().to_be_bytes() != data[payload_end..end] {
             return Err(PngError(format!("chunk at byte {pos} fails its CRC")));
         }
         pos = end;
         match kind {
             b"IHDR" => header = Some(payload),
-            b"IDAT" => compressed.extend_from_slice(payload),
+            b"IDAT" => idat_slices.push((payload_start, payload_end)),
             b"PLTE" => plte = payload,
             b"tRNS" => trns = payload,
             b"IEND" => break,
@@ -390,13 +459,7 @@ pub fn decode(data: &[u8]) -> Result<Image<'_>, PngError> {
     let width = u32::from_be_bytes(header[0..4].try_into().unwrap()) as usize;
     let height = u32::from_be_bytes(header[4..8].try_into().unwrap()) as usize;
     let (depth, colour, interlace) = (header[8], header[9], header[12]);
-    let bpp = match colour {
-        0 | 3 => 1,
-        2 => 3,
-        4 => 2,
-        6 => 4,
-        _ => 0,
-    };
+    let bpp = bpp_for_colour(colour);
     if depth != 8 || bpp == 0 || interlace != 0 {
         return Err(PngError(format!(
             "only 8-bit non-interlaced images decode, not depth {depth} \
@@ -406,22 +469,112 @@ pub fn decode(data: &[u8]) -> Result<Image<'_>, PngError> {
     let stride = width
         .checked_mul(bpp)
         .ok_or_else(|| PngError(format!("a row of {width} pixels is too wide")))?;
-    // Inflate no more than the header's rows need, and one byte to tell that
-    // there is more.
-    let limit = filtered_size(stride, height)? as u64 + 1;
-    let mut raw = Vec::new();
-    ZlibDecoder::new(compressed.as_slice())
-        .take(limit)
-        .read_to_end(&mut raw)
-        .map_err(|e| PngError(format!("IDAT does not inflate: {e}")))?;
-    let pixels = unfilter(&raw, stride, height, bpp)?;
+    let expected = filtered_size(stride, height)?;
+    Ok(ParsedChunks {
+        header: Header {
+            header,
+            width,
+            height,
+            colour,
+            plte,
+            trns,
+        },
+        bpp,
+        stride,
+        expected,
+        idat_slices,
+    })
+}
+
+/// Validates every PNG chunk CRC and `IHDR`, returning the parsed [`Header`]
+/// without inflating `IDAT`.
+pub fn parse_header(data: &[u8]) -> Result<Header<'_>, PngError> {
+    parse_chunks(data).map(|parsed| parsed.header)
+}
+
+/// Stream-decode an 8-bit non-interlaced PNG one unfiltered row at a time,
+/// checking every chunk's CRC and validating the exact inflated byte count.
+///
+/// Only two scanlines (`2 * width * bpp` bytes) are held during decoding.
+/// `on_header` runs after chunk CRCs and `IHDR` validation, before inflating
+/// `IDAT`, returning caller state `S`; `on_row` receives `(&mut state, y, row)`
+/// for `y in 0..height`, and the final state `S` is returned on success.
+pub fn decode_rows<'a, S, E>(
+    data: &'a [u8],
+    map_png_err: impl Fn(PngError) -> E,
+    on_header: impl FnOnce(Header<'a>) -> Result<S, E>,
+    mut on_row: impl FnMut(&mut S, usize, &[u8]) -> Result<(), E>,
+) -> Result<S, E> {
+    let parsed = parse_chunks(data).map_err(&map_png_err)?;
+    let (height, bpp, stride, expected) = (
+        parsed.header.height,
+        parsed.bpp,
+        parsed.stride,
+        parsed.expected,
+    );
+    let mut state = on_header(parsed.header)?;
+    let mut decoder = ZlibDecoder::new(IdatReader::new(data, &parsed.idat_slices));
+    let mut prev = vec![0u8; stride];
+    let mut curr = vec![0u8; stride];
+    let mut filter = [0u8; 1];
+    let mut inflated = 0usize;
+    for y in 0..height {
+        let got_filter = read_fill(&mut decoder, &mut filter)
+            .map_err(|e| map_png_err(PngError(format!("IDAT does not inflate: {e}"))))?;
+        if got_filter == 0 {
+            return Err(map_png_err(PngError(format!(
+                "IDAT inflates to {inflated} bytes, expected {expected} ({height} rows of 1 + {stride})"
+            ))));
+        }
+        inflated += 1;
+        let got_row = read_fill(&mut decoder, &mut curr)
+            .map_err(|e| map_png_err(PngError(format!("IDAT does not inflate: {e}"))))?;
+        inflated += got_row;
+        if got_row != stride {
+            return Err(map_png_err(PngError(format!(
+                "IDAT inflates to {inflated} bytes, expected {expected} ({height} rows of 1 + {stride})"
+            ))));
+        }
+        unfilter_row(filter[0], &mut curr, &prev, bpp, y).map_err(&map_png_err)?;
+        on_row(&mut state, y, &curr)?;
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    let mut extra = [0u8; 1];
+    let got_extra = read_fill(&mut decoder, &mut extra)
+        .map_err(|e| map_png_err(PngError(format!("IDAT does not inflate: {e}"))))?;
+    if got_extra != 0 {
+        return Err(map_png_err(PngError(format!(
+            "IDAT inflates to {} bytes, expected {expected} ({height} rows of 1 + {stride})",
+            inflated + got_extra
+        ))));
+    }
+    Ok(state)
+}
+
+/// Decode a PNG file, checking every chunk's CRC.
+pub fn decode(data: &[u8]) -> Result<Image<'_>, PngError> {
+    let (header, pixels) = decode_rows(
+        data,
+        |error| error,
+        |header| {
+            let bpp = bpp_for_colour(header.colour);
+            Ok((
+                header,
+                Vec::with_capacity(header.width * header.height * bpp),
+            ))
+        },
+        |(_, pixels), _y, row| {
+            pixels.extend_from_slice(row);
+            Ok(())
+        },
+    )?;
     Ok(Image {
-        header,
-        width,
-        height,
-        colour,
-        plte,
-        trns,
+        header: header.header,
+        width: header.width,
+        height: header.height,
+        colour: header.colour,
+        plte: header.plte,
+        trns: header.trns,
         pixels,
     })
 }

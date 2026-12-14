@@ -10,14 +10,10 @@ mod ops;
 mod panels;
 mod picture;
 mod state;
+mod text_layer;
 mod window;
 
-#[path = "temporary_sprite_asset.rs"]
-mod temporary_sprite_asset;
-mod text_layer;
-
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
 use godot::classes::{INode2D, ImageTexture, Node2D, Sprite2D};
 use godot::prelude::*;
@@ -31,7 +27,6 @@ use crate::plane::{MenuTexture, sheet};
 use psiv_frame::scene::window::SceneWindow;
 
 use manifest::SceneAssets;
-pub(crate) use temporary_sprite_asset::TemporarySpriteAsset;
 use text_layer::TextPlaneLayer;
 
 pub(crate) use state::{MusicRestore, PresentationState};
@@ -53,7 +48,6 @@ pub(crate) struct CutsceneLayer {
     panel_art: BTreeMap<u16, Option<IndexedArt>>,
     /// The field's live palette; `None` until the field hands it over.
     cram: Option<SharedCram>,
-    temporary_assets: BTreeMap<(u16, u16), Rc<TemporarySpriteAsset>>,
     panels: PanelStack,
     opening_background: Option<Gd<ImageTexture>>,
     /// The background's indexed PNG, and its indices once first drawn in the
@@ -90,7 +84,6 @@ impl INode2D for CutsceneLayer {
             indexed_panels: BTreeMap::new(),
             panel_art: BTreeMap::new(),
             cram: None,
-            temporary_assets: BTreeMap::new(),
             panels: PanelStack::default(),
             opening_background: None,
             opening_background_path: None,
@@ -135,7 +128,6 @@ impl CutsceneLayer {
         }
         self.textures.extend(assets.textures);
         self.indexed_panels.extend(assets.indexed_panels);
-        self.temporary_assets.extend(assets.temporary_assets);
         self.opening_background = assets.opening_background;
         self.opening_background_path = assets.opening_background_path;
         self.opening_art = None;
@@ -186,13 +178,5 @@ impl CutsceneLayer {
 
     pub(crate) fn set_reduce_flashes(&mut self, reduce: bool) {
         self.reduce_flashes = reduce;
-    }
-
-    pub(crate) fn temporary_asset(
-        &self,
-        object_id: u16,
-        art_tile: u16,
-    ) -> Option<Rc<TemporarySpriteAsset>> {
-        self.temporary_assets.get(&(object_id, art_tile)).cloned()
     }
 }

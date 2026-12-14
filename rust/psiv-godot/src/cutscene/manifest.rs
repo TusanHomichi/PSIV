@@ -6,19 +6,14 @@
 //! scene semantics: what is on screen is the runtime's op order.
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
 use godot::classes::ImageTexture;
 use godot::prelude::*;
 use psiv_data::panel_manifest::PanelManifest;
 
 use super::picture::PictureAsset;
-use super::temporary_sprite_asset::TemporarySpriteAsset;
-use crate::cram_art::IndexedArt;
 use crate::pack_assets::PackAssets;
-use crate::view::SpriteStrip;
 use psiv_data::color::IndexLayout;
-use psiv_frame::sprites::sprite_sequences;
 
 /// Every table and image `presentation/panels.json` decodes to, in the shape
 /// the layer stores them. `None` and an empty table mean "the pack has no such
@@ -31,7 +26,6 @@ pub(super) struct SceneAssets {
     /// Each panel's PNG and the lines its layers draw from, for the live
     /// palette (`cram_art`); loaded on the panel's first draw.
     pub(super) indexed_panels: BTreeMap<u16, (String, IndexLayout)>,
-    pub(super) temporary_assets: BTreeMap<(u16, u16), Rc<TemporarySpriteAsset>>,
     pub(super) opening_background: Option<Gd<ImageTexture>>,
     /// The opening background's indexed PNG, drawn in the live palette
     /// (`IndexLayout::Plane`) once one is known.
@@ -48,7 +42,6 @@ impl SceneAssets {
             opening_screen_y: None,
             textures: BTreeMap::new(),
             indexed_panels: BTreeMap::new(),
-            temporary_assets: BTreeMap::new(),
             opening_background: None,
             opening_background_path: None,
             portrait_path: None,
@@ -72,55 +65,6 @@ impl SceneAssets {
                     } else {
                         godot_error!("scene panel {} failed to load: {}", panel.id, panel.png);
                     }
-                }
-                for temporary in manifest.temporary_objects {
-                    let Some(image) = pack.load_image(&temporary.png) else {
-                        godot_error!(
-                            "scene temporary object {:#06x}/{:#05x} failed to load: {}",
-                            temporary.object_id,
-                            temporary.art_tile,
-                            temporary.png
-                        );
-                        continue;
-                    };
-                    let Some(texture) = ImageTexture::create_from_image(&image) else {
-                        godot_error!("scene temporary object texture failed: {}", temporary.png);
-                        continue;
-                    };
-                    // The sheet's indices on its line, for the live palette.
-                    let indexed = temporary
-                        .layout()
-                        .and_then(|layout| IndexedArt::load(pack, &temporary.png, layout));
-                    let sequences = sprite_sequences(temporary.sequences.into_iter().map(
-                        |(name, sequence)| {
-                            let frames = sequence
-                                .frames
-                                .into_iter()
-                                .map(|frame| (frame.index, frame.duration_ticks))
-                                .collect();
-                            (name, frames)
-                        },
-                    ));
-                    let load_art = temporary.load_art.and_then(|load| {
-                        let source = parse_hex(&load.source_rom_addr)?;
-                        let tile = parse_hex(&load.destination_tile)? as u16;
-                        Some((source, tile))
-                    });
-                    assets.temporary_assets.insert(
-                        (temporary.object_id, temporary.art_tile),
-                        Rc::new(TemporarySpriteAsset {
-                            strip: SpriteStrip::new(
-                                texture,
-                                indexed,
-                                (temporary.frame_width, temporary.frame_height),
-                                (temporary.origin_x, temporary.origin_y),
-                                sequences,
-                            ),
-                            load_art,
-                            playback_sequence: temporary.playback_sequence,
-                            playback_once: temporary.playback_once,
-                        }),
-                    );
                 }
                 for picture in manifest.scene_pictures {
                     let (Some(source), Some(art)) =

@@ -73,7 +73,9 @@ impl StripPicture {
     pub(super) fn byte_size(&self) -> usize {
         match self {
             Self::Indexed(picture) => {
-                picture.index.len() + picture.opaque.len() + picture.palette.len() * 3
+                picture.index.capacity()
+                    + picture.opaque.capacity()
+                    + picture.palette.capacity() * 3
             }
             Self::Baked(sheet) | Self::BakedIndexed(sheet) => sheet.rgba().len(),
         }
@@ -99,6 +101,43 @@ impl Strip {
     /// `None` (matching `Sheet::cram_line` and `TemporaryObjectRecord::layout`).
     fn valid_line(&self) -> Option<u8> {
         self.line.filter(|&line| line < 4)
+    }
+
+    /// Sample a decoded texel using the palette line selected for this strip.
+    /// Both drawing and inspection must use the same index and alpha rules.
+    pub(super) fn colour(
+        &self,
+        sheet: &str,
+        at: usize,
+        palette: Option<&[u16; 16]>,
+    ) -> Result<Option<[u8; 4]>, Unsupported> {
+        let pixel = match &self.picture {
+            StripPicture::Baked(sheet) | StripPicture::BakedIndexed(sheet) => {
+                sheet.rgba().as_chunks::<4>().0[at]
+            }
+            StripPicture::Indexed(picture) => {
+                if !picture.opaque[at] {
+                    return Ok(None);
+                }
+                let index = picture.index[at];
+                let [r, g, b] = if let Some(line) = palette {
+                    if index > 15 {
+                        return Err(Unsupported::Art(format!(
+                            "sheet {sheet}: index {index}, past its CRAM line"
+                        )));
+                    }
+                    // The selected line starts at zero in this 16-word slice.
+                    let Some(slot) = IndexLayout::Line(0).slot(index) else {
+                        return Ok(None);
+                    };
+                    psiv_data::color::cram_rgb(line[slot])
+                } else {
+                    picture.palette[usize::from(index)]
+                };
+                [r, g, b, 255]
+            }
+        };
+        Ok((pixel[3] != 0).then_some(pixel))
     }
 
     /// Whether this strip came from an indexed PNG whose record names no valid
@@ -197,77 +236,6 @@ impl SpriteStrips {
         Ok(SpriteStrips { strips })
     }
 
-    /// The straight-alpha RGBA8 pixel of `sprite`'s frame at strip coordinates
-    /// `(sx, sy)`, or `None` where it is completely transparent (`alpha == 0`
-    /// or colour 0 on a live CRAM line).
-    fn colour(
-        &self,
-        sprite: &FieldSprite,
-        strip: &Strip,
-        (sx, sy): (usize, usize),
-        words: &[u16; PALETTE_WORDS],
-        live: bool,
-        allow_unlined_live: bool,
-    ) -> Result<Option<[u8; 4]>, Unsupported> {
-        match &strip.picture {
-            StripPicture::Baked(sheet) => {
-                let width = sheet.bounds().width as usize;
-                let pixel = sheet.rgba().as_chunks::<4>().0[sy * width + sx];
-                Ok((pixel[3] != 0).then_some(pixel))
-            }
-            StripPicture::BakedIndexed(sheet) => {
-                if live {
-                    if strip.valid_line().is_some() {
-                        return Err(Unsupported::Art(format!(
-                            "sheet {}: baked indexed strip cannot draw on a live CRAM line",
-                            sprite.sheet
-                        )));
-                    }
-                    if !allow_unlined_live {
-                        return Err(Unsupported::Art(format!(
-                            "sheet {}, which names no CRAM line, on a live palette",
-                            sprite.sheet
-                        )));
-                    }
-                }
-                let width = sheet.bounds().width as usize;
-                let pixel = sheet.rgba().as_chunks::<4>().0[sy * width + sx];
-                Ok((pixel[3] != 0).then_some(pixel))
-            }
-            StripPicture::Indexed(picture) => {
-                let at = sy * picture.width + sx;
-                if !picture.opaque[at] {
-                    return Ok(None);
-                }
-                let index = picture.index[at];
-                if !live {
-                    let [r, g, b] = picture.palette[usize::from(index)];
-                    return Ok(Some([r, g, b, 255]));
-                }
-                let Some(line) = strip.valid_line() else {
-                    if allow_unlined_live {
-                        let [r, g, b] = picture.palette[usize::from(index)];
-                        return Ok(Some([r, g, b, 255]));
-                    }
-                    return Err(Unsupported::Art(format!(
-                        "sheet {}, which names no CRAM line, on a live palette",
-                        sprite.sheet
-                    )));
-                };
-                if index > 15 {
-                    return Err(Unsupported::Art(format!(
-                        "sheet {}: index {index}, past its CRAM line",
-                        sprite.sheet
-                    )));
-                }
-                Ok(IndexLayout::Line(line).slot(index).map(|slot| {
-                    let [r, g, b] = psiv_data::color::cram_rgb(words[slot]);
-                    [r, g, b, 255]
-                }))
-            }
-        }
-    }
-
     /// Draws `sprite`'s pixels into `layer` over whatever is there: opaque
     /// pixels overwrite and cover, transparent pixels leave lower pixels
     /// alone, and partial-alpha baked pixels leave that pixel uncovered. A
@@ -347,16 +315,19 @@ impl SpriteStrips {
         if dy_start >= dy_end || dx_start >= dx_end {
             return Ok(());
         }
+        let palette = strip
+            .live_cram_line()
+            .filter(|_| live)
+            .map(|line| &words.as_chunks::<16>().0[usize::from(line)]);
+        let stride = strip.picture.width();
         let frame_x = frame as usize * width as usize;
         for dy in dy_start..dy_end {
             let y = (rect_y + i64::from(dy)) as i32;
             for dx in dx_start..dx_end {
                 let x = (rect_x + i64::from(dx)) as i32;
                 // Inside the strip: `load` checked its frames fit.
-                let source = (frame_x + dx as usize, dy as usize);
-                if let Some(rgba) =
-                    self.colour(sprite, strip, source, words, live, allow_unlined_live)?
-                {
+                let at = dy as usize * stride + frame_x + dx as usize;
+                if let Some(rgba) = strip.colour(&sprite.sheet, at, palette)? {
                     put(x, y, rgba);
                 }
             }
@@ -481,11 +452,41 @@ pub(super) fn load_temporary_strip(
     })
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum SpritePixel {
-    Empty,
-    Known(usize),
-    Ambiguous(usize),
+/// Compact 4-byte per-pixel sprite ownership tag (keeps the 400x226 scratch
+/// buffer at ~353 KiB instead of ~1.4 MiB).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct SpritePixel(u32);
+
+impl SpritePixel {
+    const EMPTY_BITS: u32 = u32::MAX;
+    const AMBIGUOUS_BIT: u32 = 1 << 31;
+    const INDEX_MASK: u32 = !Self::AMBIGUOUS_BIT;
+
+    pub(super) const EMPTY: Self = Self(Self::EMPTY_BITS);
+
+    #[inline]
+    fn known(index: usize) -> Self {
+        debug_assert!(index < Self::INDEX_MASK as usize);
+        Self((index as u32) & Self::INDEX_MASK)
+    }
+
+    #[inline]
+    fn ambiguous(index: usize) -> Self {
+        debug_assert!(index < Self::INDEX_MASK as usize);
+        Self(Self::AMBIGUOUS_BIT | ((index as u32) & Self::INDEX_MASK))
+    }
+
+    #[inline]
+    fn unpack(self) -> Option<(usize, bool)> {
+        if self.0 == Self::EMPTY_BITS {
+            None
+        } else {
+            Some((
+                (self.0 & Self::INDEX_MASK) as usize,
+                (self.0 & Self::AMBIGUOUS_BIT) != 0,
+            ))
+        }
+    }
 }
 
 pub(super) struct SpritePass<'a> {
@@ -515,7 +516,7 @@ pub(super) fn compose_sprites_into<T: FieldTarget>(
 ) -> Result<(), Unsupported> {
     let (vw, vh) = (target.width(), target.height());
     drawn.clear();
-    drawn.resize(vw * vh, SpritePixel::Empty);
+    drawn.resize(vw * vh, SpritePixel::EMPTY);
     let strict = pass.mode == RenderMode::Strict;
     for index in order::front_to_back_drawn(pass.sprites, pass.order)
         .into_iter()
@@ -564,29 +565,29 @@ pub(super) fn compose_sprites_into<T: FieldTarget>(
                         target.mark_uncovered(x, y);
                     }
                 };
-                match drawn[at] {
-                    SpritePixel::Empty => {
-                        drawn[at] = SpritePixel::Known(index);
+                match drawn[at].unpack() {
+                    None => {
+                        drawn[at] = SpritePixel::known(index);
                         put_known(target);
                     }
-                    SpritePixel::Known(prev) => {
+                    Some((prev, false)) => {
                         if compare_sprites(&pass.sprites[prev], sprite, pass.order)
                             == Some(Ordering::Less)
                         {
-                            drawn[at] = SpritePixel::Known(index);
+                            drawn[at] = SpritePixel::known(index);
                             put_known(target);
                         } else {
-                            drawn[at] = SpritePixel::Ambiguous(index);
+                            drawn[at] = SpritePixel::ambiguous(index);
                             put_ambiguous(target);
                         }
                     }
-                    SpritePixel::Ambiguous(amb) => {
+                    Some((amb, true)) => {
                         if tier > sprite_tier(&pass.sprites[amb]) {
                             if opaque {
-                                drawn[at] = SpritePixel::Known(index);
+                                drawn[at] = SpritePixel::known(index);
                                 put_known(target);
                             } else {
-                                drawn[at] = SpritePixel::Ambiguous(index);
+                                drawn[at] = SpritePixel::ambiguous(index);
                                 put_ambiguous(target);
                             }
                         } else {
@@ -606,7 +607,11 @@ pub(super) fn compose_sprites_into<T: FieldTarget>(
         let y1 = rect.y.saturating_add(rect.height).min(vp_h);
         for y in y0..y1 {
             for x in x0..x1 {
-                target.uncover(x, y);
+                if strict {
+                    target.uncover(x, y);
+                } else {
+                    target.mark_uncovered(x, y);
+                }
             }
         }
     }

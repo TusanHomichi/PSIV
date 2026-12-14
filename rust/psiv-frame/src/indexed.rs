@@ -117,22 +117,32 @@ impl Indexed {
     }
 }
 
-/// Validates an indexed PNG's `PLTE`, `tRNS` length and pixel indices.
-fn indexed_palette(path: &str, image: &png::Image<'_>) -> Result<Vec<[u8; 3]>, ArtError> {
-    if image.plte.is_empty() || image.plte.len() > 768 || !image.plte.len().is_multiple_of(3) {
+/// Validates an indexed PNG's `PLTE` and `tRNS` chunks before reading pixels.
+pub(crate) fn validate_indexed_chunks<'a>(
+    path: &str,
+    plte: &'a [u8],
+    trns: &'a [u8],
+) -> Result<&'a [[u8; 3]], ArtError> {
+    if plte.is_empty() || plte.len() > 768 || !plte.len().is_multiple_of(3) {
         return Err(ArtError(format!(
             "{path}: invalid PLTE length {}",
-            image.plte.len()
+            plte.len()
         )));
     }
-    let palette = image.plte.as_chunks::<3>().0.to_vec();
-    if image.trns.len() > palette.len() {
+    let palette = plte.as_chunks::<3>().0;
+    if trns.len() > palette.len() {
         return Err(ArtError(format!(
             "{path}: tRNS has {} entries for a {}-colour palette",
-            image.trns.len(),
+            trns.len(),
             palette.len()
         )));
     }
+    Ok(palette)
+}
+
+/// Validates an indexed PNG's `PLTE`, `tRNS` length and pixel indices.
+fn indexed_palette(path: &str, image: &png::Image<'_>) -> Result<Vec<[u8; 3]>, ArtError> {
+    let palette = validate_indexed_chunks(path, image.plte, image.trns)?;
     if let Some(&index) = image
         .pixels
         .iter()
@@ -142,7 +152,132 @@ fn indexed_palette(path: &str, image: &png::Image<'_>) -> Result<Vec<[u8; 3]>, A
             "{path}: index {index} has no palette entry"
         )));
     }
-    Ok(palette)
+    Ok(palette.to_vec())
+}
+
+/// Validated colour-type decoder expanding unfiltered PNG scanlines into
+/// straight-alpha RGBA8, shared between full-image [`rgba_from_png`] and
+/// streaming bounded map decoders.
+pub(crate) enum PngRgbaFormat<'a> {
+    Grey {
+        key: Option<u16>,
+    },
+    Rgb {
+        key: Option<[u16; 3]>,
+    },
+    Indexed {
+        palette: &'a [[u8; 3]],
+        trns: &'a [u8],
+    },
+    GreyAlpha,
+    Rgba,
+}
+
+impl<'a> PngRgbaFormat<'a> {
+    pub(crate) fn from_chunks(
+        path: &str,
+        colour: u8,
+        plte: &'a [u8],
+        trns: &'a [u8],
+    ) -> Result<Self, ArtError> {
+        match colour {
+            0 => {
+                let key = match trns {
+                    [] => None,
+                    [hi, lo] => Some(u16::from_be_bytes([*hi, *lo])),
+                    other => {
+                        return Err(ArtError(format!(
+                            "{path}: invalid greyscale tRNS length {}",
+                            other.len()
+                        )));
+                    }
+                };
+                Ok(Self::Grey { key })
+            }
+            2 => {
+                let key = match trns {
+                    [] => None,
+                    [r0, r1, g0, g1, b0, b1] => Some([
+                        u16::from_be_bytes([*r0, *r1]),
+                        u16::from_be_bytes([*g0, *g1]),
+                        u16::from_be_bytes([*b0, *b1]),
+                    ]),
+                    other => {
+                        return Err(ArtError(format!(
+                            "{path}: invalid RGB tRNS length {}",
+                            other.len()
+                        )));
+                    }
+                };
+                Ok(Self::Rgb { key })
+            }
+            3 => {
+                let palette = validate_indexed_chunks(path, plte, trns)?;
+                Ok(Self::Indexed { palette, trns })
+            }
+            4 => {
+                if !trns.is_empty() {
+                    return Err(ArtError(format!("{path}: colour type 4 cannot carry tRNS")));
+                }
+                Ok(Self::GreyAlpha)
+            }
+            6 => {
+                if !trns.is_empty() {
+                    return Err(ArtError(format!("{path}: colour type 6 cannot carry tRNS")));
+                }
+                Ok(Self::Rgba)
+            }
+            colour => Err(ArtError(format!(
+                "{path}: unsupported colour type {colour}"
+            ))),
+        }
+    }
+
+    pub(crate) fn decode_row(
+        &self,
+        path: &str,
+        row: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<(), ArtError> {
+        match self {
+            Self::Grey { key } => {
+                for &g in row {
+                    let a = if *key == Some(u16::from(g)) { 0 } else { 255 };
+                    out.extend_from_slice(&[g, g, g, a]);
+                }
+            }
+            Self::Rgb { key } => {
+                for &[r, g, b] in row.as_chunks::<3>().0 {
+                    let a = if *key == Some([u16::from(r), u16::from(g), u16::from(b)]) {
+                        0
+                    } else {
+                        255
+                    };
+                    out.extend_from_slice(&[r, g, b, a]);
+                }
+            }
+            Self::Indexed { palette, trns } => {
+                for &index in row {
+                    let Some(&[r, g, b]) = palette.get(usize::from(index)) else {
+                        return Err(ArtError(format!(
+                            "{path}: index {index} has no palette entry"
+                        )));
+                    };
+                    let a = trns.get(usize::from(index)).copied().unwrap_or(255);
+                    out.extend_from_slice(&[r, g, b, a]);
+                }
+            }
+            Self::GreyAlpha => {
+                for &[g, a] in row.as_chunks::<2>().0 {
+                    out.extend_from_slice(&[g, g, g, a]);
+                }
+            }
+            Self::Rgba => {
+                out.extend_from_slice(row);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Expands any decoded 8-bit non-interlaced PNG (colour types 0, 2, 3, 4 or 6)
@@ -168,81 +303,13 @@ pub(crate) fn rgba_from_png(path: &str, image: png::Image<'_>) -> Result<Sheet, 
         .checked_mul(image.height)
         .and_then(|pixels| pixels.checked_mul(4))
         .ok_or_else(bad_dims)?;
-    let rgba = match image.colour {
-        0 => {
-            let key = match image.trns {
-                [] => None,
-                [hi, lo] => Some(u16::from_be_bytes([*hi, *lo])),
-                other => {
-                    return Err(ArtError(format!(
-                        "{path}: invalid greyscale tRNS length {}",
-                        other.len()
-                    )));
-                }
-            };
+    let format = PngRgbaFormat::from_chunks(path, image.colour, image.plte, image.trns)?;
+    let rgba = match format {
+        PngRgbaFormat::Rgba => image.pixels,
+        other => {
             let mut out = Vec::with_capacity(byte_len);
-            for &g in &image.pixels {
-                let a = if key == Some(u16::from(g)) { 0 } else { 255 };
-                out.extend_from_slice(&[g, g, g, a]);
-            }
+            other.decode_row(path, &image.pixels, &mut out)?;
             out
-        }
-        2 => {
-            let key = match image.trns {
-                [] => None,
-                [r0, r1, g0, g1, b0, b1] => Some([
-                    u16::from_be_bytes([*r0, *r1]),
-                    u16::from_be_bytes([*g0, *g1]),
-                    u16::from_be_bytes([*b0, *b1]),
-                ]),
-                other => {
-                    return Err(ArtError(format!(
-                        "{path}: invalid RGB tRNS length {}",
-                        other.len()
-                    )));
-                }
-            };
-            let mut out = Vec::with_capacity(byte_len);
-            for &[r, g, b] in image.pixels.as_chunks::<3>().0 {
-                let a = if key == Some([u16::from(r), u16::from(g), u16::from(b)]) {
-                    0
-                } else {
-                    255
-                };
-                out.extend_from_slice(&[r, g, b, a]);
-            }
-            out
-        }
-        3 => {
-            let palette = indexed_palette(path, &image)?;
-            let mut out = Vec::with_capacity(byte_len);
-            for &index in &image.pixels {
-                let [r, g, b] = palette[usize::from(index)];
-                let a = image.trns.get(usize::from(index)).copied().unwrap_or(255);
-                out.extend_from_slice(&[r, g, b, a]);
-            }
-            out
-        }
-        4 => {
-            if !image.trns.is_empty() {
-                return Err(ArtError(format!("{path}: colour type 4 cannot carry tRNS")));
-            }
-            let mut out = Vec::with_capacity(byte_len);
-            for &[g, a] in image.pixels.as_chunks::<2>().0 {
-                out.extend_from_slice(&[g, g, g, a]);
-            }
-            out
-        }
-        6 => {
-            if !image.trns.is_empty() {
-                return Err(ArtError(format!("{path}: colour type 6 cannot carry tRNS")));
-            }
-            image.pixels
-        }
-        colour => {
-            return Err(ArtError(format!(
-                "{path}: unsupported colour type {colour}"
-            )));
         }
     };
     Sheet::from_rgba(width, height, rgba).ok_or_else(bad_dims)

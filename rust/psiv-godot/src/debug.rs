@@ -218,25 +218,12 @@ impl Field {
         }
         use crate::named_caches::CacheReport;
         reports.push(CacheReport::textures(
-            "field_sprite_sheets",
-            self.sheet_views.values().map(|view| &view.texture),
-            self.runtime()
-                .map_or(0, |runtime| runtime.data().sheets().len()),
+            "field_plane",
+            self.field_plane.texture().into_iter(),
+            1,
         ));
         // Node pools made on first use and reused: one node per entry.
         reports.extend([
-            CacheReport::pool(
-                "field_follower_nodes",
-                self.follower_nodes.len(),
-                0,
-                psiv_core::PARTY_SLOTS - 1,
-            ),
-            CacheReport::pool(
-                "field_temporary_nodes",
-                self.temporary_nodes.len(),
-                0,
-                crate::named_caches::temporary_slot_ceiling(),
-            ),
             CacheReport::pool(
                 "letterbox_bars",
                 self.letterbox.len(),
@@ -318,8 +305,8 @@ impl Field {
             "cram": {"live": cram.live(), "revision": cram.revision(), "words": cram.words().to_vec()},
             "leader": self.leader_char,
             "active_npcs": rt.map().npcs().iter().enumerate().filter_map(|(i, npc)| npc.active.then_some(i)).collect::<Vec<_>>(),
-            "npc_sheets": self.npc_nodes.iter().map(|npc| serde_json::json!({"index":npc.index,"sheet":npc.sheet})).collect::<Vec<_>>(),
-            "followers": self.follower_nodes.iter().filter(|node| node.is_visible()).count(),
+            "npc_sheets": self.animation.objects().map(|npc| serde_json::json!({"index":npc.index,"sheet":npc.sheet})).collect::<Vec<_>>(),
+            "followers": self.visible_follower_count(rt),
             "inventory": rt.game().inventory().slots().as_slice(),
             "loot": rt.loot_state().map(|loot| format!("{:?}", loot.outcome)),
             "chests": rt.map().chests().iter().map(|chest| serde_json::json!({"flag":chest.flag,"claimed":rt.game().chest_is_open(chest),"cell":[chest.cell.x,chest.cell.y],"open":rt.map().chest_is_open_at_slot(chest.object_slot(rt.map().chest_slot_base()))})).collect::<Vec<_>>(),
@@ -359,6 +346,114 @@ impl Field {
             "warps": map.warps().iter().map(|w| [w.source.x, w.source.y, w.source.width, w.source.height]).collect::<Vec<_>>(),
         });
         GString::from(data.to_string().as_str())
+    }
+
+    /// Read-only `FieldCanvas` diagnostics: node name, visibility, viewport,
+    /// texture size, upload/skip counts, refusal error, cache stats, and
+    /// canvas-local placed sprite rects. Empty unless `PSIV_DEBUG_ROUTE=1`.
+    pub(super) fn field_canvas_probe(&self) -> GString {
+        if !debug_config::is_one(DebugVar::Route) {
+            return GString::new();
+        }
+        let canvas = self.field_plane.canvas();
+        let stats = canvas.stats();
+        let viewport = canvas.viewport().map(|vp| {
+            serde_json::json!({
+                "origin": [vp.origin().0, vp.origin().1],
+                "width": vp.width(),
+                "height": vp.height(),
+            })
+        });
+        let sprites: Vec<_> = canvas
+            .sprites()
+            .iter()
+            .map(|sprite| {
+                let (kind, slot) = match sprite.object {
+                    psiv_frame::field::FieldObject::Leader => ("leader", None),
+                    psiv_frame::field::FieldObject::Follower(slot) => ("follower", Some(slot)),
+                    psiv_frame::field::FieldObject::Vehicle => ("vehicle", None),
+                    psiv_frame::field::FieldObject::Object(slot) => ("object", Some(slot)),
+                    psiv_frame::field::FieldObject::RewrittenObject(slot) => {
+                        ("rewritten_object", Some(slot))
+                    }
+                    psiv_frame::field::FieldObject::EclipseTorch(slot) => {
+                        ("eclipse_torch", Some(slot))
+                    }
+                    psiv_frame::field::FieldObject::Temporary(slot) => ("temporary", Some(slot)),
+                    psiv_frame::field::FieldObject::TemporaryPlatform(slot) => {
+                        ("temporary_platform", Some(slot))
+                    }
+                };
+                serde_json::json!({
+                    "kind": kind,
+                    "slot": slot,
+                    "sheet": sprite.sheet,
+                    "frame": sprite.frame,
+                    "rect": [sprite.rect.x, sprite.rect.y, sprite.rect.width, sprite.rect.height],
+                })
+            })
+            .collect();
+        let report = serde_json::json!({
+            "node": crate::field_canvas::FIELD_CANVAS_NODE_NAME,
+            "visible": self.field_plane.sprite().is_some_and(|node| node.is_visible_in_tree()),
+            "map_visible": canvas.map_visible(),
+            "viewport": viewport,
+            "texture_size": self.field_plane.texture_size().map(|(w, h)| [w, h]),
+            "uploads": self.field_plane.uploads(),
+            "skipped_uploads": self.field_plane.skipped_uploads(),
+            "last_error": self.field_plane.last_error(),
+            "stats": {
+                "cached_map_id": stats.cached_map_id,
+                "cached_map_pictures": stats.cached_map_pictures,
+                "cached_map_bytes": stats.cached_map_bytes,
+                "cached_strips": stats.cached_strips,
+                "cached_strip_bytes": stats.cached_strip_bytes,
+                "buffer_bytes": stats.buffer_bytes,
+                "map_decodes": stats.map_decodes,
+                "strip_decodes": stats.strip_decodes,
+                "base_redraws": stats.base_redraws,
+                "frame_redraws": stats.frame_redraws,
+                "frame_reuses": stats.frame_reuses,
+                "invalidations": stats.invalidations,
+            },
+            "sprites": sprites,
+        });
+        GString::from(report.to_string().as_str())
+    }
+
+    /// True when the live `FieldCanvas` `Sprite2D` texture bytes match
+    /// `FieldCanvas::rgba()` (live renderer only; dummy headless retains the
+    /// initial image). False unless `PSIV_DEBUG_ROUTE=1`.
+    pub(super) fn field_upload_matches_probe(&self) -> bool {
+        debug_config::is_one(DebugVar::Route) && self.field_plane.upload_matches()
+    }
+
+    /// Current `FieldCanvas` straight-alpha RGBA8 bytes (`width * height * 4`),
+    /// empty unless `PSIV_DEBUG_ROUTE=1` or when no valid frame is held.
+    pub(super) fn field_canvas_rgba_probe(&self) -> PackedByteArray {
+        if !debug_config::is_one(DebugVar::Route) {
+            return PackedByteArray::new();
+        }
+        PackedByteArray::from(self.field_plane.canvas().rgba())
+    }
+
+    fn visible_follower_count(&self, runtime: &psiv_runtime::Runtime) -> usize {
+        if self.battle_presentation_active() {
+            return 0;
+        }
+        let visibility = psiv_frame::sprites::FieldSpriteVisibility::resolve(
+            runtime,
+            Some(&self.presentation.visuals),
+        );
+        let count = self.animation.members().len().saturating_sub(1);
+        (0..count)
+            .filter(|&idx| {
+                visibility.follower(
+                    idx,
+                    psiv_frame::sprites::member_sheet(runtime, idx + 1).is_some(),
+                )
+            })
+            .count()
     }
 }
 
@@ -548,7 +643,7 @@ impl Field {
             "leader_sheet": self.leader_char,
             "beam_draws": runtime.bespoke_actors().iter().filter_map(|actor|
                 actor.beam_draw().map(|(visible, age)| serde_json::json!({"index": actor.npc_index(), "visible": visible, "age": age}))).collect::<Vec<_>>(),
-            "visible_followers": self.follower_nodes.iter().filter(|node| node.is_visible()).count(),
+            "visible_followers": self.visible_follower_count(runtime),
             "characters": state.characters.iter().enumerate().filter_map(|(id, stats)| stats.as_ref().map(|stats| serde_json::json!({
                 "id": id, "hp": stats.curr_hp, "tp": stats.curr_tp, "status": stats.status,
                 "skill_uses": stats.curr_skill_uses,

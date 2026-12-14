@@ -765,14 +765,16 @@ Corrections this model brought, each checked against the US image:
 ### Drawing the CRAM
 
 The field shell copies `Runtime::cram()` into one shared palette at the top
-of every drawn frame (`Field::sync_map_palette`), and every surface whose
-art is indexed draws from it:
+of every drawn frame (`Field::sync_cram`) for cutscene layers and native
+windows, while `psiv_frame::field::FieldCanvas` reads `Runtime::cram()`
+directly for the composited field surface:
 
-- the map's index textures, lines 0 and 1, through the map shader
-  (`field_map.rs`), its palette set when the shader is installed;
+- field maps, conveyor belts and priority overlays, lines 0 and 1, composited
+  into `FieldCanvas` (`field_canvas.rs`);
 - field sprite sheets (party, followers, NPCs, vehicles) and scene temporary
   objects (`presentation/panels.json`'s `temporary_objects`) on the line their
-  pack record names (`palette.cram_line`, from the object's `$13` byte);
+  pack record names (`palette.cram_line`, from the object's `$13` byte),
+  composited into `FieldCanvas`;
 - scene panels, each layer on its art tile's line (bits 13-14);
 - the native windows, whose tiles, glyphs and portraits are line 2: the
   dialogue window and its YES/NO choice, the camp and chest windows with the
@@ -867,18 +869,25 @@ python3 tools/godot.py run -- --rendering-driver opengl3 --fixed-fps 60 \
 
 `tools/native/native_temporary_palette.gd` checks a temporary object in the
 running shell: `Cutscene_Alshline` from `PSIV_DEBUG_EVENT=0x8005` (the scene
-loads Zema itself). On Igglanova's build tick it requires the line-3 copy,
-unchanged lines 0 and 2, and every opaque pixel a live line-3 colour; once the
-object is inside the camera's 320×224 view it captures the sheet, the current
-frame and the viewport before and during Zema's line-1 cycle, and requires
-line 3 and every sheet pixel, alpha included, unchanged. It is a debug-event
-fixture, not a campaign route or an original-game comparison; the wrong-line
-negative control is in `cutscene/manifest.rs`'s tests. The driver's first
-failure is final: it stops the run and no later capture can exit 0 over it.
+loads Zema itself). It queries the live `FieldCanvas` placement and full 64×32
+sheet through `Field.debug_field_palette_sprite("temporary", 0x188)`
+(`PSIV_DEBUG_ROUTE=1`, backed by `FieldCanvas::inspect_sprite` without
+`Sprite2D` child scanning). On Igglanova's build tick it requires a unique
+placement on live CRAM line 3, the line-3 copy, unchanged lines 0 and 2, and
+every opaque pixel a live line-3 colour; once the object's map rectangle is
+inside the camera's 320×224 view it captures the sheet, the active frame and
+the viewport before and during Zema's line-1 cycle, and requires line 3, every
+sheet pixel (alpha included), and every unoccluded pixel in the captured
+viewport to match live line 3 unchanged. It is a debug-event fixture, not a
+campaign route or an original-game comparison; the wrong-line negative control
+is in `cutscene/manifest.rs`'s tests and `psiv-frame`'s `field_canvas`
+inspection tests. The driver's first failure is final: it stops the run and no
+later capture can exit 0 over it.
 `rust/psiv-native-verify/tests/temporary_palette_driver.rs` runs it against a
-stub game and faults each check in turn (the copy, then line 3 or a sheet pixel
-before the first capture and during the cycle); each must exit nonzero. It
-resolves Godot through `tools/godot.py`, takes a `godot` heavy-lock slot for
+single-canvas stub game and faults each check in turn (the copy, line 3, a
+sheet pixel or a captured viewport pixel before the first capture and during
+the cycle, duplicate placements and a wrong CRAM line); each must exit nonzero.
+It resolves Godot through `tools/godot.py`, takes a `godot` heavy-lock slot for
 each run and skips without the pinned Godot or `xvfb-run`:
 `cargo test --manifest-path rust/Cargo.toml -p psiv-native-verify --test temporary_palette_driver`.
 From the repository root, with the extension and local pack built:

@@ -1,11 +1,7 @@
-//! Field sprite overlap ordering, extracted from the shipping `psiv-godot`
-//! `Field` tree (`Node2D` with `y_sort_enabled = true`, `$124` moving
-//! platforms at `z_index = 4`, all other field sprites at `z_index = 5`).
-//!
-//! This models Godot's actual scene-tree presentation order (`z_index` tier
-//! first, then feet-Y origin within a tier, then `Field` child order on ties),
-//! not cartridge VDP SAT sprite priority. Facing selects strip frames only and
-//! has no effect on order.
+//! Field sprites retain the drawing order of the original Godot client.
+//! The moving platform (`$124`) draws at z 4 and other actors at z 5. Within
+//! a tier, sort first by feet Y and then by allocation order. This describes
+//! client presentation. The cartridge VDP has separate priority rules.
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::BTreeMap;
@@ -34,36 +30,18 @@ pub const fn z_index(object: FieldObject) -> i32 {
     }
 }
 
-/// Screen-space feet-Y coordinate Godot's `Node2D` Y-sort compares for an
-/// ordinary field sprite.
-///
-/// `psiv-godot`'s `SpriteStrip::node_position` places each sprite node's origin
-/// at `frame_top_left.y + frame_height` with `offset.y = -frame_height` and
-/// `centered = false`. On clamped maps (and whenever sprites stay on the same
-/// side of a wrapping vertical seam), every sprite shares the same camera
-/// offset so `rect.y + rect.height` preserves exact world feet-Y ordering;
-/// across a wrapping vertical seam it orders by screen-space feet-Y.
+/// The bottom of the sprite in screen space, including across vertical seams.
 #[must_use]
 pub const fn feet_y(rect: Rect) -> i64 {
     rect.y as i64 + rect.height as i64
 }
 
-/// Tree child-order state for field sprites in `psiv-godot`'s `Field`
-/// (`y_sort_enabled = true`, `$124` platforms at `z_index = 4`, other field
-/// sprites at `z_index = 5`).
+/// Equal-height tie order retained across draws and map changes.
 ///
-/// Tracks the shipping tree's child-list mutations:
-/// - `Field::ready` appends `Leader`, then `Vehicle`.
-/// - `load_map_visuals` frees all map NPCs and appends the rebuilt set at the
-///   end of `Field`'s children in ascending `MapObject::index` slot order.
-/// - `sync_visuals` grows a persistent follower pool (`Follower(1..)`),
-///   appending each newly created follower and immediately calling
-///   `move_child(&party, -1)` so `Leader` moves to the end.
-/// - `ensure_temporary_node` lazily allocates a persistent `temporary_nodes`
-///   child per slot on its first actual draw (shared across `Temporary`,
-///   `TemporaryPlatform`, `RewrittenObject` and `EclipseTorch`) and reuses that
-///   child rank across subsequent draws and map rebuilds. Any slot whose actual
-///   node allocation has not been observed stays unproven (`None`).
+/// The leader and vehicle start in that order. Rebuilding the map appends
+/// its NPCs in slot order. Adding a follower moves the leader to the end.
+/// Temporary actors obtain a persistent slot rank on their first draw.
+/// Without an observed rank, the order of a tie remains unknown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldSpriteOrder {
     leader: u64,
@@ -72,6 +50,19 @@ pub struct FieldSpriteOrder {
     npcs: Option<u64>,
     temporary_nodes: BTreeMap<usize, u64>,
     next: u64,
+}
+
+impl FieldObject {
+    /// These kinds share a slot even if an actor changes art or z-index.
+    pub(super) fn temporary_slot(self) -> Option<usize> {
+        match self {
+            Self::RewrittenObject(slot)
+            | Self::EclipseTorch(slot)
+            | Self::Temporary(slot)
+            | Self::TemporaryPlatform(slot) => Some(slot),
+            Self::Leader | Self::Follower(_) | Self::Vehicle | Self::Object(_) => None,
+        }
+    }
 }
 
 impl Default for FieldSpriteOrder {
@@ -97,9 +88,7 @@ impl FieldSpriteOrder {
         self.next += 1;
     }
 
-    /// Records the persistent follower pool growth (`Field::sync_visuals`):
-    /// allocates any missing follower slots up to `member_count - 1` at the end
-    /// of `Field`'s children and moves `Leader` to the end after each addition.
+    /// Allocate new follower slots and move the leader after each addition.
     pub fn sync_followers(&mut self, member_count: usize) {
         let follower_count = member_count.saturating_sub(1).min(self.followers.len());
         for slot in &mut self.followers[..follower_count] {
@@ -112,10 +101,7 @@ impl FieldSpriteOrder {
         }
     }
 
-    /// Records the persistent `temporary_nodes` pool lookup
-    /// (`Field::ensure_temporary_node`): appends `slot` at the end of `Field`'s
-    /// children on its first actual draw and preserves that child rank on every
-    /// later reuse across map rebuilds and role switches.
+    /// Preserve the first draw rank across map rebuilds and role changes.
     pub fn ensure_temporary_node(&mut self, slot: usize) {
         self.temporary_nodes.entry(slot).or_insert_with(|| {
             let rank = self.next;
@@ -134,16 +120,7 @@ impl FieldSpriteOrder {
                 Some((rank, 0))
             }
             FieldObject::Object(index) => Some((self.npcs?, index)),
-            // Dynamically allocated `temporary_nodes` are never rebuilt with
-            // `npc_nodes` in `load_map_visuals`: resolve only slots whose actual
-            // allocation/reuse history was observed; unrecorded slots stay `None`.
-            FieldObject::RewrittenObject(slot)
-            | FieldObject::EclipseTorch(slot)
-            | FieldObject::Temporary(slot)
-            | FieldObject::TemporaryPlatform(slot) => {
-                let rank = *self.temporary_nodes.get(&slot)?;
-                Some((rank, 0))
-            }
+            other => Some((*self.temporary_nodes.get(&other.temporary_slot()?)?, 0)),
         }
     }
 

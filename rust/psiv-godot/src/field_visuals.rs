@@ -1,19 +1,9 @@
-//! Per-frame field drawing, split from the Godot bridge so the bridge stays
-//! below the repository's one-thousand-line maintenance limit.
-
-use std::collections::HashSet;
+//! Per-frame field presentation coordination: CRAM/backdrop/window-line sync,
+//! map load diagnostics, per-simulation observation handoff, and `FieldCanvas`
+//! upload orchestration.
 
 use godot::prelude::*;
 
-use psiv_core::{PARTY_SLOTS, SCREEN_HEIGHT, SCREEN_WIDTH};
-use psiv_frame::animation::DebugCampReceiptPin;
-use psiv_frame::field::temporary::{
-    ACTOR_Z_INDEX, TemporaryContext, TemporaryDecision, plan_temporary_objects,
-    temporary_node_visible,
-};
-use psiv_frame::sprites::{FieldSpriteVisibility, field_vehicle, member_sheet};
-
-use super::view::{SpriteStrip, StripNode};
 use super::window_palette::{WINDOW_LINE_ROM, WindowFamily, WindowLine, WindowNode, unlit_line};
 use super::{Field, Session};
 
@@ -40,39 +30,59 @@ impl Field {
 }
 
 impl Field {
-    /// Makes the sprite node a scene object in `slot` draws through, on its
-    /// first draw; `temporary_nodes` holds it from then on. Reusing a pooled
-    /// slot resets its z-index to [`ACTOR_Z_INDEX`] so a slot previously used
-    /// by a `$124` moving platform never leaks z-index 4 onto another actor.
-    pub(crate) fn ensure_temporary_node(&mut self, slot: usize) {
-        self.animation.observe_temporary_node(slot);
-        if let Some(node) = self.temporary_nodes.get_mut(&slot) {
-            node.set_z_index(ACTOR_Z_INDEX);
-        } else {
-            let node = StripNode::alloc(ACTOR_Z_INDEX);
-            self.base_mut().add_child(node.node());
-            self.temporary_nodes.insert(slot, node);
+    /// Restores field planes and reports any runtime map-effect diagnostics on
+    /// map entry, refresh, scene reload, or hot-reload. Actual map picture,
+    /// belt and sprite decoding lives in `psiv_frame::field::FieldCanvas`.
+    pub(crate) fn prepare_field_map(&mut self) {
+        self.sync_leader_char();
+        self.presentation.visuals.restore_field_planes();
+        let Some(runtime) = self.session.as_ref().map(Session::runtime) else {
+            return;
+        };
+        let id = runtime.map_id().0;
+        let fx = runtime.map_effects();
+        for skipped in &runtime.map_updates().unsupported {
+            godot_warn!(
+                "map {id:#05x}: update {:#04x} requires {} (#41)",
+                skipped.index,
+                skipped.missing
+            );
+        }
+        if fx.unresolved_layout_writes > 0 {
+            godot_warn!(
+                "map {id:#05x}: {} layout write(s) active but unresolved - collision/visual patch pending pack support",
+                fx.unresolved_layout_writes
+            );
+        }
+        if fx.undecoded_entries > 0 {
+            godot_print!(
+                "map {id:#05x}: {} undecoded effect entr(ies) - possibly incompletely patched",
+                fx.undecoded_entries
+            );
+        }
+        if fx.variant.is_some() {
+            godot_print!("map {id:#05x}: layout variant active");
         }
     }
 
+    /// Per-simulation observation: samples party/NPC poses and latches
+    /// rewritten NPC playback start ticks once per simulation step.
     pub(super) fn sample_field(&mut self, input: Option<psiv_core::Input>) {
         if let Some(session) = self.session.as_ref() {
-            let sheets =
-                super::rewritten_npcs::CutsceneTemporarySheets(self.cutscene_layer.as_ref());
             self.animation.sample_with_scene(
                 session,
                 input,
                 &mut self.presentation.visuals,
-                &sheets,
+                &self.temporary_sheets,
             );
         }
     }
 
-    /// Places the sampled field sprites and moves the camera.
+    /// Syncs CRAM, camera, `FieldCanvas` upload, letterbox and transitions for
+    /// the current simulation step.
     pub(super) fn sync_visuals(&mut self) {
-        self.sync_map_palette();
-        self.sync_map_art_frame();
-        self.sync_belt_tiles();
+        self.sync_cram();
+        self.sync_leader_char();
         if let Some(layer) = self.cutscene_layer.as_mut() {
             let credits = self
                 .session
@@ -80,239 +90,23 @@ impl Field {
                 .and_then(|session| session.runtime().ending_credits());
             layer.bind_mut().sync_credits(credits);
         }
-        let Some(session) = self.session.as_ref() else {
+        let Some(camera_position) = self.runtime().map(|rt| rt.camera().position()) else {
             return;
         };
-        let camp_open = session.camp_view().is_some();
-        let runtime = session.runtime();
-        let visibility = FieldSpriteVisibility::resolve(runtime, Some(&self.presentation.visuals));
-        let torch_objects: Vec<_> = runtime.eclipse_torch_objects().cloned().collect();
-        let camera_position = runtime.camera().position();
-        let step_frames = runtime.step_frames();
-        let map_id = runtime.map_id().0;
-        let field_suspended = runtime.field_suspended();
-        let camp_receipt =
-            crate::boot::debug_camp_fixture().then_some(DebugCampReceiptPin::tape_22());
-        if let (Some(party), Some(view)) = (self.party.as_mut(), self.party_view.as_ref()) {
-            let pose = &self.animation.members()[0];
-            view.apply(party, pose.frame(&view.sequences), &self.cram.borrow());
-            party.set_position(view.node_position(pose.anchor));
-        }
-
-        // The boarding event replaces the party body before it writes the
-        // persistent selector. Both bodies report their own motion ticks.
-        let mut vehicle_drawn = false;
-        if let Some(vehicle) = field_vehicle(runtime)
-            && let Some(sheet) = vehicle.sheet
-        {
-            if !self.sheet_views.contains_key(&sheet.id)
-                && let Some(view) = SpriteStrip::from_sheet(&self.pack_assets, sheet)
-            {
-                self.sheet_views.insert(sheet.id.clone(), view);
-            }
-            if let Some(view) = self.sheet_views.get(&sheet.id)
-                && let Some(node) = self.vehicle.as_mut()
-            {
-                view.apply(node, vehicle.frame(&view.sequences), &self.cram.borrow());
-                node.set_position(view.node_position(vehicle.anchor));
-                vehicle_drawn = true;
-            }
-        }
-
-        let follower_count = self.animation.members().len().saturating_sub(1);
-        while self.follower_nodes.len() < follower_count {
-            let node = StripNode::alloc(5);
-            self.base_mut().add_child(node.node());
-            self.follower_nodes.push(node);
-            // Equal feet positions still need a stable sprite priority.
-            // Followers start overlapped on save/load; the party leader must
-            // be in front instead of being covered by the last added member.
-            if let Some(party) = self.party.as_ref().map(|party| party.node().clone()) {
-                self.base_mut().move_child(&party, -1);
-            }
-        }
-        let mut follower_drawn = [false; PARTY_SLOTS];
-        if let Some(runtime) = self.session.as_ref().map(Session::runtime) {
-            let cram = self.cram.borrow();
-            for idx in 0..follower_count {
-                let slot = idx + 1;
-                let Some(sheet) = member_sheet(runtime, slot) else {
-                    continue;
-                };
-                if let Some(drawn) = follower_drawn.get_mut(idx) {
-                    *drawn = true;
-                }
-                if !self.sheet_views.contains_key(&sheet.id)
-                    && let Some(view) = SpriteStrip::from_sheet(&self.pack_assets, sheet)
-                {
-                    self.sheet_views.insert(sheet.id.clone(), view);
-                }
-                let Some(view) = self.sheet_views.get(&sheet.id) else {
-                    continue;
-                };
-                let node = &mut self.follower_nodes[idx];
-                let pose = &self.animation.members()[slot];
-                view.apply(node, pose.frame(&view.sequences), &cram);
-                node.set_position(view.node_position(pose.anchor));
-            }
-        }
-
-        let mut missing_mapping_slots = HashSet::new();
-        for entry in &mut self.npc_nodes {
-            let Some(view) = self.sheet_views.get(&entry.sheet) else {
-                continue;
-            };
-            let Some(pose) = self.animation.npc(entry.index) else {
-                continue;
-            };
-            let pinned = camp_receipt.and_then(|pin| {
-                pin.frame(
-                    map_id,
-                    camp_open,
-                    field_suspended,
-                    entry.index,
-                    &entry.sheet,
-                )
-            });
-            let Some(frame) = pose.try_frame(&view.sequences, pinned) else {
-                godot_error!(
-                    "npc {} sheet {} missing strip frame for tracked mapping",
-                    entry.index,
-                    entry.sheet
-                );
-                missing_mapping_slots.insert(entry.index);
-                continue;
-            };
-            view.apply(&mut entry.node, frame, &self.cram.borrow());
-            if let Some(anchor) = pose.moved_to() {
-                entry.node.set_position(view.node_position(anchor));
-            }
-        }
-
-        // Temporary objects are keyed by the scene's literal slot, not by a
-        // map sprite. Draw, fallback, `$124` platform layer and absence
-        // decisions live in `psiv_frame::field::temporary`.
-        let mut custom_slots = HashSet::new();
-        let temporary_plan = {
-            let ctx = TemporaryContext {
-                visuals: &self.presentation.visuals,
-                animation: &self.animation,
-                step_frames,
-                sprites_visible: visibility.field,
-            };
-            plan_temporary_objects(
-                &ctx,
-                |slot| {
-                    self.npc_nodes
-                        .iter()
-                        .find(|entry| entry.index == slot)
-                        .map(|entry| entry.base)
-                },
-                |object_id, art_tile| {
-                    self.cutscene_layer
-                        .as_ref()
-                        .and_then(|layer| layer.bind().temporary_asset(object_id, art_tile))
-                },
-            )
-        };
-        for (decision, asset) in temporary_plan {
-            match decision {
-                TemporaryDecision::Draw(draw) => {
-                    let Some(asset) = asset else {
-                        continue;
-                    };
-                    self.ensure_temporary_node(draw.slot);
-                    if let Some(node) = self.temporary_nodes.get_mut(&draw.slot) {
-                        let strip = &asset.strip;
-                        node.set_z_index(draw.layer.z_index());
-                        strip.apply(node, draw.frame, &self.cram.borrow());
-                        node.set_position(strip.node_position(draw.anchor));
-                        node.set_visible(draw.visible);
-                        custom_slots.insert(draw.slot);
-                    }
-                }
-                TemporaryDecision::FallbackMapNpc {
-                    slot,
-                    sequence,
-                    tick,
-                    destination,
-                    ..
-                } => {
-                    let Some(entry) = self.npc_nodes.iter_mut().find(|entry| entry.index == slot)
-                    else {
-                        continue;
-                    };
-                    let Some(view) = self.sheet_views.get(&entry.sheet) else {
-                        continue;
-                    };
-                    let frame = view.frame_at(sequence, tick);
-                    view.apply(&mut entry.node, frame, &self.cram.borrow());
-                    if let Some(anchor) = destination {
-                        entry.node.set_position(view.node_position(anchor));
-                    }
-                }
-                TemporaryDecision::Absent { .. } => {}
-            }
-        }
-
-        self.sync_rewritten_npcs(visibility.field, &mut custom_slots);
-        custom_slots.extend(self.sync_eclipse_torch(&torch_objects));
-
+        let center = self.presentation_camera_center_for(camera_position);
         if let Some(camera) = self.camera.as_mut() {
-            let (x, y) = camera_position;
-            let center = Vector2::new(
-                (x + SCREEN_WIDTH / 2) as f32,
-                (y + SCREEN_HEIGHT / 2) as f32,
-            );
             camera.set_position(center);
         }
-        if let Some(party) = self.party.as_mut() {
-            party.set_visible(visibility.party[0]);
-        }
-        for (index, follower) in self.follower_nodes.iter_mut().enumerate() {
-            follower.set_visible(
-                visibility.follower(index, follower_drawn.get(index).copied().unwrap_or(false)),
-            );
-        }
-        if let Some(vehicle) = self.vehicle.as_mut() {
-            vehicle.set_visible(visibility.vehicle && vehicle_drawn);
-        }
-        let npcs = self
-            .session
-            .as_ref()
-            .map(|session| session.runtime().map().npcs());
-        for npc in &mut self.npc_nodes {
-            let active = npcs
-                .and_then(|npcs| npcs.get(npc.index))
-                .is_some_and(|npc| npc.active);
-            npc.node.set_visible(
-                visibility.npc(
-                    active,
-                    custom_slots.contains(&npc.index),
-                    !missing_mapping_slots.contains(&npc.index)
-                        && self
-                            .animation
-                            .npc(npc.index)
-                            .is_some_and(|pose| pose.visible()),
-                ),
-            );
-        }
-        for (slot, node) in &mut self.temporary_nodes {
-            node.set_visible(temporary_node_visible(
-                visibility.field,
-                custom_slots.contains(slot),
-            ));
-        }
+        self.render_field_canvas_step();
         self.place_letterbox();
         self.sync_transition();
     }
 
-    /// Copies the runtime's CRAM model into the field's live palette
-    /// (`cram_art`), which sprite sheets and scene panels draw from, and
-    /// uploads lines 0 and 1 to the indexed map shader. A legacy record
-    /// without the 64-word shadow is not live ([`psiv_runtime::CramView`]),
-    /// and every surface keeps its baked colours.
-    fn sync_map_palette(&mut self) {
+    /// Copies the runtime's CRAM model into the shared live palette
+    /// (`cram_art`) for scene panels/opening/credits, window line shaders, and
+    /// the VDP backdrop clear colour. `FieldCanvas` reads `Runtime::cram`
+    /// directly when compositing the field surface.
+    fn sync_cram(&mut self) {
         let Some(runtime) = self.session.as_ref().map(Session::runtime) else {
             return;
         };
@@ -336,10 +130,6 @@ impl Field {
                 .set_default_clear_color(Color::from_rgba8(r, g, b, 255));
             self.apply_window_line();
         }
-        if !live {
-            return;
-        }
-        self.map_palette.upload(&self.cram.borrow());
     }
 
     /// Gives every native window node ([`WindowFamily::nodes`]) the

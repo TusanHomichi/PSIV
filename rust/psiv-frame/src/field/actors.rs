@@ -1,7 +1,4 @@
-//! Shared field-actor draw decisions for bespoke barrier beams, Eclipse Torch
-//! flames (`$338`) and rewritten map NPCs, consumed by both the Godot shell
-//! (`psiv-godot`'s `eclipse_torch.rs` and `rewritten_npcs.rs`) and the exact
-//! software field layer ([`crate::field`]).
+//! Barrier beams, Eclipse Torch flames (`$338`) and rewritten map NPCs.
 //!
 //! All field sprite strips pre-render any mirrored frames into the strip PNG
 //! (`psiv_data::sprites`), so these actors draw unflipped on the CRAM line
@@ -193,8 +190,7 @@ pub fn rewritten_npcs(
         .collect()
 }
 
-/// Read-only strip frame for a rewritten NPC, shared by the Godot shell
-/// (`rewritten_npcs.rs`) and the software field layer.
+/// Select the strip frame for a rewritten NPC.
 ///
 /// Never mutates `visuals`. Returns `None` when an authored `playback_sequence`
 /// is missing from `sequences`, when an animated playback sequence has no
@@ -541,8 +537,8 @@ fn parse_hex(value: &str) -> Option<u32> {
 /// Places every active rewritten map NPC using observed scene visuals and
 /// packed temporary sheets, refusing missing sheets, unloaded art, missing
 /// playback sequences, unobserved playback history or wrapping seam aliases in
-/// strict mode; in presentation mode, missing sheets or unloaded art are
-/// skipped (matching `psiv-godot`'s `rewritten_npcs.rs`) and mark `incomplete`.
+/// strict mode. Presentation skips missing sheets or unloaded art and
+/// marks the frame incomplete.
 pub(crate) fn place_rewritten_npcs_with_mode(
     runtime: &Runtime,
     tick: Option<u64>,
@@ -604,14 +600,16 @@ pub(crate) fn place_rewritten_npcs_with_mode(
             ))
         })?;
         let object = FieldObject::RewrittenObject(npc.slot);
-        let rect = viewport_rect(
+        let (rect, seam_fallback) = viewport_rect(
             object,
             place.camera,
             place.viewport,
             (spec.origin_x, spec.origin_y),
             npc.anchor,
             (spec.frame_width, spec.frame_height),
+            place.mode,
         )?;
+        sink.incomplete |= seam_fallback;
         sink.custom_slots.insert(npc.slot);
         sprites.push(FieldSprite {
             object,
@@ -707,14 +705,16 @@ pub(crate) fn place_eclipse_torch_with_mode<'a>(
             }
         };
         let object = FieldObject::EclipseTorch(draw.slot);
-        let rect = viewport_rect(
+        let (rect, seam_fallback) = viewport_rect(
             object,
             place.camera,
             place.viewport,
             (spec.origin_x, spec.origin_y),
             draw.anchor,
             (spec.frame_width, spec.frame_height),
+            place.mode,
         )?;
+        sink.incomplete |= seam_fallback;
         sink.custom_slots.insert(draw.slot);
         sprites.push(FieldSprite {
             object,

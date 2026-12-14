@@ -34,15 +34,8 @@ pub(super) enum FieldRefresh {
 }
 
 pub(super) struct FieldVisibility {
-    map: bool,
-    overlay: bool,
-    party: bool,
-    vehicle: bool,
+    canvas: bool,
     dialogue: bool,
-    npcs: Vec<bool>,
-    followers: Vec<bool>,
-    belts: Vec<bool>,
-    temporaries: Vec<(usize, bool)>,
 }
 
 impl Field {
@@ -289,23 +282,8 @@ impl Field {
             return;
         }
         let visibility = FieldVisibility {
-            map: hide_opt(&mut self.map_sprite),
-            overlay: hide_opt(&mut self.overlay_sprite),
-            party: hide_opt(&mut self.party),
-            vehicle: hide_opt(&mut self.vehicle),
+            canvas: hide_opt(self.field_plane.sprite_mut()),
             dialogue: hide_opt(&mut self.dialogue),
-            npcs: hide_all(&mut self.npc_nodes),
-            followers: hide_all(&mut self.follower_nodes),
-            belts: hide_all(&mut self.belt_tile_nodes),
-            temporaries: self
-                .temporary_nodes
-                .iter_mut()
-                .map(|(&slot, node)| {
-                    let was = node.is_node_visible();
-                    node.set_node_visible(false);
-                    (slot, was)
-                })
-                .collect(),
         };
         self.battle_field_visibility = Some(visibility);
     }
@@ -318,17 +296,8 @@ impl Field {
             screen.bind_mut().release_stage();
         }
         if let Some(visibility) = self.battle_field_visibility.take() {
-            restore_opt(&mut self.map_sprite, visibility.map);
-            restore_opt(&mut self.overlay_sprite, visibility.overlay);
-            restore_opt(&mut self.party, visibility.party);
-            restore_opt(&mut self.vehicle, visibility.vehicle);
+            restore_opt(self.field_plane.sprite_mut(), visibility.canvas);
             restore_opt(&mut self.dialogue, visibility.dialogue);
-            restore_all(&mut self.npc_nodes, visibility.npcs);
-            restore_all(&mut self.follower_nodes, visibility.followers);
-            restore_all(&mut self.belt_tile_nodes, visibility.belts);
-            for (slot, was_visible) in visibility.temporaries {
-                restore_opt(&mut self.temporary_nodes.get_mut(&slot), was_visible);
-            }
         }
         self.set_letterbox(false);
         if let FieldRefresh::OnClose(events) = refresh {
@@ -364,28 +333,7 @@ macro_rules! impl_visibility_node {
 impl_visibility_node!(
     Gd<godot::classes::Sprite2D>,
     Gd<crate::dialogue::DialogueWindow>,
-    crate::view::StripNode,
 );
-
-impl VisibilityNode for &mut crate::view::StripNode {
-    fn is_node_visible(&self) -> bool {
-        self.is_visible()
-    }
-
-    fn set_node_visible(&mut self, visible: bool) {
-        self.set_visible(visible);
-    }
-}
-
-impl VisibilityNode for super::view::NpcNode {
-    fn is_node_visible(&self) -> bool {
-        self.node.is_visible()
-    }
-
-    fn set_node_visible(&mut self, visible: bool) {
-        self.node.set_visible(visible);
-    }
-}
 
 fn hide_opt<T: VisibilityNode>(slot: &mut Option<T>) -> bool {
     slot.as_mut().is_some_and(|node| {
@@ -398,22 +346,5 @@ fn hide_opt<T: VisibilityNode>(slot: &mut Option<T>) -> bool {
 fn restore_opt<T: VisibilityNode>(slot: &mut Option<T>, was: bool) {
     if let Some(node) = slot.as_mut() {
         node.set_node_visible(was);
-    }
-}
-
-fn hide_all<T: VisibilityNode>(nodes: &mut [T]) -> Vec<bool> {
-    nodes
-        .iter_mut()
-        .map(|node| {
-            let was = node.is_node_visible();
-            node.set_node_visible(false);
-            was
-        })
-        .collect()
-}
-
-fn restore_all<T: VisibilityNode>(nodes: &mut [T], was: Vec<bool>) {
-    for (node, was_visible) in nodes.iter_mut().zip(was) {
-        node.set_node_visible(was_visible);
     }
 }

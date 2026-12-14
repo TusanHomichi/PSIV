@@ -1,15 +1,14 @@
-//! Sprite sheets, scene temporary objects, scene panels and the native
-//! windows drawn from the runtime's live CRAM.
+//! Scene panels, pictures, opening art and native windows drawn from the
+//! runtime's live CRAM.
 //!
-//! The pack's sprite and panel PNGs are indexed. [`IndexedArt`] keeps each
-//! pixel's palette index ([`psiv_data::color::index_png`]) and recolours its
-//! texture from the shared [`CramState`] on the frame the art is drawn, when
-//! the words changed since it was last drawn
-//! ([`psiv_data::color::recolor`]). So a tone, a flash, a held line or a
-//! cycle reaches every sprite and panel on the line it touches, and nothing
-//! else. The field map draws its index textures through its own shader
-//! (`field_map.rs`); both read `Runtime::cram`, which `Field::sync_map_palette`
-//! copies into [`CramState`] at the top of every drawn frame.
+//! The pack's panel, picture and opening PNGs are indexed. [`IndexedArt`] keeps
+//! each pixel's palette index ([`psiv_data::color::index_png`]) and recolours
+//! its texture from the shared [`CramState`] on the frame the art is drawn,
+//! when the words changed since it was last drawn
+//! ([`psiv_data::color::recolor`]). Field maps and field sprites read
+//! `Runtime::cram` directly inside `psiv_frame::field::FieldCanvas`, while
+//! `Field::sync_cram` copies `Runtime::cram` into [`CramState`] at the top of
+//! every drawn frame for cutscene surfaces and window materials.
 //!
 //! While no live palette is known (a pack whose map records carry no 64-word
 //! shadow), [`IndexedArt::texture`] answers `None` and the caller draws the

@@ -425,8 +425,7 @@ impl SceneVisuals {
         self.reloads_seen += 1;
     }
 
-    /// Applies one runtime event's scene-visual state transitions, matching
-    /// `psiv-godot` (`runtime_events.rs`, `cutscene/ops.rs`, `field_map.rs`).
+    /// Apply one runtime event before sampling the field for this step.
     /// `rebuild` is the boolean returned by
     /// [`crate::animation::FieldAnimation::event`] for the same event.
     pub fn observe_event(&mut self, event: &psiv_runtime::RuntimeEvent, rebuild: bool) {

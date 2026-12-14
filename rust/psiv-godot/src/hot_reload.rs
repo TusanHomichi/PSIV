@@ -421,6 +421,9 @@ impl Field {
         let credits_assets = new_session.runtime().data().ending_credits().cloned();
 
         self.pack_assets = PackAssets::new(mod_boot.overlay);
+        self.temporary_sheets =
+            crate::field_canvas::load_temporary_sheets(self.pack_assets.overlay());
+        self.field_plane.invalidate();
         if let Some(audio) = self.audio.as_mut() {
             audio.reload(
                 sound_bank,
@@ -478,8 +481,6 @@ impl Field {
         self.base_mut().add_child(&cutscene_layer);
         self.cutscene_layer = Some(cutscene_layer);
 
-        self.sheet_views.clear();
-        self.party_view = None;
         self.presentation.visuals.reload_field_objects();
         self.presentation.reset_scene();
         self.set_letterbox(false);
@@ -487,12 +488,10 @@ impl Field {
         let watch_roots = watch_roots_for_source(&mod_boot.source);
         self.mod_title_state = Some(title_state);
         if !on_title {
-            let sheets =
-                crate::rewritten_npcs::CutsceneTemporarySheets(self.cutscene_layer.as_ref());
             self.animation.reload_field_with_scene(
                 &new_session,
                 &mut self.presentation.visuals,
-                &sheets,
+                &self.temporary_sheets,
             );
         }
         self.session = Some(new_session);
@@ -506,7 +505,7 @@ impl Field {
             self.dispose_title_mods();
             self.build_title();
         } else {
-            self.load_map_visuals();
+            self.prepare_field_map();
             self.play_map_music();
             self.sync_visuals();
             self.snap_smooth_camera();
