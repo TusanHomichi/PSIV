@@ -56,18 +56,32 @@ fn run_root_holds_prepared_project_library_and_pack_with_compatible_record() {
             .to_str()
             .expect("utf8")
     );
-    assert_eq!(
-        record_json["pack_target"],
-        fs::canonicalize(checkout.packs.join("v1"))
-            .expect("canon pack")
-            .to_str()
-            .expect("utf8")
-    );
+    if checkout.pack_is_symlink {
+        assert_eq!(
+            record_json["pack_target"],
+            fs::canonicalize(checkout.packs.join("v1"))
+                .expect("canon pack")
+                .to_str()
+                .expect("utf8")
+        );
+        assert_eq!(record_json["pack_copy"], "link");
+    } else {
+        assert_eq!(
+            record_json["pack_target"],
+            fs::canonicalize(checkout.source.join(RUN_ROOT_PACK))
+                .expect("canon pack")
+                .to_str()
+                .expect("utf8")
+        );
+        assert!(matches!(
+            record_json["pack_copy"].as_str(),
+            Some("hardlink" | "copy")
+        ));
+    }
     assert!(matches!(
         record_json["library_copy"].as_str(),
         Some("reflink" | "copy")
     ));
-    assert_eq!(record_json["pack_copy"], "link");
     assert_eq!(record_json["pack_sha256"], sha256(b"v1"));
 
     let decoded = RunRootRecord::from_json(&record_json).expect("decode typed record");
@@ -107,7 +121,7 @@ fn record_json_matches_python_schema_keys_with_and_without_pack() {
         .collect();
     assert_eq!(actual_keys, expected_keys);
 
-    fs::remove_file(checkout.source.join(RUN_ROOT_PACK)).expect("unlink default pack");
+    checkout.remove_default_pack();
     let without_pack = checkout.create("no-pack").expect("create without pack");
     let no_pack_json = without_pack.record_json().expect("no-pack record json");
     for field in ["pack", "pack_copy", "pack_sha256", "pack_target"] {
@@ -396,7 +410,7 @@ fn named_pack_must_exist_and_missing_default_makes_no_link() {
     assert!(err.to_string().contains("no runtime pack"));
     assert!(!checkout.dir.join("run").exists());
 
-    fs::remove_file(checkout.source.join(RUN_ROOT_PACK)).expect("remove default pack");
+    checkout.remove_default_pack();
     let made = checkout
         .create("no-pack")
         .expect("create without default pack");

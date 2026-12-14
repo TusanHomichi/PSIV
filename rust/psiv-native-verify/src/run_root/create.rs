@@ -436,7 +436,7 @@ fn populate_run_root(
     })
 }
 
-pub(crate) fn write_incomplete_record(root: &Path) -> Result<(), RunRootError> {
+fn write_incomplete_record(root: &Path) -> Result<(), RunRootError> {
     let record_path = root.join(RUN_ROOT_RECORD);
     let text = format!(
         "{}\n",

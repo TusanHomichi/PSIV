@@ -19,6 +19,7 @@ pub struct Checkout {
     pub source: PathBuf,
     pub library: PathBuf,
     pub packs: PathBuf,
+    pub pack_is_symlink: bool,
 }
 
 impl Checkout {
@@ -31,13 +32,14 @@ impl Checkout {
 
         let source = dir.join("checkout");
         fs::create_dir_all(source.join("godot")).expect("create checkout/godot");
-        let checkout = Self {
+        let mut checkout = Self {
             _scratch: scratch,
             dir: dir.clone(),
             home,
             source: source.clone(),
             library: library_path(&source, BuildProfile::Debug),
             packs: dir.join("packs"),
+            pack_is_symlink: false,
         };
 
         checkout.git(&["init", "-q"]);
@@ -58,18 +60,28 @@ impl Checkout {
                 version.as_bytes(),
             );
         }
+        let pack_link = checkout.source.join("runtime-pack");
         #[cfg(unix)]
-        std::os::unix::fs::symlink(
-            checkout.packs.join("v1"),
-            checkout.source.join("runtime-pack"),
-        )
-        .expect("symlink default runtime-pack");
+        {
+            std::os::unix::fs::symlink(checkout.packs.join("v1"), &pack_link)
+                .expect("symlink default runtime-pack");
+            checkout.pack_is_symlink = true;
+        }
         #[cfg(windows)]
-        std::os::windows::fs::symlink_dir(
-            checkout.packs.join("v1"),
-            checkout.source.join("runtime-pack"),
-        )
-        .expect("symlink default runtime-pack");
+        {
+            checkout.pack_is_symlink =
+                match std::os::windows::fs::symlink_dir(checkout.packs.join("v1"), &pack_link) {
+                    Ok(()) => true,
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::PermissionDenied
+                            || error.raw_os_error() == Some(1314) =>
+                    {
+                        write_file(&pack_link.join("manifest.json"), b"v1");
+                        false
+                    }
+                    Err(error) => panic!("symlink default runtime-pack: {error}"),
+                };
+        }
 
         checkout
     }
@@ -109,9 +121,28 @@ impl Checkout {
         create_run_root(&self.dir.join(name), &self.options())
     }
 
+    pub fn remove_default_pack(&self) {
+        let pack = self.source.join("runtime-pack");
+        let meta = fs::symlink_metadata(&pack).expect("inspect default runtime-pack");
+        if meta.file_type().is_symlink() {
+            #[cfg(windows)]
+            fs::remove_file(&pack)
+                .or_else(|_| fs::remove_dir(&pack))
+                .expect("unlink default runtime-pack");
+            #[cfg(not(windows))]
+            fs::remove_file(&pack).expect("unlink default runtime-pack");
+        } else if meta.is_dir() {
+            fs::remove_dir_all(&pack).expect("remove default runtime-pack directory");
+        } else {
+            fs::remove_file(&pack).expect("remove default runtime-pack file");
+        }
+    }
+
     pub fn replace_pack_with_real_dir(&self, manifest: &str) {
         let pack = self.source.join("runtime-pack");
-        let _ = fs::remove_file(&pack);
+        if fs::symlink_metadata(&pack).is_ok() {
+            self.remove_default_pack();
+        }
         fs::create_dir(&pack).expect("create real runtime-pack directory");
         write_file(&pack.join("manifest.json"), manifest.as_bytes());
     }

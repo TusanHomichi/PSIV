@@ -3,13 +3,11 @@
 //! mutating file permissions (preserving hard-linked pack file modes).
 
 use std::ffi::OsStr;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::Path;
 
-use super::{
-    RUN_ROOT_PACK, RUN_ROOT_RECORD, RunRootError, RunRootRecord, library_path,
-    write_incomplete_record,
-};
+use super::{RUN_ROOT_PACK, RUN_ROOT_RECORD, RunRootError, RunRootRecord, library_path};
 
 fn not_a_run_root(root: &Path) -> RunRootError {
     RunRootError(format!(
@@ -35,7 +33,7 @@ struct Incomplete {
 }
 
 impl Marker {
-    fn read(root: &Path) -> Result<Self, RunRootError> {
+    fn read(root: &Path) -> Result<(Self, Vec<u8>), RunRootError> {
         let bytes = fs::read(root.join(RUN_ROOT_RECORD)).map_err(|_| not_a_run_root(root))?;
         let marker: Self = serde_json::from_slice(&bytes).map_err(|_| not_a_run_root(root))?;
         let recorded = match &marker {
@@ -63,7 +61,7 @@ impl Marker {
         if physical(recorded)? != physical(root)? {
             return Err(not_a_run_root(root));
         }
-        Ok(marker)
+        Ok((marker, bytes))
     }
 
     fn owns(&self, name: &str) -> bool {
@@ -107,7 +105,7 @@ pub fn remove_run_root(root: &Path, keep_record: bool) -> Result<(), RunRootErro
         return Err(not_a_run_root(root));
     }
 
-    let marker = Marker::read(root)?;
+    let (marker, record_bytes) = Marker::read(root)?;
     let entries = fs::read_dir(root)
         .map_err(|error| RunRootError(format!("cannot list {}: {error}", root.display())))?;
     for entry in entries {
@@ -125,9 +123,7 @@ pub fn remove_run_root(root: &Path, keep_record: bool) -> Result<(), RunRootErro
         } else if meta.is_dir() {
             remove_owned_tree(&path)?;
         } else {
-            fs::remove_file(&path).map_err(|error| {
-                RunRootError(format!("cannot remove {}: {error}", path.display()))
-            })?;
+            remove_owned_file(&path)?;
         }
     }
 
@@ -156,7 +152,7 @@ pub fn remove_run_root(root: &Path, keep_record: bool) -> Result<(), RunRootErro
             RunRootError(format!("cannot remove {}: {error}", record_path.display()))
         })?;
         if let Err(error) = fs::remove_dir(root) {
-            let _ = write_incomplete_record(root);
+            let _ = restore_record_bytes(&record_path, &record_bytes);
             return Err(RunRootError(format!(
                 "{} gained files while being removed: {error}",
                 root.display()
@@ -164,6 +160,20 @@ pub fn remove_run_root(root: &Path, keep_record: bool) -> Result<(), RunRootErro
         }
     }
     Ok(())
+}
+
+fn restore_record_bytes(record_path: &Path, bytes: &[u8]) -> Result<(), RunRootError> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(record_path)
+        .map_err(|error| {
+            RunRootError(format!("cannot restore {}: {error}", record_path.display()))
+        })?;
+    file.write_all(bytes).map_err(|error| {
+        let _ = fs::remove_file(record_path);
+        RunRootError(format!("cannot restore {}: {error}", record_path.display()))
+    })
 }
 
 /// Recursively remove a directory tree owned by the run root without following
@@ -262,4 +272,55 @@ fn remove_symlink(path: &Path) -> Result<(), RunRootError> {
     fs::remove_file(path)
         .or_else(|_| fs::remove_dir(path))
         .map_err(|error| RunRootError(format!("cannot unlink {}: {error}", path.display())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::run_root::{BuildProfile, LibraryCopy};
+
+    #[test]
+    fn restore_record_bytes_preserves_narrow_complete_ownership_and_refuses_clobber() {
+        let scratch = psiv_testkit::scratch_dir("rr-cleanup-restore");
+        let root = fs::canonicalize(scratch.path()).expect("canonicalize scratch");
+        let record_path = root.join(RUN_ROOT_RECORD);
+        let complete = RunRootRecord {
+            root: root.clone(),
+            profile: BuildProfile::Debug,
+            projects: vec![root.join("godot")],
+            library: library_path(&root, BuildProfile::Debug),
+            library_source: root.join("source/lib.so"),
+            library_copy: LibraryCopy::Copy,
+            library_sha256: "0".repeat(64),
+            pack: None,
+            pack_target: None,
+            pack_copy: None,
+            pack_sha256: None,
+            created_s: 1.0,
+        };
+        let bytes = serde_json::to_vec_pretty(&complete).expect("serialize complete record");
+        fs::write(&record_path, &bytes).expect("write record");
+
+        let (marker, read_bytes) = Marker::read(&root).expect("read complete record");
+        assert!(!marker.owns(RUN_ROOT_PACK));
+        assert!(!marker.owns("godot-1"));
+
+        fs::remove_file(&record_path).expect("remove record before simulated rmdir rollback");
+        restore_record_bytes(&record_path, &read_bytes).expect("restore original record bytes");
+
+        let (restored, _) = Marker::read(&root).expect("re-read restored record");
+        assert!(!restored.owns(RUN_ROOT_PACK));
+        assert!(!restored.owns("godot-1"));
+
+        #[cfg(unix)]
+        {
+            let linked_root = root.join("other");
+            fs::create_dir(&linked_root).expect("create other dir");
+            let linked_record = linked_root.join(RUN_ROOT_RECORD);
+            let outside = root.join("outside-target");
+            std::os::unix::fs::symlink(&outside, &linked_record).expect("create symlink");
+            assert!(restore_record_bytes(&linked_record, &read_bytes).is_err());
+            assert!(!outside.exists(), "must not follow existing symlink");
+        }
+    }
 }

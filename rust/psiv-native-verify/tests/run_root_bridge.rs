@@ -58,12 +58,19 @@ impl BridgeCheckout {
         write_file(&library, b"bridge library v1");
         let pack_v1 = dir.join("packs/v1");
         write_file(&pack_v1.join("manifest.json"), b"v1");
+        let pack_link = source.join(RUN_ROOT_PACK);
         #[cfg(unix)]
-        std::os::unix::fs::symlink(&pack_v1, source.join(RUN_ROOT_PACK))
-            .expect("symlink default pack");
+        std::os::unix::fs::symlink(&pack_v1, &pack_link).expect("symlink default pack");
         #[cfg(windows)]
-        std::os::windows::fs::symlink_dir(&pack_v1, source.join(RUN_ROOT_PACK))
-            .expect("symlink default pack");
+        if let Err(error) = std::os::windows::fs::symlink_dir(&pack_v1, &pack_link) {
+            if error.kind() == std::io::ErrorKind::PermissionDenied
+                || error.raw_os_error() == Some(1314)
+            {
+                write_file(&pack_link.join("manifest.json"), b"v1");
+            } else {
+                panic!("symlink default pack: {error}");
+            }
+        }
 
         Self {
             _scratch: scratch,
