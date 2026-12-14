@@ -621,6 +621,7 @@ fn recv_packet(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lock_probe::{assert_closed, assert_only_handle};
     use nix::sys::socket::{SockFlag, socket, socketpair};
     use psiv_testkit::scratch_dir;
     use std::os::fd::OwnedFd;
@@ -643,10 +644,6 @@ mod tests {
         (path, file)
     }
 
-    fn is_fd_closed(fd: RawFd) -> bool {
-        matches!(fcntl(fd, FcntlArg::F_GETFD), Err(Errno::EBADF))
-    }
-
     #[test]
     fn round_trip_zero_descriptors() {
         let (parent, child) = seqpacket_pair();
@@ -667,7 +664,6 @@ mod tests {
     fn round_trip_preserves_flock_and_sets_cloexec() {
         let dir = scratch_dir("handoff-unit-lock");
         let (path, file) = locked_temp_file(dir.path(), "heavy.lock");
-        let sender_raw_fd = file.as_raw_fd();
         let (parent, child) = seqpacket_pair();
         let grant = Grant {
             path: path.clone(),
@@ -678,13 +674,15 @@ mod tests {
         };
 
         send_grant(child.as_raw_fd(), &grant, vec![file]).unwrap();
-        // Sender handle was closed by send_grant without unlocking.
-        assert!(is_fd_closed(sender_raw_fd));
-        drop(child);
-
-        // Lock must already be contended even while queued in the socket.
+        // Opening the probe can reuse the sender's descriptor number.
+        // The socket queue must be the sole owner of the locked description.
         let probe = File::open(&path).unwrap();
-        assert!(probe.try_lock().is_err());
+        assert_only_handle(&probe);
+        drop(child);
+        assert!(matches!(
+            probe.try_lock(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
 
         let received = recv_grant(parent.as_raw_fd()).unwrap();
         assert_eq!(received.grant, grant);
@@ -694,10 +692,14 @@ mod tests {
         assert!(FdFlag::from_bits_truncate(fd_flags).contains(FdFlag::FD_CLOEXEC));
 
         // Lock remains held by receiver until received fds are closed.
-        assert!(probe.try_lock().is_err());
+        assert!(matches!(
+            probe.try_lock(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
         received.fds.close_all();
-        assert!(is_fd_closed(fd));
-        probe.try_lock().unwrap();
+        // A newly opened, unrelated file may now occupy the receiver's slot.
+        let _unrelated = File::open(dir.path()).unwrap();
+        assert_closed(&probe);
     }
 
     #[test]
@@ -729,12 +731,15 @@ mod tests {
         assert_eq!(received.fds.len(), 10);
         for path in &paths {
             let probe = File::open(path).unwrap();
-            assert!(probe.try_lock().is_err());
+            assert!(matches!(
+                probe.try_lock(),
+                Err(std::fs::TryLockError::WouldBlock)
+            ));
         }
         received.fds.close_all();
         for path in &paths {
             let probe = File::open(path).unwrap();
-            probe.try_lock().unwrap();
+            assert_closed(&probe);
         }
     }
 
@@ -760,10 +765,10 @@ mod tests {
         .unwrap();
         let err = send_grant(stream_a.as_raw_fd(), &grant, vec![file]).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::InvalidInput);
-        File::open(&path).unwrap().try_lock().unwrap();
+        assert_closed(&File::open(&path).unwrap());
 
         // SOCK_DGRAM must be rejected.
-        let (_, file2) = locked_temp_file(dir.path(), "bad-sock2.lock");
+        let (path2, file2) = locked_temp_file(dir.path(), "bad-sock2.lock");
         let (dgram_a, _dgram_b) = socketpair(
             AddressFamily::Unix,
             SockType::Datagram,
@@ -773,9 +778,10 @@ mod tests {
         .unwrap();
         let err = send_grant(dgram_a.as_raw_fd(), &grant, vec![file2]).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::InvalidInput);
+        assert_closed(&File::open(&path2).unwrap());
 
         // Unconnected SOCK_SEQPACKET must be rejected.
-        let (_, file3) = locked_temp_file(dir.path(), "bad-sock3.lock");
+        let (path3, file3) = locked_temp_file(dir.path(), "bad-sock3.lock");
         let unconn = socket(
             AddressFamily::Unix,
             SockType::SeqPacket,
@@ -785,6 +791,7 @@ mod tests {
         .unwrap();
         let err = send_grant(unconn.as_raw_fd(), &grant, vec![file3]).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::InvalidInput);
+        assert_closed(&File::open(&path3).unwrap());
     }
 
     #[test]
@@ -803,7 +810,7 @@ mod tests {
         };
         let err = send_grant(child.as_raw_fd(), &bad_count, vec![file]).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::InvalidInput);
-        File::open(&path).unwrap().try_lock().unwrap();
+        assert_closed(&File::open(&path).unwrap());
 
         // Relative path rejected.
         let rel_grant = Grant {
@@ -863,7 +870,7 @@ mod tests {
         assert_eq!(err.kind(), ErrorKind::InvalidData);
         assert!(err.to_string().contains("MSG_TRUNC"));
         // Lock was released because receiver closed the delivered fd on rejection.
-        File::open(&path1).unwrap().try_lock().unwrap();
+        assert_closed(&File::open(&path1).unwrap());
 
         // 2. Partial batch (grant claims 2 fds, sender sends 1 then EOF) closes received fd.
         let (parent, child) = seqpacket_pair();
@@ -881,7 +888,7 @@ mod tests {
         drop(child);
         let err = recv_grant(parent.as_raw_fd()).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::UnexpectedEof);
-        File::open(&path2).unwrap().try_lock().unwrap();
+        assert_closed(&File::open(&path2).unwrap());
 
         // 3. Trailing packet after complete grant rejects and closes all received fds.
         let (parent, child) = seqpacket_pair();
@@ -901,7 +908,7 @@ mod tests {
         let err = recv_grant(parent.as_raw_fd()).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::InvalidData);
         assert!(err.to_string().contains("trailing"));
-        File::open(&path3).unwrap().try_lock().unwrap();
+        assert_closed(&File::open(&path3).unwrap());
 
         // 4. Unknown JSON field rejected and closes attached fd.
         let (parent, child) = seqpacket_pair();
@@ -915,7 +922,7 @@ mod tests {
         drop(child);
         let err = recv_grant(parent.as_raw_fd()).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::InvalidData);
-        File::open(&path4).unwrap().try_lock().unwrap();
+        assert_closed(&File::open(&path4).unwrap());
 
         // 5. Wrong batch index in continuation packet closes all earlier + current fds.
         let (parent, child) = seqpacket_pair();
@@ -937,7 +944,7 @@ mod tests {
         drop(child);
         let err = recv_grant(parent.as_raw_fd()).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::InvalidData);
-        File::open(&path5a).unwrap().try_lock().unwrap();
-        File::open(&path5b).unwrap().try_lock().unwrap();
+        assert_closed(&File::open(&path5a).unwrap());
+        assert_closed(&File::open(&path5b).unwrap());
     }
 }

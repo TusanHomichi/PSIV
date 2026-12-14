@@ -106,7 +106,7 @@ fn dir_files(dir: &Path) -> Vec<PathBuf> {
 
 fn file_is_flocked(path: &Path) -> bool {
     let file = File::open(path).unwrap();
-    match crate::reservation::test_holder::probe_exclusive(&file) {
+    match crate::lock_probe::probe_exclusive(&file) {
         Ok(()) => false,
         Err(TryLockError::WouldBlock) => true,
         Err(err) => panic!("unexpected try_lock error: {err:?}"),
@@ -918,7 +918,7 @@ fn cancelling_a_queued_wait_leaves_queue_and_drops_runner_notice() {
         .unwrap();
     wait_until(
         TEST_TIMEOUT,
-        || crate::reservation::test_holder::probe_exclusive(&probe).is_ok(),
+        || crate::lock_probe::probe_exclusive(&probe).is_ok(),
         "abandoned head blocker leaked main lock",
     );
 }
