@@ -39,7 +39,8 @@ Options:
   --rss-object-bound N           Godot object-count bound outside named caches (measured default)
   --rss-probe-save PATH          save loaded via CONTINUE before and after the tape (required with --rss-bound-mb)
   --observations PATH            JSON list or manifest of {frame, label, capture?} requests
-  --render-capture               render via xvfb-run and capture selected-1280x800.png
+                                 bevy reads 320x224 live planes on captured frames
+  --render-capture               Godot only: render via xvfb-run and capture selected-1280x800.png
   --drop-pad-at INDEX            negative control: replace one pad byte with neutral
   --root DIR                     repository root directory (default: discover from working directory)
   --gate-bin PATH                override the psiv-gate lock helper (default: PSIV_GATE_BINARY or built-in)

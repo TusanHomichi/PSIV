@@ -1,4 +1,4 @@
-//! Campaign verification for the CPU host. The route owns the reservation,
+//! Campaign verification for the Bevy host. The route owns the reservation,
 //! checks every nested tape receipt, and retains the original host, pack and
 //! source identities across all the fresh CONTINUE processes.
 

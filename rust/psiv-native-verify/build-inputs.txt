@@ -372,6 +372,7 @@ rust/psiv-native-verify/src/scan.rs
 rust/psiv-native-verify/src/tape.rs
 rust/psiv-native-verify/src/tape/bevy.rs
 rust/psiv-native-verify/src/tape/bevy/evidence.rs
+rust/psiv-native-verify/src/tape/bevy/graphics.rs
 rust/psiv-native-verify/src/tape/bevy/inputs.rs
 rust/psiv-native-verify/src/tape/cli.rs
 rust/psiv-native-verify/src/tape/env.rs

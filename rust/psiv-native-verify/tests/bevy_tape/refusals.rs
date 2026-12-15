@@ -116,7 +116,7 @@ fn explicit_bevy_host_required_with_no_implicit_env_fallback() {
 }
 
 #[test]
-fn display_rss_and_capture_observation_options_are_refused_before_out() {
+fn display_rss_godot_only_and_invalid_capture_observation_options_are_refused_before_out() {
     let fixture = BevyTapeFixture::new("bevy-tape-option-refusals");
     let guard_marker = fixture.checkout.dir.join("guard-host-invoked");
     let guard_host = fixture.checkout.dir.join("bin/guard-host");
@@ -132,28 +132,63 @@ fn display_rss_and_capture_observation_options_are_refused_before_out() {
     fs::write(&probe_save, b"synthetic-probe-save").expect("write probe save");
     let probe_str = probe_save.to_str().unwrap();
 
-    let obs_capture_array = fixture.checkout.dir.join("obs-capture-array.json");
-    fs::write(
-        &obs_capture_array,
-        json!([{"frame": 6, "label": "shot", "capture": true}]).to_string(),
-    )
-    .expect("write capture array");
+    let fake_library = fixture.checkout.dir.join("libpsiv_godot.so");
+    fs::write(&fake_library, b"synthetic-extension").expect("write dummy library");
+    let fake_library_str = fake_library.to_str().unwrap();
 
     let tape_sha = sha256(&fs::read(&fixture.tape).unwrap());
-    let obs_capture_manifest = fixture.checkout.dir.join("obs-capture-manifest.json");
+
+    let obs_case_collision_array = fixture.checkout.dir.join("obs-case-collision-array.json");
     fs::write(
-        &obs_capture_manifest,
+        &obs_case_collision_array,
+        json!([
+            {"frame": 6, "label": "Shot", "capture": true},
+            {"frame": 12, "label": "shot", "capture": true}
+        ])
+        .to_string(),
+    )
+    .expect("write colliding capture array");
+
+    let obs_case_collision_manifest = fixture
+        .checkout
+        .dir
+        .join("obs-case-collision-manifest.json");
+    fs::write(
+        &obs_case_collision_manifest,
         json!({
             "tape_sha256": tape_sha,
-            "requests": [{"frame": 6, "label": "shot", "capture": true}]
+            "requests": [
+                {"frame": 6, "label": "Shot", "capture": true},
+                {"frame": 6, "label": "shot", "capture": true}
+            ]
         })
         .to_string(),
     )
-    .expect("write capture manifest");
+    .expect("write colliding capture manifest");
+
+    let obs_long_label_array = fixture.checkout.dir.join("obs-long-label-array.json");
+    fs::write(
+        &obs_long_label_array,
+        json!([{"frame": 6, "label": "a".repeat(252), "capture": true}]).to_string(),
+    )
+    .expect("write overlong capture array");
+
+    let obs_long_label_manifest = fixture.checkout.dir.join("obs-long-label-manifest.json");
+    fs::write(
+        &obs_long_label_manifest,
+        json!({
+            "tape_sha256": tape_sha,
+            "requests": [{"frame": 6, "label": "b".repeat(252), "capture": true}]
+        })
+        .to_string(),
+    )
+    .expect("write overlong capture manifest");
 
     let cases: &[(&str, &[&str])] = &[
         ("render-capture", &["--render-capture"]),
         ("xvfb-run-bin", &["--xvfb-run-bin", "/bin/sh"]),
+        ("library", &["--library", fake_library_str]),
+        ("exit-leaks-bin", &["--exit-leaks-bin", "/bin/sh"]),
         ("rss-every", &["--rss-every", "2500"]),
         ("rss-warmup-frames", &["--rss-warmup-frames", "5000"]),
         ("rss-object-bound", &["--rss-object-bound", "20"]),
@@ -172,12 +207,23 @@ fn display_rss_and_capture_observation_options_are_refused_before_out() {
             ],
         ),
         (
-            "obs-capture-array",
-            &["--observations", obs_capture_array.to_str().unwrap()],
+            "obs-capture-case-collision-array",
+            &["--observations", obs_case_collision_array.to_str().unwrap()],
         ),
         (
-            "obs-capture-manifest",
-            &["--observations", obs_capture_manifest.to_str().unwrap()],
+            "obs-capture-case-collision-manifest",
+            &[
+                "--observations",
+                obs_case_collision_manifest.to_str().unwrap(),
+            ],
+        ),
+        (
+            "obs-capture-label-too-long-array",
+            &["--observations", obs_long_label_array.to_str().unwrap()],
+        ),
+        (
+            "obs-capture-label-too-long-manifest",
+            &["--observations", obs_long_label_manifest.to_str().unwrap()],
         ),
         ("zero-timeout", &["--timeout", "0"]),
         ("zero-stop-at", &["--stop-at", "0"]),

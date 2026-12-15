@@ -39,7 +39,7 @@ Options:
   --campaign-bin PATH            psiv-campaign binary that cuts probe tapes (default: release psiv-campaign)
   --root DIR                     repository root directory (default: discover from working directory)
   --gate-bin PATH                override the psiv-gate lock helper (default: PSIV_GATE_BINARY or built-in)
-  --xvfb-run-bin PATH            override the xvfb-run executable when observations capture frames
+  --xvfb-run-bin PATH            Godot only: override xvfb-run for captured observations
   --exit-leaks-bin PATH          use an external psiv-exit-leaks binary instead of in-process scan
   -h, --help                     show this help message and exit";
 

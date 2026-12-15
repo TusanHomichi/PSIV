@@ -469,7 +469,7 @@ message when it is absent.
 
 ### Replay a campaign with Bevy
 
-On Linux, build the [CPU replay host and verifier](../development/verification.md#verify-bevy-replay)
+On Linux, build the [replay host and verifier](../development/verification.md#verify-bevy-replay)
 from the same checkout. Use a completed `psiv-campaign run` directory with
 its `run.tape`, `report.json` and chapter saves. The CONTINUE command also
 needs the campaign executable that cuts the zero-frame probes.
@@ -508,8 +508,10 @@ and tape receipt with the partial output. Postflight identity remains
 unverified, and a continuous replay can stop before the per-chapter files
 and Markdown table are written.
 
-Use `--observations` for state during a continuous replay. Select Godot
-for screenshots, extension checks or memory measurements.
+On a continuous replay, use `--observations` for state and optional
+[verified live-plane screenshots](../development/verification.md#verify-bevy-replay).
+The Bevy report and native-size images are under `native-tape/native/`.
+Select Godot for viewport, extension or memory checks.
 
 ### Frame-addressed presentation observations
 
@@ -525,13 +527,15 @@ shell tick. For example:
 ]
 ```
 
-Frames must ascend (multiple labels may share a frame); labels must be unique
-letters, digits, underscores or hyphens. A request always records the full
-read-only `debug_play_state` state in `native-tape/native.json` under
-`observations`. `capture: true` also writes
-`native-tape/observations/LABEL.png`. The replay automatically selects Xvfb and
-the Compatibility renderer when any request needs pixels. State-only requests
-work headlessly. Requests outside a replay prefix fail rather than disappear.
+Frames ascend and multiple labels may share a frame. Use unique labels
+made of ASCII letters, digits, underscores or hyphens. For captures, keep
+labels within 251 bytes and distinct even when case is ignored. Every
+request records the state after the addressed input. Requests past the end
+of a replay prefix fail.
+
+Godot writes the state under `observations` in `native-tape/native.json`.
+With `capture: true` it uses Xvfb and the Compatibility renderer to write
+`native-tape/observations/LABEL.png`. State-only requests work headlessly.
 
 Godot and the [Bevy tape host](../DEVELOPMENT.md#replay-a-tape-without-a-display)
 read [campaign state](../../rust/psiv-frame/src/harness/campaign.rs) from the

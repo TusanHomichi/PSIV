@@ -1,5 +1,5 @@
 //! Healthy continuous replay, `--until-chapter` prefix, final acknowledged
-//! camp SAVE (`route/slot_1.sram`), and internal state-only observation tests
+//! camp SAVE (`route/slot_1.sram`), and state and rendered observation tests
 //! for `psiv-native-verify route --backend bevy` (`#887`).
 
 use std::fs;
@@ -413,4 +413,51 @@ fn internal_state_observations_verify_without_xvfb_and_reject_forged_tick() {
     assert_eq!(bad_summary["backend"], json!("bevy"));
     assert_eq!(bad_summary["pass"], json!(false));
     assert_no_godot_only_fields(&bad_summary, "forged observation summary.json");
+}
+
+#[test]
+fn rendered_observations_reuse_one_readback_at_the_first_checkpoint_and_cover_the_last_pad() {
+    let harness = BevyRouteHarness::new("bevy-route-captures");
+    let requests = write_state_observations(
+        &harness.fixture.checkout.dir,
+        "captures.json",
+        &harness.fixture.run_dir.join("run.tape"),
+        &[
+            (6, "first", Some(true)),
+            (6, "state", None),
+            (6, "second", Some(true)),
+            (22, "end", Some(true)),
+        ],
+    );
+    let (host, _) = harness.write_host("rendered", &HostBehavior::default());
+    let (result, out) = harness.run_route_linked_gate(
+        "rendered-run",
+        &host,
+        &["--observations", requests.to_str().unwrap()],
+        &[],
+    );
+    assert_eq!(result.status.code(), Some(0), "{result:?}");
+    harness.assert_linked_gate_only();
+    harness.assert_no_godot_or_xvfb_or_library();
+    let summary = read_json(&out.join("summary.json"));
+    assert_eq!(summary["pass"], true);
+    assert_eq!(summary["chapters_matched"], 3);
+    let tape = out.join("native-tape");
+    let receipt = read_json(&tape.join("receipt.json"));
+    let evidence = &receipt["evidence"];
+    let recorded = read_json(&tape.join("native/native.json"));
+    assert_eq!(evidence["graphics"], recorded["graphics"]);
+    assert_eq!(evidence["graphics"]["readbacks"], 2);
+    assert!(!tape.join("native/observations/state.png").exists());
+    for (index, label, frame) in [(0, "first", 6), (1, "second", 6), (2, "end", 22)] {
+        let rel = format!("native/observations/{label}.png");
+        let shot = tape.join(&rel);
+        let pixels = fs::read(&shot).unwrap();
+        assert_eq!(evidence["files"][&rel]["sha256"], sha256(&pixels));
+        let entry = &evidence["graphics"]["captures"][index];
+        assert_eq!(entry["tick"], HANDOFF_TICK + frame);
+        assert_eq!(entry["shot"], shot.to_str().unwrap());
+        let img = psiv_compare::read_rgb(&pixels).unwrap();
+        assert_eq!((img.width, img.height), (320, 224));
+    }
 }
