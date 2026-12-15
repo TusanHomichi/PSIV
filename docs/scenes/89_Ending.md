@@ -349,6 +349,13 @@ owns oracle identities, observation ordering, state/CRAM/viewport checks and
 the comparison verdict. As with `verify_ending_staff.py`, the fixture starts
 the ending by explicit RAM patches and is not a campaign completion claim.
 
+The parallel Rust commands `psiv-native-verify ending staff` and
+`psiv-native-verify ending credits` regenerate the same frames, launch the
+same Godot drivers and check the same pins and negative controls. Each run
+keeps its receipts under `build/ending-<scene>/<UTC>/`. Use `--receipt-dir`
+to compare runs in separate empty directories. The Python launchers remain
+available while the two paths are compared.
+
 The [software comparison](../../rust/psiv-native-verify/src/ending_compose.rs)
 uses the same phase checks, PNG hashes and regions as the two native runs.
 It starts event `$8021` on tick 30 and observes every session frame. It

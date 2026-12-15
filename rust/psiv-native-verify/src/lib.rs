@@ -277,6 +277,18 @@ pub(crate) mod ending_shared {
             )
         }
 
+        /// Hash each declared input through the same file handle whose type
+        /// was checked. Local worktrees may link their read-only inputs.
+        pub(crate) fn input_identity(&self, root: &Path) -> Result<Value> {
+            let mut inputs = serde_json::Map::new();
+            for &name in self.inputs {
+                let digest = crate::run_root::sha256_file(&root.join(name))
+                    .map_err(|error| error.to_string())?;
+                inputs.insert(name.into(), Value::String(digest));
+            }
+            Ok(Value::Object(inputs))
+        }
+
         /// All acceptance policy and file identities are decided here. Errors
         /// exit nonzero through the JSON bridge; Python never interprets a
         /// verdict.
@@ -312,14 +324,10 @@ pub(crate) mod ending_shared {
                 row.insert("comparison".into(), comparison["comparison"].clone());
                 results.push(Value::Object(row));
             }
-            let mut inputs = serde_json::Map::new();
-            for &name in self.inputs {
-                inputs.insert(name.into(), json!(sha256(&read(&root.join(name))?)));
-            }
             let mut verdict = serde_json::Map::new();
             verdict.insert("pass".into(), json!(true));
             verdict.insert("git".into(), request["metadata"]["git"].clone());
-            verdict.insert("inputs".into(), Value::Object(inputs));
+            verdict.insert("inputs".into(), self.input_identity(root)?);
             verdict.insert("run_root".into(), request["metadata"]["run_root"].clone());
             verdict.insert("region".into(), json!(self.region));
             verdict.insert("results".into(), json!(results));

@@ -16,6 +16,7 @@ mod replay;
 mod run_root_common;
 
 mod cli_and_preflight;
+mod input_integrity;
 mod oracle_host;
 mod pipeline_and_controls;
 #[cfg(target_os = "linux")]

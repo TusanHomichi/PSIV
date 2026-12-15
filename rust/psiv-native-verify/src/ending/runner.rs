@@ -109,8 +109,8 @@ pub struct EndingRunConfig {
 
 impl EndingRunConfig {
     /// Construct a default configuration using bundled `tools/certify_flags.json`,
-    /// Xvfb display mode, in-process comparison and exit-leak scanning, and the
-    /// current process environment.
+    /// Xvfb display mode, in-process comparison and exit-leak scanning.
+    /// Callers supply any inherited environment explicitly.
     pub fn new(repo_root: impl Into<PathBuf>, godot: GodotExecutable) -> Result<Self, String> {
         let flags = CertifyFlags::bundled()?;
         let display = DisplayMode::xvfb(&flags);
@@ -246,8 +246,7 @@ pub fn default_receipt_dir(root: &Path, scene: EndingScene, when: SystemTime) ->
 
 /// Build the neutralized environment for an Ending scene Godot launch.
 ///
-/// Strips caller `PSIV_DEBUG_*`, `PSIV_LOAD_SLOT`, `PSIV_SETTINGS`,
-/// `XAUTHORITY`, and both Ending output variables so ambient debug/display/user
+/// Strips caller `PSIV_*` variables and `XAUTHORITY` so ambient debug/display/user
 /// settings cannot perturb captured frames, then sets the Ending fixture and
 /// isolated run-root/save/display variables.
 pub fn build_ending_env(
@@ -355,6 +354,9 @@ pub fn run_ending_with_plan<P: Frame>(
         return Err(EndingError::Interrupted(reason));
     }
 
+    let expected_inputs = ending
+        .input_identity(&config.repo_root)
+        .map_err(EndingError::Validation)?;
     let driver_source = config.repo_root.join(ending.driver);
     let driver_bytes = read_regular_driver(&driver_source).map_err(EndingError::Validation)?;
     let driver_name = Path::new(ending.driver)
@@ -535,6 +537,31 @@ pub fn run_ending_with_plan<P: Frame>(
         }
     };
 
+    // The oracle and the display helper have already run in this directory.
+    // Godot must be the first producer of every capture and its manifest.
+    for path in std::iter::once(abs_receipt.join("captures.json")).chain(
+        ending
+            .pairs
+            .iter()
+            .map(|p| abs_receipt.join(format!("{}.png", p.label()))),
+    ) {
+        match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(EndingError::Runtime(format!(
+                    "cannot inspect {}: {error}",
+                    path.display()
+                )));
+            }
+            Ok(_) => {
+                return Err(EndingError::Runtime(format!(
+                    "native output already exists: {}",
+                    path.display()
+                )));
+            }
+        }
+    }
+
     let exec_result = DriverRun {
         root: &config.repo_root,
         pdeathsig_self_exe: config.pdeathsig_self_exe.as_deref(),
@@ -626,6 +653,13 @@ pub fn run_ending_with_plan<P: Frame>(
         }));
     }
 
+    let control_index = ending
+        .pairs
+        .iter()
+        .position(|pair| pair.label() == ending.control_label)
+        .ok_or_else(|| {
+            EndingError::Validation("control shot is not in the primary comparisons".into())
+        })?;
     let control_shot = abs_receipt.join(format!("{}.png", ending.control_label));
     require_regular_file(&control_shot, "negative-control capture")?;
     let control_oracle = oracle_dir.join(format!("frame_{}.png", ending.control_frame));
@@ -676,16 +710,27 @@ pub fn run_ending_with_plan<P: Frame>(
 
     let mut receipt = ending.verify(&request).map_err(EndingError::Runtime)?;
 
-    // Ensure no capture PNG mutated between compare_capture and Ending::verify.
-    if let Some(results) = receipt["results"].as_array() {
-        for (row, expected_sha) in results.iter().zip(&compared_digests) {
-            if row["capture_sha256"].as_str() != Some(expected_sha.as_str()) {
-                return Err(EndingError::Runtime(format!(
-                    "capture {} changed between comparison and receipt",
-                    row["label"]
-                )));
-            }
+    if receipt["inputs"] != expected_inputs {
+        return Err(EndingError::Runtime(
+            "ending inputs changed during verification".into(),
+        ));
+    }
+    let results = receipt["results"]
+        .as_array()
+        .filter(|rows| rows.len() == ending.pairs.len() && rows.len() == compared_digests.len())
+        .ok_or_else(|| EndingError::Runtime("incomplete ending comparison results".into()))?;
+    for (row, expected_sha) in results.iter().zip(&compared_digests) {
+        if row["capture_sha256"].as_str() != Some(expected_sha.as_str()) {
+            return Err(EndingError::Runtime(format!(
+                "capture {} changed between comparison and receipt",
+                row["label"]
+            )));
         }
+    }
+    if control_cmp.capture_sha256 != compared_digests[control_index] {
+        return Err(EndingError::Runtime(
+            "negative control used a different capture".into(),
+        ));
     }
 
     let receipt_path = publish_cancellable(
