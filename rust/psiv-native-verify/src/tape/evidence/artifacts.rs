@@ -3,7 +3,7 @@
 
 use std::{fs, path::Path};
 
-use psiv_runtime::tape::{Tape, TapeStart, fnv1a64};
+use psiv_runtime::tape::{Tape, TapeError, TapeStart};
 use serde_json::Value;
 
 use crate::tape::TapeArgs;
@@ -20,36 +20,43 @@ pub(crate) struct ReplayInput {
 
 impl ReplayInput {
     pub fn read(tape: &Path, source: Option<&Path>) -> Result<Self, String> {
-        Self::read_with_runs(tape, source, |_, _| {})
+        Self::read_with_runs(tape, source, crate::scan::Scan::Complete, |_, _| {})
     }
 
     pub(crate) fn read_with_runs(
         tape: &Path,
         source: Option<&Path>,
+        scan: crate::scan::Scan<'_>,
         mut observe: impl FnMut(u8, usize),
     ) -> Result<Self, String> {
-        let bytes = super::read_input(tape, "tape").map_err(|error| error.to_string())?;
+        let bytes = scan
+            .read_input(tape, "tape")
+            .map_err(|error| error.to_string())?;
         let text = std::str::from_utf8(&bytes).map_err(|error| format!("invalid tape: {error}"))?;
         let decoded = Tape::visit_runs(text, |pad, count| {
+            scan.check().map_err(TapeError)?;
             observe(pad, count);
             Ok(())
         })
         .map_err(|error| error.to_string())?;
         let saved = source
-            .map(|file| super::read_input(file, "save"))
+            .map(|file| scan.read_input(file, "save"))
             .transpose()
             .map_err(|error| error.to_string())?;
         match (&decoded.start, saved.as_deref()) {
             (TapeStart::NewGame, None) => {}
-            (TapeStart::Save { hash }, Some(slot)) if *hash == fnv1a64(slot) => {}
+            (TapeStart::Save { hash }, Some(slot)) if *hash == scan.save_hash(slot)? => {}
             (TapeStart::Save { .. }, Some(_)) => {
                 return Err("tape and source save hash disagree".into());
             }
             _ => return Err("tape start and --from-save disagree".into()),
         }
         Ok(Self {
-            tape_sha256: crate::sha256(&bytes),
-            source_sha256: saved.as_deref().map(crate::sha256),
+            tape_sha256: scan.sha256_bytes(&bytes)?,
+            source_sha256: saved
+                .as_deref()
+                .map(|bytes| scan.sha256_bytes(bytes))
+                .transpose()?,
             frames: decoded.frames as u64,
             start: decoded.start,
             source_bytes: saved.as_ref().map(Vec::len),

@@ -3,12 +3,14 @@
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::bevy::BevyRouteHarness;
 use crate::replay::godot::sh_single_quote;
 use crate::replay::process::ChildCleanupGuard;
 use crate::signal_helpers::{
     assert_dead_soon, assert_lock_released, is_lock_held, send_signal, wait_child_output,
+    wait_child_output_for,
 };
 use crate::{LAUNCH_TIMEOUT, ReadyFifo, read_json, write_executable};
 use rustix::process::Signal;
@@ -111,10 +113,40 @@ fn sigterm_during_postflight_stops_the_scan_and_preserves_partial_evidence() {
     assert_interrupted_replay(false, true);
 }
 
-fn assert_interrupted_replay(probes: bool, during_scan: bool) {
+// inotify makes the stop deterministic without sleeping or guessing how
+// long this machine will take to reach a particular evidence scan.
+fn watch_open(path: &Path) -> impl Fn(i64) -> bool {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 
+    let opened = inotify::init(CreateFlags::CLOEXEC).unwrap();
+    inotify::add_watch(&opened, path, WatchFlags::OPEN).unwrap();
+    move |seconds| {
+        let mut fds = [PollFd::new(&opened, PollFlags::IN)];
+        poll(
+            &mut fds,
+            Some(&Timespec {
+                tv_sec: seconds,
+                tv_nsec: 0,
+            }),
+        )
+        .unwrap()
+            != 0
+    }
+}
+
+fn interrupt_scan(mut guard: ChildCleanupGuard) {
+    let signaled = Instant::now();
+    send_signal(guard.child_mut().id(), Signal::TERM);
+    let output = wait_child_output_for(guard.take(), Duration::from_secs(10));
+    assert!(
+        signaled.elapsed() < Duration::from_secs(3),
+        "evidence scan ignored SIGTERM: {output:?}"
+    );
+    assert_eq!(output.status.code(), Some(143), "{output:?}");
+}
+
+fn assert_interrupted_replay(probes: bool, during_scan: bool) {
     let h = BevyRouteHarness::new("route-bevy-interrupt");
     let f = &h.fixture;
     let dir = &f.checkout.dir;
@@ -162,20 +194,7 @@ fn assert_interrupted_replay(probes: bool, during_scan: bool) {
             .unwrap();
         fs::rename(large, &host).unwrap();
     }
-    let opened = inotify::init(CreateFlags::CLOEXEC).unwrap();
-    inotify::add_watch(&opened, &host, WatchFlags::OPEN).unwrap();
-    let host_opened = |seconds| {
-        let mut fds = [PollFd::new(&opened, PollFlags::IN)];
-        poll(
-            &mut fds,
-            Some(&Timespec {
-                tv_sec: seconds,
-                tv_nsec: 0,
-            }),
-        )
-        .unwrap()
-            != 0
-    };
+    let host_opened = watch_open(&host);
     if during_scan {
         // A non-cancelled host failure must start normal postflight.
         send_signal(pid, Signal::KILL);
@@ -265,4 +284,120 @@ fn sigterm_while_printing_a_passing_route_withdraws_its_identity_claims() {
     }
     assert!(after["interrupted"].as_str().unwrap().contains("SIGTERM"));
     assert_lock_released(&h.fixture.lock_file);
+}
+
+#[test]
+fn continue_probes_sigterm_during_postflight_source_check_retires_partial_summary() {
+    let h = BevyRouteHarness::new("route-bevy-continue-source-hash");
+    let f = &h.fixture;
+    let dir = &f.checkout.dir;
+    let ready = ReadyFifo::create(dir.join("sparse-save-host-ready"));
+    let release = ReadyFifo::create(dir.join("sparse-save-host-release"));
+    let (fake_host, _) = h.write_host("continue-source-hash", &Default::default());
+    let host = dir.join("wait-before-fake-host");
+    write_executable(
+        &host,
+        &format!(
+            "#!/bin/sh\n\
+             printf '%s\\n' \"$$\" > {ready}\n\
+             IFS= read -r _ < {release} || true\n\
+             exec {fake_host} \"$@\"\n",
+            ready = sh_single_quote(ready.path().to_str().unwrap()),
+            release = sh_single_quote(release.path().to_str().unwrap()),
+            fake_host = sh_single_quote(fake_host.to_str().unwrap()),
+        ),
+    );
+    let out = dir.join("continue-source-hash-output");
+    let child = launch(&h, &out, &host)
+        .args(["--continue-probes", "--campaign-bin"])
+        .arg(&f.campaign_bin)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut guard = ChildCleanupGuard::new(child);
+    let host_pid = ready
+        .wait_line_or_child_exit(guard.child_mut(), LAUNCH_TIMEOUT)
+        .expect("ready sparse-save probe host")
+        .parse::<u32>()
+        .unwrap();
+    assert!(is_lock_held(&f.lock_file));
+
+    // Replace a later chapter's save while probe 0's host is still running.
+    let save = f.run_dir.join("01-holt/slot_1.sram");
+    let sparse = dir.join("sparse-holt-save");
+    fs::File::create_new(&sparse)
+        .unwrap()
+        .set_len(1 << 30)
+        .unwrap();
+    fs::rename(&sparse, &save).unwrap();
+    let opened = watch_open(&save);
+    // Let the fake host exit normally; the verifier then scans the run's
+    // source saves and must observe cancellation as it opens the sparse one.
+    release.write_line("go");
+    assert!(
+        opened(10),
+        "verifier never opened the replaced chapter save"
+    );
+    interrupt_scan(guard);
+    assert_dead_soon(host_pid, "fake Bevy host");
+    assert_lock_released(&f.lock_file);
+
+    let summary = read_json(&out.join("continue-summary.json"));
+    assert_eq!(summary["pass"], false, "{summary}");
+    assert!(
+        summary["interrupted"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("SIGTERM")),
+        "{summary}"
+    );
+    for claim in ["one_host", "one_pack", "identity_stable"] {
+        assert_eq!(summary[claim], false, "{claim}: {summary}");
+    }
+    let probes = summary["probes"].as_array().unwrap();
+    assert_eq!(probes.len(), 1, "expected partial probe summary: {summary}");
+    assert_eq!(probes[0]["chapter"], "00-academy");
+    for claim in ["pass", "source_unchanged"] {
+        assert_eq!(probes[0][claim], false, "{claim}: {summary}");
+    }
+    assert!(!out.join("continue/01-holt").exists());
+}
+
+#[test]
+fn sigterm_during_initial_identity_hash_never_claims_output_or_launches_host() {
+    let h = BevyRouteHarness::new("route-bevy-initial-sparse-host");
+    let f = &h.fixture;
+    let dir = &f.checkout.dir;
+    let out = dir.join("initial-hash-output");
+    let launched = dir.join("sparse-host-launched");
+    let host = dir.join("sparse-host");
+    write_executable(
+        &host,
+        &format!(
+            "#!/bin/sh\nprintf 'ran\\n' > {}\nexit 0\n",
+            sh_single_quote(launched.to_str().unwrap())
+        ),
+    );
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&host)
+        .unwrap()
+        .set_len(1 << 30)
+        .unwrap();
+    let opened = watch_open(&host);
+    let guard = ChildCleanupGuard::new(
+        launch(&h, &out, &host)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    assert!(opened(10), "verifier never started hashing the sparse host");
+    interrupt_scan(guard);
+    assert!(!out.exists(), "cancelled identity scan claimed --out");
+    assert!(
+        !launched.exists(),
+        "cancelled identity scan launched the host"
+    );
+    assert_lock_released(&f.lock_file);
 }

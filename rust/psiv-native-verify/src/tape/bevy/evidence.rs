@@ -9,10 +9,10 @@ use super::{Directories, inputs::Inputs};
 use crate::scan::Scan;
 use crate::tape::evidence::{FileIdentity, source_identity_for_run};
 
-fn digest(value: &impl Serialize) -> Result<String, String> {
-    serde_json::to_vec(value)
-        .map(|bytes| crate::sha256(&bytes))
-        .map_err(|e| e.to_string())
+fn digest(value: &impl Serialize, scan: Scan<'_>) -> Result<String, String> {
+    scan.check()?;
+    let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+    scan.sha256_bytes(&bytes)
 }
 
 /// Record a compact digest of every pack entry and tracked/dirty source,
@@ -43,9 +43,9 @@ impl Identity {
         Ok(Self {
             host,
             verifier,
-            source_sha256: digest(&source)?,
+            source_sha256: digest(&source, scan)?,
             head: source.head,
-            pack_sha256: digest(&pack)?,
+            pack_sha256: digest(&pack, scan)?,
             pack_manifest_sha256: pack.manifest_sha256,
         })
     }
@@ -83,13 +83,6 @@ pub(super) struct Artifact {
 }
 
 impl Artifact {
-    fn new(bytes: &[u8]) -> Self {
-        Self {
-            bytes: bytes.len(),
-            sha256: crate::sha256(bytes),
-        }
-    }
-
     fn matches(&self, file: &FileIdentity) -> bool {
         self.bytes as u64 == file.size && self.sha256 == file.sha256
     }
@@ -108,7 +101,13 @@ pub(super) struct Evidence {
 impl Evidence {
     fn read(&mut self, scan: Scan<'_>, root: &Path, name: &str) -> Result<Vec<u8>, String> {
         let bytes = scan.read_artifact(&root.join(name), name)?;
-        self.files.insert(name.to_owned(), Artifact::new(&bytes));
+        self.files.insert(
+            name.to_owned(),
+            Artifact {
+                bytes: bytes.len(),
+                sha256: scan.sha256_bytes(&bytes)?,
+            },
+        );
         Ok(bytes)
     }
 
@@ -147,11 +146,12 @@ impl Evidence {
         dirs.check_all()?;
         for (name, artifact) in &self.files {
             let bytes = scan.read_artifact(&dirs.out.path.join(name), name)?;
-            if bytes.len() != artifact.bytes || crate::sha256(&bytes) != artifact.sha256 {
+            if bytes.len() != artifact.bytes || scan.sha256_bytes(&bytes)? != artifact.sha256 {
                 return Err(format!("replay artifact {name} changed after verification"));
             }
         }
         for item in std::fs::read_dir(&dirs.saves.path).map_err(|e| e.to_string())? {
+            scan.check()?;
             let entry = item.map_err(|e| e.to_string())?;
             if !self
                 .files
@@ -244,11 +244,11 @@ impl Evidence {
         // An acknowledged save leaves a file in its own slot. A source
         // copy in slot 1 is the only file allowed without an acknowledgement.
         let root = &dirs.out.path;
-        let mut actual = fs::read_dir(&dirs.saves.path)
-            .map_err(|e| e.to_string())?
-            .map(|entry| entry.map(|file| file.path()))
-            .collect::<Result<BTreeSet<_>, _>>()
-            .map_err(|e| e.to_string())?;
+        let mut actual = BTreeSet::new();
+        for entry in fs::read_dir(&dirs.saves.path).map_err(|e| e.to_string())? {
+            scan.check()?;
+            actual.insert(entry.map_err(|e| e.to_string())?.path());
+        }
         for (index, count) in acks.into_iter().enumerate() {
             let path = Runtime::slot_path(&dirs.saves.path, index).map_err(|e| e.to_string())?;
             let seeded = index == 0 && inputs.request.from_save.is_some();

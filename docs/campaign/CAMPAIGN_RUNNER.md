@@ -499,11 +499,14 @@ zero gameplay frames and produce the same bytes. The verifier checks the
 host, pack and source identities across processes and rechecks the saved
 evidence at the end. A passing chapter cannot override a failed route.
 
-When a signal stops the running host, keep the interrupted summary and
-tape receipt with the partial output. The verifier reaps the host and
-publishes the failure without rescanning the binaries and pack. It leaves
-postflight identity unverified. A cancelled continuous replay can finish
-before the per-chapter files and Markdown table are written.
+The verifier checks input identities before creating `--out`. A signal
+during that scan leaves the destination available for a retry. If a
+signal stops a running host, the verifier reaps it and records a failed
+replay. Evidence reads stop at a chunk boundary, including checks of the
+other chapter saves after a CONTINUE probe. Keep the interrupted summary
+and tape receipt with the partial output. Postflight identity remains
+unverified, and a continuous replay can stop before the per-chapter files
+and Markdown table are written.
 
 Use `--observations` for state during a continuous replay. Select Godot
 for screenshots, extension checks or memory measurements.

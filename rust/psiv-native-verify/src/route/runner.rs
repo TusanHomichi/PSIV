@@ -290,7 +290,7 @@ where
                 })
                 && receipt.expected_written_sha256 == final_save_digest
         })
-        && loaded.sources_unchanged()
+        && loaded.sources_unchanged(crate::scan::Scan::Complete)
         && (!full_run
             || optional_sha256_file(&final_pad_save_candidate)
                 .is_ok_and(|hash| hash == final_save_digest));
@@ -611,7 +611,7 @@ where
     let passed = interrupted.is_none()
         && !chapters.is_empty()
         && results.len() == chapters.len()
-        && loaded.sources_unchanged()
+        && loaded.sources_unchanged(crate::scan::Scan::Complete)
         && one_library
         && one_pack
         && results

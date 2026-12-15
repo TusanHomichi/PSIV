@@ -16,15 +16,24 @@ pub use psiv_data::tape_replay::{CheckpointSpec, ObservationRequest};
 /// Fails closed on symlinks, non-arrays, empty lists, non-integer or
 /// non-ascending frames, empty or duplicate labels, or unknown fields.
 pub fn load_checkpoints(path: &Path) -> Result<Vec<CheckpointSpec>, EvidenceError> {
-    let text = read_declarations(path, "checkpoints")?;
-    let specs: Vec<CheckpointSpec> = serde_json::from_str(&text).map_err(|error| {
-        EvidenceError::new(format!(
-            "invalid checkpoints in {}: {error}",
-            path.display()
-        ))
-    })?;
-    psiv_data::tape_replay::validate_checkpoints(&specs).map_err(EvidenceError::new)?;
-    Ok(specs)
+    crate::scan::Scan::Complete.load_checkpoints(path)
+}
+
+impl crate::scan::Scan<'_> {
+    pub(crate) fn load_checkpoints(
+        self,
+        path: &Path,
+    ) -> Result<Vec<CheckpointSpec>, EvidenceError> {
+        let text = self.read_declarations(path, "checkpoints")?;
+        let specs: Vec<CheckpointSpec> = self.json(text.as_bytes()).map_err(|error| {
+            EvidenceError::new(format!(
+                "invalid checkpoints in {}: {error}",
+                path.display()
+            ))
+        })?;
+        psiv_data::tape_replay::validate_checkpoints(&specs).map_err(EvidenceError::new)?;
+        Ok(specs)
+    }
 }
 
 /// Bind the replay to the declarations and save digests seen before launch.
@@ -149,17 +158,34 @@ pub fn load_observation_requests(
     path: Option<&Path>,
     tape_sha256: Option<&str>,
 ) -> Result<Vec<ObservationRequest>, EvidenceError> {
-    let Some(path) = path else {
-        return Ok(Vec::new());
-    };
-    let text = read_declarations(path, "observations")?;
-    let request = serde_json::from_str::<crate::ObservationInput>(&text).map_err(|error| {
-        EvidenceError::new(format!(
-            "invalid observations in {}: {error}",
-            path.display()
-        ))
-    })?;
-    request.validate(tape_sha256).map_err(EvidenceError::new)
+    crate::scan::Scan::Complete.load_observation_requests(path, tape_sha256)
+}
+
+impl crate::scan::Scan<'_> {
+    pub(crate) fn load_observation_requests(
+        self,
+        path: Option<&Path>,
+        tape_sha256: Option<&str>,
+    ) -> Result<Vec<ObservationRequest>, EvidenceError> {
+        let Some(path) = path else {
+            return Ok(Vec::new());
+        };
+        let text = self.read_declarations(path, "observations")?;
+        let request = self
+            .json::<crate::ObservationInput>(text.as_bytes())
+            .map_err(|error| {
+                EvidenceError::new(format!(
+                    "invalid observations in {}: {error}",
+                    path.display()
+                ))
+            })?;
+        request.validate(tape_sha256).map_err(EvidenceError::new)
+    }
+
+    fn read_declarations(self, path: &Path, kind: &str) -> Result<String, EvidenceError> {
+        String::from_utf8(self.read_input(path, kind)?)
+            .map_err(|error| EvidenceError::new(format!("cannot read {}: {error}", path.display())))
+    }
 }
 
 /// Verify observation results and capture SHA-256s by delegating directly to
@@ -182,9 +208,4 @@ pub fn observations_passed(
     let consumed = report["frames_consumed"].as_u64().unwrap_or(0);
     requests.iter().all(|request| request.frame <= consumed)
         && crate::receipt(&wanted, report, observation_dir).is_ok()
-}
-
-fn read_declarations(path: &Path, kind: &str) -> Result<String, EvidenceError> {
-    String::from_utf8(super::read_input(path, kind)?)
-        .map_err(|error| EvidenceError::new(format!("cannot read {}: {error}", path.display())))
 }

@@ -19,11 +19,11 @@ use crate::certification::orchestrate::{
 };
 use crate::certification::runner::ExitLeakBackend;
 use crate::godot::{GodotEnv, VERSION_FILE, is_executable_file, resolve};
-use crate::tape::evidence::pack_manifest_sha256;
+use crate::scan::Scan;
 use crate::tape::runner::resolve_regular_input;
 use crate::tape::{TapeBackend, TapeRunConfig};
 
-use super::chapters::{LoadedRun, load_chapters};
+use super::chapters::{LoadedRun, load_scanned_chapters};
 use super::cli::{ROUTE_USAGE, RouteAction, RouteArgs, parse_route_args};
 use super::runner::{RouteRunConfig, run_continue_probes, verify_route_replay};
 
@@ -94,7 +94,8 @@ fn preflight_route(args: &RouteArgs, root: &Path) -> Result<PreflightedRoute, Pr
             run_dir.display()
         )));
     }
-    let loaded = load_chapters(&run_dir, args.until_chapter.as_deref())
+    let scan = Scan::UntilStop(None);
+    let loaded = load_scanned_chapters(&run_dir, args.until_chapter.as_deref(), scan)
         .map_err(|error| PreflightError::Route(error.to_string()))?;
 
     let tape = run_dir.join("run.tape");
@@ -138,7 +139,9 @@ fn preflight_route(args: &RouteArgs, root: &Path) -> Result<PreflightedRoute, Pr
         .pack
         .clone()
         .unwrap_or_else(|| root.join("runtime-pack"));
-    let _ = pack_manifest_sha256(&pack).map_err(|error| PreflightError::Cli(error.to_string()))?;
+    let _ = scan
+        .pack_manifest_sha256(&pack)
+        .map_err(|error| PreflightError::Cli(error.to_string()))?;
 
     let mut resolved = PreflightedRoute {
         run_dir,

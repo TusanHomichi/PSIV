@@ -14,7 +14,7 @@ use psiv_runtime::tape::TapeStart;
 use crate::certification::{admission::require_executable_path, bevy::check_destination};
 use crate::tape::{
     TapeArgs,
-    evidence::{FileIdentity, ReplayInput, load_checkpoints, load_observation_requests},
+    evidence::{FileIdentity, ReplayInput},
     runner::resolve_regular_input,
 };
 
@@ -86,17 +86,18 @@ impl Inputs {
             .map_err(|_| "--drop-pad-at must be a non-negative byte index")?;
         let (mut first_pad, mut last_pad, mut dropped) = (None, None, None);
         let mut cursor = 0;
-        let input = ReplayInput::read_with_runs(&tape, from_save.as_deref(), |pad, count| {
-            let end = cursor + count as u64;
-            if stop_at.is_none_or(|limit| cursor < limit) {
-                first_pad.get_or_insert(pad);
-                last_pad = Some(pad);
-            }
-            if drop_pad_at.is_some_and(|index| (cursor..end).contains(&index)) {
-                dropped = Some(pad);
-            }
-            cursor = end;
-        })?;
+        let input =
+            ReplayInput::read_with_runs(&tape, from_save.as_deref(), scan, |pad, count| {
+                let end = cursor + count as u64;
+                if stop_at.is_none_or(|limit| cursor < limit) {
+                    first_pad.get_or_insert(pad);
+                    last_pad = Some(pad);
+                }
+                if drop_pad_at.is_some_and(|index| (cursor..end).contains(&index)) {
+                    dropped = Some(pad);
+                }
+                cursor = end;
+            })?;
         if input.tape_sha256 != files["tape"].sha256
             || input.source_sha256.as_ref() != files.get("source").map(|file| &file.sha256)
         {
@@ -117,7 +118,7 @@ impl Inputs {
         let mut checkpoints = args
             .checkpoints
             .as_deref()
-            .map(load_checkpoints)
+            .map(|path| scan.load_checkpoints(path))
             .transpose()?
             .unwrap_or_default();
         let mut expected = Vec::with_capacity(checkpoints.len());
@@ -140,7 +141,7 @@ impl Inputs {
         }
 
         let observations =
-            load_observation_requests(args.observations.as_deref(), Some(&input.tape_sha256))?;
+            scan.load_observation_requests(args.observations.as_deref(), Some(&input.tape_sha256))?;
         for item in &observations {
             if item.capture == Some(true) {
                 return Err("capture observations need the Godot backend".into());

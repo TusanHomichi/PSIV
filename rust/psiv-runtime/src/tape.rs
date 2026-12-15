@@ -76,7 +76,12 @@ impl std::error::Error for TapeError {}
 /// FNV-1a 64 over `bytes`: the hash a tape names its starting save with.
 #[must_use]
 pub fn fnv1a64(bytes: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    extend_fnv1a64(0xcbf2_9ce4_8422_2325, bytes)
+}
+
+/// Continue a tape save hash at a chunk boundary. Start with `fnv1a64(b"")`.
+#[must_use]
+pub fn extend_fnv1a64(mut hash: u64, bytes: &[u8]) -> u64 {
     for byte in bytes {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
@@ -266,5 +271,6 @@ mod tests {
     fn fnv_matches_its_published_vectors() {
         assert_eq!(fnv1a64(b""), 0xcbf2_9ce4_8422_2325);
         assert_eq!(fnv1a64(b"a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(extend_fnv1a64(fnv1a64(b"a"), b"bc"), fnv1a64(b"abc"));
     }
 }

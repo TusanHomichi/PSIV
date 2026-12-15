@@ -22,8 +22,8 @@ use crate::godot::{GodotEnv, VERSION_FILE, resolve};
 
 use super::cli::{TAPE_USAGE, TapeAction, TapeArgs, TapeBackend, parse_tape_args};
 use super::env::format_tape_summary;
-use super::evidence::pack_manifest_sha256;
 use super::runner::{TapeError, TapeRunConfig, replay_tape, resolve_regular_input};
+use crate::scan::Scan;
 
 const EXIT_OK: u8 = 0;
 const EXIT_FAIL: u8 = 1;
@@ -79,7 +79,9 @@ fn preflight_inputs(args: &TapeArgs, root: &Path) -> Result<(), String> {
         .pack
         .clone()
         .unwrap_or_else(|| root.join("runtime-pack"));
-    let _ = pack_manifest_sha256(&pack).map_err(|e| e.to_string())?;
+    let _ = Scan::UntilStop(None)
+        .pack_manifest_sha256(&pack)
+        .map_err(|e| e.to_string())?;
     if fs::symlink_metadata(&args.out).is_ok() {
         return Err(format!(
             "output directory already exists: {}",

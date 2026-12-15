@@ -26,14 +26,21 @@ pub(crate) fn open_input(path: &Path) -> io::Result<File> {
 /// Read from the same regular handle we checked, including after an
 /// external tool has been allowed to observe or change the file path.
 pub(crate) fn read_regular_input(path: &Path) -> io::Result<Vec<u8>> {
-    use std::io::Read;
-    let mut file = open_input(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::other("not a regular file"));
+    crate::scan::Scan::Complete.read_regular_input(path)
+}
+
+impl crate::scan::Scan<'_> {
+    pub(crate) fn read_regular_input(self, path: &Path) -> io::Result<Vec<u8>> {
+        use std::io::Read;
+        self.check().map_err(io::Error::other)?;
+        let file = open_input(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::other("not a regular file"));
+        }
+        let mut bytes = Vec::new();
+        self.reader(file).read_to_end(&mut bytes)?;
+        Ok(bytes)
     }
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
-    Ok(bytes)
 }
 
 /// Streaming SHA-256 hex digest of a regular file.

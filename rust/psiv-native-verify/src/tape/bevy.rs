@@ -223,7 +223,8 @@ impl Outcome {
             && path.parent() == Some(&self.dirs.native.path)
             && scan
                 .read_artifact(path, "checkpoint")
-                .is_ok_and(|bytes| crate::sha256(&bytes) == digest)
+                .and_then(|bytes| scan.sha256_bytes(&bytes))
+                .is_ok_and(|hash| hash == digest)
     }
     pub(crate) fn recheck(&self, scan: Scan<'_>) -> Result<(), String> {
         for (name, expected) in &self.receipt.inputs {
@@ -327,6 +328,10 @@ pub(crate) fn replay(
             && !key.starts_with("WGPU_")
             && !matches!(key.as_str(), "DISPLAY" | "WAYLAND_DISPLAY" | "XAUTHORITY")
     });
+    let request = serde_json::to_string_pretty(&inputs.request)
+        .map_err(|e| validation(e.to_string()))?
+        + "\n";
+    let request_sha256 = scan.sha256_bytes(request.as_bytes()).map_err(validation)?;
     let dirs = Directories::create(&args.out, &inputs.pack).map_err(TapeError::Validation)?;
     env.insert(
         "PSIV_RUNTIME_PACK".into(),
@@ -344,7 +349,15 @@ pub(crate) fn replay(
         timeout_grace: DEFAULT_TIMEOUT_GRACE,
         cancel_grace: DEFAULT_CANCEL_GRACE,
     };
-    let result = execute(dirs, &inputs, before, driver, &env, run_output);
+    let result = execute(
+        dirs,
+        &inputs,
+        before,
+        (&request, request_sha256),
+        driver,
+        &env,
+        run_output,
+    );
     reap_descendants();
     let mut outcome = result.map_err(TapeError::Runtime)?;
     if let Some(reason) = crate::driver::interruption_reason(cancel) {
@@ -357,6 +370,7 @@ fn execute(
     dirs: Directories,
     inputs: &Inputs,
     before: Identity,
+    (request, request_sha256): (&str, String),
     driver: DriverRun<'_>,
     env: &BTreeMap<String, String>,
     run_output: &Path,
@@ -367,8 +381,7 @@ fn execute(
     let verifier = driver
         .pdeathsig_self_exe
         .ok_or("missing replay supervisor")?;
-    let request = serde_json::to_string_pretty(&inputs.request).map_err(|e| e.to_string())? + "\n";
-    let request_path = write_json_atomic(&dirs.out.path, "request.json", &request)?;
+    let request_path = write_json_atomic(&dirs.out.path, "request.json", request)?;
     let mut receipt = Receipt {
         backend: "bevy",
         pass: false,
@@ -380,7 +393,7 @@ fn execute(
         elapsed_s: None,
         runtime_pack: inputs.pack.clone(),
         inputs: inputs.files.clone(),
-        request_sha256: crate::sha256(request.as_bytes()),
+        request_sha256,
         identity_before: before,
         identity_after: None,
         evidence: Evidence::default(),

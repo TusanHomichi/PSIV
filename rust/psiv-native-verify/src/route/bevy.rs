@@ -119,7 +119,7 @@ impl Workspace<'_> {
     fn check_campaign(&self) -> Result<()> {
         self.scan().check()?;
         let route = self.route;
-        if !route.loaded.sources_unchanged()
+        if !route.loaded.sources_unchanged(self.scan())
             || self
                 .scan()
                 .optional_sha256_file(&route.tape)
@@ -370,7 +370,9 @@ fn continuous(
             let matches = outcome.input("tape") == Some(&loaded.tape_sha256)
                 && outcome.input("snapshot") == Some(&last.save_sha256)
                 && outcome.input("written") == written.as_deref()
-                && outcome.input("checkpoints") == Some(&crate::sha256(payload.as_bytes()))
+                && scan
+                    .sha256_bytes(payload.as_bytes())
+                    .is_ok_and(|hash| outcome.input("checkpoints") == Some(hash.as_str()))
                 && loaded.chapters.iter().enumerate().all(|(i, c)| {
                     outcome.input(&format!("checkpoint-{i}")) == Some(&c.save_sha256)
                 });
