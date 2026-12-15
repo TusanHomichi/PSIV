@@ -304,7 +304,7 @@ pub fn run_bevy_directory(directory: &Path) -> Result<(AlarmVerdict, PathBuf)> {
 
 fn publish(directory: &Path, verdict: AlarmVerdict) -> Result<(AlarmVerdict, PathBuf)> {
     let body = serde_json::to_string_pretty(&verdict).map_err(|error| error.to_string())?;
-    let output = crate::certification::provenance::write_json_atomic(
+    let output = crate::certification::provenance::write_json_in_existing_dir(
         directory,
         OUTPUT_FILE,
         &(body + "\n"),

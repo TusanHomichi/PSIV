@@ -308,6 +308,16 @@ pub(crate) fn write_json_atomic(
     payload: &str,
 ) -> Result<PathBuf, String> {
     fs::create_dir_all(dir).map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
+    write_json_in_existing_dir(dir, filename, payload)
+}
+
+/// An observation consumer must not create a missing replay directory
+/// when reporting an error reading the replay.
+pub(crate) fn write_json_in_existing_dir(
+    dir: &Path,
+    filename: &str,
+    payload: &str,
+) -> Result<PathBuf, String> {
     let target = dir.join(filename);
     match fs::symlink_metadata(&target) {
         Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => {

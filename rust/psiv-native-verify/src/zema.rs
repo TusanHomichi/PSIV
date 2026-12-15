@@ -129,16 +129,24 @@ pub fn verify_state(native: &Value, map: &Value) -> Result<ZemaStateVerdict> {
         let r = row(&label)?;
         let page = &r["state"]["dialogue_page"];
         require(
-            number(&r["state"]["map"]) == Some(EXPECTED_MAP)
-                && page["ready"] == true
-                && page.get("tree").is_some()
-                && page.get("lines").is_some(),
+            number(&r["state"]["map"]) == Some(EXPECTED_MAP) && page["ready"] == true,
             "Zema page is not a ready page in Zema",
         )?;
-        pages.insert(
-            serde_json::to_string(&(page["tree"].clone(), page["lines"].clone()))
-                .map_err(|e| e.to_string())?,
-        );
+        // The dialogue view carries a u8 tree. Godot can encode that same
+        // tree as 105.0, which must not count as a second distinct page.
+        let tree = number(&page["tree"])
+            .and_then(|id| u8::try_from(id).ok())
+            .ok_or_else(|| format!("{label}: invalid dialogue tree"))?;
+        let lines = array(&page["lines"])?
+            .iter()
+            .map(Value::as_str)
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| format!("{label}: expected dialogue text"))?;
+        require(
+            lines.iter().any(|line| !line.trim().is_empty()),
+            &format!("{label}: empty dialogue page"),
+        )?;
+        pages.insert((tree, lines));
         frames.push(r["frame"].as_u64().ok_or("invalid Zema page frame")?);
         captures.push(ZemaCapture {
             path: capture(r, &label)?.to_owned(),
@@ -355,7 +363,7 @@ fn publish(directory: &Path, result: Result<ZemaVerdict>) -> Result<(ZemaReport,
         Err(error) => ZemaReport::Fail { pass: false, error },
     };
     let body = serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?;
-    let output = crate::certification::provenance::write_json_atomic(
+    let output = crate::certification::provenance::write_json_in_existing_dir(
         directory,
         OUTPUT_FILE,
         &(body + "\n"),

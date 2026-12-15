@@ -243,7 +243,13 @@ fn zema_bevy_rejects_bad_state_through_genuine_passing_tape_receipts() {
     let tape_sha = expand_tape(&fixture, ZEMA_TAPE_FRAMES);
 
     type StateMutation = fn(&mut BTreeMap<String, Map<String, Value>>);
-    let cases: [(&str, usize, StateMutation); 6] = [
+    let cases: [(&str, usize, StateMutation); 8] = [
+        ("page-null-lines", 50, |extras| {
+            extras.get_mut("zema-page-01").unwrap()["dialogue_page"]["lines"] = Value::Null;
+        }),
+        ("page-invalid-tree", 50, |extras| {
+            extras.get_mut("zema-page-01").unwrap()["dialogue_page"]["tree"] = json!(256);
+        }),
         ("page-not-ready", 50, |extras| {
             extras.get_mut("zema-page-01").unwrap()["dialogue_page"]["ready"] = json!(false);
         }),
