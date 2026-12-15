@@ -339,15 +339,7 @@ pub(crate) fn is_heavy_lock_already_held(
     }
 }
 
-pub(crate) fn paths_match(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
-    }
-    match (fs::canonicalize(a), fs::canonicalize(b)) {
-        (Ok(ca), Ok(cb)) => ca == cb,
-        _ => false,
-    }
-}
+pub(crate) use psiv_gate::cargo_artifacts::paths_match;
 
 #[cfg(target_os = "linux")]
 fn pdeathsig_prefix(self_exe: &Path) -> [OsString; 4] {
@@ -523,7 +515,8 @@ pub(crate) fn run_admitted_extension_build(
             configure_extension_build(Command::new(cargo_bin), root, packages)
         }
     };
-    let report = match artifacts::capture(root, &mut command) {
+    command.arg(psiv_gate::cargo_artifacts::REPORT_FLAG);
+    let report = match psiv_gate::cargo_artifacts::capture(root, &mut command) {
         Ok(report) => report,
         Err(error) => {
             return AdmissionOutcome::Refused(format!("cannot record Cargo artifacts: {error}"));

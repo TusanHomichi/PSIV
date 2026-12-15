@@ -10,6 +10,7 @@
 
 #[cfg(target_os = "linux")]
 pub mod admission;
+pub mod cargo_artifacts;
 mod cleanup;
 pub mod flock;
 #[cfg(target_os = "linux")]
@@ -23,6 +24,7 @@ pub mod locations;
 mod lock_probe;
 #[cfg(target_os = "linux")]
 pub mod lock_reporting;
+pub mod output;
 pub mod procfs;
 #[cfg(target_os = "linux")]
 pub mod reservation;

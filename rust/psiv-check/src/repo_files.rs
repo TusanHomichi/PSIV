@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::env;
 use std::fmt;
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -38,12 +38,20 @@ fn git(root: &Path, args: &[&str]) -> Command {
     command
 }
 
+pub(crate) fn git_output(command: &mut Command) -> io::Result<std::process::Output> {
+    #[cfg(target_os = "linux")]
+    if psiv_gate::supervise::is_installed() {
+        return psiv_gate::supervise::run_cancellable(command)?
+            .ok_or_else(|| io::Error::other("could not launch git"));
+    }
+    command.output()
+}
+
 /// The working directory, when it is the root of the Git repository it is in.
 pub fn repository_root() -> Result<PathBuf, RepoError> {
     let cwd =
         env::current_dir().map_err(|error| RepoError(format!("no working directory: {error}")))?;
-    let output = git(&cwd, &["rev-parse", "--show-toplevel"])
-        .output()
+    let output = git_output(&mut git(&cwd, &["rev-parse", "--show-toplevel"]))
         .map_err(|error| RepoError(format!("cannot run git: {error}")))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);

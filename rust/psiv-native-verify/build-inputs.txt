@@ -263,6 +263,7 @@ rust/psiv-gate/src/admission/config.rs
 rust/psiv-gate/src/admission/flock.rs
 rust/psiv-gate/src/admission/grant.rs
 rust/psiv-gate/src/admission/queue.rs
+rust/psiv-gate/src/cargo_artifacts.rs
 rust/psiv-gate/src/cleanup.rs
 rust/psiv-gate/src/flock/mod.rs
 rust/psiv-gate/src/flock/parse.rs
@@ -281,6 +282,7 @@ rust/psiv-gate/src/lock_reporting/format.rs
 rust/psiv-gate/src/lock_reporting/mod.rs
 rust/psiv-gate/src/lock_reporting/observer.rs
 rust/psiv-gate/src/lock_reporting/snapshot.rs
+rust/psiv-gate/src/output.rs
 rust/psiv-gate/src/procfs.rs
 rust/psiv-gate/src/reservation.rs
 rust/psiv-gate/src/reservation/evidence.rs
@@ -344,7 +346,6 @@ rust/psiv-native-verify/src/memory_verdict.rs
 rust/psiv-native-verify/src/native_rss.rs
 rust/psiv-native-verify/src/native_rss/bracket.rs
 rust/psiv-native-verify/src/order.rs
-rust/psiv-native-verify/src/output.rs
 rust/psiv-native-verify/src/route.rs
 rust/psiv-native-verify/src/route/bevy.rs
 rust/psiv-native-verify/src/route/bevy/probes.rs

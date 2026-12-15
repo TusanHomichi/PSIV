@@ -417,10 +417,11 @@ see [Replay a campaign with Bevy](../campaign/CAMPAIGN_RUNNER.md#replay-a-campai
 
 An integration candidate is verified as a whole by `psiv-check candidate` on a
 clean tree. Bootstrap `psiv-check` into an isolated target directory under the
-`build` heavy lock, then run `psiv-check candidate` without an enclosing lock
-(it calls `python3 tools/heavy_lock.py check-parent` before writing anything,
-wraps only its campaign build step in the `build` lock, and lets the later
-native and gate steps take their own locks):
+`build` heavy lock, then run `psiv-check candidate` without an enclosing lock.
+The command checks for a parent holding a raw `flock(1)` and validates
+explicit executable overrides before creating the run directory. Only the
+release build runs under a build reservation. The native and gate steps
+acquire their own reservations. Set `PSIV_HEAVY_LOCK` to select a lock path.
 
 ```bash
 python3 tools/heavy_lock.py run --class build -- \
@@ -429,8 +430,10 @@ build/candidate-check/debug/psiv-check candidate --expect-digest <hex> --expect-
 ```
 
 It runs six steps in order:
-1. the release `psiv-campaign` build in `CARGO_TARGET_DIR` (default
-   `rust/target`) under the `build` heavy lock;
+1. the release build of `psiv-campaign` (plus `psiv-native-verify` and
+   `psiv-gate` unless overridden via `PSIV_NATIVE_VERIFY_BINARY` or
+   `PSIV_GATE_BINARY`) in `CARGO_TARGET_DIR` (default `rust/target`) under the
+   in-process `build` heavy lock;
 2. the release campaign route against the expected digest and chapter count;
 3. the resume check, `psiv-campaign resume-check --run <that run>`, which
    resumes the route from every chapter save and fails on any halt
@@ -445,12 +448,21 @@ It runs six steps in order:
    (an `until #N` or `tracked in #N` sentence); a history mention
    (`fixed in #N`, `PR #N merged`) carries no deferral phrase and is not
    reported, and without `gh` it reports skipped rather than passed;
-5. the flash-only enemy attack driven natively,
-   `python3 tools/verify_native_flash_attack.py` (#92, #214). It starts
-   `psiv-native-verify flash-attack`, which takes the heavy lock itself
-   (`PSIV_HEAVY_LOCK` overrides it);
-6. `python3 tools/gate.py --wait`, certify included, with one receipt under
-   `build/candidate/`.
+5. `psiv-native-verify flash-attack` (#92, #214), which takes its own
+   locks through the linked gate by default. An explicit `PSIV_GATE_BINARY`
+   selects the external gate for this step too.
+6. `psiv-gate gate --wait`, including certification.
+
+The build runs with `--locked`. It reserves a fresh `psiv-candidate/<run>/`
+directory under `CARGO_TARGET_DIR` (default `rust/target`) for both Cargo’s
+`--target-dir` and `CARGO_BUILD_BUILD_DIR`. This keeps another worktree’s
+release tools and intermediate objects out of the candidate, even when
+restored source files have older timestamps than those objects. Cargo must
+report the expected executable for every requested package from that
+package’s workspace manifest. If the build fails or reports another path,
+the candidate records unavailable tools and continues with independent
+checks. A stale release executable cannot stand in for the missing build.
+Each invocation writes one receipt under `build/candidate/`.
 
 A route change that moves a halt changes the manifest in the same commit:
 `psiv-campaign resume-check --evaluate <check dir>` re-judges a finished
