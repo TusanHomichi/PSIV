@@ -13,7 +13,8 @@ use psiv_frame::battle::setup::BattleSetup;
 use psiv_frame::battle::stage::{BattleDriver, BattleEntered, Stage};
 use psiv_frame::field::{FieldCanvas, FieldObject, FieldViewport};
 use psiv_frame::presenter::{
-    CameraTarget, HostAudio, PresentationState, SABOTAGE_ALARM_RED_FRAMES, ZIO_EYES_RED_FRAMES,
+    CameraTarget, HostAudio, MusicRestore, PresentationState, SABOTAGE_ALARM_RED_FRAMES,
+    ZIO_EYES_RED_FRAMES,
 };
 use psiv_frame::scene::planes::{OpeningPlane, ScenePanels, ScenePictureLayer};
 use psiv_frame::software::Renderer;
@@ -315,7 +316,9 @@ fn portable_caller_observes_once_and_renders_clock_free_field_and_battle() {
                 eff.field_sampled,
                 "closing battle samples returned field once"
             );
-            restored_music = eff.audio.contains(&HostAudio::RestorePostBattleMusic);
+            restored_music = eff
+                .audio
+                .contains(&HostAudio::RestorePostBattleMusic(MusicRestore::Play(0x81)));
             break;
         }
     }
@@ -492,7 +495,9 @@ fn battle_load_closing_in_field_frame_samples_field_exactly_once() {
     assert!(!state.battle_active());
     assert!(effects.field_sampled, "field sampled once after load close");
     assert!(
-        effects.audio.contains(&HostAudio::RestorePostBattleMusic),
+        effects
+            .audio
+            .contains(&HostAudio::RestorePostBattleMusic(MusicRestore::Play(0x81))),
         "closed battle load restores post-battle music"
     );
     assert!(!state.letterbox());
@@ -872,44 +877,8 @@ fn begin_battle_fixture_resets_stage_when_observe_fails() {
     assert!(state.animated_field(&session).is_some());
 }
 
-#[test]
-fn scene_music_retention_resets_after_scene_end_and_field_reload_does_not_double_restore() {
-    let (_overlay, _assets, session, _renderer, mut state) = sandbox_setup(false, BTreeMap::new());
-
-    let retained = state.observe_events(
-        &session,
-        &[RuntimeEvent::SceneMusicRetained, RuntimeEvent::SceneEnded],
-    );
-    assert_eq!(retained.audio, vec![HostAudio::SceneMusicRetained]);
-
-    let next_unretained = state.observe_events(&session, &[RuntimeEvent::SceneEnded]);
-    assert_eq!(next_unretained.audio, vec![HostAudio::RestoreSceneMusic]);
-
-    let reload_retained = state.observe_events(
-        &session,
-        &[
-            RuntimeEvent::SceneMusicRetained,
-            RuntimeEvent::ScenePresentation {
-                op: SceneOp::Presentation(PresentationOp::FieldReload { setup: 0, fade: 0 }),
-                panel_dialogue_mode: false,
-            },
-            RuntimeEvent::SceneEnded,
-        ],
-    );
-    assert_eq!(reload_retained.audio, vec![HostAudio::SceneMusicRetained]);
-
-    let reload_unretained = state.observe_events(
-        &session,
-        &[
-            RuntimeEvent::ScenePresentation {
-                op: SceneOp::Presentation(PresentationOp::FieldReload { setup: 0, fade: 0 }),
-                panel_dialogue_mode: false,
-            },
-            RuntimeEvent::SceneEnded,
-        ],
-    );
-    assert_eq!(reload_unretained.audio, vec![HostAudio::RestoreSceneMusic]);
-}
+#[path = "presenter/music.rs"]
+mod music;
 
 #[test]
 fn step_and_observe_frame_propagate_red_flash_and_text_plane_tick_flags() {

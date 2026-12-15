@@ -113,14 +113,12 @@ pub enum HostAudio {
     /// Scene ended / `FieldReload` with `SceneMusicRetained`: discard fixture
     /// cue and keep current music.
     SceneMusicRetained,
-    /// Scene ended / `FieldReload` without retention: restore saved music or
-    /// fall back to map music.
-    RestoreSceneMusic,
-    /// Dismounting a vehicle (`VehicleChanged { index: 0, scene_sets_music: false }`).
-    PlayMapMusic,
-    /// Battle presentation closed without game over: restore saved music or
-    /// fall back to map music.
-    RestorePostBattleMusic,
+    /// Scene end or field reload without music retention.
+    RestoreSceneMusic(super::MusicRestore),
+    /// Map entry, hot reload or dismount. A host music override can suppress this request.
+    PlayMapMusic(u8),
+    /// Battle presentation closed without a defeat.
+    RestorePostBattleMusic(super::MusicRestore),
 }
 
 /// Typed host-side actions and diagnostics returned by [`PresentationState`]
@@ -264,6 +262,7 @@ pub struct PresentationState {
     pub(super) flight_caption: Option<String>,
     pub(super) letterbox: bool,
     pub(super) scene_music_retained: bool,
+    pub(super) fixture_music: super::music::DebugMusicCue,
     pub(super) stage: Stage,
     pub(super) stage_epoch: u64,
     pub(super) temporary_sheets: TemporarySheets,
@@ -303,6 +302,7 @@ impl Default for PresentationState {
             flight_caption: None,
             letterbox: false,
             scene_music_retained: false,
+            fixture_music: super::music::DebugMusicCue::default(),
             stage: Stage::default(),
             stage_epoch: 0,
             temporary_sheets: TemporarySheets::default(),
@@ -720,6 +720,7 @@ impl PresentationState {
         self.sync_flight_caption(session, &mut effects);
         effects.field_map_prepared = !on_title;
         effects.field_sampled = !on_title;
+        effects.request_map_music(session.runtime());
         effects.transition_changed = !on_title;
         let mode_matches = on_title == session.title().is_some()
             && (on_title || (!session.battle_active() && !session.game_over_active()));
@@ -777,6 +778,9 @@ impl PresentationState {
         let target = self.logical_camera_target(session, mode, false);
         let mut effects = HostEffects::new(mode, self.letterbox, target);
         effects.errors.extend(manifest_errors);
+        if !on_title {
+            effects.request_map_music(session.runtime());
+        }
         self.sync_cram(session, &mut effects);
         self.sync_flight_caption(session, &mut effects);
         effects.field_map_prepared = !on_title;

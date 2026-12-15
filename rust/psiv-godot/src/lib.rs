@@ -61,7 +61,6 @@ mod title_bridge;
 mod transitions;
 mod viewport;
 mod window_plane;
-use cutscene::DebugMusicCue;
 use save_dir::session_store;
 
 use psiv_core::StepFrames;
@@ -144,8 +143,6 @@ pub(crate) struct Field {
     /// scene visuals, cutscene planes, text plane, CRAM, letterbox and battle
     /// stage (`psiv_frame::presenter::PresentationState`).
     presenter: SharedPresentation,
-    /// Runtime-less debug fixture music cue fallback.
-    debug_music: DebugMusicCue,
     /// Single reusable nearest-filter `z = 1000` window plane driven by
     /// `psiv_frame::window_plane::WindowPlane`.
     window_plane: window_plane::WindowPlaneHost,
@@ -262,7 +259,6 @@ impl INode2D for Field {
             pack_assets: pack_assets::PackAssets::default(),
             field_plane: field_canvas::FieldPlane::default(),
             presenter: Rc::new(RefCell::new(PresentationState::default())),
-            debug_music: DebugMusicCue::default(),
             window_plane: window_plane::WindowPlaneHost::default(),
             stage_plane: stage_plane::StagePlaneHost::default(),
             defer_stage_upload: false,
@@ -451,7 +447,7 @@ impl INode2D for Field {
             audio.start();
         }
         self.audio = Some(audio);
-        let _ = self.presenter.borrow_mut().enter_field(&session);
+        let initial = self.presenter.borrow_mut().enter_field(&session);
         self.session = Some(session);
 
         let pb = pillarbox::PillarboxLayer::create();
@@ -489,7 +485,7 @@ impl INode2D for Field {
         self.apply_live_settings(apply_window, apply_window);
         self.sync_qol_settings();
         self.prepare_field_map();
-        self.play_map_music();
+        self.dispatch_host_audio(&initial.audio);
         self.sync_visuals();
         self.snap_smooth_camera();
         self.sync_viewport();

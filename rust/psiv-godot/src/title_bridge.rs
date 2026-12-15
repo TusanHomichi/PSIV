@@ -222,34 +222,26 @@ impl Field {
     /// START or CONTINUE entered the game: [`PresentationState`] already
     /// reset scene state, entered the field and sampled poses, and
     /// [`HarnessStepper`] already reset its tape boundary counters; this
-    /// finishes Godot's music edge, node sync and front-door teardown.
+    /// finishes the Godot node sync and front-door teardown.
     pub(crate) fn finish_title_entry_host(&mut self, entry: TitleEntry) {
+        self.prepare_field_map();
+        self.sync_visuals();
         match entry {
-            TitleEntry::Started { event_started } => {
-                self.prepare_field_map();
-                self.sync_visuals();
-                if event_started {
-                    godot_print!("title: START — new game, firing Event_GameStart");
-                } else {
-                    let direct_entry = self.pack_assets.overlay().entry_override().is_some()
-                        || self
-                            .session
-                            .as_ref()
-                            .and_then(|s| s.runtime().data().new_game())
-                            .is_some_and(|ng| ng.event_index == 0);
-                    if direct_entry {
-                        godot_print!("title: START — entering field directly");
-                        self.play_map_music();
-                    } else {
-                        godot_error!("title: Event_GameStart did not start");
-                    }
-                }
+            TitleEntry::StartedDirectly => {
+                godot_print!("title: START — entering field directly");
+            }
+            TitleEntry::Started {
+                event_started: true,
+            } => {
+                godot_print!("title: START — new game, firing Event_GameStart");
+            }
+            TitleEntry::Started {
+                event_started: false,
+            } => {
+                godot_error!("title: Event_GameStart did not start");
             }
             TitleEntry::Continued { slot } => {
                 godot_print!("title: CONTINUE loaded slot {}", slot + 1);
-                self.prepare_field_map();
-                self.play_map_music();
-                self.sync_visuals();
             }
         }
         self.snap_smooth_camera();

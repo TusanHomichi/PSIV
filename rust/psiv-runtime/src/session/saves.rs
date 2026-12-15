@@ -26,7 +26,7 @@ use crate::Runtime;
 use crate::pad::Button;
 use crate::save::{SaveStore, SessionSaveError};
 
-use super::{CampSaveFailure, Mode, Session, SessionCore};
+use super::{CampSaveFailure, Mode, Session, SessionCore, TitleEntry};
 
 impl Session {
     /// The run's save store, when the shell resolved a directory for it.
@@ -175,15 +175,15 @@ impl SessionCore {
     /// already fired (`loc_64EAC` is the initializer `Title_StartOption` calls,
     /// `ps4.asm:87728`; Event_GameStart is the pack's own opening).
     ///
-    /// Returns whether the opening scene started, the edge the shell uses for
-    /// its letterbox and its scene transition.
-    pub(crate) fn start_new_game(&mut self) -> Result<bool, String> {
+    /// Report direct entry separately from an attempted opening, so a failed
+    /// event cannot trigger the field's music as if no event were requested.
+    pub(crate) fn start_new_game(&mut self) -> Result<TitleEntry, String> {
         let data = std::sync::Arc::clone(self.runtime.shared_data());
         if let Some((map_id, spawn_idx)) = self.entry_override {
             let runtime = Runtime::new_at_entry(data, map_id, spawn_idx, StepFrames::default())
                 .map_err(|error| error.to_string())?;
             self.install_runtime(runtime)?;
-            return Ok(false);
+            return Ok(TitleEntry::StartedDirectly);
         }
         let mut runtime =
             Runtime::new_game(data, StepFrames::default()).map_err(|error| error.to_string())?;
@@ -197,13 +197,15 @@ impl SessionCore {
             .new_game()
             .expect("validated title initializer")
             .event_index;
-        let started = if event == 0 {
-            false
+        let entry = if event == 0 {
+            TitleEntry::StartedDirectly
         } else {
-            runtime.start_event(event)
+            TitleEntry::Started {
+                event_started: runtime.start_event(event),
+            }
         };
         self.install_runtime(runtime)?;
-        Ok(started)
+        Ok(entry)
     }
 
     /// Installs a freshly built runtime as this session's game.
@@ -271,7 +273,7 @@ mod tests {
     use crate::pad::Pad;
     use crate::session::Session;
     use crate::session::menu_scene::MenuScene;
-    use crate::{RuntimeEvent, TitleEntry, TitlePhase};
+    use crate::{RuntimeEvent, TitlePhase};
     use std::path::Path;
 
     #[test]

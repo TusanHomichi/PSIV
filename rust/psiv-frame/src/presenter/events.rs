@@ -125,7 +125,7 @@ impl PresentationState {
                 RuntimeEvent::SceneEnded => {
                     effects.logs.push("scene ended".into());
                     if rebuild {
-                        self.finish_cutscene_presentation(effects);
+                        self.finish_cutscene_presentation(runtime, effects);
                         self.visuals.restore_field_planes();
                         effects.field_map_prepared = true;
                     }
@@ -167,7 +167,7 @@ impl PresentationState {
                         .logs
                         .push(format!("vehicle changed to {index:#06x}"));
                     if *index == 0 && !*scene_sets_music && !self.stage.active() {
-                        effects.audio.push(HostAudio::PlayMapMusic);
+                        effects.request_map_music(runtime);
                     }
                 }
                 RuntimeEvent::VehicleGetOff => {
@@ -201,11 +201,15 @@ impl PresentationState {
         }
     }
 
-    fn finish_cutscene_presentation(&mut self, effects: &mut HostEffects) {
+    fn finish_cutscene_presentation(&mut self, runtime: &Runtime, effects: &mut HostEffects) {
         if self.scene_music_retained {
+            let _ = self.fixture_music.take();
             effects.audio.push(HostAudio::SceneMusicRetained);
         } else {
-            effects.audio.push(HostAudio::RestoreSceneMusic);
+            let restore = self
+                .fixture_music
+                .restore_music_id(Some(runtime.saved_sound_index()));
+            effects.audio.push(HostAudio::RestoreSceneMusic(restore));
         }
         self.reset_scene_state();
         effects.cutscene_changed = true;
@@ -438,7 +442,7 @@ impl PresentationState {
                     .logs
                     .push(format!("scene art tile: {actor:?} -> {tile:#05x}"));
             }
-            SceneOp::Presentation(pres) => self.apply_presentation_op(op, pres, effects),
+            SceneOp::Presentation(pres) => self.apply_presentation_op(runtime, op, pres, effects),
             SceneOp::ReloadMapPalette
             | SceneOp::OverlapCharacters
             | SceneOp::SetFollowMode(_)
@@ -459,6 +463,7 @@ impl PresentationState {
 
     fn apply_presentation_op(
         &mut self,
+        runtime: &Runtime,
         full_op: &SceneOp,
         op: &PresentationOp,
         effects: &mut HostEffects,
@@ -473,7 +478,7 @@ impl PresentationState {
             }
             PresentationOp::FieldReload { .. } => {
                 self.visuals.reload_field_objects();
-                self.finish_cutscene_presentation(effects);
+                self.finish_cutscene_presentation(runtime, effects);
                 self.visuals.restore_field_planes();
                 effects.field_map_prepared = true;
             }

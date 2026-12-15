@@ -1,5 +1,5 @@
-use crate::cutscene::MusicRestore;
 use godot::prelude::*;
+use psiv_frame::presenter::MusicRestore;
 
 use super::{Field, audio};
 
@@ -22,57 +22,38 @@ impl Field {
     /// Runtime-less debug fixtures retain their separate one-shot cue.
     pub(super) fn save_scene_music(&mut self, id: u8) {
         if self.runtime().is_none() {
-            self.debug_music.set(id);
+            self.presenter.borrow_mut().set_fixture_music(id);
         }
         godot_print!("scene saved music: {id:#04x}");
     }
 
-    /// At real-session restore edges, copy the persistent cartridge word from
-    /// runtime to `Sound_Index`, as the battle return does (`$033E0C`).
-    /// `loc_33DEC` and other retail readers do not consume `$ECEC`. A zero
-    /// word is a request the driver's `DoSoundQueue` drops (it latches only
-    /// `$81` and up), so the music already playing goes on: the restore
-    /// happened, and nothing replaces it with the map's raw id. Only a
-    /// runtime-less debug fixture falls back to the shell's old cue, and
-    /// answers `false` when it has none.
-    pub(super) fn restore_saved_music(&mut self) -> bool {
-        let runtime_saved = self.runtime().map(|runtime| runtime.saved_sound_index());
-        match self.debug_music.restore_music_id(runtime_saved) {
+    pub(super) fn restore_saved_music(&mut self, action: MusicRestore) {
+        match action {
             MusicRestore::Play(id) => {
                 self.play_sound(id);
                 godot_print!("restored saved music: {id:#04x}");
-                true
             }
             MusicRestore::Keep => {
                 godot_print!("restored saved music: 0, the current music goes on");
-                true
             }
-            MusicRestore::None => false,
+            MusicRestore::None => {}
         }
     }
 
-    pub(super) fn play_map_music(&mut self) {
-        let Some((id, symbol, changes_music)) = self.runtime().and_then(|runtime| {
-            runtime.map_record().map(|record| {
-                (
-                    record.music.id,
-                    record.music.symbol.clone(),
-                    record.music.changes_music,
-                )
-            })
-        }) else {
-            return;
-        };
-        let debug_override = self
+    pub(super) fn play_map_music(&mut self, id: u8) {
+        if self
             .audio
             .as_ref()
-            .is_some_and(audio::AudioOutput::has_debug_override);
-        if changes_music && id != 0 && !debug_override {
-            self.play_sound(id);
-            godot_print!(
-                "music: map request {id:#04x} {}",
-                symbol.unwrap_or_default()
-            );
+            .is_some_and(audio::AudioOutput::has_debug_override)
+        {
+            return;
         }
+        self.play_sound(id);
+        let symbol = self
+            .runtime()
+            .and_then(|runtime| runtime.map_record())
+            .and_then(|record| record.music.symbol.as_deref())
+            .unwrap_or_default();
+        godot_print!("music: map request {id:#04x} {symbol}");
     }
 }

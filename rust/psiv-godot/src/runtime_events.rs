@@ -179,7 +179,7 @@ impl Field {
         }
     }
 
-    fn dispatch_host_audio(&mut self, commands: &[HostAudio]) {
+    pub(crate) fn dispatch_host_audio(&mut self, commands: &[HostAudio]) {
         for &cmd in commands {
             match cmd {
                 HostAudio::Play(id) => self.play_sound(id),
@@ -213,15 +213,12 @@ impl Field {
                     }
                 }
                 HostAudio::SaveSceneMusic(id) => self.save_scene_music(id),
-                HostAudio::SceneMusicRetained => {
-                    let _ = self.debug_music.take();
+                HostAudio::SceneMusicRetained => {}
+                HostAudio::RestoreSceneMusic(action)
+                | HostAudio::RestorePostBattleMusic(action) => {
+                    self.restore_saved_music(action);
                 }
-                HostAudio::RestoreSceneMusic | HostAudio::RestorePostBattleMusic => {
-                    if !self.restore_saved_music() {
-                        self.play_map_music();
-                    }
-                }
-                HostAudio::PlayMapMusic => self.play_map_music(),
+                HostAudio::PlayMapMusic(id) => self.play_map_music(id),
             }
         }
     }

@@ -1,6 +1,3 @@
-//! Pack art decoder bridge (`HostArtSource`) and runtime-less debug music cue.
+//! Pack art decoder bridge (`HostArtSource`).
 
 mod manifest;
-mod state;
-
-pub(crate) use state::{DebugMusicCue, MusicRestore};

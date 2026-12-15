@@ -454,7 +454,7 @@ impl Field {
             self.dispose_title_mods();
         } else {
             self.prepare_field_map();
-            self.play_map_music();
+            self.dispatch_host_audio(&reload_effects.audio);
             self.sync_visuals();
             self.snap_smooth_camera();
         }
