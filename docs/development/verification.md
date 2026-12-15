@@ -191,8 +191,12 @@ there, so a test in it cannot show it fails on a PR's base (the negative check);
 no ROM or derived asset reaches the runner. When the pack builder changes,
 hosted CI also runs its portability tests (the atomic swap and the text-file
 census) on Windows and macOS (`.github/workflows/platforms.yml`), since players
-build the pack there, and `.github/workflows/release.yml` builds and first-run
-smoke-tests release archives on Linux, Windows, and macOS
+build the pack there. Changes to the Bevy preview or its local dependencies
+run the preview workspace's ROM-free tests on those two systems
+(`.github/workflows/bevy-platforms.yml`). These include sandbox tape replay
+and fresh-process loading. GPU and window checks still run on Linux with
+lavapipe and Xvfb. The release workflow (`.github/workflows/release.yml`)
+builds and first-run smoke-tests release archives on Linux, Windows, and macOS
 ([#117](https://github.com/TusanHomichi/PSIV/issues/117)). Hosted CI also holds
 each pull request to the house rules a machine can read, its title and body
 included (`.github/workflows/house.yml`).
