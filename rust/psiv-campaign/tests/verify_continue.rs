@@ -8,7 +8,7 @@
 
 mod common;
 
-use psiv_campaign::verify_continue::{sha256_hex, verify};
+use psiv_campaign::verify_continue::{read_slot, sha256_hex, verify};
 use psiv_core::{
     RETAIL_HEADER_LOGICAL_BYTES, RETAIL_HEADER_PHYSICAL_BYTES, RETAIL_PAYLOAD_BYTES,
     RetailLocation, RetailSave, RetailSlot, StateSnapshot,
@@ -124,6 +124,23 @@ fn resave(source: &[u8], exit: u8) -> Vec<u8> {
         .unwrap();
     loaded.location.char_y += 16;
     written(&loaded, 1, exit)
+}
+
+#[test]
+fn the_source_declares_which_checksum_has_to_match() {
+    for slot in 0..3 {
+        let mut bytes = written(&save(&[0], 18), slot, 0);
+        let (index, checked) = read_slot(&bytes).unwrap();
+        assert_eq!(index, slot);
+        assert!(checked.decode().is_ok());
+        assert!(read_slot(&bytes[..1]).is_err());
+        assert!(read_slot(&bytes[..bytes.len() - 1]).is_err());
+
+        set_header_word(&mut bytes, SAVE_SLOT, ((slot + 1) % 3) as u16);
+        assert!(read_slot(&bytes).is_err());
+        set_header_word(&mut bytes, SAVE_SLOT, 3);
+        assert!(read_slot(&bytes).is_err());
+    }
 }
 
 fn receipt(row: i64) -> Value {

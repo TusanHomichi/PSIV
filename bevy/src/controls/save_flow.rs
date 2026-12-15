@@ -777,7 +777,7 @@ pub fn run_neg_save_mutations_with_exe(
     })
 }
 
-fn step_title_to_menu_dense(host: &mut PsivPreviewHost) -> Result<(), String> {
+pub(super) fn step_title_to_menu_dense(host: &mut PsivPreviewHost) -> Result<(), String> {
     host.step(&[primary_key(Button::Speak)])?;
     if host.session().title().map(|t| t.phase) != Some(TitlePhase::Reveal) {
         return Err("expected TitlePhase::Reveal on same step as first Speak press".into());
@@ -796,7 +796,10 @@ fn step_title_to_menu_dense(host: &mut PsivPreviewHost) -> Result<(), String> {
     Ok(())
 }
 
-fn clear_field_transition_dense(host: &mut PsivPreviewHost, label: &str) -> Result<(), String> {
+pub(super) fn clear_field_transition_dense(
+    host: &mut PsivPreviewHost,
+    label: &str,
+) -> Result<(), String> {
     for _ in 0..24 {
         host.step(&[])?;
     }

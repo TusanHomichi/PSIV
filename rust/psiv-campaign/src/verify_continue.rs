@@ -113,8 +113,9 @@ pub fn verify(
     if source.iter().step_by(2).ne(resaved.iter().step_by(2)) {
         return Err("unused interleaved bytes changed".into());
     }
-    let old = slot("source", source)?;
-    let new = slot("resave", resaved)?;
+    let (_, old) = read_slot(source).map_err(|e| format!("the source is not a valid slot: {e}"))?;
+    let (_, new) =
+        read_slot(resaved).map_err(|e| format!("the resave is not a valid slot: {e}"))?;
 
     let (old_header, new_header) = (old.logical_header(), new.logical_header());
     let header_changes: Vec<usize> = (0..old_header.len())
@@ -234,13 +235,22 @@ fn coordinate(value: &Value) -> Option<u16> {
     in_range.then_some(float as u16)
 }
 
-/// A validated slot at the slot number its own header names.
-fn slot(name: &str, bytes: &[u8]) -> Result<RetailSlot, String> {
+/// Validate a disk snapshot against the slot word its own header names.
+///
+/// # Errors
+///
+/// Reject a malformed file, an invalid slot number or a checksum mismatch.
+pub fn read_slot(bytes: &[u8]) -> Result<(usize, RetailSlot), String> {
+    if bytes.len() != RETAIL_SLOT_FILE_BYTES {
+        return Err(format!("expected {RETAIL_SLOT_FILE_BYTES:#x} bytes"));
+    }
+    // Logical $F012 in the interleaved header.
     let index = usize::from(u16::from_be_bytes([bytes[0x25], bytes[0x27]]));
     if index >= RETAIL_SLOT_COUNT {
-        return Err(format!("the {name}'s slot word {index} is not a slot"));
+        return Err(format!("slot word {index} is not a slot"));
     }
-    RetailSlot::from_bytes(bytes, index).map_err(|e| format!("the {name} is not a valid slot: {e}"))
+    let slot = RetailSlot::from_bytes(bytes, index).map_err(|e| e.to_string())?;
+    Ok((index, slot))
 }
 
 fn decode(name: &str, slot: &RetailSlot) -> Result<psiv_core::RetailSave, String> {

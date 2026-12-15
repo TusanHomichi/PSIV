@@ -7,7 +7,7 @@ use psiv_core::{CharId, GameState, PresentationOp, RetailLocation, RetailSave, S
 use psiv_data::{DataSceneProgram, GameData};
 use psiv_frame::harness::{
     HarnessStepper, LaunchSelectors, ShotSchedule, campaign_observation, observed_campaign_details,
-    observed_debug_state,
+    observed_debug_state, observed_play_state,
 };
 use psiv_frame::presenter::PresentationState;
 use psiv_runtime::{Button, Pad, RuntimeEvent, Session, SessionStamp};
@@ -124,6 +124,40 @@ fn both_hosts_refuse_overlapping_or_unsynced_campaign_observations() {
     }
     let foreign = Host::field(LaunchSelectors::default(), None);
     assert!(campaign_observation(&host.session, &foreign.presenter, field).is_err());
+}
+
+#[test]
+fn both_hosts_read_the_same_play_state_as_the_completed_frame() {
+    let mut host = Host::town_at(8, 4);
+    for _ in 0..30 {
+        host.step(Pad::NEUTRAL);
+    }
+    let before = host.clock();
+    let state = observed_play_state(&host.session, &host.presenter).unwrap();
+    let debug = observed_debug_state(&host.session, &host.presenter).unwrap();
+    assert_eq!(state["tick"], debug.tick);
+    assert_eq!(state["map"], 0x10);
+    assert_eq!(state["cell"], json!([8, 4]));
+    assert_eq!(state["scene"], debug.scene_active);
+    assert_eq!(state["money"], debug.money);
+    assert_eq!(state["inventory"], json!(debug.inventory.as_slice()));
+    assert_eq!(state["leader"], debug.leader_sheet);
+    assert_eq!(state["followers"], debug.visible_followers);
+    assert_eq!(
+        state["cram"]["words"],
+        json!(host.presenter.cram().words().as_slice())
+    );
+    for (field, value) in host.details() {
+        assert_eq!(state[&field], value);
+    }
+    for host_field in ["battle", "poison_flash", "text_plane_visible"] {
+        assert!(!state.contains_key(host_field));
+    }
+    assert_eq!(before, host.clock());
+    let other = Host::town_at(8, 4);
+    assert!(observed_play_state(&other.session, &host.presenter).is_none());
+    let _ = host.session.frame(Pad::NEUTRAL);
+    assert!(observed_play_state(&host.session, &host.presenter).is_none());
 }
 
 #[test]

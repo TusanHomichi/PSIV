@@ -1,17 +1,17 @@
-//! CLI entry point for launching synthetic positive and negative controls
-//! against PSIV's isolated Bevy 0.20.1 development host (zero-ROM MIT sandbox).
+//! Isolated Bevy development host controls for the sandbox and local packs.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use psiv_bevy_preview::controls::{
-    ContinueExpectation, ControlVerdict, READER_RECEIPT_FILE, WRITER_RECEIPT_FILE,
-    default_sandbox_pack, run_cache_lifecycle, run_continue_reader, run_fast_vs_dense_equivalence,
-    run_live_planes_flow, run_neg_corrupted_readback, run_neg_existing_scratch,
-    run_neg_live_planes_errors, run_neg_no_store_save, run_neg_save_mutations,
-    run_neg_scratch_in_pack, run_neg_stale_observation, run_neg_unsupported_battle,
-    run_save_continue_roundtrip, run_save_writer, run_title_field_dialogue, run_verify_all,
+    ContinueExpectation, ControlVerdict, READER_RECEIPT_FILE, ResaveOptions, WRITER_RECEIPT_FILE,
+    default_sandbox_pack, run_cache_lifecycle, run_continue_reader, run_continue_resave,
+    run_fast_vs_dense_equivalence, run_live_planes_flow, run_neg_corrupted_readback,
+    run_neg_existing_scratch, run_neg_live_planes_errors, run_neg_no_store_save,
+    run_neg_save_mutations, run_neg_scratch_in_pack, run_neg_stale_observation,
+    run_neg_unsupported_battle, run_save_continue_roundtrip, run_save_writer,
+    run_title_field_dialogue, run_verify_all,
 };
 
 #[derive(Parser)]
@@ -20,7 +20,7 @@ use psiv_bevy_preview::controls::{
     about = "Isolated Bevy 0.20.1 development host for PSIV Session/Renderer boundary controls"
 )]
 struct Cli {
-    /// Explicit path to a zero-ROM MIT sandbox pack directory.
+    /// Mounted pack. The synthetic controls use the zero-ROM MIT sandbox.
     #[arg(long, default_value_os_t = default_sandbox_pack())]
     pack: PathBuf,
 
@@ -78,6 +78,24 @@ enum Command {
         /// Expected outcome at Title.
         #[arg(long, value_enum, default_value_t = CliContinueExpectation::LoadAndWalk)]
         expect: CliContinueExpectation,
+    },
+    /// Title CONTINUE, one downward step and a Camp SAVE into a different slot.
+    ContinueResave {
+        /// Read-only slot file to stage before boot.
+        #[arg(long)]
+        source: PathBuf,
+        /// Zero-based slot recorded in the source header.
+        #[arg(long, default_value_t = 0)]
+        source_slot: usize,
+        /// Zero-based destination slot in the isolated save directory.
+        #[arg(long, default_value_t = 1)]
+        destination_slot: usize,
+        /// Optionally inspect this zero-based position in Camp's item list.
+        #[arg(long)]
+        item_slot: Option<usize>,
+        /// Compare the loaded state against the final checkpoint of this receipt.
+        #[arg(long)]
+        route_receipt: Option<PathBuf>,
     },
     /// Negative: Battle in SandboxHall must be refused by Renderer (no fake pixels).
     NegUnsupportedBattle,
@@ -150,6 +168,25 @@ fn main() -> ExitCode {
                     &receipt.disk_sha256[..12],
                     cli.scratch.join(WRITER_RECEIPT_FILE).display()
                 );
+                true
+            })
+        }
+        Command::ContinueResave {
+            source,
+            source_slot,
+            destination_slot,
+            item_slot,
+            route_receipt,
+        } => {
+            let options = ResaveOptions {
+                source,
+                source_slot,
+                destination_slot,
+                item_slot,
+                route_receipt,
+            };
+            run_continue_resave(&cli.pack, &cli.scratch, &options).map(|receipt| {
+                println!("continue-resave receipt={}", receipt.display());
                 true
             })
         }

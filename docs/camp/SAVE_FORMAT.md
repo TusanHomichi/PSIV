@@ -340,6 +340,31 @@ without the marker may gain it, and a cartridge image's resave must add
 exactly the writer's metadata, the roster mask of the records the codec
 seats and a valid `TR` exit.
 
+### Fresh-process CONTINUE and resave
+
+`psiv-bevy-preview continue-resave` exercises the same save check through
+the shared title and Camp menus. Use a slot with an unobstructed, uneventful
+step down. Give each invocation a fresh scratch path outside the pack.
+
+```sh
+env -u PSIV_SETTINGS "$BEVY_PREVIEW" --pack "$PACK" --scratch "$SCRATCH" \
+  continue-resave --source "$SOURCE" --source-slot 0 --destination-slot 1
+```
+
+All three selectors use zero-based indices. The example copies slot 1 to
+the isolated save directory, selects CONTINUE, walks down one tile and
+saves into slot 2. Add `--item-slot 39` to visit the last row of a full
+inventory before moving. An optional `--route-receipt FILE` checks the
+continued state against the final checkpoint of an earlier route run.
+
+The host captures the continued state, any requested inventory row, the
+step, the selected SAVE slot and the result. It checks each 320×224
+software Vulkan readback against a fresh software frame at the same tick,
+verifies the allowed SRAM changes, then publishes `receipt.json` alongside
+the PNGs. The original source and the pack must remain unchanged.
+The zero-ROM `gpu_suite` exercises independent writer and reader processes
+with `packs/sandbox`.
+
 ## Post-1.0 compatibility and crash safety
 
 Saves written by PSIV 1.0.0 and later are guaranteed to remain loadable:

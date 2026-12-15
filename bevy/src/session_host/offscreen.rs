@@ -69,7 +69,15 @@ impl PsivPreviewHost {
             config.seed_slot_0.as_deref(),
         )?;
 
-        let resource = PsivSessionResource::load(&config, &paths)?;
+        Self::from_paths(&config, paths, adapter)
+    }
+
+    pub(crate) fn from_paths(
+        config: &BootConfig,
+        paths: IsolatedPaths,
+        adapter: AdapterPolicy,
+    ) -> Result<Self, String> {
+        let resource = PsivSessionResource::load(config, &paths)?;
 
         let mut app = display_app_with_adapter(resource, config.display_path, adapter)?;
         install_session_schedules(&mut app, config.display_path);
