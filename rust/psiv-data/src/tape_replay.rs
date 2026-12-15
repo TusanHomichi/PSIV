@@ -15,10 +15,51 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+// Serde's derived struct decoder also accepts positional arrays. Replay
+// evidence requires named fields at every level. Route only map input to the
+// derive, preserving its duplicate, unknown and missing field diagnostics.
+macro_rules! json_objects {
+    ($($record:ident),+ $(,)?) => {$(
+        impl Serialize for $record {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                $record::serialize(self, serializer)
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $record {
+            fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+                struct Object;
+                impl<'de> serde::de::Visitor<'de> for Object {
+                    type Value = $record;
+
+                    fn expecting(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        out.write_str(concat!(stringify!($record), " object"))
+                    }
+
+                    fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                        $record::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+                    }
+                }
+                input.deserialize_map(Object)
+            }
+        }
+    )+};
+}
+
+json_objects!(
+    TapeReplayRequest,
+    CheckpointSpec,
+    ObservationRequest,
+    TapeReplayReport,
+    CheckpointOutcome,
+    ObservationOutcome,
+    ReplayEndpoint,
+);
+
 /// One controller replay. The supervisor supplies absolute input paths and
 /// provisions separate, empty save and report directories for the host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct TapeReplayRequest {
     /// Dense controller input, including its start condition.
     pub tape: PathBuf,
@@ -62,7 +103,7 @@ pub enum ReplayResult {
 
 /// One declared chapter checkpoint (`{frame, label, expect_save}`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct CheckpointSpec {
     /// One-based gameplay session frame at which slot 0 is snapshotted.
     pub frame: u64,
@@ -109,7 +150,7 @@ pub fn validate_checkpoints(specs: &[CheckpointSpec]) -> Result<(), String> {
 
 /// One recorded chapter checkpoint comparison inside `native.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct CheckpointOutcome {
     /// Chapter label matching the declared [`CheckpointSpec`].
     pub label: String,
@@ -136,7 +177,7 @@ pub struct CheckpointOutcome {
 
 /// One validated frame-addressed observation request (`{frame, label, capture?}`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct ObservationRequest {
     /// One-based gameplay session frame at which to observe state.
     pub frame: u64,
@@ -169,7 +210,7 @@ pub fn validate_observation_requests(requests: &[ObservationRequest]) -> Result<
 
 /// One recorded frame-addressed observation inside `native.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct ObservationOutcome {
     /// Label matching the declared [`ObservationRequest`].
     pub label: String,
@@ -200,7 +241,7 @@ impl ObservationOutcome {
 
 /// Final field/title/scene coordinates recorded when replay finishes cleanly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct ReplayEndpoint {
     /// Retail map identifier.
     pub map: u16,
@@ -217,7 +258,7 @@ pub struct ReplayEndpoint {
 /// Godot-only fields (`rss_samples`, `rss_probes`, rendered `capture`) are
 /// intentionally omitted and rejected by `#[serde(deny_unknown_fields)]`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct TapeReplayReport {
     /// Path to the replayed tape file.
     pub tape: String,
@@ -479,12 +520,21 @@ impl TapeReplayReport {
                 self.frames_consumed
             ));
         }
-        if self.title_input_edges.is_none_or(|edges| edges == 0) {
-            return Err("report must record positive title_input_edges".to_owned());
-        }
         let handoff = self
             .title_handoff_shell_tick
             .ok_or_else(|| "report missing title_handoff_shell_tick".to_owned())?;
+
+        // A pressed title button is always released on the following tick.
+        // The last press can itself hand off, so odd ticks round up.
+        if self
+            .title_input_edges
+            .is_none_or(|edges| edges == 0 || edges > handoff.div_ceil(2))
+        {
+            return Err(format!(
+                "invalid title_input_edges {:?} by handoff tick {handoff}",
+                self.title_input_edges
+            ));
+        }
 
         if target_frames == 0 {
             if expected.first_pad.is_some() || expected.last_pad.is_some() {

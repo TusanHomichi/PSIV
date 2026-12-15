@@ -433,12 +433,13 @@ where
     let mut app = build_tape_app(resource, stepper);
     let checkpoints_visited =
         drive_tape_app(&mut app, sequencer, checkpoint_frames, |checkpoint| {
-            on_checkpoint(checkpoint).map_err(|error| TapeHostError::CheckpointCallback {
-                index: checkpoint.checkpoint_index,
-                frame: checkpoint.frame,
-                error,
-            })?;
-            prepared.verify_save_dir()
+            prepared.inspect_saves(|| {
+                on_checkpoint(checkpoint).map_err(|error| TapeHostError::CheckpointCallback {
+                    index: checkpoint.checkpoint_index,
+                    frame: checkpoint.frame,
+                    error,
+                })
+            })
         })
         .inspect_err(|_| {
             *last_endpoint = app_endpoint(&app);
@@ -472,7 +473,7 @@ where
         session,
         presenter,
     };
-    on_finish(&finish).map_err(TapeHostError::FinishCallback)?;
+    prepared.inspect_saves(|| on_finish(&finish).map_err(TapeHostError::FinishCallback))?;
     prepared.verify_all_untouched()?;
 
     Ok(TapeReplayOutcome {

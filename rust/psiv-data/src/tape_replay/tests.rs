@@ -385,3 +385,36 @@ fn every_observation_has_a_scene_flag_and_uses_the_handoff_clock() {
         assert!(report.validate_pass(&expected).is_err(), "{field}");
     }
 }
+
+#[test]
+fn title_edges_must_leave_room_for_the_release_ticks() {
+    let (mut report, expected) = passing_report();
+    let tick = report.title_handoff_shell_tick.unwrap();
+    for edges in [tick.div_ceil(2) + 1, u64::MAX] {
+        report.title_input_edges = Some(edges);
+        assert!(
+            report.validate_pass(&expected).is_err(),
+            "{edges} edges by tick {tick}"
+        );
+    }
+    report.title_input_edges = Some(tick.div_ceil(2));
+    report.validate_pass(&expected).unwrap();
+}
+
+#[test]
+fn controller_requests_require_objects_even_if_the_field_order_matches() {
+    let request = json!({
+        "tape": "run.tape",
+        "checkpoints": [{"frame":1,"label":"first","expect_save":"first.sram"}],
+        "observations": [{"frame":1,"label":"first","capture":false}]
+    });
+    let parse = |value| serde_json::from_value::<TapeReplayRequest>(value);
+    parse(request.clone()).unwrap();
+    let mut invalid = request.clone();
+    invalid["observations"] = json!([[1, "first", false]]);
+    assert!(parse(invalid).is_err());
+    let mut invalid = request;
+    invalid["checkpoints"] = json!([[1, "first", "first.sram"]]);
+    assert!(parse(invalid).is_err());
+    assert!(parse(json!(["run.tape", null, null, null, null, null, [], []])).is_err());
+}

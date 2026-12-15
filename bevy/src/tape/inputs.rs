@@ -1,7 +1,10 @@
 //! Bind the mounted pack and original source bytes before creating saves.
 //! Both the library and the command use the same copy and readback checks.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+
+use same_file::Handle;
 
 use psiv_runtime::tape::{TapeStart, fnv1a64};
 
@@ -91,8 +94,7 @@ pub(super) struct PreparedIsolation {
     pub save: PathBoundary,
     // Pin the original directory through the last callback. An open handle
     // also prevents reuse of its inode after a replacement.
-    #[cfg(unix)]
-    save_handle: std::fs::File,
+    save_handle: Handle,
     pub source_save: Option<SourceSaveProof>,
 }
 
@@ -148,8 +150,7 @@ impl PreparedIsolation {
                 "source save overlaps isolated save directory".to_owned(),
             ));
         }
-        #[cfg(unix)]
-        let save_handle = std::fs::File::open(save.dir())
+        let save_handle = Handle::from_path(save.dir())
             .map_err(|e| TapeHostError::Isolation(format!("cannot open save directory: {e}")))?;
         let source_save = seed
             .map(|seed| seed.copy(&save))
@@ -157,47 +158,64 @@ impl PreparedIsolation {
             .map_err(TapeHostError::SourceSaveCopy)?;
         let prepared = Self {
             save,
-            #[cfg(unix)]
             save_handle,
             source_save,
         };
-        prepared.verify_save_dir()?;
+        prepared.save_files()?;
         Ok(prepared)
     }
 
-    // A checkpoint callback can move the directory, introduce a link or
-    // change its permissions. Do not feed another pad until it is checked.
-    pub fn verify_save_dir(&self) -> Result<(), TapeHostError> {
+    // Hold each file open across the callback to detect a substituted link
+    // even if its contents are identical. A callback may inspect a save but
+    // only the runtime can change slots during a replay.
+    fn save_files(&self) -> Result<BTreeMap<PathBuf, (Handle, String)>, TapeHostError> {
         self.save
             .verify_private_dir("save directory")
             .map_err(TapeHostError::Isolation)?;
         let inspect_error =
             |e| TapeHostError::Isolation(format!("cannot inspect replay saves: {e}"));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            let bound = self.save_handle.metadata().map_err(inspect_error)?;
-            let current = std::fs::symlink_metadata(self.save.dir()).map_err(inspect_error)?;
-            if (current.dev(), current.ino()) != (bound.dev(), bound.ino()) {
-                return Err(TapeHostError::Isolation(
-                    "save directory was replaced".to_owned(),
-                ));
-            }
+        if Handle::from_path(self.save.dir()).map_err(inspect_error)? != self.save_handle {
+            return Err(TapeHostError::Isolation(
+                "save directory was replaced".to_owned(),
+            ));
         }
+        let mut files = BTreeMap::new();
         for item in std::fs::read_dir(self.save.dir()).map_err(inspect_error)? {
             let item = item.map_err(inspect_error)?;
-            if !item.file_type().map_err(inspect_error)?.is_file() {
+            let path = item.path();
+            let slot = (0..psiv_core::RETAIL_SLOT_COUNT).any(|slot| {
+                psiv_runtime::Runtime::slot_path(self.save.dir(), slot).is_ok_and(|p| p == path)
+            });
+            if !slot || !item.file_type().map_err(inspect_error)?.is_file() {
                 return Err(TapeHostError::Isolation(format!(
-                    "expected a regular file in the save directory: {}",
-                    item.path().display()
+                    "unexpected save entry: {}",
+                    path.display()
                 )));
             }
+            let handle = Handle::from_path(&path).map_err(inspect_error)?;
+            let bytes = read_regular_non_symlink_bytes(&path, "replay save")
+                .map_err(TapeHostError::Isolation)?;
+            files.insert(path, (handle, sha256_hex(&bytes)));
         }
-        Ok(())
+        Ok(files)
+    }
+
+    pub fn inspect_saves(
+        &self,
+        callback: impl FnOnce() -> Result<(), TapeHostError>,
+    ) -> Result<(), TapeHostError> {
+        let before = self.save_files()?;
+        let result = callback();
+        if self.save_files()? != before {
+            return Err(TapeHostError::Isolation(
+                "save files changed during the callback".to_owned(),
+            ));
+        }
+        result
     }
 
     pub fn verify_all_untouched(&self) -> Result<(), TapeHostError> {
-        self.verify_save_dir()?;
+        self.save_files()?;
         self.save
             .pack()
             .verify_untouched()

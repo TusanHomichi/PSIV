@@ -500,6 +500,18 @@ fn cli_refuses_psiv_settings_overlaps_and_relative_paths_before_writes() {
     let ok_req = root.join("ok-request.json");
     write_request(&ok_req, &base_request(ok_tape.clone()));
 
+    let malformed = root.join("positional.json");
+    let mut raw = serde_json::to_value(base_request(ok_tape.clone())).unwrap();
+    raw["observations"] = serde_json::json!([[1, "settled", false]]);
+    fs::write(&malformed, serde_json::to_vec(&raw).unwrap()).unwrap();
+    let dirs = fresh_run_dirs(&root, "positional");
+    assert_refused_without_writes(
+        "positional observation",
+        base_cmd(&pack, &dirs.saves, &malformed, &dirs.out),
+        &dirs.out,
+        &dirs.saves,
+    );
+
     // 1. Inherited PSIV_SETTINGS (empty or set) refused before any writes.
     let settings_file = root.join("settings.json");
     fs::write(&settings_file, b"{}").unwrap();

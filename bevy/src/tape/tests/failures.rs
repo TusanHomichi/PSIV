@@ -626,16 +626,20 @@ fn a_finish_callback_cannot_change_the_verified_source_save() {
     fs::remove_dir_all(&root).unwrap();
 }
 
-#[cfg(unix)]
 #[test]
 fn a_checkpoint_cannot_redirect_the_next_camp_save() {
-    for symlink in [true, false] {
+    for mode in ["directory", "temporary", "slot", "symlink"] {
+        if mode == "symlink" && !cfg!(unix) {
+            continue;
+        }
         let root = create_temp_root("swapped-save-dir");
         let scratch = root.join("writer");
         let saves = scratch.join("saves");
         let moved = root.join("original");
         let other = root.join("replacement");
         let synth = build_synthetic_sandbox_tape(0);
+        let sentinel = root.join("unrelated");
+        fs::write(&sentinel, b"untouched").unwrap();
         let mut reached = false;
         let result = run_tape_replay(
             &TapeHostConfig {
@@ -651,23 +655,35 @@ fn a_checkpoint_cannot_redirect_the_next_camp_save() {
                 checkpoint_frames: vec![synth.cp_walk],
             },
             |_| {
-                fs::rename(&saves, &moved).unwrap();
-                fs::create_dir(&other).unwrap();
-                fs::set_permissions(&other, fs::metadata(&moved).unwrap().permissions()).unwrap();
-                if symlink {
-                    std::os::unix::fs::symlink(&other, &saves).unwrap();
-                } else {
-                    fs::rename(&other, &saves).unwrap();
+                match mode {
+                    "temporary" => {
+                        fs::hard_link(&sentinel, saves.join("slot_1.sram.tmp.123.0")).unwrap()
+                    }
+                    "slot" => fs::hard_link(&sentinel, saves.join("slot_1.sram")).unwrap(),
+                    _ => {
+                        fs::rename(&saves, &moved).unwrap();
+                        fs::create_dir(&other).unwrap();
+                        fs::set_permissions(&other, fs::metadata(&moved).unwrap().permissions())
+                            .unwrap();
+                        if mode == "symlink" {
+                            #[cfg(unix)]
+                            std::os::unix::fs::symlink(&other, &saves).unwrap();
+                        } else {
+                            fs::rename(&other, &saves).unwrap();
+                        }
+                    }
                 }
                 reached = true;
                 Ok(())
             },
             |_| Ok(()),
         );
-        let wrote_elsewhere = saves.join("slot_1.sram").exists();
+        let wrote_elsewhere =
+            fs::read(saves.join("slot_1.sram")).is_ok_and(|bytes| bytes != b"untouched");
+        assert_eq!(fs::read(&sentinel).unwrap(), b"untouched");
         fs::remove_dir_all(&root).unwrap();
         assert!(reached);
-        assert!(!wrote_elsewhere, "SAVE reached the replacement directory");
+        assert!(!wrote_elsewhere, "SAVE ran after {mode} substitution");
         assert!(
             matches!(result, Err(TapeHostError::Isolation(_))),
             "{result:?}"
