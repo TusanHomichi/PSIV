@@ -118,10 +118,7 @@ struct CutsceneKey {
     portrait_mounted: bool,
     window_mounted_revision: u64,
     red_flash_style: Option<PresentationStyle>,
-    text_revision: u64,
-    flight_caption: Option<String>,
-    cram_live: bool,
-    cram_words: [u16; 64],
+    palette_generations: [u64; 4],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -505,7 +502,7 @@ impl StagePlane {
     ) -> StageSyncOutcome<'_> {
         let credits_view = session.runtime().ending_credits();
         let credits_active = credits_view.is_some();
-        self.caches.reconcile(
+        let (text_active, text_dirty) = self.caches.reconcile(
             state,
             credits_active,
             true,
@@ -513,8 +510,6 @@ impl StagePlane {
         );
         let mut diagnostics = StagePlaneDiagnostics::default();
 
-        let caption = state.flight_caption();
-        let text_active = state.text_plane().has_visible_content(caption);
         let opening = state.opening_visible();
         let panels = state.panels().visible();
         let draws_window = state.draws_scene_window(credits_active);
@@ -542,12 +537,16 @@ impl StagePlane {
             portrait_mounted: window.has_portrait(),
             window_mounted_revision: window.mounted_revision(),
             red_flash_style: red_flash.then_some(style),
-            text_revision: state.text_plane().revision(),
-            flight_caption: caption.map(str::to_owned),
-            cram_live: cram.live(),
-            cram_words: *cram.words(),
+            // The opening image and credits use a full plane. Other scene
+            // panels use only the palette lines selected by their art tiles.
+            // Text has its own ink-aware redraw decision from reconcile().
+            palette_generations: if opening || credits_active {
+                std::array::from_fn(|i| cram.line_generation(i))
+            } else {
+                self.caches.panels.palette_generations(cram)
+            },
         });
-        if self.has_key(&key) {
+        if !text_dirty && self.has_key(&key) {
             return self.outcome(false, backdrop_rgb, diagnostics);
         }
 

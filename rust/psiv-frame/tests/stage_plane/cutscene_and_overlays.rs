@@ -91,6 +91,114 @@ fn add_ship_menu_with_captions(pack: &Path) {
 }
 
 #[test]
+fn a_missing_opening_image_keeps_the_opaque_backdrop_but_cannot_certify_it() {
+    let (dir, overlay) = build_cutscene_pack("stage-missing-opening", true);
+    std::fs::remove_file(dir.path().join("presentation/opening_background.png")).unwrap();
+    let session = Session::start(GameData::load_overlay(&overlay).unwrap())
+        .field()
+        .unwrap();
+    let mut state = PresentationState::default();
+    state.configure_manifest(&overlay);
+    state.enter_field(&session);
+    let assets = SandboxPictures::new(overlay.clone());
+    send_scene_ops(
+        &mut state,
+        &session,
+        &assets,
+        vec![SceneOp::LoadTitleImage {
+            art: 0,
+            mapping: 0,
+            width: 40,
+            height: 16,
+            vram: 0,
+        }],
+    );
+    assert!(state.opening_visible());
+    let mut plane = StagePlane::new();
+    plane
+        .configure(session.runtime().dialogue_pack(), &overlay)
+        .unwrap();
+    let data = session.runtime().data();
+    let verdict = Renderer::load(data, &overlay).unwrap().compose_frame(
+        &state,
+        &mut RenderCaches::load(data, &overlay).unwrap(),
+        &session,
+        &overlay,
+        RenderOptions::default(),
+    );
+    assert!(
+        matches!(verdict,Err(Unsupported::Art(ref reason)) if reason.contains("opening")),
+        "{:?}",
+        verdict.err()
+    );
+    let out = plane.sync_stage(
+        &state,
+        &session,
+        PresentationStyle::Retail,
+        &overlay,
+        &mut &overlay,
+    );
+    assert!(!out.diagnostics.errors.is_empty());
+    let PlaneStatus::Ready {
+        surface,
+        changed: true,
+    } = out.status
+    else {
+        panic!("missing art exposed the field")
+    };
+    let [r, g, b] = stage_colour(Some(state.cram()));
+    assert!(
+        surface
+            .rgba()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [r, g, b, 255])
+    );
+}
+
+#[test]
+fn malformed_panel_manifest_does_not_hide_the_independent_opening_image() {
+    let (dir, overlay) = build_cutscene_pack("stage-opening-manifest", false);
+    let session = Session::start(GameData::load_overlay(&overlay).unwrap())
+        .field()
+        .unwrap();
+    let mut state = PresentationState::default();
+    state.enter_field(&session);
+    let assets = SandboxPictures::new(overlay.clone());
+    send_scene_ops(
+        &mut state,
+        &session,
+        &assets,
+        vec![SceneOp::LoadTitleImage {
+            art: 0,
+            mapping: 0,
+            width: 40,
+            height: 16,
+            vram: 0,
+        }],
+    );
+    std::fs::write(dir.path().join("presentation/panels.json"), b"{").unwrap();
+    let mut plane = StagePlane::new();
+    assert!(
+        plane
+            .configure(session.runtime().dialogue_pack(), &overlay)
+            .is_err()
+    );
+    let out = plane.sync_stage(
+        &state,
+        &session,
+        PresentationStyle::Retail,
+        &overlay,
+        &mut &overlay,
+    );
+    let PlaneStatus::Ready { surface, .. } = out.status else {
+        panic!("lost opening on manifest error")
+    };
+    assert_eq!(pixel(surface.rgba(), 4, 45), [30, 60, 90, 255]);
+}
+
+#[test]
 fn cutscene_z_order_reduce_flashes_live_toggle_and_residency_drop() {
     let (_dir, overlay) = build_cutscene_pack("stage-plane-cutscene", false);
     let data = GameData::load_overlay(&overlay).expect("data loads");

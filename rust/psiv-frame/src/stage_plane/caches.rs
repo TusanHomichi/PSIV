@@ -202,6 +202,13 @@ impl SceneCaches {
         self.text.configure(set.clone());
         self.scene_window_art.configure(set.clone(), None);
 
+        // The opening image has a fixed pack path. A malformed panel
+        // manifest only deprives it of the optional screen offset.
+        if pack.is_file(OPENING_BACKGROUND_PATH) {
+            self.opening
+                .load_background(OPENING_BACKGROUND_PATH.to_owned());
+            self.opening_has_background = true;
+        }
         let mut diagnostics = StagePlaneDiagnostics::default();
         let mut portrait_path = None;
         if pack.is_file(PRESENTATION_FILE) {
@@ -238,11 +245,6 @@ impl SceneCaches {
                     portrait_path = Some(portrait.png.clone());
                 }
             }
-        }
-        if pack.is_file(OPENING_BACKGROUND_PATH) {
-            self.opening
-                .load_background(OPENING_BACKGROUND_PATH.to_owned());
-            self.opening_has_background = true;
         }
         self.scene_window_art.configure(set.clone(), portrait_path);
         Ok(diagnostics)
@@ -297,13 +299,15 @@ impl SceneCaches {
         }
     }
 
+    /// Reconcile visible layers and return the text renderer’s visibility
+    /// and redraw decision, including caption ink and active palette lines.
     pub(crate) fn reconcile(
         &mut self,
         state: &PresentationState,
         credits_active: bool,
         include_flight_caption: bool,
         include_picture: bool,
-    ) {
+    ) -> (bool, bool) {
         self.panels.reconcile_visible(state.panels().visible());
         self.picture
             .reconcile_visible(include_picture.then(|| state.picture().visible()).flatten());
@@ -311,7 +315,7 @@ impl SceneCaches {
         let caption = include_flight_caption
             .then(|| state.flight_caption())
             .flatten();
-        let _ = self
+        let text = self
             .text
             .reconcile(state.text_plane(), caption, Some(state.cram()));
         if !credits_active {
@@ -321,6 +325,7 @@ impl SceneCaches {
         if !state.draws_scene_window(credits_active) {
             self.scene_window_art.drop_loaded();
         }
+        text
     }
 
     pub(crate) fn reconcile_hidden(&mut self) {
@@ -447,23 +452,24 @@ pub(crate) fn compose_cutscene_and_text<T: CutsceneTarget>(
                 return Err(Unsupported::Art(msg.into()));
             }
             diagnostics.push_error(msg.into());
-        } else {
-            match caches.opening.sync(Some(state.cram()), &mut *source) {
-                Ok(PlaneStatus::Ready { surface, .. }) => {
-                    target.replace_opaque_rgba(surface.rgba(), "opening stage")?;
-                    outcome.drew_any = true;
+        }
+        // The live opening always owns an opaque backdrop, even if the
+        // image itself is absent. OpeningPlane supplies that from CRAM.
+        match caches.opening.sync(Some(state.cram()), &mut *source) {
+            Ok(PlaneStatus::Ready { surface, .. }) => {
+                target.replace_opaque_rgba(surface.rgba(), "opening stage")?;
+                outcome.drew_any = true;
+            }
+            Ok(PlaneStatus::Hidden) => {
+                if policy == ComposePolicy::Strict {
+                    return Err(Unsupported::Art("opening stage produced no pixels".into()));
                 }
-                Ok(PlaneStatus::Hidden) => {
-                    if policy == ComposePolicy::Strict {
-                        return Err(Unsupported::Art("opening stage produced no pixels".into()));
-                    }
+            }
+            Err(error) => {
+                if policy == ComposePolicy::Strict {
+                    return Err(Unsupported::Art(error.0));
                 }
-                Err(error) => {
-                    if policy == ComposePolicy::Strict {
-                        return Err(Unsupported::Art(error.0));
-                    }
-                    diagnostics.push_error(format!("opening background: {error}"));
-                }
+                diagnostics.push_error(format!("opening background: {error}"));
             }
         }
     }
