@@ -206,11 +206,13 @@ impl Drop for PidCleanupGuard {
 }
 
 fn wait_with_output_timeout(mut child: Child, timeout: Duration) -> Output {
-    let mut stdout = child.stdout.take().expect("piped stdout");
+    let stdout = child.stdout.take();
     let mut stderr = child.stderr.take().expect("piped stderr");
     let out_thread = thread::spawn(move || {
         let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
+        if let Some(mut stdout) = stdout {
+            let _ = stdout.read_to_end(&mut buf);
+        }
         buf
     });
     let err_thread = thread::spawn(move || {
@@ -814,6 +816,11 @@ fn e2e_sigterm_during_stalled_git_status_cancels_cleanly() {
 }
 
 #[test]
+fn e2e_sigterm_during_initial_repository_discovery_reaps_git() {
+    cancel_git_probe("rev-parse --show-toplevel");
+}
+
+#[test]
 fn e2e_sigterm_during_lock_path_discovery_cancels_cleanly() {
     cancel_git_probe("rev-parse --path-format=absolute --git-common-dir");
 }
@@ -887,4 +894,81 @@ exec "$FAKE_REAL_GIT" "$@"
         !trace.exists(),
         "cancelled git {probe} preflight must not reach build"
     );
+}
+
+#[test]
+fn e2e_stop_unblocks_a_full_pipe_after_the_last_step() {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use rustix::fs::{
+        Mode, OFlags,
+        inotify::{self, CreateFlags, WatchFlags},
+        open,
+    };
+    use rustix::io::{Errno, write};
+    use std::os::fd::AsRawFd;
+
+    let repo = clean_repo("candidate-full-stdout");
+    let fake_bin = setup_fake_bin(&repo, true);
+    let custom_gate = repo.scratch.path.join("waiting-gate");
+    write_executable(
+        &custom_gate,
+        r#"#!/bin/sh
+exec "$FAKE_TEST_EXE" --exact e2e::stall_helper --nocapture
+"#,
+    );
+    let mut ready = ReadySocket::bind("output");
+    let mut guard = ChildCleanupGuard::new(
+        candidate_command(
+            &repo,
+            &fake_bin,
+            &repo.scratch.path.join("test.lock"),
+            &[],
+            &[
+                (GATE_BINARY_ENV, custom_gate.to_str().unwrap()),
+                (STALL_ADDR_ENV, ready.name()),
+            ],
+        )
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap(),
+    );
+    ready.wait_ready(guard.child_mut(), READY_TIMEOUT);
+    // Pause just the reader, without changing the child's descriptor flags.
+    let reader = guard.child_mut().stdout.take().unwrap();
+    let writer = open(
+        format!("/proc/self/fd/{}", reader.as_raw_fd()),
+        OFlags::WRONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .unwrap();
+    loop {
+        match write(&writer, &[0; 4096]) {
+            Err(Errno::AGAIN) => break,
+            Err(Errno::INTR) | Ok(_) => {}
+            Err(e) => panic!("filling pipe: {e}"),
+        }
+    }
+    drop(writer);
+
+    // Reading the final log means the gate has exited and its status is
+    // about to be written. Keep the pipe undrained until the parent exits.
+    let run = fs::read_dir(repo.path("build/candidate"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let log_open = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC).unwrap();
+    inotify::add_watch(&log_open, run.join("gate.log"), WatchFlags::OPEN).unwrap();
+    ready.accepted.clear();
+    let mut events = [PollFd::new(&log_open, PollFlags::IN)];
+    let timeout = Timespec::try_from(READY_TIMEOUT).unwrap();
+    assert_eq!(poll(&mut events, Some(&timeout)).unwrap(), 1);
+    send_sigterm(guard.child_mut().id());
+    let output = wait_with_output_timeout(guard.take(), WAIT_TIMEOUT);
+    assert_eq!(output.status.code(), Some(143));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("interrupted by SIGTERM"));
+    assert!(!run.join("receipt.json").exists());
+    drop(reader);
 }

@@ -24,6 +24,7 @@ pub mod locations;
 mod lock_probe;
 #[cfg(target_os = "linux")]
 pub mod lock_reporting;
+pub mod output;
 pub mod procfs;
 #[cfg(target_os = "linux")]
 pub mod reservation;

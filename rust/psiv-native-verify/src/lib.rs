@@ -23,7 +23,7 @@ pub mod identity;
 pub mod memory_verdict;
 pub mod native_rss;
 pub mod order;
-mod output;
+use psiv_gate::output;
 pub mod route;
 pub mod run_root;
 pub mod tape;

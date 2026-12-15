@@ -36,6 +36,7 @@ mod steps;
 
 pub use steps::{campaign_binary, gate_binary, native_verify_binary, steps};
 
+use crate::repo_files::git_output;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
@@ -813,15 +814,6 @@ pub fn run(
         return Err(format!("stopped by signal {sig}"));
     }
     Ok(failures.is_empty())
-}
-
-fn git_output(command: &mut Command) -> io::Result<std::process::Output> {
-    #[cfg(target_os = "linux")]
-    if psiv_gate::supervise::is_installed() {
-        return psiv_gate::supervise::run_cancellable(command)?
-            .ok_or_else(|| io::Error::other("could not launch git"));
-    }
-    command.output()
 }
 
 fn run_git(root: &Path, args: &[&str]) -> Result<String, String> {

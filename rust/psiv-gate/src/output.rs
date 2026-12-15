@@ -2,12 +2,14 @@
 
 use std::io::{self, Write};
 
-pub(crate) fn stdout() -> impl Write {
-    writer(io::stdout().lock())
+/// Write progress without holding the standard stream lock while subprocesses run.
+pub fn stdout() -> impl Write {
+    writer(io::stdout())
 }
 
-pub(crate) fn stderr() -> impl Write {
-    writer(io::stderr().lock())
+/// Keep the error channel available for admission diagnostics on other threads.
+pub fn stderr() -> impl Write {
+    writer(io::stderr())
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -52,7 +54,7 @@ impl<W: Write + std::os::fd::AsFd> Write for ReportWriter<W> {
         if data.is_empty() {
             return Ok(0);
         }
-        let Some(stop) = psiv_gate::supervise::stop_events() else {
+        let Some(stop) = crate::supervise::stop_events() else {
             return self.out.write(data);
         };
         let fd = self
