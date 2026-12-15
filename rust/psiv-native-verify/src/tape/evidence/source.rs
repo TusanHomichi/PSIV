@@ -282,12 +282,32 @@ pub fn source_entry_identity(path: &Path) -> Result<SourceEntryIdentity, Evidenc
 /// Capture `HEAD`, porcelain `-z` dirty status, binary diff SHA-256 against
 /// `HEAD`, and `lstat`-based identities of all repository files at `root`.
 pub fn source_identity(root: &Path) -> Result<SourceIdentity, EvidenceError> {
+    source_identity_for_run(root, None)
+}
+
+/// Exclude only the untracked descendants of a previously absent, privately
+/// created result directory. Tracked changes and neighboring names still count.
+pub(crate) fn source_identity_for_run(
+    root: &Path,
+    output: Option<&Path>,
+) -> Result<SourceIdentity, EvidenceError> {
     ensure_git_worktree_root(root)?;
     let status_out = run_git(
         root,
         &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
     )?;
-    let dirty_status = parse_porcelain_z(&status_out.stdout)?;
+    let mut dirty_status = parse_porcelain_z(&status_out.stdout)?;
+    let mut generated = BTreeSet::new();
+    if let Some(output) = output.and_then(|out| out.strip_prefix(root).ok()) {
+        dirty_status.retain(|entry| {
+            if entry.status == "??" && Path::new(&entry.path).starts_with(output) {
+                generated.insert(entry.path.clone());
+                false
+            } else {
+                true
+            }
+        });
+    }
     let head_out = run_git(root, &["rev-parse", "HEAD"])?;
     let head = std::str::from_utf8(&head_out.stdout)
         .map_err(|error| EvidenceError::new(format!("non-UTF-8 HEAD: {error}")))?
@@ -303,6 +323,9 @@ pub fn source_identity(root: &Path) -> Result<SourceIdentity, EvidenceError> {
     let diff_sha256 = crate::sha256(&diff_out.stdout);
     let mut repository_entries = BTreeMap::new();
     for name in repo_files_checked(root, &[])? {
+        if generated.contains(&name) {
+            continue;
+        }
         let entry = source_entry_identity(&root.join(&name))?;
         repository_entries.insert(name, entry);
     }

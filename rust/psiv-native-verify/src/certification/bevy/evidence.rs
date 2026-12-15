@@ -35,7 +35,7 @@ pub(crate) fn default_destination(
     Ok(dir)
 }
 
-fn check_destination(dir: &Path, pack: &Path) -> std::io::Result<()> {
+pub(crate) fn check_destination(dir: &Path, pack: &Path) -> std::io::Result<()> {
     check_directory(dir)?;
     if dir.starts_with(pack) || pack.starts_with(dir) {
         return Err(std::io::Error::other(
@@ -199,7 +199,7 @@ pub(super) fn check_schedule(
     Ok(())
 }
 
-fn read_artifact(path: &Path, label: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn read_artifact(path: &Path, label: &str) -> Result<Vec<u8>, String> {
     let expected = require_regular_non_symlink_file(path, label)?;
     let io_error = |error| format!("cannot read {label} {}: {error}", path.display());
     // The host can still have live descendants at the first validation.

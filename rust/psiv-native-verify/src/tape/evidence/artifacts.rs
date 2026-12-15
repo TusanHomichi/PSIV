@@ -14,14 +14,27 @@ pub(crate) struct ReplayInput {
     pub tape_sha256: String,
     pub source_sha256: Option<String>,
     pub(crate) frames: u64,
-    start: TapeStart,
+    pub(crate) start: TapeStart,
+    pub(crate) source_bytes: Option<usize>,
 }
 
 impl ReplayInput {
     pub fn read(tape: &Path, source: Option<&Path>) -> Result<Self, String> {
+        Self::read_with_runs(tape, source, |_, _| {})
+    }
+
+    pub(crate) fn read_with_runs(
+        tape: &Path,
+        source: Option<&Path>,
+        mut observe: impl FnMut(u8, usize),
+    ) -> Result<Self, String> {
         let bytes = super::read_input(tape, "tape").map_err(|error| error.to_string())?;
         let text = std::str::from_utf8(&bytes).map_err(|error| format!("invalid tape: {error}"))?;
-        let decoded = Tape::metadata(text).map_err(|error| error.to_string())?;
+        let decoded = Tape::visit_runs(text, |pad, count| {
+            observe(pad, count);
+            Ok(())
+        })
+        .map_err(|error| error.to_string())?;
         let saved = source
             .map(|file| super::read_input(file, "save"))
             .transpose()
@@ -39,6 +52,7 @@ impl ReplayInput {
             source_sha256: saved.as_deref().map(crate::sha256),
             frames: decoded.frames as u64,
             start: decoded.start,
+            source_bytes: saved.as_ref().map(Vec::len),
         })
     }
 

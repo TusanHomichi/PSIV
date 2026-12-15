@@ -20,7 +20,7 @@ use crate::certification::orchestrate::{
 use crate::certification::runner::ExitLeakBackend;
 use crate::godot::{GodotEnv, VERSION_FILE, resolve};
 
-use super::cli::{TAPE_USAGE, TapeAction, TapeArgs, parse_tape_args};
+use super::cli::{TAPE_USAGE, TapeAction, TapeArgs, TapeBackend, parse_tape_args};
 use super::env::format_tape_summary;
 use super::evidence::pack_manifest_sha256;
 use super::runner::{TapeError, TapeRunConfig, replay_tape, resolve_regular_input};
@@ -30,7 +30,7 @@ const EXIT_FAIL: u8 = 1;
 const EXIT_REFUSED: u8 = 2;
 const EXIT_INTERRUPTED: u8 = 130;
 
-fn refuse(message: &str) -> u8 {
+pub(super) fn refuse(message: &str) -> u8 {
     let mut err = crate::output::stderr();
     let _ = writeln!(err, "psiv-native-verify tape: {message}");
     let _ = err.flush();
@@ -116,14 +116,29 @@ fn run_outer(args: &TapeArgs, handoff: HandoffMode) -> u8 {
     if let Err(error) = preflight_inputs(&args, &root) {
         return refuse(&error);
     }
-    let godot_env = GodotEnv::from_process();
-    let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
-        Ok(godot) => godot,
-        Err(error) => return refuse(&error.to_string()),
+    let extra_env = match &args.backend {
+        TapeBackend::Godot => {
+            let godot_env = GodotEnv::from_process();
+            let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
+                Ok(godot) => godot,
+                Err(error) => return refuse(&error.to_string()),
+            };
+            if let Err(error) = validate_optional_backends(&args) {
+                return refuse(&error);
+            }
+            // Keep the probed editor when the worker changes to the checkout root.
+            vec![(
+                crate::godot::ENV.to_owned(),
+                godot.path().as_os_str().to_os_string(),
+            )]
+        }
+        TapeBackend::Bevy { host } => {
+            if let Err(error) = super::bevy::preflight(&args, &root, host) {
+                return refuse(&error);
+            }
+            Vec::new()
+        }
     };
-    if let Err(error) = validate_optional_backends(&args) {
-        return refuse(&error);
-    }
 
     let gate = match resolve_gate_admission(args.gate_bin.as_deref(), &env) {
         Ok(gate) => gate,
@@ -142,11 +157,6 @@ fn run_outer(args: &TapeArgs, handoff: HandoffMode) -> u8 {
         report["pass"] == true
     });
     let inner_args = args.to_internal_replay_args(&root);
-    // Keep the probed editor when the worker changes to the checkout root.
-    let extra_env = [(
-        crate::godot::ENV.to_owned(),
-        godot.path().as_os_str().to_os_string(),
-    )];
 
     match run_admitted_godot_handoff(
         &gate,
@@ -192,6 +202,12 @@ fn run_locked_replay(args: &TapeArgs) -> u8 {
         crate::certification::admission::verify_godot_handoff(args.gate_bin.as_deref(), &root, &env)
     {
         return stopped_signal().map_or_else(|| refuse(&error), signal_exit_code);
+    }
+    if let TapeBackend::Bevy { host } = &args.backend {
+        if let Err(error) = preflight_inputs(args, &root) {
+            return refuse(&error);
+        }
+        return super::bevy::run(args, &root, host, env, cancel.as_deref());
     }
     let godot_env = GodotEnv::from_process();
     let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
@@ -314,9 +330,9 @@ pub fn run_tape(args: &[String], handoff: HandoffMode) -> u8 {
             let _ = out.flush();
             EXIT_OK
         }
-        TapeAction::Run(_) if !cfg!(target_os = "linux") => {
-            refuse("native tape verification requires Linux /proc mapping evidence")
-        }
+        TapeAction::Run(_) if !cfg!(target_os = "linux") => refuse(
+            "native tape verification requires Linux process supervision and Godot uses /proc mapping evidence",
+        ),
         TapeAction::Run(parsed) => {
             if parsed.internal_held_replay {
                 match parsed.absolutize() {

@@ -4,7 +4,6 @@
 //! certified presentation plans.
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeSet;
 use std::path::Path;
 
 pub use kit_oracle::sha256;
@@ -530,74 +529,44 @@ pub(crate) fn require(ok: bool, message: &str) -> Result<()> {
     if ok { Ok(()) } else { Err(message.into()) }
 }
 
-/// True when `text` is exactly `expected_len` lowercase ASCII hex characters.
-pub(crate) const fn is_lowercase_hex(text: &str, expected_len: usize) -> bool {
-    let bytes = text.as_bytes();
-    if bytes.len() != expected_len {
-        return false;
-    }
-    let mut index = 0;
-    while index < expected_len {
-        if !matches!(bytes[index], b'0'..=b'9' | b'a'..=b'f') {
-            return false;
-        }
-        index += 1;
-    }
-    true
+pub(crate) use psiv_data::tape_replay::is_lowercase_hex;
+use psiv_data::tape_replay::{ObservationRequest, validate_observation_requests};
+
+#[derive(serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum ObservationInput {
+    Requests(Vec<ObservationRequest>),
+    Pinned {
+        tape_sha256: String,
+        requests: Vec<ObservationRequest>,
+    },
 }
 
-/// Validate the manifest before paths or frame addresses reach Godot.
-pub fn requests(input: &Value, tape_sha256: Option<&str>) -> Result<Value> {
-    let entries = if let Some(obj) = input.as_object() {
-        let hash = obj.get("tape_sha256").and_then(Value::as_str);
-        require(
-            obj.len() == 2
-                && obj.contains_key("requests")
-                && hash.is_some_and(|s| is_lowercase_hex(s, 64))
-                && hash == tape_sha256,
-            "observation manifest does not name this tape SHA-256",
-        )?;
-        &input["requests"]
-    } else {
-        input
-    };
-    let rows = array(entries)?;
-    require(
-        !rows.is_empty(),
-        "observations must be a non-empty JSON array",
-    )?;
-    let mut previous = 0;
-    let mut labels = BTreeSet::new();
-    for row in rows {
-        let obj = row.as_object().ok_or("observation needs an object")?;
-        require(
-            obj.keys()
-                .all(|k| matches!(k.as_str(), "frame" | "label" | "capture")),
-            "unknown observation field",
-        )?;
-        let frame = row["frame"]
-            .as_u64()
-            .ok_or("observation frames must be positive ascending integers")?;
-        require(
-            frame > 0 && frame >= previous,
-            "observation frames must be positive ascending integers",
-        )?;
-        let label = row["label"].as_str().ok_or("observation needs a label")?;
-        require(
-            !label.is_empty()
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-                && labels.insert(label),
-            "observation labels must be unique safe artifact names",
-        )?;
-        require(
-            obj.get("capture").is_none_or(Value::is_boolean),
-            "observation capture must be a boolean",
-        )?;
-        previous = frame;
+impl ObservationInput {
+    fn validate(self, expected: Option<&str>) -> Result<Vec<ObservationRequest>> {
+        let requests = match self {
+            Self::Requests(requests) => requests,
+            Self::Pinned {
+                tape_sha256,
+                requests,
+            } => {
+                require(
+                    is_lowercase_hex(&tape_sha256, 64) && Some(tape_sha256.as_str()) == expected,
+                    "observation manifest does not name this tape SHA-256",
+                )?;
+                requests
+            }
+        };
+        validate_observation_requests(&requests)?;
+        Ok(requests)
     }
-    Ok(entries.clone())
+}
+
+/// Validate the manifest before paths or frame addresses reach either host.
+pub fn requests(input: &Value, tape_sha256: Option<&str>) -> Result<Value> {
+    let request = serde_json::from_value::<ObservationInput>(input.clone())
+        .map_err(|error| format!("invalid observation request: {error}"))?;
+    serde_json::to_value(request.validate(tape_sha256)?).map_err(|error| error.to_string())
 }
 
 /// Validate the same bytes whose digest is recorded by the native driver.

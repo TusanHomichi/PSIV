@@ -11,6 +11,7 @@
 mod evidence;
 pub use evidence::validate_bevy_host_receipt;
 pub(super) use evidence::{ReceiptClaim, default_destination, receipt_directory, validate_launch};
+pub(crate) use evidence::{check_destination, read_artifact};
 
 use std::collections::BTreeMap;
 use std::fmt;

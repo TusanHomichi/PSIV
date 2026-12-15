@@ -3,6 +3,7 @@
 //! without maintaining another cancellation and timeout loop.
 
 use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -89,7 +90,7 @@ impl Drop for ProcessGroupGuard {
 }
 
 fn build_supervised_command(
-    godot_cmd: &GodotCommand,
+    (program, args): (&OsStr, &[OsString]),
     pdeathsig_self_exe: Option<&Path>,
     cwd: &Path,
     env: &BTreeMap<String, String>,
@@ -105,20 +106,20 @@ fn build_supervised_command(
                     .arg(PDEATHSIG_SUBCOMMAND)
                     .arg(std::process::id().to_string())
                     .arg("--")
-                    .arg(godot_cmd.program())
-                    .args(godot_cmd.args());
+                    .arg(program);
                 wrapped
             } else {
-                godot_cmd.to_std_command()
+                Command::new(program)
             }
         }
         #[cfg(not(target_os = "linux"))]
         {
             let _ = pdeathsig_self_exe;
-            godot_cmd.to_std_command()
+            Command::new(program)
         }
     };
-    cmd.current_dir(cwd)
+    cmd.args(args)
+        .current_dir(cwd)
         .env_clear()
         .envs(env)
         .stdin(Stdio::null())
@@ -182,6 +183,17 @@ impl DriverRun<'_> {
         godot_cmd: &GodotCommand,
         env: &BTreeMap<String, String>,
         run_log: &Path,
+        inspect: impl FnMut(u32),
+    ) -> Result<DriverResult, String> {
+        self.run_program(godot_cmd.program(), godot_cmd.args(), env, run_log, inspect)
+    }
+
+    pub(crate) fn run_program(
+        self,
+        program: &OsStr,
+        args: &[OsString],
+        env: &BTreeMap<String, String>,
+        run_log: &Path,
         mut inspect: impl FnMut(u32),
     ) -> Result<DriverResult, String> {
         if let Some(reason) = interruption_reason(self.cancel) {
@@ -202,7 +214,7 @@ impl DriverRun<'_> {
             .map_err(|error| format!("cannot duplicate {}: {error}", run_log.display()))?;
 
         let mut cmd = build_supervised_command(
-            godot_cmd,
+            (program, args),
             self.pdeathsig_self_exe,
             self.root,
             env,
@@ -211,12 +223,8 @@ impl DriverRun<'_> {
         );
         let started = Instant::now();
         let started_at = SystemTime::now();
-        let child = spawn_retrying_etxtbsy(&mut cmd).map_err(|error| {
-            format!(
-                "cannot start {}: {error}",
-                Path::new(godot_cmd.program()).display()
-            )
-        })?;
+        let child = spawn_retrying_etxtbsy(&mut cmd)
+            .map_err(|error| format!("cannot start {}: {error}", Path::new(program).display()))?;
         let mut guard = ProcessGroupGuard::new(child, self.cancel_grace);
         let mut interrupted: Option<String> = None;
 
@@ -243,7 +251,7 @@ impl DriverRun<'_> {
                     let _ = terminate_process_group(guard.child_mut(), self.cancel_grace);
                     guard.disarm();
                     reap_descendants();
-                    return Err(format!("failed polling Godot process: {error}"));
+                    return Err(format!("failed polling driver process: {error}"));
                 }
             }
 

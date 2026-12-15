@@ -372,6 +372,41 @@ processes exit. Shots at the same tick must agree on pixels and state.
 Use a fresh directory for each run. Keep the Godot gate result alongside
 this separate development check.
 
+### Verify Bevy replay
+
+On Linux, build the verifier and the CPU replay host from the same
+checkout. This example uses the [sandbox tape](../DEVELOPMENT.md#replay-a-tape-without-a-display)
+and a new output directory. It needs no retail files, display or editor.
+
+```bash
+python3 tools/heavy_lock.py run --class build -- \
+  cargo build --locked --manifest-path rust/Cargo.toml -p psiv-native-verify
+python3 tools/heavy_lock.py run --class build -- \
+  cargo build --locked --manifest-path bevy/Cargo.toml --bin psiv-bevy-tape
+scratch=$(mktemp -d)
+printf 'psiv-tape 1\nstart new-game\nframes 24\npads\n00 24\n' > "$scratch/idle.tape"
+printf '[{"label":"settled","frame":24}]\n' > "$scratch/observe.json"
+rust/target/debug/psiv-native-verify tape --backend bevy \
+  --bevy-host "$PWD/bevy/target/debug/psiv-bevy-tape" --pack "$PWD/packs/sandbox" \
+  --tape "$scratch/idle.tape" --observations "$scratch/observe.json" \
+  --out "$scratch/replay"
+```
+
+The verifier reserves one `godot` slot, launches the host directly and
+waits for its descendants to exit. It compares `native/native.json` with the
+encoded input, requested prefix, title handoff and endpoint. It also checks
+each checkpoint against the expected save bytes and the final snapshot
+against `--expect-save`. To prove an ordinary camp SAVE, use
+`--expect-written-save`. That requires an acknowledgement and a matching
+live save in slot 1. A later snapshot may differ from that save.
+
+Keep `receipt.json` with `request.json`, `host.log` and the `native` and
+`saves` directories. The receipt records the host, verifier, source and pack
+identities, the files checked and any errors. A requested input drop is
+a negative control and can never certify a run. Keep the default Godot
+backend for viewport captures, memory samples, extension mapping and leak
+checks. The CPU verifier rejects those options before reserving a slot.
+
 ### Integration candidate
 
 An integration candidate is verified as a whole by `psiv-check candidate` on a

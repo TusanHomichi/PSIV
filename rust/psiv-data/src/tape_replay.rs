@@ -184,8 +184,18 @@ pub struct ObservationRequest {
     /// Unique safe artifact label (`[A-Za-z0-9_-]+`).
     pub label: String,
     /// Whether a rendered viewport capture is also requested at this frame.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "requested_capture",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub capture: Option<bool>,
+}
+
+// Absence means no preference. An explicit JSON null must not be interpreted
+// as permission to silently drop a capture request.
+fn requested_capture<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<bool>, D::Error> {
+    bool::deserialize(input).map(Some)
 }
 
 /// Validate that `requests` is non-empty, has positive non-decreasing frames,
