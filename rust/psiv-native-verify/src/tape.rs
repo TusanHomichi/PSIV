@@ -1,7 +1,7 @@
 //! Native campaign tape replay command (`psiv-native-verify tape`) and
 //! observation/evidence contracts (`#887`).
 //!
-//! Ports `tools/verify_native_tape.py` into safe Rust while reusing
+//! The public tape launcher delegates to this command. Replay uses
 //! [`crate::run_root`], [`crate::godot`], [`crate::native_rss`],
 //! [`crate::requests`], [`crate::receipt`], [`crate::certification`], and
 //! [`evidence`].

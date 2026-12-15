@@ -24,7 +24,7 @@ const POLL_STEP: Duration = Duration::from_millis(20);
 /// children), keeping the leader unreaped until after `SIGKILL` so its PGID
 /// cannot be reused while an uncooperative child remains alive.
 ///
-/// Mirrors `tools/verify_native_tape.py::terminate_process_group`.
+/// Include the entire launched group during cancellation and timeout cleanup.
 pub fn terminate_process_group(child: &mut Child, grace: Duration) -> io::Result<ExitStatus> {
     if let Some(status) = child.try_wait()? {
         return Ok(status);

@@ -289,7 +289,7 @@ where
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "matches verify_native_tape.py::replay_from resolved path parameters cleanly"
+    reason = "replay takes preflight-validated paths separately from the invocation options"
 )]
 fn replay_from<F>(
     args: &TapeArgs,

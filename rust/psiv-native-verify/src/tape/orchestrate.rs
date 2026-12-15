@@ -3,7 +3,7 @@
 //! Coordinates preflight validation, outer heavy-lock admission through
 //! `psiv-gate lock run --class godot --slots 1`, run-root isolation,
 //! `PR_SET_PDEATHSIG`-armed process execution via [`super::runner::replay_tape`],
-//! and summary output matching `tools/verify_native_tape.py`.
+//! and summary output.
 
 use std::fs;
 use std::io::Write;

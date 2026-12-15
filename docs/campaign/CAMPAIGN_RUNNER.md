@@ -287,16 +287,13 @@ engine also judges Godot static bytes and checks orphan nodes. Release export
 templates provide neither counter: the receipt marks both unavailable rather
 than interpreting zero as a measurement. RSS remains diagnostic in both
 builds because the system allocator can retain freed pages; it is never used
-as a substitute for counted Rust bytes. Counter availability, RSS verdict calculations, and verdict
-selection belong to `psiv-native-verify`. Before taking a Godot slot, the
-launcher reuses a local JSON bridge only when its embedded build inputs match
-the current source, or builds it under a build-class reservation. A fresh
-process can reuse that artifact under an inherited Godot or Python holder.
-A missing or stale bridge must be built before entering either holder; those
-reservations do not cover compilation. The focused-check prerequisite is in
-[the development guide](../DEVELOPMENT.md#memory-verdict-prerequisite).
+as a substitute for counted Rust bytes. The Rust verifier judges each available
+counter and selects the verdict. The launcher checks the local executable's
+embedded build inputs and acquires a build reservation if it needs to
+rebuild. See the [development guide](../DEVELOPMENT.md#memory-verdict-prerequisite)
+before running inside an inherited Godot or Python reservation.
 
-`tools/verify_native_tape.py` is the generic Godot entry point. It opens one
+`tools/verify_native_tape.py` launches `psiv-native-verify tape`. It opens one
 campaign tape through the runtime-owned `TapeFeed` codec, checks a save-start
 tape's FNV against the source bytes **before** copying them into a fresh,
 isolated `PSIV_SAVE_DIR`, and sends each byte via ordinary `Input` actions.
@@ -315,16 +312,10 @@ python3 tools/verify_native_tape.py --tape /path/to/run.tape \
   --out build/native-tape-academy
 ```
 
-For the parallel Rust verifier on Linux, run `psiv-native-verify tape` with
-the same options and a different, fresh `--out` directory. Both commands
-use the same Godot driver. The existing Python launcher remains the entry
-point for route verification. The Rust worker checks its parent's lock
-and uses Linux `/proc` to identify the extension mapped by the replay.
-
-Compare the two receipts by input hashes, gameplay frames, checkpoint
-labels and snapshot hashes, observation states, image hashes and verdict.
-Output paths, elapsed times and the verifier executable differ. The Rust
-worker freezes the checkpoint list in its run directory and verifies each
+The Rust command accepts the same options directly. Use a fresh `--out`
+directory for each run. The worker checks its parent's reservation and uses
+Linux `/proc` to identify the extension mapped by the replay. It freezes the
+checkpoint list in the run directory and verifies each
 reported snapshot against the save it hashed before launch. A passing run
 must account for each requested memory sample through the stop frame and
 produce decodable 1280×800 PNGs for requested captures. An interrupted

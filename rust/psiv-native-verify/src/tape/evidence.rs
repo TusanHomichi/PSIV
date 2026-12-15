@@ -1,10 +1,7 @@
 //! Observation and evidence primitives for native tape verification (`#887`).
 //!
-//! Ports the observation, identity, source/pack fingerprinting, `/proc`
-//! extension-mapping, host-power, JSON report, checkpoint, and receipt
-//! projection contracts from `tools/verify_native_tape.py` into safe, typed
-//! Rust with fail-closed validation and serde projections matching the Python
-//! receipt schema.
+//! This module checks file and pack identity, extension mappings, host
+//! power, checkpoints and observations before publishing a replay verdict.
 //!
 //! Process execution (`godot`, `xvfb-run`, heavy-lock admission, signals,
 //! timeouts) lives outside this module.

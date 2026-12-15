@@ -1,4 +1,4 @@
-"""Policy prerequisites are resolved before narrow heavy reservations."""
+"""Resolve a current native verifier before handing off to a narrower reservation."""
 import contextlib
 import hashlib
 import json
@@ -10,25 +10,17 @@ import tempfile
 import unittest
 from unittest import mock
 
-from tools import memory_policy, native_verifier, rust_helper, verify_native_route, verify_native_tape
+from tools import native_verifier, rust_helper, verify_native_route, verify_native_tape
 from tools.gate_binary import GATE_BINARY_ENV, gate_binary
 from tools.heavy_lock import GODOT, PYTHON, hold_heavy_lock
 
 
 def write_inputs(root, text):
-    """Each memory-policy build input under `root`, holding `text`: what a build there reports."""
-    for name in memory_policy.BUILD_INPUTS:
+    """Each verifier build input under `root`, holding `text`: what a build there reports."""
+    for name in native_verifier.INPUTS:
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text)
-    return {name: hashlib.sha256(text.encode()).hexdigest() for name in memory_policy.BUILD_INPUTS}
-
-
-def policy_cache():
-    """The process's cached policy, emptied for the block and put back after it."""
-    stack = contextlib.ExitStack()
-    for name in ("_policy_binary", "_policy_inputs", "_policy_stat"):
-        stack.enter_context(mock.patch.object(memory_policy, name, None))
-    return stack
+    return {name: hashlib.sha256(text.encode()).hexdigest() for name in native_verifier.INPUTS}
 
 
 @unittest.skipIf(os.name == "nt", "fixture executables use POSIX shebangs")
@@ -50,7 +42,7 @@ class ExistingArtifactTests(unittest.TestCase):
                 self.check_artifact(changed)
 
     def check_artifact(self, stale=None):
-        # Resolve the lock client before restricting Cargo to metadata queries.
+        # Resolve the lock client before making any Cargo invocation an error.
         # The child must still discover the verifier inside the reservation.
         gate = os.fspath(gate_binary())
         for lock_class in (GODOT, PYTHON):
@@ -60,7 +52,7 @@ class ExistingArtifactTests(unittest.TestCase):
                 target = root / "target"
                 binary = target / "debug/psiv-native-verify"
                 binary.parent.mkdir(parents=True)
-                expected = memory_policy._inputs(memory_policy.ROOT)
+                expected = rust_helper.source_inputs(native_verifier.ROOT, native_verifier.INPUTS)
                 if stale:
                     key = stale if stale in expected else f"rust/psiv-native-verify/src/{stale}"
                     self.assertIn(key, expected)
@@ -85,37 +77,43 @@ class ExistingArtifactTests(unittest.TestCase):
                     "    raise AssertionError(op)\n")
                 binary.chmod(0o755)
                 cargo = root / "cargo"
-                cargo.write_text(f"#!{sys.executable}\nimport json, sys\n"
-                                 "assert sys.argv[1] == 'metadata', sys.argv\n"
-                                 f"print(json.dumps({{'target_directory': {str(target)!r}}}))\n")
+                cargo.write_text(f"#!{sys.executable}\nfrom pathlib import Path\n"
+                                 "Path(__file__).with_suffix('.called').touch()\nraise SystemExit(1)\n")
                 cargo.chmod(0o755)
-                env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"])
+                env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
+                           CARGO_TARGET_DIR=os.fspath(target))
                 env[GATE_BINARY_ENV] = gate
                 env.pop("PSIV_NATIVE_VERIFY_BINARY", None)
                 lock = root / "heavy.lock"
                 env["PSIV_HEAVY_LOCK"] = str(lock)
                 env.pop("PSIV_HEAVY_LOCK_HELD", None)
                 script = (
-                    "import json; from tools import memory_policy as mp\n"
+                    "import json; from tools import native_verifier as verifier\n"
                     "out = {}\n"
                     "try:\n"
-                    "    out['config'] = mp.rss_config()\n"
-                    "    out['cadence'] = mp.cadence_error(2500)\n"
+                    "    verifier.prepare()\n"
+                    "    out['config'] = verifier.verify({'operation': 'rss-config'})\n"
+                    "    out['cadence'] = verifier.verify({'operation': 'rss-cadence', 'cadence': 2500})['error']\n"
                     "except ValueError as err:\n"
                     "    out['error'] = str(err)\n"
-                    "out['verdict'] = mp.rss_verdict([], 5000, 16.0)\n"
+                    "try:\n"
+                    "    out['verdict'] = verifier.verify({'operation': 'rss-verdict'})\n"
+                    "except ValueError as err:\n"
+                    "    out['verdict_error'] = str(err)\n"
                     "print(json.dumps(out))\n"
                 )
                 with hold_heavy_lock(lock, environ=env, lock_class=lock_class):
                     result = subprocess.run([sys.executable, "-c", script], env=env,
                                             capture_output=True, text=True, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(cargo.with_suffix(".called").exists(), result.stderr)
                 response = json.loads(result.stdout)
                 if stale:
                     self.assertIn("missing or stale", response["error"])
-                    self.assertFalse(response["verdict"]["pass"])
-                    self.assertIn("missing or stale", response["verdict"]["reason"])
+                    self.assertNotIn("verdict", response)
+                    self.assertIn("missing or stale", response["verdict_error"])
                 else:
+                    self.assertNotIn("error", response)
                     self.assertEqual(response["config"], {"probe_slot": 0, "default_object_bound": 64})
                     self.assertIsNone(response["cadence"])
                     self.assertEqual(response["verdict"], {"pass": True, "object_bound": 64})
@@ -139,43 +137,26 @@ class ExistingArtifactTests(unittest.TestCase):
                 "    raise AssertionError(op)\n")
             binary.chmod(0o755)
             with mock.patch.dict(os.environ, {"PSIV_NATIVE_VERIFY_BINARY": str(binary)}, clear=True), \
-                    policy_cache(), \
-                    mock.patch.object(memory_policy, "_inputs",
+                    mock.patch.object(rust_helper, "source_inputs",
                                       side_effect=AssertionError("source lookup")), \
-                    mock.patch.object(memory_policy, "_workspace",
+                    mock.patch.object(rust_helper, "target_dir",
                                       side_effect=AssertionError("cargo metadata")):
-                verify_native_tape.prepare_memory_policy()
-                self.assertEqual(memory_policy.rss_config()["default_object_bound"], 64)
-                self.assertIsNone(memory_policy.cadence_error(2500))
-                self.assertEqual(memory_policy.cadence_error(25000), "too coarse")
-                self.assertEqual(memory_policy.rss_verdict([], 5000, 16.0),
+                self.assertEqual(native_verifier.prepare(), binary)
+                self.assertEqual(native_verifier.verify({"operation": "rss-config"})["default_object_bound"], 64)
+                for cadence, expected in ((2500, None), (25000, "too coarse")):
+                    request = {"operation": "rss-cadence", "cadence": cadence}
+                    self.assertEqual(native_verifier.verify(request)["error"], expected)
+                self.assertEqual(native_verifier.verify({"operation": "rss-verdict"}),
                                  {"pass": True, "object_bound": 64})
-
-    def test_missing_cadence_result_is_not_a_valid_sampling_interval(self):
-        for reply in ({}, {"error": 0}, [], False):
-            with self.subTest(reply=reply), \
-                    mock.patch.object(memory_policy, "_resolve", return_value=Path("unused")), \
-                    mock.patch.object(memory_policy.rust_helper, "exchange", return_value=reply):
-                with self.assertRaises(ValueError):
-                    memory_policy.cadence_error(500)
-
-    def test_wrong_protocol_never_approves_a_capture(self):
-        for reply in ({"pass": 1}, {"pass": "true"}, {}, {"error": "unknown operation"}, []):
-            with self.subTest(reply=reply), \
-                    mock.patch.object(memory_policy, "_resolve", return_value=Path("unused")), \
-                    mock.patch.object(memory_policy.rust_helper, "exchange", return_value=reply):
-                verdict = memory_policy.rss_verdict([], 5000, 16.0)
-                self.assertIs(verdict["pass"], False)
-                self.assertTrue(verdict["reason"])
 
 
 class StartupTests(unittest.TestCase):
-    def test_memory_policy_and_launcher_use_the_verified_build_manifest(self):
+    def test_launcher_uses_the_verified_build_manifest(self):
         # psiv-gate's production_embeds suite follows the actual Rust module
         # graph, including cfg(test), include! and #[path] overrides.
-        self.assertEqual(memory_policy.BUILD_INPUTS,
-                         native_verifier.load_inputs(memory_policy.ROOT))
-        self.assertEqual(memory_policy.BUILD_INPUTS, native_verifier.HELPER.inputs)
+        self.assertEqual(native_verifier.INPUTS,
+                         native_verifier.load_inputs(native_verifier.ROOT))
+        self.assertEqual(native_verifier.INPUTS, native_verifier.HELPER.inputs)
 
     def test_linked_dependency_changes_invalidate_cached_helper_and_irrelevant_files_do_not(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -314,32 +295,30 @@ class StartupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             write_inputs(root, "new")
-            binary = root / "debug/psiv-native-verify"
-            binary.parent.mkdir()
+            binary = root / "rust/target/debug/psiv-native-verify"
+            binary.parent.mkdir(parents=True)
             binary.touch()
-            metadata = subprocess.CompletedProcess([], 0, json.dumps({"target_directory": temp}), "")
-            with mock.patch.dict(os.environ, {}, clear=True), policy_cache(), \
-                    mock.patch("subprocess.run", return_value=metadata), \
+            with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(native_verifier, "ROOT", root), \
+                    mock.patch.object(rust_helper, "exchange", return_value={}) as identity, \
                     mock.patch("tools.heavy_lock.heavy_lock_path", return_value=root / "lock"), \
                     mock.patch("tools.heavy_lock.hold_heavy_lock", side_effect=SystemExit(2)) as hold:
                 with self.assertRaisesRegex(ValueError, "missing or stale"):
-                    memory_policy._resolve(root)
+                    native_verifier.prepare()
+                self.assertIn(binary, identity.call_args.args)
                 self.assertEqual(hold.call_args.kwargs["lock_class"], "build")
 
     def test_a_local_build_goes_to_the_helpers_target_and_is_reused(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             expected = write_inputs(root, "current")
-            workspace = root / "target"
+            workspace = root / "rust/target"
             commands = []
 
             def cargo(command, **kwargs):
                 commands.append(command)
-                if command[0] != "cargo":  # the built policy's identity
+                if command[0] != "cargo":  # the built verifier's identity
                     return subprocess.CompletedProcess(command, 0, json.dumps(expected), "")
-                if command[1] == "metadata":
-                    return subprocess.CompletedProcess(command, 0, json.dumps(
-                        {"target_directory": str(workspace)}), "")
+                self.assertEqual(command[1], "build")
                 binary = Path(command[command.index("--target-dir") + 1]) / "debug/psiv-native-verify"
                 binary.parent.mkdir(parents=True)
                 binary.touch()
@@ -347,22 +326,27 @@ class StartupTests(unittest.TestCase):
                     "reason": "compiler-artifact", "target": {"name": "psiv-native-verify"},
                     "executable": str(binary)}), "")
 
-            with mock.patch.dict(os.environ, {}, clear=True), policy_cache(), \
+            with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(native_verifier, "ROOT", root), \
                     mock.patch("subprocess.run", side_effect=cargo), \
                     mock.patch("tools.heavy_lock.heavy_lock_path", return_value=root / "lock"), \
                     mock.patch("tools.heavy_lock.hold_heavy_lock", return_value=contextlib.nullcontext()):
                 built = workspace / "rust-helpers/debug/psiv-native-verify"
-                self.assertEqual(memory_policy._resolve(root), built)
+                self.assertEqual(native_verifier.prepare(), built)
                 builds = [command for command in commands if command[:2] == ["cargo", "build"]]
                 self.assertEqual(len(builds), 1, commands)
                 self.assertEqual(Path(builds[0][builds[0].index("--target-dir") + 1]),
                                  workspace / "rust-helpers")
-                with mock.patch.object(memory_policy, "_policy_binary", None):  # a fresh process
-                    self.assertEqual(memory_policy._resolve(root), built)
+                self.assertEqual(native_verifier.prepare(), built)
                 self.assertEqual(len([c for c in commands if c[:2] == ["cargo", "build"]]), 1)
 
-    def test_route_provisions_the_verifier_before_handing_off_admission(self):
-        for options in ([], ["--rss-bound-mb", "8"]):
+    def test_launchers_provision_the_verifier_before_handing_off_admission(self):
+        for command, module, required, options in (
+            ("route", verify_native_route, "--run-dir", []),
+            ("route", verify_native_route, "--run-dir", ["--rss-bound-mb", "8"]),
+            ("tape", verify_native_tape, "--tape", []),
+            ("tape", verify_native_tape, "--tape", ["--rss-bound-mb", "8"]),
+            ("tape", verify_native_tape, "--tape", ["--rss-probe-save", "unused"]),
+        ):
             events = []
 
             def prepare():
@@ -371,35 +355,13 @@ class StartupTests(unittest.TestCase):
 
             def handoff(binary, args):
                 events.append("exec")
-                self.assertEqual(args[1:4], ["route", "--root", str(native_verifier.ROOT)])
+                self.assertEqual(args[1:4], [command, "--root", str(native_verifier.ROOT)])
                 self.assertEqual(args[4:], arguments)
                 raise SystemExit(0)
 
-            arguments = ["--run-dir", "unused", "--out", "unused", *options]
-            with self.subTest(options=options), \
+            arguments = [required, "unused", "--out", "unused", *options]
+            with self.subTest(command=command, options=options), \
                     mock.patch.object(native_verifier, "prepare", side_effect=prepare), \
                     mock.patch("os.execv", side_effect=handoff), self.assertRaises(SystemExit):
-                verify_native_route.main(arguments)
+                module.main(arguments)
             self.assertEqual(events, ["prepare", "exec"])
-
-    def test_tape_prepares_before_its_godot_hold(self):
-        for module, operation, argv, hook in (
-            (verify_native_tape, "replay", ["--tape", "unused", "--out", "unused", "--rss-bound-mb", "8"],
-             "prepare_memory_policy"),
-            (verify_native_tape, "replay", ["--tape", "unused", "--out", "unused", "--rss-probe-save", "unused"],
-             "prepare_memory_policy"),
-            (verify_native_tape, "replay", ["--tape", "unused", "--out", "unused"],
-             "prepare_native_verifier"),
-        ):
-            events = []
-            def prepare():
-                events.append("prepare")
-            def hold(*args, **kwargs):
-                events.append("hold")
-                return mock.MagicMock()
-            with self.subTest(module=module.__name__, hook=hook), \
-                    mock.patch.object(verify_native_tape, hook, side_effect=prepare), \
-                    mock.patch.object(verify_native_tape, "hold_heavy_lock", side_effect=hold), \
-                    mock.patch.object(module, operation, return_value=0):
-                self.assertEqual(module.main(argv), 0)
-            self.assertEqual(events, ["prepare", "hold"])

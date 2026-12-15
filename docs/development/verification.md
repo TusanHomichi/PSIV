@@ -486,7 +486,7 @@ The gate does not cover:
 - tests skipped for a missing ROM, disassembly, or full pack: a checkout without
   them yields a partial gate, and the receipt's `missing_inputs` says which;
 - native Godot drivers (`tools/native/native_*.gd`,
-  `tools/native/verify_native_*.py`, `tools/verify_native_tape.py`,
+  `tools/native/verify_native_*.py`, `psiv-native-verify tape` via `tools/verify_native_tape.py`,
   `psiv-native-verify route` via `tools/verify_native_route.py`) and anything visual: their ledgers own those
   runs;
 - cartridge comparisons: `./oracle/verify.sh` (fast) and `--full` are separate

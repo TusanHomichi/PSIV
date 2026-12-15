@@ -114,8 +114,7 @@ fn checkpoints_passed_for(
         })
 }
 
-/// SHA-256 of every chapter save named by `checkpoints`, keyed by label,
-/// matching `tools/verify_native_tape.py::checkpoint_save_hashes`.
+/// SHA-256 of every chapter save named by `checkpoints`, keyed by label.
 pub fn checkpoint_save_hashes(
     checkpoints: Option<&Path>,
 ) -> Result<BTreeMap<String, String>, EvidenceError> {
@@ -164,7 +163,7 @@ pub fn load_observation_requests(
 }
 
 /// Verify observation results and capture SHA-256s by delegating directly to
-/// [`crate::receipt`], matching `tools/tape_observations.py::passed`.
+/// [`crate::receipt`].
 #[must_use]
 pub fn observations_passed(
     requests: &[ObservationRequest],

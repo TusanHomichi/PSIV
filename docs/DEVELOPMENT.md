@@ -103,9 +103,9 @@ write the [download pins](development/toolchains.md#nix-development-shell-and-go
 
 `PSIV_GODOT` names the Godot executable (falling back to `godot` on `PATH`),
 verified against `.godot-version` via `tools/godot.py`
-(`python3 tools/godot.py check`). For campaign tape replay use
-`tools/verify_native_tape.py`. For a whole route, `tools/verify_native_route.py`
-launches `psiv-native-verify route`. Both reserve the heavy-run lock ([native tape replay](campaign/CAMPAIGN_RUNNER.md#native-tape-replay),
+(`python3 tools/godot.py check`). For campaign replay, `tools/verify_native_tape.py` launches
+`psiv-native-verify tape` and `tools/verify_native_route.py` launches
+`psiv-native-verify route`. Both commands reserve the heavy-run lock ([native tape replay](campaign/CAMPAIGN_RUNNER.md#native-tape-replay),
 [native drivers](campaign/NATIVE_DRIVERS.md)). Default bindings live in
 [PLAYING.md](PLAYING.md#controls) (`godot/project.godot` and
 `rust/psiv-data/src/settings.rs`). Set `PSIV_RUNTIME_PACK="$PWD/packs/sandbox"`
@@ -352,9 +352,9 @@ file the rule should pass.
 
 ### Memory-verdict prerequisite
 
-Before running memory-verdict tests under a Python-class holder, or a native
-memory replay under an inherited Godot-class holder, prepare the Rust policy
-binary under its build reservation:
+A Python or Godot reservation cannot compile the verifier. Build it first
+when running the launcher checks or replaying a tape under an inherited
+reservation.
 
 ```bash
 python3 tools/heavy_lock.py run --class build -- cargo build --locked --manifest-path rust/Cargo.toml -p psiv-native-verify

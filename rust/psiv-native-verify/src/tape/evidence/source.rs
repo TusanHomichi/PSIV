@@ -30,7 +30,7 @@ pub enum SourceEntryKind {
 }
 
 /// `lstat`-based identity of a single repository entry without following
-/// symlinks, matching `tools/verify_native_tape.py::source_entry_identity`.
+/// symlinks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceEntryIdentity {
     pub mode: u32,
@@ -55,8 +55,7 @@ pub struct DirtyStatusEntry {
     pub other_path: Option<String>,
 }
 
-/// Complete Git repository snapshot before or after a native tape replay,
-/// matching `tools/verify_native_tape.py::source_identity`.
+/// Complete Git repository snapshot before or after a native tape replay.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceIdentity {
     pub head: String,
@@ -225,7 +224,7 @@ pub fn parse_porcelain_z(raw: &[u8]) -> Result<Vec<DirtyStatusEntry>, EvidenceEr
 }
 
 /// Identify a single repository entry via `lstat` without traversing symbolic
-/// links, matching `tools/verify_native_tape.py::source_entry_identity`.
+/// links.
 pub fn source_entry_identity(path: &Path) -> Result<SourceEntryIdentity, EvidenceError> {
     let info = fs::symlink_metadata(path)
         .map_err(|error| EvidenceError::new(format!("cannot lstat {}: {error}", path.display())))?;
