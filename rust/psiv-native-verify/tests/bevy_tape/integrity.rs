@@ -29,6 +29,64 @@ exit 1
 }
 
 #[test]
+fn mode_changes_cannot_preserve_a_planted_passing_verdict() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = BevyTapeFixture::new("bevy-tape-mode-forgery");
+    let host = fx.checkout.dir.join("forge-mode");
+    write_executable(
+        &host,
+        r#"#!/bin/sh
+set -eu
+printf '%s\n' '{"pass":true}' > "$4/../receipt.json"
+chmod 0755 "$4/.."
+exit 1
+"#,
+    );
+    let (result, out) = fx.run_bevy("out", &host, &[], &[]);
+    let receipt = assert_failed_evidence_receipt(&result, &out, "planted verdict and mode change");
+    assert_eq!(receipt["host_exit"], 1);
+    assert_eq!(
+        fs::metadata(&out).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(read_receipt(&out.join("untrusted-0"))["pass"], true);
+}
+
+#[test]
+fn duplicate_state_fields_cannot_relabel_an_observation() {
+    let fx = BevyTapeFixture::new("bevy-tape-state-conflict");
+    let args = ["--observations", fx.observations_file.to_str().unwrap()];
+    let (baseline, _) = fx.write_host("baseline", &HostBehavior::default());
+    let (result, valid) = fx.run_bevy("valid", &baseline, &args, &[]);
+    assert!(result.status.success(), "{result:?}");
+    let report = fs::read_to_string(valid.join("native/native.json")).unwrap();
+    let prefix = r#""state": {"#;
+    assert!(report.contains(prefix));
+    for (name, extra) in [
+        ("direct", r#""map":65535,"#),
+        ("nested", r#""motion":{"x":1,"x":2},"#),
+    ] {
+        let raw_report = report.replacen(prefix, &format!("{prefix}{extra}"), 1);
+        let (host, _) = fx.write_host(
+            name,
+            &HostBehavior {
+                raw_report: Some(raw_report),
+                ..Default::default()
+            },
+        );
+        let (result, out) = fx.run_bevy(name, &host, &args, &[]);
+        let receipt = assert_failed_evidence_receipt(&result, &out, name);
+        assert!(
+            receipt["evidence_errors"]
+                .to_string()
+                .to_lowercase()
+                .contains("duplicate"),
+            "{receipt}"
+        );
+    }
+}
+
+#[test]
 fn live_saves_must_be_accounted_for_even_without_an_expected_save() {
     let fx = BevyTapeFixture::new("bevy-tape-hidden-save");
     let (host, _) = fx.write_host(

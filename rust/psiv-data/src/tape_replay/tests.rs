@@ -126,9 +126,26 @@ fn portable_report_round_trips_and_validates_against_expectations() {
     report.validate_pass(&expected).expect("valid report");
     let encoded = serde_json::to_string(&report).expect("encode");
     let decoded: TapeReplayReport = serde_json::from_str(&encoded).expect("decode");
+    assert_eq!(
+        TapeReplayReport::from_bytes(encoded.as_bytes()).unwrap(),
+        decoded
+    );
     assert_eq!(decoded, report);
     assert!(decoded.ordinary_save_acknowledged());
     assert!(!decoded.source_save_verified());
+}
+
+#[test]
+fn observations_reject_duplicate_keys_at_every_depth() {
+    let (report, _) = passing_report();
+    let raw = serde_json::to_string(&report).unwrap();
+    let prefix = r#""state":{"#;
+    assert!(raw.contains(prefix));
+    for extra in [r#""map":18,"#, r#""debug":[{"x":0,"x":1}],"#] {
+        let changed = raw.replacen(prefix, &format!("{prefix}{extra}"), 1);
+        let error = TapeReplayReport::from_bytes(changed.as_bytes()).unwrap_err();
+        assert!(error.to_lowercase().contains("duplicate"), "{error}");
+    }
 }
 
 #[test]

@@ -143,6 +143,23 @@ impl Receipt<'_> {
         if let Some(sig) = stopped_signal() {
             self.interrupt(sig);
         }
+        // Restore privacy on our open handle if the host relaxed or
+        // removed access. A mode change fails the run, but must not prevent
+        // us from quarantining a host-supplied verdict. Never chmod a path
+        // that could have been replaced while the host was running.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let file = dirs.out.owner.as_file();
+            let permissions = file.metadata().map_err(|e| e.to_string())?.permissions();
+            if permissions.mode() & 0o7777 != 0o700 {
+                file.set_permissions(fs::Permissions::from_mode(0o700))
+                    .map_err(|e| format!("cannot restore private receipt directory: {e}"))?;
+                self.pass = false;
+                self.evidence_errors
+                    .push("receipt directory permissions changed".into());
+            }
+        }
         dirs.check_root()?;
         match fs::symlink_metadata(dirs.out.path.join("receipt.json")) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}

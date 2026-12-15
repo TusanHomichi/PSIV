@@ -122,9 +122,7 @@ impl Evidence {
             return Err("the replay request changed during execution".into());
         }
         let bytes = self.read(root, "native/native.json")?;
-        // Deserialize directly. Converting through Value could collapse
-        // duplicate fields carrying contradictory evidence.
-        let report: TapeReplayReport = serde_json::from_slice(&bytes)
+        let report = TapeReplayReport::from_bytes(&bytes)
             .map_err(|error| format!("invalid native replay report: {error}"))?;
         self.frames_consumed = report.frames_consumed;
         self.endpoint.clone_from(&report.endpoint_line);
