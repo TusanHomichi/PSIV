@@ -1,0 +1,240 @@
+//! Independently verify the host's files after its entire process tree exits.
+
+use std::{collections::BTreeMap, path::Path};
+
+use psiv_data::tape_replay::TapeReplayReport;
+use serde::Serialize;
+
+use super::{Directories, inputs::Inputs};
+use crate::certification::bevy::read_artifact;
+use crate::tape::evidence::{
+    FileIdentity, file_identity, pack_fingerprint, source_identity_for_run,
+};
+
+fn digest(value: &impl Serialize) -> Result<String, String> {
+    serde_json::to_vec(value)
+        .map(|bytes| crate::sha256(&bytes))
+        .map_err(|e| e.to_string())
+}
+
+/// Record a compact digest of every pack entry and tracked/dirty source,
+/// retaining the Git revision and manifest digest separately for lookup.
+#[derive(Serialize, PartialEq, Eq)]
+pub(super) struct Identity {
+    host: FileIdentity,
+    verifier: FileIdentity,
+    head: String,
+    source_sha256: String,
+    pack_manifest_sha256: String,
+    pack_sha256: String,
+}
+
+impl Identity {
+    pub fn collect(
+        root: &Path,
+        verifier: &Path,
+        inputs: &Inputs,
+        out: &Path,
+    ) -> Result<Self, String> {
+        let host = file_identity(&inputs.host)?;
+        let verifier = file_identity(verifier)?;
+        let source = source_identity_for_run(root, Some(out))?;
+        let pack = pack_fingerprint(&inputs.pack)?;
+        Ok(Self {
+            host,
+            verifier,
+            source_sha256: digest(&source)?,
+            head: source.head,
+            pack_sha256: digest(&pack)?,
+            pack_manifest_sha256: pack.manifest_sha256,
+        })
+    }
+
+    pub fn compare(&self, after: &Self, errors: &mut Vec<String>) {
+        if self.host != after.host {
+            errors.push("Bevy host changed during replay".into());
+        }
+        if self.verifier != after.verifier {
+            errors.push("verifier changed during replay".into());
+        }
+        if self.source_sha256 != after.source_sha256 {
+            errors.push("checkout sources changed during replay".into());
+        }
+        if self.pack_sha256 != after.pack_sha256 {
+            errors.push("runtime pack changed during replay".into());
+        }
+    }
+}
+
+pub(super) fn check_inputs(inputs: &Inputs, errors: &mut Vec<String>) {
+    for (name, expected) in &inputs.files {
+        match file_identity(Path::new(&expected.path)) {
+            Ok(id) if id == *expected => {}
+            Ok(_) => errors.push(format!("{name} changed during replay")),
+            Err(error) => errors.push(format!("cannot verify {name}: {error}")),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(super) struct Artifact {
+    bytes: usize,
+    sha256: String,
+}
+
+impl Artifact {
+    fn new(bytes: &[u8]) -> Self {
+        Self {
+            bytes: bytes.len(),
+            sha256: crate::sha256(bytes),
+        }
+    }
+
+    fn matches(&self, file: &FileIdentity) -> bool {
+        self.bytes as u64 == file.size && self.sha256 == file.sha256
+    }
+}
+
+#[derive(Default, Serialize)]
+pub(super) struct Evidence {
+    files: BTreeMap<String, Artifact>,
+    frames_consumed: Option<u64>,
+    endpoint: Option<String>,
+    ordinary_save_acknowledged: bool,
+}
+
+impl Evidence {
+    fn read(&mut self, root: &Path, name: &str) -> Result<Vec<u8>, String> {
+        let bytes = read_artifact(&root.join(name), name)?;
+        self.files.insert(name.to_owned(), Artifact::new(&bytes));
+        Ok(bytes)
+    }
+
+    pub fn verify(
+        &mut self,
+        dirs: &Directories,
+        inputs: &Inputs,
+        request: &[u8],
+    ) -> Result<(), String> {
+        dirs.check_all()?;
+        let root = &dirs.out.path;
+        if self.read(root, "request.json")? != request {
+            return Err("the replay request changed during execution".into());
+        }
+        let bytes = self.read(root, "native/native.json")?;
+        let report = TapeReplayReport::from_bytes(&bytes)
+            .map_err(|error| format!("invalid native replay report: {error}"))?;
+        self.frames_consumed = report.frames_consumed;
+        self.endpoint.clone_from(&report.endpoint_line);
+        self.ordinary_save_acknowledged = report.ordinary_save_acknowledged();
+        if let Some(error) = &report.error {
+            return Err(format!("host replay failed: {error}"));
+        }
+        if inputs.request.drop_pad_at.is_some() {
+            return Err("a dropped-input control cannot certify replay".into());
+        }
+        report.validate_pass(&inputs.expected)?;
+        if Some(report.tape.as_str()) != inputs.request.tape.to_str() {
+            return Err("host replayed a different tape path".into());
+        }
+        if report.source_bytes != inputs.source_bytes {
+            return Err("host source save length differs from the preflight save".into());
+        }
+        let ep = report.endpoint.ok_or("missing replay endpoint")?;
+        let description = format!("map {} cell [{}, {}]", ep.map, ep.cell[0], ep.cell[1]);
+        if report.endpoint_line.as_deref() != Some(&description) {
+            return Err("endpoint text disagrees with reported coordinates".into());
+        }
+
+        let snapshot_path = "native/slot_1.snapshot.sram";
+        let snapshot = self.read(root, snapshot_path)?;
+        if snapshot.is_empty() || Some(snapshot.len()) != report.snapshot_bytes {
+            return Err("final snapshot is empty or has a different length from the report".into());
+        }
+        if let Some(expected) = inputs.files.get("snapshot")
+            && !self.files[snapshot_path].matches(expected)
+        {
+            return Err("final snapshot differs from --expect-save".into());
+        }
+
+        for (index, cp) in inputs.expected.checkpoints.iter().enumerate() {
+            let path = format!("native/checkpoint-{index}.sram");
+            let actual = self.read(root, &path)?;
+            if actual.is_empty()
+                || actual.len() != cp.expected_bytes
+                || self.files[&path].sha256 != cp.expected_sha256
+            {
+                return Err(format!(
+                    "checkpoint {} differs from its preflight save",
+                    cp.spec.label
+                ));
+            }
+            if Some(cp.spec.frame) == report.frames_consumed && actual != snapshot {
+                return Err(format!(
+                    "final checkpoint {} differs from the final snapshot",
+                    cp.spec.label
+                ));
+            }
+        }
+
+        self.verify_saves(
+            dirs,
+            inputs,
+            report
+                .camp_save_acks
+                .ok_or("missing save acknowledgements")?,
+        )
+    }
+
+    fn verify_saves(
+        &mut self,
+        dirs: &Directories,
+        inputs: &Inputs,
+        acks: [u64; 3],
+    ) -> Result<(), String> {
+        use psiv_runtime::Runtime;
+        use std::{collections::BTreeSet, fs};
+
+        // An acknowledged save leaves a file in its own slot. A source
+        // copy in slot 1 is the only file allowed without an acknowledgement.
+        let root = &dirs.out.path;
+        let mut actual = fs::read_dir(&dirs.saves.path)
+            .map_err(|e| e.to_string())?
+            .map(|entry| entry.map(|file| file.path()))
+            .collect::<Result<BTreeSet<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        for (index, count) in acks.into_iter().enumerate() {
+            let path = Runtime::slot_path(&dirs.saves.path, index).map_err(|e| e.to_string())?;
+            let seeded = index == 0 && inputs.request.from_save.is_some();
+            if !seeded && count == 0 {
+                continue;
+            }
+            if !actual.remove(&path) {
+                return Err(format!("missing live save for slot {}", index + 1));
+            }
+            let name = path
+                .strip_prefix(root)
+                .map_err(|e| e.to_string())?
+                .to_str()
+                .ok_or("invalid slot path")?;
+            if self.read(root, name)?.is_empty() {
+                return Err(format!("empty live save for slot {}", index + 1));
+            }
+            // The final synthetic snapshot may be later than the last camp SAVE.
+            if index == 0 {
+                if let Some(expected) = inputs.files.get("written")
+                    && (count == 0 || !self.files[name].matches(expected))
+                {
+                    return Err("live slot 1 does not prove the requested camp SAVE".into());
+                }
+                if seeded && count == 0 && !self.files[name].matches(&inputs.files["source"]) {
+                    return Err("source copy changed without a camp SAVE acknowledgement".into());
+                }
+            }
+        }
+        if let Some(unexpected) = actual.first() {
+            return Err(format!("unexpected save entry: {}", unexpected.display()));
+        }
+        Ok(())
+    }
+}

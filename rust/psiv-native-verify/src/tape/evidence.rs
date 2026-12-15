@@ -44,6 +44,7 @@ pub use proc_maps::{
 pub use reports::{
     TapeReceipt, ordinary_save_acknowledged, read_json_report, round_elapsed_s, write_receipt,
 };
+pub(crate) use source::source_identity_for_run;
 pub use source::{
     DirtyStatusEntry, SourceEntryIdentity, SourceEntryKind, SourceIdentity, parse_porcelain_z,
     repo_files, source_entry_identity, source_identity,
@@ -127,6 +128,6 @@ pub(crate) fn read_input(path: &Path, kind: &str) -> Result<Vec<u8>, EvidenceErr
             path.display()
         )));
     }
-    std::fs::read(path)
+    crate::run_root::read_regular_input(path)
         .map_err(|error| EvidenceError::new(format!("cannot read {}: {error}", path.display())))
 }

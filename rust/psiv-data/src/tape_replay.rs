@@ -184,8 +184,18 @@ pub struct ObservationRequest {
     /// Unique safe artifact label (`[A-Za-z0-9_-]+`).
     pub label: String,
     /// Whether a rendered viewport capture is also requested at this frame.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "requested_capture",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub capture: Option<bool>,
+}
+
+// Absence means no preference. An explicit JSON null must not be interpreted
+// as permission to silently drop a capture request.
+fn requested_capture<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<bool>, D::Error> {
+    bool::deserialize(input).map(Some)
 }
 
 /// Validate that `requests` is non-empty, has positive non-decreasing frames,
@@ -387,6 +397,19 @@ pub struct ReplayReportExpectation {
 }
 
 impl TapeReplayReport {
+    /// Decode untrusted host bytes. The kit parser rejects duplicate keys
+    /// recursively, including inside the otherwise open observation state.
+    ///
+    /// # Errors
+    ///
+    /// Returns a diagnostic for invalid UTF-8, ambiguous JSON or a report
+    /// outside the replay schema. Check the decoded evidence with
+    /// [`Self::validate_pass`] before accepting a passing report.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let text = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
+        kit_diag::from_str(text).map_err(|issue| issue.message)
+    }
+
     /// Whether the report acknowledged at least one ordinary camp `SAVE` into slot 1.
     #[must_use]
     pub fn ordinary_save_acknowledged(&self) -> bool {

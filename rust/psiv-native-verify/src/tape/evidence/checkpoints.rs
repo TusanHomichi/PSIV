@@ -1,33 +1,15 @@
 //! Chapter checkpoint validation, save-hash tracking, and typed wrappers over
 //! `psiv-native-verify`'s frame-addressed observation contract.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::EvidenceError;
 use super::identity::sha256_file;
 
-/// One declared chapter checkpoint (`{frame, label, expect_save}`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CheckpointSpec {
-    pub frame: u64,
-    pub label: String,
-    pub expect_save: PathBuf,
-}
-
-/// One validated frame-addressed observation request (`{frame, label, capture?}`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ObservationRequest {
-    pub frame: u64,
-    pub label: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub capture: Option<bool>,
-}
+pub use psiv_data::tape_replay::{CheckpointSpec, ObservationRequest};
 
 /// Load and validate a checkpoint list JSON file (`[{frame, label, expect_save}]`).
 ///
@@ -35,70 +17,13 @@ pub struct ObservationRequest {
 /// non-ascending frames, empty or duplicate labels, or unknown fields.
 pub fn load_checkpoints(path: &Path) -> Result<Vec<CheckpointSpec>, EvidenceError> {
     let text = read_declarations(path, "checkpoints")?;
-    let raw: Value = serde_json::from_str(&text).map_err(|error| {
-        EvidenceError::new(format!("{} is not valid JSON ({error})", path.display()))
-    })?;
-    let rows = raw.as_array().ok_or_else(|| {
+    let specs: Vec<CheckpointSpec> = serde_json::from_str(&text).map_err(|error| {
         EvidenceError::new(format!(
-            "checkpoint list {} must be a JSON array",
+            "invalid checkpoints in {}: {error}",
             path.display()
         ))
     })?;
-    if rows.is_empty() {
-        return Err(EvidenceError::new(format!(
-            "checkpoint list {} must not be empty",
-            path.display()
-        )));
-    }
-    let mut specs = Vec::with_capacity(rows.len());
-    let mut previous_frame = 0u64;
-    let mut labels = BTreeSet::new();
-    for row in rows {
-        let obj = row
-            .as_object()
-            .ok_or_else(|| EvidenceError::new("checkpoint entry must be a JSON object"))?;
-        for key in obj.keys() {
-            if !matches!(key.as_str(), "frame" | "label" | "expect_save") {
-                return Err(EvidenceError::new(format!(
-                    "unknown checkpoint field {key:?}"
-                )));
-            }
-        }
-        let frame = obj
-            .get("frame")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| EvidenceError::new("checkpoint frame must be a positive integer"))?;
-        if frame <= previous_frame {
-            return Err(EvidenceError::new(format!(
-                "checkpoint frame {frame} must be positive and strictly ascending"
-            )));
-        }
-        let label = obj
-            .get("label")
-            .and_then(Value::as_str)
-            .filter(|text| !text.is_empty())
-            .ok_or_else(|| EvidenceError::new("checkpoint label must be a non-empty string"))?;
-        if !labels.insert(label.to_owned()) {
-            return Err(EvidenceError::new(format!(
-                "duplicate checkpoint label {label:?}"
-            )));
-        }
-        let expect_save = obj
-            .get("expect_save")
-            .and_then(Value::as_str)
-            .filter(|text| !text.is_empty())
-            .ok_or_else(|| {
-                EvidenceError::new(format!(
-                    "checkpoint {label:?} expect_save must be a non-empty string"
-                ))
-            })?;
-        previous_frame = frame;
-        specs.push(CheckpointSpec {
-            frame,
-            label: label.to_owned(),
-            expect_save: PathBuf::from(expect_save),
-        });
-    }
+    psiv_data::tape_replay::validate_checkpoints(&specs).map_err(EvidenceError::new)?;
     Ok(specs)
 }
 
@@ -219,8 +144,8 @@ pub fn checkpoint_save_hashes_for(
     Ok(hashes)
 }
 
-/// Load and validate frame-addressed observation requests by delegating
-/// directly to [`crate::requests`] (no duplicate schema rules).
+/// Decode directly into the shared wire types to reject duplicate fields
+/// before they can be collapsed into a JSON object.
 pub fn load_observation_requests(
     path: Option<&Path>,
     tape_sha256: Option<&str>,
@@ -229,13 +154,13 @@ pub fn load_observation_requests(
         return Ok(Vec::new());
     };
     let text = read_declarations(path, "observations")?;
-    let raw: Value = serde_json::from_str(&text).map_err(|error| {
-        EvidenceError::new(format!("{} is not valid JSON ({error})", path.display()))
+    let request = serde_json::from_str::<crate::ObservationInput>(&text).map_err(|error| {
+        EvidenceError::new(format!(
+            "invalid observations in {}: {error}",
+            path.display()
+        ))
     })?;
-    let validated = crate::requests(&raw, tape_sha256).map_err(EvidenceError::new)?;
-    serde_json::from_value(validated).map_err(|error| {
-        EvidenceError::new(format!("cannot decode validated observations: {error}"))
-    })
+    request.validate(tape_sha256).map_err(EvidenceError::new)
 }
 
 /// Verify observation results and capture SHA-256s by delegating directly to

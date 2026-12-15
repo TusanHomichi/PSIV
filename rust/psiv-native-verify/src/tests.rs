@@ -34,12 +34,15 @@ fn schema_and_pinned_identity_reject_ambiguous_addresses() {
         json!([{"frame":1,"label":".."}]),
         json!([{"frame":1,"label":""}]),
         json!([{"frame":1,"label":"a","capture":"yes"}]),
+        json!([{"frame":1,"label":"a","capture":null}]),
+        json!([[1, "a", false]]),
         json!([{"frame":1,"label":"a","extra":true}]),
         json!([{"frame":1,"label":"a"},{"frame":1,"label":"a"}]),
     ] {
         assert!(requests(&bad, None).is_err(), "{bad}");
     }
     let manifest = json!({"tape_sha256":"a".repeat(64),"requests":good});
+    assert!(requests(&json!(["a".repeat(64), good]), Some(&"a".repeat(64))).is_err());
     assert!(requests(&manifest, Some(&"a".repeat(64))).is_ok());
     assert!(requests(&manifest, Some(&"b".repeat(64))).is_err());
     assert!(requests(&manifest, None).is_err());

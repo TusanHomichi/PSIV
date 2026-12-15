@@ -142,7 +142,10 @@ impl Tape {
         Self::visit_runs(text, |_, _| Ok(()))
     }
 
-    fn visit_runs(
+    /// Validate the encoded tape and visit each run without expanding the pads.
+    /// The callback may have seen a prefix when validation fails. Only use
+    /// observations after the complete tape and run totals have been accepted.
+    pub fn visit_runs(
         text: &str,
         mut visit: impl FnMut(u8, usize) -> Result<(), TapeError>,
     ) -> Result<TapeMetadata, TapeError> {

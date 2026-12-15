@@ -356,6 +356,9 @@ rust/psiv-native-verify/src/run_root/git_files.rs
 rust/psiv-native-verify/src/run_root/prepare.rs
 rust/psiv-native-verify/src/run_root/snapshot.rs
 rust/psiv-native-verify/src/tape.rs
+rust/psiv-native-verify/src/tape/bevy.rs
+rust/psiv-native-verify/src/tape/bevy/evidence.rs
+rust/psiv-native-verify/src/tape/bevy/inputs.rs
 rust/psiv-native-verify/src/tape/cli.rs
 rust/psiv-native-verify/src/tape/env.rs
 rust/psiv-native-verify/src/tape/evidence.rs

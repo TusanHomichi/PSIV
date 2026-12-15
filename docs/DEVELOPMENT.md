@@ -173,6 +173,8 @@ state observations. Frame 1 consumes pad byte 0. The output directory holds
 and the final `slot_1.snapshot.sram` when available. A mismatch fails the
 command and preserves the actual checkpoint bytes. For viewport captures
 or memory measurements, use the [native replay driver](campaign/CAMPAIGN_RUNNER.md).
+For an independent check of the report and saved files, run the
+[Bevy tape verifier](development/verification.md#verify-bevy-replay).
 
 ## Working with agents
 

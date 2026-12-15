@@ -115,3 +115,76 @@ fn help_spelling_in_a_path_does_not_select_help() {
         assert_eq!(parsed.tape, PathBuf::from(name));
     }
 }
+
+#[test]
+fn the_cpu_host_requires_an_explicit_backend_and_survives_the_worker_handoff() {
+    fn parse(options: &[&str]) -> Result<Box<psiv_native_verify::tape::TapeArgs>, String> {
+        let arguments = ["--tape", "input.tape", "--out", "my output"]
+            .into_iter()
+            .chain(options.iter().copied())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let TapeAction::Run(parsed) = parse_tape_args(&arguments)? else {
+            panic!("expected tape run");
+        };
+        parsed.validate_options()?;
+        Ok(parsed)
+    }
+
+    assert_eq!(parse(&[]), parse(&["--backend=godot"]));
+    for rejected in [
+        &["--bevy-host", "host"][..],
+        &["--backend", "bevy"],
+        &["--backend=other"],
+        &["--backend=bevy", "--bevy-host="],
+        &["--backend=godot", "--bevy-host=host"],
+        &["--backend=bevy", "--backend=godot", "--bevy-host=host"],
+        &["--backend=bevy", "--bevy-host=a", "--bevy-host=b"],
+    ] {
+        assert!(parse(rejected).is_err(), "{rejected:?}");
+    }
+    let base = ["--backend=bevy", "--bevy-host=bin//cpu host"];
+    for rejected in [
+        "--library=fake",
+        "--xvfb-run-bin=x",
+        "--exit-leaks-bin=y",
+        "--render-capture",
+        "--rss-every=10",
+        "--rss-warmup-frames=10",
+        "--rss-bound-mb=8",
+        "--rss-object-bound=40",
+        "--rss-probe-save=fake",
+        "--expect-map=65536",
+        "--expect-cell=1,65536",
+    ] {
+        assert!(
+            parse(&[base[0], base[1], rejected]).is_err(),
+            "{rejected:?}"
+        );
+    }
+    let parsed = parse(&base).unwrap().absolutize().unwrap();
+    let root = std::env::current_dir().unwrap().join("another checkout");
+    let argv = parsed.to_internal_replay_args(&root);
+    let worker_args = argv
+        .iter()
+        .skip(1)
+        .map(|s| s.to_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    let TapeAction::Run(worker) = parse_tape_args(&worker_args).unwrap() else {
+        panic!("expected run");
+    };
+    let mut expected = parsed;
+    expected.root = Some(root);
+    expected.internal_held_replay = true;
+    assert_eq!(*worker, expected);
+    // Absolute paths normalize repeated and platform-specific separators.
+    let host = argv
+        .windows(2)
+        .find(|pair| pair[0] == "--bevy-host")
+        .expect("worker host flag");
+    let absolute = std::env::current_dir()
+        .unwrap()
+        .join("bin")
+        .join("cpu host");
+    assert_eq!(std::path::Path::new(&host[1]), absolute);
+}

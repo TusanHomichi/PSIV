@@ -16,10 +16,12 @@ pub const DEFAULT_TIMEOUT_SECS: i64 = 600;
 pub const TAPE_USAGE: &str = "\
 usage: psiv-native-verify tape --tape PATH --out DIR [OPTIONS]
 
-Replay one campaign tape through Godot's ordinary input and compare a slot.
-Linux /proc is required to verify the mapped extension.
+Replay one campaign tape and compare saves. Godot is the default.
+The Bevy host verifies CPU state and saves only. Linux is required.
 
 Options:
+  --backend NAME                 godot (default) or bevy
+  --bevy-host PATH               required with bevy: the psiv-bevy-tape executable
   --tape PATH                    campaign tape to replay (required)
   --out DIR                      output directory for receipt and logs (required, must not exist)
   --from-save PATH               source save for a save-start tape
@@ -46,9 +48,17 @@ Options:
   --exit-leaks-bin PATH          use an external psiv-exit-leaks binary instead of in-process scan
   -h, --help                     show this help message and exit";
 
+/// The native client is the default. CPU replay always names its own host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TapeBackend {
+    Godot,
+    Bevy { host: PathBuf },
+}
+
 /// Parsed arguments for running `psiv-native-verify tape`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TapeArgs {
+    pub backend: TapeBackend,
     pub tape: PathBuf,
     pub from_save: Option<PathBuf>,
     pub expect_save: Option<PathBuf>,
@@ -82,6 +92,7 @@ impl TapeArgs {
     #[must_use]
     pub fn new(tape: impl Into<PathBuf>, out: impl Into<PathBuf>) -> Self {
         Self {
+            backend: TapeBackend::Godot,
             tape: tape.into(),
             from_save: None,
             expect_save: None,
@@ -113,6 +124,24 @@ impl TapeArgs {
     /// Validate pure numeric and cross-option invariants matching
     /// `tools/verify_native_tape.py::replay`.
     pub fn validate_options(&self) -> Result<(), String> {
+        if matches!(self.backend, TapeBackend::Bevy { .. }) {
+            for (name, set) in [
+                ("--library", self.library.is_some()),
+                ("--xvfb-run-bin", self.xvfb_run_bin.is_some()),
+                ("--exit-leaks-bin", self.exit_leaks_bin.is_some()),
+                ("--render-capture", self.render_capture),
+                ("--rss-every", self.rss_every.is_some()),
+                ("--rss-warmup-frames", self.rss_warmup_frames.is_some()),
+                ("--rss-bound-mb", self.rss_bound_mb.is_some()),
+                ("--rss-object-bound", self.rss_object_bound.is_some()),
+                ("--rss-probe-save", self.rss_probe_save.is_some()),
+            ] {
+                if set {
+                    return Err(format!("{name} needs the Godot backend"));
+                }
+            }
+            self.bevy_endpoint()?;
+        }
         if self.timeout <= 0 {
             return Err("--timeout must be positive".to_owned());
         }
@@ -167,6 +196,9 @@ impl TapeArgs {
     /// to `root`).
     pub fn absolutize(&self) -> Result<Self, String> {
         let mut out = self.clone();
+        if let TapeBackend::Bevy { host } = &mut out.backend {
+            *host = absolutize_path(host)?;
+        }
         out.tape = absolutize_path(&self.tape)?;
         out.out = absolutize_path(&self.out)?;
         out.from_save = absolutize_opt(self.from_save.as_deref())?;
@@ -200,6 +232,10 @@ impl TapeArgs {
             OsString::from("--timeout"),
             OsString::from(self.timeout.to_string()),
         ];
+        if let TapeBackend::Bevy { host } = &self.backend {
+            out.push(OsString::from("--backend=bevy"));
+            push_opt_path(&mut out, "--bevy-host", Some(host));
+        }
         push_opt_path(&mut out, "--from-save", self.from_save.as_deref());
         push_opt_path(&mut out, "--expect-save", self.expect_save.as_deref());
         push_opt_path(
@@ -251,6 +287,36 @@ impl TapeArgs {
         push_opt_path(&mut out, "--xvfb-run-bin", self.xvfb_run_bin.as_deref());
         push_opt_path(&mut out, "--exit-leaks-bin", self.exit_leaks_bin.as_deref());
         out
+    }
+}
+
+pub(super) struct ExpectedEndpoint {
+    pub map: Option<u16>,
+    pub cell: Option<[u16; 2]>,
+}
+
+impl TapeArgs {
+    pub(super) fn bevy_endpoint(&self) -> Result<ExpectedEndpoint, String> {
+        let map = self
+            .expect_map
+            .map(u16::try_from)
+            .transpose()
+            .map_err(|_| "--expect-map must fit a 16-bit map id")?;
+        let cell = self
+            .expect_cell
+            .as_deref()
+            .map(|value| {
+                let (x, y) = value
+                    .split_once(',')
+                    .ok_or("--expect-cell is decimal x,y")?;
+                let coordinate = |raw: &str| {
+                    raw.parse::<u16>()
+                        .map_err(|_| "--expect-cell needs 16-bit coordinates")
+                };
+                Ok::<_, &str>([coordinate(x)?, coordinate(y)?])
+            })
+            .transpose()?;
+        Ok(ExpectedEndpoint { map, cell })
     }
 }
 
@@ -326,6 +392,8 @@ pub fn validate_expect_cell(value: &str) -> Result<(), String> {
 ///
 /// Handling `-h` / `--help` never invokes `godot`, `psiv-gate`, or `cargo`.
 pub fn parse_tape_args(args: &[String]) -> Result<TapeAction, String> {
+    let mut backend = None;
+    let mut bevy_host = None;
     let mut tape: Option<PathBuf> = None;
     let mut from_save: Option<PathBuf> = None;
     let mut expect_save: Option<PathBuf> = None;
@@ -366,6 +434,16 @@ pub fn parse_tape_args(args: &[String]) -> Result<TapeAction, String> {
             None => (arg.as_str(), None),
         };
         match flag {
+            "--backend" => {
+                backend = Some(take_str_once(
+                    args,
+                    &mut index,
+                    flag,
+                    inline,
+                    backend.is_some(),
+                )?);
+            }
+            "--bevy-host" => take_path(args, &mut index, flag, inline, &mut bevy_host)?,
             "--tape" => take_path(args, &mut index, flag, inline, &mut tape)?,
             "--from-save" => take_path(args, &mut index, flag, inline, &mut from_save)?,
             "--expect-save" => take_path(args, &mut index, flag, inline, &mut expect_save)?,
@@ -429,7 +507,15 @@ pub fn parse_tape_args(args: &[String]) -> Result<TapeAction, String> {
     let tape = tape.ok_or_else(|| "the following arguments are required: --tape".to_owned())?;
     let out = out.ok_or_else(|| "the following arguments are required: --out".to_owned())?;
 
+    let backend = match (backend.unwrap_or("godot"), bevy_host) {
+        ("godot", None) => TapeBackend::Godot,
+        ("bevy", Some(host)) => TapeBackend::Bevy { host },
+        ("bevy", None) => return Err("--backend bevy requires --bevy-host".to_owned()),
+        ("godot", Some(_)) => return Err("--bevy-host requires --backend bevy".to_owned()),
+        (other, _) => return Err(format!("unknown tape backend {other:?}")),
+    };
     Ok(TapeAction::Run(Box::new(TapeArgs {
+        backend,
         tape,
         from_save,
         expect_save,

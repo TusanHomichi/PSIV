@@ -196,6 +196,11 @@ pub fn replay_tape_with_probe<F>(
 where
     F: FnMut(u32, &Path) -> Option<MappedExtension>,
 {
+    if !matches!(args.backend, super::TapeBackend::Godot) {
+        return Err(TapeError::Validation(
+            "the Godot replay API requires the Godot backend".into(),
+        ));
+    }
     args.validate_options().map_err(TapeError::Validation)?;
 
     let tape = resolve_regular_input(&args.tape, "--tape")?;
