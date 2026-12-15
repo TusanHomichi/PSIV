@@ -108,6 +108,16 @@ pub(crate) struct TapeFixture {
 }
 
 impl TapeFixture {
+    fn start_from_save(&self, save: &Path) -> Vec<u8> {
+        let initial = fs::read(&self.tape).unwrap();
+        let hash = psiv_runtime::tape::fnv1a64(&fs::read(save).unwrap());
+        let text = std::str::from_utf8(&initial)
+            .unwrap()
+            .replace("start new-game", &format!("start save {hash:016x}"));
+        fs::write(&self.tape, text).unwrap();
+        initial
+    }
+
     pub fn new(label: &str) -> Self {
         let checkout = Checkout::new(label);
         fs::copy("/bin/sh", &checkout.library).expect("stage synthetic extension executable");
@@ -155,7 +165,11 @@ impl TapeFixture {
         fs::write(pack.join("manifest.json"), "{}\n").expect("write pack manifest");
 
         let tape = checkout.dir.join("run.tape");
-        fs::write(&tape, b"synthetic-tape").expect("write tape");
+        fs::write(
+            &tape,
+            b"psiv-tape 1\nstart new-game\nframes 100000\npads\n00 100000\n",
+        )
+        .expect("write tape");
 
         let probe_save = checkout.dir.join("academy.sram");
         fs::write(&probe_save, b"probe save").expect("write probe save");

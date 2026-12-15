@@ -35,23 +35,7 @@ pub struct ObservationRequest {
 /// Fails closed on symlinks, non-arrays, empty lists, non-integer or
 /// non-ascending frames, empty or duplicate labels, or unknown fields.
 pub fn load_checkpoints(path: &Path) -> Result<Vec<CheckpointSpec>, EvidenceError> {
-    let meta = fs::symlink_metadata(path).map_err(|error| {
-        EvidenceError::new(format!("cannot inspect {}: {error}", path.display()))
-    })?;
-    if meta.file_type().is_symlink() {
-        return Err(EvidenceError::new(format!(
-            "refusing symbolic link checkpoints file {}",
-            path.display()
-        )));
-    }
-    if !meta.is_file() {
-        return Err(EvidenceError::new(format!(
-            "checkpoints file {} is not a regular file",
-            path.display()
-        )));
-    }
-    let text = fs::read_to_string(path)
-        .map_err(|error| EvidenceError::new(format!("cannot read {}: {error}", path.display())))?;
+    let text = read_declarations(path, "checkpoints")?;
     let raw: Value = serde_json::from_str(&text).map_err(|error| {
         EvidenceError::new(format!("{} is not valid JSON ({error})", path.display()))
     })?;
@@ -245,8 +229,7 @@ pub fn load_observation_requests(
     let Some(path) = path else {
         return Ok(Vec::new());
     };
-    let text = fs::read_to_string(path)
-        .map_err(|error| EvidenceError::new(format!("cannot read {}: {error}", path.display())))?;
+    let text = read_declarations(path, "observations")?;
     let raw: Value = serde_json::from_str(&text).map_err(|error| {
         EvidenceError::new(format!("{} is not valid JSON ({error})", path.display()))
     })?;
@@ -276,4 +259,25 @@ pub fn observations_passed(
     let consumed = report["frames_consumed"].as_u64().unwrap_or(0);
     requests.iter().all(|request| request.frame <= consumed)
         && crate::receipt(&wanted, report, observation_dir).is_ok()
+}
+
+// Never wait for a pipe while the capture reservation is held.
+fn read_declarations(path: &Path, kind: &str) -> Result<String, EvidenceError> {
+    let meta = fs::symlink_metadata(path).map_err(|error| {
+        EvidenceError::new(format!("cannot inspect {}: {error}", path.display()))
+    })?;
+    if meta.file_type().is_symlink() {
+        return Err(EvidenceError::new(format!(
+            "refusing symbolic link {kind} file {}",
+            path.display()
+        )));
+    }
+    if !meta.is_file() {
+        return Err(EvidenceError::new(format!(
+            "{kind} file {} is not a regular file",
+            path.display()
+        )));
+    }
+    fs::read_to_string(path)
+        .map_err(|error| EvidenceError::new(format!("cannot read {}: {error}", path.display())))
 }

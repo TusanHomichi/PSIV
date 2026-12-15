@@ -542,6 +542,16 @@ fn viewport_png(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Godot serializes the playback state through JSON twice. A whole
+/// floating-point value can therefore name a cell as well as an integer.
+fn position(state: &Value) -> Option<(u16, [u16; 2])> {
+    let coordinate = |n: &Value| u16::try_from(native_rss::json_int_or_whole_float(n)?).ok();
+    let [x, y] = state["cell"].as_array()?.as_slice() else {
+        return None;
+    };
+    Some((coordinate(&state["map"])?, [coordinate(x)?, coordinate(y)?]))
+}
+
 /// A successful process cannot hide an omitted, misaddressed or changed product.
 pub fn receipt(wanted: &Value, report: &Value, directory: &Path) -> Result<()> {
     let rows = array(wanted)?;
@@ -558,12 +568,9 @@ pub fn receipt(wanted: &Value, report: &Value, directory: &Path) -> Result<()> {
                 && got["frame"] == want["frame"],
             "observation result label/frame mismatch",
         )?;
-        let state = got["state"]
-            .as_object()
-            .ok_or("missing observation state")?;
         require(
-            state.contains_key("map") && state.contains_key("cell"),
-            "missing observation map/cell",
+            position(&got["state"]).is_some(),
+            "missing or invalid observation map/cell",
         )?;
         if want["capture"].as_bool() == Some(true) {
             let path = directory.join(format!("{}.png", want["label"].as_str().unwrap()));

@@ -654,3 +654,32 @@ mod posix {
         assert!(written.pass);
     }
 }
+
+#[test]
+fn observation_map_and_cell_must_be_numeric_positions() {
+    let request = json!([{"label":"here","frame":1}]);
+    for (state, valid) in [
+        (json!({"map":19.0,"cell":[12.0,34.0]}), true),
+        (json!({"map":null,"cell":[]}), false),
+        (json!({"map":19,"cell":[-1,12]}), false),
+        (json!({"map":19,"cell":[12,34,56]}), false),
+        (json!({"map":"19","cell":[12,34]}), false),
+        (json!({"map":19.1,"cell":[12,34]}), false),
+        (json!({"map":19,"cell":[12,null]}), false),
+        (json!({"map":19,"cell":[12,34.5]}), false),
+    ] {
+        let report = json!({"observations":[{"label":"here","frame":1,"state":state}]});
+        assert_eq!(
+            psiv_native_verify::receipt(&request, &report, Path::new(".")).is_ok(),
+            valid,
+            "{state}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn observation_reader_rejects_special_files_before_reading_them() {
+    let error = load_observation_requests(Some(Path::new("/dev/null")), None).unwrap_err();
+    assert!(error.to_string().contains("regular file"), "{error}");
+}

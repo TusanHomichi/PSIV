@@ -26,10 +26,10 @@ use crate::run_root::{BuildProfile, RunRoot, RunRootOptions, create_run_root};
 use super::cli::TapeArgs;
 use super::env::{ReplayEnvInputs, build_replay_env, build_tape_godot_command};
 use super::evidence::{
-    CodePaths, MappedExtension, ObservationRequest, ReplayCheckpoints, TapeReceipt, host_power_at,
-    load_observation_requests, mapped_extension_in_process_tree_at, observations_passed,
-    optional_sha256_file, pack_manifest_sha256, read_json_report, report_errors, round_elapsed_s,
-    sha256_file, source_identity, write_receipt,
+    CodePaths, MappedExtension, ObservationRequest, ReplayCheckpoints, ReplayInput, TapeReceipt,
+    host_power_at, load_observation_requests, mapped_extension_in_process_tree_at,
+    observations_passed, optional_sha256_file, pack_manifest_sha256, read_json_report,
+    report_errors, round_elapsed_s, sha256_file, source_identity, write_receipt,
 };
 use super::process::run_godot_supervised;
 
@@ -326,9 +326,9 @@ where
     let godot_log = out.join("godot.log");
     let capture = out.join("selected-1280x800.png");
 
-    let tape_sha_before = sha256_file(tape).map_err(|e| TapeError::Runtime(e.to_string()))?;
+    let input = ReplayInput::read(tape, source).map_err(TapeError::Validation)?;
     let observations: Vec<ObservationRequest> =
-        load_observation_requests(args.observations.as_deref(), Some(&tape_sha_before))
+        load_observation_requests(args.observations.as_deref(), Some(&input.tape_sha256))
             .map_err(|error| TapeError::Runtime(format!("invalid observations: {error}")))?;
     let observations_file = out.join("observations.json");
     if !observations.is_empty() {
@@ -353,10 +353,6 @@ where
 
     let rendered =
         args.render_capture || observations.iter().any(|item| item.capture == Some(true));
-    let source_before = source
-        .map(sha256_file)
-        .transpose()
-        .map_err(|e| TapeError::Runtime(e.to_string()))?;
     let probe_sha = probe_save
         .map(sha256_file)
         .transpose()
@@ -500,9 +496,13 @@ where
     }
     .unwrap_or_default();
     if !after.stopped() {
-        after
-            .errors
-            .extend(report_errors(args, result.as_ref(), &snapshot, &capture));
+        after.errors.extend(report_errors(
+            &input,
+            args,
+            result.as_ref(),
+            &snapshot,
+            &capture,
+        ));
     }
     let obs_ok =
         !after.stopped() && observations_passed(&observations, result.as_ref(), &observation_dir);
@@ -566,14 +566,14 @@ where
         mapped_extension: run.mapped,
         mapped_library_matches_preflight: false,
         pack_manifest_sha256_before: pack_manifest_before,
-        tape_sha256_before: tape_sha_before,
+        tape_sha256_before: input.tape_sha256,
         effective_psiv_env,
         removed_inherited_psiv_keys: removed_psiv_keys,
         run_root: run_root.record.clone(),
         tape: path_utf8(tape)?,
         tape_sha256: tape_sha_after,
         source_save: source.map(path_utf8).transpose()?,
-        source_sha256_before: source_before,
+        source_sha256_before: input.source_sha256,
         source_sha256_after: source_after,
         live_slot_sha256,
         expected_save: expected.map(path_utf8).transpose()?,

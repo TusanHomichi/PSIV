@@ -55,11 +55,13 @@ fn mid_run_mutations_of_tape_pack_source_probe_and_checkpoint_fail_receipt() {
     // 3. Mutating --from-save mid-run fails receipt with differing before/after hashes.
     let source_save = fixture.checkout.dir.join("source.sram");
     fs::write(&source_save, b"source-initial").expect("write source save");
+    let original = fixture.start_from_save(&source_save);
     let (src_out, src_dir) = fixture.run_tape(
         "out-mutated-source",
         &["--from-save", source_save.to_str().unwrap()],
         &[("FAKE_MUTATE_PATH", source_save.display().to_string())],
     );
+    fs::write(&fixture.tape, original).unwrap();
     assert_eq!(src_out.status.code(), Some(1));
     let r_src = read_receipt(&src_dir);
     assert_ne!(r_src["source_sha256_before"], r_src["source_sha256_after"]);
@@ -285,7 +287,7 @@ fn explicit_library_override_rss_object_bound_and_observation_triggered_render()
     assert_eq!(r_fail_obj["pass"], json!(false));
 
     // 3. Observation with `capture: true` automatically selects xvfb-run without --render-capture.
-    let tape_sha = sha256(b"synthetic-tape");
+    let tape_sha = sha256(&fs::read(&fixture.tape).unwrap());
     let obs_path = fixture.checkout.dir.join("obs-capture.json");
     fs::write(
         &obs_path,

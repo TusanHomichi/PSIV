@@ -211,7 +211,8 @@ fn ordinary_controls_checkpoints_observations_and_rendered_capture_work_end_to_e
     )
     .unwrap();
 
-    let tape_sha = sha256(b"synthetic-tape");
+    let original = fixture.start_from_save(&source_save);
+    let tape_sha = sha256(&fs::read(&fixture.tape).unwrap());
     let observations = fixture.checkout.dir.join("observations.json");
     fs::write(
         &observations,
@@ -299,6 +300,7 @@ fn ordinary_controls_checkpoints_observations_and_rendered_capture_work_end_to_e
             .contains("--display-driver x11")
     );
 
+    fs::write(&fixture.tape, original).unwrap();
     // Negative control: unacknowledged camp save fails even if slot bytes match.
     let (no_ack_out, no_ack_dir) = fixture.run_tape(
         "out-no-ack",

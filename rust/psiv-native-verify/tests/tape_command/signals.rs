@@ -561,6 +561,7 @@ fn tape_cli_direct_admitted_worker_handles_sigint_sigterm_sighup_and_reaps_detac
             .dir
             .join(format!("out-admitted-{sig_name}"));
 
+        fixture.start_from_save(&fixture.probe_save);
         // A stop while the driver owns the frozen declarations must not
         // report the original values as fresh postflight measurements.
         let points = fixture.checkout.dir.join("points.json");

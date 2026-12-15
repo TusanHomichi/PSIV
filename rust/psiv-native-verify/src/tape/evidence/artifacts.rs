@@ -3,11 +3,63 @@
 
 use std::{fs, path::Path};
 
+use psiv_runtime::tape::{Tape, TapeStart, fnv1a64};
 use serde_json::Value;
 
 use crate::tape::TapeArgs;
 
+/// Pin the length and start to the exact bytes hashed for the receipt.
+/// Only the decoded metadata is needed after preflight.
+pub(crate) struct ReplayInput {
+    pub tape_sha256: String,
+    pub source_sha256: Option<String>,
+    frames: u64,
+    start: TapeStart,
+}
+
+impl ReplayInput {
+    pub fn read(tape: &Path, source: Option<&Path>) -> Result<Self, String> {
+        let read =
+            |path: &Path| fs::read(path).map_err(|error| format!("{}: {error}", path.display()));
+        let bytes = read(tape)?;
+        let text = std::str::from_utf8(&bytes).map_err(|error| format!("invalid tape: {error}"))?;
+        let decoded = Tape::parse(text).map_err(|error| error.to_string())?;
+        let saved = source.map(read).transpose()?;
+        match (&decoded.start, saved.as_deref()) {
+            (TapeStart::NewGame, None) => {}
+            (TapeStart::Save { hash }, Some(slot)) if *hash == fnv1a64(slot) => {}
+            (TapeStart::Save { .. }, Some(_)) => {
+                return Err("tape and source save hash disagree".into());
+            }
+            _ => return Err("tape start and --from-save disagree".into()),
+        }
+        Ok(Self {
+            tape_sha256: crate::sha256(&bytes),
+            source_sha256: saved.as_deref().map(crate::sha256),
+            frames: decoded.pads.len() as u64,
+            start: decoded.start,
+        })
+    }
+
+    fn matches(&self, report: &Value) -> bool {
+        report["frames_declared"]
+            .as_str()
+            .and_then(|n| n.parse().ok())
+            == Some(self.frames)
+            && match self.start {
+                TapeStart::NewGame => {
+                    report["start_kind"] == "new-game" && report["source_fnv_hex"] == ""
+                }
+                TapeStart::Save { hash } => {
+                    report["start_kind"] == "save"
+                        && report["source_fnv_hex"] == format!("{hash:016x}")
+                }
+            }
+    }
+}
+
 pub(crate) fn report_errors(
+    input: &ReplayInput,
     args: &TapeArgs,
     report: Option<&Value>,
     snapshot: &Path,
@@ -23,8 +75,17 @@ pub(crate) fn report_errors(
     if args.render_capture && !capture_matches(capture, report) {
         errors.push("selected capture is absent, misidentified or not a 1280x800 PNG".to_owned());
     }
-    if !boundary_matches(args, report) {
+    if !input.matches(report) {
+        errors.push("native frame count or start disagrees with the tape".to_owned());
+    }
+    if !boundary_matches(input.frames, args, report) {
         errors.push("native replay did not stop on the requested frame or input".to_owned());
+    }
+    if args.rss_probe_save.is_some()
+        && args.rss_bound_mb.is_none()
+        && let Err(error) = crate::native_rss::validate_measurements(&report["rss_probes"])
+    {
+        errors.push(format!("incomplete RSS probes: {error}"));
     }
     if !endpoint_matches(args, &report["endpoint"]) {
         errors.push("native endpoint differs from the requested map or cell".to_owned());
@@ -44,13 +105,7 @@ fn capture_matches(path: &Path, report: &Value) -> bool {
         && crate::viewport_png(path).is_ok()
 }
 
-fn boundary_matches(args: &TapeArgs, report: &Value) -> bool {
-    let Some(count) = report["frames_declared"]
-        .as_str()
-        .and_then(|n| n.parse::<u64>().ok())
-    else {
-        return false;
-    };
+fn boundary_matches(count: u64, args: &TapeArgs, report: &Value) -> bool {
     let requested = match args.stop_at {
         Some(limit) => {
             if report["frames_limit"].as_i64() != Some(limit) {
@@ -61,7 +116,8 @@ fn boundary_matches(args: &TapeArgs, report: &Value) -> bool {
             };
             limit
         }
-        None => count,
+        None if report.get("frames_limit").is_none() => count,
+        None => return false,
     };
     requested <= count
         && report["frames_consumed"].as_u64() == Some(requested)
@@ -94,20 +150,23 @@ pub(crate) fn sampling_complete(args: &TapeArgs, report: Option<&Value>) -> bool
     };
     rows.as_array().is_some_and(|rows| {
         rows.len() as u64 == expected
-            && rows
-                .iter()
-                .enumerate()
-                .all(|(index, row)| row["frame"].as_u64() == Some((index as u64 + 1) * period))
+            && rows.iter().enumerate().all(|(index, row)| {
+                row["frame"].as_u64() == Some((index as u64 + 1) * period)
+                    && row["rss_kb"].as_i64().is_some_and(|kb| kb > 0)
+            })
     })
 }
 
-fn coordinate(value: &Value) -> Option<u16> {
-    u16::try_from(crate::native_rss::json_int_or_whole_float(value)?).ok()
-}
-
 fn endpoint_matches(args: &TapeArgs, endpoint: &Value) -> bool {
-    if let Some(map) = args.expect_map
-        && coordinate(&endpoint["map"]).map(i64::from) != Some(map)
+    if args.expect_map.is_none() && args.expect_cell.is_none() {
+        return true;
+    }
+    let Some((map, position)) = crate::position(endpoint) else {
+        return false;
+    };
+    if args
+        .expect_map
+        .is_some_and(|expected| i64::from(map) != expected)
     {
         return false;
     }
@@ -120,6 +179,5 @@ fn endpoint_matches(args: &TapeArgs, endpoint: &Value) -> bool {
     let (Ok(x), Ok(y)) = (x.parse::<u16>(), y.parse::<u16>()) else {
         return false;
     };
-    matches!(endpoint["cell"].as_array().map(Vec::as_slice),
-        Some([a,b]) if coordinate(a) == Some(x) && coordinate(b) == Some(y))
+    position == [x, y]
 }

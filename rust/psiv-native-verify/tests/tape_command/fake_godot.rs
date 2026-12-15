@@ -381,6 +381,11 @@ fn spawn_sh_sleeper(pid_file: &Path, trap_prefix: &str) -> (Child, u32) {
 fn capture_bytes(mode: &str) -> Vec<u8> {
     match mode {
         "invalid" => b"not-a-png".to_vec(),
+        "no-iend" => {
+            let mut png = capture_bytes("valid");
+            png.truncate(png.len() - 12);
+            png
+        }
         "wrong-size" => psiv_pack::png::encode_rgb(1, 1, &[1, 2, 3]).unwrap(),
         _ => psiv_pack::png::encode_rgb(1280, 800, &vec![64; 1280 * 800 * 3]).unwrap(),
     }
@@ -459,6 +464,20 @@ fn write_report(obs_results: Vec<Value>, cp_results: Vec<Value>, snapshot_size: 
     let result = std::env::var("FAKE_REPORT_RESULT").unwrap_or_else(|_| "pass".to_owned());
     report.insert("result".to_owned(), Value::String(result));
     let declared = 100_000;
+    if non_empty_env("PSIV_TAPE_SOURCE_SAVE").is_some() {
+        let tape = fs::read_to_string(non_empty_env("PSIV_TAPE_FILE").unwrap()).unwrap();
+        let hash = tape
+            .lines()
+            .nth(1)
+            .unwrap()
+            .strip_prefix("start save ")
+            .unwrap();
+        report.insert("start_kind".into(), json!("save"));
+        report.insert("source_fnv_hex".into(), json!(hash));
+    } else {
+        report.insert("start_kind".into(), json!("new-game"));
+        report.insert("source_fnv_hex".into(), json!(""));
+    }
     let frames = non_empty_env("PSIV_TAPE_STOP_AT").map(|text| text.parse::<u64>().unwrap());
     let consumed = frames.unwrap_or(declared);
     report.insert("frames_declared".into(), json!(declared.to_string()));

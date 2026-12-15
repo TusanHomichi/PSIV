@@ -20,8 +20,7 @@ fn command_uses_linked_gate_and_rejects_bad_explicit_overrides() {
         &format!("#!/bin/sh\ntouch '{}'\nexit 99\n", marker.display()),
     );
     let path = std::env::join_paths(
-        std::iter::once(decoys)
-            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        std::iter::once(decoys).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
     )
     .unwrap();
     let command = |name: &str| {
@@ -153,6 +152,7 @@ fn requested_render_needs_the_expected_png_and_matching_report_path() {
         "missing",
         "invalid",
         "wrong-size",
+        "no-iend",
         "wrong-path",
         "missing-report",
     ] {
@@ -223,7 +223,7 @@ fn matching_hash_does_not_certify_an_invalid_observation_image() {
     )
     .unwrap();
     let mut accepted = Vec::new();
-    for mode in ["invalid", "wrong-size", "link"] {
+    for mode in ["invalid", "wrong-size", "link", "no-iend"] {
         let (output, out) = fixture.run_tape(
             mode,
             &[
@@ -327,6 +327,8 @@ fn memory_sampling_must_cover_the_prefix_at_the_requested_cadence() {
     for (name, limit, frames, expected) in [
         ("empty", "3", vec![], 0),
         ("valid", "11", vec![4, 8], 0),
+        ("no-reading", "11", vec![4, 8], 1),
+        ("unreadable", "11", vec![4, 8], 1),
         ("wrong-cadence", "11", vec![3, 8], 1),
         ("duplicate", "11", vec![4, 4], 1),
         ("missing", "11", vec![8], 1),
@@ -334,7 +336,11 @@ fn memory_sampling_must_cover_the_prefix_at_the_requested_cadence() {
     ] {
         let records: Vec<_> = frames
             .into_iter()
-            .map(|frame| json!({"frame":frame}))
+            .map(|frame| match name {
+                "no-reading" => json!({"frame": frame}),
+                "unreadable" => json!({"frame": frame, "rss_kb": 0}),
+                _ => json!({"frame":frame, "rss_kb": 12288}),
+            })
             .collect();
         let (output, out) = fixture.run_tape(
             name,
@@ -396,4 +402,76 @@ fn internal_replay_refuses_unrelated_incompatible_and_unowned_lock_markers() {
         accepted.is_empty(),
         "unreserved replay admitted: {accepted:?}"
     );
+}
+
+#[test]
+fn report_cannot_redefine_the_length_or_origin_of_the_supplied_tape() {
+    let fixture = TapeFixture::new("tape-real-length");
+    let mut accepted = Vec::new();
+    for (name, args, patch) in [
+        (
+            "short",
+            vec![],
+            json!({"frames_declared":"1","frames_consumed":1,"post_stop_session_frames":1}),
+        ),
+        (
+            "long",
+            vec![],
+            json!({"frames_declared":"100001","frames_consumed":100001,"post_stop_session_frames":100001}),
+        ),
+        (
+            "short-prefix",
+            vec!["--stop-at", "2"],
+            json!({"frames_declared":"2"}),
+        ),
+        ("unrequested-limit", vec![], json!({"frames_limit":42})),
+        ("wrong-kind", vec![], json!({"start_kind":"save"})),
+        (
+            "wrong-source",
+            vec![],
+            json!({"source_fnv_hex":"deadbeefdeadbeef"}),
+        ),
+    ] {
+        let (output, out) =
+            fixture.run_tape(name, &args, &[("FAKE_REPORT_OVERRIDE", patch.to_string())]);
+        let receipt = read_receipt(&out);
+        assert_eq!(receipt["native_report"]["result"], "pass");
+        if output.status.code() != Some(1)
+            || receipt["pass"] != false
+            || receipt["evidence_errors"].is_null()
+        {
+            accepted.push(name);
+        }
+    }
+    assert!(
+        accepted.is_empty(),
+        "report overrode tape inputs: {accepted:?}"
+    );
+}
+
+#[test]
+fn requesting_memory_probes_needs_both_measurements_even_without_a_growth_bound() {
+    let fixture = TapeFixture::new("tape-probes-no-bound");
+    let good = crate::synthetic_bracket(100.0, 130.0);
+    let mut bad = good.clone();
+    bad["end"]["samples"][0]["rss_kb"] = json!(0);
+    let mut defects = Vec::new();
+    for (name, probes, code) in [
+        ("missing", Value::Null, 1),
+        ("one-sided", json!({"start":good["start"]}), 1),
+        ("unreadable", bad, 1),
+        ("complete", good, 0),
+    ] {
+        let (output, out) = fixture.run_tape(
+            name,
+            &["--rss-probe-save", fixture.probe_save.to_str().unwrap()],
+            &[("FAKE_RSS_PROBES", probes.to_string())],
+        );
+        let receipt = read_receipt(&out);
+        assert_eq!(receipt["native_report"]["result"], "pass");
+        if output.status.code() != Some(code) || receipt["pass"] != (code == 0) {
+            defects.push(name);
+        }
+    }
+    assert!(defects.is_empty(), "bad probe verdicts: {defects:?}");
 }

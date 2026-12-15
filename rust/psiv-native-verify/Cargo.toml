@@ -12,6 +12,7 @@ kit-oracle.workspace = true
 psiv-compare.workspace = true
 psiv-exit-leaks = { path = "../psiv-exit-leaks" }
 psiv-oracle.workspace = true
+psiv-runtime.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
