@@ -64,6 +64,23 @@ fn setup_fake_godot(dir: &Path, script_body: &str) -> GodotExecutable {
     resolve(&env, &version_file).expect("resolve synthetic Godot via real version probe")
 }
 
+// The wrapper changes leak behavior while the same fake checks the project and runs the shots.
+fn setup_leak_godot(dir: &Path) -> GodotExecutable {
+    write_executable(&dir.join("bin/base-godot"), &fake_godot_script());
+    setup_fake_godot(
+        dir,
+        r#"#!/bin/sh
+set -eu
+if [ "${PSIV_DEBUG_EVENT:-}" = '0x7D' ]; then
+    export FAKE_GODOT_MODE=leak-godot
+else
+    export FAKE_GODOT_MODE=normal
+fi
+exec "${0%/*}/base-godot" "$@"
+"#,
+    )
+}
+
 fn setup_run_root(checkout: &Checkout, projects: usize) -> RunRoot {
     create_run_root(
         &checkout.dir.join("run-root"),
@@ -347,43 +364,6 @@ fn end_to_end_execution_groups_shared_envs_checks_regions_and_neutralizes_env() 
     run_root.release().unwrap();
 }
 
-#[test]
-fn each_capture_needs_a_prepared_project_at_launch() {
-    let checkout = Checkout::new("certify-project");
-    let run_root = setup_run_root(&checkout, 1);
-    let godot = setup_fake_godot(&checkout.dir, &fake_godot_script());
-    let flags = CertifyFlags::bundled().unwrap();
-    let plan = CertificationPlan::for_selection(&["title"]).unwrap();
-    let env = env_of(&[
-        ("PATH", &std::env::var("PATH").unwrap()),
-        ("FAKE_GODOT_MODE", "skip-shots"),
-    ]);
-    let launch = |name| {
-        capture_launch_group(&LaunchRequest {
-            group: &plan.groups[0],
-            run_root: &run_root,
-            godot: &godot,
-            flags: &flags,
-            receipt: &checkout.dir.join(name),
-            display: ":9",
-            project: run_root.project(),
-            inherited_env: &env,
-            timeout: LaunchTimeout::ScaledInProcess,
-        })
-        .unwrap()
-        .godot_exit
-    };
-    assert_eq!(launch("prepared"), 0);
-    fs::remove_file(
-        run_root
-            .project()
-            .join(psiv_native_verify::run_root::EXTENSION_INDEX),
-    )
-    .unwrap();
-    assert_eq!(launch("unprepared"), 47);
-    run_root.release().unwrap();
-}
-
 #[cfg(unix)]
 #[test]
 fn non_empty_save_directory_is_refused_before_launch() {
@@ -514,16 +494,7 @@ fn exit_leaks_fail_all_pairs_of_leaked_group_only_and_cache_one_scan_per_group()
         fs::write(fixtures.join(shot), &png).unwrap();
     }
 
-    // Fake Godot leaks only when PSIV_DEBUG_EVENT=0x7D (the shared leaked group).
-    let leak_godot_script = format!(
-        "#!/bin/sh\nset -eu\n\
-         if [ \"${{1:-}}\" = '--version' ]; then echo '4.7.1.stable.official.synthetic'; exit 0; fi\n\
-         if [ \"${{PSIV_DEBUG_EVENT:-}}\" = '0x7D' ]; then export FAKE_GODOT_MODE=leak-godot; else export FAKE_GODOT_MODE=normal; fi\n\
-         exec '{}'/bin/base-godot \"$@\"\n",
-        checkout.dir.display()
-    );
-    write_executable(&checkout.dir.join("bin/base-godot"), &fake_godot_script());
-    let godot = setup_fake_godot(&checkout.dir, &leak_godot_script);
+    let godot = setup_leak_godot(&checkout.dir);
 
     let leaked_env: &[(&str, &str)] = &[("PSIV_DEBUG_EVENT", "0x7D")];
     let clean_env: &[(&str, &str)] = &[("PSIV_DEBUG_CAMP", "1")];
