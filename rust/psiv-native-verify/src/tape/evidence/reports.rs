@@ -158,8 +158,18 @@ pub struct TapeReceipt {
 }
 
 impl TapeReceipt {
+    /// The run root records the selected library before preflight. Compare
+    /// that pin with the file fingerprint used to verify the mapped inode.
+    pub(crate) fn verified_library_digest(&self) -> Option<&str> {
+        let digest = &self.run_root.library_sha256;
+        let before = self.code_identity_before.get("extension")?;
+        let after = self.code_identity_after.get("extension")?;
+        (before.sha256 == *digest && after.sha256 == *digest).then_some(digest.as_str())
+    }
+
     fn identities_match(&self) -> bool {
-        if self.launch_pack_unverified
+        if self.verified_library_digest().is_none()
+            || self.launch_pack_unverified
             || self.run_root.pack_sha256.as_ref() != Some(&self.pack_manifest_sha256_before)
         {
             return false;

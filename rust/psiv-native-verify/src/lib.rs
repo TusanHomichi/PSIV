@@ -21,6 +21,7 @@ pub mod identity;
 pub mod memory_verdict;
 pub mod native_rss;
 pub mod order;
+mod output;
 pub mod run_root;
 pub mod tape;
 pub mod zema;

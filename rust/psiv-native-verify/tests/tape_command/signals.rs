@@ -794,3 +794,67 @@ fn tape_cli_cancelled_at_heavy_lock_waiting_point_handles_sigint_sigterm_sighup(
         assert_lock_released(&fixture.lock_file);
     }
 }
+
+#[test]
+fn sigterm_with_a_full_stdout_pipe_revokes_a_passing_receipt_without_a_reader() {
+    use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+    use rustix::io::{Errno, write};
+
+    let fixture = TapeFixture::new("tape-full-stdout");
+    let ready = ReadyFifo::create(fixture.checkout.dir.join("driver-ready.fifo"));
+    let out = fixture.checkout.dir.join("replay");
+    let (reader, writer) = std::io::pipe().expect("stdout pipe");
+    let flags = fcntl_getfl(&writer).unwrap();
+    fcntl_setfl(&writer, flags | OFlags::NONBLOCK).unwrap();
+    loop {
+        match write(&writer, &[0; 4096]) {
+            Ok(0) => panic!("zero length write"),
+            Ok(_) | Err(Errno::INTR) => {}
+            Err(Errno::AGAIN) => break,
+            Err(error) => panic!("fill stdout: {error}"),
+        }
+    }
+    fcntl_setfl(&writer, flags).unwrap();
+    let mut child = ChildCleanupGuard::new(
+        // Use linked admission. The external test gate writes its test-runner
+        // banner to stdout before it has launched the verifier.
+        Command::new(BIN)
+            .env_clear()
+            .env("HOME", &fixture.checkout.home)
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", fixture.checkout.home.join("gitconfig"))
+            .env("PSIV_HEAVY_LOCK", &fixture.lock_file)
+            .env("PSIV_GODOT", &fixture.godot_bin)
+            .arg("tape")
+            .arg("--root")
+            .arg(&fixture.checkout.source)
+            .arg("--tape")
+            .arg(&fixture.tape)
+            .arg("--pack")
+            .arg(&fixture.pack)
+            .arg("--out")
+            .arg(&out)
+            .env("FAKE_READY_FIFO", ready.path())
+            .stdout(Stdio::from(writer))
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn verifier"),
+    );
+    ready
+        .wait_line_or_child_exit(child.child_mut(), LAUNCH_TIMEOUT)
+        .expect("driver did not start");
+    assert!(crate::wait_for_file_ready(
+        &out.join("receipt.json"),
+        LAUNCH_TIMEOUT
+    ));
+    assert_eq!(read_receipt(&out)["pass"], true);
+    send_signal(child.child_mut().id(), Signal::TERM);
+    let output = wait_child_output(child.take());
+    drop(reader);
+    assert_eq!(output.status.code(), Some(143), "{output:?}");
+    let receipt = read_receipt(&out);
+    assert_eq!(receipt["pass"], false);
+    assert_eq!(receipt["interrupted"], "interrupted by SIGTERM");
+    assert_lock_released(&fixture.lock_file);
+}

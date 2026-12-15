@@ -323,6 +323,7 @@ rust/psiv-native-verify/src/memory_verdict.rs
 rust/psiv-native-verify/src/native_rss.rs
 rust/psiv-native-verify/src/native_rss/bracket.rs
 rust/psiv-native-verify/src/order.rs
+rust/psiv-native-verify/src/output.rs
 rust/psiv-native-verify/src/run_root.rs
 rust/psiv-native-verify/src/run_root/cleanup.rs
 rust/psiv-native-verify/src/run_root/create.rs

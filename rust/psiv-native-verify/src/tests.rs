@@ -56,9 +56,11 @@ fn schema_and_pinned_identity_reject_ambiguous_addresses() {
 fn receipts_require_exact_frames_complete_state_and_unchanged_capture_bytes() {
     let root = psiv_testkit::scratch_dir("native-verify");
     let path = root.join("shot.png");
-    std::fs::write(&path, b"png").unwrap();
+    let mut pixels = vec![0; 1280 * 800 * 3];
+    let png = psiv_pack::png::encode_rgb(1280, 800, &pixels).unwrap();
+    std::fs::write(&path, &png).unwrap();
     let wants = json!([{"label":"shot","frame":2,"capture":true}]);
-    let row = json!({"label":"shot","frame":2,"state":{"map":0,"cell":[0,0]},"capture":path,"capture_file_sha256":sha256(b"png")});
+    let row = json!({"label":"shot","frame":2,"state":{"map":0,"cell":[0,0]},"capture":path,"capture_file_sha256":sha256(&png)});
     let report = json!({"observations":[row]});
     assert!(receipt(&wants, &report, &root).is_ok());
     for bad in [Value::Null, json!({}), json!({"observations":[]})] {
@@ -76,7 +78,16 @@ fn receipts_require_exact_frames_complete_state_and_unchanged_capture_bytes() {
         bad["observations"][0][key] = value;
         assert!(receipt(&wants, &bad, &root).is_err());
     }
-    std::fs::write(&path, b"changed").unwrap();
+    // A decodable image that no longer matches the original hash must fail.
+    pixels[0] ^= 1;
+    let changed = psiv_pack::png::encode_rgb(1280, 800, &pixels).unwrap();
+    std::fs::write(&path, changed).unwrap();
+    assert!(receipt(&wants, &report, &root).is_err());
+    // Matching the supplied digest is insufficient for invalid image data.
+    std::fs::write(&path, b"png").unwrap();
+    let mut malformed = report.clone();
+    malformed["observations"][0]["capture_file_sha256"] = json!(sha256(b"png"));
+    assert!(receipt(&wants, &malformed, &root).is_err());
     assert!(receipt(&wants, &report, &root).is_err());
     std::fs::remove_file(&path).unwrap();
     assert!(receipt(&wants, &report, &root).is_err());

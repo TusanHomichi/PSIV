@@ -237,12 +237,18 @@ fn run_locked_replay(args: &TapeArgs) -> u8 {
     let stop_sig = stopped_signal();
     match result {
         Ok(mut outcome) => {
-            if let Some(sig) = stop_sig {
+            let mut out = crate::output::stdout();
+            if stop_sig.is_none() {
+                for line in format_tape_summary(&outcome) {
+                    let _ = writeln!(out, "{line}");
+                }
+                let _ = out.flush();
+            }
+            if let Some(sig) = stop_sig.or_else(stopped_signal) {
                 outcome.receipt.interrupt(format_stop_signal(sig));
                 if let Err(error) = super::evidence::write_receipt(&args.out, &outcome.receipt) {
                     let _ = writeln!(io::stderr(), "cannot record tape interruption: {error}");
                 }
-                let mut out = io::stdout().lock();
                 let _ = writeln!(
                     out,
                     "native tape: {}; {:.2}s; receipt={}",
@@ -253,11 +259,6 @@ fn run_locked_replay(args: &TapeArgs) -> u8 {
                 let _ = out.flush();
                 return signal_exit_code(sig);
             }
-            let mut out = io::stdout().lock();
-            for line in format_tape_summary(&outcome) {
-                let _ = writeln!(out, "{line}");
-            }
-            let _ = out.flush();
             if outcome.receipt.pass {
                 EXIT_OK
             } else {
@@ -281,13 +282,13 @@ fn run_locked_replay(args: &TapeArgs) -> u8 {
                 let _ = err.flush();
                 return signal_exit_code(sig);
             }
-            let mut out = io::stdout().lock();
+            let mut out = crate::output::stdout();
             let _ = writeln!(out, "native tape: {message}");
             let _ = out.flush();
             EXIT_FAIL
         }
         Err(TapeError::Interrupted(message)) => {
-            let mut out = io::stdout().lock();
+            let mut out = crate::output::stdout();
             let _ = writeln!(out, "native tape: {message}");
             let _ = out.flush();
             match stop_sig {
@@ -312,7 +313,7 @@ pub fn run_tape(args: &[String], handoff: HandoffMode) -> u8 {
     };
     match action {
         TapeAction::Help => {
-            let mut out = io::stdout().lock();
+            let mut out = crate::output::stdout();
             let _ = writeln!(out, "{TAPE_USAGE}");
             let _ = out.flush();
             EXIT_OK

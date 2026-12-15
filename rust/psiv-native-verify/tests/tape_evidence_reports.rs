@@ -558,6 +558,20 @@ mod posix {
     }
 
     #[test]
+    fn matching_preflight_and_postflight_cannot_hide_a_different_launch_library() {
+        let checkout = Checkout::new("te-foreign-extension");
+        let (mut receipt, _) = build_passing_receipt(&checkout);
+        assert!(receipt.compute_pass());
+        assert_eq!(
+            receipt.code_identity_before["extension"].sha256,
+            receipt.run_root.library_sha256
+        );
+        receipt.run_root.library_sha256 = sha256(b"library selected by the outer probe");
+        assert!(!receipt.compute_pass());
+        assert!(!receipt.finalize().identity_stable);
+    }
+
+    #[test]
     fn receipt_compute_pass_fails_closed_against_stale_booleans_and_defects() {
         let checkout = Checkout::new("te-receipt-fail-closed");
         let (base, _) = build_passing_receipt(&checkout);

@@ -428,6 +428,14 @@ where
     let code_before = code_paths
         .collect_map()
         .map_err(|error| TapeError::Runtime(error.to_string()))?;
+    if code_before
+        .get("extension")
+        .is_none_or(|file| file.sha256 != run_root.record.library_sha256)
+    {
+        return Err(TapeError::Runtime(
+            "launch library changed before replay".into(),
+        ));
+    }
     let git_before = source_identity(&config.repo_root)
         .map_err(|error| TapeError::Runtime(error.to_string()))?;
     let pack_manifest_before =
