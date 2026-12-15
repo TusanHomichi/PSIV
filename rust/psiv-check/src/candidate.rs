@@ -1,30 +1,40 @@
 //! Verify a frozen integration candidate end to end (`psiv-check candidate`).
 //!
 //! Run from the repository root on a clean tree (or with `--allow-dirty`). It
-//! checks for a raw `flock(1)` parent via `python3 tools/heavy_lock.py
-//! check-parent` before writing anything, then runs six steps in order:
+//! checks for a raw `flock(1)` parent in-process through `psiv_gate::reservation`
+//! (and validates any explicit `PSIV_GATE_BINARY` / `PSIV_NATIVE_VERIFY_BINARY`
+//! overrides) before writing anything, then runs six steps in order:
 //!
 //! 1. `build`: `CARGO_BUILD_JOBS=2 cargo build --release --manifest-path
-//!    rust/Cargo.toml -p psiv-campaign`, wrapped by
-//!    `python3 tools/heavy_lock.py run --class build --log <build.log> -- ...`
-//!    so only this step takes the build lock and lock diagnostics stay live on
-//!    stderr;
+//!    rust/Cargo.toml -p psiv-campaign [-p psiv-native-verify] [-p psiv-gate]`,
+//!    supervised in-process under `psiv_gate::reservation` (`--class build`) so
+//!    only this step takes the build lock, lock wait diagnostics stay live on
+//!    stderr, and descendants are reaped before the lock drops;
 //! 2. `route`: `<target>/release/psiv-campaign run
 //!    rust/psiv-campaign/routes/main.json` into the receipt directory (no lock);
 //! 3. `resume`: `<target>/release/psiv-campaign resume-check` on that run (no
 //!    lock);
 //! 4. `issue-refs`: the current `psiv-check` executable running `issues --cache
 //!    <out>/issue-states.json` (no lock);
-//! 5. `flash-attack`: `python3 tools/verify_native_flash_attack.py` (takes its
-//!    own lock classes: `own`);
-//! 6. `gate`: `python3 tools/gate.py --wait` (takes its own lock classes:
-//!    `own`).
+//! 5. `flash-attack`: `<native-verify> flash-attack`
+//!    (takes its own lock classes: `own`);
+//! 6. `gate`: `<psiv-gate> gate --wait` (takes its own lock classes: `own`).
 //!
-//! `<target>` honors `CARGO_TARGET_DIR` when set and non-empty, defaulting to
-//! `rust/target`. All commands use structured argv so paths with spaces work
-//! without shell splitting. A failing step does not stop later steps: exit is 0
-//! when every step and expectation holds, 1 when any step fails or an
-//! expectation does not hold, and 2 when refused before anything runs.
+//! `<target>` is a fresh per-run directory under `CARGO_TARGET_DIR` (default
+//! `rust/target`). Unless overridden by `PSIV_NATIVE_VERIFY_BINARY` or
+//! `PSIV_GATE_BINARY`, steps 5 and 6 invoke the exact release binaries built in
+//! step 1 and never search `PATH` or stale debug target directories. All
+//! commands use structured argv so paths with spaces work without shell
+//! splitting. After a build failure, dependent commands are recorded as
+//! unavailable while independent checks still run. Exit is 0 when every
+//! step and expectation holds, 1 when any step fails or an expectation does not
+//! hold, and 2 when refused before anything runs.
+
+#[cfg(target_os = "linux")]
+mod build;
+mod steps;
+
+pub use steps::{campaign_binary, gate_binary, native_verify_binary, steps};
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -49,12 +59,15 @@ pub const CANDIDATE_DIR: &str = "build/candidate";
 pub const BUILD_LOCK_CLASS: &str = "build";
 /// Marker for steps whose entry points acquire their own heavy-lock classes.
 pub const OWN_LOCK_CLASS: &str = "own";
-/// Heavy-lock CLI script invoked for parent checks and the build wrapper.
-pub const HEAVY_LOCK_SCRIPT: &str = "tools/heavy_lock.py";
-/// Native flash-only enemy attack verifier script.
-pub const FLASH_ATTACK_SCRIPT: &str = "tools/verify_native_flash_attack.py";
-/// Integration gate script.
-pub const GATE_SCRIPT: &str = "tools/gate.py";
+/// Environment override naming an explicit `psiv-gate` executable.
+pub const GATE_BINARY_ENV: &str = "PSIV_GATE_BINARY";
+/// Environment override naming an explicit `psiv-native-verify` executable.
+pub const NATIVE_VERIFY_BINARY_ENV: &str = "PSIV_NATIVE_VERIFY_BINARY";
+/// Environment override naming the shared heavy-lock file path.
+pub const HEAVY_LOCK_ENV: &str = "PSIV_HEAVY_LOCK";
+
+#[cfg(target_os = "linux")]
+const STEP_REAP_GRACE: Duration = Duration::from_secs(2);
 
 /// CLI options for `psiv-check candidate`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -73,28 +86,97 @@ pub struct Config {
     pub target_dir: Option<PathBuf>,
     /// Path to this `psiv-check` executable, invoked directly for `issue-refs`.
     pub current_exe: PathBuf,
-    /// Python interpreter used for `tools/heavy_lock.py`, flash-attack, and gate.
-    pub python: OsString,
+    /// Validated `PSIV_GATE_BINARY` override when explicitly set; `None` builds
+    /// and invokes `<target>/release/psiv-gate`.
+    pub gate_binary: Option<PathBuf>,
+    /// Validated `PSIV_NATIVE_VERIFY_BINARY` override when explicitly set;
+    /// `None` builds and invokes `<target>/release/psiv-native-verify`.
+    pub native_verify_binary: Option<PathBuf>,
+    /// `PSIV_HEAVY_LOCK` when explicitly set and non-empty; `None` resolves
+    /// through `psiv_gate::locations::LockPaths`.
+    pub heavy_lock: Option<OsString>,
     /// Optional UTC timestamp override (`YYYYMMDDTHHMMSSZ`) for deterministic tests.
     pub stamp: Option<String>,
 }
 
 impl Config {
-    /// Build a candidate config from the current process environment.
+    /// Build a candidate config from the current process environment,
+    /// validating explicit tool overrides before any side effects occur.
     pub fn from_env(root: &Path, options: Options) -> Result<Self, String> {
         let current_exe = env::current_exe()
             .map_err(|error| format!("cannot locate current psiv-check executable: {error}"))?;
         let target_dir = env::var_os("CARGO_TARGET_DIR")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from);
+        let gate_binary = resolve_binary_override(
+            root,
+            GATE_BINARY_ENV,
+            env::var_os(GATE_BINARY_ENV).as_deref(),
+        )?;
+        let native_verify_binary = resolve_binary_override(
+            root,
+            NATIVE_VERIFY_BINARY_ENV,
+            env::var_os(NATIVE_VERIFY_BINARY_ENV).as_deref(),
+        )?;
+        let heavy_lock = env::var_os(HEAVY_LOCK_ENV).filter(|value| !value.is_empty());
         Ok(Self {
             root: root.to_path_buf(),
             options,
             target_dir,
             current_exe,
-            python: OsString::from("python3"),
+            gate_binary,
+            native_verify_binary,
+            heavy_lock,
             stamp: None,
         })
+    }
+}
+
+/// Validate an explicit binary override environment variable without searching
+/// `PATH`. An unset variable returns `Ok(None)`; an empty or non-executable
+/// value refuses explicitly.
+pub fn resolve_binary_override(
+    root: &Path,
+    env_name: &str,
+    raw: Option<&OsStr>,
+) -> Result<Option<PathBuf>, String> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    if raw.is_empty() || raw.to_str().is_some_and(|text| text.trim().is_empty()) {
+        return Err(format!("{env_name} is set but empty"));
+    }
+    let candidate = Path::new(raw);
+    let joined = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        root.join(candidate)
+    };
+    let resolved = std::path::absolute(&joined).unwrap_or(joined);
+    if !is_executable_file(&resolved) {
+        return Err(format!(
+            "{env_name} is not an executable file: {}",
+            resolved.display()
+        ));
+    }
+    Ok(Some(resolved))
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        (meta.permissions().mode() & 0o111) != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
     }
 }
 
@@ -189,38 +271,43 @@ pub trait Runner {
     ) -> i32;
 }
 
-/// Production runner executing real child processes via `std::process::Command`.
+/// Production runner using in-process `psiv_gate::reservation` / `supervise`
+/// for heavy-lock admission and child supervision.
 pub struct ProcessRunner;
+
+#[cfg(target_os = "linux")]
+fn heavy_lock_path(config: &Config) -> Result<PathBuf, String> {
+    let paths = psiv_gate::locations::LockPaths::detect(
+        &config.root,
+        config.heavy_lock.as_deref(),
+        |cmd| git_output(cmd).map(Some),
+    )
+    .map_err(|e| format!("cannot resolve the heavy lock: {e}"))?;
+    Ok(config.root.join(paths.heavy))
+}
+
+#[cfg(target_os = "linux")]
+fn stopped_signal() -> Option<u8> {
+    psiv_gate::supervise::stopped().ok().flatten()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn stopped_signal() -> Option<u8> {
+    None
+}
 
 impl Runner for ProcessRunner {
     fn check_parent(&self, config: &Config) -> Result<(), String> {
-        let output = Command::new(&config.python)
-            .current_dir(&config.root)
-            .arg(HEAVY_LOCK_SCRIPT)
-            .arg("check-parent")
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|error| {
-                format!(
-                    "cannot run {} {HEAVY_LOCK_SCRIPT} check-parent: {error}",
-                    config.python.to_string_lossy()
-                )
-            })?;
-        if output.status.success() {
-            return Ok(());
+        #[cfg(target_os = "linux")]
+        {
+            let lock_path = heavy_lock_path(config)?;
+            psiv_gate::reservation::check_parent(&lock_path)
         }
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        if !stderr.is_empty() {
-            return Err(stderr);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = config;
+            Err("psiv-check candidate requires Linux heavy-lock support (psiv-gate)".to_owned())
         }
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        if !stdout.is_empty() {
-            return Err(stdout);
-        }
-        Err(format!(
-            "{HEAVY_LOCK_SCRIPT} check-parent failed (exit {})",
-            exit_status_code(output.status)
-        ))
     }
 
     fn run_step(
@@ -231,22 +318,24 @@ impl Runner for ProcessRunner {
         stderr: &mut dyn Write,
     ) -> i32 {
         if let Some(lock_class) = step.lock_class.filter(|_| step.holds_heavy_lock()) {
-            let mut command = locked_step_command(config, step, lock_class, log_rel);
-            command
-                .stdin(Stdio::null())
-                .stdout(Stdio::inherit())
-                .stderr(Stdio::inherit());
-            return match command.status() {
-                Ok(status) => exit_status_code(status),
-                Err(error) => {
-                    let _ = writeln!(
-                        stderr,
-                        "psiv-check candidate: cannot run {}: {error}",
-                        config.python.to_string_lossy()
-                    );
-                    spawn_error_code(&error)
-                }
-            };
+            #[cfg(target_os = "linux")]
+            {
+                return build::run(config, step, lock_class, log_rel, stderr).unwrap_or_else(
+                    |error| {
+                        let _ = writeln!(stderr, "psiv-check candidate: {error}");
+                        2
+                    },
+                );
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = (lock_class, log_rel);
+                let _ = writeln!(
+                    stderr,
+                    "psiv-check candidate: heavy-lock admission requires Linux (psiv-gate)"
+                );
+                return 2;
+            }
         }
 
         let log_abs = config.root.join(log_rel);
@@ -278,8 +367,8 @@ impl Runner for ProcessRunner {
             .stdin(Stdio::null())
             .stdout(Stdio::from(stdout_file))
             .stderr(Stdio::from(stderr_file));
-        match command.status() {
-            Ok(status) => exit_status_code(status),
+        let mut child = match command.spawn() {
+            Ok(child) => child,
             Err(error) => {
                 if let Ok(mut log) = OpenOptions::new().append(true).open(&log_abs) {
                     let _ = writeln!(
@@ -288,151 +377,56 @@ impl Runner for ProcessRunner {
                         step.program.display()
                     );
                 }
-                spawn_error_code(&error)
+                return spawn_error_code(&error);
+            }
+        };
+
+        #[cfg(target_os = "linux")]
+        {
+            let outcome = psiv_gate::supervise::wait_supervised_child(
+                &mut child,
+                psiv_gate::supervise::DEFAULT_STOP_GRACE,
+            );
+            if psiv_gate::supervise::is_installed() {
+                psiv_gate::supervise::stop_descendants_within(STEP_REAP_GRACE);
+            }
+            match outcome {
+                Ok(exit) => {
+                    if let Some(sig) = exit.stop_signal {
+                        128 + i32::from(sig)
+                    } else {
+                        exit_status_code(exit.status)
+                    }
+                }
+                Err(error) => {
+                    let _ = writeln!(
+                        stderr,
+                        "psiv-check candidate: cannot wait on {}: {error}",
+                        step.program.display()
+                    );
+                    1
+                }
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            match child.wait() {
+                Ok(status) => exit_status_code(status),
+                Err(error) => {
+                    let _ = writeln!(
+                        stderr,
+                        "psiv-check candidate: cannot wait on {}: {error}",
+                        step.program.display()
+                    );
+                    1
+                }
             }
         }
     }
 }
 
-/// Resolve the `psiv-campaign` release executable path for `target_dir`
-/// (defaulting to `rust/target`).
-pub fn campaign_binary(target_dir: Option<&Path>) -> PathBuf {
-    let base = match target_dir {
-        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
-        _ => PathBuf::from(DEFAULT_TARGET_DIR),
-    };
-    base.join("release")
-        .join(format!("psiv-campaign{}", env::consts::EXE_SUFFIX))
-}
-
-/// Build the six candidate verification steps in execution order.
-pub fn steps(
-    out: &Path,
-    target_dir: Option<&Path>,
-    current_exe: &Path,
-    python: &OsStr,
-) -> Vec<StepSpec> {
-    let route = out.join("route");
-    let campaign = campaign_binary(target_dir);
-    let mut build_env = vec![(OsString::from("CARGO_BUILD_JOBS"), OsString::from("2"))];
-    let mut build_unset = Vec::new();
-    match target_dir {
-        Some(dir) if !dir.as_os_str().is_empty() => {
-            build_env.push((
-                OsString::from("CARGO_TARGET_DIR"),
-                dir.as_os_str().to_owned(),
-            ));
-        }
-        _ => {
-            build_unset.push(OsString::from("CARGO_TARGET_DIR"));
-        }
-    }
-    vec![
-        StepSpec {
-            name: "build",
-            program: PathBuf::from("cargo"),
-            args: [
-                "build",
-                "--release",
-                "--manifest-path",
-                "rust/Cargo.toml",
-                "-p",
-                "psiv-campaign",
-            ]
-            .into_iter()
-            .map(OsString::from)
-            .collect(),
-            env: build_env,
-            unset_env: build_unset,
-            lock_class: Some(BUILD_LOCK_CLASS),
-        },
-        StepSpec {
-            name: "route",
-            program: campaign.clone(),
-            args: vec![
-                OsString::from("run"),
-                OsString::from(ROUTE),
-                OsString::from("--save-dir"),
-                route.as_os_str().to_owned(),
-                OsString::from("--tape"),
-                route.join("run.tape").into_os_string(),
-                OsString::from("--report"),
-                route.join("report.json").into_os_string(),
-            ],
-            env: Vec::new(),
-            unset_env: Vec::new(),
-            lock_class: None,
-        },
-        StepSpec {
-            name: "resume",
-            program: campaign,
-            args: vec![
-                OsString::from("resume-check"),
-                OsString::from("--run"),
-                route.into_os_string(),
-                OsString::from("--out"),
-                out.join("resume").into_os_string(),
-            ],
-            env: Vec::new(),
-            unset_env: Vec::new(),
-            lock_class: None,
-        },
-        StepSpec {
-            name: "issue-refs",
-            program: current_exe.to_path_buf(),
-            args: vec![
-                OsString::from("issues"),
-                OsString::from("--cache"),
-                out.join("issue-states.json").into_os_string(),
-            ],
-            env: Vec::new(),
-            unset_env: Vec::new(),
-            lock_class: None,
-        },
-        StepSpec {
-            name: "flash-attack",
-            program: PathBuf::from(python),
-            args: vec![OsString::from(FLASH_ATTACK_SCRIPT)],
-            env: Vec::new(),
-            unset_env: Vec::new(),
-            lock_class: Some(OWN_LOCK_CLASS),
-        },
-        StepSpec {
-            name: "gate",
-            program: PathBuf::from(python),
-            args: vec![OsString::from(GATE_SCRIPT), OsString::from("--wait")],
-            env: Vec::new(),
-            unset_env: Vec::new(),
-            lock_class: Some(OWN_LOCK_CLASS),
-        },
-    ]
-}
-
-/// Build the `Command` for a heavy-lock-wrapped step (`heavy_lock.py run --class ... --log ... --`).
-pub fn locked_step_command(
-    config: &Config,
-    step: &StepSpec,
-    lock_class: &str,
-    log_rel: &Path,
-) -> Command {
-    let mut command = Command::new(&config.python);
-    command
-        .current_dir(&config.root)
-        .arg(HEAVY_LOCK_SCRIPT)
-        .arg("run")
-        .arg("--class")
-        .arg(lock_class)
-        .arg("--log")
-        .arg(log_rel)
-        .arg("--")
-        .arg(&step.program)
-        .args(&step.args);
-    apply_step_env(&mut command, step);
-    command
-}
-
-/// Build the `Command` for an unwrapped step, resolving multi-component
-/// relative program paths against `root`.
+/// Build the `Command` for a step, resolving multi-component relative program
+/// paths against `root`.
 pub fn direct_step_command(root: &Path, step: &StepSpec) -> Command {
     let program = resolve_program(root, &step.program);
     let mut command = Command::new(program);
@@ -553,10 +547,15 @@ fn parse_chapter_frames(line: &str) -> Option<u64> {
 }
 
 fn sha256_file(path: &Path) -> io::Result<String> {
+    if !fs::symlink_metadata(path)?.is_file() {
+        return Err(io::Error::other("expected a regular tape file"));
+    }
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 8192];
     loop {
+        #[cfg(target_os = "linux")]
+        psiv_gate::supervise::check_stop()?;
         let read = file.read(&mut buf)?;
         if read == 0 {
             break;
@@ -642,7 +641,7 @@ pub fn extract_named_receipt(text: &str) -> Option<String> {
 ///
 /// Returns `Ok(true)` on pass (exit 0), `Ok(false)` when any step or
 /// expectation fails (exit 1), and `Err(message)` when refused before running
-/// (exit 2).
+/// (exit 2) or interrupted by a supervised stop signal.
 pub fn run(
     config: &Config,
     runner: &dyn Runner,
@@ -664,10 +663,14 @@ pub fn run(
     let sha = run_git(&config.root, &["rev-parse", "HEAD"])?
         .trim()
         .to_owned();
-    if sha.is_empty() {
-        return Err("git rev-parse HEAD returned an empty commit SHA".to_owned());
+    if !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("git rev-parse HEAD returned an invalid commit SHA".to_owned());
     }
-    let short_sha = sha[..sha.len().min(7)].to_owned();
+    if let Some(sig) = stopped_signal() {
+        return Err(format!("stopped by signal {sig}"));
+    }
+
+    let short_sha = sha[..7].to_owned();
     let stamp = config
         .stamp
         .clone()
@@ -686,14 +689,40 @@ pub fn run(
         &out_rel,
         config.target_dir.as_deref(),
         &config.current_exe,
-        &config.python,
+        config.gate_binary.as_deref(),
+        config.native_verify_binary.as_deref(),
     );
     let mut failures = Vec::new();
     let mut records = Vec::with_capacity(step_list.len());
+    let mut build_failed = false;
     for step in &step_list {
+        if let Some(sig) = stopped_signal() {
+            return Err(format!("stopped by signal {sig}"));
+        }
         let log_rel = out_rel.join(format!("{}.log", step.name));
         let start = Instant::now();
-        let code = runner.run_step(config, step, &log_rel, stderr);
+        // Never run an older release binary left behind by a failed or diverted build.
+        let needs_build = match step.name {
+            "route" | "resume" => true,
+            "flash-attack" => config.native_verify_binary.is_none(),
+            "gate" => config.gate_binary.is_none(),
+            _ => false,
+        };
+        let code = if build_failed && needs_build {
+            let path = resolve_program(&config.root, &step.program);
+            let error = format!("no verified build product for {}", path.display());
+            fs::write(config.root.join(&log_rel), format!("{error}\n"))
+                .map_err(|e| e.to_string())?;
+            if path.exists() { 126 } else { 127 }
+        } else {
+            runner.run_step(config, step, &log_rel, stderr)
+        };
+        if step.name == "build" {
+            build_failed = code != 0;
+        }
+        if let Some(sig) = stopped_signal() {
+            return Err(format!("stopped by signal {sig}"));
+        }
         let seconds = tenths(start.elapsed());
         if code != 0 {
             failures.push(format!("step {} exited {code}", step.name));
@@ -715,6 +744,10 @@ pub fn run(
             log: log_str,
             receipt: receipt_path,
         });
+    }
+
+    if let Some(sig) = stopped_signal() {
+        return Err(format!("stopped by signal {sig}"));
     }
 
     let facts = route_facts(&out_abs, &mut failures);
@@ -740,8 +773,21 @@ pub fn run(
     serialized.push('\n');
     let receipt_rel = out_rel.join("receipt.json");
     let receipt_abs = config.root.join(&receipt_rel);
-    fs::write(&receipt_abs, serialized)
-        .map_err(|error| format!("cannot write {}: {error}", receipt_abs.display()))?;
+    let staging = out_abs.join("receipt.json.tmp");
+    if let Some(sig) = stopped_signal() {
+        return Err(format!("stopped by signal {sig}"));
+    }
+    File::create_new(&staging)
+        .and_then(|mut file| file.write_all(serialized.as_bytes()))
+        .map_err(|error| format!("cannot write {}: {error}", staging.display()))?;
+    if let Some(sig) = stopped_signal() {
+        let _ = fs::remove_file(&staging);
+        return Err(format!("stopped by signal {sig}"));
+    }
+    // Link a complete file without following or replacing an existing verdict.
+    let published = fs::hard_link(&staging, &receipt_abs);
+    let _ = fs::remove_file(&staging);
+    published.map_err(|error| format!("cannot publish {}: {error}", receipt_abs.display()))?;
 
     let verdict = if failures.is_empty() {
         "OK".to_owned()
@@ -761,14 +807,27 @@ pub fn run(
     );
     let _ = stdout.flush();
 
+    if let Some(sig) = stopped_signal() {
+        fs::remove_file(&receipt_abs)
+            .map_err(|e| format!("cannot retract interrupted receipt: {e}"))?;
+        return Err(format!("stopped by signal {sig}"));
+    }
     Ok(failures.is_empty())
 }
 
+fn git_output(command: &mut Command) -> io::Result<std::process::Output> {
+    #[cfg(target_os = "linux")]
+    if psiv_gate::supervise::is_installed() {
+        return psiv_gate::supervise::run_cancellable(command)?
+            .ok_or_else(|| io::Error::other("could not launch git"));
+    }
+    command.output()
+}
+
 fn run_git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
-        .current_dir(root)
-        .args(args)
-        .output()
+    let mut cmd = Command::new("git");
+    cmd.current_dir(root).args(args).stdin(Stdio::null());
+    let output = git_output(&mut cmd)
         .map_err(|error| format!("cannot run git {}: {error}", args.join(" ")))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
@@ -808,140 +867,4 @@ pub fn utc_stamp(time: SystemTime) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::UNIX_EPOCH;
-
-    #[test]
-    fn unreadable_route_evidence_fails_even_with_a_completed_report() {
-        let out = psiv_testkit::scratch_dir("bad-route-artifact");
-        let route = out.join("route");
-        fs::create_dir(&route).unwrap();
-        fs::write(route.join("report.json"), br#"{"result":"completed"}"#).unwrap();
-        let mut failures = Vec::new();
-        let facts = route_facts(&out, &mut failures);
-        assert!(failures.is_empty());
-        assert_eq!(facts.result.as_deref(), Some("completed"));
-        // Directories in place of files reliably fail, even as root.
-        for file in [route.join("run.tape"), out.join("route.log")] {
-            fs::create_dir(&file).unwrap();
-            let facts = route_facts(&out, &mut failures);
-            assert_eq!(facts.result.as_deref(), Some("completed"));
-            assert_eq!(failures.len(), 1);
-            assert!(failures[0].contains(&file.display().to_string()));
-            fs::remove_dir(file).unwrap();
-            failures.clear();
-        }
-    }
-
-    #[test]
-    fn utc_stamp_formats_epoch_and_leap_day() {
-        assert_eq!(utc_stamp(UNIX_EPOCH), "19700101T000000Z");
-        // 2024-02-29T23:59:59Z = 1709251199 seconds since Unix epoch.
-        let leap = UNIX_EPOCH + Duration::from_secs(1_709_251_199);
-        assert_eq!(utc_stamp(leap), "20240229T235959Z");
-    }
-
-    #[test]
-    fn tenths_rounds_without_floats() {
-        assert_eq!(tenths(Duration::from_millis(0)).to_string(), "0.0");
-        assert_eq!(tenths(Duration::from_millis(49)).to_string(), "0.0");
-        assert_eq!(tenths(Duration::from_millis(50)).to_string(), "0.1");
-        assert_eq!(tenths(Duration::from_millis(1_250)).to_string(), "1.3");
-    }
-
-    #[test]
-    fn extract_named_receipt_takes_last_receipt_or_summary() {
-        assert_eq!(extract_named_receipt("no receipt here\n"), None);
-        assert_eq!(extract_named_receipt("receipt= trailing space\n"), None);
-        assert_eq!(
-            extract_named_receipt("resume check: summary=build/resume/a\n"),
-            Some("build/resume/a".to_owned())
-        );
-        assert_eq!(
-            extract_named_receipt("first receipt=build/a/1\nsecond summary=build/b/2\n"),
-            Some("build/b/2".to_owned())
-        );
-        assert_eq!(
-            extract_named_receipt("summary=build/a/1 receipt=build/b/2 done\n"),
-            Some("build/b/2".to_owned())
-        );
-    }
-
-    #[test]
-    fn parse_chapter_frames_matches_only_anchored_chapter_lines() {
-        assert_eq!(
-            parse_chapter_frames("chapter one: 10 frames, 0 battles"),
-            Some(10)
-        );
-        assert_eq!(parse_chapter_frames("chapter ch-02_a: 0 frames"), Some(0));
-        assert_eq!(parse_chapter_frames("  chapter one: 10 frames"), None);
-        assert_eq!(parse_chapter_frames("chapter one two: 10 frames"), None);
-        assert_eq!(parse_chapter_frames("chapter : 10 frames"), None);
-        assert_eq!(parse_chapter_frames("chapter one: x frames"), None);
-    }
-
-    #[test]
-    fn campaign_binary_honors_custom_target_dir_and_default() {
-        let exe = format!("psiv-campaign{}", env::consts::EXE_SUFFIX);
-        assert_eq!(
-            campaign_binary(None),
-            PathBuf::from("rust")
-                .join("target")
-                .join("release")
-                .join(&exe)
-        );
-        assert_eq!(
-            campaign_binary(Some(Path::new(""))),
-            PathBuf::from("rust")
-                .join("target")
-                .join("release")
-                .join(&exe)
-        );
-        assert_eq!(
-            campaign_binary(Some(Path::new("target with spaces"))),
-            PathBuf::from("target with spaces")
-                .join("release")
-                .join(&exe)
-        );
-    }
-
-    #[test]
-    fn spawn_error_code_distinguishes_not_found_and_other() {
-        assert_eq!(
-            spawn_error_code(&io::Error::new(io::ErrorKind::NotFound, "missing")),
-            127
-        );
-        assert_eq!(
-            spawn_error_code(&io::Error::new(io::ErrorKind::PermissionDenied, "denied")),
-            126
-        );
-    }
-
-    #[test]
-    fn display_command_quotes_only_tokens_with_spaces_or_specials() {
-        let list = steps(
-            Path::new("build/candidate/20261212T000000Z-abcdef0"),
-            Some(Path::new("target dir/with spaces")),
-            Path::new("/tmp/psiv check/psiv-check"),
-            OsStr::new("python3"),
-        );
-        assert_eq!(
-            list[0].display_command(),
-            "CARGO_BUILD_JOBS=2 CARGO_TARGET_DIR='target dir/with spaces' cargo build --release --manifest-path rust/Cargo.toml -p psiv-campaign"
-        );
-        let campaign = Path::new("target dir/with spaces")
-            .join("release")
-            .join(format!("psiv-campaign{}", env::consts::EXE_SUFFIX));
-        assert!(
-            list[1]
-                .display_command()
-                .starts_with(&format!("'{}' run ", campaign.display()))
-        );
-        assert!(
-            list[3]
-                .display_command()
-                .starts_with("'/tmp/psiv check/psiv-check' issues --cache ")
-        );
-    }
-}
+mod tests;

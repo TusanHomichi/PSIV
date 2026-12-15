@@ -1,8 +1,11 @@
 //! `psiv-check candidate`: step order, heavy-lock dispatch, refusals,
-//! `CARGO_TARGET_DIR` / space-safe argv, signal & spawn failure continuation,
-//! route facts, receipts and verdicts.
+//! overrides, `CARGO_TARGET_DIR` / space-safe argv, signal & spawn failure
+//! continuation, route facts, receipts, supervision, and verdicts.
 
 mod common;
+#[cfg(target_os = "linux")]
+#[path = "candidate/e2e.rs"]
+mod e2e;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -12,8 +15,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use psiv_check::candidate::{
-    self, BUILD_LOCK_CLASS, Config, OWN_LOCK_CLASS, Options, ProcessRunner, Receipt, Runner,
-    StepSpec,
+    self, BUILD_LOCK_CLASS, Config, GATE_BINARY_ENV, NATIVE_VERIFY_BINARY_ENV, OWN_LOCK_CLASS,
+    Options, ProcessRunner, Receipt, Runner, StepSpec,
 };
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
@@ -21,7 +24,7 @@ use sha2::{Digest as _, Sha256};
 use common::Repo;
 
 /// Make a throwaway repo with `.gitignore` ignoring `build/` and one clean commit.
-fn clean_repo(label: &str) -> Repo {
+pub(crate) fn clean_repo(label: &str) -> Repo {
     let repo = Repo::new(label);
     repo.write(".gitignore", "build/\n");
     repo.git(&["add", ".gitignore"]);
@@ -40,7 +43,7 @@ fn clean_repo(label: &str) -> Repo {
     repo
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(digest.len() * 2);
     for byte in digest {
@@ -50,7 +53,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
-fn read_single_receipt(repo: &Repo) -> (PathBuf, Receipt) {
+pub(crate) fn read_single_receipt(repo: &Repo) -> (PathBuf, Receipt) {
     let candidate_dir = repo.path("build/candidate");
     let mut found = Vec::new();
     for entry in fs::read_dir(&candidate_dir)
@@ -181,7 +184,9 @@ fn test_config(repo: &Repo, options: Options) -> Config {
         options,
         target_dir: None,
         current_exe: PathBuf::from("/fake/bin dir/psiv-check"),
-        python: OsString::from("python3"),
+        gate_binary: None,
+        native_verify_binary: None,
+        heavy_lock: None,
         stamp: Some("20261212T000000Z".to_owned()),
     }
 }
@@ -234,15 +239,54 @@ fn all_steps_pass_in_order_and_only_build_holds_the_heavy_lock() {
     assert!(calls[0].log_rel.ends_with("build.log"));
     assert!(calls[5].log_rel.ends_with("gate.log"));
 
-    // Build step sets CARGO_BUILD_JOBS=2; issue-refs invokes current_exe directly.
+    // Build step provisions campaign, native-verify, and gate under CARGO_BUILD_JOBS=2.
     assert!(
         calls[0]
             .env
             .contains(&(OsString::from("CARGO_BUILD_JOBS"), OsString::from("2")))
     );
+    let target = Path::new("rust/target")
+        .join("psiv-candidate")
+        .join(calls[0].log_rel.parent().unwrap().file_name().unwrap());
+    assert!(calls[0].env.contains(&(
+        OsString::from("CARGO_BUILD_BUILD_DIR"),
+        OsString::from("rust/target")
+    )));
+    assert_eq!(
+        calls[0].args,
+        [
+            "build",
+            "--release",
+            "--locked",
+            "--manifest-path",
+            "rust/Cargo.toml",
+            "-p",
+            "psiv-campaign",
+            "-p",
+            "psiv-native-verify",
+            "-p",
+            "psiv-gate",
+            "--target-dir",
+            target.to_str().unwrap(),
+            "--message-format=json-render-diagnostics",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .collect::<Vec<_>>()
+    );
     assert_eq!(calls[3].program, PathBuf::from("/fake/bin dir/psiv-check"));
     assert_eq!(calls[3].args[0], OsString::from("issues"));
     assert_eq!(calls[3].args[1], OsString::from("--cache"));
+    assert_eq!(
+        calls[4].program,
+        candidate::native_verify_binary(Some(&target))
+    );
+    assert_eq!(calls[4].args, vec![OsString::from("flash-attack")]);
+    assert_eq!(calls[5].program, candidate::gate_binary(Some(&target)));
+    assert_eq!(
+        calls[5].args,
+        vec![OsString::from("gate"), OsString::from("--wait")]
+    );
 
     let (_, receipt) = read_single_receipt(&repo);
     assert_eq!(receipt.sha.len(), 40);
@@ -440,7 +484,7 @@ fn raw_flock_parent_refusal_stops_before_any_writes_with_negative_control() {
     let repo = clean_repo("parent-refuse");
     let mut runner = FakeRunner::ok();
     runner.parent_error =
-        Some("heavy_lock.py: /tmp/lock is already held by your parent pid 4242".to_owned());
+        Some("heavy lock /tmp/lock is already held by your parent pid 4242".to_owned());
     let config = test_config(&repo, Options::default());
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
@@ -465,7 +509,8 @@ fn raw_flock_parent_refusal_stops_before_any_writes_with_negative_control() {
         Path::new("build/candidate/x"),
         None,
         &config.current_exe,
-        &config.python,
+        config.gate_binary.as_deref(),
+        config.native_verify_binary.as_deref(),
     )
     .into_iter()
     .map(|s| s.name)
@@ -475,7 +520,7 @@ fn raw_flock_parent_refusal_stops_before_any_writes_with_negative_control() {
 }
 
 #[test]
-fn cargo_target_dir_with_spaces_sets_campaign_binary_and_build_env() {
+fn cargo_target_dir_with_spaces_sets_release_binaries_and_build_env() {
     let repo = clean_repo("target-dir");
     let runner = FakeRunner::ok();
     let mut config = test_config(&repo, Options::default());
@@ -489,15 +534,72 @@ fn cargo_target_dir_with_spaces_sets_campaign_binary_and_build_env() {
         OsString::from("CARGO_TARGET_DIR"),
         OsString::from("custom target/with spaces")
     )));
-    let expected_bin = PathBuf::from("custom target/with spaces")
-        .join("release")
-        .join(format!("psiv-campaign{}", std::env::consts::EXE_SUFFIX));
-    assert_eq!(calls[1].program, expected_bin);
-    assert_eq!(calls[2].program, expected_bin);
+    let path = Path::new("custom target/with spaces")
+        .join("psiv-candidate")
+        .join(calls[0].log_rel.parent().unwrap().file_name().unwrap());
+    let target = Some(path.as_path());
+    let expected_campaign = candidate::campaign_binary(target);
+    let expected_verify = candidate::native_verify_binary(target);
+    let expected_gate = candidate::gate_binary(target);
+    assert_eq!(calls[1].program, expected_campaign);
+    assert_eq!(calls[2].program, expected_campaign);
+    assert_eq!(calls[4].program, expected_verify);
+    assert_eq!(calls[4].args, vec![OsString::from("flash-attack")]);
+    assert_eq!(calls[5].program, expected_gate);
 }
 
 #[test]
-fn cli_refuses_outside_git_repo_and_from_subdirectory() {
+fn explicit_binary_overrides_omit_overridden_packages_from_build() {
+    let repo = clean_repo("overrides-step-plan");
+    let gate_only_runner = FakeRunner::ok();
+    let mut gate_only = test_config(&repo, Options::default());
+    gate_only.gate_binary = Some(PathBuf::from("/opt/gate dir/psiv-gate"));
+    gate_only.stamp = Some("20261212T000001Z".to_owned());
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    assert!(
+        candidate::run(&gate_only, &gate_only_runner, &mut stdout, &mut stderr)
+            .expect("gate-only override run")
+    );
+    let calls = gate_only_runner.recorded();
+    assert!(
+        calls[0]
+            .args
+            .contains(&OsString::from("psiv-native-verify"))
+    );
+    assert!(!calls[0].args.contains(&OsString::from("psiv-gate")));
+    assert_eq!(calls[4].args[2], OsString::from("/opt/gate dir/psiv-gate"));
+    assert_eq!(calls[5].program, PathBuf::from("/opt/gate dir/psiv-gate"));
+
+    let verify_only_runner = FakeRunner::ok();
+    let mut verify_only = test_config(&repo, Options::default());
+    verify_only.native_verify_binary = Some(PathBuf::from("/opt/verify dir/psiv-native-verify"));
+    verify_only.stamp = Some("20261212T000002Z".to_owned());
+    assert!(
+        candidate::run(&verify_only, &verify_only_runner, &mut stdout, &mut stderr)
+            .expect("verify-only override run")
+    );
+    let calls = verify_only_runner.recorded();
+    let target = Path::new("rust/target")
+        .join("psiv-candidate")
+        .join(calls[0].log_rel.parent().unwrap().file_name().unwrap());
+    assert!(
+        !calls[0]
+            .args
+            .contains(&OsString::from("psiv-native-verify"))
+    );
+    assert!(calls[0].args.contains(&OsString::from("psiv-gate")));
+    assert_eq!(
+        calls[4].program,
+        PathBuf::from("/opt/verify dir/psiv-native-verify")
+    );
+    // An override for the verifier alone still uses its linked gate.
+    assert_eq!(calls[4].args, vec![OsString::from("flash-attack")]);
+    assert_eq!(calls[5].program, candidate::gate_binary(Some(&target)));
+}
+
+#[test]
+fn cli_refuses_outside_git_repo_from_subdirectory_and_bad_args_without_side_effects() {
     // Not in a git repository -> exit 2, no writes.
     let plain = Repo::plain("not-git");
     let run = plain.run(&["candidate"]);
@@ -514,9 +616,31 @@ fn cli_refuses_outside_git_repo_and_from_subdirectory() {
     assert!(run.has("run from the repository root"), "out: {}", run.out);
     assert!(!repo.path("build/candidate").exists());
 
-    // Invalid option -> exit 2.
-    let bad = repo.run(&["candidate", "--expect-chapters", "abc"]);
-    assert_eq!(bad.code, 2, "out: {}", bad.out);
+    // Help and invalid options return before reading or validating env overrides.
+    let mut help_cmd = std::process::Command::new(env!("CARGO_BIN_EXE_psiv-check"));
+    help_cmd
+        .current_dir(&plain.root)
+        .args(["candidate", "--help"])
+        .env(GATE_BINARY_ENV, "")
+        .env(NATIVE_VERIFY_BINARY_ENV, "/definitely/absent/verify");
+    let help = help_cmd.output().expect("spawn help");
+    assert_eq!(help.status.code(), Some(0));
+    assert!(!plain.path("build/candidate").exists());
+
+    let mut bad_cmd = std::process::Command::new(env!("CARGO_BIN_EXE_psiv-check"));
+    bad_cmd
+        .current_dir(&repo.root)
+        .args(["candidate", "--expect-chapters", "abc"])
+        .env(GATE_BINARY_ENV, "")
+        .env(NATIVE_VERIFY_BINARY_ENV, "/definitely/absent/verify");
+    let bad = bad_cmd.output().expect("spawn bad args");
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&bad.stderr).contains("--expect-chapters"),
+        "stderr: {}",
+        String::from_utf8_lossy(&bad.stderr)
+    );
+    assert!(!repo.path("build/candidate").exists());
 }
 
 #[test]
@@ -540,458 +664,70 @@ fn process_runner_reports_127_for_missing_program_and_writes_step_log() {
     assert!(log.contains("cannot run"), "log: {log}");
 }
 
+// Installing a process-wide signal handler must not affect sibling tests.
+#[cfg(target_os = "linux")]
 #[test]
-fn locked_step_command_wraps_build_step_with_heavy_lock_log_contract() {
-    let repo = clean_repo("lock-cmd");
+fn cancellation_during_final_output_cannot_leave_a_passing_receipt() {
+    const NAME: &str = "cancellation_during_final_output_cannot_leave_a_passing_receipt";
+    const CHILD: &str = "PSIV_TEST_CANDIDATE_CANCEL_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    #[derive(Default)]
+    struct Interrupt {
+        output: Vec<u8>,
+        sent: bool,
+    }
+
+    impl Write for Interrupt {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.output.extend_from_slice(buf);
+            if !self.sent
+                && String::from_utf8_lossy(&self.output)
+                    .lines()
+                    .any(|line| line.starts_with("candidate "))
+            {
+                self.sent = true;
+                assert!(
+                    std::process::Command::new("/bin/sh")
+                        .args([
+                            "-c",
+                            r#"kill -TERM "$1""#,
+                            "_",
+                            &std::process::id().to_string()
+                        ])
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+                assert_eq!(psiv_gate::supervise::stopped().unwrap(), Some(15));
+            }
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let repo = clean_repo("final-output");
     let config = test_config(&repo, Options::default());
-    let step_list = candidate::steps(
-        Path::new("build/candidate/20261212T000000Z-abcdef0"),
-        None,
-        &config.current_exe,
-        &config.python,
-    );
-    let build = &step_list[0];
-    let log_rel = Path::new("build/candidate/20261212T000000Z-abcdef0/build.log");
-    let cmd = candidate::locked_step_command(&config, build, BUILD_LOCK_CLASS, log_rel);
-    assert_eq!(cmd.get_program(), "python3");
-    let args: Vec<&std::ffi::OsStr> = cmd.get_args().collect();
-    assert_eq!(
-        args,
-        [
-            "tools/heavy_lock.py",
-            "run",
-            "--class",
-            "build",
-            "--log",
-            "build/candidate/20261212T000000Z-abcdef0/build.log",
-            "--",
-            "cargo",
-            "build",
-            "--release",
-            "--manifest-path",
-            "rust/Cargo.toml",
-            "-p",
-            "psiv-campaign",
-        ]
-    );
-}
-
-#[cfg(unix)]
-mod unix_e2e {
-    use super::*;
-    use std::os::unix::fs::PermissionsExt as _;
-    use std::process::Command;
-
-    fn write_executable(path: &Path, content: &str) {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("mkdir parent");
-        }
-        fs::write(path, content).expect("write script");
-        let mut perms = fs::metadata(path).expect("meta").permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(path, perms).expect("chmod");
-    }
-
-    /// Fake `python3` implemented in POSIX `/bin/sh` (zero Python dependency).
-    /// Controlled via env vars:
-    /// - `FAKE_TRACE`: file recording each invocation line
-    /// - `FAKE_CHECK_PARENT_EXIT`: exit code for `heavy_lock.py check-parent` (default 0)
-    /// - `FAKE_CHECK_PARENT_STDERR`: stderr message on refusal
-    /// - `FAKE_BUILD_MODE`: `ok` (creates campaign binary), `refuse` (exit 2, no log),
-    ///   `no_bin` (exit 0 without creating campaign binary), `nonexec` (mode 0644),
-    ///   `signal` (kills self with SIGTERM)
-    /// - `FAKE_ROUTE_SIGNAL`: if `1`, generated campaign binary kills itself with SIGTERM on `run`
-    const FAKE_PYTHON_SH: &str = r#"#!/bin/sh
-set -eu
-trace="${FAKE_TRACE:-}"
-if [ -n "$trace" ]; then
-  printf 'PY:' >> "$trace"
-  for a in "$@"; do printf ' [%s]' "$a" >> "$trace"; done
-  printf '\n' >> "$trace"
-fi
-
-script="${1:-}"
-shift || true
-
-case "$script" in
-  tools/heavy_lock.py)
-    sub="${1:-}"
-    shift || true
-    case "$sub" in
-      check-parent)
-        rc="${FAKE_CHECK_PARENT_EXIT:-0}"
-        if [ -n "${FAKE_CHECK_PARENT_STDERR:-}" ]; then
-          printf '%s\n' "$FAKE_CHECK_PARENT_STDERR" >&2
-        fi
-        exit "$rc"
-        ;;
-      run)
-        cls=""
-        log=""
-        while [ "$#" -gt 0 ]; do
-          case "$1" in
-            --class) cls="$2"; shift 2 ;;
-            --log) log="$2"; shift 2 ;;
-            --) shift; break ;;
-            *) shift ;;
-          esac
-        done
-        if [ -n "$trace" ]; then
-          printf 'LOCK: class=%s log=%s jobs=%s target=%s cmd=%s\n' \
-            "$cls" "$log" "${CARGO_BUILD_JOBS:-}" "${CARGO_TARGET_DIR:-}" "${1:-}" >> "$trace"
-        fi
-        mode="${FAKE_BUILD_MODE:-ok}"
-        if [ "$mode" = "refuse" ]; then
-          printf 'heavy_lock.py: build class refused by holder\n' >&2
-          exit 2
-        fi
-        if [ "$mode" = "signal" ]; then
-          kill -TERM $$
-        fi
-        printf 'heavy_lock.py: waiting for lock (live stderr)\n' >&2
-        # Simulate heavy_lock.py opening and truncating --log for child stdout+stderr.
-        {
-          printf 'cargo build stdout\n'
-          printf 'cargo build stderr\n' >&2
-          target="${CARGO_TARGET_DIR:-rust/target}"
-          bin="$target/release/psiv-campaign"
-          if [ "$mode" = "ok" ] || [ "$mode" = "nonexec" ]; then
-            mkdir -p "$(dirname "$bin")"
-            cat > "$bin" <<'EOF'
-#!/bin/sh
-set -eu
-if [ -n "${FAKE_TRACE:-}" ]; then
-  printf 'CAMPAIGN:' >> "$FAKE_TRACE"
-  for a in "$@"; do printf ' [%s]' "$a" >> "$FAKE_TRACE"; done
-  printf '\n' >> "$FAKE_TRACE"
-fi
-cmd="${1:-}"
-shift || true
-case "$cmd" in
-  run)
-    if [ "${FAKE_ROUTE_SIGNAL:-0}" = "1" ]; then
-      kill -TERM $$
-    fi
-    save_dir=""
-    tape=""
-    report=""
-    while [ "$#" -gt 0 ]; do
-      case "$1" in
-        --save-dir) save_dir="$2"; shift 2 ;;
-        --tape) tape="$2"; shift 2 ;;
-        --report) report="$2"; shift 2 ;;
-        *) shift ;;
-      esac
-    done
-    mkdir -p "$save_dir"
-    printf '{"result":"completed","digest":"abc123"}\n' > "$report"
-    printf 'tape-bytes' > "$tape"
-    printf 'chapter one: 12 frames, 0 battles\n'
-    printf 'chapter two: 8 frames, 1 battles\n'
-    exit 0
-    ;;
-  resume-check)
-    printf 'resume check: 2 of 2 resumes completed; summary=build/resume/run1\n'
-    exit 0
-    ;;
-  *)
-    exit 9
-    ;;
-esac
-EOF
-            if [ "$mode" = "nonexec" ]; then
-              chmod 644 "$bin"
-            else
-              chmod 755 "$bin"
-            fi
-          fi
-        } >"$log" 2>&1
-        exit 0
-        ;;
-      *)
-        exit 2
-        ;;
-    esac
-    ;;
-  tools/verify_native_flash_attack.py)
-    printf 'flash-attack ok; receipt=build/flash-attack/fa1\n'
-    exit 0
-    ;;
-  tools/gate.py)
-    printf 'gate ok; receipt=build/gate/g1\n'
-    exit 0
-    ;;
-  *)
-    printf 'unexpected python script: %s\n' "$script" >&2
-    exit 99
-    ;;
-esac
-"#;
-
-    fn run_candidate_cli(
-        repo: &Repo,
-        fake_bin: &Path,
-        args: &[&str],
-        extra_env: &[(&str, &str)],
-    ) -> std::process::Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_psiv-check"));
-        command.current_dir(&repo.root).arg("candidate").args(args);
-        repo.scratch.hermetic(&mut command);
-        let old_path = std::env::var_os("PATH").unwrap_or_default();
-        let mut paths = vec![fake_bin.to_path_buf()];
-        paths.extend(std::env::split_paths(&old_path));
-        let new_path = std::env::join_paths(paths).expect("join PATH");
-        command.env("PATH", new_path);
-        command.env_remove("CARGO_TARGET_DIR");
-        for (k, v) in extra_env {
-            command.env(k, v);
-        }
-        command.output().expect("spawn psiv-check candidate")
-    }
-
-    #[test]
-    fn e2e_candidate_wraps_only_build_honors_target_dir_with_spaces_and_uses_current_exe() {
-        let repo = clean_repo("e2e-pass");
-        let fake_bin = repo.scratch.path.join("fake bin dir");
-        write_executable(&fake_bin.join("python3"), FAKE_PYTHON_SH);
-        let trace = repo.scratch.path.join("trace.log");
-
-        let target_rel = "build/target dir with spaces";
-        let output = run_candidate_cli(
-            &repo,
-            &fake_bin,
-            &["--expect-digest", "abc123", "--expect-chapters", "2"],
-            &[
-                ("FAKE_TRACE", trace.to_str().expect("utf8")),
-                ("CARGO_TARGET_DIR", target_rel),
-            ],
-        );
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(
-            output.status.code(),
-            Some(0),
-            "stdout:\n{stdout}\nstderr:\n{stderr}"
-        );
-
-        // Lock wait diagnostic stayed on stderr and did NOT leak into build.log.
-        assert!(stderr.contains("heavy_lock.py: waiting for lock (live stderr)"));
-
-        let trace_text = fs::read_to_string(&trace).expect("read trace");
-        let trace_lines: Vec<&str> = trace_text.lines().collect();
-        // First call is check-parent, second is build lock wrapper, then campaign route & resume,
-        // then flash-attack and gate (unwrapped). issue-refs ran the real psiv-check binary!
-        assert_eq!(trace_lines[0], "PY: [tools/heavy_lock.py] [check-parent]");
-        assert!(
-            trace_lines[2].starts_with("LOCK: class=build log=build/candidate/"),
-            "trace:\n{trace_text}"
-        );
-        assert!(trace_lines[2].contains("jobs=2"));
-        assert!(trace_lines[2].contains("target=build/target dir with spaces"));
-        assert!(trace_lines[2].ends_with("cmd=cargo"));
-        // Only one LOCK line exists in the whole run.
-        assert_eq!(
-            trace_lines
-                .iter()
-                .filter(|l| l.starts_with("LOCK:"))
-                .count(),
-            1,
-            "trace:\n{trace_text}"
-        );
-        assert!(trace_text.contains("CAMPAIGN: [run] [rust/psiv-campaign/routes/main.json]"));
-        assert!(trace_text.contains("CAMPAIGN: [resume-check] [--run]"));
-        assert!(trace_text.contains("PY: [tools/verify_native_flash_attack.py]"));
-        assert!(trace_text.contains("PY: [tools/gate.py] [--wait]"));
-
-        let (receipt_path, receipt) = read_single_receipt(&repo);
-        let run_dir = receipt_path.parent().expect("receipt dir");
-        let build_log = fs::read_to_string(run_dir.join("build.log")).expect("build.log");
-        assert!(build_log.contains("cargo build stdout"));
-        assert!(build_log.contains("cargo build stderr"));
-        assert!(!build_log.contains("live stderr"));
-
-        // Step 4 ran the real psiv-check executable (`issues --cache ...`) without gh -> skipped.
-        let issues_log = fs::read_to_string(run_dir.join("issue-refs.log")).expect("issues log");
-        assert!(
-            issues_log.contains("issue refs: skipped"),
-            "issues log: {issues_log}"
-        );
-        assert_eq!(receipt.steps[3].exit, 0);
-        assert!(receipt.steps[3].command.contains("issues --cache"));
-
-        assert_eq!(receipt.route.result.as_deref(), Some("completed"));
-        assert_eq!(receipt.route.digest.as_deref(), Some("abc123"));
-        assert_eq!(receipt.route.chapters, Some(2));
-        assert_eq!(receipt.route.frames, Some(20));
-        assert_eq!(
-            receipt.route.tape_sha256.as_deref(),
-            Some(sha256_hex(b"tape-bytes").as_str())
-        );
-        assert_eq!(
-            receipt.steps[2].receipt.as_deref(),
-            Some("build/resume/run1")
-        );
-        assert_eq!(
-            receipt.steps[4].receipt.as_deref(),
-            Some("build/flash-attack/fa1")
-        );
-        assert_eq!(receipt.steps[5].receipt.as_deref(), Some("build/gate/g1"));
-        assert!(receipt.failures.is_empty());
-    }
-
-    #[test]
-    fn e2e_check_parent_refuses_before_writes_with_negative_control() {
-        let repo = clean_repo("e2e-check-parent");
-        let fake_bin = repo.scratch.path.join("fake bin");
-        write_executable(&fake_bin.join("python3"), FAKE_PYTHON_SH);
-        let trace = repo.scratch.path.join("trace.log");
-
-        let refused = run_candidate_cli(
-            &repo,
-            &fake_bin,
-            &[],
-            &[
-                ("FAKE_TRACE", trace.to_str().expect("utf8")),
-                ("FAKE_CHECK_PARENT_EXIT", "2"),
-                (
-                    "FAKE_CHECK_PARENT_STDERR",
-                    "heavy_lock.py: /tmp/lock is already held by your parent pid 9999",
-                ),
-            ],
-        );
-        assert_eq!(refused.status.code(), Some(2));
-        let stderr = String::from_utf8_lossy(&refused.stderr);
-        assert!(
-            stderr.contains("already held by your parent pid 9999"),
-            "{stderr}"
-        );
-        assert!(!repo.path("build/candidate").exists());
-        assert_eq!(
-            fs::read_to_string(&trace).expect("trace").lines().count(),
-            1,
-            "only check-parent may run"
-        );
-
-        // Negative control: without refusal, all 6 steps run and exit 0.
-        let passed = run_candidate_cli(&repo, &fake_bin, &[], &[]);
-        assert_eq!(
-            passed.status.code(),
-            Some(0),
-            "stderr: {}",
-            String::from_utf8_lossy(&passed.stderr)
-        );
-    }
-
-    #[test]
-    fn e2e_build_refusal_spawn_errors_and_signals_continue_to_receipt() {
-        // 1) Build lock refusal (exit 2, no build.log) + missing campaign binary (127).
-        let repo = clean_repo("e2e-refuse-and-127");
-        let fake_bin = repo.scratch.path.join("fake bin");
-        write_executable(&fake_bin.join("python3"), FAKE_PYTHON_SH);
-        let out = run_candidate_cli(
-            &repo,
-            &fake_bin,
-            &[],
-            &[
-                ("FAKE_BUILD_MODE", "refuse"),
-                ("CARGO_TARGET_DIR", "build/empty target"),
-            ],
-        );
-        assert_eq!(out.status.code(), Some(1));
-        assert!(
-            String::from_utf8_lossy(&out.stderr)
-                .contains("heavy_lock.py: build class refused by holder")
-        );
-        let (receipt_path, receipt) = read_single_receipt(&repo);
-        let run_dir = receipt_path.parent().expect("run dir");
-        assert!(
-            !run_dir.join("build.log").exists(),
-            "refused build leaves log absent"
-        );
-        let exits: Vec<(&str, i32)> = receipt
-            .steps
-            .iter()
-            .map(|s| (s.step.as_str(), s.exit))
-            .collect();
-        assert_eq!(
-            exits,
-            [
-                ("build", 2),
-                ("route", 127),
-                ("resume", 127),
-                ("issue-refs", 0),
-                ("flash-attack", 0),
-                ("gate", 0),
-            ]
-        );
-
-        // 2) Non-executable campaign binary (126).
-        let repo2 = clean_repo("e2e-126");
-        let fake_bin2 = repo2.scratch.path.join("fake bin");
-        write_executable(&fake_bin2.join("python3"), FAKE_PYTHON_SH);
-        let out2 = run_candidate_cli(
-            &repo2,
-            &fake_bin2,
-            &[],
-            &[
-                ("FAKE_BUILD_MODE", "nonexec"),
-                ("CARGO_TARGET_DIR", "build/nonexec target"),
-            ],
-        );
-        assert_eq!(out2.status.code(), Some(1));
-        let (_, receipt2) = read_single_receipt(&repo2);
-        assert_eq!(receipt2.steps[0].exit, 0);
-        assert_eq!(receipt2.steps[1].exit, 126);
-        assert_eq!(receipt2.steps[2].exit, 126);
-        assert_eq!(receipt2.steps[5].exit, 0);
-
-        // 3) Signal termination (SIGTERM = 15 -> 128 + 15 = 143) on unlocked route step.
-        let repo3 = clean_repo("e2e-route-sigterm");
-        let fake_bin3 = repo3.scratch.path.join("fake bin");
-        write_executable(&fake_bin3.join("python3"), FAKE_PYTHON_SH);
-        let out3 = run_candidate_cli(
-            &repo3,
-            &fake_bin3,
-            &[],
-            &[
-                ("FAKE_ROUTE_SIGNAL", "1"),
-                ("CARGO_TARGET_DIR", "build/sig target"),
-            ],
-        );
-        assert_eq!(out3.status.code(), Some(1));
-        let (_, receipt3) = read_single_receipt(&repo3);
-        assert_eq!(receipt3.steps[0].exit, 0);
-        assert_eq!(receipt3.steps[1].exit, 143);
-        assert_eq!(receipt3.steps[2].exit, 0);
-        assert_eq!(receipt3.steps[5].exit, 0);
-        assert!(
-            receipt3
-                .failures
-                .contains(&"step route exited 143".to_owned())
-        );
-
-        // 4) Signal termination (SIGTERM = 15 -> 143) on locked build step.
-        let repo4 = clean_repo("e2e-build-sigterm");
-        let fake_bin4 = repo4.scratch.path.join("fake bin");
-        write_executable(&fake_bin4.join("python3"), FAKE_PYTHON_SH);
-        let out4 = run_candidate_cli(
-            &repo4,
-            &fake_bin4,
-            &[],
-            &[
-                ("FAKE_BUILD_MODE", "signal"),
-                ("CARGO_TARGET_DIR", "build/sigbuild target"),
-            ],
-        );
-        assert_eq!(out4.status.code(), Some(1));
-        let (_, receipt4) = read_single_receipt(&repo4);
-        assert_eq!(receipt4.steps[0].exit, 143);
-        assert_eq!(receipt4.steps[1].exit, 127);
-        assert_eq!(receipt4.steps[5].exit, 0);
-        assert!(
-            receipt4
-                .failures
-                .contains(&"step build exited 143".to_owned())
-        );
+    psiv_gate::supervise::install().unwrap();
+    let mut output = Interrupt::default();
+    let result = candidate::run(&config, &FakeRunner::ok(), &mut output, &mut Vec::new());
+    assert!(output.sent);
+    assert!(result.is_err(), "interrupted run returned {result:?}");
+    for entry in fs::read_dir(repo.path("build/candidate")).unwrap() {
+        assert!(!entry.unwrap().path().join("receipt.json").exists());
     }
 }

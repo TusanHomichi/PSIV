@@ -207,9 +207,22 @@ fn run(command: Command, options: &Options) -> Result<bool, String> {
                 allow_dirty: options.allow_dirty,
             },
         )?;
-        let mut stdout = io::stdout().lock();
-        let mut stderr = io::stderr().lock();
-        return candidate::run(&config, &candidate::ProcessRunner, &mut stdout, &mut stderr);
+        #[cfg(target_os = "linux")]
+        {
+            psiv_gate::supervise::install()
+                .and_then(|()| psiv_gate::supervise::protect_descriptors())
+                .map_err(|error| format!("cannot supervise candidate run: {error}"))?;
+        }
+        // Keep stdout/stderr unlocked so in-process heavy-lock wait
+        // diagnostics on `BoundedWriter` never contend with a held lock.
+        let mut stdout = io::stdout();
+        let mut stderr = io::stderr();
+        let result = candidate::run(&config, &candidate::ProcessRunner, &mut stdout, &mut stderr);
+        #[cfg(target_os = "linux")]
+        {
+            psiv_gate::supervise::stop_descendants();
+        }
+        return result;
     }
     let files = repo_files(&root, &[]).map_err(|error| error.to_string())?;
     let (disasm, pack) = (options.disasm.as_deref(), options.pack.as_deref());
@@ -312,6 +325,16 @@ fn main() -> ExitCode {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
         Err(message) => {
+            #[cfg(target_os = "linux")]
+            if command == Command::Candidate
+                && let Ok(Some(signal)) = psiv_gate::supervise::stopped()
+            {
+                eprintln!(
+                    "psiv-check candidate: {} (no receipt)",
+                    psiv_gate::supervise::format_stop_reason(signal)
+                );
+                return ExitCode::from(128u8.saturating_add(signal));
+            }
             eprintln!("psiv-check: {message}");
             ExitCode::from(2)
         }

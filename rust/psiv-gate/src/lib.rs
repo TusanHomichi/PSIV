@@ -10,6 +10,7 @@
 
 #[cfg(target_os = "linux")]
 pub mod admission;
+pub mod cargo_artifacts;
 mod cleanup;
 pub mod flock;
 #[cfg(target_os = "linux")]

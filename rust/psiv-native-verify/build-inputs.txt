@@ -262,6 +262,7 @@ rust/psiv-gate/src/admission/config.rs
 rust/psiv-gate/src/admission/flock.rs
 rust/psiv-gate/src/admission/grant.rs
 rust/psiv-gate/src/admission/queue.rs
+rust/psiv-gate/src/cargo_artifacts.rs
 rust/psiv-gate/src/cleanup.rs
 rust/psiv-gate/src/flock/mod.rs
 rust/psiv-gate/src/flock/parse.rs
