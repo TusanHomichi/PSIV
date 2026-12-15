@@ -17,20 +17,21 @@
 use super::{Class, Span, opens_line, split_lines};
 
 #[derive(Debug, Clone, PartialEq)]
-enum Kind {
+pub(crate) enum Kind {
     Name(String),
     Op(String),
     /// A string literal; `plain` when it has no `b`, `f` or `t` prefix.
     Str {
         plain: bool,
+        spelling: String,
     },
     Number,
 }
 
 #[derive(Debug, Clone)]
-struct Token {
-    kind: Kind,
-    line: usize,
+pub(crate) struct Token {
+    pub(crate) kind: Kind,
+    pub(crate) line: usize,
     end_line: usize,
 }
 
@@ -111,7 +112,10 @@ impl Lexer {
         }
         let plain = !formatted && !prefix.contains('b');
         Ok(Token {
-            kind: Kind::Str { plain },
+            kind: Kind::Str {
+                plain,
+                spelling: self.chars[start..self.at - width].iter().collect(),
+            },
             line,
             end_line: self.line,
         })
@@ -350,7 +354,7 @@ impl Lexer {
     }
 }
 
-fn is_op(token: &Token, op: &str) -> bool {
+pub(crate) fn is_op(token: &Token, op: &str) -> bool {
     matches!(&token.kind, Kind::Op(found) if found == op)
 }
 
@@ -394,7 +398,7 @@ fn docstring_lines(statement: &[Token]) -> Option<(usize, usize)> {
         && open == close
         && strings
             .iter()
-            .all(|token| token.kind == Kind::Str { plain: true });
+            .all(|token| matches!(token.kind, Kind::Str { plain: true, .. }));
     plain.then(|| (statement[0].line, statement[statement.len() - 1].end_line))
 }
 
@@ -535,6 +539,16 @@ fn docstrings(lines: &[Logical]) -> Vec<(usize, usize, usize)> {
         }
     }
     found
+}
+
+/// Code tokens grouped by logical line, so a call can span physical
+/// lines and comments. String spellings exclude the surrounding quotes.
+pub(crate) fn token_lines(text: &str) -> Result<impl Iterator<Item = Vec<Token>>, String> {
+    let mut lexer = lexer(text);
+    let lines = lexer
+        .logical_lines()
+        .map_err(|_| format!("line {}: does not tokenize", lexer.line))?;
+    Ok(lines.into_iter().map(|logical| logical.tokens))
 }
 
 fn lexer(text: &str) -> Lexer {

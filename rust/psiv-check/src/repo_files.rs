@@ -257,3 +257,92 @@ pub fn ignored_paths<'a>(paths: impl IntoIterator<Item = &'a str>, root: &Path) 
     }
     found
 }
+
+/// Keep the remaining Python callers on the same change set as the Rust
+/// checks. An index-only listing misses new files. A bare test repository
+/// can start background Git maintenance during fixture cleanup (#371).
+pub(crate) fn python_git_owners(root: &Path, files: &[String]) -> Vec<String> {
+    let mut problems = Vec::new();
+    for path in files.iter().filter(|path| path.ends_with(".py")) {
+        let Some((dir, name)) = path.split_once('/') else {
+            continue;
+        };
+        let direct = !name.contains('/');
+        if !(dir == "tests" || (dir == "tools" && direct)) {
+            continue;
+        }
+        let source = match fs::read_to_string(root.join(path)) {
+            Ok(source) => source,
+            Err(error) => {
+                problems.push(format!("{path}: cannot check Git ownership: {error}"));
+                continue;
+            }
+        };
+        let test = dir == "tests" && !matches!(name, "scratch_git.py" | "test_scratch_git.py");
+        for (index, line) in source.lines().enumerate() {
+            let mut problem =
+                |message: &str| problems.push(format!("{path}:{}: {message}", index + 1));
+            if direct && path != "tools/repo_files.py" && line.contains("ls-files") {
+                problem("use tools/repo_files.py for the files in the change");
+            }
+            if dir == "tools" && line.contains("check-ignore") {
+                problem("use psiv-check for ignored paths");
+            }
+        }
+        if test && source.contains("init") {
+            match crate::lex::python::token_lines(&source) {
+                Ok(lines) => {
+                    for tokens in lines {
+                        for (index, token) in tokens.iter().enumerate() {
+                            if is_git_init(&tokens, index) {
+                                problems.push(format!(
+                                    "{path}:{}: start a test repository with tests/scratch_git.py",
+                                    token.line
+                                ));
+                            }
+                        }
+                    }
+                }
+                Err(error) => problems.push(format!("{path}: {error}")),
+            }
+        }
+    }
+    problems
+}
+
+fn is_git_init(tokens: &[crate::lex::python::Token], at: usize) -> bool {
+    use crate::lex::python::{Kind, Token, is_op};
+    fn literal(token: &Token) -> Option<&str> {
+        match &token.kind {
+            Kind::Str { spelling, .. } => Some(spelling),
+            _ => None,
+        }
+    }
+    if literal(&tokens[at]) != Some("init") {
+        return false;
+    }
+    let before = &tokens[..at];
+    // An argument to -m is a commit message, even if more options follow.
+    if at >= 2 && matches!(literal(&before[at - 2]), Some("-m" | "--message")) {
+        return false;
+    }
+
+    // Include a final argument and nested or concatenated command lists,
+    // such as git(["-C", str(repo), "init"]) and ["git"] + ["init", path].
+    if before
+        .iter()
+        .rev()
+        .take_while(|t| !is_op(t, ";"))
+        .any(|t| matches!(&t.kind, Kind::Name(name) if name == "git") || literal(t) == Some("git"))
+    {
+        return true;
+    }
+
+    // Also cover separate command tails such as ["init", "-q"] or
+    // ["init", path]. A list of ordinary labels has no command context.
+    tokens.get(at + 1).is_some_and(|t| is_op(t, ","))
+        && tokens
+            .get(at + 2)
+            .and_then(literal)
+            .is_none_or(|arg| arg.starts_with('-'))
+}
