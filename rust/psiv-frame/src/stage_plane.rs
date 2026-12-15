@@ -8,7 +8,7 @@
 //!
 //! 1. **Title** (`session.title().is_some()`): lazy [`TitleArt`] load on first
 //!    title frame, exact [`TitleSample::paint_surface`] software fade matching
-//!    [`TitleSample::frame`], wide-viewport blue backdrop returned via
+//!    `TitleSample::frame`, wide-viewport blue backdrop returned via
 //!    [`StageSyncOutcome::backdrop_rgb`], and immediate [`TitleArt`] drop on
 //!    leaving title (`TitleEntry`, reload, or invalidation).
 //! 2. **Battle** (`state.battle_active()`): draws [`PresentationState::stage`]
@@ -134,7 +134,7 @@ enum StageKey {
 /// Unified live `z = 550` stage plane (Title, Battle, or Cutscene+Text) plus
 /// lazy `z = 1` plane-A picture compositor.
 ///
-/// Reuses the exact same lower compositors and [`SceneCaches`] as
+/// Reuses the exact same lower compositors and `SceneCaches` as
 /// [`crate::software::Renderer::compose_frame`], borrows [`PresentationState`]
 /// and [`Session`] immutably (zero clock mutation), skips stationary repaints,
 /// and immediately drops title/scene residency when hidden, left or reloaded.
@@ -223,7 +223,7 @@ impl StagePlane {
         self.frame = None;
     }
 
-    /// Sets the pack-relative portrait path for [`SceneWindow`] draws in
+    /// Sets the pack-relative portrait path for [`SceneWindow`](crate::scene::window::SceneWindow) draws in
     /// synthetic/engine-free tests.
     pub fn set_scene_window_portrait_path(&mut self, path: Option<String>) {
         self.caches.set_scene_window_portrait_path(path);

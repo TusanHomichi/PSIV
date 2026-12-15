@@ -9,7 +9,7 @@
 //! body sprite for the machine. `Battle_DrawCommandIcons` branches to
 //! `Battle_DrawVehicleCommandIcons` (`ps4.asm:11058`, `11160`), which writes
 //! `SP:` and the machine's HP over the panel at `$FFFF898C`, row 19 column 6
-//! ([`readout`]).
+//! (`readout`).
 
 use psiv_data::VehiclePanelArt;
 use psiv_data::color::cram_rgb;

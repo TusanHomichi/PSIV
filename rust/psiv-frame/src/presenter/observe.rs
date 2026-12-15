@@ -725,7 +725,7 @@ impl PresentationState {
     }
 
     /// Installs a sessionless static battle fixture (`PSIV_DEBUG_BATTLE=0x88`)
-    /// onto the owned [`Stage`]. When `session` is supplied, binds the initial
+    /// onto the owned [`Stage`](crate::battle::stage::Stage). When `session` is supplied, binds the initial
     /// fixture tick (`0`) and stage to `session` for repeatable composition.
     ///
     /// # Errors

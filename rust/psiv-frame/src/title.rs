@@ -71,7 +71,7 @@ impl TitleSample {
     }
 
     /// Paints the full opaque 320×224 title frame (foreground blended over the
-    /// solid blue backdrop with exact [`Self::frame`] rounding) into `out`.
+    /// solid blue backdrop with exact `Self::frame` rounding) into `out`.
     pub fn paint_surface(self, plane: &Surface, out: &mut Surface) {
         let blue = self.blue() * 255.0;
         let opacity = self.opacity();

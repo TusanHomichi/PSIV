@@ -18,7 +18,7 @@
 //! through [`WindowLine::recolor`] (indices `1..16`, preserving alpha and
 //! mapping baked black to `live[1]`, which also keeps YES/NO choice labels on
 //! lit CRAM). The strict software compositor (`crate::software::overlays`)
-//! reuses [`recolor_surface`] and [`rasterize_recolored_quads`] while keeping
+//! reuses [`recolor_surface`] and `rasterize_recolored_quads` while keeping
 //! its own strict coverage and translucency refusals untouched.
 
 use std::collections::BTreeMap;

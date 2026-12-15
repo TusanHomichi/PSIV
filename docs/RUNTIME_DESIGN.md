@@ -38,36 +38,45 @@ The pack is a local input
 
 ### Where presentation still lives
 
-For [#886](https://github.com/TusanHomichi/PSIV/issues/886), the baseline
-after [#898](https://github.com/TusanHomichi/PSIV/pull/898) is 126 files
-and 42,981 lines under `rust/psiv-godot/src`. Count each file once by
-its main responsibility. The counts include comments, blanks and tests
-in those modules. Retail modules still contain engine plumbing.
+The [original inventory](https://github.com/TusanHomichi/PSIV/blob/65750c25/docs/RUNTIME_DESIGN.md#where-presentation-still-lives)
+counted 126 files and 42,981 lines under `rust/psiv-godot/src` at
+`d46c095a`. Of those, 17,927 lines mixed retail presentation with engine
+plumbing. By `65750c25`, both hosts used the same field, stage and window
+compositors, capture clock and tape sequencer. The Godot adapter then
+contained 75 files and 27,739 lines.
 
-| Responsibility | Files | Lines | Module roots |
+| Godot responsibility at `65750c25` | Files | Lines | Module roots |
 |---|---:|---:|---|
-| Battle | 20 | 6,399 | `battle` |
-| Camp | 9 | 2,155 | `camp` |
-| Cutscenes | 15 | 3,310 | `cutscene*`, `eclipse_torch`, `temporary_sprite_asset` |
-| Field map and sprites | 4 | 1,939 | `field_map`, `field_visuals`, `view`, `rewritten_npcs` |
-| Field effects | 4 | 980 | `display`, `field_status`, `field_overlay`, `transitions` |
-| Palettes and windows | 6 | 1,018 | `cram_art*`, `window_*`, `menu_font` |
-| Other screens | 9 | 2,126 | `title`, `shop*`, `world_map`, `job_board`, `destination`, `dialogue*` |
-| Engine bridge | 28 | 9,632 | Input, audio, boot, installation, settings, saves, pack loading, hot reload, viewport, display scaling and diagnostics |
-| Player shell | 28 | 13,518 | `options_*`, `pause_ui*`, `shell_*`, `mod_ui` and `pack_setup*` |
-| Mixed dispatch | 3 | 1,904 | `lib.rs`, `runtime_events.rs` and `title_bridge.rs` |
+| Player shell | 30 | 14,662 | `mod_ui`, `options_*`, `pack_setup*`, `pause_ui*`, `shell_*`, `pillarbox`, `post_process` |
+| Platform, packs and viewport | 11 | 4,913 | `install`, `mod_boot*`, `hot_reload`, `pack_assets`, `save_dir`, `self_check`, `settings_store`, `viewport`, `smooth_camera` |
+| Layer uploads and display | 15 | 2,912 | `battle`, `cutscene/{manifest,mod}`, `field_canvas`, `stage_plane`, `window_plane`, `field_overlay`, `transitions`, `plane`, `field_status`, `field_visuals`, `display`, `retail_surface` |
+| Boot and diagnostics | 9 | 2,034 | `boot`, `debug`, `debug_config`, `tape_feed`, `field_palette_probe`, `rust_heap`, `test_support`, `named_caches`, `resident_memory` |
+| Session and audio dispatch | 5 | 1,378 | `lib`, `title_bridge`, `runtime_events`, `sound_hooks`, `cutscene/state` |
+| Audio output | 3 | 1,319 | `audio`, `audio_router`, `audio_shutdown` |
+| Input | 2 | 521 | `input`, `input_remap` |
 
-To reproduce the baseline at `d46c095a`, run
-`wc -l $(git ls-files 'rust/psiv-godot/src/*.rs')` from the repository root.
-The first seven rows cover 17,927 lines of retail presentation. Count
-`sound_hooks` in the bridge. The separate integration tests are outside
-this count.
+Count each source file once, including inline tests, comments and blank lines.
+This reads both snapshots without changing the working tree.
+
+```sh
+for rev in d46c095a 65750c25; do
+    git ls-tree -r --name-only "$rev" rust/psiv-godot/src | wc -l
+    git grep -h -e '^' "$rev" -- 'rust/psiv-godot/src/*.rs' | wc -l
+done
+```
+
+[`PresentationState`](../rust/psiv-frame/src/presenter.rs) observes each
+runtime output once. `FieldCanvas` draws the map and sprites. `StagePlane`
+composes battles, scenes, titles and credits. `WindowPlane` draws menu and
+dialogue windows. The hosts upload those layers and apply the camera,
+cover and player interface. The [software frame](scenes/SOFTWARE_FRAME.md)
+documents the strict whole-frame checks and the cases where they refuse a
+draw.
 
 Keep presentation timing tied to the session. For instance, field sprite
 animation depends on which frames run field objects, and a cutscene can
 hide or replace those objects. Drawing twice must not advance either clock.
-The [software frame](scenes/SOFTWARE_FRAME.md)
-tracks which pixels can already be checked independently. Keep the
+Keep the
 [native drivers](campaign/NATIVE_DRIVERS.md) until their replacements
 also exercise client input, rendering and persistence.
 
