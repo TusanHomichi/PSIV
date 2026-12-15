@@ -302,17 +302,66 @@ where
         });
     }
 
+    let captures = Mutex::new(BTreeMap::<String, PairCapture>::new());
+    let worker_contexts: Vec<(&DisplayLease, &PathBuf)> = leases
+        .iter()
+        .zip(projects.iter().take(effective_workers))
+        .collect();
+    let interrupted = run_group_pool(
+        groups,
+        &worker_contexts,
+        cancel,
+        |group, &(lease, project), pool_cancel| take(group, lease, project, pool_cancel),
+        |output| {
+            let mut guard = captures
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.extend(output.into_pair_captures());
+        },
+    );
+
+    if interrupted.is_some() {
+        for lease in &mut leases {
+            lease.cap_terminate_timeout(CANCEL_TERMINATE_GRACE);
+        }
+    }
+
+    release_leases(leases);
+
+    let captures = captures
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    Ok(CaptureRunResult {
+        captures,
+        workers: effective_workers,
+        capture_s: round_tenths(started.elapsed()),
+        interrupted,
+    })
+}
+
+pub(crate) fn run_group_pool<W, R, F, M>(
+    groups: &[LaunchGroup],
+    worker_contexts: &[W],
+    cancel: Option<&AtomicBool>,
+    take: F,
+    merge: M,
+) -> Option<String>
+where
+    W: Sync,
+    F: Fn(&LaunchGroup, &W, CancelFlags<'_>) -> Result<R, ExecutionError> + Sync,
+    M: Fn(R) + Sync,
+{
     let next_group = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
-    let captures = Mutex::new(BTreeMap::<String, PairCapture>::new());
     let first_interruption = Mutex::new(None::<String>);
     let pool_cancel = CancelFlags::with_pool(cancel, &stop);
 
     std::thread::scope(|scope| {
-        for (lease, project) in leases.iter().zip(projects.iter().take(effective_workers)) {
+        for context in worker_contexts {
             let next_group = &next_group;
             let stop = &stop;
-            let captures = &captures;
+            let merge = &merge;
             let first_interruption = &first_interruption;
             let take = &take;
             scope.spawn(move || {
@@ -321,13 +370,8 @@ where
                     if index >= groups.len() || pool_cancel.is_cancelled() {
                         break;
                     }
-                    match take(&groups[index], lease, project, pool_cancel) {
-                        Ok(output) => {
-                            let mut guard = captures
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            guard.extend(output.into_pair_captures());
-                        }
+                    match take(&groups[index], context, pool_cancel) {
+                        Ok(output) => merge(output),
                         Err(error) => {
                             // Publish the cause before siblings can observe cancellation.
                             record_interruption(first_interruption, error.to_string());
@@ -343,27 +387,9 @@ where
     if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
         record_interruption(&first_interruption, "interrupted".to_owned());
     }
-    if pool_cancel.is_cancelled() {
-        for lease in &mut leases {
-            lease.cap_terminate_timeout(CANCEL_TERMINATE_GRACE);
-        }
-    }
-
-    release_leases(leases);
-
-    let captures = captures
+    first_interruption
         .into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let interrupted = first_interruption
-        .into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-
-    Ok(CaptureRunResult {
-        captures,
-        workers: effective_workers,
-        capture_s: round_tenths(started.elapsed()),
-        interrupted,
-    })
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Prepare and SHA-256-verify oracle frames for `pairs` in table order.
@@ -637,6 +663,68 @@ fn inspect_capture(
     Ok((comparison, leaks))
 }
 
+pub(crate) struct PreparedPlanExecution<'a> {
+    pub(crate) prepared: Vec<PreparedPair<'a>>,
+    pub(crate) active_groups: Vec<LaunchGroup>,
+    pub(crate) scheduled_captures: usize,
+    pub(crate) executed_launches: usize,
+    pub(crate) oracle_s: f64,
+    pub(crate) oracle_interrupted: bool,
+}
+
+pub(crate) fn prepare_plan_execution<'a, F>(
+    pairs: &'a [Pair<'a>],
+    repo_root: &Path,
+    receipt_dir: &Path,
+    cancel: Option<&AtomicBool>,
+    regenerate: F,
+) -> Result<PreparedPlanExecution<'a>, ExecutionError>
+where
+    F: FnMut(&Recipe<'_>, &Path, &Path) -> Result<i32, String>,
+{
+    let (prepared, tasks, oracle_s, oracle_interrupted) =
+        prepare_oracle_frames_cancellable(pairs, repo_root, receipt_dir, cancel, regenerate)?;
+    let scheduled_captures = tasks.len();
+    let active_groups = group_tasks(&tasks).map_err(ExecutionError::Validation)?;
+    let executed_launches = if oracle_interrupted {
+        0
+    } else {
+        active_groups.len()
+    };
+    Ok(PreparedPlanExecution {
+        prepared,
+        active_groups,
+        scheduled_captures,
+        executed_launches,
+        oracle_s,
+        oracle_interrupted,
+    })
+}
+
+pub(crate) fn oracle_regenerator_for_backend(
+    repo_root: PathBuf,
+    oracle_backend: OracleBackend,
+    cancel: Option<Arc<AtomicBool>>,
+) -> impl FnMut(&Recipe<'_>, &Path, &Path) -> Result<i32, String> {
+    move |recipe, frame_path, log_path| match &oracle_backend {
+        OracleBackend::VerifyOnly => Err(format!(
+            "missing oracle frame {} (oracle regeneration disabled)",
+            frame_path.display()
+        )),
+        OracleBackend::HostCommand { binary, timeout } => {
+            regenerate_oracle_with_command_cancellable(
+                binary,
+                &repo_root,
+                *timeout,
+                recipe,
+                frame_path,
+                log_path,
+                cancel.as_deref(),
+            )
+        }
+    }
+}
+
 /// Execute a validated [`CertificationPlan`] end to end using `config.oracle`.
 pub fn execute_plan(
     plan: &CertificationPlan<'_>,
@@ -644,32 +732,12 @@ pub fn execute_plan(
     godot: &GodotExecutable,
     config: &ExecutionConfig,
 ) -> Result<ExecutionOutcome, ExecutionError> {
-    let repo_root = config.repo_root.clone();
-    let oracle_backend = config.oracle.clone();
-    let cancel = config.cancel.clone();
-    execute_plan_with_oracle(
-        plan,
-        run_root,
-        godot,
-        config,
-        move |recipe, frame_path, log_path| match &oracle_backend {
-            OracleBackend::VerifyOnly => Err(format!(
-                "missing oracle frame {} (oracle regeneration disabled)",
-                frame_path.display()
-            )),
-            OracleBackend::HostCommand { binary, timeout } => {
-                regenerate_oracle_with_command_cancellable(
-                    binary,
-                    &repo_root,
-                    *timeout,
-                    recipe,
-                    frame_path,
-                    log_path,
-                    cancel.as_deref(),
-                )
-            }
-        },
-    )
+    let regenerate = oracle_regenerator_for_backend(
+        config.repo_root.clone(),
+        config.oracle.clone(),
+        config.cancel.clone(),
+    );
+    execute_plan_with_oracle(plan, run_root, godot, config, regenerate)
 }
 
 /// Execute a validated [`CertificationPlan`] end to end with a caller-supplied
@@ -699,22 +767,15 @@ where
         display_provider = display_provider.with_cancel(Arc::clone(cancel));
     }
 
-    let (prepared, tasks, oracle_s, oracle_interrupted) = prepare_oracle_frames_cancellable(
+    let prep = prepare_plan_execution(
         &plan.pairs,
         &config.repo_root,
         &config.receipt_dir,
         config.cancel.as_deref(),
         regenerate,
     )?;
-    let scheduled_captures = tasks.len();
-    let active_groups = group_tasks(&tasks).map_err(ExecutionError::Validation)?;
-    let executed_launches = if oracle_interrupted {
-        0
-    } else {
-        active_groups.len()
-    };
 
-    let capture_run = if oracle_interrupted {
+    let capture_run = if prep.oracle_interrupted {
         CaptureRunResult {
             captures: BTreeMap::new(),
             workers: 0,
@@ -723,7 +784,7 @@ where
         }
     } else {
         run_capture_groups_cancellable(
-            &active_groups,
+            &prep.active_groups,
             config.workers,
             &run_root.projects,
             &config.receipt_dir,
@@ -755,7 +816,7 @@ where
         && matches!(config.compare, CompareBackend::InProcess)
         && matches!(config.exit_leaks, ExitLeakBackend::InProcess);
     let (verdicts, eval_interrupted) = evaluate_prepared_pairs_cancellable(
-        &prepared,
+        &prep.prepared,
         &capture_run.captures,
         &config.compare,
         &config.exit_leaks,
@@ -769,12 +830,12 @@ where
     Ok(ExecutionOutcome {
         verdicts,
         planned_launches,
-        executed_launches,
+        executed_launches: prep.executed_launches,
         workers: capture_run.workers,
-        oracle_s,
+        oracle_s: prep.oracle_s,
         capture_s: capture_run.capture_s,
         completed_captures,
-        scheduled_captures,
+        scheduled_captures: prep.scheduled_captures,
         interrupted: capture_run.interrupted.or(eval_interrupted),
     })
 }

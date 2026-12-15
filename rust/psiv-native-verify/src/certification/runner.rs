@@ -46,7 +46,7 @@ pub(crate) struct CancelFlags<'a> {
 }
 
 impl<'a> CancelFlags<'a> {
-    const fn single(flag: Option<&'a AtomicBool>) -> Self {
+    pub(super) const fn single(flag: Option<&'a AtomicBool>) -> Self {
         Self {
             external: flag,
             pool: None,
@@ -323,17 +323,11 @@ pub(crate) fn capture_launch_group_with_cancel(
             }
         }
     }
-    let schedule_json = group
-        .schedule_json(&abs_receipt)
+    let schedule = group
+        .schedule_bytes(&abs_receipt)
         .map_err(ExecutionError::Validation)?;
-    let mut schedule_text =
-        serde_json::to_string_pretty(&schedule_json).map_err(|error| ExecutionError::Launch {
-            group: group.name.clone(),
-            message: format!("cannot serialize capture schedule: {error}"),
-        })?;
-    schedule_text.push('\n');
     File::create_new(&paths.schedule)
-        .and_then(|mut file| file.write_all(schedule_text.as_bytes()))
+        .and_then(|mut file| file.write_all(&schedule))
         .map_err(|error| ExecutionError::Io {
             path: Some(paths.schedule.clone()),
             message: format!("cannot write capture schedule: {error}"),
@@ -617,11 +611,12 @@ pub(crate) fn compare_capture_cancellable(
     if let Some(crop) = region {
         crop.validate().map_err(ExecutionError::Validation)?;
     }
-    let shot_bytes = fs::read(shot).map_err(|error| ExecutionError::Io {
-        path: Some(shot.to_path_buf()),
-        message: format!("cannot read capture PNG: {error}"),
-    })?;
-    let oracle_bytes = fs::read(oracle_frame)
+    let shot_bytes =
+        crate::run_root::read_regular_input(shot).map_err(|error| ExecutionError::Io {
+            path: Some(shot.to_path_buf()),
+            message: format!("cannot read capture PNG: {error}"),
+        })?;
+    let oracle_bytes = crate::run_root::read_regular_input(oracle_frame)
         .map_err(|error| ExecutionError::Oracle(format!("{}: {error}", oracle_frame.display())))?;
     verify_oracle_bytes(&oracle_bytes, oracle_sha256).map_err(ExecutionError::Oracle)?;
     let capture_sha256 = crate::sha256(&shot_bytes);
@@ -653,8 +648,10 @@ pub(crate) fn compare_capture_cancellable(
             let combined = format!("{stdout}\n{stderr}").trim().to_owned();
             if code != 0 {
                 (None, format!("presentation-rmse exited {code}: {combined}"))
-            } else if !fs::read(shot).is_ok_and(|bytes| bytes == shot_bytes)
-                || !fs::read(oracle_frame).is_ok_and(|bytes| bytes == oracle_bytes)
+            } else if !crate::run_root::read_regular_input(shot)
+                .is_ok_and(|bytes| bytes == shot_bytes)
+                || !crate::run_root::read_regular_input(oracle_frame)
+                    .is_ok_and(|bytes| bytes == oracle_bytes)
             {
                 (None, "image changed during comparison".into())
             } else if let Some(metric) = parse_rmse(&stdout)
@@ -793,7 +790,7 @@ pub(crate) fn wait_cancellable(
     wait_cancellable_flags(child, timeout, CancelFlags::single(cancel), || true)
 }
 
-fn wait_cancellable_flags(
+pub(crate) fn wait_cancellable_flags(
     child: &mut Child,
     timeout: Option<Duration>,
     cancel: CancelFlags<'_>,

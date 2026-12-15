@@ -8,6 +8,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use super::bevy::CaptureBackendKind;
 use super::flags::DEFAULT_JOBS;
 use super::schedule::validate_display_name;
 
@@ -15,9 +16,11 @@ use super::schedule::validate_display_name;
 pub const CERTIFY_USAGE: &str = "\
 usage: psiv-native-verify certify [OPTIONS]
 
-Run the certified presentation pairs: native Godot capture vs GPGX oracle frame.
+Run the certified presentation pairs: native capture vs GPGX oracle frame.
 
 Options:
+  --backend BACKEND         capture backend: godot (default) or bevy
+  --bevy-host PATH          prebuilt headless Bevy capture host executable (or PSIV_BEVY_HOST)
   --no-build                skip `cargo build -p psiv-godot -p psiv-compare -p psiv-native-verify`
   --jobs N                  capture workers, one godot slot each (default: min(3, godot slot cap))
   --only NAME [NAME ...]    run only these pairs (repeatable)
@@ -31,8 +34,8 @@ Options:
   --xvfb-bin PATH           override the Xvfb executable (default: Xvfb)
   --gate-bin PATH           override the psiv-gate lock helper (default: PSIV_GATE_BINARY / linked reservation)
   --cargo-bin PATH          override the cargo executable used for the default build
-  --compare-bin PATH        use an external presentation-rmse binary instead of in-process compare
-  --exit-leaks-bin PATH     use an external psiv-exit-leaks binary instead of in-process scan
+  --compare-bin PATH        also check the in-process result with a presentation-rmse binary
+  --exit-leaks-bin PATH     also check Godot logs with a psiv-exit-leaks binary
   --root DIR                repository root directory (default: discover from working directory)
   --receipt-dir DIR         write receipt artifacts to DIR instead of build/certify/<UTC>-<sha>
   -h, --help                show this help message and exit";
@@ -88,6 +91,8 @@ pub enum OracleOption {
 /// Validated arguments for running `psiv-native-verify certify`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CertifyArgs {
+    pub backend: CaptureBackendKind,
+    pub bevy_host: Option<PathBuf>,
     pub no_build: bool,
     pub jobs: Option<usize>,
     pub only: Vec<String>,
@@ -111,6 +116,8 @@ pub struct CertifyArgs {
 impl Default for CertifyArgs {
     fn default() -> Self {
         Self {
+            backend: CaptureBackendKind::Godot,
+            bevy_host: None,
             no_build: false,
             jobs: None,
             only: Vec::new(),
@@ -154,6 +161,14 @@ impl CertifyArgs {
             OsString::from(jobs.to_string()),
             OsString::from(format!("--progress={}", self.progress.as_str())),
         ];
+        if self.backend != CaptureBackendKind::Godot {
+            out.push(OsString::from("--backend"));
+            out.push(OsString::from(self.backend.as_str()));
+        }
+        if let Some(bevy_host) = &self.bevy_host {
+            out.push(OsString::from("--bevy-host"));
+            out.push(bevy_host.as_os_str().to_os_string());
+        }
         if nested {
             out.push(OsString::from("--internal-lock-nested"));
         }
@@ -251,6 +266,7 @@ fn set_unique_path(
 pub fn parse_certify_args(args: &[String]) -> Result<CertifyAction, String> {
     let mut parsed = CertifyArgs::default();
     let mut list = false;
+    let mut saw_backend_flag = false;
     let mut saw_build_flag = false;
     let mut saw_progress_flag = false;
     let mut oracle_host: Option<PathBuf> = None;
@@ -267,6 +283,23 @@ pub fn parse_certify_args(args: &[String]) -> Result<CertifyAction, String> {
             _ => (arg.as_str(), None),
         };
         match flag {
+            "--backend" => {
+                if saw_backend_flag {
+                    return Err("duplicate option --backend".to_owned());
+                }
+                saw_backend_flag = true;
+                let raw = take_value(args, &mut index, "--backend", inline)?;
+                parsed.backend = CaptureBackendKind::parse(raw)?;
+            }
+            "--bevy-host" => {
+                set_unique_path(
+                    args,
+                    &mut index,
+                    "--bevy-host",
+                    inline,
+                    &mut parsed.bevy_host,
+                )?;
+            }
             "--list" => {
                 if inline.is_some() {
                     return Err("--list does not take a value".to_owned());
@@ -451,6 +484,30 @@ pub fn parse_certify_args(args: &[String]) -> Result<CertifyAction, String> {
     }
     if !parsed.displays.is_empty() && parsed.xvfb_bin.is_some() {
         return Err("--display conflicts with --xvfb-bin".to_owned());
+    }
+    match parsed.backend {
+        CaptureBackendKind::Godot => {
+            if parsed.bevy_host.is_some() {
+                return Err("--bevy-host requires --backend bevy".to_owned());
+            }
+        }
+        CaptureBackendKind::Bevy => {
+            if saw_build_flag {
+                return Err("--build conflicts with --backend bevy".to_owned());
+            }
+            if parsed.cargo_bin.is_some() {
+                return Err("--cargo-bin conflicts with --backend bevy".to_owned());
+            }
+            if !parsed.displays.is_empty() {
+                return Err("--display conflicts with --backend bevy".to_owned());
+            }
+            if parsed.xvfb_bin.is_some() {
+                return Err("--xvfb-bin conflicts with --backend bevy".to_owned());
+            }
+            if parsed.exit_leaks_bin.is_some() {
+                return Err("--exit-leaks-bin conflicts with --backend bevy".to_owned());
+            }
+        }
     }
     parsed.oracle = if no_oracle_regen {
         OracleOption::VerifyOnly

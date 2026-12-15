@@ -1105,6 +1105,7 @@ dependencies = [
  "psiv-runtime",
  "psiv-testkit",
  "rustix",
+ "same-file",
  "serde",
  "serde_json",
  "signal-hook",

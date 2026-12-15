@@ -31,7 +31,8 @@ pub fn verify_oracle_file(path: &Path, expected_digest: &str) -> Result<String, 
     if !path.exists() {
         return Err(format!("missing oracle frame {}", path.display()));
     }
-    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let bytes = crate::run_root::read_regular_input(path)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
     verify_oracle_bytes(&bytes, expected_digest)
 }
 
@@ -110,6 +111,26 @@ pub struct PairCaptureReport {
     pub captured: Option<CapturedPair>,
 }
 
+/// Observed execution output for one Bevy-captured pair within its launch group.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BevyCapturedPair {
+    pub host_exit: i32,
+    pub seconds: f64,
+    pub capture_group: String,
+    pub capture_sha256: Option<String>,
+    pub rgb_sha256: Option<String>,
+    pub rmse: Option<String>,
+    pub compare: Option<String>,
+    pub host_error: Option<String>,
+}
+
+/// Complete Bevy observation report handed to [`evaluate_bevy_pair`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct BevyPairCaptureReport {
+    pub oracle_error: Option<String>,
+    pub captured: Option<BevyCapturedPair>,
+}
+
 /// Final certification verdict for one pair, shaped for `certify.json`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PairVerdict {
@@ -120,9 +141,11 @@ pub struct PairVerdict {
     pub env: std::collections::BTreeMap<String, String>,
     pub region: Option<Region>,
     pub godot_exit: Option<i32>,
+    pub host_exit: Option<i32>,
     pub seconds: Option<f64>,
     pub capture_group: Option<String>,
     pub capture_sha256: Option<String>,
+    pub rgb_sha256: Option<String>,
     pub rmse: Option<String>,
     pub compare: Option<String>,
     pub exit_leaks: Option<Vec<String>>,
@@ -149,6 +172,9 @@ impl PairVerdict {
         if let Some(code) = self.godot_exit {
             object.insert("godot_exit".into(), Value::from(code));
         }
+        if let Some(code) = self.host_exit {
+            object.insert("host_exit".into(), Value::from(code));
+        }
         if let Some(seconds) = self.seconds {
             object.insert("seconds".into(), Value::from(seconds));
         }
@@ -157,6 +183,9 @@ impl PairVerdict {
         }
         if let Some(digest) = &self.capture_sha256 {
             object.insert("capture_sha256".into(), Value::String(digest.clone()));
+        }
+        if let Some(digest) = &self.rgb_sha256 {
+            object.insert("rgb_sha256".into(), Value::String(digest.clone()));
         }
         if let Some(rmse) = &self.rmse {
             object.insert("rmse".into(), Value::String(rmse.clone()));
@@ -202,9 +231,11 @@ pub fn evaluate_pair(pair: &Pair<'_>, report: &PairCaptureReport) -> Result<Pair
         env,
         region: pair.region(),
         godot_exit: None,
+        host_exit: None,
         seconds: None,
         capture_group: None,
         capture_sha256: None,
+        rgb_sha256: None,
         rmse: None,
         compare: None,
         exit_leaks: None,
@@ -258,6 +289,89 @@ pub fn evaluate_pair(pair: &Pair<'_>, report: &PairCaptureReport) -> Result<Pair
 
     verdict.pass = verdict.error.is_none()
         && verdict.capture_sha256.is_some()
+        && verdict.rmse.as_deref().is_some_and(is_exact_zero_rmse);
+    Ok(verdict)
+}
+
+/// Evaluate a pair's certification verdict for a headless Bevy host launch.
+///
+/// Shares the exact same oracle-error, interruption, digest, and exact-zero
+/// RMSE acceptance policy as [`evaluate_pair`], and fails closed on any Bevy
+/// host exit error or receipt/artifact validation failure.
+pub fn evaluate_bevy_pair(
+    pair: &Pair<'_>,
+    report: &BevyPairCaptureReport,
+) -> Result<PairVerdict, String> {
+    pair.validate()?;
+    let env = pair.env_map()?;
+    let mut verdict = PairVerdict {
+        pair: pair.name.to_owned(),
+        tick: pair.tick,
+        oracle: pair.oracle_frame.to_owned(),
+        oracle_sha256: pair.oracle_sha256.to_owned(),
+        env,
+        region: pair.region(),
+        godot_exit: None,
+        host_exit: None,
+        seconds: None,
+        capture_group: None,
+        capture_sha256: None,
+        rgb_sha256: None,
+        rmse: None,
+        compare: None,
+        exit_leaks: None,
+        error: report.oracle_error.clone(),
+        pass: false,
+    };
+
+    if verdict.error.is_none() {
+        match &report.captured {
+            None => {
+                verdict.error = Some("interrupted before its capture finished".to_owned());
+            }
+            Some(captured) => {
+                if !captured.seconds.is_finite() || captured.seconds < 0.0 {
+                    return Err(format!(
+                        "pair {} seconds must be finite and non-negative",
+                        pair.name
+                    ));
+                }
+                if captured.capture_group.is_empty() {
+                    return Err(format!(
+                        "pair {} capture_group must not be empty",
+                        pair.name
+                    ));
+                }
+                verdict.host_exit = Some(captured.host_exit);
+                verdict.seconds = Some(captured.seconds);
+                verdict.capture_group = Some(captured.capture_group.clone());
+                if let Some(host_error) = &captured.host_error {
+                    verdict.error = Some(host_error.clone());
+                } else if let Some(digest) = &captured.capture_sha256 {
+                    validate_sha256_hex(digest)?;
+                    verdict.capture_sha256 = Some(digest.clone());
+                    if let Some(rgb_digest) = &captured.rgb_sha256 {
+                        validate_sha256_hex(rgb_digest)?;
+                        verdict.rgb_sha256 = Some(rgb_digest.clone());
+                    }
+                    verdict.rmse = captured.rmse.clone();
+                    verdict.compare = captured.compare.clone();
+                } else {
+                    verdict.error = Some(format!("no capture (bevy exit {})", captured.host_exit));
+                }
+                if verdict.error.is_none() && captured.host_exit != 0 {
+                    verdict.error = Some(format!("Bevy host exited {}", captured.host_exit));
+                }
+                if verdict.error.is_none() && verdict.rgb_sha256.is_none() {
+                    verdict.error = Some("missing verified Bevy RGB24 digest".to_owned());
+                }
+            }
+        }
+    }
+
+    verdict.pass = verdict.error.is_none()
+        && verdict.capture_sha256.is_some()
+        && verdict.rgb_sha256.is_some()
         && verdict.rmse.as_deref().is_some_and(is_exact_zero_rmse);
     Ok(verdict)
 }

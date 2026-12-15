@@ -23,6 +23,19 @@ pub(crate) fn open_input(path: &Path) -> io::Result<File> {
     options.read(true).open(path)
 }
 
+/// Read from the same regular handle we checked, including after an
+/// external tool has been allowed to observe or change the file path.
+pub(crate) fn read_regular_input(path: &Path) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut file = open_input(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 /// Streaming SHA-256 hex digest of a regular file.
 pub fn sha256_file(path: &Path) -> Result<String, RunRootError> {
     let file = open_input(path)

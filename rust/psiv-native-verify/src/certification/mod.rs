@@ -9,6 +9,8 @@
 //! ported from `tools/certify.py` and `tools/certify_workers.py`.
 
 pub mod admission;
+pub mod bevy;
+pub mod bevy_execute;
 pub mod cli;
 pub mod display;
 pub mod execute;
@@ -35,6 +37,19 @@ pub use admission::{
     build_godot_lock_command, build_pdeathsig_command, build_xvfb_config_with_trampoline,
     query_godot_slots, query_heavy_lock_path, resolve_gate_admission, resolve_repo_root,
     resolve_tool, run_pdeathsig_trampoline,
+};
+pub use bevy::{
+    BEVY_BACKEND_NAME, BEVY_HOST_ENV, BEVY_LIVE_PLANES_PATH, BEVY_REQUIRED_ADAPTER_BACKEND,
+    BEVY_REQUIRED_ADAPTER_DEVICE_TYPE, BEVY_STRIPPED_INHERITED_ENV_KEYS, BevyAdapterReceipt,
+    BevyCaptureReceipt, BevyGroupLaunchOutput, BevyGroupProvenance, BevyHostReceipt,
+    BevyLaunchRequest, BevyPairCapture, BevyReceiptProvenance, CaptureBackendKind,
+    ValidatedBevyCapture, ValidatedBevyReceipt, build_bevy_launch_env, capture_bevy_launch_group,
+    capture_bevy_launch_group_cancellable, capture_bevy_launch_group_supervised, resolve_bevy_host,
+    resolve_runtime_pack, validate_bevy_host_receipt,
+};
+pub use bevy_execute::{
+    BevyCaptureRunResult, BevyExecutionConfig, BevyExecutionOutcome, evaluate_bevy_prepared_pairs,
+    execute_bevy_plan, execute_bevy_plan_with_oracle, run_bevy_capture_groups_with,
 };
 pub use cli::{
     CERTIFY_USAGE, CertifyAction, CertifyArgs, OracleOption, ProgressMode, parse_certify_args,
@@ -81,12 +96,13 @@ pub use types::{
     validate_pairs, validate_sha256_hex,
 };
 pub use verify::{
-    CapturedPair, EXACT_ZERO_RMSE, PairCaptureReport, PairVerdict, evaluate_pair,
-    is_exact_zero_rmse, parse_rmse, resolve_oracle_frame, verify_oracle_bytes, verify_oracle_file,
+    BevyCapturedPair, BevyPairCaptureReport, CapturedPair, EXACT_ZERO_RMSE, PairCaptureReport,
+    PairVerdict, evaluate_bevy_pair, evaluate_pair, is_exact_zero_rmse, parse_rmse,
+    resolve_oracle_frame, verify_oracle_bytes, verify_oracle_file,
 };
 
 /// A validated certification plan pairing selected pairs, bundled capture flags,
-/// and their scheduled Godot launch groups.
+/// and their scheduled launch groups for either host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CertificationPlan<'a> {
     pub pairs: Vec<Pair<'a>>,

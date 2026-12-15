@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 use std::sync::Arc;
@@ -29,6 +29,8 @@ use super::admission::{
     resolve_explicit_oracle_host, resolve_gate_admission, resolve_repo_root, resolve_tool,
     run_admitted_extension_build, run_admitted_godot_handoff, verifier_path,
 };
+use super::bevy::{BEVY_HOST_ENV, CaptureBackendKind, resolve_bevy_host, resolve_runtime_pack};
+use super::bevy_execute::run_locked_bevy_capture;
 use super::cli::{
     CERTIFY_USAGE, CertifyAction, CertifyArgs, OracleOption, ProgressMode, parse_certify_args,
 };
@@ -37,15 +39,18 @@ use super::display::CANCEL_TERMINATE_GRACE;
 use super::display::DisplayMode;
 use super::execute::{ExecutionConfig, ExecutionOutcome, execute_plan_with_oracle};
 use super::plan::{PAIRS, list_line, select_pairs};
-use super::provenance::{
-    CertifyReceipt, collect_git_provenance, display_path, receipt_dir, write_receipt,
-};
+use super::provenance::{GitProvenance, collect_git_provenance, display_path, receipt_dir};
 use super::runner::{
     CompareBackend, ExitLeakBackend, LaunchTimeout, regenerate_oracle_with_command_cancellable,
     run_host_invocation_cancellable,
 };
 use super::schedule::resolve_held_workers;
-use super::verify::{PairCaptureReport, evaluate_pair};
+use super::types::Recipe;
+
+mod finish;
+pub(super) use finish::{
+    CertifyFinishContext, ReceiptTarget, finish_certify_run, interrupted_outcome,
+};
 
 const EXIT_OK: u8 = 0;
 const EXIT_FAIL: u8 = 1;
@@ -219,21 +224,21 @@ pub(crate) fn exit_status_u8(status: std::process::ExitStatus) -> u8 {
     }
 }
 
-fn emit_line(mode: ProgressMode, verbose_only: bool, line: &str) {
+pub(super) fn emit_line(mode: ProgressMode, verbose_only: bool, line: &str) {
     let show = match mode {
         ProgressMode::Quiet => false,
         ProgressMode::Plain => !verbose_only,
         ProgressMode::Verbose => true,
     };
     if show {
-        let mut out = io::stdout().lock();
+        let mut out = crate::output::stdout();
         let _ = writeln!(out, "{line}");
         let _ = out.flush();
     }
 }
 
-fn refuse(message: &str) -> u8 {
-    let mut err = io::stderr().lock();
+pub(super) fn refuse(message: &str) -> u8 {
+    let mut err = crate::output::stderr();
     let _ = writeln!(err, "certify: refused, {message}");
     let _ = err.flush();
     EXIT_REFUSED
@@ -249,12 +254,12 @@ fn run_list(only: &[String]) -> u8 {
             Err(error) => return refuse(&error),
         }
     };
-    let mut out = io::stdout().lock();
+    let mut out = crate::output::stdout();
     for pair in &selected {
         match list_line(pair) {
             Ok(line) => {
                 if let Err(error) = writeln!(out, "{line}") {
-                    let _ = writeln!(io::stderr(), "certify: write error: {error}");
+                    let _ = writeln!(crate::output::stderr(), "certify: write error: {error}");
                     return EXIT_FAIL;
                 }
             }
@@ -272,19 +277,27 @@ struct ResolvedBackends {
     xvfb_bin: Option<PathBuf>,
 }
 
-fn validate_optional_backends(
+pub(super) fn validate_common_backends(
     args: &CertifyArgs,
     env: &BTreeMap<String, String>,
-) -> Result<ResolvedBackends, String> {
+) -> Result<(CompareBackend, Option<PathBuf>), String> {
     let compare = match &args.compare_bin {
         Some(path) => CompareBackend::Command(require_executable_path(path, "--compare-bin")?),
         None => CompareBackend::InProcess,
     };
+    let oracle_host = resolve_explicit_oracle_host(&args.oracle, env)?;
+    Ok((compare, oracle_host))
+}
+
+fn validate_optional_backends(
+    args: &CertifyArgs,
+    env: &BTreeMap<String, String>,
+) -> Result<ResolvedBackends, String> {
+    let (compare, oracle_host) = validate_common_backends(args, env)?;
     let exit_leaks = match &args.exit_leaks_bin {
         Some(path) => ExitLeakBackend::Command(require_executable_path(path, "--exit-leaks-bin")?),
         None => ExitLeakBackend::InProcess,
     };
-    let oracle_host = resolve_explicit_oracle_host(&args.oracle, env)?;
     let xvfb_bin = if args.displays.is_empty() {
         Some(resolve_tool(
             args.xvfb_bin.as_deref(),
@@ -315,6 +328,7 @@ fn absolutize_opt(path: Option<&Path>) -> Result<Option<PathBuf>, String> {
 fn absolutize_args(args: &CertifyArgs) -> Result<CertifyArgs, String> {
     let mut out = args.clone();
     out.receipt_dir = absolutize_opt(args.receipt_dir.as_deref())?;
+    out.bevy_host = absolutize_opt(args.bevy_host.as_deref())?;
     out.gate_bin = absolutize_opt(args.gate_bin.as_deref())?;
     out.cargo_bin = absolutize_opt(args.cargo_bin.as_deref())?;
     out.xvfb_bin = absolutize_opt(args.xvfb_bin.as_deref())?;
@@ -381,15 +395,36 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
         Err(error) => return refuse(&error),
     };
 
-    // Preflight Godot and tool overrides before acquiring any lock.
-    let godot_env = GodotEnv::from_process();
-    let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
-        Ok(godot) => godot,
-        Err(error) => return refuse(&error.to_string()),
+    // Pin the executable in the caller's directory before the worker changes cwd.
+    let pinned_host = match args.backend {
+        CaptureBackendKind::Godot => {
+            let godot_env = GodotEnv::from_process();
+            let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
+                Ok(godot) => godot,
+                Err(error) => return refuse(&error.to_string()),
+            };
+            if let Err(error) = validate_optional_backends(args, &env) {
+                return refuse(&error);
+            }
+            (
+                crate::godot::ENV.to_owned(),
+                godot.path().as_os_str().to_os_string(),
+            )
+        }
+        CaptureBackendKind::Bevy => {
+            let host = match resolve_bevy_host(args.bevy_host.as_deref(), &env) {
+                Ok(host) => host,
+                Err(error) => return refuse(&error),
+            };
+            if let Err(error) = resolve_runtime_pack(&root) {
+                return refuse(&error);
+            }
+            if let Err(error) = validate_common_backends(args, &env) {
+                return refuse(&error);
+            }
+            (BEVY_HOST_ENV.to_owned(), host.into_os_string())
+        }
     };
-    if let Err(error) = validate_optional_backends(args, &env) {
-        return refuse(&error);
-    }
 
     let gate = match resolve_gate_admission(args.gate_bin.as_deref(), &env) {
         Ok(gate) => gate,
@@ -435,7 +470,7 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
         ));
     }
 
-    let cargo_bin = if !args.no_build {
+    let cargo_bin = if args.backend == CaptureBackendKind::Godot && !args.no_build {
         let manifest = root.join("rust/Cargo.toml");
         if !manifest.is_file() {
             return refuse(&format!(
@@ -487,25 +522,32 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
     }
 
     let mut args = (*args).clone();
-    let destination = match ReceiptDirectory::select(&mut args.receipt_dir, || {
-        receipt_dir(&root, &collect_git_provenance(&root), SystemTime::now())
+    if let super::admission::GateAdmission::External(path) = &gate {
+        args.gate_bin = Some(path.clone());
+    }
+    let destination = match ReceiptDirectory::try_select(&mut args.receipt_dir, || {
+        let path = receipt_dir(&root, &collect_git_provenance(&root), SystemTime::now());
+        match args.backend {
+            CaptureBackendKind::Godot => Ok(path),
+            CaptureBackendKind::Bevy => {
+                let pack = resolve_runtime_pack(&root)?;
+                super::bevy::default_destination(&root, &pack, &path)
+            }
+        }
     }) {
         Ok(destination) => destination,
         Err(error) => return refuse(&error),
     };
     let receipt_path = destination.file("certify.json");
     let worker_receipt = WorkerReceipt::new(receipt_path, |report| {
-        report["pairs"].as_array().is_some_and(|pairs| {
-            pairs.len() == plan.pairs.len() && pairs.iter().all(|pair| pair["pass"] == true)
-        })
+        report["backend"] == args.backend.as_str()
+            && report["interrupted"].is_null()
+            && report["pairs"].as_array().is_some_and(|pairs| {
+                pairs.len() == plan.pairs.len() && pairs.iter().all(|pair| pair["pass"] == true)
+            })
     });
     let inner_args = args.to_internal_capture_args(&root, jobs, already_held);
-    // The pinned probe resolved this path relative to the original caller.
-    // The inner capture runs from the project root and must launch the same editor.
-    let mut extra_env = vec![(
-        crate::godot::ENV.to_owned(),
-        godot.path().as_os_str().to_os_string(),
-    )];
+    let mut extra_env = vec![pinned_host];
     if let Some(raw_host) = env.get(ORACLE_HOST_ENV).filter(|v| !v.trim().is_empty()) {
         let host_path = Path::new(raw_host.trim());
         if !host_path.is_absolute()
@@ -527,6 +569,20 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
         AdmissionOutcome::Exit(code) => code,
         AdmissionOutcome::Refused(error) => refuse(&error),
     }
+}
+
+pub(crate) struct LockedCaptureContext<'a> {
+    pub args: &'a CertifyArgs,
+    pub plan: &'a CertificationPlan<'a>,
+    pub root: &'a Path,
+    pub env: &'a BTreeMap<String, String>,
+    pub cancel: Option<Arc<AtomicBool>>,
+    pub lock_class: &'a str,
+    pub lock_path: &'a str,
+    pub holding_phrase: &'a str,
+    pub jobs: usize,
+    pub provenance: GitProvenance,
+    pub receipt_target: PathBuf,
 }
 
 fn run_locked_capture(args: &CertifyArgs) -> u8 {
@@ -574,16 +630,6 @@ fn run_locked_capture(args: &CertifyArgs) -> u8 {
         Ok(root) => root,
         Err(error) => return refuse(&error),
     };
-    let godot_env = GodotEnv::from_process();
-    let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
-        Ok(godot) => godot,
-        Err(error) => return refuse(&error.to_string()),
-    };
-    let backends = match validate_optional_backends(args, &env) {
-        Ok(backends) => backends,
-        Err(error) => return refuse(&error),
-    };
-
     let launches = plan.groups.len();
     let requested_jobs = args.jobs.unwrap_or(launches.max(1));
     let effective_held_slots = held_slots.unwrap_or(requested_jobs);
@@ -601,19 +647,52 @@ fn run_locked_capture(args: &CertifyArgs) -> u8 {
     if let Some(sig) = stopped_signal() {
         return signal_exit_code(sig);
     }
-    let receipt = args
+    let receipt_target = args
         .receipt_dir
         .clone()
         .unwrap_or_else(|| receipt_dir(&root, &provenance, SystemTime::now()));
-    if let Err(error) = fs::create_dir_all(&receipt) {
-        return refuse(&format!("cannot create {}: {error}", receipt.display()));
-    }
-
     let holding_phrase = if args.internal_lock_nested {
         "under the holder of"
     } else {
         "holding"
     };
+
+    if args.backend == CaptureBackendKind::Bevy {
+        if let Err(error) =
+            super::admission::verify_godot_handoff(args.gate_bin.as_deref(), &root, &env)
+        {
+            return refuse(&error);
+        }
+        return run_locked_bevy_capture(LockedCaptureContext {
+            args,
+            plan: &plan,
+            root: &root,
+            env: &env,
+            cancel,
+            lock_class: &lock_class,
+            lock_path: &lock_path,
+            holding_phrase,
+            jobs,
+            provenance,
+            receipt_target,
+        });
+    }
+
+    let godot_env = GodotEnv::from_process();
+    let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
+        Ok(godot) => godot,
+        Err(error) => return refuse(&error.to_string()),
+    };
+    let backends = match validate_optional_backends(args, &env) {
+        Ok(backends) => backends,
+        Err(error) => return refuse(&error),
+    };
+
+    let receipt = receipt_target;
+    if let Err(error) = fs::create_dir_all(&receipt) {
+        return refuse(&format!("cannot create {}: {error}", receipt.display()));
+    }
+
     emit_line(
         args.progress,
         false,
@@ -683,64 +762,17 @@ fn run_locked_capture(args: &CertifyArgs) -> u8 {
         exec_config = exec_config.with_cancel(Arc::clone(flag));
     }
 
-    let oracle_timeout: Option<Duration> = args.oracle_timeout;
-    let oracle_verify_only = matches!(args.oracle, OracleOption::VerifyOnly);
-    let explicit_oracle_host = backends.oracle_host;
-    let mut cached_verified_host: Option<HostBinary> = None;
-    let oracle_cancel = cancel.clone();
-
-    let exec_result = execute_plan_with_oracle(
-        &plan,
-        &run_root,
-        &godot,
-        &exec_config,
-        |recipe, frame_path, log_path| {
-            if oracle_verify_only {
-                return Err(format!(
-                    "missing oracle frame {} (oracle regeneration disabled)",
-                    frame_path.display()
-                ));
-            }
-            if let Some(host) = &explicit_oracle_host {
-                return regenerate_oracle_with_command_cancellable(
-                    host,
-                    &root,
-                    oracle_timeout,
-                    recipe,
-                    frame_path,
-                    log_path,
-                    oracle_cancel.as_deref(),
-                );
-            }
-            let out_dir = frame_path.parent().ok_or_else(|| {
-                format!(
-                    "oracle frame {} has no parent directory",
-                    frame_path.display()
-                )
-            })?;
-            let request = build_certify_frame_dump(&root, recipe, out_dir)?;
-            let host = match &mut cached_verified_host {
-                Some(host) => host,
-                slot @ None => slot.insert(ensure_oracle_host_lazy(
-                    &root,
-                    &env,
-                    oracle_cancel.as_deref(),
-                )?),
-            };
-            let invocation = host
-                .prepare_frame_dump(&request.to_frame_dump_request())
-                .map_err(|error| error.to_string())?;
-            fs::create_dir_all(out_dir)
-                .map_err(|error| format!("cannot create {}: {error}", out_dir.display()))?;
-            run_host_invocation_cancellable(
-                &invocation,
-                &root,
-                oracle_timeout,
-                log_path,
-                oracle_cancel.as_deref(),
-            )
-        },
+    let mut regenerate = make_oracle_regenerator(
+        &root,
+        &env,
+        matches!(args.oracle, OracleOption::VerifyOnly),
+        backends.oracle_host,
+        args.oracle_timeout,
+        cancel.clone(),
     );
+
+    let exec_result =
+        execute_plan_with_oracle(&plan, &run_root, &godot, &exec_config, &mut regenerate);
 
     // Ensure zero Godot, timeout, Xvfb, oracle host, or detached descendants
     // outlive this run before releasing the run root or writing certify.json.
@@ -751,31 +783,7 @@ fn run_locked_capture(args: &CertifyArgs) -> u8 {
         Ok(outcome) => outcome,
         Err(error) => {
             if let Some(sig) = stop_sig {
-                let verdicts = plan
-                    .pairs
-                    .iter()
-                    .filter_map(|pair| {
-                        evaluate_pair(
-                            pair,
-                            &PairCaptureReport {
-                                oracle_error: None,
-                                captured: None,
-                            },
-                        )
-                        .ok()
-                    })
-                    .collect();
-                ExecutionOutcome {
-                    verdicts,
-                    planned_launches: launches,
-                    executed_launches: 0,
-                    workers: 0,
-                    oracle_s: 0.0,
-                    capture_s: 0.0,
-                    completed_captures: 0,
-                    scheduled_captures: plan.pairs.len(),
-                    interrupted: Some(format_stop_signal(sig)),
-                }
+                interrupted_outcome(&plan, launches, sig)
             } else {
                 let _ = guard.release_now();
                 return refuse(&error.to_string());
@@ -785,101 +793,86 @@ fn run_locked_capture(args: &CertifyArgs) -> u8 {
 
     if let Err(error) = guard.release_now() {
         if let Some(sig) = stop_sig {
-            let _ = writeln!(io::stderr(), "certify: cannot release run root: {error}");
+            let _ = writeln!(
+                crate::output::stderr(),
+                "certify: cannot release run root: {error}"
+            );
             return signal_exit_code(sig);
         }
         return refuse(&format!("cannot release run root: {error}"));
     }
 
-    emit_line(
-        args.progress,
-        true,
-        &format!(
-            "certify: [oracle] prepared {}/{} pairs ({} s)",
-            outcome.scheduled_captures,
-            plan.pairs.len(),
-            outcome.oracle_s
-        ),
-    );
-    emit_line(
-        args.progress,
-        true,
-        &format!(
-            "certify: [captures] completed {}/{} captures in {} launch(es) ({} s)",
-            outcome.completed_captures,
-            outcome.scheduled_captures,
-            outcome.executed_launches,
-            outcome.capture_s
-        ),
-    );
+    finish_certify_run(
+        CertifyFinishContext {
+            progress: args.progress,
+            root: &root,
+            receipt: ReceiptTarget::Godot(&receipt),
+            plan: &plan,
+            jobs,
+            provenance,
+            backend: CaptureBackendKind::Godot,
+            run_root: Some(run_root.record.clone()),
+            bevy: None,
+            stop_sig,
+        },
+        &outcome,
+    )
+}
 
-    for verdict in &outcome.verdicts {
-        let status = if verdict.pass { "PASS" } else { "FAIL" };
-        let rmse = verdict.rmse.as_deref().unwrap_or("None");
-        let line = match &verdict.error {
-            Some(err) if !err.is_empty() => {
-                format!("{:<13} {status} rmse={rmse} {err}", verdict.pair)
-            }
-            _ => format!("{:<13} {status} rmse={rmse}", verdict.pair),
+pub(super) fn make_oracle_regenerator<'a>(
+    root: &'a Path,
+    env: &'a BTreeMap<String, String>,
+    verify_only: bool,
+    explicit_oracle_host: Option<PathBuf>,
+    oracle_timeout: Option<Duration>,
+    oracle_cancel: Option<Arc<AtomicBool>>,
+) -> impl FnMut(&Recipe<'_>, &Path, &Path) -> Result<i32, String> + 'a {
+    let mut cached_verified_host: Option<HostBinary> = None;
+    move |recipe, frame_path, log_path| {
+        if verify_only {
+            return Err(format!(
+                "missing oracle frame {} (oracle regeneration disabled)",
+                frame_path.display()
+            ));
+        }
+        if let Some(host) = &explicit_oracle_host {
+            return regenerate_oracle_with_command_cancellable(
+                host,
+                root,
+                oracle_timeout,
+                recipe,
+                frame_path,
+                log_path,
+                oracle_cancel.as_deref(),
+            );
+        }
+        let out_dir = frame_path.parent().ok_or_else(|| {
+            format!(
+                "oracle frame {} has no parent directory",
+                frame_path.display()
+            )
+        })?;
+        let request = build_certify_frame_dump(root, recipe, out_dir)?;
+        let host = match &mut cached_verified_host {
+            Some(host) => host,
+            slot @ None => slot.insert(ensure_oracle_host_lazy(
+                root,
+                env,
+                oracle_cancel.as_deref(),
+            )?),
         };
-        emit_line(args.progress, false, &line);
-    }
-
-    let final_stop_sig = stop_sig.or_else(stopped_signal);
-    let interrupted = match final_stop_sig {
-        Some(sig) => Some(format_stop_signal(sig)),
-        None => outcome.interrupted.clone(),
-    };
-
-    let receipt_record = CertifyReceipt {
-        git: provenance,
-        jobs,
-        launches: outcome.planned_launches,
-        oracle_s: outcome.oracle_s,
-        capture_s: outcome.capture_s,
-        interrupted: interrupted.clone(),
-        run_root: run_root.record.clone(),
-        pairs: outcome.verdicts.clone(),
-    };
-    if let Err(error) = write_receipt(&receipt, &receipt_record) {
-        let _ = writeln!(io::stderr(), "certify: {error}");
-        return match final_stop_sig {
-            Some(sig) => signal_exit_code(sig),
-            None => EXIT_FAIL,
-        };
-    }
-
-    let receipt_disp = display_path(&receipt, &root);
-    if let Some(stopped) = &interrupted {
-        emit_line(
-            args.progress,
-            false,
-            &format!(
-                "certify: interrupted ({stopped}); {}/{} captures finished; receipt={receipt_disp}",
-                outcome.completed_captures, outcome.scheduled_captures
-            ),
-        );
-        return match final_stop_sig {
-            Some(sig) => signal_exit_code(sig),
-            None => EXIT_FAIL,
-        };
-    }
-
-    let passed = outcome.passed_count();
-    let total = outcome.verdicts.len();
-    emit_line(
-        args.progress,
-        false,
-        &format!(
-            "certify: {passed}/{total} pairs at 0.000000; captures {} s in {} launch(es) on {jobs} worker(s), oracle frames {} s; receipt={receipt_disp}",
-            outcome.capture_s, outcome.planned_launches, outcome.oracle_s
-        ),
-    );
-
-    if outcome.all_passed() {
-        EXIT_OK
-    } else {
-        EXIT_FAIL
+        let invocation = host
+            .prepare_frame_dump(&request.to_frame_dump_request())
+            .map_err(|error| error.to_string())?;
+        fs::create_dir_all(out_dir)
+            .map_err(|error| format!("cannot create {}: {error}", out_dir.display()))?;
+        run_host_invocation_cancellable(
+            &invocation,
+            root,
+            oracle_timeout,
+            log_path,
+            oracle_cancel.as_deref(),
+        )
     }
 }
 
@@ -888,7 +881,7 @@ pub fn run_certify(args: &[String], handoff: HandoffMode) -> u8 {
     let action = match parse_certify_args(args) {
         Ok(action) => action,
         Err(error) => {
-            let mut err = io::stderr().lock();
+            let mut err = crate::output::stderr();
             let _ = writeln!(err, "psiv-native-verify certify: {error}");
             let _ = writeln!(err, "{CERTIFY_USAGE}");
             let _ = err.flush();
@@ -897,7 +890,7 @@ pub fn run_certify(args: &[String], handoff: HandoffMode) -> u8 {
     };
     match action {
         CertifyAction::Help => {
-            let mut out = io::stdout().lock();
+            let mut out = crate::output::stdout();
             let _ = writeln!(out, "{CERTIFY_USAGE}");
             let _ = out.flush();
             EXIT_OK

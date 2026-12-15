@@ -343,6 +343,37 @@ pack and library hashes, then each pair's capture and oracle hashes, region,
 metric, exit status and leak verdict. The two runs have separate timestamps,
 elapsed times and output paths. The gate still runs the Python driver.
 
+### Compare Bevy captures
+
+On Linux with a software Vulkan driver and the
+[Bevy development host](../DEVELOPMENT.md#bevy-development-host) dependencies,
+build both executables from the same checkout. These commands use the default
+Cargo target directories and existing local oracle frames.
+
+```bash
+python3 tools/heavy_lock.py run --class build -- \
+  cargo build --locked --manifest-path rust/Cargo.toml -p psiv-native-verify
+python3 tools/heavy_lock.py run --class build -- \
+  cargo build --locked --manifest-path bevy/Cargo.toml --bin psiv-bevy-capture
+rust/target/debug/psiv-native-verify certify --backend bevy \
+  --bevy-host "$PWD/bevy/target/debug/psiv-bevy-capture" --no-oracle-regen
+```
+
+The verifier uses the checkout's `runtime-pack` and reserves one `godot`
+slot per worker. It creates private saves for each group and launches
+the host directly, without Godot or Xvfb. Use `--only title` for one
+comparison. Omit `--no-oracle-regen` to allow regeneration from the
+existing recipes. Both backends use the same pairs, regions and pins.
+
+Check `certify.json` for the host and pack manifest digests, the adapter
+reported by each group and each capture's RGB digest. The verifier checks
+the schedule, host receipt, PNGs and state files again after the capture
+processes exit. Shots at the same tick must agree on pixels and state.
+Use a fresh directory for each run. Keep the Godot gate result alongside
+this separate development check.
+
+### Integration candidate
+
 An integration candidate is verified as a whole by `psiv-check candidate` on a
 clean tree. Bootstrap `psiv-check` into an isolated target directory under the
 `build` heavy lock, then run `psiv-check candidate` without an enclosing lock

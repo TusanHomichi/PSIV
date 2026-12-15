@@ -2,6 +2,8 @@
 //!
 //! Hermetic: no Godot, no Xvfb, no oracle host, and no local game assets.
 
+mod bevy;
+mod bevy_supervision;
 #[cfg(unix)]
 #[path = "../support/cargo_artifacts.rs"]
 mod cargo_artifacts;
@@ -12,11 +14,18 @@ mod grouping;
 mod oracle_host;
 mod pairs;
 mod plan_contract;
+#[cfg(target_os = "linux")]
+#[expect(dead_code, reason = "shared Linux replay readiness and lock helpers")]
+#[path = "../support/replay/mod.rs"]
+mod replay;
 #[expect(dead_code, reason = "shared run-root test fixture")]
 #[path = "../run_root_common/mod.rs"]
 mod run_root_common;
 #[cfg(target_os = "linux")]
 mod self_contained_admission;
+#[cfg(target_os = "linux")]
+#[path = "signals/helpers.rs"]
+mod signal_helpers;
 #[cfg(target_os = "linux")]
 mod signals;
 mod verify;
@@ -163,4 +172,16 @@ fn synthetic_certify_capture_helper() {
 #[test]
 fn detached_orphan_helper() {
     signals::run_detached_orphan_helper_if_requested();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn bevy_pdeathsig_owner_helper() {
+    bevy_supervision::run_bevy_pdeathsig_owner_helper_if_requested();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn bevy_multi_capture_helper() {
+    bevy_supervision::run_bevy_multi_capture_helper_if_requested();
 }

@@ -18,6 +18,8 @@ use super::recipes::{
 };
 use super::types::{Pair, validate_pairs};
 
+pub(super) const TITLE_ENV: &[(&str, &str)] = &[("PSIV_DEBUG_TITLE_SHOT", "1")];
+
 /// Dialogue harness variables shared by retail-paced cutscene fixtures.
 pub const SCENE_ENV: &[(&str, &str)] = &[
     ("PSIV_DEBUG_AUTOCLOSE_SCENE", "1"),
@@ -177,7 +179,7 @@ pub const PAIRS: &[Pair<'static>] = &[
     },
     Pair {
         name: "title",
-        env: &[("PSIV_DEBUG_TITLE_SHOT", "1")],
+        env: TITLE_ENV,
         tick: 480,
         oracle_frame: "oracle/frames/title/frame_450.png",
         oracle_sha256: "8cebd30d62a7b5b0c3ad634ec6efc5ab6ab62e088d6166835d447c843df18c10",

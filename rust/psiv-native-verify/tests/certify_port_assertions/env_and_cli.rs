@@ -9,10 +9,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use psiv_native_verify::certification::{
-    CaptureTask, CertificationPlan, CertifyFlags, CertifyReceipt, DisplayMode, ExecutionConfig,
-    GATE_BINARY_ENV, HEAVY_LOCK_CLASS_ENV, HEAVY_LOCK_HELD_ENV, HEAVY_LOCK_SLOTS_ENV,
-    LaunchRequest, LaunchTimeout, Pair, QUIT_MARGIN, SINGLE_SHOT_ENV_KEYS, capture_launch_group,
-    capture_timeout_s, collect_git_provenance, execute_plan, group_tasks, write_receipt,
+    CaptureBackendKind, CaptureTask, CertificationPlan, CertifyFlags, CertifyReceipt, DisplayMode,
+    ExecutionConfig, GATE_BINARY_ENV, HEAVY_LOCK_CLASS_ENV, HEAVY_LOCK_HELD_ENV,
+    HEAVY_LOCK_SLOTS_ENV, LaunchRequest, LaunchTimeout, Pair, QUIT_MARGIN, SINGLE_SHOT_ENV_KEYS,
+    capture_launch_group, capture_timeout_s, collect_git_provenance, execute_plan, group_tasks,
+    write_receipt,
 };
 use psiv_native_verify::sha256;
 use serde_json::{Value, json};
@@ -566,13 +567,15 @@ fn interrupted_and_clean_execution_receipts_and_single_godot_resolution() {
     );
 
     let clean_receipt = CertifyReceipt {
+        backend: CaptureBackendKind::Godot,
         git: collect_git_provenance(&checkout.source),
         jobs: clean.workers,
         launches: clean.planned_launches,
         oracle_s: clean.oracle_s,
         capture_s: clean.capture_s,
         interrupted: clean.interrupted.clone(),
-        run_root: run_root.record.clone(),
+        run_root: Some(run_root.record.clone()),
+        bevy: None,
         pairs: clean.verdicts.clone(),
     };
     let clean_path = write_receipt(&clean_receipt_dir, &clean_receipt).unwrap();
@@ -645,13 +648,15 @@ fn interrupted_and_clean_execution_receipts_and_single_godot_resolution() {
     );
     assert!(partial.interrupted.is_some());
     let partial_receipt = CertifyReceipt {
+        backend: CaptureBackendKind::Godot,
         git: collect_git_provenance(&checkout.source),
         jobs: partial.workers,
         launches: partial.planned_launches,
         oracle_s: partial.oracle_s,
         capture_s: partial.capture_s,
         interrupted: partial.interrupted.clone(),
-        run_root: run_root.record.clone(),
+        run_root: Some(run_root.record.clone()),
+        bevy: None,
         pairs: partial.verdicts.clone(),
     };
     let partial_path = write_receipt(&partial_receipt_dir, &partial_receipt).unwrap();
