@@ -147,16 +147,16 @@ class OnePlace(unittest.TestCase):
                 self.assertFalse(python_prepares((ROOT / name).read_text()), name)
 
         builders = {
-            "certification/orchestrate.rs": "create_run_root(",
-            "tape/runner.rs": "create_run_root(",
-            "route/runner.rs": "create_run_root(",
-            "flash_attack/runner.rs": "create_run_root(",
-            "ending/runner.rs": "create_run_root(",
-            "godot/launch.rs": "create_for_launch(",
+            "rust/psiv-native-verify/src/certification/orchestrate.rs": "create_run_root(",
+            "rust/psiv-native-verify/src/tape/runner.rs": "create_run_root(",
+            "rust/psiv-native-verify/src/route/runner.rs": "create_run_root(",
+            "rust/psiv-native-verify/src/flash_attack/runner.rs": "create_run_root(",
+            "rust/psiv-native-verify/src/ending/runner.rs": "create_run_root(",
+            "rust/psiv-native-verify/src/godot/launch.rs": "create_for_launch(",
         }
         for module, call in builders.items():
             with self.subTest(module=module):
-                self.assertIn(call, (ROOT / "rust/psiv-native-verify/src" / module).read_text())
+                self.assertIn(call, (ROOT / module).read_text())
 
     def test_negative_control_a_prepare_that_never_runs(self):
         """A commented-out, quoted or here-document prepare is text, not a
