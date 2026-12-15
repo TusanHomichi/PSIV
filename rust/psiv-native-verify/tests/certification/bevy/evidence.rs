@@ -423,6 +423,37 @@ fn generated_receipts_resolve_the_shared_build_link_without_writing_into_the_pac
 
 #[test]
 fn unchanged_schedule_bytes_through_a_link_are_not_original_evidence() {
+    require_replaced_schedule_error("ln -s '{path}.saved' '{path}'", "symlink");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn replacing_a_schedule_with_a_fifo_does_not_wait_for_a_writer() {
+    // Bound a regression even if the host exits and nobody opens the FIFO.
+    let marker = "BEVY_SCHEDULE_FIFO_CHECK";
+    if std::env::var_os(marker).is_some() {
+        require_replaced_schedule_error("mkfifo '{path}'", "not a regular file");
+        return;
+    }
+    let child = Command::new(std::env::current_exe().unwrap())
+        .env(marker, "1")
+        .args([
+            "--exact",
+            "bevy::evidence::replacing_a_schedule_with_a_fifo_does_not_wait_for_a_writer",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let output = crate::signal_helpers::wait_child_output(child);
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{output:?}"
+    );
+}
+
+fn require_replaced_schedule_error(replace: &str, reason: &str) {
     let (scratch, _root, pack) = setup_minimal_bevy_root("bevy-replaced-schedule");
     let dir = scratch.path().canonicalize().unwrap();
     let host = dir.join("host");
@@ -431,8 +462,9 @@ fn unchanged_schedule_bytes_through_a_link_are_not_original_evidence() {
     let group = &plan.groups[0];
     let path = group.paths(&receipt).schedule;
     let script = format!(
-        "#!/bin/sh\nset -eu\nmv '{path}' '{path}.saved'\nln -s '{path}.saved' '{path}'\n",
-        path = path.display()
+        "#!/bin/sh\nset -eu\nmv '{path}' '{path}.saved'\n{command}\n",
+        path = path.display(),
+        command = replace.replace("{path}", path.to_str().unwrap())
     );
     write_executable(&host, &script);
     let output = capture_bevy_launch_group(&BevyLaunchRequest {
@@ -444,13 +476,19 @@ fn unchanged_schedule_bytes_through_a_link_are_not_original_evidence() {
         timeout: LaunchTimeout::Fixed(Duration::from_secs(3)),
     })
     .unwrap();
-    assert!(path.is_symlink());
+    use std::os::unix::fs::FileTypeExt;
+    let replaced = path.symlink_metadata().unwrap().file_type();
+    assert!(if reason == "symlink" {
+        replaced.is_symlink()
+    } else {
+        replaced.is_fifo()
+    });
     assert_eq!(output.host_exit, 0);
     assert!(
         output
             .host_error
             .as_deref()
-            .is_some_and(|e| e.contains("capture schedule") && e.contains("symlink")),
+            .is_some_and(|e| e.contains("capture schedule") && e.contains(reason)),
         "{output:?}"
     );
 }

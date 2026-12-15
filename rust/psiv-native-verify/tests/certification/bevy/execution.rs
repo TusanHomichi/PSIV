@@ -256,16 +256,17 @@ fn bevy_end_to_end_cli_and_plan_preserve_regions_env_isolation_and_receipt() {
             .len(),
         64
     );
-    // A comparison can leave the images intact but replace a state file
-    // after the host has exited. Even a parseable replacement is stale.
+    // Replace both states with identical, parseable JSON after capture.
+    // They still agree at this tick, but neither matches the original bytes.
     let tampered = scratch.path().join("receipt-replaced-state");
     let compare = scratch.path().join("bin/alter-state");
     let state = tampered.join("win-a-state.json");
     write_executable(
         &compare,
         &format!(
-            "#!/bin/sh\nset -eu\nprintf ' ' >> '{}'\nprintf 'rmse=0.000000\\n'\n",
-            state.display()
+            "#!/bin/sh\nset -eu\nprintf ' ' >> '{}'\nprintf ' ' >> '{}'\nprintf 'rmse=0.000000\\n'\n",
+            state.display(),
+            tampered.join("win-b-state.json").display()
         ),
     );
     let replaced = execute_bevy_plan(
@@ -277,7 +278,12 @@ fn bevy_end_to_end_cli_and_plan_preserve_regions_env_isolation_and_receipt() {
             )),
     )
     .unwrap();
-    assert!(fs::read(state).unwrap().ends_with(b" "));
+    let replaced_state = fs::read(state).unwrap();
+    assert!(replaced_state.ends_with(b" "));
+    assert_eq!(
+        replaced_state,
+        fs::read(tampered.join("win-b-state.json")).unwrap()
+    );
     for verdict in &replaced.outcome.verdicts {
         assert_eq!(verdict.rmse.as_deref(), Some("0.000000"), "{verdict:?}");
         assert!(!verdict.pass, "{verdict:?}");

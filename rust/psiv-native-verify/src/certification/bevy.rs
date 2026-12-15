@@ -540,7 +540,10 @@ pub(crate) fn capture_bevy_launch_group_with_supervision(
 }
 
 /// Require an unaliased file before decoding or comparing an artifact.
-pub(crate) fn require_regular_non_symlink_file(path: &Path, label: &str) -> Result<(), String> {
+pub(crate) fn require_regular_non_symlink_file(
+    path: &Path,
+    label: &str,
+) -> Result<fs::Metadata, String> {
     let meta = fs::symlink_metadata(path)
         .map_err(|error| format!("missing or unreadable {label} {}: {error}", path.display()))?;
     if meta.file_type().is_symlink() {
@@ -556,7 +559,7 @@ pub(crate) fn require_regular_non_symlink_file(path: &Path, label: &str) -> Resu
     if !meta.is_file() {
         return Err(format!("{label} is not a regular file: {}", path.display()));
     }
-    Ok(())
+    Ok(meta)
 }
 
 fn validate_adapter(adapter: &BevyAdapterReceipt) -> Result<(), String> {
@@ -706,7 +709,8 @@ fn bevy_only_inherits_selectors_from_the_certification_plan() {
         ("PSIV_DEBUG_EVENT".into(), "stale".into()),
         ("VK_DRIVER_FILES".into(), "software".into()),
     ]);
-    let root = std::env::temp_dir();
+    let temp = psiv_testkit::scratch_dir("bevy-selectors");
+    let root = temp.path();
     let result = build_bevy_launch_env(
         &env,
         &BTreeMap::new(),
