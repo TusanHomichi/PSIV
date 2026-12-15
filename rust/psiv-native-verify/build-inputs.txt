@@ -542,6 +542,7 @@ rust/psiv-runtime/src/session/route.rs
 rust/psiv-runtime/src/session/saves.rs
 rust/psiv-runtime/src/session/shop.rs
 rust/psiv-runtime/src/session/start.rs
+rust/psiv-runtime/src/session/state.rs
 rust/psiv-runtime/src/session/title.rs
 rust/psiv-runtime/src/session/world_map.rs
 rust/psiv-runtime/src/shop.rs
