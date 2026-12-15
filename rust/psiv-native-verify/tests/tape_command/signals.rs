@@ -643,7 +643,7 @@ fn sigterm_with_a_full_stdout_pipe_revokes_a_passing_receipt_without_a_reader() 
     ready
         .wait_line_or_child_exit(child.child_mut(), LAUNCH_TIMEOUT)
         .expect("driver did not start");
-    assert!(crate::wait_for_file_ready(
+    assert!(crate::replay::readiness::wait_for_file_ready(
         &out.join("receipt.json"),
         LAUNCH_TIMEOUT
     ));

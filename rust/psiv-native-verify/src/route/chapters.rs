@@ -544,7 +544,9 @@ pub struct RouteSummary {
     pub chapters_total: usize,
     pub chapters_matched: usize,
     pub wall_s: f64,
-    pub native_receipt: String,
+    pub native_receipt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
     pub ordinary_save_acknowledged: Option<bool>,
     pub camp_save_acks: Option<Value>,
     pub final_pad_save_matches: Option<bool>,
@@ -577,8 +579,8 @@ impl RouteSummary {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ContinueProbeResult {
-    /// The `psiv-campaign save-probe-tape` cutter failed before replay started.
-    CutterError {
+    /// Preparing the probe or starting the tape replay failed.
+    StartError {
         chapter: String,
         pass: bool,
         error: String,
@@ -601,26 +603,26 @@ impl ContinueProbeResult {
     #[must_use]
     pub fn chapter(&self) -> &str {
         match self {
-            Self::CutterError { chapter, .. } | Self::Probed { chapter, .. } => chapter,
+            Self::StartError { chapter, .. } | Self::Probed { chapter, .. } => chapter,
         }
     }
 
     #[must_use]
     pub fn is_error(&self) -> bool {
-        matches!(self, Self::CutterError { .. })
+        matches!(self, Self::StartError { .. })
     }
 
     #[must_use]
     pub fn passed(&self) -> bool {
         match self {
-            Self::CutterError { pass, .. } | Self::Probed { pass, .. } => *pass,
+            Self::StartError { pass, .. } | Self::Probed { pass, .. } => *pass,
         }
     }
 
     #[must_use]
     pub fn source_unchanged(&self) -> bool {
         match self {
-            Self::CutterError { .. } => false,
+            Self::StartError { .. } => false,
             Self::Probed {
                 source_unchanged, ..
             } => *source_unchanged,
@@ -630,7 +632,7 @@ impl ContinueProbeResult {
     #[must_use]
     pub fn library_sha256(&self) -> Option<&str> {
         match self {
-            Self::CutterError { .. } => None,
+            Self::StartError { .. } => None,
             Self::Probed { library_sha256, .. } => library_sha256.as_deref(),
         }
     }
@@ -638,7 +640,7 @@ impl ContinueProbeResult {
     #[must_use]
     pub fn pack_sha256(&self) -> Option<&str> {
         match self {
-            Self::CutterError { .. } => None,
+            Self::StartError { .. } => None,
             Self::Probed { pack_sha256, .. } => pack_sha256.as_deref(),
         }
     }

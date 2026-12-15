@@ -332,69 +332,33 @@ fn run_locked_route(args: &RouteArgs) -> u8 {
             &config,
         );
         reap_descendants();
-        let stop_sig = stopped_signal();
-        match result {
-            Ok(mut outcome) => {
-                if let Some(sig) = stop_sig {
-                    outcome.summary.interrupt(format_stop_signal(sig));
-                    if let Err(error) = outcome.summary.to_pretty_json_line().and_then(|text| {
-                        super::chapters::write_text_atomic(&outcome.summary_path, &text)
-                    }) {
-                        let _ = writeln!(io::stderr(), "cannot record route interruption: {error}");
-                    }
-                }
-                let passed_count = outcome
-                    .summary
-                    .chapters
-                    .iter()
-                    .filter(|item| item.passed())
-                    .count();
-                let total_count = outcome.summary.chapters.len();
-                if let Some(sig) = stop_sig {
-                    let mut stdout = io::stdout().lock();
-                    let _ = writeln!(
-                        stdout,
-                        "native route: CONTINUE probes {}; {passed_count}/{total_count} chapter \
-                         saves load and re-encode identically; summary={}",
-                        format_stop_signal(sig),
-                        outcome.summary_path.display()
-                    );
-                    let _ = stdout.flush();
-                    return signal_exit_code(sig);
-                }
-                if let Some(reason) = outcome.summary.interrupted {
-                    let mut stdout = io::stdout().lock();
-                    let _ = writeln!(
-                        stdout,
-                        "native route: CONTINUE probes {reason}; {passed_count}/{total_count} \
-                         chapter saves load and re-encode identically; summary={}",
-                        outcome.summary_path.display()
-                    );
-                    let _ = stdout.flush();
-                    return EXIT_INTERRUPTED;
-                }
-                let verdict = if outcome.summary.pass { "PASS" } else { "FAIL" };
-                let mut stdout = io::stdout().lock();
-                let _ = writeln!(
-                    stdout,
-                    "native route: CONTINUE probes {verdict}; {passed_count}/{total_count} \
-                     chapter saves load and re-encode identically; summary={}",
-                    outcome.summary_path.display()
-                );
-                let _ = stdout.flush();
-                if outcome.summary.pass {
-                    EXIT_OK
-                } else {
-                    EXIT_FAIL
-                }
-            }
-            Err(error) => {
-                if let Some(sig) = stop_sig {
-                    return signal_exit_code(sig);
-                }
-                refuse_route(&error.to_string())
-            }
-        }
+        let mut outcome = match result {
+            Ok(outcome) => outcome,
+            Err(error) => return refused_replay(error),
+        };
+        let passed = outcome
+            .summary
+            .chapters
+            .iter()
+            .filter(|item| item.passed())
+            .count();
+        let total = outcome.summary.chapters.len();
+        let report = RouteReport {
+            header: "native route: CONTINUE probes ".into(),
+            detail: format!(
+                "{passed}/{total} chapter saves load and re-encode identically; summary={}",
+                outcome.summary_path.display()
+            ),
+            pass: outcome.summary.pass,
+            interrupted: outcome.summary.interrupted.clone(),
+        };
+        report.finish(&mut io::stdout().lock(), stopped_signal, |reason| {
+            outcome.summary.interrupt(reason);
+            super::chapters::write_text_atomic(
+                &outcome.summary_path,
+                &outcome.summary.to_pretty_json_line()?,
+            )
+        })
     } else {
         let result = verify_route_replay(
             args,
@@ -406,70 +370,83 @@ fn run_locked_route(args: &RouteArgs) -> u8 {
             &config,
         );
         reap_descendants();
-        let stop_sig = stopped_signal();
-        match result {
-            Ok(mut outcome) => {
-                if let Some(sig) = stop_sig {
-                    outcome.summary.interrupt(format_stop_signal(sig));
-                    if let Err(error) = outcome.summary.to_pretty_json_line().and_then(|text| {
-                        super::chapters::write_text_atomic(&outcome.summary_path, &text)
-                    }) {
-                        let _ = writeln!(io::stderr(), "cannot record route interruption: {error}");
-                    }
-                }
-                let mut stdout = io::stdout().lock();
-                if let Some(msg) = &outcome.tape_error {
-                    let _ = writeln!(stdout, "native tape: {msg}");
-                }
-                let _ = write!(stdout, "{}", outcome.table);
-                if let Some(sig) = stop_sig {
-                    let _ = writeln!(
-                        stdout,
-                        "native route: {}; {}/{} chapters match; {:.1}s; summary={}",
-                        format_stop_signal(sig),
-                        outcome.summary.chapters_matched,
-                        outcome.summary.chapters_total,
-                        outcome.wall_s,
-                        outcome.summary_path.display()
-                    );
-                    let _ = stdout.flush();
-                    return signal_exit_code(sig);
-                }
-                if let Some(reason) = outcome.summary.interrupted {
-                    let _ = writeln!(
-                        stdout,
-                        "native route: {reason}; {}/{} chapters match; {:.1}s; summary={}",
-                        outcome.summary.chapters_matched,
-                        outcome.summary.chapters_total,
-                        outcome.wall_s,
-                        outcome.summary_path.display()
-                    );
-                    let _ = stdout.flush();
-                    return EXIT_INTERRUPTED;
-                }
-                let verdict = if outcome.summary.pass { "PASS" } else { "FAIL" };
-                let _ = writeln!(
-                    stdout,
-                    "native route: {verdict}; {}/{} chapters match; {:.1}s; summary={}",
-                    outcome.summary.chapters_matched,
-                    outcome.summary.chapters_total,
-                    outcome.wall_s,
-                    outcome.summary_path.display()
-                );
-                let _ = stdout.flush();
-                if outcome.summary.pass {
-                    EXIT_OK
-                } else {
-                    EXIT_FAIL
+        let mut outcome = match result {
+            Ok(outcome) => outcome,
+            Err(error) => return refused_replay(error),
+        };
+        let diagnostic = outcome
+            .summary
+            .error
+            .as_deref()
+            .map(|msg| format!("native tape: {msg}\n"))
+            .unwrap_or_default();
+        let report = RouteReport {
+            header: format!("{diagnostic}{}native route: ", outcome.table),
+            detail: format!(
+                "{}/{} chapters match; {:.1}s; summary={}",
+                outcome.summary.chapters_matched,
+                outcome.summary.chapters_total,
+                outcome.wall_s,
+                outcome.summary_path.display()
+            ),
+            pass: outcome.summary.pass,
+            interrupted: outcome.summary.interrupted.clone(),
+        };
+        report.finish(&mut io::stdout().lock(), stopped_signal, |reason| {
+            outcome.summary.interrupt(reason);
+            super::chapters::write_text_atomic(
+                &outcome.summary_path,
+                &outcome.summary.to_pretty_json_line()?,
+            )
+        })
+    }
+}
+
+fn refused_replay(error: super::RouteError) -> u8 {
+    stopped_signal().map_or_else(|| refuse_route(&error.to_string()), signal_exit_code)
+}
+
+struct RouteReport {
+    header: String,
+    detail: String,
+    pass: bool,
+    interrupted: Option<String>,
+}
+
+impl RouteReport {
+    /// Output can block even after the runner has atomically published its
+    /// result. Sample the stop request on both sides of each flush so the
+    /// saved verdict and the process status agree.
+    fn finish(
+        self,
+        out: &mut impl Write,
+        signal: impl Fn() -> Option<u8>,
+        mut record: impl FnMut(String) -> Result<(), super::RouteError>,
+    ) -> u8 {
+        let mut stop = None;
+        let mut observe_stop = || {
+            if stop.is_none()
+                && let Some(sig) = signal()
+            {
+                stop = Some(sig);
+                if let Err(error) = record(format_stop_signal(sig)) {
+                    let _ = writeln!(io::stderr(), "cannot record route interruption: {error}");
                 }
             }
-            Err(error) => {
-                if let Some(sig) = stop_sig {
-                    return signal_exit_code(sig);
-                }
-                refuse_route(&error.to_string())
-            }
-        }
+            stop
+        };
+        observe_stop();
+        let _ = out.write_all(self.header.as_bytes());
+        let _ = out.flush();
+        let reason = observe_stop().map(format_stop_signal).or(self.interrupted);
+        let (verdict, code) = match reason.as_deref() {
+            Some(reason) => (reason, EXIT_INTERRUPTED),
+            None if self.pass => ("PASS", EXIT_OK),
+            None => ("FAIL", EXIT_FAIL),
+        };
+        let _ = writeln!(out, "{verdict}; {}", self.detail);
+        let _ = out.flush();
+        observe_stop().map_or(code, signal_exit_code)
     }
 }
 
@@ -503,6 +480,71 @@ pub fn run_route(args: &[String], handoff: HandoffMode) -> u8 {
                 }
             } else {
                 run_outer(&parsed, handoff)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    struct StopOnFlush<'a> {
+        remaining: usize,
+        signal: &'a Cell<Option<u8>>,
+        output: Vec<u8>,
+    }
+
+    impl Write for StopOnFlush<'_> {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            self.output.write(data)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.remaining = self.remaining.saturating_sub(1);
+            if self.remaining == 0 {
+                self.signal.set(Some(15));
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn stop_during_table_or_verdict_flush_invalidates_the_published_result() {
+        for stop_at in [1, 2, 3] {
+            let signal = Cell::new(None);
+            let mut writer = StopOnFlush {
+                remaining: stop_at,
+                signal: &signal,
+                output: Vec::new(),
+            };
+            let mut corrections = Vec::new();
+            let report = RouteReport {
+                header: "native route: ".into(),
+                detail: "summary=test".into(),
+                pass: true,
+                interrupted: None,
+            };
+            let code = report.finish(
+                &mut writer,
+                || signal.get(),
+                |reason| {
+                    corrections.push(reason);
+                    Ok(())
+                },
+            );
+            let output = String::from_utf8(writer.output).unwrap();
+            if stop_at <= 2 {
+                assert_eq!(code, 143);
+                assert_eq!(corrections, [format_stop_signal(15)]);
+                if stop_at == 1 {
+                    assert!(!output.contains("PASS"));
+                }
+            } else {
+                assert_eq!(code, EXIT_OK);
+                assert!(corrections.is_empty());
+                assert_eq!(output, "native route: PASS; summary=test\n");
             }
         }
     }

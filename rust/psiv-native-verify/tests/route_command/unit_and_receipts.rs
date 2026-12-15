@@ -77,6 +77,7 @@ fn make_synthetic_tape_receipt(args: &TapeArgs, spec: SyntheticReceiptSpec<'_>) 
         mapped_extension: None,
         mapped_library_matches_preflight: true,
         pack_manifest_sha256_before: pack_sha256.to_owned(),
+        launch_pack_unverified: false,
         tape_sha256_before: input_hash.clone(),
         effective_psiv_env: BTreeMap::new(),
         removed_inherited_psiv_keys: Vec::new(),
@@ -656,6 +657,8 @@ enum Mutation {
     ReplacedReport,
     ReplacedSave,
     ForeignReceipt,
+    ForeignPack,
+    Refused,
     Cancelled,
 }
 
@@ -685,10 +688,12 @@ fn replay_with_mutation(mutation: Mutation) -> Value {
             });
             match mutation {
                 Mutation::None => (),
+                Mutation::Refused => return Err(psiv_native_verify::tape::TapeError::Validation("no fresh output".into())),
                 Mutation::LostTape | Mutation::Cancelled => fs::remove_file(&tape).unwrap(),
                 Mutation::ReplacedTape => fs::write(&tape, b"different tape").unwrap(),
                 Mutation::ReplacedReport => fs::write(fx.run_dir.join("report.json"), b"{}").unwrap(),
                 Mutation::ReplacedSave => fs::write(&loaded.chapters[0].save, b"other").unwrap(),
+                Mutation::ForeignPack => result.receipt.run_root.pack_sha256 = Some(sha256(b"foreign launch")),
                 Mutation::ForeignReceipt => {
                     let foreign = sha256(b"another tape");
                     result.receipt.tape_sha256_before = foreign.clone();
@@ -713,6 +718,7 @@ fn route_receipt_cannot_certify_deleted_changed_or_foreign_inputs() {
         Mutation::LostTape,
         Mutation::ReplacedTape,
         Mutation::ForeignReceipt,
+        Mutation::ForeignPack,
         Mutation::ReplacedReport,
         Mutation::ReplacedSave,
     ] {
@@ -769,5 +775,71 @@ fn continue_rejects_nonempty_tapes_and_sources_substituted_after_preflight() {
         .unwrap();
         assert!(!outcome.summary.pass);
         assert!(outcome.summary.chapters[0].is_error());
+    }
+}
+
+#[test]
+fn route_refusals_persist_in_the_summary_without_an_invented_receipt() {
+    let summary = replay_with_mutation(Mutation::Refused);
+    assert_eq!(summary["pass"], false);
+    assert_eq!(summary["error"], "no fresh output");
+    assert!(summary["native_receipt"].is_null());
+}
+
+#[test]
+fn probe_verifies_the_pack_in_the_inner_run_root_and_keeps_startup_errors() {
+    let fx = RouteFixture::new("route-probe-inner-manifest");
+    let config = config_for(&fx);
+    let loaded = load_chapters(&fx.run_dir, Some("academy")).unwrap();
+    let library = psiv_native_verify::run_root::sha256_file(&fx.checkout.library).unwrap();
+    let pack = psiv_native_verify::tape::evidence::pack_manifest_sha256(&fx.pack).unwrap();
+    let slot = sha256(b"save-0");
+    for variant in ["clean", "swapped", "refused"] {
+        let out = fx.checkout.dir.join(variant);
+        fs::create_dir(&out).unwrap();
+        let args = RouteArgs::new(&fx.run_dir, &out);
+        let mut cut = write_probe;
+        let result = run_continue_probes_with_hooks(
+            &loaded,
+            &out,
+            &mut ProbeCutter::Hook(&mut cut),
+            &fx.pack,
+            &args,
+            &config,
+            |input, _| {
+                if variant == "refused" {
+                    return Err(psiv_native_verify::tape::TapeError::Validation(
+                        "output directory already exists".into(),
+                    ));
+                }
+                let mut probe = make_synthetic_tape_receipt(
+                    input,
+                    SyntheticReceiptSpec {
+                        pass: true,
+                        library_sha256: &library,
+                        pack_sha256: &pack,
+                        source_before: Some(&slot),
+                        source_after: Some(&slot),
+                        snapshot_sha256: Some(&slot),
+                        native_report: Some(json!({"result":"pass"})),
+                    },
+                );
+                if variant == "swapped" {
+                    probe.receipt.run_root.pack_sha256 = Some(sha256(b"other launch manifest"));
+                }
+                Ok(probe)
+            },
+        )
+        .unwrap();
+        let summary = read_json(&result.summary_path);
+        assert_eq!(summary["pass"], variant == "clean", "{variant}");
+        let row = &summary["chapters"][0];
+        if variant == "refused" {
+            assert_eq!(row["error"], "output directory already exists");
+            assert!(row.get("receipt").is_none());
+        } else {
+            assert_eq!(summary["one_pack"], variant == "clean");
+            assert_eq!(row["pass"], variant == "clean");
+        }
     }
 }

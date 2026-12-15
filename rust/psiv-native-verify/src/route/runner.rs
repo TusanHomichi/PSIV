@@ -55,7 +55,6 @@ pub struct RouteReplayOutcome {
     pub table: String,
     pub summary_path: PathBuf,
     pub wall_s: f64,
-    pub tape_error: Option<String>,
 }
 
 /// Completed outcome of `--continue-probes`.
@@ -226,8 +225,7 @@ where
                 (false, partial, None, Some(stop))
             }
             Err(TapeError::Validation(msg) | TapeError::Runtime(msg)) => {
-                let partial = read_tape_receipt(&receipt_path);
-                (false, partial, Some(msg), None)
+                (false, None, Some(msg), None)
             }
         };
     let wall_s = started.elapsed().as_secs_f64();
@@ -246,6 +244,7 @@ where
     let stable = tape_sha256.as_ref() == Some(&loaded.tape_sha256)
         && tape_receipt.as_ref().is_some_and(|receipt| {
             receipt.identity_stable
+                && receipt.verified_pack_digest().is_some()
                 && receipt.tape_sha256_before == loaded.tape_sha256
                 && receipt.tape_sha256 == tape_sha256
                 && receipt.checkpoint_saves_stable
@@ -299,7 +298,12 @@ where
         chapters_total: loaded.chapters.len(),
         chapters_matched: receipts.iter().filter(|item| item.matched).count(),
         wall_s: wall_rounded,
-        native_receipt: path_utf8(&receipt_path).map_err(|e| RouteError::new(e.to_string()))?,
+        native_receipt: tape_receipt
+            .as_ref()
+            .map(|_| path_utf8(&receipt_path))
+            .transpose()
+            .map_err(|e| RouteError::new(e.to_string()))?,
+        error: tape_error,
         ordinary_save_acknowledged: tape_receipt.as_ref().map(|r| r.ordinary_save_acknowledged),
         camp_save_acks: native
             .and_then(|value| value.get("camp_save_acks"))
@@ -315,7 +319,7 @@ where
             .map(|ext| ext.sha256.clone()),
         pack_manifest_sha256: tape_receipt
             .as_ref()
-            .and_then(|r| r.pack_manifest_sha256.clone()),
+            .and_then(|r| r.verified_pack_digest().map(str::to_owned)),
         identity_stable: Some(stable),
         mapped_library_matches_preflight: tape_receipt
             .as_ref()
@@ -345,7 +349,6 @@ where
         table,
         summary_path,
         wall_s,
-        tape_error,
     })
 }
 
@@ -384,7 +387,7 @@ where
         }),
         CutOutcome::Interrupted(reason) => {
             return Ok((
-                ContinueProbeResult::CutterError {
+                ContinueProbeResult::StartError {
                     chapter: label,
                     pass: false,
                     error: reason.clone(),
@@ -398,7 +401,7 @@ where
         Ok(input) => input,
         Err(error) => {
             return Ok((
-                ContinueProbeResult::CutterError {
+                ContinueProbeResult::StartError {
                     chapter: label,
                     pass: false,
                     error,
@@ -437,12 +440,16 @@ where
                 interrupted: Some(stop),
             }
         }
-        Err(TapeError::Validation(_) | TapeError::Runtime(_)) => ProbeReplayOutcome {
-            receipt: read_tape_receipt(&receipt_path),
-            receipt_path,
-            exit_ok: false,
-            interrupted: None,
-        },
+        Err(TapeError::Validation(error) | TapeError::Runtime(error)) => {
+            return Ok((
+                ContinueProbeResult::StartError {
+                    chapter: label,
+                    pass: false,
+                    error,
+                },
+                None,
+            ));
+        }
     };
     let wall_s = round_elapsed_s(started.elapsed().as_secs_f64()).unwrap_or(0.0);
 
@@ -452,8 +459,7 @@ where
                 r.source_sha256_before.clone(),
                 r.snapshot_sha256.clone(),
                 Some(r.run_root.library_sha256.clone()),
-                // The tape's own read of the pack it ran with, not the record's.
-                Some(r.pack_manifest_sha256_before.clone()),
+                r.verified_pack_digest().map(str::to_owned),
                 r.source_sha256_before.is_some() && r.source_sha256_before == r.source_sha256_after,
                 r.pass,
             ),
@@ -463,6 +469,7 @@ where
     let passed = outcome.interrupted.is_none()
         && outcome.exit_ok
         && receipt_pass
+        && pack_sha256.is_some()
         && source_unchanged
         && save_sha256.as_ref() == Some(&chapter.save_sha256)
         && snapshot_sha256 == save_sha256
