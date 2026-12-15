@@ -19,6 +19,8 @@ mod camp_root_fixture;
 mod camp_root_ordinary;
 #[path = "support/compose_verify.rs"]
 mod compose_verify;
+#[path = "support/sandbox_pictures.rs"]
+mod sandbox_pictures;
 
 #[path = "oracle_compose/battle.rs"]
 mod battle;

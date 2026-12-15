@@ -40,6 +40,7 @@
 
 mod battle;
 mod camera;
+pub mod capture;
 mod collision;
 pub mod color;
 mod data_scene;

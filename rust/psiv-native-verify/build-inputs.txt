@@ -179,6 +179,7 @@ rust/psiv-data/src/battle/mod.rs
 rust/psiv-data/src/battle/party.rs
 rust/psiv-data/src/battle/vehicle_panel.rs
 rust/psiv-data/src/camera.rs
+rust/psiv-data/src/capture.rs
 rust/psiv-data/src/collision.rs
 rust/psiv-data/src/color.rs
 rust/psiv-data/src/data_scene.rs

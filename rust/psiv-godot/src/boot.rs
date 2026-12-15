@@ -1,103 +1,13 @@
-//! The debug selectors that bypass the front door.
-//!
-//! Both halves of a boot are the runtime's now: the fixtures
-//! (`psiv-runtime/src/session/debug.rs`) and the shell's own field boot
-//! (`Session::start(...).power_on()`/`field()`,
-//! `psiv-runtime/src/session/start.rs`, the fallback spawn included), each of
-//! which hands back a session. What stays here is the shell's own half: the
-//! list of selectors that must not wait behind the retail front door.
-
-use std::collections::BTreeMap;
-
-use psiv_core::BattleRngMode;
-use psiv_data::{DataSceneProgram, GameData};
-use psiv_runtime::{SaveStore, Session, Start};
-
-use crate::debug_config::{self, DebugVar};
-use crate::input::requested_save_slot;
-
-/// Shared configuration handed to `Session::start` by every non-fixture shell boot path
-/// (`PSIV_LOAD_SLOT` continuation and normal `power_on`/`field` startup).
-pub(crate) struct BootSessionConfig<'a> {
-    pub(crate) store: Option<&'a SaveStore>,
-    pub(crate) mod_scenes: &'a BTreeMap<u16, DataSceneProgram>,
-    pub(crate) entry_override: Option<(u16, u16)>,
-    pub(crate) battle_rng: BattleRngMode,
-    pub(crate) title_autostart: bool,
-    pub(crate) scene_dialogue_autoclose: bool,
-}
-
-pub(crate) fn configured_start(data: GameData, config: &BootSessionConfig<'_>) -> Start {
-    let mut start = Session::start(data)
-        .with_title_autostart(config.title_autostart)
-        .with_scene_dialogue_autoclose(config.scene_dialogue_autoclose)
-        .with_battle_rng(config.battle_rng)
-        .with_mod_scenes(config.mod_scenes.clone())
-        .with_entry_override(config.entry_override);
-    if let Some(store) = config.store {
-        start = start.with_saves(store.clone());
-    }
-    start
-}
-
-pub(crate) fn continue_requested_slot(
-    data: &GameData,
-    slot: usize,
-    config: &BootSessionConfig<'_>,
-) -> Result<Session, String> {
-    configured_start(data.clone(), config).continue_slot(slot)
-}
-
-/// Title-screen bypasses used by save/debug fix loops. These are deliberately
-/// checked before the title is started: a screenshot or a battle/camp/shop
-/// selector must still reach the surface it was written to inspect.
-/// `PSIV_DEBUG_CAMP`: `1` opens tape 22's camp root; `telepipe` opens tape
-/// 36's TELEPIPE town list from the same receipt state (#128);
-/// `telepipe-message` goes on to MILE's teleport message, and
-/// `telepipe-close` acknowledges it, so the windows start to close.
-pub(crate) fn debug_camp_fixture() -> bool {
-    debug_config::is_one(DebugVar::Camp) || debug_camp_telepipe()
-}
-
-/// Whether the camp fixture is tape 36's TELEPIPE town list (or further).
-pub(crate) fn debug_camp_telepipe() -> bool {
-    debug_config::value(DebugVar::Camp).is_some_and(|value| {
-        value == "telepipe" || value == "telepipe-message" || value == "telepipe-close"
-    })
-}
-
-/// Whether the fixture continues to tape 36's teleport message.
-pub(crate) fn debug_camp_telepipe_message() -> bool {
-    debug_config::value(DebugVar::Camp)
-        .is_some_and(|value| value == "telepipe-message" || value == "telepipe-close")
-}
-
-/// Whether the fixture acknowledges the message: tape 36's frame 8355.
-pub(crate) fn debug_camp_telepipe_close() -> bool {
-    debug_config::value(DebugVar::Camp) == Some("telepipe-close")
-}
-
-pub(crate) fn title_bypassed() -> bool {
-    let present = debug_config::present;
-    let title_shot = debug_config::is_one(DebugVar::TitleShot);
-    requested_save_slot().is_some()
-        || present(DebugVar::EncounterEntry)
-        || present(DebugVar::Battle)
-        || debug_config::battle_argument().is_some()
-        || present(DebugVar::BattleWindow)
-        || present(DebugVar::Vehicle)
-        || present(DebugVar::VehicleBattle)
-        || crate::boot::debug_camp_fixture()
-        || present(DebugVar::Shop)
-        || present(DebugVar::Event)
-        || ((present(DebugVar::Shot) || present(DebugVar::ShotSchedule)) && !title_shot)
-}
+//! Retail/sandbox boot tests for Godot's shared [`psiv_frame::harness`] boot
+//! path (`psiv_runtime::BootSessionConfig`, `psiv_frame::harness::boot_session`).
 
 #[cfg(test)]
 mod new_game_tests {
-    use psiv_core::{CharId, Flag};
+    use std::collections::BTreeMap;
+
+    use psiv_core::{BattleRngMode, CharId, Flag};
     use psiv_data::GameData;
-    use psiv_runtime::Session;
+    use psiv_runtime::{BootSessionConfig, SaveStore, Session};
 
     /// The retail title initializer: the session's own `new_game` — the call
     /// the title's START makes — copies the money and flag banks `loc_44414`
@@ -144,7 +54,7 @@ mod new_game_tests {
         let (scratch, _install, pack_dir, _mods_dir) =
             crate::test_support::sandbox_with_mods("boot-slot-mod-scenes", &[]);
         let data = GameData::load(&pack_dir).expect("sandbox pack loads");
-        let store = crate::SaveStore::new(scratch.join("saves"));
+        let store = SaveStore::new(scratch.join("saves"));
 
         let initial = Session::start(data.clone())
             .with_saves(store.clone())
@@ -159,32 +69,32 @@ mod new_game_tests {
             end
         "#;
         let compiled = psiv_data::parse_scene_script(script).expect("compile script");
-        let mut mod_scenes = super::BTreeMap::new();
+        let mut mod_scenes = BTreeMap::new();
         mod_scenes.insert(compiled.event_id, compiled);
 
-        let empty_scenes = super::BTreeMap::new();
-        let no_mods_config = super::BootSessionConfig {
+        let empty_scenes = BTreeMap::new();
+        let no_mods_config = BootSessionConfig {
             store: Some(&store),
-            mod_scenes: &empty_scenes,
-            entry_override: None,
-            battle_rng: super::BattleRngMode::RetailFeel,
-            title_autostart: false,
-            scene_dialogue_autoclose: false,
+            mod_scenes: Some(&empty_scenes),
+            battle_rng: BattleRngMode::RetailFeel,
+            ..BootSessionConfig::default()
         };
-        let mut without_mods =
-            super::continue_requested_slot(&data, 0, &no_mods_config).expect("load without mods");
+        let mut without_mods = Session::start(data.clone())
+            .with_config(&no_mods_config)
+            .continue_slot(0)
+            .expect("load without mods");
         assert!(!without_mods.debug_start_event(0x7F01));
 
-        let with_mods_config = super::BootSessionConfig {
+        let with_mods_config = BootSessionConfig {
             store: Some(&store),
-            mod_scenes: &mod_scenes,
-            entry_override: None,
-            battle_rng: super::BattleRngMode::Fair,
-            title_autostart: false,
-            scene_dialogue_autoclose: false,
+            mod_scenes: Some(&mod_scenes),
+            battle_rng: BattleRngMode::Fair,
+            ..BootSessionConfig::default()
         };
-        let mut with_mods =
-            super::continue_requested_slot(&data, 0, &with_mods_config).expect("load with mods");
+        let mut with_mods = Session::start(data)
+            .with_config(&with_mods_config)
+            .continue_slot(0)
+            .expect("load with mods");
         assert!(!with_mods.runtime().game().is_set(Flag::event(0x05)));
         assert!(with_mods.debug_start_event(0x7F01));
         assert_eq!(

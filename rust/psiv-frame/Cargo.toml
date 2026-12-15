@@ -12,13 +12,13 @@ psiv-core.workspace = true
 psiv-data.workspace = true
 psiv-pack.workspace = true
 psiv-runtime.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 flate2.workspace = true
 kit-oracle.workspace = true
 psiv-compare.workspace = true
 psiv-testkit.workspace = true
-serde_json.workspace = true
 
 [lints]
 workspace = true

@@ -2,22 +2,20 @@
 //!
 //! `psiv_frame::presenter::PresentationState` owns the battle [`Stage`],
 //! loading-to-battle handoff, enemy overlay clocks and close/game-over
-//! decisions. `psiv_frame::stage_plane::StagePlane` composes the 320×224
+//! decisions. `psiv_frame::harness::HarnessStepper` owns post-boot debug
+//! battle fixtures. `psiv_frame::stage_plane::StagePlane` composes the 320×224
 //! battle surface onto `Field::stage_plane` (`z = 550`). This module
 //! configures pack battle art, switches Godot's camera/field visibility around
-//! battle entry and close, hooks debug battle fixtures, and formats the
-//! read-only `debug_play_state` battle menu snapshot.
+//! battle entry and close, and formats the read-only `debug_play_state` battle
+//! menu snapshot.
 
 mod art;
-mod fixtures;
 
 use godot::prelude::*;
 
 use psiv_data::{BattleFiles, CommandUiArt, DialogueSet};
-use psiv_frame::battle::setup::BattleSetup;
-use psiv_frame::battle::stage::{BattleDriver, Effect, Stage};
-use psiv_frame::presenter::HostEffects;
-use psiv_runtime::{BattleFrame, BattleView, CommandMenuView, MenuView, PartyStatus, Session};
+use psiv_frame::battle::stage::{Effect, Stage};
+use psiv_runtime::{CommandMenuView, MenuView, PartyStatus, Session};
 
 use super::Field;
 
@@ -70,83 +68,6 @@ impl Field {
         self.presenter.borrow_mut().set_stage(stage);
     }
 
-    /// The debug selectors' entry: starts `formation` as an ordinary encounter
-    /// battle through the session (`PSIV_DEBUG_BATTLE=<formation>`,
-    /// `PSIV_DEBUG_VEHICLE_BATTLE`).
-    pub(crate) fn start_random_battle(&mut self, formation: u16) {
-        let Some(battle) = self
-            .session
-            .as_mut()
-            .map(|session| session.debug_battle(formation))
-        else {
-            return;
-        };
-        let Some(session) = self.session.as_ref() else {
-            return;
-        };
-        let effects =
-            self.presenter
-                .borrow_mut()
-                .observe_battle_frame(&self.pack_assets, session, battle);
-        self.apply_host_effects(effects);
-    }
-
-    /// Installs a sessionless static battle fixture onto the shared [`Stage`]
-    /// and switches the Godot viewport into battle coordinates.
-    pub(super) fn begin_battle_fixture_presentation(
-        &mut self,
-        setup: BattleSetup,
-        view: BattleView,
-        label: &str,
-    ) {
-        let result = self.presenter.borrow_mut().begin_battle_fixture(
-            &self.pack_assets,
-            self.session.as_ref(),
-            &setup,
-            view,
-        );
-        self.finish_battle_fixture_presentation(result, label);
-    }
-
-    /// Installs a live session-backed battle fixture onto the shared [`Stage`]
-    /// bound to the active session's battle identity, and switches the Godot
-    /// viewport into battle coordinates.
-    pub(super) fn begin_session_battle_fixture_presentation(
-        &mut self,
-        setup: BattleSetup,
-        start_frame: BattleFrame,
-        label: &str,
-    ) {
-        let Some(session) = self.session.as_ref() else {
-            godot_error!("session battle fixture started without a session");
-            return;
-        };
-        let result = self.presenter.borrow_mut().begin_session_battle_fixture(
-            &self.pack_assets,
-            session,
-            &setup,
-            start_frame,
-        );
-        self.finish_battle_fixture_presentation(result, label);
-    }
-
-    fn finish_battle_fixture_presentation(
-        &mut self,
-        result: Result<HostEffects, String>,
-        label: &str,
-    ) {
-        match result {
-            Ok(_effects) => {
-                self.enter_battle_viewport(label);
-                self.sync_stage_plane_now();
-            }
-            Err(error) => {
-                self.sync_stage_plane_now();
-                godot_error!("battle: {error}");
-            }
-        }
-    }
-
     pub(crate) fn enter_battle_viewport(&mut self, label: &str) {
         self.field_plane.hide_for_non_field_mode();
         self.sync_window_plane();
@@ -161,10 +82,6 @@ impl Field {
         self.place_stage_plane();
         self.place_letterbox();
         godot_print!("battle started: {label}");
-    }
-
-    pub(crate) fn battle_driver(&self) -> BattleDriver {
-        self.presenter.borrow().driver(self.session.as_ref())
     }
 
     pub(crate) fn battle_presentation_active(&self) -> bool {

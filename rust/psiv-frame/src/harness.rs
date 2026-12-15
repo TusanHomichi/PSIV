@@ -1,0 +1,30 @@
+//! Shared launch-selector snapshots, capture-schedule parsing, session boot
+//! precedence, post-boot capture/stepper orchestration, and scheduled state
+//! dump formatting (#886).
+//!
+//! This module is pure: it never reads process globals (`std::env`), never
+//! writes files, and carries no host or GPU dependencies. Each host supplies
+//! environment lookups, command-line arguments, and schedule file contents as
+//! explicit inputs; Godot retains OS lookup, `OnceLock`, logging, view/audio,
+//! timing, and GPU presentation.
+
+mod boot;
+mod schedule;
+mod selectors;
+mod state;
+mod stepper;
+
+pub use boot::{BootError, BootOptions, BootOutcome, BootSource, SlotBootIssue, boot_session};
+pub use schedule::{
+    ShotSchedule, ShotScheduleEntry, ShotScheduleError, parse_shot_schedule, scheduled_at,
+    single_shot_path,
+};
+pub use selectors::{
+    BATTLE_ARGUMENT, CampFixture, DEFAULT_BATTLE_FORMATION, DEFAULT_EVENT_FRAME,
+    DEFAULT_SINGLE_SHOT_FRAME, DebugVar, LOAD_SLOT_ARGUMENT, LaunchSelectors, RequestedSaveSlot,
+    parse_event_frame, parse_hex_u16,
+};
+pub use state::{format_debug_state, visible_follower_count};
+pub use stepper::{
+    BattleFixtureOutcome, HarnessStepper, HookOutcome, PendingCapture, StepDriver, StepOutcome,
+};

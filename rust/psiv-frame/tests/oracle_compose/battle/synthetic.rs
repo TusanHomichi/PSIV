@@ -1,50 +1,17 @@
 //! Zero-ROM synthetic positive and negative controls for battle fixture
 //! composition against the committed MIT sandbox pack (`packs/sandbox/`).
 
-use std::cell::RefCell;
+use crate::sandbox_pictures::SandboxPictures;
 
 use psiv_data::{BattleFiles, CommandUiArt, GameData, PackOverlay};
-use psiv_frame::battle::art::Pictures;
 use psiv_frame::battle::setup::BattleSetup;
 use psiv_frame::battle::stage::{BattleDriver, Stage};
 use psiv_frame::presenter::PresentationState;
 use psiv_frame::software::{RenderCaches, Renderer, Unsupported};
-use psiv_frame::surface::{Sheet, Surface};
+use psiv_frame::surface::Surface;
 use psiv_runtime::{BattleFrame, BattleStart, Pad, Session};
 
 use super::{FULL, compose};
-
-struct SandboxPictures {
-    overlay: PackOverlay,
-    diagnostics: RefCell<Vec<String>>,
-}
-
-impl SandboxPictures {
-    fn new(overlay: PackOverlay) -> Self {
-        Self {
-            overlay,
-            diagnostics: RefCell::new(Vec::new()),
-        }
-    }
-}
-
-impl Pictures for SandboxPictures {
-    fn sheet(&self, path: &str) -> Result<Sheet, String> {
-        self.overlay.sheet(path)
-    }
-
-    fn invalid_art(&self, error: String) -> Result<(), String> {
-        self.diagnostics.borrow_mut().push(error);
-        Ok(())
-    }
-
-    fn unknown_colour(&self, path: &str) -> Result<(), String> {
-        self.diagnostics
-            .borrow_mut()
-            .push(format!("unknown_colour:{path}"));
-        Ok(())
-    }
-}
 
 fn sandbox_host() -> (
     PackOverlay,

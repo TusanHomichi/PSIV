@@ -8,23 +8,21 @@ use godot::classes::Input;
 use godot::prelude::*;
 use psiv_runtime::{Button, Pad};
 
-use crate::{Field, retail_pace_enabled};
-
 /// This frame's joypad byte, from the engine's actions.
 ///
 /// Each cartridge button has its own action: `ui_accept` is Genesis C,
 /// `ButtonSpeak`; `ui_cancel` is B, `ButtonCancel`; `psiv_camp` is A,
 /// `ButtonCamp`, which opens the field's camp menu (`FieldControls_GetInput`,
 /// `ps4.asm:114890`) and confirms in the menus; `psiv_start` is `ButtonStart`.
-/// `synthetic_speak` is the debug retail pace's own press; it is a press in the
-/// pad, not a private path into the dialogue.
+/// Synthetic retail-pace `Speak` presses are merged by
+/// [`psiv_frame::harness::HarnessStepper`].
 ///
 /// This is the shell's whole output as an input device: the pad goes to
 /// `Session::frame`, which resolves the field's direction and confirm
 /// (`Pad::field_input`, in the cartridge's own order), reads the menus' presses
 /// as edges and hands the byte to the dialogue runner, whose presses are its
 /// own edges.
-pub(crate) fn read_pad(synthetic_speak: bool) -> Pad {
+pub(crate) fn read_pad() -> Pad {
     let input = Input::singleton();
     let mut pad = Pad::NEUTRAL;
     for (action, button) in [
@@ -40,9 +38,6 @@ pub(crate) fn read_pad(synthetic_speak: bool) -> Pad {
         if input.is_action_pressed(action) {
             pad = pad.with(button);
         }
-    }
-    if synthetic_speak {
-        pad = pad.with(Button::Speak);
     }
     pad
 }
@@ -60,52 +55,5 @@ pub(crate) fn debug_trace(resolved: psiv_core::Input) {
     if *last != Some(resolved) {
         godot_print!("input: {resolved:?}");
         *last = Some(resolved);
-    }
-}
-
-pub(crate) fn requested_save_slot() -> Option<usize> {
-    let value =
-        debug_config::value(DebugVar::LoadSlot).or_else(debug_config::load_slot_argument)?;
-    match value.parse::<usize>() {
-        Ok(slot @ 1..=3) => Some(slot - 1),
-        _ => {
-            godot_error!("PSIV_LOAD_SLOT must be a visible slot number 1, 2, or 3");
-            None
-        }
-    }
-}
-
-impl Field {
-    /// The pad the session's frame is driven with: this frame's buttons, plus
-    /// the retail-pace debug harness's synthetic Speak press.
-    ///
-    /// Retail pacing holds a completed page for the oracle tapes' four frames
-    /// and then dismisses it ([`psiv_runtime::RetailPace`]); that press is an
-    /// ordinary Speak press in the pad, so the runtime's own edge and swallow
-    /// rules decide it. The dialogue view is read before the frame either way:
-    /// for the pace's dismiss hold, and for the `PSIV_DEBUG_INPUT` page trace,
-    /// which must see the page *before* the frame spends the press that
-    /// dismisses it.
-    pub(crate) fn frame_pad(&mut self) -> Pad {
-        let synthetic_speak = retail_pace_enabled()
-            && self
-                .session
-                .as_ref()
-                .is_some_and(|session| self.retail_pace.press(session.runtime()));
-        let pad = read_pad(synthetic_speak);
-        if debug_config::is_one(DebugVar::Input)
-            && pad
-                .pressed(self.dialogue_pad)
-                .held(psiv_runtime::Button::Speak)
-            && let Some(view) = self
-                .session
-                .as_ref()
-                .and_then(|session| session.runtime().dialogue_view())
-            && view.page_end.is_some()
-        {
-            godot_print!("dialogue page {:?}: {:?}", view.page_end, view.lines);
-        }
-        self.dialogue_pad = pad;
-        pad
     }
 }

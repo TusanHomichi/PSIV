@@ -10,7 +10,6 @@ use godot::prelude::*;
 
 use psiv_runtime::{SaveSlotSummary, TitleEntry, TitleFrame, TitleView, TitleWindow};
 
-use crate::debug_config::{self, DebugVar};
 use crate::shell_ui::{
     BORDER_GLASS, TEXT_CYAN, TEXT_GOLD, TEXT_MUTED, TEXT_WHITE, compact_card, styled_label_aligned,
 };
@@ -186,16 +185,14 @@ impl TitleSlotDetailPanel {
 }
 
 impl Field {
-    /// Presents one observed title frame's shell overlays, debug shots and
-    /// slot/erasure logs. The 320×224 title pixels and wide blue backdrop are
-    /// drawn by `Field::stage_plane` (`psiv_frame::stage_plane::StagePlane`).
+    /// Presents one observed title frame's shell overlays and slot/erasure
+    /// logs. The 320×224 title pixels and wide blue backdrop are drawn by
+    /// `Field::stage_plane` (`psiv_frame::stage_plane::StagePlane`); title
+    /// capture scheduling lives in [`psiv_frame::harness::HarnessStepper`].
     pub(crate) fn present_title_view(&mut self, frame: TitleFrame) {
         if let Some(view) = frame.view {
             self.sync_title_mods(&view);
             self.sync_title_slot_details(&view);
-            let ticks = view.ticks;
-            let anim_tick = self.presenter.borrow().tick();
-            title_debug_shot(self, anim_tick, ticks);
         }
         if let Some(erased) = frame.erased {
             match erased {
@@ -314,24 +311,6 @@ impl Field {
         self.stage_plane.hide_and_invalidate();
         self.dispose_title_slot_details();
     }
-}
-
-/// `PSIV_DEBUG_TITLE_SHOT=1` with `PSIV_DEBUG_SHOT` (or a
-/// `PSIV_DEBUG_SHOT_SCHEDULE` entry): the deterministic title capture at its
-/// pinned clone tick.
-fn title_debug_shot(field: &Field, anim_tick: u64, title_ticks: u32) {
-    if !debug_config::is_one(DebugVar::TitleShot) {
-        return;
-    }
-    let paths = crate::debug::shot_paths(anim_tick, || {
-        let path = debug_config::value(DebugVar::Shot)?;
-        (anim_tick == crate::debug::single_shot_frame()).then(|| path.to_owned())
-    });
-    crate::debug::save_viewport_pngs(&field.to_gd(), &paths, |path, error| {
-        godot_print!(
-            "debug: title screenshot -> {path} ({error:?}, anim_tick={anim_tick}, title_ticks={title_ticks})"
-        );
-    });
 }
 
 #[cfg(test)]

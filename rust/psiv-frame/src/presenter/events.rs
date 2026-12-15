@@ -33,7 +33,14 @@ impl PresentationState {
         let runtime = session.runtime();
         for event in events {
             let previous = self.animation.display;
+            let previous_leader = self.animation.leader_sheet();
             let rebuild = self.animation.event(runtime, event);
+            let leader = self.animation.leader_sheet();
+            if leader != previous_leader {
+                effects
+                    .logs
+                    .push(format!("party leader is now sheet {leader}"));
+            }
             let display = self.animation.display;
             if display.transition() != previous.transition() {
                 effects.transition_changed = true;
@@ -146,9 +153,7 @@ impl PresentationState {
                         .errors
                         .push(format!("scene battle {index} could not start: {error}"));
                 }
-                RuntimeEvent::PartyChanged => {
-                    effects.leader_changed = true;
-                }
+                RuntimeEvent::PartyChanged => {}
                 RuntimeEvent::InventoryChanged => {
                     effects
                         .logs
@@ -172,7 +177,6 @@ impl PresentationState {
                     effects
                         .logs
                         .push(format!("roster record changed for {who:?}"));
-                    effects.leader_changed = true;
                 }
                 RuntimeEvent::NpcRestored { .. } => {
                     if rebuild {

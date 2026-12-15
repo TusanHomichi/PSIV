@@ -343,9 +343,9 @@ impl FieldPlane {
         scene: &SceneVisuals,
         pack: &PackOverlay,
         viewport: FieldViewport,
+        camp_pin: Option<DebugCampReceiptPin>,
     ) -> Result<FieldRender, Unsupported> {
         let map_id = session.runtime().map_id().0;
-        let camp_pin = crate::boot::debug_camp_fixture().then_some(DebugCampReceiptPin::tape_22());
         self.last_attempted_viewport = Some(viewport);
         let outcome = match self
             .canvas
@@ -582,6 +582,7 @@ impl Field {
             state.visuals(),
             self.pack_assets.overlay(),
             viewport,
+            self.harness.camp_receipt_pin(),
         );
     }
 }

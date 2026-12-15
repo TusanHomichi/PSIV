@@ -638,6 +638,17 @@ portable engine-free Rust callers: `FieldAnimation` (with `FieldDisplay` and
 visibility, `SceneWindow`, `RedFlash`, `TextPlane`, flight caption, cinema
 letterbox, `CramState` and `battle::stage::Stage`.
 
+The [shared capture harness](../../rust/psiv-frame/src/harness.rs) resolves
+launch selectors, boot precedence and shot schedules from host inputs.
+For a shot at tick `T`, `HarnessStepper` checks the completed observation at
+`T - 1` before advancing the clock or running any debug hook. Shots at the
+same tick share one readback. State paths share one report of the observed
+field or battle, including the field leader retained during a battle fixture.
+Title shots omit the state report. A foreign session or a missed output
+prevents the step from advancing either clock or consuming a one-shot hook.
+If a debug battle cannot be presented, the stepper aborts it before choosing
+the next driver. Godot retains file I/O, audio and viewport presentation.
+
 Each unpaused step calls `begin_tick` once — returning a linear, non-`Copy`
 `TickToken` — and passes that token and the `Session::frame` output by value
 into `observe_frame` (or `step` for headless callers), returning typed

@@ -39,6 +39,38 @@ use super::{Renderer, Unsupported, above_windows, overlays};
 
 const FULL_RECT: Rect = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
 
+impl PresentationState {
+    /// Check the observation before either a software draw or a host readback.
+    /// This checks the source frame only. Asset loading, composition and pixel
+    /// coverage still have to succeed independently.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Unsupported`] for an unobserved step, a mismatched session,
+    /// or a field that could not supply its current presentation.
+    pub fn validate_capture(&self, session: &Session) -> Result<(), Unsupported> {
+        let snap = self.observed_snapshot(session).ok_or_else(|| {
+            Unsupported::Stage("presentation state is not observed for this session frame".into())
+        })?;
+        if session.title().is_some() || self.battle_active() {
+            return Ok(());
+        }
+        overlays::refuse_non_field_modes(session)?;
+        if !snap.field_sampled() {
+            return Err(Unsupported::Stage(
+                "presentation state did not sample the field for this session frame".into(),
+            ));
+        }
+        if self.animation().faulted {
+            return Err(Unsupported::Overlay(
+                "a faulted scene with retained visibility",
+            ));
+        }
+
+        Ok(())
+    }
+}
+
 /// Composes one full retail 320×224 [`Frame`] from an immutable observed
 /// [`PresentationState`], mutable [`RenderCaches`], live [`Session`] and active
 /// [`PackOverlay`].
@@ -56,9 +88,7 @@ pub(super) fn compose_frame(
     pack: &PackOverlay,
     options: RenderOptions,
 ) -> Result<Frame, Unsupported> {
-    let snap = state.observed_snapshot(session).ok_or_else(|| {
-        Unsupported::Stage("presentation state is not observed for this session frame".into())
-    })?;
+    state.validate_capture(session)?;
     let runtime = session.runtime();
     let credits_view = runtime.ending_credits();
 
@@ -89,21 +119,6 @@ pub(super) fn compose_frame(
             Unsupported::Stage("battle stage is out of sync with this session frame".into())
         })?;
         return renderer.render_battle_with_style(&observed, state.display(), options.style);
-    }
-
-    // Reject modes that do not belong on the field/cutscene/credits path
-    // (including field-side game over without an active battle stage, or an
-    // active battle without an observed stage).
-    overlays::refuse_non_field_modes(session)?;
-    if !snap.field_sampled() {
-        return Err(Unsupported::Stage(
-            "presentation state did not sample the field for this session frame".into(),
-        ));
-    }
-    if state.animation().faulted {
-        return Err(Unsupported::Overlay(
-            "a faulted scene with retained visibility",
-        ));
     }
 
     let cover = state.display().transition();

@@ -371,30 +371,30 @@ impl Field {
         let resolved_save = crate::save_dir::session_store(&mod_boot.overlay);
         let store = resolved_save.store;
         let battle_rng = self.core_battle_rng();
-        let boot_config = crate::boot::BootSessionConfig {
+        let boot_config = psiv_frame::harness::BootOptions {
             store: store.as_ref(),
-            mod_scenes: mod_boot.overlay.mod_scenes(),
+            mod_scenes: Some(mod_boot.overlay.mod_scenes()),
             entry_override: mod_boot.overlay.entry_override(),
             battle_rng,
-            title_autostart: crate::title_autostart(),
-            scene_dialogue_autoclose: crate::scene_dialogue_autoclose(),
-        };
+            step_frames: psiv_core::StepFrames::default(),
+        }
+        .session_config(crate::debug_config::selectors());
 
         let on_title = self.session.as_ref().is_some_and(|s| s.title().is_some());
         let mut new_session = if on_title {
-            crate::boot::configured_start(startup.data, &boot_config).power_on()?
+            psiv_runtime::Session::start(startup.data)
+                .with_config(&boot_config)
+                .power_on()?
         } else {
             let sram_bytes = self
                 .session
                 .as_ref()
                 .ok_or_else(|| "no active session to preserve".to_owned())?
                 .snapshot_sram_bytes()?;
-            let restored = crate::boot::configured_start(startup.data, &boot_config)
+            psiv_runtime::Session::start(startup.data)
+                .with_config(&boot_config)
                 .from_slot_bytes(&sram_bytes, 0)
-                .map_err(|err| format!("could not preserve live state: {err}"))?;
-            let mut configured = crate::configure_session(restored, store.clone());
-            configured.set_battle_rng(battle_rng);
-            configured
+                .map_err(|err| format!("could not preserve live state: {err}"))?
         };
         new_session.set_text_speed(self.settings_store.settings().gameplay.text_speed);
         new_session

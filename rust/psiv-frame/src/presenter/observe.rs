@@ -13,7 +13,7 @@ use super::state::{
 };
 
 impl PresentationState {
-    pub(super) fn accepts_session(&mut self, session: &Session) -> bool {
+    pub(crate) fn accepts_session(&mut self, session: &Session) -> bool {
         let stamp = session.state_stamp();
         if self
             .stage
@@ -32,7 +32,7 @@ impl PresentationState {
         }
     }
 
-    pub(super) fn reject_observation(&mut self, session: &Session, mode: FrameMode) -> HostEffects {
+    pub(crate) fn reject_observation(&mut self, session: &Session, mode: FrameMode) -> HostEffects {
         self.last_observed = None;
         let mut effects = HostEffects::new(
             mode,

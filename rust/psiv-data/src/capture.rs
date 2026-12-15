@@ -1,0 +1,156 @@
+//! Scheduled host observations. Producers and verifiers use the same wire types.
+//!
+//! The request tick identifies a capture before that tick's simulation step.
+//! The field clock can stop or wrap independently. Title captures have no
+//! gameplay state, even when the schedule contains a state path.
+
+use serde::{Deserialize, Serialize};
+
+/// One requested viewport observation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShotScheduleEntry {
+    /// One-based host tick.
+    pub tick: u64,
+    /// Destination of the captured PNG.
+    pub shot: String,
+    /// Optional destination of the gameplay state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+}
+
+/// The state alongside a scheduled screenshot, in the existing JSON key order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DebugState {
+    /// Session battle roster, or an explicit null outside session battles.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub battle: Option<Vec<Fighter>>,
+    /// Every active beam, including the hidden part of its animation.
+    pub beam_draws: Vec<Beam>,
+    /// Current column and row.
+    pub cell: [u16; 2],
+    /// Present character records in slot order.
+    pub characters: Vec<Character>,
+    /// Palette shadow at capture time.
+    pub cram: Palette,
+    /// Packed event flags.
+    #[serde(with = "fixed")]
+    pub event_flags: [u8; 64],
+    /// All inventory slots, including empty ones.
+    #[serde(with = "fixed")]
+    pub inventory: [u8; 40],
+    /// Last observed field leader sheet, or zero before a leader is available.
+    pub leader_sheet: u8,
+    /// Current 16-bit simulation clock.
+    pub main_frame_count: u16,
+    /// Field map index.
+    pub map: u16,
+    /// Current meseta balance.
+    pub money: u32,
+    /// Party slots in their saved representation.
+    pub party: [u8; 5],
+    /// Whether a scene holds the field.
+    pub scene_active: bool,
+    /// Scheduled host tick.
+    pub tick: u64,
+    /// Packed town flags.
+    pub town_flags: [u8; 16],
+    /// Follower slots whose sprites are visible.
+    pub visible_followers: usize,
+}
+
+/// Palette state and missing palette requests.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Palette {
+    /// Whether the map supplies live CRAM.
+    pub live: bool,
+    /// Missing addresses in request order.
+    pub missing: Vec<u32>,
+    /// Palette change counter.
+    pub revision: u64,
+    /// The four palette lines.
+    #[serde(with = "fixed")]
+    pub words: [u16; 64],
+}
+
+/// Presentation state of one barrier beam.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Beam {
+    /// Elapsed simulation ticks.
+    pub age: u64,
+    /// Map object index.
+    pub index: usize,
+    /// Visibility on the observed tick.
+    pub visible: bool,
+}
+
+/// Persistent character values included in a capture.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Character {
+    /// Current hit points.
+    pub hp: u16,
+    /// Character slot.
+    pub id: usize,
+    /// Remaining uses per skill slot.
+    pub skill_uses: [u8; 8],
+    /// Status bits.
+    pub status: u8,
+    /// Current technique points.
+    pub tp: u16,
+}
+
+/// Snapshot of the battle attributes used in capture comparisons.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fighter {
+    /// Whether the fighter is active.
+    pub active: bool,
+    /// Battle agility.
+    pub agility: u8,
+    /// Battle attack.
+    pub attack: u16,
+    /// Battle dexterity.
+    pub dexterity: u8,
+    /// Current hit points.
+    pub hp: u16,
+    /// Fighter ID.
+    pub id: u8,
+    /// Maximum uses per skill slot.
+    pub max_skill_uses: [u8; 8],
+    /// Display name.
+    pub name: String,
+    /// Remaining uses per skill slot.
+    pub skill_uses: [u8; 8],
+    /// Skill IDs in slot order.
+    pub skills: [u8; 8],
+    /// Status bits.
+    pub status: u8,
+    /// Current technique points.
+    pub tp: u16,
+}
+
+// Serde's built-in array implementations stop at 32 elements. Keep the
+// larger banks fixed-size on both sides of the JSON boundary.
+mod fixed {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+    pub fn serialize<T: Serialize, S: Serializer, const N: usize>(
+        values: &[T; N],
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        values.as_slice().serialize(s)
+    }
+
+    pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>, const N: usize>(
+        d: D,
+    ) -> Result<[T; N], D::Error> {
+        let values = Vec::<T>::deserialize(d)?;
+        values.try_into().map_err(|got: Vec<T>| {
+            D::Error::custom(format_args!("expected {N} values, received {}", got.len()))
+        })
+    }
+}

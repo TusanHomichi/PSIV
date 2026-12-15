@@ -41,7 +41,10 @@
 //!   sequence, frame and screen position;
 //! - [`field`]: the field layer, the map's base picture, the field sprites
 //!   whose frame the session or its observed history determines, then the
-//!   priority overlay.
+//!   priority overlay;
+//! - [`harness`]: pure debug selector snapshots, command-line launch arguments,
+//!   capture-schedule parsing, shared launch/fixture boot precedence, post-boot
+//!   capture/stepper orchestration, and scheduled state dump formatting.
 //!
 //! [`software::Renderer::compose_frame`] composes one complete retail 320×224
 //! [`Frame`] through an immutable observed [`presenter::PresentationState`] and
@@ -67,6 +70,7 @@ pub mod dialogue;
 pub mod display;
 pub mod field;
 mod frame;
+pub mod harness;
 mod indexed;
 pub mod map;
 pub mod menu_font;

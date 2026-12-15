@@ -11,7 +11,6 @@ impl Field {
     /// reload, or hot-reload. Field plane restoration already ran in
     /// [`psiv_frame::presenter::PresentationState`].
     pub(crate) fn prepare_field_map(&mut self) {
-        self.sync_leader_char();
         let Some(runtime) = self.session.as_ref().map(Session::runtime) else {
             return;
         };
@@ -44,7 +43,6 @@ impl Field {
     /// Syncs camera, `FieldCanvas` upload, `StagePlane`, `WindowPlane`,
     /// letterbox and transitions once for the current observed simulation step.
     pub(super) fn sync_visuals(&mut self) {
-        self.sync_leader_char();
         let Some(camera_position) = self.runtime().map(|rt| rt.camera().position()) else {
             return;
         };
