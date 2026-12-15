@@ -390,6 +390,8 @@ fn leader_sheet_and_visible_followers_track_party_order_missing_sheets_vehicle_a
             panel_dialogue_mode: false,
         }],
     );
+    assert!(format_debug_state(&session, &presenter, 1).is_none());
+    let _ = presenter.step(&mut session, Pad::NEUTRAL, &assets);
     let hidden_follower = parse_state_report(
         &format_debug_state(&session, &presenter, 2).expect("field state report"),
     );
@@ -406,6 +408,8 @@ fn leader_sheet_and_visible_followers_track_party_order_missing_sheets_vehicle_a
             panel_dialogue_mode: false,
         }],
     );
+    assert!(format_debug_state(&session, &presenter, 2).is_none());
+    let _ = presenter.step(&mut session, Pad::NEUTRAL, &assets);
     assert_eq!(
         parse_state_report(
             &format_debug_state(&session, &presenter, 3).expect("field state report")
@@ -627,4 +631,26 @@ fn battle_state_dump_zeroes_followers_and_emits_roster_only_for_session_battles(
     assert_eq!(hero["active"], json!(true));
     assert_eq!(hero["hp"], json!(45));
     assert_eq!(hero["tp"], json!(12));
+}
+
+#[test]
+fn state_dump_requires_the_next_capture_tick_of_this_observed_session() {
+    let selectors = selectors_from(&[("PSIV_DEBUG_SHOT", "/virtual/view.png")], &[]);
+    let pack = psiv_testkit::sandbox_pack();
+    let (assets, mut session, mut presenter) = sandbox_host_at(&pack, &selectors, None);
+    let (_other_assets, other, _) = sandbox_host_at(&pack, &selectors, None);
+    assert!(format_debug_state(&session, &presenter, 1).is_some());
+    assert!(format_debug_state(&session, &presenter, 2).is_none());
+    assert!(format_debug_state(&other, &presenter, 1).is_none());
+
+    let token = presenter.begin_tick(Some(session.activity()));
+    assert!(format_debug_state(&session, &presenter, 2).is_none());
+    let frame = session.frame(Pad::NEUTRAL);
+    assert!(format_debug_state(&session, &presenter, 2).is_none());
+    let effects = presenter.observe_frame(token, &session, frame, &assets);
+    assert!(effects.errors.is_empty(), "{:?}", effects.errors);
+    assert!(format_debug_state(&session, &presenter, 2).is_some());
+
+    let _ = session.frame(Pad::NEUTRAL);
+    assert!(format_debug_state(&session, &presenter, 2).is_none());
 }

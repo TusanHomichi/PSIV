@@ -43,7 +43,10 @@ pub fn format_debug_state(
     presenter: &PresentationState,
     tick: u64,
 ) -> Option<String> {
-    if session.title().is_some() {
+    if session.title().is_some()
+        || presenter.tick().checked_add(1) != Some(tick)
+        || presenter.validate_capture(session).is_err()
+    {
         return None;
     }
     let runtime = session.runtime();

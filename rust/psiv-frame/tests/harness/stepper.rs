@@ -653,3 +653,78 @@ fn battle_driver_fixture_never_calls_session_frame_while_session_battle_steps_no
     assert_eq!(out30.pad, Some(Pad::NEUTRAL));
     assert!(presenter.battle_active());
 }
+
+#[test]
+fn failure_to_present_a_debug_battle_recovers_before_the_driver_advances() {
+    let selectors = selectors_from(&[("PSIV_DEBUG_BATTLE", "0")], &[]);
+    let (assets, mut session, mut presenter) = sandbox_host(&selectors, None);
+    presenter.set_stage(psiv_frame::battle::stage::Stage::default());
+    let mut stepper = HarnessStepper::new(selectors, ShotSchedule::Unset);
+    for _ in 1..30 {
+        let _ = stepper.step(&mut session, &mut presenter, &assets, Pad::NEUTRAL);
+    }
+    let out = stepper.step(&mut session, &mut presenter, &assets, Pad::NEUTRAL);
+    assert_eq!(out.tick, 30);
+    assert!(out.hooks.effects.iter().any(|e| e.battle.abort_battle));
+    assert!(
+        !session.battle_active(),
+        "failed start must be aborted before Session::frame"
+    );
+    assert!(!presenter.battle_active());
+    assert_eq!(out.driver, StepDriver::Battle(BattleDriver::Field));
+    assert!(presenter.validate_capture(&session).is_ok());
+}
+
+#[test]
+fn rejecting_another_session_leaves_both_clocks_and_the_one_shot_hook_untouched() {
+    let selectors = selectors_from(&[("PSIV_DEBUG_BATTLE", "0")], &[]);
+    let (assets, mut session, mut presenter) = sandbox_host(&selectors, None);
+    let (_, mut other, _) = sandbox_host(&selectors, None);
+    let mut stepper = HarnessStepper::new(selectors, ShotSchedule::Unset);
+    for _ in 1..30 {
+        let _ = stepper.step(&mut session, &mut presenter, &assets, Pad::NEUTRAL);
+    }
+    let before = other.state_stamp();
+    let mut callbacks = 0;
+    let out = stepper.step_with(
+        &mut other,
+        &mut presenter,
+        &assets,
+        Pad::NEUTRAL,
+        |_, _| callbacks += 1,
+        |_, _| panic!("unobserved frame emitted"),
+    );
+    assert_eq!(other.state_stamp(), before);
+    assert_eq!(out.driver, StepDriver::Rejected);
+    assert_eq!(presenter.tick(), 29);
+    assert_eq!(callbacks, 0);
+    assert!(!out.effects.errors.is_empty());
+    assert!(out.hooks.audio.is_empty());
+    assert!(out.pad.is_none());
+    let out = stepper.step(&mut session, &mut presenter, &assets, Pad::NEUTRAL);
+    assert_eq!(out.tick, 30);
+    assert!(!out.hooks.audio.is_empty());
+    assert!(session.battle_active() && presenter.battle_active());
+    assert!(presenter.is_synced_with(&session));
+}
+
+#[test]
+fn an_ordinary_encounter_failure_is_recovered_by_the_shared_step() {
+    let selectors = selectors_from(&[("PSIV_DEBUG_SHOT", "/virtual/field.png")], &[]);
+    let (assets, mut session, mut presenter) = sandbox_host(&selectors, None);
+    presenter.set_stage(psiv_frame::battle::stage::Stage::default());
+    let mut stepper = HarnessStepper::new(selectors, ShotSchedule::Unset);
+    let entry = session.debug_encounter_entry(0);
+    let _ = presenter.observe_events(&session, &[entry]);
+    for _ in 0..240 {
+        let out = stepper.step(&mut session, &mut presenter, &assets, Pad::NEUTRAL);
+        if out.effects.battle.abort_battle {
+            assert!(out.effects.battle.error.is_some());
+            assert!(!session.battle_active());
+            assert!(out.effects.field_sampled && presenter.animated_field(&session).is_some());
+            assert!(presenter.validate_capture(&session).is_ok());
+            return;
+        }
+    }
+    panic!("expected an encounter on a stage with no resources");
+}

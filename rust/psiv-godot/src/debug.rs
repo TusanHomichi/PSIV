@@ -409,22 +409,30 @@ impl Field {
     }
 
     fn execute_pending_capture(&self, capture: &PendingCapture) {
-        let _ = capture.emit_states(
-            |tick| {
-                let session = self.session.as_ref().ok_or(())?;
-                let presenter = self.presenter.borrow();
-                format_debug_state(session, &presenter, tick).ok_or(())
-            },
-            |path, report| {
-                match std::fs::write(path, report) {
-                    Ok(()) => godot_print!("debug: runtime state -> {path}"),
-                    Err(error) => {
-                        godot_error!("debug: runtime state failed: {error}");
+        if capture
+            .emit_states(
+                |tick| {
+                    let session = self.session.as_ref().ok_or(())?;
+                    let presenter = self.presenter.borrow();
+                    format_debug_state(session, &presenter, tick).ok_or(())
+                },
+                |path, report| {
+                    match std::fs::write(path, report) {
+                        Ok(()) => godot_print!("debug: runtime state -> {path}"),
+                        Err(error) => {
+                            godot_error!("debug: runtime state failed: {error}");
+                        }
                     }
-                }
-                Ok(())
-            },
-        );
+                    Ok(())
+                },
+            )
+            .is_err()
+        {
+            godot_error!(
+                "debug: no matching runtime state for capture tick {}",
+                capture.tick
+            );
+        }
         if !capture.shot_paths.is_empty() && !capture.on_title && self.battle_presentation_active()
         {
             godot_print!(

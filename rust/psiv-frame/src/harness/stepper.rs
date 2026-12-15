@@ -14,7 +14,7 @@
 //!   [`DebugCampReceiptPin::tape_22`] derivation.
 
 use psiv_runtime::{
-    BattleStart, BattleTimeline, Button, Frame, Pad, RetailPace, Session, TelepipeMode,
+    BattleStart, BattleTimeline, Button, Frame, FrameMode, Pad, RetailPace, Session, TelepipeMode,
 };
 
 use crate::animation::DebugCampReceiptPin;
@@ -121,6 +121,8 @@ pub struct HookOutcome {
 /// Which loop drove one stepped tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepDriver {
+    /// A foreign or skipped session frame was rejected before the tick began.
+    Rejected,
     /// Active title screen (`session.title().is_some()` at tick start).
     Title,
     /// Non-title tick dispatched by [`BattleDriver`].
@@ -158,12 +160,11 @@ impl StepDriver {
 /// [`HarnessStepper`].
 #[derive(Clone, Debug)]
 pub struct StepOutcome {
-    /// Presentation tick `T` produced by `begin_tick`.
+    /// Presentation tick after this call. Rejected steps keep the current tick.
     pub tick: u64,
     /// Which loop drove tick `T`.
     pub driver: StepDriver,
-    /// Pad passed to `Session::frame`, or `None` for `BattleDriver::Fixture`
-    /// (which never calls `Session::frame`).
+    /// Pad passed to `Session::frame`. Rejections and static fixtures have no pad.
     pub pad: Option<Pad>,
     /// Post-boot hook effects/diagnostics executed at the start of tick `T`.
     pub hooks: HookOutcome,
@@ -278,6 +279,7 @@ impl HarnessStepper {
         if shot_paths.is_empty() && state_paths.is_empty() {
             return None;
         }
+        presenter.validate_capture(session).ok()?;
         Some(PendingCapture {
             tick,
             on_title,
@@ -332,66 +334,51 @@ impl HarnessStepper {
         mut before_frame: impl FnMut(&Session, Pad),
         mut after_frame: impl FnMut(u64, &Frame),
     ) -> StepOutcome {
-        let on_title = session.title().is_some();
+        // A hook may mutate this same session. Check continuity before a hook
+        // can consume its one-shot selector or advance either clock.
+        if !presenter.accepts_session(session) {
+            return StepOutcome {
+                tick: presenter.tick(),
+                driver: StepDriver::Rejected,
+                pad: None,
+                hooks: HookOutcome::default(),
+                effects: presenter.reject_observation(session, FrameMode::Field),
+            };
+        }
         let token = presenter.begin_tick(Some(session.activity()));
         let tick = token.tick();
-
-        if on_title {
-            let pad = self.resolve_pad(session, host_pad, false);
+        let (driver, hooks) = if session.title().is_some() {
+            (StepDriver::Title, HookOutcome::default())
+        } else {
+            let hooks = self.run_post_boot_hooks(tick, session, presenter, battle_assets);
+            (StepDriver::Battle(presenter.driver(Some(session))), hooks)
+        };
+        let (pad, mut effects) = if driver == StepDriver::Battle(BattleDriver::Fixture) {
+            (
+                None,
+                presenter.advance_battle_fixture(token, Some(session), battle_assets),
+            )
+        } else {
+            let reset_if_closed = matches!(
+                driver,
+                StepDriver::Battle(
+                    BattleDriver::Loading | BattleDriver::Field | BattleDriver::GameOverHold
+                )
+            );
+            let pad = self.resolve_pad(session, host_pad, reset_if_closed);
             before_frame(session, pad);
             let frame = session.frame(pad);
             after_frame(tick, &frame);
             let effects = presenter.observe_frame(token, session, frame, battle_assets);
-            if !effects.routed.is_empty() {
-                self.retail_pace.observe(&effects.routed);
-            }
-            return StepOutcome {
-                tick,
-                driver: StepDriver::Title,
-                pad: Some(pad),
-                hooks: HookOutcome::default(),
-                effects,
-            };
-        }
-
-        let hooks = self.run_post_boot_hooks(tick, session, presenter, battle_assets);
-        let battle_driver = presenter.driver(Some(session));
-        let (pad, effects) = match battle_driver {
-            BattleDriver::Fixture => (
-                None,
-                presenter.advance_battle_fixture(token, Some(session), battle_assets),
-            ),
-            BattleDriver::Loading => {
-                let pad = self.resolve_pad(session, host_pad, true);
-                before_frame(session, pad);
-                let frame = session.frame(pad);
-                after_frame(tick, &frame);
-                let effects = presenter.observe_frame(token, session, frame, battle_assets);
-                (Some(pad), effects)
-            }
-            BattleDriver::Session => {
-                let pad = self.resolve_pad(session, host_pad, false);
-                before_frame(session, pad);
-                let frame = session.frame(pad);
-                after_frame(tick, &frame);
-                let effects = presenter.observe_frame(token, session, frame, battle_assets);
-                (Some(pad), effects)
-            }
-            BattleDriver::Field | BattleDriver::GameOverHold => {
-                let pad = self.resolve_pad(session, host_pad, true);
-                before_frame(session, pad);
-                let frame = session.frame(pad);
-                after_frame(tick, &frame);
-                let effects = presenter.observe_frame(token, session, frame, battle_assets);
-                (Some(pad), effects)
-            }
+            (Some(pad), effects)
         };
+        presenter.recover_failed_battle(session, &mut effects);
         if !effects.routed.is_empty() {
             self.retail_pace.observe(&effects.routed);
         }
         StepOutcome {
             tick,
-            driver: StepDriver::Battle(battle_driver),
+            driver,
             pad,
             hooks,
             effects,
@@ -459,11 +446,11 @@ impl HarnessStepper {
                             );
                         } else {
                             let battle = session.debug_battle(id);
-                            hooks.effects.push(presenter.observe_battle_frame(
-                                battle_assets,
-                                session,
-                                battle,
-                            ));
+                            let mut effects =
+                                presenter.observe_battle_frame(battle_assets, session, battle);
+                            // The recovery belongs to this pre-frame stamp.
+                            presenter.recover_failed_battle(session, &mut effects);
+                            hooks.effects.push(effects);
                         }
                     }
                     None => {
