@@ -16,6 +16,8 @@ pub mod flock;
 #[cfg(target_os = "linux")]
 pub mod handoff;
 #[cfg(target_os = "linux")]
+pub mod helpers;
+#[cfg(target_os = "linux")]
 pub mod local_inputs;
 #[cfg(target_os = "linux")]
 pub mod locations;

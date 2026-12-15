@@ -383,7 +383,18 @@ pub(crate) fn status(cmd: &mut Command) -> io::Result<process::ExitStatus> {
 }
 
 fn spawn_piped(cmd: &mut Command) -> io::Result<process::Child> {
-    cmd.stdin(Stdio::null())
+    spawn_with_input(cmd, Stdio::null())
+}
+
+/// Feed a prepared request to a supervised RPC and reap every descendant
+/// before joining the two output readers, just as for command probes.
+pub(crate) fn exchange(cmd: &mut Command, input: Stdio) -> io::Result<Output> {
+    check_stop()?;
+    collect(spawn_with_input(cmd, input)?)
+}
+
+fn spawn_with_input(cmd: &mut Command, input: Stdio) -> io::Result<process::Child> {
+    cmd.stdin(input)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

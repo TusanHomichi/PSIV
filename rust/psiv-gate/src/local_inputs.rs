@@ -10,6 +10,8 @@ mod cli;
 mod fs_ops;
 mod key_format;
 
+pub(crate) use key_format::sha256_bytes;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
