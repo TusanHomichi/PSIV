@@ -17,8 +17,8 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use psiv_oracle::host_binary::{
-    CertifyFrameDump, DEFAULT_CC, HostBinary, HostConfig, NO_REBUILD_ENV, RamPatchSpec,
-    RebuildPolicy, ensure as ensure_oracle_host, rebuilding_allowed_from_value,
+    CertifyFrameDump, DEFAULT_CC, EndingVerifyFrameDump, HostBinary, HostConfig, NO_REBUILD_ENV,
+    RamPatchSpec, RebuildPolicy, ensure as ensure_oracle_host, rebuilding_allowed_from_value,
 };
 
 use crate::godot::{VERSION_FILE, find_on_path, is_executable_file};
@@ -728,6 +728,22 @@ pub(crate) fn build_certify_frame_dump(
         repo_root.join(recipe.tape),
         recipe.frames.to_vec(),
         out_dir,
+        ram_patches,
+    ))
+}
+
+pub(crate) fn build_ending_frame_dump(
+    repo_root: &Path,
+    recipe: &Recipe<'_>,
+    oracle_dir: &Path,
+) -> Result<EndingVerifyFrameDump, String> {
+    recipe.validate()?;
+    let ram_patches = parse_ram_patches(recipe.patches)?;
+    Ok(EndingVerifyFrameDump::new(
+        repo_root,
+        repo_root.join(recipe.tape),
+        recipe.frames.to_vec(),
+        oracle_dir,
         ram_patches,
     ))
 }

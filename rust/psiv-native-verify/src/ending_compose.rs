@@ -39,7 +39,7 @@ struct Plan {
 }
 
 impl Plan {
-    fn load<P: OracleFrame>(ending: &Ending<P>) -> Self {
+    fn load<P: OracleFrame>(ending: &Ending<'static, P>) -> Self {
         let [x, y, width, height] = ending.region.map(|v| usize::try_from(v).unwrap());
         let [left, top, w, h] = ending.region.map(|v| i32::try_from(v).unwrap());
         Self {

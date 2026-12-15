@@ -338,6 +338,10 @@ pub const EXEMPT: &[Exempt] = &[
         "rust/psiv-native-verify/tests/flash_attack/signals.rs",
         Some(&["../checkout"]),
     ),
+    (
+        "rust/psiv-native-verify/tests/ending/signals.rs",
+        Some(&["../checkout"]),
+    ),
     // Scratch files a test or tool writes into its own output directory.
     ("tests/test_player_abilities.py", Some(&["ledger.md"])),
     (

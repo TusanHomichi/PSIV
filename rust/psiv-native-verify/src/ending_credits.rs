@@ -4,7 +4,7 @@
 
 use serde_json::Value;
 
-use crate::ending_shared::{Ending, Frame};
+use crate::ending_shared::{ENDING_PATCHES, Ending, Frame};
 use crate::{Result, number, require};
 
 /// Full retail 320×224 screen (both Plane A and Plane B + backdrop).
@@ -152,13 +152,13 @@ const PAIRS: [Pair; 8] = [
 ];
 
 impl Frame for Pair {
-    fn label(&self) -> &'static str {
+    fn label(&self) -> &str {
         self.label
     }
     fn frame(&self) -> u64 {
         self.frame
     }
-    fn digest(&self) -> &'static str {
+    fn digest(&self) -> &str {
         self.digest
     }
 }
@@ -183,23 +183,29 @@ fn phase(_: usize, row: &Value, pair: &Pair) -> Result<()> {
     )
 }
 
-pub(crate) const CREDITS: Ending<Pair> = Ending {
+const INPUTS: [&str; 5] = [
+    "Phantasy Star IV (USA).md",
+    TAPE,
+    "runtime-pack/presentation/credits.json",
+    "runtime-pack/dialogue/font.png",
+    "oracle/core/genesis_plus_gx_libretro.so",
+];
+
+pub(crate) const CREDITS: Ending<'static, Pair> = Ending {
     kind: "credits",
     count: "eight",
+    output_env: "PSIV_CREDITS_OUTPUT",
+    quit_after: 62_200,
+    driver: "tools/native/native_ending_credits.gd",
     tape: TAPE,
+    patches: ENDING_PATCHES,
     region: REGION,
     pairs: &PAIRS,
     control_label: "tone_baseline",
     control_frame: 53230,
     control: "untoned-baseline",
     control_key: "untoned_baseline_control",
-    inputs: [
-        "Phantasy Star IV (USA).md",
-        TAPE,
-        "runtime-pack/presentation/credits.json",
-        "runtime-pack/dialogue/font.png",
-        "oracle/core/genesis_plus_gx_libretro.so",
-    ],
+    inputs: &INPUTS,
     phase,
 };
 

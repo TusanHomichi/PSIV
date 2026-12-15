@@ -312,6 +312,10 @@ rust/psiv-native-verify/src/certification/schedule.rs
 rust/psiv-native-verify/src/certification/types.rs
 rust/psiv-native-verify/src/certification/verify.rs
 rust/psiv-native-verify/src/driver.rs
+rust/psiv-native-verify/src/ending.rs
+rust/psiv-native-verify/src/ending/cli.rs
+rust/psiv-native-verify/src/ending/orchestrate.rs
+rust/psiv-native-verify/src/ending/runner.rs
 rust/psiv-native-verify/src/ending_credits.rs
 rust/psiv-native-verify/src/ending_staff.rs
 rust/psiv-native-verify/src/flash_attack.rs

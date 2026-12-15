@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use crate::ending_shared::{Ending, Frame};
+use crate::ending_shared::{ENDING_PATCHES, Ending, Frame};
 use crate::{Result, number, require};
 
 const REGION: [u64; 4] = [24, 64, 256, 88];
@@ -57,13 +57,13 @@ const PAIRS: [Pair; 6] = [
 ];
 
 impl Frame for Pair {
-    fn label(&self) -> &'static str {
+    fn label(&self) -> &str {
         self.label
     }
     fn frame(&self) -> u64 {
         self.frame
     }
-    fn digest(&self) -> &'static str {
+    fn digest(&self) -> &str {
         self.digest
     }
 }
@@ -81,23 +81,29 @@ fn phase(index: usize, row: &Value, pair: &Pair) -> Result<()> {
     )
 }
 
-pub(crate) const STAFF: Ending<Pair> = Ending {
+const INPUTS: [&str; 5] = [
+    "Phantasy Star IV (USA).md",
+    TAPE,
+    "runtime-pack/dialogue/font.png",
+    "runtime-pack/dialogue/trees.json",
+    "oracle/core/genesis_plus_gx_libretro.so",
+];
+
+pub(crate) const STAFF: Ending<'static, Pair> = Ending {
     kind: "staff",
     count: "six",
+    output_env: "PSIV_STAFF_OUTPUT",
+    quit_after: 45_200,
+    driver: "tools/native/native_ending_staff.gd",
     tape: TAPE,
+    patches: ENDING_PATCHES,
     region: REGION,
     pairs: &PAIRS,
     control_label: "cleared",
     control_frame: 42525,
     control: "missing-transfer",
     control_key: "missing_transfer_control",
-    inputs: [
-        "Phantasy Star IV (USA).md",
-        TAPE,
-        "runtime-pack/dialogue/font.png",
-        "runtime-pack/dialogue/trees.json",
-        "oracle/core/genesis_plus_gx_libretro.so",
-    ],
+    inputs: &INPUTS,
     phase,
 };
 
