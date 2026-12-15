@@ -2,8 +2,8 @@
 //! codes for signals/spawn failures, and `status` output.
 
 use crate::harness::{
-    EXIT_HELD_BY_PARENT, GATE_BIN, HOST_BUDGET, LOCK_CLASSES, LockFixture, ManagedChild, TIMEOUT,
-    UNITS_ENV, run_output_timeout,
+    EXIT_HELD_BY_PARENT, GATE_BIN, GODOT_SLOTS_ENV, HOST_BUDGET, LOCK_CLASSES, LockFixture,
+    ManagedChild, TIMEOUT, UNITS_ENV, run_output_timeout,
 };
 use crate::helper::{
     probe_env_helper_envs, self_helper_argv, self_sigterm_envs, streams_and_exit_envs,
@@ -11,6 +11,25 @@ use crate::helper::{
 use crate::probes::{LockState, probe_lock_state, queue_dir, wait_for_queued};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+
+#[test]
+fn slots_reports_capacity_without_creating_a_reservation() {
+    let fx = LockFixture::new("lock-cli-slots");
+    for (cap, expected) in [(None, "3\n"), (Some(""), "3\n"), (Some("2"), "2\n")] {
+        let env = cap.map(|n| (GODOT_SLOTS_ENV, n));
+        let out = run_output_timeout(fx.lock_cmd(&["slots"], env.as_slice()), TIMEOUT);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, expected);
+        assert!(out.stderr.is_empty(), "{out:?}");
+    }
+    for cap in ["0", "-1", "bad"] {
+        let out = run_output_timeout(fx.lock_cmd(&["slots"], &[(GODOT_SLOTS_ENV, cap)]), TIMEOUT);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        assert!(out.stderr.contains(GODOT_SLOTS_ENV), "{out:?}");
+    }
+    assert!(!fx.lock().exists());
+}
 
 #[test]
 fn run_without_class_or_command_or_invalid_class_exits_2_and_creates_no_lock() {

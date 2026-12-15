@@ -16,15 +16,17 @@
 use nix::errno::Errno;
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use nix::sys::socket::{
-    AddressFamily, ControlMessage, ControlMessageOwned, MsgFlags, Shutdown, SockType, SockaddrLike,
-    SockaddrStorage, UnixAddr, cmsg_space, getpeername, getsockname, recvmsg, sendmsg, shutdown,
+    AddressFamily, ControlMessage, MsgFlags, Shutdown, SockType, SockaddrLike, SockaddrStorage,
+    UnixAddr, cmsg_space, getpeername, getsockname, sendmsg, shutdown,
 };
 use nix::sys::stat::fstat;
 use nix::unistd::close;
+use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, recvmsg};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, IoSlice, IoSliceMut};
-use std::os::fd::{AsRawFd, RawFd};
+use std::mem::MaybeUninit;
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, IntoRawFd, RawFd};
 use std::path::PathBuf;
 
 /// Linux `SCM_MAX_FD`: maximum descriptors attached to a single `SCM_RIGHTS` message.
@@ -242,26 +244,45 @@ fn send_grant_with_batch_size(
     Ok(())
 }
 
-/// Receive a complete [`Grant`] and all `0..N` descriptors from a connected
-/// `AF_UNIX` `SOCK_SEQPACKET` socket descriptor.
-///
-/// Every received descriptor is created with `MSG_CMSG_CLOEXEC` and validated to be
-/// non-inheritable. On any validation or transport error, all received descriptors
-/// are closed before returning `Err`.
-pub fn recv_grant(socket_fd: RawFd) -> io::Result<ReceivedGrant> {
+/// The receiving endpoint of a fresh grant socket pair. Keep the descriptor
+/// private: enabling timestamps or pidfds on an arbitrary caller-owned socket
+/// can deliver additional control messages the rights decoder cannot own.
+#[derive(Debug)]
+pub struct GrantReceiver(std::os::fd::OwnedFd);
+
+impl GrantReceiver {
+    /// Create an isolated receiver and the endpoint passed to the lock helper.
+    pub fn pair() -> io::Result<(Self, std::os::fd::OwnedFd)> {
+        let (receiver, sender) = nix::sys::socket::socketpair(
+            AddressFamily::Unix,
+            SockType::SeqPacket,
+            None,
+            nix::sys::socket::SockFlag::SOCK_CLOEXEC,
+        )?;
+        Ok((Self(receiver), sender))
+    }
+
+    /// Take one complete grant. Closing the socket also drops queued packets
+    /// on failure. Rights already installed belong to the receive buffers.
+    pub fn receive(self) -> io::Result<ReceivedGrant> {
+        recv_grant(self.0.as_fd())
+    }
+}
+
+fn recv_grant(socket: impl AsFd) -> io::Result<ReceivedGrant> {
     recv_grant_with_limits(
-        socket_fd,
+        socket.as_fd(),
         MAX_GRANT_BYTES,
         cmsg_space::<[RawFd; MAX_FDS_PER_BATCH + 1]>(),
     )
 }
 
 fn recv_grant_with_limits(
-    socket_fd: RawFd,
+    socket_fd: BorrowedFd<'_>,
     max_grant_bytes: usize,
     cmsg_capacity: usize,
 ) -> io::Result<ReceivedGrant> {
-    validate_seqpacket_socket(socket_fd)?;
+    validate_seqpacket_socket(socket_fd.as_raw_fd())?;
 
     let mut all_fds = ReceivedFds::default();
     let (grant_bytes, first_fds) = recv_packet(socket_fd, max_grant_bytes, cmsg_capacity)?;
@@ -511,66 +532,36 @@ fn send_packet(socket_fd: RawFd, payload: &[u8], fds: &[RawFd]) -> io::Result<()
 }
 
 fn recv_packet(
-    socket_fd: RawFd,
+    socket_fd: BorrowedFd<'_>,
     max_bytes: usize,
     cmsg_capacity: usize,
 ) -> io::Result<(Vec<u8>, ReceivedFds)> {
     let mut payload = vec![0u8; max_bytes];
-    let mut cmsg_buf = vec![0u8; cmsg_capacity];
-
+    let mut storage = vec![MaybeUninit::uninit(); cmsg_capacity];
+    // Linux may install some rights even when it reports MSG_CTRUNC.
+    // Own the ancillary buffer through every error return. Its destructor
+    // closes any rights we have not moved into the completed grant.
+    let mut control = RecvAncillaryBuffer::new(&mut storage);
     loop {
         let mut iov = [IoSliceMut::new(&mut payload)];
-        let msg = match recvmsg::<SockaddrStorage>(
-            socket_fd,
-            &mut iov,
-            Some(&mut cmsg_buf),
-            MsgFlags::MSG_CMSG_CLOEXEC,
-        ) {
+        let msg = match recvmsg(socket_fd, &mut iov, &mut control, RecvFlags::CMSG_CLOEXEC) {
             Ok(msg) => msg,
-            Err(Errno::EINTR) => continue,
+            Err(rustix::io::Errno::INTR) => continue,
             Err(err) => return Err(io::Error::from(err)),
         };
-
-        let mut received_fds = ReceivedFds::default();
-        let mut unexpected_cmsg = false;
-        let mut empty_rights = false;
-        let mut rights_cmsgs = 0usize;
-        let mut cmsg_truncated = msg.flags.contains(MsgFlags::MSG_CTRUNC);
-
-        // Extract every delivered descriptor before returning any flag/format error
-        // so that Dropping `received_fds` closes all of them.
-        match msg.cmsgs() {
-            Ok(iter) => {
-                for cmsg in iter {
-                    match cmsg {
-                        ControlMessageOwned::ScmRights(fds) => {
-                            rights_cmsgs += 1;
-                            if fds.is_empty() {
-                                empty_rights = true;
-                            }
-                            received_fds.0.extend(fds);
-                        }
-                        _ => unexpected_cmsg = true,
-                    }
-                }
-            }
-            Err(Errno::ENOBUFS) => cmsg_truncated = true,
-            Err(err) => return Err(io::Error::from(err)),
-        }
-
-        if msg.flags.contains(MsgFlags::MSG_TRUNC) {
+        if msg.flags.contains(ReturnFlags::TRUNC) {
             return Err(io::Error::new(
                 ErrorKind::InvalidData,
                 "handoff payload truncated (MSG_TRUNC)",
             ));
         }
-        if cmsg_truncated {
+        if msg.flags.contains(ReturnFlags::CTRUNC) {
             return Err(io::Error::new(
                 ErrorKind::InvalidData,
                 "handoff control data truncated (MSG_CTRUNC)",
             ));
         }
-        let allowed = MsgFlags::MSG_CMSG_CLOEXEC | MsgFlags::MSG_EOR;
+        let allowed = ReturnFlags::CMSG_CLOEXEC | ReturnFlags::EOR;
         let unexpected_flags = msg.flags.difference(allowed);
         if !unexpected_flags.is_empty() {
             return Err(io::Error::new(
@@ -578,24 +569,27 @@ fn recv_packet(
                 format!("unexpected recvmsg flags: {unexpected_flags:?}"),
             ));
         }
-        if unexpected_cmsg {
-            return Err(io::Error::new(
-                ErrorKind::InvalidData,
-                "unexpected non-SCM_RIGHTS ancillary message",
-            ));
+        let mut received_fds = ReceivedFds::default();
+        let mut invalid = None;
+        // Drain the original iterator to completion even on invalid content.
+        // Later control messages may carry additional installed descriptors.
+        for message in control.drain() {
+            if let RecvAncillaryMessage::ScmRights(fds) = message {
+                if !received_fds.is_empty() {
+                    invalid = Some("multiple SCM_RIGHTS control messages in one packet");
+                }
+                received_fds.0.extend(fds.map(IntoRawFd::into_raw_fd));
+                if received_fds.is_empty() {
+                    invalid = Some("empty SCM_RIGHTS control message");
+                }
+            } else {
+                invalid = Some("unexpected non-SCM_RIGHTS ancillary message");
+            }
         }
-        if empty_rights {
-            return Err(io::Error::new(
-                ErrorKind::InvalidData,
-                "empty SCM_RIGHTS control message",
-            ));
+        if let Some(reason) = invalid {
+            return Err(io::Error::new(ErrorKind::InvalidData, reason));
         }
-        if rights_cmsgs > 1 {
-            return Err(io::Error::new(
-                ErrorKind::InvalidData,
-                format!("multiple SCM_RIGHTS control messages ({rights_cmsgs}) in one packet"),
-            ));
-        }
+
         for &fd in received_fds.as_slice() {
             if fd < 0 {
                 return Err(io::Error::new(
@@ -620,6 +614,7 @@ fn recv_packet(
 
 #[cfg(test)]
 mod tests {
+    mod controls;
     use super::*;
     use crate::lock_probe::{assert_closed, assert_only_handle};
     use nix::sys::socket::{SockFlag, socket, socketpair};
@@ -655,7 +650,7 @@ mod tests {
             count: 0,
         };
         send_grant(child.as_raw_fd(), &grant, Vec::new()).unwrap();
-        let received = recv_grant(parent.as_raw_fd()).unwrap();
+        let received = recv_grant(&parent).unwrap();
         assert_eq!(received.grant, grant);
         assert!(received.fds.is_empty());
     }
@@ -684,7 +679,7 @@ mod tests {
             Err(std::fs::TryLockError::WouldBlock)
         ));
 
-        let received = recv_grant(parent.as_raw_fd()).unwrap();
+        let received = recv_grant(&parent).unwrap();
         assert_eq!(received.grant, grant);
         assert_eq!(received.fds.len(), 1);
         let fd = received.fds.as_slice()[0];
@@ -725,7 +720,7 @@ mod tests {
         let sender = thread::spawn(move || {
             send_grant_with_batch_size(child.as_raw_fd(), &grant_clone, files, 3).unwrap();
         });
-        let received = recv_grant(parent.as_raw_fd()).unwrap();
+        let received = recv_grant(&parent).unwrap();
         sender.join().unwrap();
         assert_eq!(received.grant, grant);
         assert_eq!(received.fds.len(), 10);
@@ -845,7 +840,7 @@ mod tests {
         drop(child);
         // Peer saw no packets (EOF before grant).
         assert_eq!(
-            recv_grant(parent.as_raw_fd()).unwrap_err().kind(),
+            recv_grant(&parent).unwrap_err().kind(),
             ErrorKind::UnexpectedEof
         );
     }
@@ -862,7 +857,7 @@ mod tests {
         drop(file1);
         drop(child);
         let err = recv_grant_with_limits(
-            parent.as_raw_fd(),
+            parent.as_fd(),
             32,
             cmsg_space::<[RawFd; MAX_FDS_PER_BATCH + 1]>(),
         )
@@ -886,7 +881,7 @@ mod tests {
         send_packet(child.as_raw_fd(), &grant_json, &[file2.as_raw_fd()]).unwrap();
         drop(file2);
         drop(child);
-        let err = recv_grant(parent.as_raw_fd()).unwrap_err();
+        let err = recv_grant(&parent).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::UnexpectedEof);
         assert_closed(&File::open(&path2).unwrap());
 
@@ -905,7 +900,7 @@ mod tests {
         send_packet(child.as_raw_fd(), b"extra", &[]).unwrap();
         drop(file3);
         drop(child);
-        let err = recv_grant(parent.as_raw_fd()).unwrap_err();
+        let err = recv_grant(&parent).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::InvalidData);
         assert!(err.to_string().contains("trailing"));
         assert_closed(&File::open(&path3).unwrap());
@@ -920,7 +915,7 @@ mod tests {
         send_packet(child.as_raw_fd(), bad_json.as_bytes(), &[file4.as_raw_fd()]).unwrap();
         drop(file4);
         drop(child);
-        let err = recv_grant(parent.as_raw_fd()).unwrap_err();
+        let err = recv_grant(&parent).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::InvalidData);
         assert_closed(&File::open(&path4).unwrap());
 
@@ -942,7 +937,7 @@ mod tests {
         drop(file5a);
         drop(file5b);
         drop(child);
-        let err = recv_grant(parent.as_raw_fd()).unwrap_err();
+        let err = recv_grant(&parent).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::InvalidData);
         assert_closed(&File::open(&path5a).unwrap());
         assert_closed(&File::open(&path5b).unwrap());

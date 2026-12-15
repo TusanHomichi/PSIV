@@ -333,3 +333,68 @@ fn readiness_vs_post_admission_git_uses_post_wait_commit_and_dirty_state() {
 }
 
 mod admission;
+
+#[test]
+fn linked_checkout_refuses_or_waits_for_the_main_gate_before_running() {
+    use std::io::BufRead;
+    use std::sync::mpsc;
+
+    let (main, bin) = fixture_with_bin();
+    init_git_repo(&main);
+    let linked = scratch_dir("linked-gate");
+    let checkout = linked.join("checkout");
+    git_cmd(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            checkout.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    let gate = main.join("build/gate/.lock");
+    let receipt = checkout.join("out");
+    let marker = checkout.join("order");
+    let holder = spawn_holder(&gate, "hold-ex");
+    let run = |args: &[&str]| {
+        let mut cmd = gate_cmd(&checkout, &bin, args);
+        cmd.env("PSIV_GATE_RECEIPT", &receipt);
+        cmd
+    };
+
+    let refused = run(&["--fast"]).output().unwrap();
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains(gate.to_str().unwrap()),
+        "{refused:?}"
+    );
+    assert!(!marker.exists() && !receipt.exists());
+
+    let mut child = run(&["--fast", "--wait"]).spawn().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let (sender, receiver) = mpsc::channel();
+    let reader = thread::spawn(move || {
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        let _ = sender.send(line);
+        std::io::copy(&mut stdout, &mut std::io::sink()).unwrap();
+    });
+    let line = receiver
+        .recv_timeout(TIMEOUT)
+        .expect("gate wait notification");
+    assert!(
+        line.contains(&format!("gate: waiting for {}", gate.display())),
+        "{line:?}"
+    );
+    assert!(child.try_wait().unwrap().is_none());
+    assert!(!marker.exists() && !receipt.exists());
+    stop_holder(holder);
+    let result = child.wait_with_output().unwrap();
+    reader.join().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(marker.is_file());
+    assert!(receipt.join("receipt.json").is_file());
+    assert!(!checkout.join("build/gate/.lock").exists());
+    assert_unlocked(&gate);
+}

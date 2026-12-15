@@ -26,7 +26,7 @@ signal-hook = { version = "0.4", default-features = false }
 # 0.29 exposes safe fcntl and socket/uio SCM_RIGHTS on inherited raw descriptors.
 nix = { version = "0.29", features = ["event", "fs", "signal", "socket", "uio", "user"] }
 regex = "1"
-rustix = { version = "1", features = ["event", "fs"] }
+rustix = { version = "1", features = ["event", "fs", "net"] }
 sha2.workspace = true
 
 [dev-dependencies]

@@ -19,7 +19,7 @@ use nix::sys::socket::{
 };
 use nix::unistd::Pid;
 use psiv_gate::flock::{self, LockMode, parse_lock_lines};
-use psiv_gate::handoff::{ReceivedGrant, recv_grant};
+use psiv_gate::handoff::{GrantReceiver, ReceivedGrant};
 use psiv_gate::procfs::{PROC_ROOT, read_stat};
 use psiv_testkit::{TempDir, scratch_dir};
 use std::env;
@@ -133,13 +133,35 @@ fn self_grant_helper_command() -> Command {
     cmd
 }
 
+enum GrantPeer {
+    Receiver(GrantReceiver),
+    // These clients exercise the sender's protocol refusals. They can check
+    // for a clean EOF, but must never receive a grant on an arbitrary socket.
+    Refusal(OwnedFd),
+}
+
+impl GrantPeer {
+    fn receive(self) -> io::Result<ReceivedGrant> {
+        match self {
+            Self::Receiver(socket) => socket.receive(),
+            Self::Refusal(socket) => {
+                std::fs::File::from(socket).read_exact(&mut [0u8; 1])?;
+                Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    "expected EOF on rejected client",
+                ))
+            }
+        }
+    }
+}
+
 /// A spawned `psiv-gate lock {acquire,gate-lock}` process paired with the
 /// parent side of its `AF_UNIX` `SOCK_SEQPACKET` handoff socket.
 ///
 /// Dropping kills and reaps the child via [`ManagedChild::drop`].
 pub struct GrantChild {
     child: ManagedChild,
-    parent_sock: Option<OwnedFd>,
+    parent_sock: Option<GrantPeer>,
 }
 
 /// Keep the grant sender's PID assigned while observing its kernel wait
@@ -172,13 +194,13 @@ impl BlockingGate {
 impl GrantChild {
     /// Append a connected `SOCK_SEQPACKET` fd to `cmd` and spawn it.
     pub fn spawn(mut cmd: Command) -> Self {
-        let (parent_sock, child_sock) = seqpacket_pair();
+        let (parent_sock, child_sock) = GrantReceiver::pair().unwrap();
         cmd.arg(child_sock.as_raw_fd().to_string());
         let child = spawn_with_inheritable_fd(cmd, &child_sock);
         drop(child_sock);
         Self {
             child,
-            parent_sock: Some(parent_sock),
+            parent_sock: Some(GrantPeer::Receiver(parent_sock)),
         }
     }
 
@@ -211,7 +233,7 @@ impl GrantChild {
         drop(child_sock);
         Self {
             child,
-            parent_sock: Some(parent_sock),
+            parent_sock: Some(GrantPeer::Refusal(parent_sock)),
         }
     }
 
@@ -223,7 +245,7 @@ impl GrantChild {
         drop(child_sock);
         Self {
             child,
-            parent_sock: Some(parent_sock),
+            parent_sock: Some(GrantPeer::Refusal(parent_sock)),
         }
     }
 
@@ -236,7 +258,7 @@ impl GrantChild {
         lock_args: &[&str],
         extra_env: &[(&str, &str)],
     ) -> Self {
-        let (parent_sock, child_sock) = seqpacket_pair();
+        let (parent_sock, child_sock) = GrantReceiver::pair().unwrap();
         let mut cmd = self_grant_helper_command();
         cmd.env(GRANT_HELPER_MODE_ENV, "raw_self_held_acquire")
             .env(GRANT_HELPER_LOCK_ENV, hold_path)
@@ -254,7 +276,7 @@ impl GrantChild {
         drop(child_sock);
         Self {
             child,
-            parent_sock: Some(parent_sock),
+            parent_sock: Some(GrantPeer::Receiver(parent_sock)),
         }
     }
 
@@ -305,9 +327,8 @@ impl GrantChild {
             .expect("parent handoff socket already consumed or closed");
         let (tx, rx) = mpsc::channel();
         let handle = thread::spawn(move || {
-            let result = recv_grant(sock.as_raw_fd());
+            let result = sock.receive();
             let _ = tx.send(result);
-            drop(sock);
         });
         match rx.recv_timeout(timeout) {
             Ok(result) => {

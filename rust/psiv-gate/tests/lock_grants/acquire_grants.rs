@@ -453,3 +453,23 @@ fn acquire_refuses_active_raw_self_held_shared_descriptor_for_shared_class() {
         assert_eq!(probe_lock_state(fx.lock()), LockState::Free);
     }
 }
+
+/// The requester's own compatible shared lock is *not* inherited by the
+/// helper. Looking only in the helper's fdinfo misses this deadlock hazard.
+#[test]
+fn acquire_refuses_a_parent_shared_lock_even_on_a_cloexec_descriptor() {
+    use std::os::fd::AsRawFd;
+    let fx = LockFixture::new("grant-refuse-parent-shared");
+    let file = fs::File::create(fx.lock()).unwrap();
+    file.try_lock_shared().unwrap();
+    assert_cloexec(file.as_raw_fd());
+    let refused = GrantChild::spawn(acquire_cmd(&fx, "build", &[], &[])).expect_refusal(TIMEOUT);
+    assert!(
+        refused.stderr.contains(&std::process::id().to_string()),
+        "{refused:?}"
+    );
+    assert!(refused.stderr.contains(&fx.lock_str()), "{refused:?}");
+    assert_eq!(probe_lock_state(fx.lock()), LockState::HeldShared);
+    file.unlock().unwrap();
+    assert_eq!(probe_lock_state(fx.lock()), LockState::Free);
+}

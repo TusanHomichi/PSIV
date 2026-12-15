@@ -4,14 +4,13 @@
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader};
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use psiv_gate::admission::queue_dir;
-use psiv_gate::handoff::{ReceivedGrant, recv_grant};
+use psiv_gate::handoff::{GrantReceiver, ReceivedGrant};
 use psiv_gate::local_inputs::{BuildOptions, ENTRIES, Entry, Error, build_with_lock_options};
 use psiv_gate::reservation;
 
@@ -377,15 +376,7 @@ fi
 }
 
 fn acquire_forwarded_grant(lock: &Path, class: &str, extra_env: &[(&str, &str)]) -> ReceivedGrant {
-    use nix::sys::socket::{AddressFamily, SockFlag, SockType, socketpair};
-
-    let (parent_sock, child_sock) = socketpair(
-        AddressFamily::Unix,
-        SockType::SeqPacket,
-        None,
-        SockFlag::SOCK_CLOEXEC,
-    )
-    .expect("create seqpacket pair");
+    let (parent_sock, child_sock) = GrantReceiver::pair().expect("create seqpacket pair");
     let mut cmd = Command::new("sh");
     scrub_lock_env(&mut cmd);
     cmd.args([
@@ -404,8 +395,7 @@ fn acquire_forwarded_grant(lock: &Path, class: &str, extra_env: &[(&str, &str)])
     }
     let child = cmd.spawn().expect("spawn lock acquire helper");
     drop(cmd);
-    let received = recv_grant(parent_sock.as_raw_fd()).expect("receive forwarded lock grant");
-    drop(parent_sock);
+    let received = parent_sock.receive().expect("receive forwarded lock grant");
     let output = child.wait_with_output().expect("reap lock acquire helper");
     assert!(
         output.status.success(),
