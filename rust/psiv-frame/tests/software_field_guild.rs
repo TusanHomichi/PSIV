@@ -358,11 +358,7 @@ fn guild_board_applies_three_cram_lines_and_refuses_dirty_unobserved_missing_or_
         .render_field(&live_anim.sample(&live_session, None), &live_pack)
         .unwrap();
 
-    // Row 1 (Done) sits at cell y = 2 + 1 + 2 = 5 -> pixel y = 40..48, x = 152..248.
-    // Row 2 (Pending/Closed) sits at cell y = 2 + 1 + 4 = 7 -> pixel y = 56..64, x = 152..248.
-    let done_row = Rect::new(152, 40, 80, 8);
-    let closed_row = Rect::new(152, 56, 80, 8);
-    let open_row = Rect::new(152, 24, 80, 8);
+    let (open_row, done_row, closed_row) = (guild::OPEN_ROW, guild::DONE_ROW, guild::CLOSED_ROW);
     let green = cram_rgb(0x00E0);
     let red = cram_rgb(0x000E);
     let has_colour = |frame: &Frame, rect: Rect, colour: [u8; 3]| {

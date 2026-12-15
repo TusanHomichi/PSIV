@@ -19,7 +19,8 @@ use psiv_runtime::{Button, Pad, Session};
 use serde_json::{Value, json};
 
 use crate::{
-    configured_plane, cram_from_session, decode_from, diff_count, install_window_pal, line_words,
+    configured_plane, cram_from_session, decode_from, diff_count, diff_in, install_window_pal,
+    line_words,
 };
 
 #[test]
@@ -121,6 +122,34 @@ fn guild_board_lines_1_2_3_live_unlit_overrides_and_negative_controls() {
             diff_count(&before_rgba, &during) > 0,
             "line {line} override must change pixels"
         );
+
+        // The row geometry and the expected palette numbers come from
+        // the fixture, independent of the plane's own layer assignments.
+        let changed = |rect| diff_in(&before_rgba, &during, rect);
+        match line {
+            1 | 3 => {
+                let row = if line == 1 {
+                    crate::guild::DONE_ROW
+                } else {
+                    crate::guild::CLOSED_ROW
+                };
+                assert_eq!(
+                    changed(row),
+                    diff_count(&before_rgba, &during),
+                    "line {line} must change only its assigned guild row"
+                );
+                assert_eq!(
+                    diff_in(&before_rgba, &hidden, row),
+                    diff_count(&before_rgba, &hidden),
+                    "hiding line {line} must remove only its assigned row"
+                );
+            }
+            2 => assert!(
+                changed(crate::guild::OPEN_ROW) > 0,
+                "line 2 must reach the open row"
+            ),
+            _ => panic!("unexpected guild line {line}"),
+        }
 
         let mut hidden_during_ov = hide_ov.clone();
         hidden_during_ov.live[line] = Some(inverted);

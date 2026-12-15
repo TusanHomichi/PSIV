@@ -29,7 +29,9 @@ use psiv_runtime::{
     CampView, DestinationView, DialogueView, JobBoardView, Session, ShopView, WorldMapView,
 };
 
-use crate::camp::{CampChrome, CampMenu, DestinationPicture, DestinationState, job_board_visible};
+use crate::camp::{
+    BoardQuads, CampChrome, CampMenu, DestinationPicture, DestinationState, job_board_visible,
+};
 use crate::dialogue::{DialoguePlane, MENU_FONT_PNG};
 use crate::palette::CramState;
 use crate::scene::planes::PlaneStatus;
@@ -140,6 +142,20 @@ impl WindowLayer {
             | Self::WorldMap => WINDOW_LINE,
         }
     }
+}
+
+/// Keep the draw order and the actual glyph-to-line bindings identical in
+/// the live window plane and in strict field comparisons.
+pub(crate) fn guild_layers(quads: &BoardQuads) -> [(WindowLayer, &[Quad], &'static str); 3] {
+    [
+        (WindowLayer::JobBoard, &quads.window, "guild board window"),
+        (WindowLayer::JobDone, &quads.done, "guild board done rows"),
+        (
+            WindowLayer::JobClosed,
+            &quads.closed,
+            "guild board closed rows",
+        ),
+    ]
 }
 
 /// Controlled wrong-binding fault for palette probes (`PSIV_DEBUG_ROUTE=1`).
@@ -281,9 +297,7 @@ struct DrawnWindowKey {
     world_map: Option<WorldMapView>,
     job_board: Option<JobBoardView>,
     camp: Option<CampView>,
-    line_window: Option<ResolvedLine>,
-    line_done: Option<ResolvedLine>,
-    line_closed: Option<ResolvedLine>,
+    lines: [ResolvedLine; 4],
 }
 
 impl DrawnWindowKey {
@@ -297,9 +311,7 @@ impl DrawnWindowKey {
         world_map: Option<&WorldMapView>,
         job_board: Option<&JobBoardView>,
         camp: Option<&CampView>,
-        line_window: Option<ResolvedLine>,
-        line_done: Option<ResolvedLine>,
-        line_closed: Option<ResolvedLine>,
+        lines: &[ResolvedLine; 4],
     ) -> bool {
         self.dialogue.as_ref() == dialogue
             && self.shop.as_ref() == shop
@@ -308,9 +320,7 @@ impl DrawnWindowKey {
             && self.world_map.as_ref() == world_map
             && self.job_board.as_ref() == job_board
             && self.camp.as_ref() == camp
-            && self.line_window == line_window
-            && self.line_done == line_done
-            && self.line_closed == line_closed
+            && &self.lines == lines
     }
 }
 
@@ -455,14 +465,15 @@ impl WindowPlane {
             .filter(|view| job_board_visible(Some(view)));
         let camp = session.camp_view();
 
-        let has_any = dialogue.is_some()
-            || shop.is_some()
-            || dest.is_visible()
-            || world_map.is_some()
-            || job_board.is_some()
-            || camp.is_some();
-
-        if !has_any {
+        let families = [
+            (WindowFamily::Dialogue, dialogue.is_some()),
+            (WindowFamily::Shop, shop.is_some()),
+            (WindowFamily::Destination, dest.is_visible()),
+            (WindowFamily::WorldMap, world_map.is_some()),
+            (WindowFamily::JobBoard, job_board.is_some()),
+            (WindowFamily::Camp, camp.is_some()),
+        ];
+        if !families.iter().any(|&(_, active)| active) {
             self.clear_transient();
             return WindowSyncResult {
                 status: PlaneStatus::Hidden,
@@ -474,13 +485,21 @@ impl WindowPlane {
         let baked = data.scene_palettes().words(WINDOW_LINE_ROM).unwrap_or(&[]);
         let guild = data.guild();
 
-        let line_window = Some(overrides.resolve(WINDOW_LINE, cram, baked, guild));
-        let line_done = job_board
-            .is_some()
-            .then(|| overrides.resolve(GUILD_DONE_LINE, cram, baked, guild));
-        let line_closed = job_board
-            .is_some()
-            .then(|| overrides.resolve(GUILD_CLOSED_LINE, cram, baked, guild));
+        // A choice shares its dialogue layer. Unused lines stay out of the
+        // draw key, so e.g. a water palette change cannot dirty a held menu.
+        let mut lines = [ResolvedLine::Hidden; 4];
+        for (family, active) in families {
+            if active {
+                for layer in family.layers() {
+                    let line = layer.line();
+                    lines[line] = overrides.resolve(line, cram, baked, guild);
+                }
+            }
+        }
+        let visible_line = |layer: WindowLayer| {
+            let line = lines[layer.line()];
+            (line != ResolvedLine::Hidden).then_some(line)
+        };
 
         if self.last_key.as_ref().is_some_and(|key| {
             key.matches(
@@ -491,9 +510,7 @@ impl WindowPlane {
                 world_map.as_ref(),
                 job_board,
                 camp,
-                line_window,
-                line_done,
-                line_closed,
+                &lines,
             )
         }) {
             return WindowSyncResult {
@@ -518,8 +535,7 @@ impl WindowPlane {
 
         // 1. Dialogue & YES/NO choice (`$C000`, CRAM line 2).
         if let Some(view) = dialogue.as_ref()
-            && let Some(resolved) = line_window
-            && resolved != ResolvedLine::Hidden
+            && let Some(resolved) = visible_line(WindowLayer::Dialogue)
             && let Some(art) = self.dialogue.as_mut()
         {
             if let Some(id) = view.portrait
@@ -544,8 +560,7 @@ impl WindowPlane {
 
         // 2. Shop / Inn (`$C000`, CRAM line 2).
         if let Some(view) = shop
-            && let Some(resolved) = line_window
-            && resolved != ResolvedLine::Hidden
+            && let Some(resolved) = visible_line(WindowLayer::Shop)
         {
             if self.shop_portrait_for != Some(view.counter.id) {
                 self.shop_portrait = view
@@ -593,8 +608,7 @@ impl WindowPlane {
                     any_drawn = true;
                 }
             }
-            if let Some(resolved) = line_window
-                && resolved != ResolvedLine::Hidden
+            if let Some(resolved) = visible_line(WindowLayer::Destination)
                 && let (Some(chrome), Some(menu)) = (self.chrome.as_ref(), data.ship_menu())
             {
                 let quads = chrome.destination(menu, dest.page.map(|(v, _)| v), dest.arrival);
@@ -622,8 +636,7 @@ impl WindowPlane {
             self.surface.pixels_mut().copy_from_slice(chunks);
             any_drawn = true;
 
-            if let Some(resolved) = line_window
-                && resolved != ResolvedLine::Hidden
+            if let Some(resolved) = visible_line(WindowLayer::WorldMap)
                 && let Some(chrome) = self.chrome.as_ref()
             {
                 let quads = chrome.world_label(view);
@@ -649,13 +662,8 @@ impl WindowPlane {
                     "guild board row {row} has no job name in guild/guild.json"
                 ));
             }
-            for (layer_quads, resolved) in [
-                (&quads.window, line_window),
-                (&quads.done, line_done),
-                (&quads.closed, line_closed),
-            ] {
-                if let Some(resolved) = resolved
-                    && resolved != ResolvedLine::Hidden
+            for (layer, layer_quads, _) in guild_layers(&quads) {
+                if let Some(resolved) = visible_line(layer)
                     && draw_quads_onto(
                         &mut self.surface,
                         &mut self.scratch,
@@ -671,8 +679,7 @@ impl WindowPlane {
 
         // 6. Camp / Chest Menu (`$C000`, CRAM line 2).
         if let Some(view) = camp
-            && let Some(resolved) = line_window
-            && resolved != ResolvedLine::Hidden
+            && let Some(resolved) = visible_line(WindowLayer::Camp)
             && let Some(chrome) = self.chrome.as_ref()
         {
             let quads = self.camp.draw_list(view, chrome);
@@ -703,9 +710,7 @@ impl WindowPlane {
             world_map,
             job_board: job_board.cloned(),
             camp: camp.cloned(),
-            line_window,
-            line_done,
-            line_closed,
+            lines,
         });
 
         WindowSyncResult {

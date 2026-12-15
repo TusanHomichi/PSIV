@@ -18,10 +18,8 @@ use crate::camp::{DestinationPicture, DestinationState, job_board_visible};
 use crate::display::{CoverPlane, display_off_colour};
 use crate::frame::{Frame, HEIGHT, WIDTH};
 use crate::surface::Sheet;
-use crate::window::{
-    GUILD_CLOSED_LINE, GUILD_DONE_LINE, Quad, WINDOW_LINE, WindowLine, unlit_line,
-};
-use crate::window_plane::rasterize_recolored_quads;
+use crate::window::{Quad, WindowLine, unlit_line};
+use crate::window_plane::{WindowLayer, guild_layers, rasterize_recolored_quads};
 
 use super::{CampAssets, Renderer, Unsupported, above_windows, refuse_unsupported};
 
@@ -392,7 +390,7 @@ pub(super) fn render_shop(
         None => None,
     };
     let quads = camp.chrome.shop(view, portrait.as_ref());
-    let line = renderer.window_line(WINDOW_LINE, session.runtime().cram(), None);
+    let line = renderer.window_line(WindowLayer::Shop.line(), session.runtime().cram(), None);
     composite_quads(&mut frame, &quads, line.as_ref(), "shop")?;
     Ok(frame)
 }
@@ -422,12 +420,8 @@ pub(super) fn render_job_board(
         )));
     }
     let cram = runtime.cram();
-    // Match the window plane's order of frame, collected and closed rows.
-    for (layer_quads, cram_line, label) in [
-        (&quads.window, WINDOW_LINE, "guild board window"),
-        (&quads.done, GUILD_DONE_LINE, "guild board done rows"),
-        (&quads.closed, GUILD_CLOSED_LINE, "guild board closed rows"),
-    ] {
+    for (layer, layer_quads, label) in guild_layers(&quads) {
+        let cram_line = layer.line();
         let line = renderer.window_line(cram_line, cram, unlit_line(cram_line, Some(guild)));
         composite_quads(&mut frame, layer_quads, line.as_ref(), label)?;
     }
@@ -503,7 +497,7 @@ pub(super) fn render_destination_page(
     let mut frame = frame_from_opaque_rgba(&pixels, "destination background")?;
     validate_destination_windows(menu, Some(view), arrival)?;
     let quads = camp.chrome.destination(menu, Some(view), arrival);
-    let line = renderer.window_line(WINDOW_LINE, runtime.cram(), None);
+    let line = renderer.window_line(WindowLayer::Destination.line(), runtime.cram(), None);
     composite_quads(&mut frame, &quads, line.as_ref(), "destination")?;
     Ok(frame)
 }
@@ -525,7 +519,7 @@ pub(super) fn render_destination_arrival(
         .ok_or_else(|| Unsupported::Art("ship destination menu data missing".into()))?;
     validate_destination_windows(menu, None, Some(name))?;
     let quads = camp.chrome.destination(menu, None, Some(name));
-    let line = renderer.window_line(WINDOW_LINE, runtime.cram(), None);
+    let line = renderer.window_line(WindowLayer::Destination.line(), runtime.cram(), None);
     composite_quads(&mut frame, &quads, line.as_ref(), "destination arrival")?;
     Ok(frame)
 }
@@ -541,7 +535,7 @@ pub(super) fn render_world_map(
     let plane = crate::overview::world_map(view, Some(&picture));
     let mut frame = frame_from_opaque_rgba(plane.rgba(), "world map")?;
     let quads = camp.chrome.world_label(view);
-    let line = renderer.window_line(WINDOW_LINE, session.runtime().cram(), None);
+    let line = renderer.window_line(WindowLayer::WorldMap.line(), session.runtime().cram(), None);
     composite_quads(&mut frame, &quads, line.as_ref(), "world map label")?;
     Ok(frame)
 }
@@ -571,7 +565,7 @@ pub(super) fn render_camp(
         }
     }
     let quads = camp.menu.draw_list(view, &camp.chrome);
-    let line = renderer.window_line(WINDOW_LINE, session.runtime().cram(), None);
+    let line = renderer.window_line(WindowLayer::Camp.line(), session.runtime().cram(), None);
     composite_quads(&mut frame, &quads, line.as_ref(), "camp")?;
     Ok(frame)
 }

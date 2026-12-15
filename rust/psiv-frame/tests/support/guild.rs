@@ -5,6 +5,12 @@ use psiv_pack::png;
 use psiv_runtime::Session;
 use serde_json::{Value, json};
 
+// The sandbox board starts at cell (16,2). Names start three cells in,
+// one row down, with two tiles of vertical spacing between entries.
+pub const OPEN_ROW: psiv_frame::Rect = psiv_frame::Rect::new(152, 24, 80, 8);
+pub const DONE_ROW: psiv_frame::Rect = psiv_frame::Rect::new(152, 40, 80, 8);
+pub const CLOSED_ROW: psiv_frame::Rect = psiv_frame::Rect::new(152, 56, 80, 8);
+
 pub fn line_words(line: u16) -> [u16; 16] {
     std::array::from_fn(|i| {
         if i == 0 {
