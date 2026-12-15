@@ -16,6 +16,7 @@ pub mod certification;
 mod ending_compose;
 pub mod ending_credits;
 pub mod ending_staff;
+pub mod flash_attack;
 pub mod godot;
 pub mod identity;
 pub mod memory_verdict;

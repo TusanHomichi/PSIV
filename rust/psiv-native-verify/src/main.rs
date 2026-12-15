@@ -13,6 +13,7 @@ const USAGE: &str = "\
 usage: psiv-native-verify
        psiv-native-verify alarm <DIRECTORY>
        psiv-native-verify certify [OPTIONS]
+       psiv-native-verify flash-attack [OPTIONS]
        psiv-native-verify order --source <FILE> --ordered <FILE> --route <FILE> --oracle-ram <FILE> --oracle-frames <DIR> --out <FILE>
        psiv-native-verify route [OPTIONS]
        psiv-native-verify tape [OPTIONS]
@@ -258,6 +259,9 @@ fn main() -> ExitCode {
         [mode, rest @ ..] if mode == "alarm" => run_alarm(rest),
         [mode, rest @ ..] if mode == "certify" => ExitCode::from(
             psiv_native_verify::certification::run_certify(rest, HandoffMode::Exec),
+        ),
+        [mode, rest @ ..] if mode == "flash-attack" => ExitCode::from(
+            psiv_native_verify::flash_attack::run_flash_attack(rest, HandoffMode::Exec),
         ),
         [mode, rest @ ..] if mode == "order" => run_order(rest),
         [mode, rest @ ..] if mode == "route" => ExitCode::from(

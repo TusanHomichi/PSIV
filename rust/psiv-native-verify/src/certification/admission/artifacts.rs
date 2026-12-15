@@ -12,7 +12,7 @@ use serde_json::Value;
 use super::paths_match;
 use crate::run_root::{BuildProfile, library_path};
 
-pub(in crate::certification) fn verifier_path(root: &Path) -> PathBuf {
+pub(crate) fn verifier_path(root: &Path) -> PathBuf {
     root.join("rust/target/debug/psiv-native-verify")
         .with_extension(std::env::consts::EXE_EXTENSION)
 }

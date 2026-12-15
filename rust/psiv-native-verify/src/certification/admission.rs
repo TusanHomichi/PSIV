@@ -3,7 +3,7 @@
 
 mod artifacts;
 
-pub(super) use artifacts::verifier_path;
+pub(crate) use artifacts::verifier_path;
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -258,7 +258,7 @@ pub fn query_heavy_lock_path(gate: &GateAdmission, root: &Path) -> Result<PathBu
     }
 }
 
-/// Verify the real reservation before either internal replay creates files.
+/// Verify the real reservation before an internal worker creates files.
 #[cfg(target_os = "linux")]
 pub(crate) fn verify_godot_handoff(
     gate_bin: Option<&Path>,
