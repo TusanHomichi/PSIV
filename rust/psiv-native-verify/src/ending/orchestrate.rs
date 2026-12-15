@@ -4,7 +4,7 @@
 //! `psiv-gate lock run --class extension`, outer heavy-lock admission through
 //! `psiv-gate lock run --class godot --slots 1`, `PR_SET_PDEATHSIG`-armed Xvfb
 //! display leasing (or configured `--display`), run-root isolation, supervised
-//! cancellation, and atomic receipt output matching `tools/ending_verify.py`.
+//! cancellation, and atomic receipt publication.
 //!
 //! Python is never spawned: when neither `--oracle-host` nor `PSIV_ORACLE_HOST`
 //! is supplied, [`super::runner::run_ending_with_plan`] resolves and verifies

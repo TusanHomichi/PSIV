@@ -453,6 +453,7 @@ class Census(unittest.TestCase):
         for name, needle in (("tools/certify.py", "godot_command("),
                              ("rust/psiv-native-verify/src/tape/env.rs", "godot_command_for("),
                              ("rust/psiv-native-verify/src/flash_attack/runner.rs", "godot_command_for("),
+                             ("rust/psiv-native-verify/src/ending/runner.rs", "godot_command_for("),
                              ("godot/run.sh", "tools/godot.py run")):
             with self.subTest(name=name):
                 self.assertIn(needle, (ROOT / name).read_text())

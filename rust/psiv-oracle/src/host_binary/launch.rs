@@ -125,7 +125,7 @@ impl HostInvocation {
     }
 
     /// Run the invocation directly, capturing combined stdout and stderr into
-    /// `log_path` (matching `tools/certify.py` and `tools/ending_verify.py`).
+    /// `log_path` for both certification and ending runs.
     pub fn run_to_log(&self, log_path: &Path) -> Result<ExitStatus, HostBinaryError> {
         if let Some(parent) = log_path.parent().filter(|p| !p.as_os_str().is_empty()) {
             fs::create_dir_all(parent).map_err(|source| HostBinaryError::Io {
@@ -309,7 +309,7 @@ impl CertifyFrameDump {
     }
 }
 
-/// Typed ending-scene oracle verification request matching `tools/ending_verify.py`.
+/// Inputs to the ending verifier’s reference frame dump.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EndingVerifyFrameDump {
     pub repo_root: PathBuf,

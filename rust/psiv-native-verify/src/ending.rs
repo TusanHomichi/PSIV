@@ -1,12 +1,8 @@
 //! Native Ending presentation verifiers (`psiv-native-verify ending <staff|credits>`, `#887`).
 //!
-//! Replaces the Python orchestration in `tools/ending_verify.py` and the two
-//! thin entry points (`tools/verify_ending_staff.py` and
-//! `tools/verify_ending_credits.py`) in safe Rust while reusing the existing
-//! [`crate::ending_staff::STAFF`] and [`crate::ending_credits::CREDITS`] plans,
-//! [`crate::certification`] display lease / oracle / compare / lock / provenance
-//! primitives, [`crate::godot`] resolution, [`crate::run_root`] isolation, and
-//! [`crate::tape::runner`] process-group supervision.
+//! The staff and credits launchers select a scene here. Both commands use
+//! the shared certification pipeline for reservations, oracle regeneration
+//! and comparison, and the same supervised native driver as tape replay.
 
 use std::fmt;
 
@@ -24,8 +20,7 @@ pub use runner::{
     default_receipt_dir, run_ending_scene, run_ending_with_plan,
 };
 
-/// Default wall-clock budget in seconds for the native Ending scene run
-/// (matching `NATIVE_TIMEOUT_S = 1200` in `tools/ending_verify.py`).
+/// Default wall-clock budget in seconds for the native ending scene.
 pub const DEFAULT_NATIVE_TIMEOUT_SECS: u64 = 1_200;
 
 /// Which Ending presentation verifier to run.
