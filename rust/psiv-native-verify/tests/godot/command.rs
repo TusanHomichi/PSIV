@@ -2,9 +2,7 @@
 //! `psiv_native_verify::run_root::RunRoot`, project membership enforcement,
 //! and argument safety controls.
 
-use std::ffi::OsStr;
-#[cfg(unix)]
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 #[cfg(unix)]
@@ -185,13 +183,25 @@ fn godot_command_refuses_foreign_project_empty_root_and_unsafe_arguments() {
     );
 
     // Attempting to override `--path` before `--` is refused.
-    for bad_args in [
-        vec!["--headless", "--path", "/checkout/godot"],
-        vec!["--path=/checkout/godot"],
+    for options in [
+        GodotCommandOptions::new().with_args(["--headless", "--path", "/checkout/godot"]),
+        GodotCommandOptions::new().arg("--path=/checkout/godot"),
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            GodotCommandOptions::new().arg(OsString::from_vec(b"--path=\xff".to_vec()))
+        },
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStringExt;
+            let mut arg = OsString::from("--path=");
+            arg.push(OsString::from_wide(&[0xd800]));
+            GodotCommandOptions::new().arg(arg)
+        },
     ] {
         let err = godot_command_with(
             &run_root,
-            &GodotCommandOptions::new().with_args(bad_args),
+            &options,
             &env,
             &fixture.version_file,
             |_, _| None,

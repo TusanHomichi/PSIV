@@ -206,8 +206,19 @@ pub fn validate_clone_env_entry(key: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Extract the positive frame number from a `.../frame_<N>.png` path.
+// Check the original spelling before host path parsing can normalize components.
+fn has_clean_path_components(path: &str) -> bool {
+    !path.contains(['\\', '\0', ':'])
+        && !path.split('/').any(|part| matches!(part, "" | "." | ".."))
+}
+
+/// Extract the positive frame number from a relative `.../frame_<N>.png` path.
 pub fn parse_oracle_frame_number(path: &str) -> Result<u64, String> {
+    if !has_clean_path_components(path) {
+        return Err(format!(
+            "oracle frame {path:?} must be a portable relative path"
+        ));
+    }
     if !path.ends_with(".png") {
         return Err(format!("oracle frame {path:?} must end with .png"));
     }
@@ -246,11 +257,7 @@ impl Recipe<'_> {
         }
         if !self.tape.starts_with("oracle/tapes/")
             || !self.tape.ends_with(".tape")
-            || self.tape.contains(['\\', '\0'])
-            || self
-                .tape
-                .split('/')
-                .any(|part| matches!(part, "" | "." | ".."))
+            || !has_clean_path_components(self.tape)
         {
             return Err(format!(
                 "recipe {} tape {:?} must live under oracle/tapes/*.tape",

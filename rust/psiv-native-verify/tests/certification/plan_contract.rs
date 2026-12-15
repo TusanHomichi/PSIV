@@ -11,7 +11,24 @@ use psiv_native_verify::certification::{
 };
 use serde_json::json;
 
-use crate::env_of;
+use crate::{env_of, pair_named};
+
+#[test]
+fn oracle_frames_require_a_portable_relative_path_even_with_a_valid_filename() {
+    let mut pair = *pair_named("title");
+    pair.oracle_frame = "frame_450.png";
+    pair.validate().unwrap();
+    for directory in [
+        "..", ".", "", "a/..", "a/.", "a/", "a\0b", "a\\b", "C:", "c:frames",
+    ] {
+        let path = format!("{directory}/frame_450.png");
+        let invalid = Pair {
+            oracle_frame: &path,
+            ..pair
+        };
+        assert!(invalid.validate().is_err(), "{path:?}");
+    }
+}
 
 #[test]
 fn synthetic_negative_tests_reject_corrupted_pairs() {
@@ -102,7 +119,14 @@ fn synthetic_negative_tests_reject_corrupted_recipes_patches_and_regions() {
         "oracle/tapes/../{}",
         TAPE_28.tape.rsplit('/').next().unwrap()
     );
-    for bad_tape in ["synthetic/bad.tape", bad_suffix.as_str(), &outside, ""] {
+    let drive = format!("{}C:outside.tape", "oracle/tapes/");
+    for bad_tape in [
+        "synthetic/bad.tape",
+        bad_suffix.as_str(),
+        &outside,
+        &drive,
+        "",
+    ] {
         let bad = Recipe {
             tape: bad_tape,
             ..TAPE_28

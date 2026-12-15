@@ -15,8 +15,10 @@ use crate::helpers::{FakeGodotFixture, probe_returning};
 #[cfg(unix)]
 #[test]
 fn named_editor_wins_over_a_shadow_on_path() {
+    use psiv_native_verify::godot::probe_version_with_timeout;
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
     use std::process::Command;
 
     // Isolate cwd and the process environment from other test threads.
@@ -29,6 +31,9 @@ fn named_editor_wins_over_a_shadow_on_path() {
             std::env::current_dir().unwrap().join("editor")
         );
         assert!(!format!("{env:?}").contains("UNRELATED_VALUE"));
+        let direct = probe_version_with_timeout(Path::new("editor"), Duration::from_secs(5))
+            .expect("probe the local editor directly");
+        assert_eq!(direct.stdout.trim(), "4.7.1.stable.official");
         return;
     }
 
@@ -102,9 +107,24 @@ fn a_wrapper_cannot_hold_the_version_probe_open_through_an_inherited_pipe() {
 #[test]
 fn windows_resolves_the_editor_executable_on_path() {
     let fixture = FakeGodotFixture::new("godot-windows-path");
-    let fake = fixture.make_executable_placeholder("bin/godot.exe", "");
     let env = GodotEnv::new().with_var("Path", fixture.path_str("bin"));
+    fixture.write_file("bin/godot.cmd", b"");
+    fixture.write_file("bin/godot.bat", b"");
+    assert_eq!(find(&env), None);
+    let fake = fixture.make_executable_placeholder("bin/godot.exe", "");
     assert_eq!(find(&env), Some(fake));
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_prefers_a_nonempty_userprofile_and_falls_back_to_home() {
+    let env = GodotEnv::new()
+        .with_home("C:/home")
+        .with_var("USERPROFILE", "C:/profile")
+        .with_godot("~/editor.exe");
+    assert_eq!(find(&env), Some(PathBuf::from("C:/profile/editor.exe")));
+    let empty = env.with_var("USERPROFILE", "");
+    assert_eq!(find(&empty), Some(PathBuf::from("C:/home/editor.exe")));
 }
 
 #[test]

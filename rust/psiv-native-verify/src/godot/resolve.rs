@@ -104,11 +104,11 @@ impl GodotEnv {
         self.get("PATH")
     }
 
-    /// Value of `HOME`, if present.
+    /// Home directory, preferring a nonempty `USERPROFILE` on Windows.
     #[must_use]
     pub fn home(&self) -> Option<&OsStr> {
         #[cfg(windows)]
-        if let Some(home) = self.get("USERPROFILE") {
+        if let Some(home) = self.get("USERPROFILE").filter(|value| !value.is_empty()) {
             return Some(home);
         }
         self.get("HOME")

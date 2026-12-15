@@ -7,7 +7,8 @@ use psiv_native_verify::certification::{
     CapturedPair, PairCaptureReport, Recipe, evaluate_pair, is_exact_zero_rmse, parse_rmse,
     resolve_oracle_frame, verify_oracle_bytes, verify_oracle_file,
 };
-use psiv_native_verify::sha256;
+use psiv_native_verify::{exchange, sha256};
+use serde_json::json;
 
 use crate::pair_named;
 
@@ -31,6 +32,15 @@ fn a_frame_matching_its_pin_is_accepted_and_an_edited_frame_is_refused() {
         digest
     );
     assert_eq!(verify_oracle_file(&path, &digest).unwrap(), digest);
+    let request = json!({
+        "operation": "certification-verify-oracle",
+        "path": path,
+        "expected_sha256": digest,
+    });
+    assert_eq!(
+        exchange(&request).unwrap(),
+        json!({"pass": true, "sha256": digest})
+    );
     let resolved = resolve_oracle_frame("p", &path, &digest, None, &dir, |_, _, _| {
         panic!("present frame must not regenerate")
     })
@@ -39,6 +49,8 @@ fn a_frame_matching_its_pin_is_accepted_and_an_edited_frame_is_refused() {
 
     // Negative control: an edited frame must never re-baseline.
     fs::write(&path, b"edited frame").unwrap();
+    let mismatch = exchange(&request).unwrap_err();
+    assert!(mismatch.contains("!= certified"), "{mismatch}");
     let error = resolve_oracle_frame("p", &path, &digest, None, &dir, |_, _, _| {
         panic!("present frame must not regenerate")
     })

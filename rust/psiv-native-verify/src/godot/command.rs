@@ -146,18 +146,7 @@ fn contains_nul(value: &OsStr) -> bool {
 }
 
 fn is_path_flag(arg: &OsStr) -> bool {
-    if arg == OsStr::new("--path") {
-        return true;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        arg.as_bytes().starts_with(b"--path=")
-    }
-    #[cfg(not(unix))]
-    {
-        arg.to_str().is_some_and(|text| text.starts_with("--path="))
-    }
+    arg == "--path" || arg.as_encoded_bytes().starts_with(b"--path=")
 }
 
 fn select_project(run_root: &RunRoot, requested: Option<&Path>) -> Result<PathBuf, GodotError> {

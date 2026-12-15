@@ -197,8 +197,8 @@ pub fn probe_version(path: &Path) -> Result<VersionProbeOutput, VersionProbeErro
     probe_version_with_timeout(path, Duration::from_secs(VERSION_TIMEOUT_SECS))
 }
 
-/// Run `<path> --version`, draining stdout and stderr concurrently and killing
-/// the child if it exceeds `timeout`.
+/// Run `<path> --version`, resolving even a bare filename relative to the
+/// current directory. Drain both streams and kill the child on timeout.
 pub fn probe_version_with_timeout(
     path: &Path,
     timeout: Duration,
@@ -206,7 +206,7 @@ pub fn probe_version_with_timeout(
     let deadline = Instant::now()
         .checked_add(timeout)
         .ok_or_else(|| probe_error("version probe deadline out of range"))?;
-    let mut command = Command::new(path);
+    let mut command = Command::new(std::path::absolute(path).map_err(probe_error)?);
     command
         .arg("--version")
         .stdin(Stdio::null())
