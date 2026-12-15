@@ -244,6 +244,7 @@ where
     let stable = tape_sha256.as_ref() == Some(&loaded.tape_sha256)
         && tape_receipt.as_ref().is_some_and(|receipt| {
             receipt.identity_stable
+                && receipt.verified_library_digest().is_some()
                 && receipt.verified_pack_digest().is_some()
                 && receipt.tape_sha256_before == loaded.tape_sha256
                 && receipt.tape_sha256 == tape_sha256
@@ -315,8 +316,7 @@ where
         },
         extension_sha256: tape_receipt
             .as_ref()
-            .and_then(|r| r.code_identity_before.get("extension"))
-            .map(|ext| ext.sha256.clone()),
+            .and_then(|r| r.verified_library_digest().map(str::to_owned)),
         pack_manifest_sha256: tape_receipt
             .as_ref()
             .and_then(|r| r.verified_pack_digest().map(str::to_owned)),
@@ -458,7 +458,7 @@ where
             Some(r) => (
                 r.source_sha256_before.clone(),
                 r.snapshot_sha256.clone(),
-                Some(r.run_root.library_sha256.clone()),
+                r.verified_library_digest().map(str::to_owned),
                 r.verified_pack_digest().map(str::to_owned),
                 r.source_sha256_before.is_some() && r.source_sha256_before == r.source_sha256_after,
                 r.pass,
@@ -469,6 +469,7 @@ where
     let passed = outcome.interrupted.is_none()
         && outcome.exit_ok
         && receipt_pass
+        && library_sha256.is_some()
         && pack_sha256.is_some()
         && source_unchanged
         && save_sha256.as_ref() == Some(&chapter.save_sha256)

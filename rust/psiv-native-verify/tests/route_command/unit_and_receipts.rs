@@ -787,14 +787,14 @@ fn route_refusals_persist_in_the_summary_without_an_invented_receipt() {
 }
 
 #[test]
-fn probe_verifies_the_pack_in_the_inner_run_root_and_keeps_startup_errors() {
+fn probe_verifies_the_pack_and_library_in_the_inner_run_root_and_keeps_startup_errors() {
     let fx = RouteFixture::new("route-probe-inner-manifest");
     let config = config_for(&fx);
     let loaded = load_chapters(&fx.run_dir, Some("academy")).unwrap();
     let library = psiv_native_verify::run_root::sha256_file(&fx.checkout.library).unwrap();
     let pack = psiv_native_verify::tape::evidence::pack_manifest_sha256(&fx.pack).unwrap();
     let slot = sha256(b"save-0");
-    for variant in ["clean", "swapped", "refused"] {
+    for variant in ["clean", "swapped", "swapped-lib", "refused"] {
         let out = fx.checkout.dir.join(variant);
         fs::create_dir(&out).unwrap();
         let args = RouteArgs::new(&fx.run_dir, &out);
@@ -826,6 +826,13 @@ fn probe_verifies_the_pack_in_the_inner_run_root_and_keeps_startup_errors() {
                 );
                 if variant == "swapped" {
                     probe.receipt.run_root.pack_sha256 = Some(sha256(b"other launch manifest"));
+                } else if variant == "swapped-lib" {
+                    for identity in [
+                        &mut probe.receipt.code_identity_before,
+                        &mut probe.receipt.code_identity_after,
+                    ] {
+                        identity.get_mut("extension").unwrap().sha256 = sha256(b"replacement");
+                    }
                 }
                 Ok(probe)
             },
@@ -838,7 +845,8 @@ fn probe_verifies_the_pack_in_the_inner_run_root_and_keeps_startup_errors() {
             assert_eq!(row["error"], "output directory already exists");
             assert!(row.get("receipt").is_none());
         } else {
-            assert_eq!(summary["one_pack"], variant == "clean");
+            assert_eq!(summary["one_pack"], variant != "swapped");
+            assert_eq!(summary["one_library"], variant != "swapped-lib");
             assert_eq!(row["pass"], variant == "clean");
         }
     }

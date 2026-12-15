@@ -41,7 +41,7 @@ fn refuse_cli(message: &str) -> u8 {
 }
 
 fn refuse_route(message: &str) -> u8 {
-    let mut out = io::stdout().lock();
+    let mut out = crate::output::stdout();
     let _ = writeln!(out, "native route: REFUSED: {message}");
     let _ = out.flush();
     EXIT_FAIL
@@ -352,7 +352,7 @@ fn run_locked_route(args: &RouteArgs) -> u8 {
             pass: outcome.summary.pass,
             interrupted: outcome.summary.interrupted.clone(),
         };
-        report.finish(&mut io::stdout().lock(), stopped_signal, |reason| {
+        report.finish(&mut crate::output::stdout(), stopped_signal, |reason| {
             outcome.summary.interrupt(reason);
             super::chapters::write_text_atomic(
                 &outcome.summary_path,
@@ -392,7 +392,7 @@ fn run_locked_route(args: &RouteArgs) -> u8 {
             pass: outcome.summary.pass,
             interrupted: outcome.summary.interrupted.clone(),
         };
-        report.finish(&mut io::stdout().lock(), stopped_signal, |reason| {
+        report.finish(&mut crate::output::stdout(), stopped_signal, |reason| {
             outcome.summary.interrupt(reason);
             super::chapters::write_text_atomic(
                 &outcome.summary_path,
@@ -464,7 +464,7 @@ pub fn run_route(args: &[String], handoff: HandoffMode) -> u8 {
     };
     match action {
         RouteAction::Help => {
-            let mut out = io::stdout().lock();
+            let mut out = crate::output::stdout();
             let _ = writeln!(out, "{ROUTE_USAGE}");
             let _ = out.flush();
             EXIT_OK
