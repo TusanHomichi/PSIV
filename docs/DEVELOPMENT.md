@@ -92,6 +92,40 @@ heavy-run lock ([native tape replay](campaign/CAMPAIGN_RUNNER.md#native-tape-rep
 `rust/psiv-data/src/settings.rs`). Set `PSIV_RUNTIME_PACK="$PWD/packs/sandbox"`
 to launch against the MIT starter pack without building `runtime-pack/`.
 
+### Bevy development host
+
+The separate [Bevy workspace](../bevy/) exercises the shared display planes.
+Godot remains the shipped client and runs every certified comparison.
+On Linux, `nix build .#checks.x86_64-linux.bevy-test` runs the zero-ROM
+suite, including software Vulkan readbacks and a window under Xvfb.
+
+On a desktop with the Bevy graphics dependencies, open the MIT sandbox
+from the repository root with a fresh save directory.
+
+```bash
+scratch=$(mktemp -d)
+cargo run --locked --manifest-path bevy/Cargo.toml --bin psiv-bevy-window -- \
+  --pack packs/sandbox --scratch "$scratch/window" --max-steps 600
+```
+
+Omit `--max-steps` for interactive use. The window accepts only the sandbox.
+It keeps saves under the new scratch directory. `--seed-slot-0` copies a
+regular save file before boot. The source stays untouched.
+The [offscreen controls](../bevy/src/controls.rs) use
+`psiv-bevy-preview --scratch "$scratch/checks" verify-all` with a software
+Vulkan adapter. They include a fresh-process CONTINUE and deliberate failures
+for bad readbacks, missing saves and unavailable battle art.
+
+For scheduled checks, `psiv-bevy-capture --receipt PATH` takes the same
+debug selectors and `PSIV_DEBUG_SHOT_SCHEDULE` as the Godot harness.
+Set `PSIV_RUNTIME_PACK` explicitly and leave `PSIV_SETTINGS` unset. Use
+a private directory outside the pack for the schedule, receipt and each
+new PNG or state file, with an empty private child for `PSIV_SAVE_DIR`.
+Each distinct tick reads back one 320×224 viewport. The receipt records
+the adapter and a digest of the decoded RGB pixels in schedule order.
+The title has no gameplay state file. Compare the images against the
+pinned originals separately to establish parity.
+
 ## Working with agents
 
 Agent-assisted contributions read [AGENTS.md](../AGENTS.md) and the

@@ -71,6 +71,14 @@ tracks which pixels can already be checked independently. Keep the
 [native drivers](campaign/NATIVE_DRIVERS.md) until their replacements
 also exercise client input, rendering and persistence.
 
+The [Bevy development host](DEVELOPMENT.md#bevy-development-host) uses
+`kit-bevy-host` for keyboard edges, texture uploads and GPU readback.
+PSIV supplies the 60 Hz session clock, camera and layer ordering. Scheduled
+captures draw the live field, picture, stage, window and cover planes
+at the same pre-input boundary as Godot. Sandbox controls also upload
+the strict software frame to a single sprite so they can check rendering
+independently of the live layers.
+
 ## The public runtime API
 
 A game is a `Session` (`rust/psiv-runtime/src/session/mod.rs`), and that is the
