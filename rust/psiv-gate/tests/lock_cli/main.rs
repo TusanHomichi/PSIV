@@ -23,5 +23,10 @@ mod slots;
 /// Does nothing when invoked directly by `cargo test`.
 #[test]
 fn helper_process() {
-    helper::run_helper_if_requested();
+    match std::env::var(helper::HELPER_MODE_ENV).as_deref() {
+        Ok(name @ ("stop_child" | "stop_grandchild" | "stop_detach" | "stop_orphan")) => {
+            cancellation::helper(name);
+        }
+        _ => helper::run_helper_if_requested(),
+    }
 }

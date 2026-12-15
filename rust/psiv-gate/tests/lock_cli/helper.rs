@@ -384,9 +384,6 @@ pub fn run_helper_if_requested() {
             let err = cmd.exec();
             panic!("exec_with_env failed: {err}");
         }
-        name @ ("stop_child" | "stop_grandchild" | "stop_detach" | "stop_orphan") => {
-            super::cancellation::helper(name);
-        }
         other => panic!("unknown lock_cli helper mode: {other}"),
     }
 }
