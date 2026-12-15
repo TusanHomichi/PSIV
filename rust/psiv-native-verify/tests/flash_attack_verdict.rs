@@ -598,3 +598,17 @@ fn malformed_receipts_and_report_shapes_fail_closed() {
     });
     assert_eq!(string_complete, vec!["incomplete: no reason given"]);
 }
+
+#[test]
+fn help_spelling_in_a_path_cannot_skip_case_validation() {
+    use psiv_native_verify::flash_attack::{FlashAttackAction, parse_flash_attack_args};
+    for name in ["-h", "--help"] {
+        let mut args = vec!["--receipt-dir".into(), name.into()];
+        let FlashAttackAction::Run(parsed) = parse_flash_attack_args(&args).unwrap() else {
+            panic!("receipt directory {name} selected help")
+        };
+        assert_eq!(parsed.receipt_dir.as_deref(), Some(Path::new(name)));
+        args.extend(["--case".into(), "invalid".into()]);
+        assert!(parse_flash_attack_args(&args).is_err());
+    }
+}

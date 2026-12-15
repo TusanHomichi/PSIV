@@ -6,7 +6,7 @@
 //! `PR_SET_PDEATHSIG`-armed process execution, and summary output matching
 //! `tools/verify_native_flash_attack.py`.
 
-use std::io::{self, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -42,10 +42,10 @@ const EXIT_INTERRUPTED: u8 = 130;
 const BUILD_PACKAGES: &[&str] = &["psiv-godot", "psiv-native-verify"];
 
 fn refuse(message: &str) -> u8 {
-    let mut err = io::stderr().lock();
+    let mut err = crate::output::stderr();
     let _ = writeln!(err, "flash attack: refused, {message}");
     let _ = err.flush();
-    EXIT_REFUSED
+    stopped_signal().map_or(EXIT_REFUSED, signal_exit_code)
 }
 
 fn validate_exit_leaks_backend(args: &FlashAttackArgs) -> Result<ExitLeakBackend, String> {
@@ -261,7 +261,10 @@ fn run_locked_flash_attack(args: &FlashAttackArgs) -> u8 {
             {
                 outcome.receipt.interrupt(format_stop_signal(sig));
                 if let Err(error) = super::verdict::write_receipt(&receipt_dir, &outcome.receipt) {
-                    let _ = writeln!(io::stderr(), "cannot record flash interruption: {error}");
+                    let _ = writeln!(
+                        crate::output::stderr(),
+                        "cannot record flash interruption: {error}"
+                    );
                 }
             }
             if let Some(reason) = outcome.receipt.interrupted.as_deref() {
@@ -293,21 +296,23 @@ fn run_locked_flash_attack(args: &FlashAttackArgs) -> u8 {
         }
         Err(FlashAttackError::Runtime(message)) => {
             if let Some(sig) = stop_sig {
-                let mut err = io::stderr().lock();
+                let mut err = crate::output::stderr();
                 let _ = writeln!(err, "flash attack: {} ({message})", format_stop_signal(sig));
                 let _ = err.flush();
                 return signal_exit_code(sig);
             }
-            let mut err = io::stderr().lock();
+            let mut err = crate::output::stderr();
             let _ = writeln!(err, "flash attack: {message}");
             let _ = err.flush();
-            EXIT_FAIL
+            stopped_signal().map_or(EXIT_FAIL, signal_exit_code)
         }
         Err(FlashAttackError::Interrupted(message)) => {
             let mut out = crate::output::stdout();
             let _ = writeln!(out, "flash attack: {message}");
             let _ = out.flush();
-            stop_sig.map_or(EXIT_INTERRUPTED, signal_exit_code)
+            stop_sig
+                .or_else(stopped_signal)
+                .map_or(EXIT_INTERRUPTED, signal_exit_code)
         }
     }
 }
@@ -317,7 +322,7 @@ pub fn run_flash_attack(args: &[String], handoff: HandoffMode) -> u8 {
     let action = match parse_flash_attack_args(args) {
         Ok(action) => action,
         Err(error) => {
-            let mut err = io::stderr().lock();
+            let mut err = crate::output::stderr();
             let _ = writeln!(err, "psiv-native-verify flash-attack: {error}");
             let _ = writeln!(err, "{FLASH_ATTACK_USAGE}");
             let _ = err.flush();

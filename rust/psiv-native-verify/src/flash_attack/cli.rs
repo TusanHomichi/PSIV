@@ -183,15 +183,14 @@ pub fn parse_case(text: &str) -> Result<FlashAttackCase, String> {
 ///
 /// Handling `-h` / `--help` never invokes `godot`, `psiv-gate`, or `cargo`.
 pub fn parse_flash_attack_args(args: &[String]) -> Result<FlashAttackAction, String> {
-    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
-        return Ok(FlashAttackAction::Help);
-    }
-
     let mut parsed = FlashAttackArgs::default();
     let mut case_timeout_set = false;
     let mut index = 0;
     while index < args.len() {
         let arg = &args[index];
+        if arg == "-h" || arg == "--help" {
+            return Ok(FlashAttackAction::Help);
+        }
         if !arg.starts_with('-') {
             return Err(format!("unexpected positional argument {arg:?}"));
         }
