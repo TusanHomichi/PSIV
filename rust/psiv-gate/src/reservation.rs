@@ -22,16 +22,19 @@ use crate::lock_reporting::{NativeChannel, RUNNER_WAIT_ENV};
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Write};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 pub const HELD: &str = "PSIV_HEAVY_LOCK_HELD";
 pub const CLASS: &str = "PSIV_HEAVY_LOCK_CLASS";
 pub const SLOTS: &str = "PSIV_HEAVY_LOCK_SLOTS";
 const PRIORITY: &str = "PSIV_LOCK_PRIORITY";
+const LOCK_RUN_FORWARD_GRACE: Duration = Duration::from_secs(5);
+const LOCK_RUN_REAP_GRACE: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Request<'a> {
@@ -264,20 +267,6 @@ impl Reservation {
         self.files.first()
     }
 
-    pub fn obtain_for_command(path: &Path, request: Request<'_>) -> Result<Self, String> {
-        Self::obtain_with_env(
-            path,
-            request,
-            Client::Command,
-            &EnvView::PROCESS,
-            Box::new(|| false),
-        )
-        .map_err(|err| match err {
-            ObtainError::Refused(msg) => msg,
-            ObtainError::Cancelled => "cancelled".into(),
-        })
-    }
-
     pub fn obtain_for_grant(path: &Path, request: Request<'_>, gate: bool) -> Result<Self, String> {
         Self::obtain_with_env(
             path,
@@ -499,10 +488,70 @@ impl Reservation {
         handoff::send_grant(socket, &grant, self.files).map_err(|e| e.to_string())
     }
 
-    pub fn run(&self, argv: &[OsString], log: Option<&Path>) -> io::Result<u8> {
-        let mut command = Command::new(&argv[0]);
-        command.args(&argv[1..]);
-        self.apply_env(&mut command);
+    /// Acquire a command reservation for `request`, run a preconfigured
+    /// `command` with `PSIV_HEAVY_LOCK_{HELD,CLASS,SLOTS}` applied and
+    /// optional combined stdout/stderr redirection to `log`, forward stop
+    /// signals when process supervision is installed, and reap adopted
+    /// descendants before releasing the lock.
+    ///
+    /// The caller owns all processes it starts and serializes spawning with
+    /// descendant cleanup. CLI entrypoints install [`crate::supervise`] once at startup while
+    /// library callers and unit tests keep their existing signal disposition.
+    pub fn run_configured_command(
+        path: &Path,
+        request: Request<'_>,
+        command: &mut Command,
+        log: Option<&Path>,
+        stderr: &mut dyn Write,
+    ) -> Result<u8, String> {
+        let acquired = match Self::obtain_with_env(
+            path,
+            request,
+            Client::Command,
+            &EnvView::PROCESS,
+            Box::new(|| crate::supervise::check_stop().is_err()),
+        ) {
+            Ok(acquired) => acquired,
+            Err(ObtainError::Refused(msg)) => return Err(msg),
+            Err(ObtainError::Cancelled) => {
+                let sig = crate::supervise::stopped()
+                    .map_err(|error| error.to_string())?
+                    .ok_or("lock acquisition cancelled without a stop signal")?;
+                return Ok(128u8.saturating_add(sig));
+            }
+        };
+        let code = acquired
+            .run_command(command, log, stderr)
+            .unwrap_or_else(|e| {
+                let _ = writeln!(stderr, "psiv-gate lock: {e}");
+                1
+            });
+        // Reap every adopted descendant before dropping `acquired` so no
+        // worker, Xvfb, or detached grandchild outlives its heavy lock.
+        if crate::supervise::is_installed() {
+            crate::supervise::stop_descendants_within(LOCK_RUN_REAP_GRACE);
+        }
+        drop(acquired);
+        // A stop can also arrive after the direct child has exited, while
+        // adopted descendants still hold up the grant.
+        Ok(crate::supervise::stopped()
+            .map_err(|error| error.to_string())?
+            .map_or(code, |sig| 128u8.saturating_add(sig)))
+    }
+
+    /// Execute a preconfigured `command` while this reservation is held,
+    /// applying `PSIV_HEAVY_LOCK_{HELD,CLASS,SLOTS}` and optional combined
+    /// stdout/stderr redirection to `log`.
+    fn run_command(
+        &self,
+        command: &mut Command,
+        log: Option<&Path>,
+        stderr: &mut dyn Write,
+    ) -> io::Result<u8> {
+        if let Some(sig) = crate::supervise::stopped()? {
+            return Ok(128u8.saturating_add(sig));
+        }
+        self.apply_env(command);
         if let Some(path) = log {
             let file = File::create(path).map_err(|e| {
                 io::Error::new(e.kind(), format!("cannot open log {}: {e}", path.display()))
@@ -512,7 +561,7 @@ impl Reservation {
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(e) => {
-                eprintln!("{}: {e}", argv[0].to_string_lossy());
+                let _ = writeln!(stderr, "{}: {e}", command.get_program().to_string_lossy());
                 return Ok(if e.kind() == io::ErrorKind::NotFound {
                     127
                 } else {
@@ -520,10 +569,14 @@ impl Reservation {
                 });
             }
         };
-        let status = child.wait()?;
-        Ok(status
+        let exit = crate::supervise::wait_supervised_child(&mut child, LOCK_RUN_FORWARD_GRACE)?;
+        if let Some(sig) = exit.stop_signal {
+            return Ok(128u8.saturating_add(sig));
+        }
+        Ok(exit
+            .status
             .code()
-            .unwrap_or_else(|| 128 + status.signal().unwrap_or(1)) as u8)
+            .unwrap_or_else(|| 128 + exit.status.signal().unwrap_or(1)) as u8)
     }
 }
 
