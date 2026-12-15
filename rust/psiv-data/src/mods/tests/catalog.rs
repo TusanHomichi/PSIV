@@ -4,6 +4,51 @@ use super::*;
 use kit_pack::resolver::{Adjustment, PlanStatus, RowState};
 
 #[test]
+fn incomplete_scan_preserves_entries_through_resolution_and_a_complete_rescan() {
+    let (_scratch, base, mods) = synthetic("catalog-scan-recovery");
+    let saved = entries(&[("off", false), ("gone", true), ("on", true)]);
+    // This also exercises privileged runners that can read mode-000 directories.
+    fs::remove_dir(&mods).unwrap();
+    fs::write(&mods, b"not a directory").unwrap();
+    let selection = Selection::Folder(mods.clone());
+    let unavailable = ModCatalog::scan(&base, &selection).unwrap();
+    let plan = unavailable.plan(&saved);
+    assert!(unavailable.migration_scan().gap().is_some());
+    assert!(has_unreadable_packs(&plan));
+    assert_eq!(plan.entries, saved.entries);
+    assert_eq!(ids(&plan.load_order), ["psiv"]);
+    assert_eq!(effective_entries(&saved, &plan), saved);
+    assert!(entries_to_save(&plan, &ModSettings::default()).is_err());
+    for entry in &saved.entries {
+        assert!(plan.adjustments.contains(&Adjustment::UnverifiedEntryKept {
+            id: entry.id.clone()
+        }));
+    }
+    assert_eq!(plan.adjustments.len(), saved.entries.len());
+
+    fs::remove_file(&mods).unwrap();
+    fs::create_dir(&mods).unwrap();
+    init_mod(&mods, "off", &json!({}));
+    init_mod(&mods, "on", &json!({}));
+    let restored = ModCatalog::scan(&base, &selection).unwrap();
+    assert!(restored.migration_scan().gap().is_none());
+    let verified = restored.plan(&ModSettings {
+        root: None,
+        entries: plan.entries,
+    });
+    assert_eq!(ids(&verified.load_order), ["psiv", "on"]);
+    assert_eq!(
+        verified.adjustments,
+        [Adjustment::StaleEntryDropped {
+            id: kit_pack::PackId::new("gone").unwrap()
+        }]
+    );
+    let draft = effective_entries(&saved, &verified);
+    assert_eq!(draft, entries(&[("off", false), ("on", true)]));
+    assert_eq!(entries_to_save(&verified, &draft).unwrap(), draft);
+}
+
+#[test]
 fn new_mods_start_enabled_and_saved_entries_keep_their_order_and_choices() {
     let (_scratch, base, mods) = synthetic("catalog-entries");
     init_mod(&mods, "alpha", &json!({}));
