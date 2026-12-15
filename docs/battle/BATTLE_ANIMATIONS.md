@@ -121,14 +121,12 @@ captures are shared across bodies, so they are not each routine's art (the
 retail basis is in [source notes](../source-notes/README.md#other-recorded-deviations)).
 The [shared sampler](../scenes/SOFTWARE_FRAME.md#the-battle-plane)
 selects the body flash for them at the proven attack beat.
-`python3 tools/verify_native_flash_attack.py` drives
-that fallback in a native battle and fails on an orphan or added node (#92).
-The parallel Rust command `rust/target/debug/psiv-native-verify flash-attack`
-uses the same headless driver and the same two default formations.
-It checks each flash against the fighter and enemy at rest, verifies the
-final tint and node counts, and writes `receipt.json` in a fresh directory
-under `build/flash-attack/`. Use `--no-build` with an existing extension.
-The Python command remains the release check during comparison (#887).
+`python3 tools/verify_native_flash_attack.py` launches
+`psiv-native-verify flash-attack`. It drives Locusta and Sand Newt in
+a headless native battle, checks each flash against the fighter and enemy
+at rest, and fails on an incorrect final tint, an orphan or an added node
+(#92). Each run writes `receipt.json` in a fresh directory under
+`build/flash-attack/`. Use `--no-build` with an existing extension.
 
 ### Movement fields
 

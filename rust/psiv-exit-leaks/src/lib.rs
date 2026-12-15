@@ -11,11 +11,9 @@
 //! string names at exit" is left out: it prints only under `--verbose`, about
 //! names, not objects.
 //!
-//! The verifiers (`tools/certify.py`, `tools/verify_native_tape.py`,
-//! `tools/verify_native_flash_attack.py`) run the `psiv-exit-leaks` binary
-//! over a run's logs through `logged_exit_leaks` in `tools/godot.py`, which
-//! only builds and runs it; `tests/census.rs` holds every tool that starts
-//! Godot to that call.
+//! The Rust verifiers use this crate directly and the Python verifiers
+//! use its binary through `tools/godot.py`. The census
+//! in tests/census.rs checks both paths.
 
 use std::fs;
 use std::io;

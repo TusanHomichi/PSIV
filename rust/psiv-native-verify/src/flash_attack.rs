@@ -1,6 +1,6 @@
 //! Native flash-only enemy attack verifier (`psiv-native-verify flash-attack`, `#887`).
 //!
-//! Ports `tools/verify_native_flash_attack.py` into safe Rust while reusing
+//! `tools/verify_native_flash_attack.py` launches this verifier. It reuses
 //! [`crate::run_root`], [`crate::godot`], [`crate::certification`], and
 //! [`crate::tape`].
 

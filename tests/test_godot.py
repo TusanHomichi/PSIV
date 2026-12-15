@@ -382,7 +382,6 @@ class OnePlace(unittest.TestCase):
     SHELL_LAUNCHERS = ("godot/run.sh",)
     QUICK_STARTS = ("README.md", "docs/DEVELOPMENT.md", "docs/MODDING.md")
     PYTHON_LAUNCHERS = ("tools/certify.py", "tools/verify_native_tape.py",
-                        "tools/verify_native_flash_attack.py",
                         "tools/ending_verify.py")
 
     def test_the_shell_launchers_pass_shellcheck(self):

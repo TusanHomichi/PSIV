@@ -1,7 +1,7 @@
 //! Only the enemies named by the #214 receipts should reach the flash-only
 //! branch of the attack sampler (rust/psiv-frame/src/battle/attack.rs).
 //! Check the three assembled pack files together. The native companion,
-//! tools/verify_native_flash_attack.py, checks tint and node cleanup (#92).
+//! `psiv-native-verify flash-attack`, checks tint and node cleanup (#92).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

@@ -1,6 +1,6 @@
 //! Every tool that starts Godot judges the run's exit with the leak check
-//! (#123): a tool under `tools/` that calls `godot_command(` also calls
-//! `logged_exit_leaks(`, the `tools/godot.py` glue that runs `psiv-exit-leaks`.
+//! (#123). Python uses the command in tools/godot.py and Rust can run the
+//! scanner in process.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,7 +19,8 @@ fn root() -> PathBuf {
 /// Whether `text` has `call` outside a comment line.
 fn calls(text: &str, call: &str) -> bool {
     text.lines()
-        .filter(|line| !line.trim_start().starts_with('#'))
+        .map(str::trim_start)
+        .filter(|line| !line.starts_with('#') && !line.starts_with("//"))
         .any(|line| line.contains(call))
 }
 
@@ -65,18 +66,37 @@ fn every_tool_that_runs_godot_checks_its_exit() {
 
 #[test]
 fn the_census_sees_the_verifiers() {
-    // Not vacuous: the three verifiers are found, run Godot and are judged.
+    // Every remaining Python driver still needs the binary check.
     let names = tools();
     for name in [
         "tools/certify.py",
         "tools/verify_native_tape.py",
-        "tools/verify_native_flash_attack.py",
+        "tools/ending_verify.py",
     ] {
         assert!(names.iter().any(|n| n == name), "{name} not found");
         let text = fs::read_to_string(root().join(name)).unwrap();
         assert!(calls(&text, "godot_command("), "{name}");
         assert!(calls(&text, "logged_exit_leaks("), "{name}");
     }
+}
+
+#[test]
+fn rust_drivers_build_the_godot_command_and_scan_its_logs() {
+    // The Rust command tests also inject leaks through real subprocess logs.
+    let verifier = root().join("rust/psiv-native-verify/src");
+    for (builder, runner) in [
+        ("flash_attack/runner.rs", "flash_attack/runner.rs"),
+        ("tape/env.rs", "tape/runner.rs"),
+    ] {
+        let command = fs::read_to_string(verifier.join(builder)).unwrap();
+        let run = fs::read_to_string(verifier.join(runner)).unwrap();
+        assert!(calls(&command, "godot_command_for("), "{builder}");
+        assert!(calls(&run, "scan_exit_leaks_cancellable("), "{runner}");
+    }
+    assert!(!calls(
+        "// scan_exit_leaks_cancellable(log)",
+        "scan_exit_leaks_cancellable("
+    ));
 }
 
 #[test]

@@ -374,8 +374,9 @@ It runs six steps in order:
    (`fixed in #N`, `PR #N merged`) carries no deferral phrase and is not
    reported, and without `gh` it reports skipped rather than passed;
 5. the flash-only enemy attack driven natively,
-   `python3 tools/verify_native_flash_attack.py` (#92, #214), which takes the
-   heavy lock itself (`PSIV_HEAVY_LOCK` overrides it);
+   `python3 tools/verify_native_flash_attack.py` (#92, #214). It starts
+   `psiv-native-verify flash-attack`, which takes the heavy lock itself
+   (`PSIV_HEAVY_LOCK` overrides it);
 6. `python3 tools/gate.py --wait`, certify included, with one receipt under
    `build/candidate/`.
 
