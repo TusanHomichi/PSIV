@@ -425,6 +425,12 @@ fn flash_attack_cli_cancelled_at_heavy_lock_waiting_point_handles_sigint_sigterm
             ReadyFifo::create(fixture.checkout.dir.join("holder.release.fifo"));
         let godot_started = fixture.checkout.dir.join("godot-must-not-run");
 
+        // Model another test forking while this wrapper was being written.
+        // Its inherited writer can outlive our close until that child execs.
+        let writer = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&real_gate)
+            .expect("hold the gate wrapper open across startup");
         let mut holder = spawn_lock_holder(
             &fixture.checkout.dir,
             &real_gate,
@@ -435,6 +441,7 @@ fn flash_attack_cli_cancelled_at_heavy_lock_waiting_point_handles_sigint_sigterm
         let held = holder_ready_fifo
             .wait_line_or_child_exit(holder.child_mut(), LAUNCH_TIMEOUT)
             .unwrap_or_else(|err| panic!("{sig_name}: exclusive holder never ready: {err}"));
+        drop(writer);
         assert_eq!(held, "held");
         assert!(
             is_lock_held(&fixture.lock_file),
