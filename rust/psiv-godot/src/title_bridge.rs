@@ -220,15 +220,10 @@ impl Field {
     }
 
     /// START or CONTINUE entered the game: [`PresentationState`] already
-    /// reset scene state, entered the field and sampled poses; this finishes
-    /// Godot's tape boundary reset, music edge, node sync and front-door
-    /// teardown.
+    /// reset scene state, entered the field and sampled poses, and
+    /// [`HarnessStepper`] already reset its tape boundary counters; this
+    /// finishes Godot's music edge, node sync and front-door teardown.
     pub(crate) fn finish_title_entry_host(&mut self, entry: TitleEntry) {
-        // The START/CONTINUE frame belongs to the front door. The next actual
-        // Session::frame call is gameplay byte 1, not a shell callback guess.
-        self.tape_frames = 0;
-        self.tape_last_pad = None;
-        self.tape_save_writes = [0; 3];
         match entry {
             TitleEntry::Started { event_started } => {
                 self.prepare_field_map();

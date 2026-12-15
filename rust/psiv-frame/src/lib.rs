@@ -44,7 +44,8 @@
 //!   priority overlay;
 //! - [`harness`]: pure debug selector snapshots, command-line launch arguments,
 //!   capture-schedule parsing, shared launch/fixture boot precedence, post-boot
-//!   capture/stepper orchestration, and scheduled state dump formatting.
+//!   capture/stepper orchestration, tape boundary observation/sequencing, and
+//!   scheduled state dump formatting.
 //!
 //! [`software::Renderer::compose_frame`] composes one complete retail 320×224
 //! [`Frame`] through an immutable observed [`presenter::PresentationState`] and
@@ -61,6 +62,8 @@
 //! [`Frame::covered`] before comparing. A [`Layer`] only reports its own
 //! pixels. The layer comparisons require independent evidence that no other
 //! plane obscures the chosen area.
+
+#![forbid(unsafe_code)]
 
 pub mod animation;
 pub mod battle;

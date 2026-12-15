@@ -55,18 +55,6 @@ impl Field {
         self.clear_poison_flash();
         self.sync_transition();
 
-        if outcome.driver.is_gameplay_frame()
-            && let Some(pad) = outcome.pad
-        {
-            self.tape_frames = self.tape_frames.saturating_add(1);
-            self.tape_last_pad = Some(pad.bits());
-            if let Some(slot) = outcome.effects.camp_save_written
-                && let Some(count) = self.tape_save_writes.get_mut(slot)
-            {
-                *count = count.saturating_add(1);
-            }
-        }
-
         self.apply_hook_outcome(outcome.hooks);
         self.apply_host_effects(outcome.effects);
         Some(outcome.driver)

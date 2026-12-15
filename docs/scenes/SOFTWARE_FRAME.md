@@ -649,6 +649,13 @@ prevents the step from advancing either clock or consuming a one-shot hook.
 If a debug battle cannot be presented, the stepper aborts it before choosing
 the next driver. Godot retains file I/O, audio and viewport presentation.
 
+The [tape sequencer](../../rust/psiv-frame/src/harness/tape/sequencer.rs)
+drives START or CONTINUE before offering the first gameplay pad. The stepper
+counts consumed gameplay inputs and ordinary camp saves at the same observation
+boundary. A paused or post-stop observation must preserve both clocks, and an
+unobserved session cannot authorize another pad. The replay driver still
+applies ordinary host input and records checkpoints, captures and measurements.
+
 Each unpaused step calls `begin_tick` once — returning a linear, non-`Copy`
 `TickToken` — and passes that token and the `Session::frame` output by value
 into `observe_frame` (or `step` for headless callers), returning typed

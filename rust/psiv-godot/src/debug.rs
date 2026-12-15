@@ -1,6 +1,8 @@
 use super::*;
 use crate::debug_config::{self, DebugVar};
-use psiv_frame::harness::{PendingCapture, format_debug_state, visible_follower_count};
+use psiv_frame::harness::{
+    PendingCapture, TapeObservation, format_debug_state, visible_follower_count,
+};
 
 /// The picture `node`'s viewport shows, read back once; `None` while the
 /// viewport has no picture.
@@ -24,61 +26,36 @@ where
     Some(viewport_image(node)?.save_png(path))
 }
 
-impl Field {
-    /// Successful ordinary camp writes seen at the real session boundary,
-    /// indexed by zero-based slot. A copied source file never increments it.
-    pub(super) fn tape_save_ack_probe(&self) -> PackedInt64Array {
-        if !debug_config::is_one(DebugVar::NativeTape) {
-            return PackedInt64Array::new();
-        }
-        let mut values = PackedInt64Array::new();
-        for count in self.tape_save_writes {
-            values.push(count as i64);
-        }
-        values
+/// Guard-checked session-boundary observation for [`crate::tape_feed::TapeFeed`].
+///
+/// Returns `None` unless `native_tape_enabled` is true (`PSIV_NATIVE_TAPE=1`)
+/// and the presentation state is not currently mutably borrowed; no method here
+/// can advance a session.
+pub(crate) fn guarded_tape_observation(
+    native_tape_enabled: bool,
+    harness: &HarnessStepper,
+    session: Option<&Session>,
+    presenter: &SharedPresentation,
+) -> Option<TapeObservation> {
+    if !native_tape_enabled {
+        return None;
     }
+    let presenter = presenter.try_borrow().ok()?;
+    Some(harness.tape_observation(session, &presenter))
+}
 
-    /// A six-integer observation only: consumed gameplay frames, last pad
-    /// byte, title phase/window/cursor, and shell tick. No giant state JSON on
-    /// every frame, and no method here can advance a session.
-    pub(super) fn tape_boundary_probe(&self) -> PackedInt64Array {
-        if !debug_config::is_one(DebugVar::NativeTape) {
-            return PackedInt64Array::new();
-        }
-        let title = self.session.as_ref().and_then(Session::title);
-        let phase = title.map_or(
-            if self.session.is_some() { -1 } else { -2 },
-            |view| match view.phase {
-                psiv_runtime::TitlePhase::Sega => 0,
-                psiv_runtime::TitlePhase::Reveal => 1,
-                psiv_runtime::TitlePhase::PressStart => 2,
-                psiv_runtime::TitlePhase::Menu => 3,
-                psiv_runtime::TitlePhase::Slots => 4,
-                psiv_runtime::TitlePhase::EraseSlots => 5,
-                psiv_runtime::TitlePhase::EraseConfirm => 6,
-                psiv_runtime::TitlePhase::SoundTest => 7,
-            },
-        );
-        let window = title.map_or(-1, |view| match view.window {
-            psiv_runtime::TitleWindow::None => 0,
-            psiv_runtime::TitleWindow::NoSave => 1,
-            psiv_runtime::TitleWindow::SaveOptions => 2,
-            psiv_runtime::TitleWindow::Slots => 3,
-            psiv_runtime::TitleWindow::EraseConfirm => 4,
-            psiv_runtime::TitleWindow::SoundTest => 5,
-        });
-        let mut values = PackedInt64Array::new();
-        for value in [
-            self.tape_frames as i64,
-            self.tape_last_pad.map_or(-1, i64::from),
-            phase,
-            window,
-            title.map_or(-1, |view| view.cursor as i64),
-            self.presenter.borrow().tick() as i64,
-        ] {
-            values.push(value);
-        }
-        values
+impl Field {
+    /// Read-only session-boundary observation for [`crate::tape_feed::TapeFeed`]:
+    /// consumed gameplay frames, last pad byte, ordinary camp `SAVE` acks,
+    /// title/session mode, and presentation shell tick. Returns `None` unless
+    /// `PSIV_NATIVE_TAPE=1`; no method here can advance a session.
+    pub(crate) fn tape_observation_probe(&self) -> Option<TapeObservation> {
+        guarded_tape_observation(
+            debug_config::is_one(DebugVar::NativeTape),
+            &self.harness,
+            self.session.as_ref(),
+            &self.presenter,
+        )
     }
 
     /// The exact bytes the normal save writer would persist now, observed

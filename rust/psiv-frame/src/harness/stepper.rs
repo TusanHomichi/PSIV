@@ -28,6 +28,7 @@ use super::schedule::ShotSchedule;
 use super::selectors::{
     CampFixture, DEFAULT_EVENT_FRAME, DebugVar, LaunchSelectors, parse_hex_u16,
 };
+use super::tape::{TapeBoundaryCounters, TapeObservation};
 
 /// Capture work due immediately **before** [`PresentationState::begin_tick`]
 /// for upcoming tick `tick` (`presenter.tick() + 1`), while `presenter` is
@@ -183,6 +184,7 @@ pub struct HarnessStepper {
     selectors: LaunchSelectors,
     schedule: ShotSchedule,
     retail_pace: RetailPace,
+    tape: TapeBoundaryCounters,
     last_capture_tick: Option<u64>,
     tick30_hooks_ran: bool,
     event_hook_ran: bool,
@@ -197,10 +199,28 @@ impl HarnessStepper {
             selectors,
             schedule,
             retail_pace: RetailPace::default(),
+            tape: TapeBoundaryCounters::new(),
             last_capture_tick: None,
             tick30_hooks_ran: false,
             event_hook_ran: false,
         }
+    }
+
+    /// Real session-boundary tape counters accumulated by this stepper.
+    #[must_use]
+    pub const fn tape_counters(&self) -> TapeBoundaryCounters {
+        self.tape
+    }
+
+    /// Read-only [`TapeObservation`] combining this stepper's consumed gameplay
+    /// counters with live session/title state and `presenter.tick()`.
+    #[must_use]
+    pub fn tape_observation(
+        &self,
+        session: Option<&Session>,
+        presenter: &PresentationState,
+    ) -> TapeObservation {
+        self.tape.observe(session, presenter)
     }
 
     /// The selector snapshot governing this run.
@@ -376,13 +396,15 @@ impl HarnessStepper {
         if !effects.routed.is_empty() {
             self.retail_pace.observe(&effects.routed);
         }
-        StepOutcome {
+        let outcome = StepOutcome {
             tick,
             driver,
             pad,
             hooks,
             effects,
-        }
+        };
+        self.tape.record_step(&outcome);
+        outcome
     }
 
     fn resolve_pad(&mut self, session: &Session, host_pad: Pad, reset_if_closed: bool) -> Pad {
