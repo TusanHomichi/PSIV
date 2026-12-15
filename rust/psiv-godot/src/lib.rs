@@ -432,7 +432,7 @@ impl INode2D for Field {
 
         let ready_map = session.runtime().map_id().0;
         let ready_cell = session.runtime().state().cell();
-        let sound_bank = match audio::sound_bank_from_data(session.runtime().data().sound()) {
+        let sound_bank = match psiv_sound::SoundBank::try_from(session.runtime().data().sound()) {
             Ok(bank) => bank,
             Err(error) => {
                 godot_error!("sound records failed to resolve: {error}");

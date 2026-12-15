@@ -12,6 +12,10 @@ path = "src/lib.rs"
 
 [dependencies]
 opn2.workspace = true
+psiv-data.workspace = true
+
+[dev-dependencies]
+psiv-testkit.workspace = true
 
 [lints]
 workspace = true

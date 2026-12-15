@@ -6,10 +6,14 @@ remain partial. The pack stays generated and gitignored under `runtime-pack/`.
 
 ## Runtime path
 
-`psiv-data` loads `runtime-pack/sound/` as typed records. `psiv-godot` resolves
-the records into `psiv_sound::SoundBank`, preserving the complete raw record
-and its record-relative track start offset. `psiv-sound` then runs the PSIV
-interpreter against:
+`psiv-data` loads `runtime-pack/sound/` as typed records.
+[`SoundBank::try_from`](../../rust/psiv-sound/src/bank.rs) keeps the complete
+record bytes and the record-relative start offset of each track. Startup,
+hot reload and the self-check use the same conversion. With a local runtime
+pack, `cargo test --manifest-path rust/Cargo.toml -p psiv-sound --test retail`
+exercises the bank without a client.
+
+The interpreter in `psiv-sound` uses
 
 - the extracted FM voices and exact volume-envelope byte streams;
 - FM, PSG, and shared-subroutine track bytes;

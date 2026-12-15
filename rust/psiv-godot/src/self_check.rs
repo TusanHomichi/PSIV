@@ -12,9 +12,8 @@ use godot::prelude::*;
 use psiv_data::{GameData, PsivSettings};
 use psiv_pack::rom::sha256;
 use psiv_runtime::{Pad, Session};
-use psiv_sound::{SAMPLE_RATE, SoundMachine};
+use psiv_sound::{SAMPLE_RATE, SoundBank, SoundMachine};
 
-use crate::audio::sound_bank_from_data;
 use crate::install::{self, Install};
 use crate::save_dir;
 use crate::settings_store::SettingsStore;
@@ -217,7 +216,7 @@ pub(crate) fn check_save_dir_writable(save_dir: &Path) -> Result<String, String>
 
 /// Verifies sound-bank resolution and 1 frame of pure Rust FM/PSG synthesis.
 pub(crate) fn check_sound_synth(data: &GameData) -> Result<String, String> {
-    let bank = sound_bank_from_data(data.sound())?;
+    let bank = SoundBank::try_from(data.sound()).map_err(|error| error.to_string())?;
     let seq_count = bank.sequences.len();
     let mut machine = SoundMachine::new();
     machine.load_bank(bank);
