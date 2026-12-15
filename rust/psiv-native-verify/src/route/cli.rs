@@ -10,6 +10,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::native_rss;
+use crate::tape::TapeBackend;
 
 /// Default whole-route replay wall-clock timeout in seconds (6 hours).
 pub const DEFAULT_ROUTE_TIMEOUT_SECS: i64 = 21_600;
@@ -21,6 +22,8 @@ usage: psiv-native-verify route --run-dir DIR --out DIR [OPTIONS]
 Replay a whole campaign run natively and compare every chapter save.
 
 Options:
+  --backend NAME                 godot (default) or bevy (CPU replay)
+  --bevy-host PATH               required with bevy: the psiv-bevy-tape executable
   --run-dir DIR                  completed `psiv-campaign run --save-dir` (required)
   --out DIR                      fresh directory for receipts and summary (required)
   --observations PATH            named frame-addressed capture/state requests (native tape JSON)
@@ -43,6 +46,7 @@ Options:
 /// Parsed arguments for running `psiv-native-verify route`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RouteArgs {
+    pub backend: TapeBackend,
     pub run_dir: PathBuf,
     pub out: PathBuf,
     pub observations: Option<PathBuf>,
@@ -64,12 +68,15 @@ pub struct RouteArgs {
     pub internal_held_route: bool,
 }
 
+pub(super) const SUMMARY: &str = "summary.json";
+pub(super) const CONTINUE_SUMMARY: &str = "continue-summary.json";
+
 impl RouteArgs {
     pub(super) fn summary_path(&self) -> PathBuf {
         self.out.join(if self.continue_probes {
-            "continue-summary.json"
+            CONTINUE_SUMMARY
         } else {
-            "summary.json"
+            SUMMARY
         })
     }
 
@@ -77,6 +84,7 @@ impl RouteArgs {
     #[must_use]
     pub fn new(run_dir: impl Into<PathBuf>, out: impl Into<PathBuf>) -> Self {
         Self {
+            backend: TapeBackend::Godot,
             run_dir: run_dir.into(),
             out: out.into(),
             observations: None,
@@ -100,6 +108,20 @@ impl RouteArgs {
 
     /// Validate numeric limits and cross-option invariants before admission.
     pub fn validate_options(&self) -> Result<(), String> {
+        if matches!(self.backend, TapeBackend::Bevy { .. }) {
+            for (name, present) in [
+                ("--library", self.library.is_some()),
+                ("--xvfb-run-bin", self.xvfb_run_bin.is_some()),
+                ("--exit-leaks-bin", self.exit_leaks_bin.is_some()),
+                ("--rss-every", self.rss_every.is_some()),
+                ("--rss-warmup-frames", self.rss_warmup_frames.is_some()),
+                ("--rss-bound-mb", self.rss_bound_mb.is_some()),
+            ] {
+                if present {
+                    return Err(format!("{name} needs the Godot backend"));
+                }
+            }
+        }
         if self.continue_probes && self.observations.is_some() {
             return Err(
                 "--observations addresses the continuous replay, not --continue-probes".to_owned(),
@@ -153,6 +175,9 @@ impl RouteArgs {
     /// to `root`).
     pub fn absolutize(&self) -> Result<Self, String> {
         let mut out = self.clone();
+        if let TapeBackend::Bevy { host } = &mut out.backend {
+            *host = absolutize_path(host)?;
+        }
         out.run_dir = absolutize_path(&self.run_dir)?;
         out.out = absolutize_path(&self.out)?;
         out.observations = absolutize_opt(self.observations.as_deref())?;
@@ -182,6 +207,7 @@ impl RouteArgs {
             OsString::from("--timeout"),
             OsString::from(self.timeout.to_string()),
         ];
+        self.backend.push_flags(&mut out);
         push_opt_path(&mut out, "--observations", self.observations.as_deref());
         if let Some(until) = &self.until_chapter {
             out.push(OsString::from("--until-chapter"));
@@ -227,6 +253,8 @@ pub enum RouteAction {
 ///
 /// Handling `-h` / `--help` never invokes `godot`, `psiv-gate`, or `cargo`.
 pub fn parse_route_args(args: &[String]) -> Result<RouteAction, String> {
+    let mut backend = None;
+    let mut bevy_host = None;
     let mut run_dir: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
     let mut observations: Option<PathBuf> = None;
@@ -260,6 +288,16 @@ pub fn parse_route_args(args: &[String]) -> Result<RouteAction, String> {
             None => (arg.as_str(), None),
         };
         match flag {
+            "--backend" => {
+                backend = Some(take_str_once(
+                    args,
+                    &mut index,
+                    flag,
+                    inline,
+                    backend.is_some(),
+                )?)
+            }
+            "--bevy-host" => take_path(args, &mut index, flag, inline, &mut bevy_host)?,
             "--run-dir" => take_path(args, &mut index, flag, inline, &mut run_dir)?,
             "--out" => take_path(args, &mut index, flag, inline, &mut out)?,
             "--observations" => take_path(args, &mut index, flag, inline, &mut observations)?,
@@ -311,6 +349,7 @@ pub fn parse_route_args(args: &[String]) -> Result<RouteAction, String> {
     let out = out.ok_or_else(|| "the following arguments are required: --out".to_owned())?;
 
     Ok(RouteAction::Run(Box::new(RouteArgs {
+        backend: TapeBackend::parse(backend, bevy_host)?,
         run_dir,
         out,
         observations,

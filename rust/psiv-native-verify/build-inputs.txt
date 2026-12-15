@@ -345,6 +345,8 @@ rust/psiv-native-verify/src/native_rss/bracket.rs
 rust/psiv-native-verify/src/order.rs
 rust/psiv-native-verify/src/output.rs
 rust/psiv-native-verify/src/route.rs
+rust/psiv-native-verify/src/route/bevy.rs
+rust/psiv-native-verify/src/route/bevy/probes.rs
 rust/psiv-native-verify/src/route/chapters.rs
 rust/psiv-native-verify/src/route/cli.rs
 rust/psiv-native-verify/src/route/orchestrate.rs

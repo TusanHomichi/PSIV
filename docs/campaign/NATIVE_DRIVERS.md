@@ -39,7 +39,9 @@ What the tape proves and does not prove follows
 [AGENTS.md](../../AGENTS.md#verify-the-claim-you-intend-to-make). The continuous replay never loads a save, so persistence is checked by its own
 entry point: `tools/verify_native_route.py --continue-probes` loads each chapter
 save in a fresh process through the title's CONTINUE and requires the
-snapshot to re-encode the same bytes.
+snapshot to re-encode the same bytes. The
+[Bevy route backend](CAMPAIGN_RUNNER.md#replay-a-campaign-with-bevy) checks
+the same save boundary without a display.
 
 ## Inventory
 

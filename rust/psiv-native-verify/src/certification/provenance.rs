@@ -392,3 +392,27 @@ fn cancellation_during_publication_replaces_the_successful_verdict() {
     assert_eq!(writes.get(), 2);
     assert!(!passing && !published);
 }
+
+/// Only a verifier may write its verdict. In a directory exclusively claimed
+/// empty for this run, move any earlier entry itself without following a link.
+/// Callers must verify the directory identity before calling.
+pub(crate) fn quarantine_report(dir: &Path, name: &str) -> Result<bool, String> {
+    let source = dir.join(name);
+    match fs::symlink_metadata(&source) {
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(format!("cannot inspect {}: {err}", source.display())),
+        Ok(_) => {}
+    }
+    let mut sequence = 0u64;
+    let quarantine = loop {
+        let path = dir.join(format!("untrusted-{sequence}"));
+        match fs::create_dir(&path) {
+            Ok(()) => break path,
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => sequence += 1,
+            Err(err) => return Err(format!("cannot retain untrusted {name}: {err}")),
+        }
+    };
+    fs::rename(source, quarantine.join(name))
+        .map_err(|err| format!("cannot move untrusted {name}: {err}"))?;
+    Ok(true)
+}

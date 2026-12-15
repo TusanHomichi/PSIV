@@ -2,8 +2,11 @@
 //!
 //! The command and the Python entry point use [`crate::tape`] for each replay.
 //! A continuous run checks chapter boundaries in order. CONTINUE probes
-//! each load a fresh process with the same pinned pack and extension.
+//! each load a fresh process with the same pinned pack and replay backend.
+//! The library functions returning Godot receipts require the Godot backend.
+//! Use the route command to select the CPU replay host.
 
+mod bevy;
 pub mod chapters;
 pub mod cli;
 pub mod orchestrate;

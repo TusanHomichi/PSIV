@@ -20,26 +20,27 @@ fn digest(value: &impl Serialize) -> Result<String, String> {
 /// Record a compact digest of every pack entry and tracked/dirty source,
 /// retaining the Git revision and manifest digest separately for lookup.
 #[derive(Serialize, PartialEq, Eq)]
-pub(super) struct Identity {
-    host: FileIdentity,
+pub(crate) struct Identity {
+    pub(crate) host: FileIdentity,
     verifier: FileIdentity,
-    head: String,
+    pub(crate) head: String,
     source_sha256: String,
-    pack_manifest_sha256: String,
-    pack_sha256: String,
+    pub(crate) pack_manifest_sha256: String,
+    pub(crate) pack_sha256: String,
 }
 
 impl Identity {
     pub fn collect(
         root: &Path,
         verifier: &Path,
-        inputs: &Inputs,
+        host: &Path,
+        pack: &Path,
         out: &Path,
     ) -> Result<Self, String> {
-        let host = file_identity(&inputs.host)?;
+        let host = file_identity(host)?;
         let verifier = file_identity(verifier)?;
         let source = source_identity_for_run(root, Some(out))?;
-        let pack = pack_fingerprint(&inputs.pack)?;
+        let pack = pack_fingerprint(pack)?;
         Ok(Self {
             host,
             verifier,
@@ -98,9 +99,11 @@ impl Artifact {
 #[derive(Default, Serialize)]
 pub(super) struct Evidence {
     files: BTreeMap<String, Artifact>,
+    #[serde(skip)]
+    pub(super) report: Option<TapeReplayReport>,
     frames_consumed: Option<u64>,
     endpoint: Option<String>,
-    ordinary_save_acknowledged: bool,
+    pub(super) ordinary_save_acknowledged: bool,
 }
 
 impl Evidence {
@@ -127,6 +130,46 @@ impl Evidence {
         self.frames_consumed = report.frames_consumed;
         self.endpoint.clone_from(&report.endpoint_line);
         self.ordinary_save_acknowledged = report.ordinary_save_acknowledged();
+        let verdict = self.check_report(&report, root, dirs, inputs);
+        // Keep typed observations on failure for chapter diagnostics. The
+        // caller must still require the independent file and process checks.
+        self.report = Some(report);
+        verdict
+    }
+
+    pub(super) fn sha(&self, name: &str) -> Option<&str> {
+        self.files
+            .get(name)
+            .map(|artifact| artifact.sha256.as_str())
+    }
+
+    pub(super) fn recheck(&self, dirs: &Directories) -> Result<(), String> {
+        dirs.check_all()?;
+        for (name, artifact) in &self.files {
+            let bytes = read_artifact(&dirs.out.path.join(name), name)?;
+            if bytes.len() != artifact.bytes || crate::sha256(&bytes) != artifact.sha256 {
+                return Err(format!("replay artifact {name} changed after verification"));
+            }
+        }
+        for item in std::fs::read_dir(&dirs.saves.path).map_err(|e| e.to_string())? {
+            let entry = item.map_err(|e| e.to_string())?;
+            if !self
+                .files
+                .contains_key(&format!("saves/{}", entry.file_name().to_string_lossy()))
+            {
+                return Err("unexpected save appeared after verification".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn check_report(
+        &mut self,
+        report: &TapeReplayReport,
+        root: &Path,
+        dirs: &Directories,
+        inputs: &Inputs,
+    ) -> Result<(), String> {
         if let Some(error) = &report.error {
             return Err(format!("host replay failed: {error}"));
         }
