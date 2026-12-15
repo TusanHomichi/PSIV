@@ -60,7 +60,8 @@ fn accept_title(
     state: &mut PresentationState,
 ) -> psiv_frame::presenter::HostEffects {
     assert!(session.title().is_some());
-    let _ = state.enter_field(session);
+    let boot = state.enter_field(session);
+    assert_eq!(boot.audio, [HostAudio::PlayMapMusic(0x81)]);
     for tick in 0..1800 {
         let pad = if tick % 2 == 0 {
             Pad::new(Button::Speak)
@@ -190,4 +191,54 @@ fn a_failed_opening_is_distinct_from_a_deliberate_direct_entry() {
             assert_eq!(effects.audio, [HostAudio::TitleSound(0xF3)]);
         }
     }
+}
+
+#[test]
+fn the_opening_scene_owns_the_music_after_start() {
+    let pack = psiv_testkit::scratch_dir("presenter-music-opening");
+    copy_dir(&psiv_testkit::sandbox_pack(), pack.path());
+    let path = pack.join("game_start.json");
+    let mut start: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    start["title_handoff"]["event_index"]["value"] = json!(0x9001);
+    std::fs::write(&path, serde_json::to_vec(&start).unwrap()).unwrap();
+    let script = parse_scene_script("scene 0x9001\nwait 10\nend\n").unwrap();
+    let mut session = Session::start(GameData::load(&pack).unwrap())
+        .with_mod_scenes(BTreeMap::from([(0x9001, script)]))
+        .power_on()
+        .unwrap();
+    let assets = SandboxPictures::new(PackOverlay::base(&pack));
+    let effects = accept_title(&mut session, &assets, &mut PresentationState::default());
+    assert_eq!(
+        effects.title_entered,
+        Some(psiv_runtime::TitleEntry::Started {
+            event_started: true
+        })
+    );
+    assert!(session.runtime().scene_active() && effects.letterbox);
+    assert_eq!(effects.audio, [HostAudio::TitleSound(0xF3)]);
+}
+
+#[test]
+fn closing_a_battle_with_no_saved_track_keeps_the_current_music() {
+    let (_, assets, mut session, _, mut state) = sandbox_setup(true, BTreeMap::new());
+    session.start_title();
+    let _ = accept_title(&mut session, &assets, &mut state);
+    let frame = session.debug_battle(0);
+    let start = state.observe_battle_frame(&assets, &session, frame);
+    assert!(start.errors.is_empty(), "{:?}", start.errors);
+    assert!(state.battle_active() && session.battle_active());
+    session.abort_battle();
+    assert_eq!(session.runtime().saved_sound_index(), 0);
+    let close = state.step(&mut session, Pad::NEUTRAL, &assets);
+    assert!(close.battle.closed);
+    assert_eq!(
+        close.audio,
+        [HostAudio::RestorePostBattleMusic(MusicRestore::Keep)]
+    );
+    assert!(
+        state
+            .step(&mut session, Pad::NEUTRAL, &assets)
+            .audio
+            .is_empty()
+    );
 }

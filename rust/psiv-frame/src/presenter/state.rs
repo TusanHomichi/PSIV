@@ -720,6 +720,8 @@ impl PresentationState {
         self.sync_flight_caption(session, &mut effects);
         effects.field_map_prepared = !on_title;
         effects.field_sampled = !on_title;
+        // Initial boot requests the field track even on the title screen.
+        // A pack reload on that same screen leaves title playback alone.
         effects.request_map_music(session.runtime());
         effects.transition_changed = !on_title;
         let mode_matches = on_title == session.title().is_some()
