@@ -55,6 +55,11 @@ pub enum TapeConfigError {
         /// Number of pads in the selected replay prefix.
         expected_frames: u64,
     },
+    /// Replacing the selected pad with neutral would leave the input unchanged.
+    NeutralDrop {
+        /// Zero-based index of the selected pad.
+        index: u64,
+    },
     /// `require_save_slot` was outside `0..RETAIL_SLOT_COUNT`.
     InvalidRequiredSaveSlot {
         /// Invalid zero-based slot index.
@@ -82,6 +87,9 @@ impl fmt::Display for TapeConfigError {
                     f,
                     "drop_pad_at ({index}) must select an input in the replay ({expected_frames} frames)"
                 )
+            }
+            Self::NeutralDrop { index } => {
+                write!(f, "drop_pad_at ({index}) selects an already neutral input")
             }
             Self::InvalidRequiredSaveSlot { slot } => {
                 write!(
@@ -430,7 +438,7 @@ impl TapeSequencer {
     /// # Errors
     ///
     /// Returns [`TapeConfigError`] if `stop_at` is `0` or exceeds `tape.pads.len()`,
-    /// the dropped pad is outside the consumed prefix,
+    /// the dropped pad is neutral or outside the consumed prefix,
     /// `require_save_slot` is outside `0..RETAIL_SLOT_COUNT`, or
     /// `post_stop_checks == 0`.
     pub fn new(tape: Tape, config: TapeReplayConfig) -> Result<Self, TapeConfigError> {
@@ -441,7 +449,7 @@ impl TapeSequencer {
     /// error so a host can retry without reloading or copying the pad buffer.
     pub fn try_new(tape: Tape, config: TapeReplayConfig) -> Result<Self, (Tape, TapeConfigError)> {
         let declared_frames = tape.pads.len() as u64;
-        let expected_frames = match Self::validate(config, declared_frames) {
+        let expected_frames = match Self::validate(config, &tape.pads) {
             Ok(count) => count,
             Err(error) => return Err((tape, error)),
         };
@@ -461,7 +469,8 @@ impl TapeSequencer {
         })
     }
 
-    fn validate(config: TapeReplayConfig, declared_frames: u64) -> Result<u64, TapeConfigError> {
+    fn validate(config: TapeReplayConfig, pads: &[u8]) -> Result<u64, TapeConfigError> {
+        let declared_frames = pads.len() as u64;
         let expected_frames = match config.stop_at {
             Some(stop_at) => {
                 if stop_at == 0 || stop_at > declared_frames {
@@ -474,13 +483,21 @@ impl TapeSequencer {
             }
             None => declared_frames,
         };
-        if let Some(index) = config.drop_pad_at
-            && index >= expected_frames
-        {
-            return Err(TapeConfigError::UnusedDrop {
+        if let Some(index) = config.drop_pad_at {
+            let unused = TapeConfigError::UnusedDrop {
                 index,
                 expected_frames,
-            });
+            };
+            let Some(&pad) = usize::try_from(index)
+                .ok()
+                .filter(|_| index < expected_frames)
+                .and_then(|offset| pads.get(offset))
+            else {
+                return Err(unused);
+            };
+            if Pad::from_bits(pad) == Pad::NEUTRAL {
+                return Err(TapeConfigError::NeutralDrop { index });
+            }
         }
         if let Some(slot) = config.require_save_slot
             && slot >= RETAIL_SLOT_COUNT

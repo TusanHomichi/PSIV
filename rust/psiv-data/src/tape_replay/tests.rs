@@ -24,6 +24,8 @@ fn passing_report() -> (TapeReplayReport, ReplayReportExpectation) {
     let mut state = Map::new();
     state.insert("map".to_owned(), json!(16));
     state.insert("cell".to_owned(), json!([10, 20]));
+    state.insert("tick".to_owned(), json!(132));
+    state.insert("scene_active".to_owned(), json!(false));
 
     let report = TapeReplayReport {
         tape: "/tmp/route.tape".to_owned(),
@@ -104,10 +106,12 @@ fn passing_report() -> (TapeReplayReport, ReplayReportExpectation) {
         checkpoints: vec![
             ExpectedCheckpoint {
                 spec: cp0,
+                expected_bytes: 2048,
                 expected_sha256: sha('a'),
             },
             ExpectedCheckpoint {
                 spec: cp1,
+                expected_bytes: 2048,
                 expected_sha256: sha('b'),
             },
         ],
@@ -255,6 +259,13 @@ fn zero_frame_save_probe_contract_accepts_clean_probe_and_rejects_gameplay_leaka
         .expect("valid 0-frame save probe");
     assert!(report.source_save_verified());
 
+    let mut fabricated = report.clone();
+    fabricated.camp_save_acks = Some([1, 0, 0]);
+    let mut require_save = expected.clone();
+    require_save.require_camp_save_slot = Some(0);
+    assert!(fabricated.validate_pass(&require_save).is_err());
+    assert!(fabricated.validate_pass(&expected).is_err());
+
     // Zero-frame probe must reject forged gameplay pad.
     let mut leaked_pad = report.clone();
     leaked_pad.first_pad = Some(0x00);
@@ -264,4 +275,113 @@ fn zero_frame_save_probe_contract_accepts_clean_probe_and_rejects_gameplay_leaka
     let mut unverified = report;
     unverified.source_hash_verified_before_copy = Some(false);
     assert!(unverified.validate_pass(&expected).is_err());
+}
+
+#[test]
+fn matching_hash_cannot_excuse_wrong_checkpoint_length() {
+    for index in 0..2 {
+        let (mut report, expected) = passing_report();
+        let checkpoint = &mut report.checkpoints.as_mut().unwrap()[index];
+        checkpoint.snapshot_bytes = 1;
+        checkpoint.expected_bytes = 1;
+        assert!(
+            report.validate_pass(&expected).is_err(),
+            "checkpoint {index}"
+        );
+    }
+    let (mut report, expected) = passing_report();
+    report.snapshot_bytes = Some(2047);
+    assert!(report.validate_pass(&expected).is_err());
+}
+
+#[test]
+fn observation_positions_must_be_retail_coordinates() {
+    for (key, value) in [
+        ("map", json!(null)),
+        ("map", json!(-1)),
+        ("map", json!(65536)),
+        ("cell", json!(false)),
+        ("cell", json!([0])),
+        ("cell", json!([0, 65536])),
+        ("cell", json!([1, 2, 3])),
+    ] {
+        let (mut report, expected) = passing_report();
+        report.observations.as_mut().unwrap()[0].state[key] = value;
+        assert!(report.validate_pass(&expected).is_err(), "{key}");
+    }
+}
+
+#[test]
+fn observations_at_one_frame_agree_with_each_other_and_with_the_endpoint() {
+    let (mut report, mut expected) = passing_report();
+    let mut other_request = expected.observations[0].clone();
+    other_request.label.push_str("_also");
+    let mut other = report.observations.as_ref().unwrap()[0].clone();
+    other.label = other_request.label.clone();
+    expected.observations.push(other_request);
+    report.observations.as_mut().unwrap().push(other);
+    report.validate_pass(&expected).unwrap();
+    report.observations.as_mut().unwrap()[1].state["cell"] = json!([13, 14]);
+    assert!(report.validate_pass(&expected).is_err());
+
+    let (mut report, mut expected) = passing_report();
+    expected.observations[0].frame = 25;
+    report.observations.as_mut().unwrap()[0].frame = 25;
+    report.observations.as_mut().unwrap()[0].state["tick"] = json!(145);
+    report.validate_pass(&expected).unwrap();
+    report.observations.as_mut().unwrap()[0].state["map"] = json!(17);
+    assert!(report.validate_pass(&expected).is_err());
+}
+
+#[test]
+fn an_explicit_snapshot_mismatch_cannot_pass_even_if_not_requested() {
+    let (mut report, mut expected) = passing_report();
+    expected.expect_chapter_snapshot = false;
+    report.snapshot_matches_chapter = None;
+    report.validate_pass(&expected).unwrap();
+    report.snapshot_matches_chapter = Some(false);
+    assert!(report.validate_pass(&expected).is_err());
+}
+
+#[test]
+fn the_stop_tick_must_follow_every_consecutive_gameplay_step() {
+    let (mut report, expected) = passing_report();
+    report.validate_pass(&expected).unwrap();
+    report.stop_shell_tick = Some(146);
+    assert!(report.validate_pass(&expected).is_err());
+}
+
+#[test]
+fn at_most_one_save_can_be_acknowledged_per_gameplay_frame_across_all_slots() {
+    for counts in [[26, 0, 0], [1, 13, 12], [u64::MAX, 1, 0]] {
+        let (mut report, expected) = passing_report();
+        report.camp_save_acks = Some(counts);
+        assert!(report.validate_pass(&expected).is_err(), "{counts:?}");
+    }
+}
+
+#[test]
+fn final_observation_cannot_contradict_the_scene_boundary() {
+    let (mut report, mut expected) = passing_report();
+    expected.observations[0].frame = 25;
+    let obs = &mut report.observations.as_mut().unwrap()[0];
+    obs.frame = 25;
+    obs.state["tick"] = json!(145);
+    report.validate_pass(&expected).unwrap();
+    report.observations.as_mut().unwrap()[0].state["scene_active"] = json!(true);
+    assert!(report.validate_pass(&expected).is_err());
+}
+
+#[test]
+fn every_observation_has_a_scene_flag_and_uses_the_handoff_clock() {
+    for (field, invalid) in [
+        ("tick", json!(133)),
+        ("tick", json!(null)),
+        ("scene_active", json!(1)),
+        ("scene_active", json!(null)),
+    ] {
+        let (mut report, expected) = passing_report();
+        report.observations.as_mut().unwrap()[0].state[field] = invalid;
+        assert!(report.validate_pass(&expected).is_err(), "{field}");
+    }
 }

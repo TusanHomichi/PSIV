@@ -264,10 +264,12 @@ fn new_game_and_zero_frame_continue_publish_strict_portable_reports_and_evidence
         checkpoints: vec![
             ExpectedCheckpoint {
                 spec: cp0,
+                expected_bytes: fs::read(&fx.cp_walk_save).unwrap().len(),
                 expected_sha256: fx.cp_walk_sha256.clone(),
             },
             ExpectedCheckpoint {
                 spec: cp1,
+                expected_bytes: fs::read(&fx.cp_saved_save).unwrap().len(),
                 expected_sha256: fx.cp_saved_sha256.clone(),
             },
         ],
@@ -291,6 +293,10 @@ fn new_game_and_zero_frame_continue_publish_strict_portable_reports_and_evidence
 
     let obs_out = decoded.observations.as_ref().expect("observations present");
     assert_eq!(obs_out.len(), 3);
+    assert_eq!(
+        obs_out[0].state.get("tick").and_then(Value::as_u64),
+        Some(decoded.title_handoff_shell_tick.unwrap() + fx.synth.cp_walk)
+    );
     assert_eq!(
         obs_out[0].state.get("map").and_then(Value::as_u64),
         Some(u64::from(SANDBOX_TOWN_MAP))
@@ -713,4 +719,123 @@ fn negative_preflight_refusals_leave_out_and_save_dirs_untouched() {
     }
 
     fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_prepared_request_cannot_be_substituted_before_launch() {
+    // All paths here are disposable. Even the pack is a tiny invalid fixture:
+    // rejection has to happen before boot or publication of any artifacts.
+    let root = create_temp_root("input-drift");
+    let pack = create_private_dir(&root.join("pack"));
+    let manifest = pack.join("manifest.json");
+    let request = root.join("request.json");
+    let source = root.join("from.sram");
+    let tape = root.join("probe.tape");
+    let out = create_private_dir(&root.join("out"));
+    let saves = create_private_dir(&root.join("saves"));
+    fs::write(&manifest, b"{}").unwrap();
+    fs::write(&source, b"fixture").unwrap();
+    fs::write(
+        &tape,
+        Tape::new(TapeStart::Save {
+            hash: fnv1a64(b"fixture"),
+        })
+        .render(),
+    )
+    .unwrap();
+    write_request(
+        &request,
+        &TapeReplayRequest {
+            tape: tape.clone(),
+            from_save: Some(source.clone()),
+            expect_save: None,
+            stop_at: None,
+            drop_pad_at: None,
+            require_save_slot: None,
+            checkpoints: Vec::new(),
+            observations: Vec::new(),
+        },
+    );
+
+    for input in [&request, &source, &tape, &manifest] {
+        let (plan, sequencer) =
+            super::prepare_request_plan(&request, &out, make_env(&pack, &saves, None)).unwrap();
+        let original = fs::read(input).unwrap();
+        fs::write(input, b"substitution").unwrap();
+        let error = super::execute_request_plan(&plan, sequencer).unwrap_err();
+        assert!(
+            dir_is_empty(&out) && dir_is_empty(&saves),
+            "drift in {} was detected too late: {error}",
+            input.display()
+        );
+        fs::write(input, original).unwrap();
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn output_directories_must_still_be_empty_at_launch() {
+    let root = create_temp_root("output-drift");
+    let pack = default_sandbox_pack();
+    let request = root.join("request.json");
+    let tape = root.join("start.tape");
+    let out = create_private_dir(&root.join("out"));
+    let saves = create_private_dir(&root.join("saves"));
+    let mut run = Tape::new(TapeStart::NewGame);
+    run.pads.push(0);
+    fs::write(&tape, run.render()).unwrap();
+    write_request(
+        &request,
+        &TapeReplayRequest {
+            tape,
+            from_save: None,
+            expect_save: None,
+            stop_at: None,
+            drop_pad_at: None,
+            require_save_slot: None,
+            checkpoints: Vec::new(),
+            observations: Vec::new(),
+        },
+    );
+    for dir in [&out, &saves] {
+        let (plan, sequencer) =
+            super::prepare_request_plan(&request, &out, make_env(&pack, &saves, None)).unwrap();
+        let other = dir.join("other");
+        fs::write(&other, b"existing").unwrap();
+        let error = super::execute_request_plan(&plan, sequencer).unwrap_err();
+        assert!(error.contains("empty"), "{error}");
+        assert_eq!(fs::read(&other).unwrap(), b"existing");
+        fs::remove_file(other).unwrap();
+        assert!(dir_is_empty(&out) && dir_is_empty(&saves));
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn dropping_a_neutral_pad_is_refused_before_saves_or_reports() {
+    let root = create_temp_root("neutral-control");
+    let pack = default_sandbox_pack();
+    let tape = root.join("one.tape");
+    fs::write(&tape, "psiv-tape 1\nstart new-game\nframes 1\npads\n00 1\n").unwrap();
+    let req = root.join("request.json");
+    write_request(
+        &req,
+        &TapeReplayRequest {
+            tape,
+            from_save: None,
+            expect_save: None,
+            stop_at: None,
+            drop_pad_at: Some(0),
+            require_save_slot: None,
+            checkpoints: Vec::new(),
+            observations: Vec::new(),
+        },
+    );
+    let saves = create_private_dir(&root.join("saves"));
+    let out = create_private_dir(&root.join("out"));
+    let result = run_tape_replay_request(&req, &out, make_env(&pack, &saves, None));
+    let clean = dir_is_empty(&out) && dir_is_empty(&saves);
+    fs::remove_dir_all(&root).unwrap();
+    assert!(result.unwrap_err().contains("neutral"));
+    assert!(clean);
 }

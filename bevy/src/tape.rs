@@ -13,8 +13,8 @@
 //!   `FixedUpdate` (no `RenderPlugin`, `WindowPlugin`, or GPU readback).
 //! - **Shared boot, isolation, and save I/O**: reuses
 //!   [`psiv_frame::harness::boot_session`] (via `boot_tape_resource` and
-//!   [`PsivSessionResource::from_headless_parts`]), [`IsolatedPaths`] /
-//!   [`PathBoundary`], and [`psiv_runtime::SaveStore`].
+//!   [`PsivSessionResource::from_headless_parts`]),
+//!   [`crate::isolation::PathBoundary`], and [`psiv_runtime::SaveStore`].
 //! - **Fail-closed**: rejects invalid configs, bad start/source-save pairings,
 //!   pre-copy FNV-1a mismatches, isolation violations, missing ECS resources or
 //!   keymap bindings, step/battle/title/camp-save errors, pad-echo mismatches,
@@ -23,13 +23,12 @@
 //!   [`TapeFinish`] views without committing to CLI flags, JSON/serde wire
 //!   schemas, or external runner/verifier policy.
 
+mod inputs;
 mod report;
 #[cfg(test)]
 mod tests;
 
 use std::fmt;
-use std::fs::OpenOptions;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -49,17 +48,15 @@ use psiv_frame::harness::{
     TapeSequencer, TapeSummary, boot_session,
 };
 use psiv_frame::presenter::PresentationState;
-use psiv_runtime::tape::{Tape, TapeStart, fnv1a64};
+use psiv_runtime::tape::Tape;
 use psiv_runtime::{Pad, SaveStore, Session};
 
-use crate::isolation::{
-    IsolatedPaths, MountedPack, PathBoundary, hash_directory_tree, paths_overlap,
-    read_regular_non_symlink_bytes, sha256_hex,
-};
+use crate::isolation::sha256_hex;
 use crate::keymap;
 use crate::session_host::{
     HarnessStepperResource, HostBattleAssets, PsivSessionResource, step_session_system,
 };
+use inputs::PreparedIsolation;
 
 /// Maximum title ticks permitted before failing closed if the title screen
 /// never hands off to gameplay.
@@ -69,7 +66,7 @@ pub const MAX_TITLE_TICKS: u64 = 600;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TapeIsolation {
     /// Creates a brand-new `0700` scratch directory and `saves/` subdirectory
-    /// via [`IsolatedPaths::create`], refusing existing, symlinked, or
+    /// via [`crate::isolation::PathBoundary::create_fresh_dir`], refusing existing, symlinked, or
     /// pack-overlapping paths.
     FreshScratch(PathBuf),
     /// Binds a pre-created empty `0700` save directory (for example a
@@ -91,8 +88,8 @@ pub struct TapeHostConfig {
     /// Host-neutral replay bounds (`stop_at`, `drop_pad_at`, `require_save_slot`,
     /// `post_stop_checks`).
     pub replay: TapeReplayConfig,
-    /// Read-only source `.sram` file: required for [`TapeStart::Save`],
-    /// forbidden for [`TapeStart::NewGame`].
+    /// Read-only source `.sram` file: required for [`psiv_runtime::tape::TapeStart::Save`],
+    /// forbidden for [`psiv_runtime::tape::TapeStart::NewGame`].
     pub source_save: Option<PathBuf>,
     /// Strictly ascending 1-based gameplay frames (`1..=expected_frames`) at
     /// which the host invokes the caller's checkpoint callback.
@@ -100,14 +97,14 @@ pub struct TapeHostConfig {
 }
 
 /// Proof of read-only source save validation and isolated copy for a
-/// [`TapeStart::Save`] run.
+/// [`psiv_runtime::tape::TapeStart::Save`] run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceSaveProof {
     /// Canonical read-only source `.sram` path (verified untouched after run).
     pub source_path: PathBuf,
     /// Isolated destination slot path (`<save_dir>/slot_1.sram`).
     pub copied_path: PathBuf,
-    /// Verified FNV-1a 64 digest matching [`TapeStart::Save`].
+    /// Verified FNV-1a 64 digest matching [`psiv_runtime::tape::TapeStart::Save`].
     pub fnv1a64: u64,
     /// Lowercase hex SHA-256 digest of the verified source bytes.
     pub sha256: String,
@@ -177,7 +174,7 @@ pub struct TapeFinish<'a> {
     pub save_dir: &'a Path,
     /// Lowercase hex SHA-256 of the mounted pack tree (verified untouched).
     pub pack_sha256: &'a str,
-    /// Source-save proof when replaying a [`TapeStart::Save`] tape.
+    /// Source-save proof when replaying a [`psiv_runtime::tape::TapeStart::Save`] tape.
     pub source_save: Option<&'a SourceSaveProof>,
     /// Number of declared checkpoints visited and accepted.
     pub checkpoints_visited: usize,
@@ -215,7 +212,7 @@ pub enum TapeHostError {
         previous: u64,
         expected_frames: u64,
     },
-    /// Disagreement between [`TapeStart`] and `source_save` presence.
+    /// Disagreement between [`psiv_runtime::tape::TapeStart`] and `source_save` presence.
     BadStart(String),
     /// Pack, scratch, save-directory, or source-save isolation violation.
     Isolation(String),
@@ -323,11 +320,11 @@ impl std::error::Error for TapeHostError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TapeHostFailure {
-    pub error: TapeHostError,
-    pub summary: Option<TapeSummary>,
-    pub source_save: Option<SourceSaveProof>,
-    pub endpoint: Option<ReplayEndpoint>,
+struct TapeHostFailure {
+    error: TapeHostError,
+    summary: TapeSummary,
+    source_save: Option<SourceSaveProof>,
+    endpoint: Option<ReplayEndpoint>,
 }
 
 /// Runs `config.tape` through a fresh CPU-only Bevy 0.20.1 `App` without GPU
@@ -350,56 +347,59 @@ where
     C: FnMut(&TapeCheckpoint<'_>) -> Result<(), String>,
     F: FnOnce(&TapeFinish<'_>) -> Result<(), String>,
 {
-    run_tape_replay_detailed(config, on_checkpoint, on_finish).map_err(|failure| failure.error)
+    let sequencer =
+        TapeSequencer::new(config.tape.clone(), config.replay).map_err(TapeHostError::Config)?;
+    validate_checkpoint_frames(
+        &config.checkpoint_frames,
+        sequencer.summary().expected_frames,
+    )?;
+    let inputs = PreparedIsolation::from_config(config)?;
+    run_tape_replay_detailed(
+        sequencer,
+        &config.checkpoint_frames,
+        Ok(inputs),
+        on_checkpoint,
+        on_finish,
+    )
+    .map_err(|failure| failure.error)
 }
 
-pub(crate) fn run_tape_replay_detailed<C, F>(
-    config: &TapeHostConfig,
+fn run_tape_replay_detailed<C, F>(
+    mut sequencer: TapeSequencer,
+    frames: &[u64],
+    inputs: Result<PreparedIsolation, TapeHostError>,
     on_checkpoint: C,
     on_finish: F,
-) -> Result<TapeReplayOutcome, TapeHostFailure>
+) -> Result<TapeReplayOutcome, Box<TapeHostFailure>>
 where
     C: FnMut(&TapeCheckpoint<'_>) -> Result<(), String>,
     F: FnOnce(&TapeFinish<'_>) -> Result<(), String>,
 {
-    let preflight = |error| TapeHostFailure {
-        error,
-        summary: None,
-        source_save: None,
-        endpoint: None,
-    };
-    let mut sequencer = TapeSequencer::new(config.tape.clone(), config.replay)
-        .map_err(|err| preflight(TapeHostError::Config(err)))?;
-    validate_checkpoint_frames(
-        &config.checkpoint_frames,
-        sequencer.summary().expected_frames,
-    )
-    .map_err(preflight)?;
-    let expected_source_hash =
-        validate_start_source(&config.tape.start, &config.source_save).map_err(preflight)?;
-
-    let prepared =
-        prepare_isolation(config, expected_source_hash).map_err(|error| TapeHostFailure {
+    let prepared = inputs.map_err(|error| {
+        Box::new(TapeHostFailure {
             error,
-            summary: Some(sequencer.summary()),
+            summary: sequencer.summary(),
             source_save: None,
             endpoint: None,
-        })?;
+        })
+    })?;
     let source_save = prepared.source_save.clone();
     let mut last_endpoint = None;
     run_prepared_replay(
         prepared,
         &mut sequencer,
-        &config.checkpoint_frames,
+        frames,
         on_checkpoint,
         on_finish,
         &mut last_endpoint,
     )
-    .map_err(|error| TapeHostFailure {
-        error,
-        summary: Some(sequencer.summary()),
-        source_save,
-        endpoint: last_endpoint,
+    .map_err(|error| {
+        Box::new(TapeHostFailure {
+            error,
+            summary: sequencer.summary(),
+            source_save,
+            endpoint: last_endpoint,
+        })
     })
 }
 
@@ -407,7 +407,7 @@ fn run_prepared_replay<C, F>(
     prepared: PreparedIsolation,
     sequencer: &mut TapeSequencer,
     checkpoint_frames: &[u64],
-    on_checkpoint: C,
+    mut on_checkpoint: C,
     on_finish: F,
     last_endpoint: &mut Option<ReplayEndpoint>,
 ) -> Result<TapeReplayOutcome, TapeHostError>
@@ -416,9 +416,12 @@ where
     F: FnOnce(&TapeFinish<'_>) -> Result<(), String>,
 {
     let stepper = HarnessStepper::new(LaunchSelectors::default(), ShotSchedule::default());
-    let (resource, boot_source) =
-        boot_tape_resource(&prepared.pack_dir, &prepared.save_dir, &stepper)
-            .map_err(TapeHostError::Boot)?;
+    let (resource, boot_source) = boot_tape_resource(
+        prepared.save.pack().canonical(),
+        prepared.save.dir(),
+        &stepper,
+    )
+    .map_err(TapeHostError::Boot)?;
     *last_endpoint = Some(session_endpoint(resource.session()));
     if boot_source != BootSource::Title || resource.session().title().is_none() {
         return Err(TapeHostError::Boot(format!(
@@ -428,7 +431,15 @@ where
     check_session_errors(&resource)?;
 
     let mut app = build_tape_app(resource, stepper);
-    let checkpoints_visited = drive_tape_app(&mut app, sequencer, checkpoint_frames, on_checkpoint)
+    let checkpoints_visited =
+        drive_tape_app(&mut app, sequencer, checkpoint_frames, |checkpoint| {
+            on_checkpoint(checkpoint).map_err(|error| TapeHostError::CheckpointCallback {
+                index: checkpoint.checkpoint_index,
+                frame: checkpoint.frame,
+                error,
+            })?;
+            prepared.verify_save_dir()
+        })
         .inspect_err(|_| {
             *last_endpoint = app_endpoint(&app);
         })?;
@@ -454,14 +465,15 @@ where
         camp_save_acks,
         slot_0_bytes: &slot_0_bytes,
         slot_0_sha256: &slot_0_sha256,
-        save_dir: &prepared.save_dir,
-        pack_sha256: &prepared.pack_sha256,
+        save_dir: prepared.save.dir(),
+        pack_sha256: prepared.save.pack().sha256(),
         source_save: prepared.source_save.as_ref(),
         checkpoints_visited,
         session,
         presenter,
     };
     on_finish(&finish).map_err(TapeHostError::FinishCallback)?;
+    prepared.verify_all_untouched()?;
 
     Ok(TapeReplayOutcome {
         summary,
@@ -469,8 +481,8 @@ where
         camp_save_acks,
         slot_0_bytes,
         slot_0_sha256,
-        save_dir: prepared.save_dir,
-        pack_sha256: prepared.pack_sha256,
+        save_dir: prepared.save.dir().to_path_buf(),
+        pack_sha256: prepared.save.pack().sha256().to_owned(),
         source_save: prepared.source_save,
         checkpoints_visited,
     })
@@ -491,39 +503,6 @@ pub fn run_tape_replay_simple(config: &TapeHostConfig) -> Result<TapeReplayOutco
     run_tape_replay(config, |_| Ok(()), |_| Ok(()))
 }
 
-struct PreparedIsolation {
-    pack_dir: PathBuf,
-    pack_sha256: String,
-    save_dir: PathBuf,
-    source_save: Option<SourceSaveProof>,
-}
-
-impl PreparedIsolation {
-    fn verify_all_untouched(&self) -> Result<(), TapeHostError> {
-        let actual_pack = hash_directory_tree(&self.pack_dir).map_err(TapeHostError::Isolation)?;
-        if actual_pack != self.pack_sha256 {
-            return Err(TapeHostError::Isolation(format!(
-                "mounted pack {} was modified during tape replay: expected sha256 {}, got {actual_pack}",
-                self.pack_dir.display(),
-                self.pack_sha256
-            )));
-        }
-        if let Some(source) = &self.source_save {
-            let bytes = read_regular_non_symlink_bytes(&source.source_path, "tape source save")
-                .map_err(TapeHostError::Isolation)?;
-            let actual_sha = sha256_hex(&bytes);
-            if actual_sha != source.sha256 {
-                return Err(TapeHostError::Isolation(format!(
-                    "tape source save {} was modified during replay: expected sha256 {}, got {actual_sha}",
-                    source.source_path.display(),
-                    source.sha256
-                )));
-            }
-        }
-        Ok(())
-    }
-}
-
 fn validate_checkpoint_frames(
     checkpoint_frames: &[u64],
     expected_frames: u64,
@@ -541,156 +520,6 @@ fn validate_checkpoint_frames(
         previous = frame;
     }
     Ok(())
-}
-
-fn validate_start_source(
-    start: &TapeStart,
-    source_save: &Option<PathBuf>,
-) -> Result<Option<u64>, TapeHostError> {
-    match (start, source_save) {
-        (TapeStart::NewGame, None) => Ok(None),
-        (TapeStart::NewGame, Some(path)) => Err(TapeHostError::BadStart(format!(
-            "new-game tape must not supply a source save: {}",
-            path.display()
-        ))),
-        (TapeStart::Save { .. }, None) => Err(TapeHostError::BadStart(
-            "save-start tape requires a source save path".to_owned(),
-        )),
-        (TapeStart::Save { hash }, Some(_)) => Ok(Some(*hash)),
-    }
-}
-
-fn prepare_isolation(
-    config: &TapeHostConfig,
-    expected_source_hash: Option<u64>,
-) -> Result<PreparedIsolation, TapeHostError> {
-    let pack =
-        MountedPack::open(&config.pack_dir, "pack directory").map_err(TapeHostError::Isolation)?;
-
-    // Validate and hash source save BEFORE creating any scratch dir or writing
-    // into save_dir so a bad FNV-1a or symlink source never leaves side effects.
-    let verified_source = match expected_source_hash {
-        Some(expected_hash) => {
-            let raw_source = config.source_save.as_deref().ok_or_else(|| {
-                TapeHostError::BadStart("save-start tape requires a source save path".to_owned())
-            })?;
-            let canonical_source = pack
-                .validate_existing_regular_file(raw_source, "tape source save", "mounted pack")
-                .map_err(TapeHostError::Isolation)?;
-            let source_bytes =
-                read_regular_non_symlink_bytes(&canonical_source, "tape source save")
-                    .map_err(TapeHostError::Isolation)?;
-            let actual_fnv = fnv1a64(&source_bytes);
-            if actual_fnv != expected_hash {
-                return Err(TapeHostError::SourceSaveHashMismatch {
-                    expected: expected_hash,
-                    actual: actual_fnv,
-                });
-            }
-            let source_sha256 = sha256_hex(&source_bytes);
-            Some((canonical_source, source_bytes, actual_fnv, source_sha256))
-        }
-        None => None,
-    };
-
-    let (pack_dir, pack_sha256, boundary_root, save_dir) = match &config.isolation {
-        TapeIsolation::FreshScratch(scratch_dir) => {
-            let paths = IsolatedPaths::create(&config.pack_dir, scratch_dir)
-                .map_err(TapeHostError::Isolation)?;
-            (
-                paths.pack_dir().to_path_buf(),
-                paths.pack_sha256().to_owned(),
-                paths.scratch_dir().to_path_buf(),
-                paths.save_dir().to_path_buf(),
-            )
-        }
-        TapeIsolation::ExistingEmptySaveDir(save_dir) => {
-            let boundary = PathBoundary::open_private_empty_dir(
-                pack,
-                save_dir,
-                "save directory",
-                "mounted pack",
-            )
-            .map_err(TapeHostError::Isolation)?;
-            let pack_dir = boundary.pack().canonical().to_path_buf();
-            let pack_sha256 = hash_directory_tree(&pack_dir).map_err(TapeHostError::Isolation)?;
-            let dir = boundary.dir().to_path_buf();
-            (pack_dir, pack_sha256, dir.clone(), dir)
-        }
-    };
-
-    let source_save = match verified_source {
-        Some((canonical_source, source_bytes, actual_fnv, source_sha256)) => {
-            if paths_overlap(&canonical_source, &boundary_root) {
-                return Err(TapeHostError::Isolation(format!(
-                    "tape source save {} overlaps isolated run directory {}",
-                    canonical_source.display(),
-                    boundary_root.display()
-                )));
-            }
-            Some(copy_verified_source_slot(
-                &save_dir,
-                canonical_source,
-                &source_bytes,
-                actual_fnv,
-                source_sha256,
-            )?)
-        }
-        None => None,
-    };
-
-    Ok(PreparedIsolation {
-        pack_dir,
-        pack_sha256,
-        save_dir,
-        source_save,
-    })
-}
-
-fn copy_verified_source_slot(
-    save_dir: &Path,
-    source_path: PathBuf,
-    bytes: &[u8],
-    fnv1a64: u64,
-    sha256: String,
-) -> Result<SourceSaveProof, TapeHostError> {
-    let dest = save_dir.join("slot_1.sram");
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&dest)
-        .map_err(|e| {
-            TapeHostError::SourceSaveCopy(format!(
-                "cannot create isolated slot {}: {e}",
-                dest.display()
-            ))
-        })?;
-    file.write_all(bytes)
-        .and_then(|()| file.flush())
-        .map_err(|e| {
-            TapeHostError::SourceSaveCopy(format!(
-                "cannot write isolated slot {}: {e}",
-                dest.display()
-            ))
-        })?;
-    drop(file);
-
-    let readback = read_regular_non_symlink_bytes(&dest, "isolated slot_1.sram")
-        .map_err(TapeHostError::SourceSaveCopy)?;
-    if readback != bytes {
-        return Err(TapeHostError::SourceSaveCopy(format!(
-            "isolated slot {} readback differed from verified source bytes",
-            dest.display()
-        )));
-    }
-    Ok(SourceSaveProof {
-        source_path,
-        copied_path: dest,
-        fnv1a64,
-        sha256,
-        bytes_len: bytes.len(),
-        verified_before_copy: true,
-    })
 }
 
 pub(crate) fn boot_tape_resource(
@@ -774,7 +603,7 @@ pub(crate) fn drive_tape_app<C>(
     mut on_checkpoint: C,
 ) -> Result<usize, TapeHostError>
 where
-    C: FnMut(&TapeCheckpoint<'_>) -> Result<(), String>,
+    C: FnMut(&TapeCheckpoint<'_>) -> Result<(), TapeHostError>,
 {
     let mut feeder = KeyboardEdgeFeeder::new();
     let mut next_checkpoint: usize = 0;
@@ -876,7 +705,7 @@ fn invoke_checkpoint<C>(
     on_checkpoint: &mut C,
 ) -> Result<(), TapeHostError>
 where
-    C: FnMut(&TapeCheckpoint<'_>) -> Result<(), String>,
+    C: FnMut(&TapeCheckpoint<'_>) -> Result<(), TapeHostError>,
 {
     let state = app.world().resource::<PsivSessionResource>();
     let session = state.session();
@@ -902,11 +731,7 @@ where
         session,
         presenter,
     };
-    on_checkpoint(&checkpoint).map_err(|error| TapeHostError::CheckpointCallback {
-        index: checkpoint_index,
-        frame,
-        error,
-    })?;
+    on_checkpoint(&checkpoint)?;
     let post_obs = observe_app(app)?;
     sequencer
         .verify_paused(post_obs)

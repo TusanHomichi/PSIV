@@ -1,6 +1,6 @@
 //! Portable request validation and atomic artifact/report publication over
 //! [`super::run_tape_replay_detailed`], [`PathBoundary`], [`FreshFileTarget`],
-//! [`TapeSequencer`], and [`psiv_frame::harness::format_debug_state`].
+//! [`TapeSequencer`], and [`psiv_frame::harness::observed_debug_state`].
 //!
 //! CLI / verifier contract:
 //! - `--request ABS_JSON` (`psiv_data::tape_replay::TapeReplayRequest`, strict
@@ -31,7 +31,7 @@ use psiv_data::tape_replay::{
     validate_observation_requests,
 };
 use psiv_frame::harness::{
-    DEFAULT_POST_STOP_CHECKS, TapeReplayConfig, TapeSequencer, TapeSummary, format_debug_state,
+    DEFAULT_POST_STOP_CHECKS, TapeReplayConfig, TapeSequencer, TapeSummary, observed_debug_state,
 };
 use psiv_frame::presenter::PresentationState;
 use psiv_runtime::tape::{Tape, TapeStart};
@@ -44,7 +44,8 @@ use crate::isolation::{
 };
 
 use super::{
-    SourceSaveProof, TapeCheckpoint, TapeFinish, TapeHostConfig, TapeIsolation,
+    SourceSaveProof, TapeCheckpoint, TapeFinish,
+    inputs::{PreparedIsolation, SaveInput},
     run_tape_replay_detailed,
 };
 
@@ -86,34 +87,28 @@ pub fn run_tape_replay_request<F>(
 where
     F: FnMut(&str) -> Option<OsString>,
 {
-    let plan = prepare_request_plan(request_path, out_dir, env_lookup)?;
-    execute_request_plan(&plan)
-}
-
-struct ExpectedSave {
-    path: PathBuf,
-    bytes: Vec<u8>,
-    sha256: String,
+    let (plan, sequencer) = prepare_request_plan(request_path, out_dir, env_lookup)?;
+    execute_request_plan(&plan, sequencer)
 }
 
 struct PlannedCheckpoint {
     index: usize,
     spec: CheckpointSpec,
-    expected: ExpectedSave,
+    expected: SaveInput,
     output_target: FreshFileTarget,
 }
 
 struct ReplayRequestPlan {
-    pack_dir: PathBuf,
-    save_dir: PathBuf,
+    out_boundary: PathBoundary,
+    save_boundary: PathBoundary,
+    request_file: PathBuf,
+    request_sha256: String,
     tape_path: PathBuf,
     tape_utf8: String,
     tape_sha256: String,
-    tape: Tape,
-    replay_config: TapeReplayConfig,
-    expected_frames: u64,
-    source_save: Option<PathBuf>,
-    expect_save: Option<ExpectedSave>,
+    start: TapeStart,
+    source_save: Option<SaveInput>,
+    expect_save: Option<SaveInput>,
     checkpoints: Vec<PlannedCheckpoint>,
     observations: Vec<ObservationRequest>,
     watch_frames: Vec<u64>,
@@ -158,7 +153,7 @@ fn prepare_request_plan<F>(
     request_path: &Path,
     out_dir: &Path,
     mut env_lookup: F,
-) -> Result<ReplayRequestPlan, String>
+) -> Result<(ReplayRequestPlan, TapeSequencer), String>
 where
     F: FnMut(&str) -> Option<OsString>,
 {
@@ -171,17 +166,13 @@ where
     let raw_pack = require_non_empty_env(&mut env_lookup, RUNTIME_PACK_ENV)?;
     let raw_save_dir = require_non_empty_env(&mut env_lookup, SAVE_DIR_ENV)?;
 
-    if !request_path.is_absolute() {
-        return Err(format!(
-            "--request path must be absolute: {}",
-            request_path.display()
-        ));
-    }
-    if !out_dir.is_absolute() {
-        return Err(format!(
-            "--out directory must be absolute: {}",
-            out_dir.display()
-        ));
+    for (path, label) in [
+        (request_path, "--request path"),
+        (out_dir, "--out directory"),
+        (Path::new(&raw_pack), RUNTIME_PACK_ENV),
+        (Path::new(&raw_save_dir), SAVE_DIR_ENV),
+    ] {
+        require_absolute(path, label)?;
     }
 
     let pack = MountedPack::open(Path::new(&raw_pack), RUNTIME_PACK_ENV)?;
@@ -239,12 +230,12 @@ where
         require_save_slot: request.require_save_slot,
         post_stop_checks: DEFAULT_POST_STOP_CHECKS,
     };
-    let expected_frames = TapeSequencer::new(tape.clone(), replay_config)
-        .map_err(|e| format!("invalid tape replay config: {e}"))?
-        .summary()
-        .expected_frames;
+    let start = tape.start.clone();
+    let sequencer = TapeSequencer::new(tape, replay_config)
+        .map_err(|e| format!("invalid tape replay config: {e}"))?;
+    let expected_frames = sequencer.summary().expected_frames;
 
-    let source_save = match (&tape.start, &request.from_save) {
+    let source_save = match (&start, &request.from_save) {
         (TapeStart::NewGame, None) => None,
         (TapeStart::NewGame, Some(path)) => {
             return Err(format!(
@@ -255,7 +246,7 @@ where
         (TapeStart::Save { .. }, None) => {
             return Err("save-start tape requires from_save".to_owned());
         }
-        (TapeStart::Save { .. }, Some(path)) => Some(validate_input_file(
+        (TapeStart::Save { .. }, Some(path)) => Some(load_expected_save(
             &out_boundary,
             save_boundary.dir(),
             path,
@@ -297,44 +288,58 @@ where
     let snapshot_target =
         out_boundary.validate_fresh_canonical_child(&snapshot_path, SNAPSHOT_FILE)?;
 
-    Ok(ReplayRequestPlan {
-        pack_dir: out_boundary.pack().canonical().to_path_buf(),
-        save_dir: save_boundary.dir().to_path_buf(),
-        tape_path,
-        tape_utf8,
-        tape_sha256,
-        tape,
-        replay_config,
-        expected_frames,
-        source_save,
-        expect_save,
-        checkpoints,
-        observations,
-        watch_frames,
-        native_json_target,
-        snapshot_target,
-    })
+    Ok((
+        ReplayRequestPlan {
+            out_boundary,
+            save_boundary,
+            request_file,
+            request_sha256: sha256_hex(request_text.as_bytes()),
+            tape_path,
+            tape_utf8,
+            tape_sha256,
+            start,
+            source_save,
+            expect_save,
+            checkpoints,
+            observations,
+            watch_frames,
+            native_json_target,
+            snapshot_target,
+        },
+        sequencer,
+    ))
 }
 
-fn execute_request_plan(plan: &ReplayRequestPlan) -> Result<TapeReplayReport, String> {
-    let host_config = TapeHostConfig {
-        pack_dir: plan.pack_dir.clone(),
-        isolation: TapeIsolation::ExistingEmptySaveDir(plan.save_dir.clone()),
-        tape: plan.tape.clone(),
-        replay: plan.replay_config,
-        source_save: plan.source_save.clone(),
-        checkpoint_frames: plan.watch_frames.clone(),
-    };
+fn execute_request_plan(
+    plan: &ReplayRequestPlan,
+    sequencer: TapeSequencer,
+) -> Result<TapeReplayReport, String> {
+    plan.out_boundary
+        .verify_private_empty_dir("--out directory")?;
+    plan.save_boundary.verify_private_empty_dir(SAVE_DIR_ENV)?;
+    verify_inputs_untouched(plan)?;
+    let inputs =
+        PreparedIsolation::for_request(&plan.save_boundary, &plan.start, plan.source_save.as_ref());
     let journal = RefCell::new(ReplayJournal::new(
         plan.checkpoints.len(),
         plan.observations.len(),
     ));
     let run_result = run_tape_replay_detailed(
-        &host_config,
+        sequencer,
+        &plan.watch_frames,
+        inputs,
         |cp| handle_watch_frame(plan, &mut journal.borrow_mut(), cp),
         |fin| handle_finish(plan, &mut journal.borrow_mut(), fin),
     );
     let journal = journal.into_inner();
+    // A changed input also invalidates a diagnostic report. Preserve the
+    // replay error on stderr without attributing output to unverified bytes.
+    if let Err(changed) = verify_inputs_untouched(plan) {
+        return Err(match run_result {
+            Ok(_) => changed,
+            Err(failure) => format!("{} ({changed})", failure.error),
+        });
+    }
 
     match run_result {
         Ok(outcome) => {
@@ -355,12 +360,7 @@ fn execute_request_plan(plan: &ReplayRequestPlan) -> Result<TapeReplayReport, St
         }
         Err(failure) => {
             let error_message = failure.error.to_string();
-            let summary = failure.summary.unwrap_or(TapeSummary {
-                frames_declared: plan.tape.pads.len() as u64,
-                frames_limit: plan.replay_config.stop_at,
-                expected_frames: plan.expected_frames,
-                ..TapeSummary::default()
-            });
+            let summary = failure.summary;
             let camp_save_acks = journal.final_camp_save_acks.or(summary.camp_save_acks);
             let endpoint = journal.final_endpoint.or(failure.endpoint);
             let report = build_report(
@@ -490,8 +490,6 @@ fn handle_finish(
     journal.final_endpoint = Some(fin.endpoint);
     journal.final_camp_save_acks = Some(fin.camp_save_acks);
 
-    verify_inputs_untouched(plan)?;
-
     if let Some(expected) = &plan.expect_save {
         if fin.slot_0_bytes == expected.bytes.as_slice() {
             journal.snapshot_matches_chapter = Some(true);
@@ -578,16 +576,19 @@ fn capture_observation_state(
     shell_tick: u64,
     frame: u64,
 ) -> Result<Map<String, Value>, String> {
-    let json = format_debug_state(session, presenter, shell_tick).ok_or_else(|| {
-        format!("observation state unavailable at frame {frame} (session on title screen)")
-    })?;
-    let state: Map<String, Value> = serde_json::from_str(&json)
-        .map_err(|e| format!("formatted debug state at frame {frame} is not a JSON object: {e}"))?;
-    if !state.contains_key("map") || !state.contains_key("cell") {
+    let observed = observed_debug_state(session, presenter)
+        .ok_or_else(|| format!("no observed gameplay state at frame {frame}"))?;
+    if observed.tick != shell_tick {
         return Err(format!(
-            "formatted debug state at frame {frame} missing required map/cell fields"
+            "observation tick {} != shell tick {shell_tick} at frame {frame}",
+            observed.tick
         ));
     }
+    let Value::Object(state) = serde_json::to_value(observed)
+        .map_err(|e| format!("cannot serialize observation at frame {frame}: {e}"))?
+    else {
+        return Err(format!("state at frame {frame} is not a JSON object"));
+    };
     Ok(state)
 }
 
@@ -598,7 +599,7 @@ fn build_report(
     telemetry: ReportTelemetry<'_>,
     journal: ReplayJournal,
 ) -> TapeReplayReport {
-    let (start_kind, source_fnv_hex) = match &plan.tape.start {
+    let (start_kind, source_fnv_hex) = match &plan.start {
         TapeStart::NewGame => (TapeStartKind::NewGame, String::new()),
         TapeStart::Save { hash } => (TapeStartKind::Save, format!("{hash:016x}")),
     };
@@ -673,12 +674,20 @@ where
     }
 }
 
+fn require_absolute(path: &Path, label: &str) -> Result<(), String> {
+    if path.is_absolute() {
+        return Ok(());
+    }
+    Err(format!("{label} must be absolute: {}", path.display()))
+}
+
 fn validate_input_file(
     out_boundary: &PathBoundary,
     save_dir: &Path,
     raw_path: &Path,
     label: &str,
 ) -> Result<PathBuf, String> {
+    require_absolute(raw_path, label)?;
     let canonical = out_boundary.validate_existing_regular_file(raw_path, label)?;
     if paths_overlap(&canonical, out_boundary.dir()) {
         return Err(format!(
@@ -702,18 +711,17 @@ fn load_expected_save(
     save_dir: &Path,
     raw_path: &Path,
     label: &str,
-) -> Result<ExpectedSave, String> {
+) -> Result<SaveInput, String> {
     let path = validate_input_file(out_boundary, save_dir, raw_path, label)?;
-    let bytes = read_regular_non_symlink_bytes(&path, label)?;
-    let sha256 = sha256_hex(&bytes);
-    Ok(ExpectedSave {
-        path,
-        bytes,
-        sha256,
-    })
+    SaveInput::read(path, label)
 }
 
 fn verify_inputs_untouched(plan: &ReplayRequestPlan) -> Result<(), String> {
+    plan.save_boundary.pack().verify_untouched()?;
+    verify_file_sha256(&plan.request_file, &plan.request_sha256, "--request")?;
+    if let Some(source) = &plan.source_save {
+        verify_file_sha256(&source.path, &source.sha256, "from_save")?;
+    }
     verify_file_sha256(&plan.tape_path, &plan.tape_sha256, "request tape")?;
     if let Some(expect) = &plan.expect_save {
         verify_file_sha256(&expect.path, &expect.sha256, "expect_save")?;

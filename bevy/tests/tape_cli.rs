@@ -296,6 +296,7 @@ fn replay_persists_observation_checkpoint_and_save_backed_continuation() {
             expect_cell: Some([12, 7]),
             checkpoints: vec![ExpectedCheckpoint {
                 spec: cp_spec,
+                expected_bytes: saved_slot_bytes.len(),
                 expected_sha256: expected_cp_sha.clone(),
             }],
             observations: vec![walk_obs],

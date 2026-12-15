@@ -185,6 +185,19 @@ pub struct ObservationOutcome {
     pub capture_file_sha256: Option<String>,
 }
 
+impl ObservationOutcome {
+    fn position(&self) -> Option<(u16, [u16; 2])> {
+        fn word(value: &Value) -> Option<u16> {
+            u16::try_from(value.as_u64()?).ok()
+        }
+        let map = word(self.state.get("map")?)?;
+        let [x, y] = self.state.get("cell")?.as_array()?.as_slice() else {
+            return None;
+        };
+        Some((map, [word(x)?, word(y)?]))
+    }
+}
+
 /// Final field/title/scene coordinates recorded when replay finishes cleanly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -297,6 +310,8 @@ pub struct TapeReplayReport {
 pub struct ExpectedCheckpoint {
     /// Declared checkpoint frame, label, and expected save path.
     pub spec: CheckpointSpec,
+    /// Length measured from the same expected save as the digest.
+    pub expected_bytes: usize,
     /// Preflight lowercase 64-hex SHA-256 of `spec.expect_save`.
     pub expected_sha256: String,
 }
@@ -504,10 +519,10 @@ impl TapeReplayReport {
             let stop_tick = self
                 .stop_shell_tick
                 .ok_or_else(|| "report missing stop_shell_tick".to_owned())?;
-            let min_stop_tick = first_tick
+            let expected_stop_tick = first_tick
                 .checked_add(target_frames - 1)
                 .ok_or_else(|| "stop_shell_tick expectation overflow".to_owned())?;
-            if stop_tick < min_stop_tick || (target_frames == 1 && stop_tick != first_tick) {
+            if stop_tick != expected_stop_tick {
                 return Err(format!(
                     "report stop_shell_tick {stop_tick} incompatible with \
                      first_gameplay_shell_tick {first_tick} and {target_frames} frames"
@@ -559,6 +574,11 @@ impl TapeReplayReport {
         let acks = self
             .camp_save_acks
             .ok_or_else(|| "report missing camp_save_acks".to_owned())?;
+        // Each observed session frame can acknowledge at most one slot.
+        // Subtract from the verified length to catch overflowing counts too.
+        acks.into_iter()
+            .try_fold(self.frames_consumed.unwrap_or(0), u64::checked_sub)
+            .ok_or_else(|| "SAVE acknowledgements exceed the gameplay frame count".to_owned())?;
         if let Some(slot) = expected.require_camp_save_slot {
             if slot >= acks.len() {
                 return Err(format!("required camp save slot {slot} out of range"));
@@ -573,8 +593,8 @@ impl TapeReplayReport {
         if self.snapshot_bytes.is_none_or(|bytes| bytes == 0) {
             return Err("report must record positive snapshot_bytes".to_owned());
         }
-        if expected.expect_chapter_snapshot && self.snapshot_matches_chapter != Some(true) {
-            return Err("report missing snapshot_matches_chapter == true".to_owned());
+        if self.snapshot_matches_chapter != expected.expect_chapter_snapshot.then_some(true) {
+            return Err("snapshot comparison does not match the requested verification".to_owned());
         }
         let endpoint = self
             .endpoint
@@ -668,11 +688,17 @@ impl TapeReplayReport {
                     got.label, got.frame
                 ));
             }
-            if got.snapshot_bytes == 0 || got.snapshot_bytes != got.expected_bytes {
+            if want.expected_bytes == 0
+                || got.snapshot_bytes != want.expected_bytes
+                || got.expected_bytes != want.expected_bytes
+            {
                 return Err(format!(
-                    "checkpoint {:?} byte length {} != expected {}",
-                    got.label, got.snapshot_bytes, got.expected_bytes
+                    "checkpoint {:?} lengths {}/{} disagree with the {}-byte reference",
+                    got.label, got.snapshot_bytes, got.expected_bytes, want.expected_bytes
                 ));
+            }
+            if got.frame == target_frames && Some(got.snapshot_bytes) != self.snapshot_bytes {
+                return Err("final checkpoint and snapshot lengths differ".to_owned());
             }
             if !is_lowercase_hex(&got.snapshot_sha256, 64)
                 || got.snapshot_sha256 != want.expected_sha256
@@ -730,6 +756,11 @@ impl TapeReplayReport {
                 expected.observations.len()
             ));
         }
+        for pair in actual.windows(2) {
+            if pair[0].frame == pair[1].frame && pair[0].state != pair[1].state {
+                return Err(format!("observations disagree at frame {}", pair[0].frame));
+            }
+        }
         for (got, want) in actual.iter().zip(&expected.observations) {
             if got.label != want.label || got.frame != want.frame {
                 return Err(format!(
@@ -737,9 +768,31 @@ impl TapeReplayReport {
                     got.label, got.frame, want.label, want.frame
                 ));
             }
-            if !got.state.contains_key("map") || !got.state.contains_key("cell") {
+            let position = got
+                .position()
+                .ok_or_else(|| format!("observation {:?} has an invalid map or cell", got.label))?;
+            let tick = self
+                .title_handoff_shell_tick
+                .and_then(|handoff| handoff.checked_add(got.frame))
+                .ok_or_else(|| "observation tick overflow".to_owned())?;
+            if got.state.get("tick").and_then(Value::as_u64) != Some(tick) {
                 return Err(format!(
-                    "observation {:?} state missing map or cell",
+                    "observation {:?} must record tick {tick}",
+                    got.label
+                ));
+            }
+            let scene = got
+                .state
+                .get("scene_active")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| format!("observation {:?} has no scene flag", got.label))?;
+            if got.frame == target_frames
+                && self
+                    .endpoint
+                    .is_none_or(|end| (end.map, end.cell) != position || end.scene != scene)
+            {
+                return Err(format!(
+                    "observation {:?} disagrees with final state",
                     got.label
                 ));
             }
