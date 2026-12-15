@@ -107,12 +107,17 @@ impl TransitionVisual {
         if !self.is_opaque_full_screen() {
             return false;
         }
+        crate::display::rgba_f32_to_u8(self.fill(style))[3] == 255
+    }
+
+    /// Solid rect colour for this cover. Partial black instead uses the
+    /// transfer returned by [`Self::black_ramp`] on the layers below it.
+    #[must_use]
+    pub fn fill(self, style: crate::display::PresentationStyle) -> [f32; 4] {
         match self.color {
-            TransitionColor::Black => true,
+            TransitionColor::Black => [0.0, 0.0, 0.0, 1.0],
             TransitionColor::Cram(word) => {
-                let rgb = psiv_data::color::cram_rgb(word);
-                crate::display::rgba_f32_to_u8(crate::display::cram_transition_color(rgb, style))[3]
-                    == 255
+                crate::display::cram_transition_color(psiv_data::color::cram_rgb(word), style)
             }
         }
     }
@@ -129,29 +134,15 @@ impl TransitionVisual {
         frame: &mut crate::Frame,
         style: crate::display::PresentationStyle,
     ) {
-        let color = match self.color {
-            TransitionColor::Black => [0, 0, 0, 255],
-            TransitionColor::Cram(word) => {
-                let rgb = psiv_data::color::cram_rgb(word);
-                crate::display::rgba_f32_to_u8(crate::display::cram_transition_color(rgb, style))
+        if self.geometry == TransitionGeometry::Full && self.level != PALETTE_LEVELS {
+            if let Some(channels) = self.black_ramp() {
+                frame.darken(&channels);
             }
-        };
-        let full = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
-        match self.geometry {
-            TransitionGeometry::Full if self.level == PALETTE_LEVELS => {
-                frame.blend_rect(full, color);
-            }
-            TransitionGeometry::Full => {
-                if let Some(channels) = self.black_ramp() {
-                    frame.darken(&channels);
-                }
-            }
-            TransitionGeometry::Band(rect) => frame.blend_rect(rect, color),
-            TransitionGeometry::Wipe(wipe) => {
-                for rect in wipe.retail_rects() {
-                    frame.blend_rect(rect, color);
-                }
-            }
+            return;
+        }
+        let color = crate::display::rgba_f32_to_u8(self.fill(style));
+        for rect in self.geometry.retail_rects().into_iter().flatten() {
+            frame.blend_rect(rect, color);
         }
     }
 }
@@ -163,6 +154,50 @@ pub enum TransitionGeometry {
     Full,
     Band(Rect),
     Wipe(Wipe),
+}
+
+impl TransitionGeometry {
+    /// Cover rectangles in the host's world coordinates, in drawing order.
+    /// The camera view includes spare margins. Only the reveal window grows
+    /// with a wider field. Battle entry bands stay on the centred 320×224 area.
+    #[must_use]
+    pub fn rects_over(self, view: [f32; 4], field: [f32; 2]) -> [Option<[f32; 4]>; WIPE_RECTS] {
+        let [x, y, width, height] = view;
+        let mut rects = [None; WIPE_RECTS];
+        match self {
+            Self::Full => rects[0] = Some(view),
+            Self::Band(rect) => {
+                rects[0] = Some([
+                    x + (width - WIDTH as f32) / 2.0 + rect.x as f32,
+                    y + (height - HEIGHT as f32) / 2.0 + rect.y as f32,
+                    rect.width as f32,
+                    rect.height as f32,
+                ]);
+            }
+            Self::Wipe(wipe) => {
+                // Round outwards from the centre. Snapping a fractional
+                // origin can otherwise lose a device pixel at 3× zoom.
+                let half_w = (width / 2.0).ceil();
+                let half_h = (height / 2.0).ceil();
+                let outer = [
+                    x + width / 2.0 - half_w,
+                    y + height / 2.0 - half_h,
+                    half_w * 2.0,
+                    half_h * 2.0,
+                ];
+                rects = wipe.rects_over(outer, field).map(Some);
+            }
+        }
+        rects.map(|slot| slot.filter(|[_, _, w, h]| *w > 0.0 && *h > 0.0))
+    }
+
+    /// The same cover clipped by the unscaled game frame at draw time.
+    #[must_use]
+    pub fn retail_rects(self) -> [Option<Rect>; WIPE_RECTS] {
+        let field = [WIDTH as f32, HEIGHT as f32];
+        self.rects_over([0.0, 0.0, field[0], field[1]], field)
+            .map(|slot| slot.map(|[x, y, w, h]| Rect::new(x as i32, y as i32, w as i32, h as i32)))
+    }
 }
 
 /// The four pieces around the open window, in drawing order.

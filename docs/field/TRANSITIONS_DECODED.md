@@ -46,11 +46,23 @@ is visible as approximately:
 ```
 
 Each changed level is held for two frames. `psiv_frame::transitions` represents the
-seven increments as integer levels `0..=7`. For a field cover, the client
-and software apply the same table of 256 rounded channel values per level.
-This is the existing approximation of a palette change. Live palette fades
-still use the CRAM model. A black cover darkens the rendered picture. It
-does not reconstruct the original palette.
+seven increments as integer levels `0..=7`. Each intermediate black cover
+uses the same 256 rounded channel values in software, in the Godot screen
+shader and on Bevy uploads. Bevy maps the backdrop and the covered planes
+from their original bytes, preserving alpha. A doorway leaves the stage
+alone. A scene fade includes it. Windows remain above both. A held level
+can reuse the textures, and clearing the cover restores the original colours.
+
+Bevy applies poison, display blanking and above-window covers in a final
+[camera pass](../../bevy/src/live_planes/screen.wgsl). The camera works
+in sRGB byte space. A translucent fill multiplies each source and destination
+byte by its weight, adds both products and rounds once. The band coordinates
+are relative to the game viewport, so a resize leaves the margins untouched.
+
+The black transfer approximates a palette change. Live palette fades still use the CRAM
+model. For translucent mod art the Bevy sprite blend runs after this
+transfer, so the exact-byte check on the opaque field does not establish
+parity for partially transparent overlays.
 
 ## Doorway fade-through-black
 
@@ -198,8 +210,10 @@ has its own comparison before the handoff.
   covers in camera space. The wipe opens across the visible game field.
   Only the widescreen option can extend it. Rounding the outer half-size
   up before placing the rectangles keeps fractional margins off the
-  aperture at 3× zoom. [`transitions.rs`](../../rust/psiv-godot/src/transitions.rs)
-  maps the shared plane order to client nodes and attenuates flashes.
+  aperture at 3× zoom. The overlay uses the shared `CoverPlane::z_index`
+  and `TransitionVisual::fill` for layer order and flash attenuation.
+  [`transitions.rs`](../../rust/psiv-godot/src/transitions.rs) supplies the
+  Godot shader for the partial black steps.
 
 See the [observed field](../scenes/SOFTWARE_FRAME.md#the-observed-field)
 for pixel coverage and the sandbox comparison. Run

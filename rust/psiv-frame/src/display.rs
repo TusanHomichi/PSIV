@@ -20,6 +20,18 @@ pub enum PresentationStyle {
     ReduceFlashes,
 }
 
+impl PresentationStyle {
+    /// Verification captures use the retail colours regardless of player preferences.
+    #[must_use]
+    pub const fn for_host(reduce_flashes: bool, verification_neutral: bool) -> Self {
+        if reduce_flashes && !verification_neutral {
+            Self::ReduceFlashes
+        } else {
+            Self::Retail
+        }
+    }
+}
+
 /// Overlay colour for the one-tick field poison flash (`z = 1000`), in
 /// normalized straight-alpha RGBA `[r, g, b, a]`.
 #[must_use]
@@ -63,7 +75,7 @@ pub fn cram_transition_color(rgb: [u8; 3], style: PresentationStyle) -> [f32; 4]
 /// Converts normalized straight-alpha RGBA floats into 8-bit straight-alpha
 /// RGBA bytes using nearest-byte rounding.
 #[must_use]
-pub(crate) fn rgba_f32_to_u8(color: [f32; 4]) -> [u8; 4] {
+pub fn rgba_f32_to_u8(color: [f32; 4]) -> [u8; 4] {
     color.map(|channel| (channel * 255.0).round().clamp(0.0, 255.0) as u8)
 }
 
@@ -73,6 +85,19 @@ pub enum CoverPlane {
     Field,
     Scene,
     AboveWindows,
+}
+
+impl CoverPlane {
+    /// Position among the picture (1), field (5), stage (550), window
+    /// (1000) and display-off (1001) planes in either live host.
+    #[must_use]
+    pub const fn z_index(self) -> i32 {
+        match self {
+            Self::Field => 25,
+            Self::Scene => 600,
+            Self::AboveWindows => 1100,
+        }
+    }
 }
 
 impl TransitionKind {

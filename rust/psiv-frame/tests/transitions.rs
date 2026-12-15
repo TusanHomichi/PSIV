@@ -6,6 +6,48 @@ use psiv_frame::transitions::{
 };
 
 #[test]
+fn shared_cover_geometry_keeps_the_retail_band_and_opens_from_the_field_centre() {
+    // A fractional client aperture centred on the game, with viewport
+    // margins that cannot participate in the opening's first eighth.
+    let view = [-53.25, -21.25, 426.5, 266.5];
+    let retail = [320.0, 224.0];
+    assert_eq!(
+        TransitionGeometry::Full.rects_over(view, retail),
+        [Some(view), None, None, None],
+    );
+    let band = TransitionGeometry::Band(Rect::new(0, 104, 320, 16));
+    assert_eq!(
+        band.rects_over([25.5, 10.25, 480.0, 280.0], [400.0, 224.0]),
+        [Some([105.5, 142.25, 320.0, 16.0]), None, None, None],
+    );
+    let mut reveal = Transition::new(TransitionKind::GameStart);
+    age_to(&mut reveal, 1);
+    let wipe = reveal.visual().unwrap().geometry;
+    assert_eq!(
+        wipe.rects_over(view, retail),
+        [
+            Some([-54.0, -22.0, 428.0, 120.0]),
+            Some([-54.0, 126.0, 428.0, 120.0]),
+            Some([-54.0, 98.0, 194.0, 28.0]),
+            Some([180.0, 98.0, 194.0, 28.0]),
+        ],
+    );
+    assert_eq!(
+        wipe.rects_over(view, [400.0, 224.0])[3],
+        Some([185.0, 98.0, 189.0, 28.0]),
+    );
+    assert_eq!(
+        wipe.retail_rects(),
+        [
+            Some(Rect::new(0, 0, 320, 98)),
+            Some(Rect::new(0, 126, 320, 98)),
+            Some(Rect::new(0, 98, 140, 28)),
+            Some(Rect::new(180, 98, 140, 28)),
+        ],
+    );
+}
+
+#[test]
 fn the_entry_band_is_opaque_for_one_frame() {
     let band = psiv_runtime::EventBattleBand {
         top: 104,

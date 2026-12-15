@@ -311,13 +311,10 @@ impl Field {
     /// Active accessibility rendering style (`Retail` in verification-neutral
     /// mode or when `reduce_flashes` is off; `ReduceFlashes` otherwise).
     pub(crate) fn presentation_style(&self) -> PresentationStyle {
-        if !self.settings_store.is_verification_neutral()
-            && self.settings_store.settings().graphics.reduce_flashes
-        {
-            PresentationStyle::ReduceFlashes
-        } else {
-            PresentationStyle::Retail
-        }
+        PresentationStyle::for_host(
+            self.settings_store.settings().graphics.reduce_flashes,
+            self.settings_store.is_verification_neutral(),
+        )
     }
 
     /// Top-left origin of the centred 320×224 retail surface in world

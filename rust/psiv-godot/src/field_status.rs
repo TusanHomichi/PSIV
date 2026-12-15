@@ -36,13 +36,7 @@ impl Field {
     }
 
     pub(super) fn flash_field_poison(&mut self) {
-        let style = if !self.settings_store.is_verification_neutral()
-            && self.settings_store.settings().graphics.reduce_flashes
-        {
-            psiv_frame::display::PresentationStyle::ReduceFlashes
-        } else {
-            psiv_frame::display::PresentationStyle::Retail
-        };
+        let style = self.presentation_style();
         let [r, g, b, a] = psiv_frame::display::poison_flash_color(style);
         let color = Color::from_rgba(r, g, b, a);
         let mut flash = self.status_presentation.flash.take().unwrap_or_else(|| {

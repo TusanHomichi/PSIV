@@ -5,7 +5,6 @@
 
 use godot::classes::ColorRect;
 use godot::prelude::*;
-use psiv_frame::transitions::{TransitionColor, TransitionGeometry};
 
 use super::retail_surface::SURFACE;
 use super::{Field, LETTERBOX_BARS};
@@ -22,17 +21,6 @@ pub(crate) fn world_view_size(viewport: Vector2, zoom: Vector2) -> Vector2 {
         viewport.x / zoom.x.max(MIN_ZOOM),
         viewport.y / zoom.y.max(MIN_ZOOM),
     )
-}
-
-/// Control rounds its position and size independently. Extend the outside
-/// edges symmetrically to whole world pixels, keeping the aperture centred.
-/// At 3x zoom a 1280x800 viewport otherwise loses one device pixel along
-/// both the left and the top of the opening.
-fn wipe_bounds(origin: Vector2, view: Vector2) -> [f32; 4] {
-    let half = view / 2.0;
-    let extent = half.ceil();
-    let start = origin + half - extent;
-    [start.x, start.y, extent.x * 2.0, extent.y * 2.0]
 }
 
 /// Keep the inner edges at the camera aperture. Godot snaps a Control's
@@ -149,48 +137,20 @@ impl Field {
             return;
         };
         self.fade.apply(&mut self.transition_nodes[0], visual);
-        let color = match visual.color {
-            TransitionColor::Black => Color::from_rgb(0.0, 0.0, 0.0),
-            TransitionColor::Cram(word) => {
-                let rgb = psiv_data::color::cram_rgb(word);
-                super::transitions::cram_transition_color(
-                    rgb,
-                    self.settings_store.settings().graphics.reduce_flashes,
-                    self.settings_store.is_verification_neutral(),
-                )
-            }
-        };
-        let z = super::transitions::z_index(transition.kind());
-        for node in &mut self.transition_nodes {
-            node.set_color(color);
-            node.set_z_index(z);
-            node.set_visible(false);
-        }
-        if visual.level == 0 {
-            return;
-        }
-
-        match visual.geometry {
-            TransitionGeometry::Full => {
-                let node = &mut self.transition_nodes[0];
-                node.set_position(top_left);
-                node.set_size(view);
+        let [r, g, b, a] = visual.fill(self.presentation_style());
+        let color = Color::from_rgba(r, g, b, a);
+        let z = transition.kind().plane().z_index();
+        let bounds = [top_left.x, top_left.y, view.x, view.y];
+        let rects = visual.geometry.rects_over(bounds, self.wipe_surface());
+        for (node, rect) in self.transition_nodes.iter_mut().zip(rects) {
+            if let Some([x, y, width, height]) = rect.filter(|_| visual.level != 0) {
+                node.set_color(color);
+                node.set_z_index(z);
+                node.set_position(Vector2::new(x, y));
+                node.set_size(Vector2::new(width, height));
                 node.set_visible(true);
-            }
-            TransitionGeometry::Band(rect) => {
-                let origin = top_left + (view - super::retail_surface::SURFACE) / 2.0;
-                let node = &mut self.transition_nodes[0];
-                node.set_position(origin + Vector2::new(rect.x as f32, rect.y as f32));
-                node.set_size(Vector2::new(rect.width as f32, rect.height as f32));
-                node.set_visible(true);
-            }
-            TransitionGeometry::Wipe(wipe) => {
-                let rects = wipe.rects_over(wipe_bounds(top_left, view), self.wipe_surface());
-                for (node, [x, y, width, height]) in self.transition_nodes.iter_mut().zip(rects) {
-                    node.set_position(Vector2::new(x, y));
-                    node.set_size(Vector2::new(width, height));
-                    node.set_visible(true);
-                }
+            } else {
+                node.set_visible(false);
             }
         }
     }
@@ -251,7 +211,21 @@ mod tests {
             (Vector2::new(960.0, 672.0), [32., 32., 320., 224.]),
         ] {
             let view = world_view_size(window, Vector2::splat(3.0));
-            assert_eq!(wipe_bounds(centre - view / 2.0, view), expected);
+            let mut cover = psiv_frame::transitions::Transition::new(
+                psiv_frame::transitions::TransitionKind::GameStart,
+            );
+            cover.tick();
+            let origin = centre - view / 2.0;
+            let [top, bottom, left, right] = cover
+                .visual()
+                .unwrap()
+                .geometry
+                .rects_over([origin.x, origin.y, view.x, view.y], [320.0, 224.0])
+                .map(Option::unwrap);
+            let outer = [top[0], top[1], top[2], bottom[1] + bottom[3] - top[1]];
+            assert_eq!(outer, expected);
+            assert_eq!([left[0] + left[2], right[0]], [172., 212.]);
+            assert_eq!([top[1] + top[3], bottom[1]], [130., 158.]);
         }
     }
 

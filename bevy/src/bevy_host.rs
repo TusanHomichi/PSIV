@@ -124,7 +124,8 @@ pub fn collect_telemetry(app: &App) -> HostTelemetry {
 }
 
 /// Copies tightly packed straight-alpha RGBA8 bytes (`width * height * 4`) into
-/// an existing 2D `Rgba8UnormSrgb` Bevy [`Image`] in place.
+/// an existing 2D `Rgba8UnormSrgb` Bevy [`Image`] in place. A channel table
+/// remaps RGB on upload, preserving alpha and the original plane bytes.
 ///
 /// Validates descriptor metadata and CPU backing buffer length before taking
 /// mutable access so failed uploads never emit `AssetEvent::Modified`.
@@ -141,6 +142,7 @@ pub fn upload_rgba8_to_image(
     width: NonZeroU32,
     height: NonZeroU32,
     rgba: &[u8],
+    channels: Option<&[u8; 256]>,
 ) -> Result<(), HostError> {
     let expected_rgba = (width.get() as usize)
         .checked_mul(height.get() as usize)
@@ -207,7 +209,23 @@ pub fn upload_rgba8_to_image(
         });
     }
     if let Some(dst) = image.data.as_deref_mut() {
-        dst.copy_from_slice(rgba);
+        if let Some(channels) = channels {
+            for (pixel, &[r, g, b, a]) in dst
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(rgba.as_chunks::<4>().0)
+            {
+                *pixel = [
+                    channels[usize::from(r)],
+                    channels[usize::from(g)],
+                    channels[usize::from(b)],
+                    a,
+                ];
+            }
+        } else {
+            dst.copy_from_slice(rgba);
+        }
     }
     Ok(())
 }
@@ -377,15 +395,23 @@ mod tests {
         let handle = create_rgb_upload_image(&mut images, w, h).unwrap();
 
         let rgba = [10u8, 20, 30, 0, 40, 50, 60, 128];
-        upload_rgba8_to_image(&mut images, &handle, w, h, &rgba).unwrap();
+        let channels = std::array::from_fn(|i| 255 - i as u8);
+        upload_rgba8_to_image(&mut images, &handle, w, h, &rgba, Some(&channels)).unwrap();
+        assert_eq!(
+            images.get(&handle).unwrap().data.as_deref(),
+            Some(&[245, 235, 225, 0, 215, 205, 195, 128][..])
+        );
+        upload_rgba8_to_image(&mut images, &handle, w, h, &rgba, None).unwrap();
         assert_eq!(
             images.get(&handle).unwrap().data.as_deref(),
             Some(&rgba[..])
         );
 
         // Wrong byte length or transposed dimensions fail closed.
-        assert!(upload_rgba8_to_image(&mut images, &handle, w, h, &[0; 4]).is_err());
-        assert!(upload_rgba8_to_image(&mut images, &handle, h, w, &rgba).is_err());
+        assert!(
+            upload_rgba8_to_image(&mut images, &handle, w, h, &[0; 4], Some(&channels)).is_err()
+        );
+        assert!(upload_rgba8_to_image(&mut images, &handle, h, w, &rgba, None).is_err());
     }
 
     #[test]
