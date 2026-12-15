@@ -88,6 +88,44 @@ fn normal_steps_cannot_carry_visible_planes_across_sessions() {
 }
 
 #[test]
+fn opening_camp_or_system_immediately_after_abort_releases_the_old_stage() {
+    let scratch = build_synthetic_pack(false);
+    for button in [Button::Camp, Button::Start] {
+        let (overlay, assets, mut session, renderer, mut caches, mut state) =
+            load_host(scratch.path(), true, BTreeMap::new());
+        let _ = state.enter_field(&session);
+        for _ in 0..20 {
+            let _ = state.step(&mut session, Pad::NEUTRAL, &assets);
+        }
+        let start = session.debug_battle(0);
+        assert_eq!(start.fault, None);
+        let _ = state.observe_battle_frame(&assets, &session, start);
+        let _ = state.step(&mut session, Pad::NEUTRAL, &assets);
+        assert!(session.battle_active() && state.stage().active());
+        session.abort_battle();
+        assert_eq!(
+            state.driver(Some(&session)),
+            psiv_frame::battle::stage::BattleDriver::Field
+        );
+        let effects = state.step(&mut session, Pad::new(button), &assets);
+        assert!(session.camp_view().is_some(), "{button:?} opens a menu");
+        assert!(effects.battle.closed);
+        assert!(!state.stage().active());
+        assert!(effects.field_sampled);
+        assert_eq!(state.last_observed_mode(), Some(FrameMode::Camp));
+        renderer
+            .compose_frame(
+                &state,
+                &mut caches,
+                &session,
+                &overlay,
+                RenderOptions::default(),
+            )
+            .expect("the menu must replace the dismissed battle");
+    }
+}
+
+#[test]
 fn unobserved_menu_reload_and_direct_mutations_are_refused() {
     let scratch = build_synthetic_pack(false);
     let script = "\

@@ -164,6 +164,21 @@ fn missed_dma_frame_cannot_be_hidden_by_a_later_wait_frame() {
         assert!(effects.errors.is_empty(), "{:?}", effects.errors);
     }
     assert!(discarded_dma, "the second panel transfer must run");
+    // Dropping the presenter cannot erase the missing output. An implicit
+    // bind is valid only at the start of the session's output sequence.
+    let before = session.state_stamp();
+    let mut fresh = PresentationState::default();
+    assert!(fresh.configure_manifest(&overlay).is_empty());
+    assert!(
+        !fresh
+            .step(&mut session, Pad::NEUTRAL, &assets)
+            .errors
+            .is_empty()
+    );
+    assert_eq!(before, session.state_stamp());
+    assert!(!fresh.is_synced_with(&session));
+    assert!(!fresh.observe_events(&session, &[]).errors.is_empty());
+    assert!(!fresh.is_synced_with(&session));
     let token = state.begin_tick(Some(session.activity()));
     let wait = session.frame(Pad::NEUTRAL);
     assert!(wait.events.is_empty());

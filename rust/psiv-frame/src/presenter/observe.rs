@@ -15,11 +15,21 @@ use super::state::{
 impl PresentationState {
     fn accepts_session(&mut self, session: &Session) -> bool {
         let stamp = session.state_stamp();
-        self.owner.get_or_insert(stamp).same_frame(stamp)
-            && self
-                .stage
-                .owner()
-                .is_none_or(|owner| owner.same_session(stamp))
+        if self
+            .stage
+            .owner()
+            .is_some_and(|owner| !owner.same_session(stamp))
+        {
+            return false;
+        }
+        match self.owner {
+            Some(owner) => owner.same_frame(stamp),
+            None if stamp.before_first_frame() => {
+                self.owner = Some(stamp);
+                true
+            }
+            None => false,
+        }
     }
 
     fn reject_observation(&mut self, session: &Session, mode: FrameMode) -> HostEffects {
@@ -483,19 +493,16 @@ impl PresentationState {
         self.sync_flight_caption(session, effects);
 
         let game_over = frame.game_over;
-        let battle_step = if !is_menu_mode {
-            let step = self
-                .stage
+        // The first input after an external abort may already open a menu.
+        // Reconcile the dismissed stage before sampling its field backdrop.
+        let battle_step =
+            self.stage
                 .observe_session(battle_assets, session, frame.battle, game_over);
-            push_battle_sounds(&step, effects);
-            if step.closed {
-                self.letterbox = false;
-            }
-            effects.battle = step.clone();
-            step
-        } else {
-            BattleStep::default()
-        };
+        push_battle_sounds(&battle_step, effects);
+        if battle_step.closed {
+            self.letterbox = false;
+        }
+        effects.battle = battle_step.clone();
 
         if let Some(fade) = game_over {
             let prev = self.animation.display.transition();

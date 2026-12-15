@@ -61,6 +61,12 @@ impl SessionStamp {
         self.same_session(other) && self.emitted == other.emitted
     }
 
+    /// True before the session has returned its first output frame.
+    #[must_use]
+    pub fn before_first_frame(self) -> bool {
+        self.emitted == 0
+    }
+
     /// An observer may consume the next output, or apply synthetic events
     /// to the current one. It may never omit an intervening frame's events.
     #[must_use]
