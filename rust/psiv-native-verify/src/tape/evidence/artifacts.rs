@@ -13,18 +13,19 @@ use crate::tape::TapeArgs;
 pub(crate) struct ReplayInput {
     pub tape_sha256: String,
     pub source_sha256: Option<String>,
-    frames: u64,
+    pub(crate) frames: u64,
     start: TapeStart,
 }
 
 impl ReplayInput {
     pub fn read(tape: &Path, source: Option<&Path>) -> Result<Self, String> {
-        let read =
-            |path: &Path| fs::read(path).map_err(|error| format!("{}: {error}", path.display()));
-        let bytes = read(tape)?;
+        let bytes = super::read_input(tape, "tape").map_err(|error| error.to_string())?;
         let text = std::str::from_utf8(&bytes).map_err(|error| format!("invalid tape: {error}"))?;
         let decoded = Tape::metadata(text).map_err(|error| error.to_string())?;
-        let saved = source.map(read).transpose()?;
+        let saved = source
+            .map(|file| super::read_input(file, "save"))
+            .transpose()
+            .map_err(|error| error.to_string())?;
         match (&decoded.start, saved.as_deref()) {
             (TapeStart::NewGame, None) => {}
             (TapeStart::Save { hash }, Some(slot)) if *hash == fnv1a64(slot) => {}

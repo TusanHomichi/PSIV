@@ -10,104 +10,27 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use psiv_gate::lock_reporting::RUNNER_WAIT_ENV;
 use psiv_native_verify::certification::{
     HEAVY_LOCK_CLASS_ENV, HEAVY_LOCK_HELD_ENV, HEAVY_LOCK_SLOTS_ENV,
 };
 use psiv_native_verify::sha256;
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::process::Signal;
 use serde_json::json;
 
-use crate::fake_godot::{sh_single_quote, write_fake_godot_stub};
+use crate::fake_godot::write_fake_godot_stub;
+use crate::replay::godot::sh_single_quote;
+use crate::replay::process::{ChildCleanupGuard, PidFilesCleanupGuard, read_pid_file};
+use crate::replay::readiness::wait_for_wait_file;
+use crate::replay::{setup_guard_godot, spawn_lock_holder};
 use crate::run_root_common::sorted_names;
 use crate::signal_helpers::{
     BIN, assert_dead_soon, assert_lock_released, is_lock_held, orphan_spawn_snippet, send_signal,
-    setup_real_gate_wrapper, wait_child_output, write_executable,
+    setup_real_gate_wrapper, wait_child_output,
 };
-use crate::{
-    LAUNCH_TIMEOUT, ReadyFifo, TEST_GODOT_VERSION, TapeFixture, read_receipt, wait_exited_briefly,
-};
-
-struct ChildCleanupGuard(Option<Child>);
-
-impl ChildCleanupGuard {
-    fn new(child: Child) -> Self {
-        Self(Some(child))
-    }
-
-    fn child_mut(&mut self) -> &mut Child {
-        self.0.as_mut().expect("active child")
-    }
-
-    fn take(&mut self) -> Child {
-        self.0.take().expect("active child")
-    }
-}
-
-impl Drop for ChildCleanupGuard {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.0.take()
-            && child.try_wait().ok().flatten().is_none()
-        {
-            if let Ok(raw) = i32::try_from(child.id())
-                && let Some(pid) = Pid::from_raw(raw)
-            {
-                let _ = kill_process(pid, Signal::TERM);
-            }
-            let deadline = Instant::now() + Duration::from_secs(2);
-            while Instant::now() < deadline {
-                if child.try_wait().ok().flatten().is_some() {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
-struct PidFilesCleanupGuard {
-    files: Vec<PathBuf>,
-    armed: bool,
-}
-
-impl PidFilesCleanupGuard {
-    fn new(files: Vec<PathBuf>) -> Self {
-        Self { files, armed: true }
-    }
-
-    fn disarm(&mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for PidFilesCleanupGuard {
-    fn drop(&mut self) {
-        if !self.armed {
-            return;
-        }
-        for path in &self.files {
-            if let Ok(text) = fs::read_to_string(path)
-                && let Ok(pid) = text.trim().parse::<u32>()
-                && let Ok(raw) = i32::try_from(pid)
-                && let Some(pid) = Pid::from_raw(raw)
-            {
-                let _ = kill_process(pid, Signal::KILL);
-            }
-        }
-    }
-}
-
-fn read_pid_file(path: &Path) -> u32 {
-    fs::read_to_string(path)
-        .unwrap_or_else(|err| panic!("read pid file {}: {err}", path.display()))
-        .trim()
-        .parse()
-        .unwrap_or_else(|err| panic!("parse pid file {}: {err}", path.display()))
-}
+use crate::{LAUNCH_TIMEOUT, ReadyFifo, TapeFixture, read_receipt};
 
 struct SignalGodotSpec<'a> {
     godot_pid_file: Option<&'a Path>,
@@ -234,96 +157,6 @@ fn spawn_real_gate_tape(
         cmd.env(k, v);
     }
     cmd.spawn().expect("spawn psiv-native-verify tape")
-}
-
-fn dir_has_regular_file(dir: &Path) -> bool {
-    fs::read_dir(dir).is_ok_and(|entries| {
-        entries
-            .filter_map(Result::ok)
-            .any(|entry| entry.path().is_file())
-    })
-}
-
-fn wait_for_wait_file(child: &mut Child, waits_dir: &Path, timeout: Duration) {
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
-    use rustix::io::{Errno, read};
-    use std::os::fd::AsFd;
-
-    let inotify_fd = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC)
-        .expect("inotify_init1 for waits dir");
-    inotify::add_watch(
-        &inotify_fd,
-        waits_dir,
-        WatchFlags::CREATE | WatchFlags::MOVED_TO,
-    )
-    .unwrap_or_else(|err| panic!("inotify_add_watch {}: {err}", waits_dir.display()));
-
-    let deadline = Instant::now() + timeout;
-    let mut buf = [0u8; 4096];
-    loop {
-        if dir_has_regular_file(waits_dir) {
-            return;
-        }
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            panic!(
-                "timed out after {timeout:?} waiting for PROJ_WAIT_DIR file in {}",
-                waits_dir.display()
-            );
-        };
-        let wait = Timespec::try_from(remaining).expect("valid poll timeout");
-        let mut fds = Vec::with_capacity(2);
-        fds.push(PollFd::from_borrowed_fd(inotify_fd.as_fd(), PollFlags::IN));
-        if let Some(stderr) = child.stderr.as_ref() {
-            fds.push(PollFd::from_borrowed_fd(stderr.as_fd(), PollFlags::empty()));
-        }
-        match poll(&mut fds, Some(&wait)) {
-            Err(err) if err == Errno::INTR => continue,
-            Err(err) => panic!("poll waiting tape process: {err}"),
-            Ok(0) => continue,
-            Ok(_) => {}
-        }
-        let inotify_ready = fds[0].revents().contains(PollFlags::IN);
-        let child_hup = fds
-            .get(1)
-            .is_some_and(|fd| fd.revents().intersects(PollFlags::HUP | PollFlags::ERR));
-        drop(fds);
-
-        if inotify_ready {
-            loop {
-                match read(&inotify_fd, &mut buf[..]) {
-                    Ok(0) => break,
-                    Ok(_) => continue,
-                    Err(err)
-                        if err == Errno::INTR
-                            || err == Errno::AGAIN
-                            || err == Errno::WOULDBLOCK =>
-                    {
-                        break;
-                    }
-                    Err(err) => panic!("read inotify {}: {err}", waits_dir.display()),
-                }
-            }
-            if dir_has_regular_file(waits_dir) {
-                return;
-            }
-        }
-        if child_hup {
-            let status = wait_exited_briefly(child, Duration::from_secs(1));
-            let mut stdout = String::new();
-            let mut stderr = String::new();
-            if let Some(mut out) = child.stdout.take() {
-                let _ = std::io::Read::read_to_string(&mut out, &mut stdout);
-            }
-            if let Some(mut err) = child.stderr.take() {
-                let _ = std::io::Read::read_to_string(&mut err, &mut stderr);
-            }
-            panic!(
-                "waiting tape process exited early ({status:?}) before creating wait file in {}\nstdout:\n{stdout}\nstderr:\n{stderr}",
-                waits_dir.display()
-            );
-        }
-    }
 }
 
 #[test]
@@ -687,32 +520,12 @@ fn tape_cli_cancelled_at_heavy_lock_waiting_point_handles_sigint_sigterm_sighup(
             ReadyFifo::create(fixture.checkout.dir.join("holder.release.fifo"));
         let godot_started = fixture.checkout.dir.join("godot-must-not-run");
 
-        let hold_script = fixture.checkout.dir.join("bin/hold-lock");
-        write_executable(
-            &hold_script,
-            &format!(
-                "#!/bin/sh\n\
-                 set -eu\n\
-                 printf 'held\\n' > '{ready}'\n\
-                 IFS= read -r _ < '{release}' || true\n",
-                ready = holder_ready_fifo.path().display(),
-                release = holder_release_fifo.path().display(),
-            ),
-        );
-
-        let mut holder = ChildCleanupGuard::new(
-            Command::new(&real_gate)
-                .args(["lock", "run", "--class", "exclusive", "--"])
-                .arg(&hold_script)
-                .env("PSIV_HEAVY_LOCK", &fixture.lock_file)
-                .env_remove(HEAVY_LOCK_HELD_ENV)
-                .env_remove(HEAVY_LOCK_CLASS_ENV)
-                .env_remove(HEAVY_LOCK_SLOTS_ENV)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .expect("spawn exclusive holder"),
+        let mut holder = spawn_lock_holder(
+            &fixture.checkout.dir,
+            &real_gate,
+            &fixture.lock_file,
+            &holder_ready_fifo,
+            &holder_release_fifo,
         );
         let held = holder_ready_fifo
             .wait_line_or_child_exit(holder.child_mut(), LAUNCH_TIMEOUT)
@@ -723,21 +536,7 @@ fn tape_cli_cancelled_at_heavy_lock_waiting_point_handles_sigint_sigterm_sighup(
             "{sig_name}: exclusive holder must hold heavy lock"
         );
 
-        let guard_godot = fixture.checkout.dir.join("bin/guard-godot");
-        write_executable(
-            &guard_godot,
-            &format!(
-                "#!/bin/sh\n\
-                 if [ \"${{1:-}}\" = '--version' ]; then\n\
-                   echo '{version}.stable.official.synthetic'\n\
-                   exit 0\n\
-                 fi\n\
-                 printf 'ran\\n' > '{started}'\n\
-                 exit 99\n",
-                version = TEST_GODOT_VERSION,
-                started = godot_started.display(),
-            ),
-        );
+        let guard_godot = setup_guard_godot(&fixture.checkout.dir, &godot_started);
         let out = fixture.checkout.dir.join(format!("out-wait-{sig_name}"));
         let mut waiting_tape = ChildCleanupGuard::new(spawn_real_gate_tape(
             &fixture,
@@ -747,7 +546,7 @@ fn tape_cli_cancelled_at_heavy_lock_waiting_point_handles_sigint_sigterm_sighup(
             &[(RUNNER_WAIT_ENV, &waits_dir)],
         ));
 
-        wait_for_wait_file(waiting_tape.child_mut(), &waits_dir, LAUNCH_TIMEOUT);
+        wait_for_wait_file("tape", waiting_tape.child_mut(), &waits_dir, LAUNCH_TIMEOUT);
         assert!(
             !out.exists(),
             "{sig_name}: output directory must not be created while waiting for heavy lock"

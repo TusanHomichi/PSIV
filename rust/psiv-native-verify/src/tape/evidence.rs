@@ -109,3 +109,24 @@ pub(crate) fn path_to_utf8(path: &Path) -> Result<&str, EvidenceError> {
     path.to_str()
         .ok_or_else(|| EvidenceError::new(format!("path is not valid UTF-8: {}", path.display())))
 }
+
+/// Refuse pipes and other non-regular input before opening a file under a reservation.
+pub(crate) fn read_input(path: &Path, kind: &str) -> Result<Vec<u8>, EvidenceError> {
+    let meta = std::fs::symlink_metadata(path).map_err(|error| {
+        EvidenceError::new(format!("cannot inspect {}: {error}", path.display()))
+    })?;
+    if meta.file_type().is_symlink() {
+        return Err(EvidenceError::new(format!(
+            "refusing symbolic link {kind} file {}",
+            path.display()
+        )));
+    }
+    if !meta.is_file() {
+        return Err(EvidenceError::new(format!(
+            "{kind} file {} is not a regular file",
+            path.display()
+        )));
+    }
+    std::fs::read(path)
+        .map_err(|error| EvidenceError::new(format!("cannot read {}: {error}", path.display())))
+}
