@@ -88,62 +88,78 @@ pub fn sha256_file(path: &Path) -> Result<String, EvidenceError> {
 /// only when `path` does not exist, and fails closed on symlinks, directories,
 /// special files, or read errors.
 pub fn optional_sha256_file(path: &Path) -> Result<Option<String>, EvidenceError> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(EvidenceError::new(format!(
-                    "refusing symbolic link artifact {}",
-                    path.display()
-                )));
+    crate::scan::Scan::Complete.optional_sha256_file(path)
+}
+
+impl crate::scan::Scan<'_> {
+    pub(crate) fn optional_sha256_file(self, path: &Path) -> Result<Option<String>, EvidenceError> {
+        self.check().map_err(EvidenceError::new)?;
+        match fs::symlink_metadata(path) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(EvidenceError::new(format!(
+                        "refusing symbolic link artifact {}",
+                        path.display()
+                    )));
+                }
+                if !meta.is_file() {
+                    return Err(EvidenceError::new(format!(
+                        "refusing non-regular artifact {}",
+                        path.display()
+                    )));
+                }
+                self.sha256_file(path)
+                    .map(Some)
+                    .map_err(EvidenceError::from)
             }
-            if !meta.is_file() {
-                return Err(EvidenceError::new(format!(
-                    "refusing non-regular artifact {}",
-                    path.display()
-                )));
-            }
-            sha256_file(path).map(Some)
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(EvidenceError::new(format!(
+                "cannot inspect {}: {error}",
+                path.display()
+            ))),
         }
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(EvidenceError::new(format!(
-            "cannot inspect {}: {error}",
-            path.display()
-        ))),
     }
 }
 
 /// Resolve `path` strictly (`canonicalize`), inspect its metadata, and stream
 /// its SHA-256 digest from the same open regular file handle.
 pub fn file_identity(path: &Path) -> Result<FileIdentity, EvidenceError> {
-    let canonical = fs::canonicalize(path).map_err(|error| {
-        EvidenceError::new(format!("cannot resolve {}: {error}", path.display()))
-    })?;
-    let canonical_utf8 = path_to_utf8(&canonical)?.to_owned();
-    let file = crate::run_root::open_input(&canonical).map_err(|error| {
-        EvidenceError::new(format!("cannot open {}: {error}", canonical.display()))
-    })?;
-    let meta = file.metadata().map_err(|error| {
-        EvidenceError::new(format!("cannot stat {}: {error}", canonical.display()))
-    })?;
-    if !meta.is_file() {
-        return Err(EvidenceError::new(format!(
-            "{} is not a regular file",
-            canonical.display()
-        )));
+    crate::scan::Scan::Complete.file_identity(path)
+}
+
+impl crate::scan::Scan<'_> {
+    pub(crate) fn file_identity(self, path: &Path) -> Result<FileIdentity, EvidenceError> {
+        self.check().map_err(EvidenceError::new)?;
+        let canonical = fs::canonicalize(path).map_err(|error| {
+            EvidenceError::new(format!("cannot resolve {}: {error}", path.display()))
+        })?;
+        let canonical_utf8 = path_to_utf8(&canonical)?.to_owned();
+        let file = crate::run_root::open_input(&canonical).map_err(|error| {
+            EvidenceError::new(format!("cannot open {}: {error}", canonical.display()))
+        })?;
+        let meta = file.metadata().map_err(|error| {
+            EvidenceError::new(format!("cannot stat {}: {error}", canonical.display()))
+        })?;
+        if !meta.is_file() {
+            return Err(EvidenceError::new(format!(
+                "{} is not a regular file",
+                canonical.display()
+            )));
+        }
+        let (device, inode, size, mtime_ns, ctime_ns) = extract_stat_fields(&meta, &canonical)?;
+        let sha256 = kit_oracle::sha256_reader(self.reader(file)).map_err(|error| {
+            EvidenceError::new(format!("cannot hash {}: {error}", canonical.display()))
+        })?;
+        Ok(FileIdentity {
+            path: canonical_utf8,
+            sha256,
+            device,
+            inode,
+            size,
+            mtime_ns,
+            ctime_ns,
+        })
     }
-    let (device, inode, size, mtime_ns, ctime_ns) = extract_stat_fields(&meta, &canonical)?;
-    let sha256 = kit_oracle::sha256_reader(file).map_err(|error| {
-        EvidenceError::new(format!("cannot hash {}: {error}", canonical.display()))
-    })?;
-    Ok(FileIdentity {
-        path: canonical_utf8,
-        sha256,
-        device,
-        inode,
-        size,
-        mtime_ns,
-        ctime_ns,
-    })
 }
 
 /// Fingerprint an arbitrary collection of named code files into a sorted map.
@@ -169,36 +185,43 @@ where
 /// non-symlink `manifest.json`, failing closed if `pack` is not a directory or
 /// lacks a regular `manifest.json`.
 pub fn pack_manifest_sha256(pack: &Path) -> Result<String, EvidenceError> {
-    let canonical = resolve_pack_dir(pack)?;
-    let manifest = canonical.join("manifest.json");
-    let meta = match fs::symlink_metadata(&manifest) {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == ErrorKind::NotFound => {
+    crate::scan::Scan::Complete.pack_manifest_sha256(pack)
+}
+
+impl crate::scan::Scan<'_> {
+    pub(crate) fn pack_manifest_sha256(self, pack: &Path) -> Result<String, EvidenceError> {
+        self.check().map_err(EvidenceError::new)?;
+        let canonical = resolve_pack_dir(pack)?;
+        let manifest = canonical.join("manifest.json");
+        let meta = match fs::symlink_metadata(&manifest) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Err(EvidenceError::new(format!(
+                    "pack lacks manifest.json: {}",
+                    canonical.display()
+                )));
+            }
+            Err(error) => {
+                return Err(EvidenceError::new(format!(
+                    "cannot inspect {}: {error}",
+                    manifest.display()
+                )));
+            }
+        };
+        if meta.file_type().is_symlink() {
+            return Err(EvidenceError::new(format!(
+                "refusing symbolic link manifest inside pack: {}",
+                manifest.display()
+            )));
+        }
+        if !meta.is_file() {
             return Err(EvidenceError::new(format!(
                 "pack lacks manifest.json: {}",
                 canonical.display()
             )));
         }
-        Err(error) => {
-            return Err(EvidenceError::new(format!(
-                "cannot inspect {}: {error}",
-                manifest.display()
-            )));
-        }
-    };
-    if meta.file_type().is_symlink() {
-        return Err(EvidenceError::new(format!(
-            "refusing symbolic link manifest inside pack: {}",
-            manifest.display()
-        )));
+        self.sha256_file(&manifest).map_err(EvidenceError::from)
     }
-    if !meta.is_file() {
-        return Err(EvidenceError::new(format!(
-            "pack lacks manifest.json: {}",
-            canonical.display()
-        )));
-    }
-    sha256_file(&manifest)
 }
 
 /// Resolve a runtime pack directory, validate `manifest.json`, and enumerate
@@ -207,16 +230,23 @@ pub fn pack_manifest_sha256(pack: &Path) -> Result<String, EvidenceError> {
 /// Fails closed on any symbolic link or non-regular entry inside the pack tree,
 /// matching `run_root::snapshot_tree`.
 pub fn pack_fingerprint(pack: &Path) -> Result<PackFingerprint, EvidenceError> {
-    let canonical = resolve_pack_dir(pack)?;
-    let root = path_to_utf8(&canonical)?.to_owned();
-    let manifest_sha256 = pack_manifest_sha256(&canonical)?;
-    let mut entries = BTreeMap::new();
-    collect_pack_entries(&canonical, &canonical, &mut entries)?;
-    Ok(PackFingerprint {
-        root,
-        manifest_sha256,
-        entries,
-    })
+    crate::scan::Scan::Complete.pack_fingerprint(pack)
+}
+
+impl crate::scan::Scan<'_> {
+    pub(crate) fn pack_fingerprint(self, pack: &Path) -> Result<PackFingerprint, EvidenceError> {
+        self.check().map_err(EvidenceError::new)?;
+        let canonical = resolve_pack_dir(pack)?;
+        let root = path_to_utf8(&canonical)?.to_owned();
+        let manifest_sha256 = self.pack_manifest_sha256(&canonical)?;
+        let mut entries = BTreeMap::new();
+        collect_pack_entries(self, &canonical, &canonical, &mut entries)?;
+        Ok(PackFingerprint {
+            root,
+            manifest_sha256,
+            entries,
+        })
+    }
 }
 
 /// One side (preflight or postflight) of the four replay identity axes
@@ -264,6 +294,7 @@ fn resolve_pack_dir(pack: &Path) -> Result<PathBuf, EvidenceError> {
 }
 
 fn collect_pack_entries(
+    scan: crate::scan::Scan<'_>,
     pack_root: &Path,
     dir: &Path,
     out: &mut BTreeMap<String, String>,
@@ -276,6 +307,7 @@ fn collect_pack_entries(
         ))
     })?;
     for entry in reader {
+        scan.check().map_err(EvidenceError::new)?;
         let entry = entry.map_err(|error| {
             EvidenceError::new(format!(
                 "cannot read pack directory {}: {error}",
@@ -286,6 +318,7 @@ fn collect_pack_entries(
     }
     children.sort();
     for child in children {
+        scan.check().map_err(EvidenceError::new)?;
         let meta = fs::symlink_metadata(&child).map_err(|error| {
             EvidenceError::new(format!("cannot inspect {}: {error}", child.display()))
         })?;
@@ -296,7 +329,7 @@ fn collect_pack_entries(
             )));
         }
         if meta.is_dir() {
-            collect_pack_entries(pack_root, &child, out)?;
+            collect_pack_entries(scan, pack_root, &child, out)?;
         } else if meta.is_file() {
             let rel = child.strip_prefix(pack_root).map_err(|error| {
                 EvidenceError::new(format!(
@@ -305,7 +338,7 @@ fn collect_pack_entries(
                 ))
             })?;
             let rel_utf8 = path_to_utf8(rel)?.replace('\\', "/");
-            let digest = sha256_file(&child)?;
+            let digest = scan.sha256_file(&child)?;
             out.insert(rel_utf8, digest);
         } else {
             return Err(EvidenceError::new(format!(

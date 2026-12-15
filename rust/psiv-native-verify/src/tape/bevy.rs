@@ -23,12 +23,13 @@ use crate::certification::orchestrate::{
 };
 use crate::certification::provenance::write_json_atomic;
 use crate::driver::{DEFAULT_CANCEL_GRACE, DEFAULT_TIMEOUT_GRACE, DriverRun};
+use crate::scan::Scan;
 use evidence::Evidence;
 pub(crate) use evidence::Identity;
 use inputs::Inputs;
 
 pub(crate) fn preflight(args: &TapeArgs, root: &Path, host: &Path) -> Result<(), String> {
-    Inputs::read(args, root, host).map(drop)
+    Inputs::read(args, root, host, Scan::UntilStop(None)).map(drop)
 }
 
 pub(crate) struct Directory {
@@ -146,8 +147,8 @@ struct Receipt {
 }
 
 impl Receipt {
-    fn interrupt(&mut self, signal: u8) {
-        self.interrupted = Some(format_stop_signal(signal));
+    fn interrupt(&mut self, reason: String) {
+        self.interrupted = Some(reason);
         self.pass = false;
     }
 
@@ -157,10 +158,7 @@ impl Receipt {
         write_json_atomic(&dirs.out.path, "receipt.json", &(json + "\n"))
     }
 
-    fn finish(mut self, dirs: Directories) -> Result<Outcome, String> {
-        if let Some(sig) = stopped_signal() {
-            self.interrupt(sig);
-        }
+    fn finish(mut self, dirs: Directories, cancel: Option<&AtomicBool>) -> Result<Outcome, String> {
         if dirs.out.restore_mode()? {
             self.pass = false;
             self.evidence_errors
@@ -172,7 +170,12 @@ impl Receipt {
             self.evidence_errors
                 .push("host supplied a verifier receipt".to_owned());
         }
-        let path = self.publish(&dirs)?;
+        let path = crate::certification::provenance::publish_cancellable(
+            &mut self,
+            || crate::driver::interruption_reason(cancel),
+            Self::interrupt,
+            |receipt| receipt.publish(&dirs),
+        )?;
         Ok(Outcome {
             dirs,
             receipt: self,
@@ -215,25 +218,35 @@ impl Outcome {
         self.receipt.identity_after.as_ref()
     }
 
-    pub(crate) fn recheck_path(&self, path: &Path, digest: &str) -> bool {
+    pub(crate) fn recheck_path(&self, path: &Path, digest: &str, scan: Scan<'_>) -> bool {
         self.dirs.check_all().is_ok()
             && path.parent() == Some(&self.dirs.native.path)
-            && crate::certification::bevy::read_artifact(path, "checkpoint")
-                .is_ok_and(|bytes| crate::sha256(&bytes) == digest)
+            && scan
+                .read_artifact(path, "checkpoint")
+                .and_then(|bytes| scan.sha256_bytes(&bytes))
+                .is_ok_and(|hash| hash == digest)
     }
-    pub(crate) fn recheck(&self) -> Result<(), String> {
+    pub(crate) fn recheck(&self, scan: Scan<'_>) -> Result<(), String> {
         for (name, expected) in &self.receipt.inputs {
-            let actual = super::evidence::file_identity(Path::new(&expected.path))?;
+            let actual = scan.file_identity(Path::new(&expected.path))?;
             if actual != *expected {
                 return Err(format!("{name} changed after replay"));
             }
         }
-        self.receipt.evidence.recheck(&self.dirs)?;
-        let bytes = crate::certification::bevy::read_artifact(&self.path, "tape receipt")?;
+        self.receipt.evidence.recheck(&self.dirs, scan)?;
+        let bytes = scan.read_artifact(&self.path, "tape receipt")?;
         let expected =
             serde_json::to_string_pretty(&self.receipt).map_err(|e| e.to_string())? + "\n";
         if bytes != expected.as_bytes() {
             return Err("tape receipt changed after verification".into());
+        }
+        Ok(())
+    }
+
+    fn withdraw(&mut self, reason: String) -> Result<(), String> {
+        if self.receipt.interrupted.is_none() {
+            self.receipt.interrupt(reason);
+            self.receipt.publish(&self.dirs)?;
         }
         Ok(())
     }
@@ -250,10 +263,7 @@ impl Outcome {
         // stdout can block long after the child exited. Do not retain a
         // passing certificate for a signal received during publication.
         if let Some(sig) = stopped_signal() {
-            if self.receipt.interrupted.is_none() {
-                self.receipt.interrupt(sig);
-                self.receipt.publish(&self.dirs)?;
-            }
+            self.withdraw(format_stop_signal(sig))?;
             return Ok(signal_exit_code(sig));
         }
         Ok(u8::from(!self.receipt.pass))
@@ -292,11 +302,24 @@ pub(crate) fn replay(
     run_output: &Path,
 ) -> Result<Outcome, super::TapeError> {
     use super::TapeError;
-    let inputs = Inputs::read(args, root, host).map_err(TapeError::Validation)?;
+    let scan = Scan::UntilStop(cancel);
+    scan.check().map_err(TapeError::Interrupted)?;
+    let validation = |error| match crate::driver::interruption_reason(cancel) {
+        Some(reason) => TapeError::Interrupted(reason),
+        None => TapeError::Validation(error),
+    };
+    let inputs = Inputs::read(args, root, host, scan).map_err(validation)?;
     let verifier = std::env::current_exe()
         .map_err(|e| TapeError::Validation(format!("cannot locate verifier: {e}")))?;
-    let before = Identity::collect(root, &verifier, &inputs.host, &inputs.pack, run_output)
-        .map_err(TapeError::Validation)?;
+    let before = Identity::collect(
+        root,
+        &verifier,
+        &inputs.host,
+        &inputs.pack,
+        run_output,
+        scan,
+    )
+    .map_err(validation)?;
     if let Some(reason) = crate::driver::interruption_reason(cancel) {
         return Err(TapeError::Interrupted(reason));
     }
@@ -305,6 +328,10 @@ pub(crate) fn replay(
             && !key.starts_with("WGPU_")
             && !matches!(key.as_str(), "DISPLAY" | "WAYLAND_DISPLAY" | "XAUTHORITY")
     });
+    let request = serde_json::to_string_pretty(&inputs.request)
+        .map_err(|e| validation(e.to_string()))?
+        + "\n";
+    let request_sha256 = scan.sha256_bytes(request.as_bytes()).map_err(validation)?;
     let dirs = Directories::create(&args.out, &inputs.pack).map_err(TapeError::Validation)?;
     env.insert(
         "PSIV_RUNTIME_PACK".into(),
@@ -322,25 +349,39 @@ pub(crate) fn replay(
         timeout_grace: DEFAULT_TIMEOUT_GRACE,
         cancel_grace: DEFAULT_CANCEL_GRACE,
     };
-    let result = execute(dirs, &inputs, before, driver, &env, run_output);
+    let result = execute(
+        dirs,
+        &inputs,
+        before,
+        (&request, request_sha256),
+        driver,
+        &env,
+        run_output,
+    );
     reap_descendants();
-    result.map_err(TapeError::Runtime)
+    let mut outcome = result.map_err(TapeError::Runtime)?;
+    if let Some(reason) = crate::driver::interruption_reason(cancel) {
+        outcome.withdraw(reason).map_err(TapeError::Runtime)?;
+    }
+    Ok(outcome)
 }
 
 fn execute(
     dirs: Directories,
     inputs: &Inputs,
     before: Identity,
+    (request, request_sha256): (&str, String),
     driver: DriverRun<'_>,
     env: &BTreeMap<String, String>,
     run_output: &Path,
 ) -> Result<Outcome, String> {
     let root = driver.root;
+    let cancel = driver.cancel;
+    let scan = Scan::UntilStop(cancel);
     let verifier = driver
         .pdeathsig_self_exe
         .ok_or("missing replay supervisor")?;
-    let request = serde_json::to_string_pretty(&inputs.request).map_err(|e| e.to_string())? + "\n";
-    let request_path = write_json_atomic(&dirs.out.path, "request.json", &request)?;
+    let request_path = write_json_atomic(&dirs.out.path, "request.json", request)?;
     let mut receipt = Receipt {
         backend: "bevy",
         pass: false,
@@ -352,16 +393,16 @@ fn execute(
         elapsed_s: None,
         runtime_pack: inputs.pack.clone(),
         inputs: inputs.files.clone(),
-        request_sha256: crate::sha256(request.as_bytes()),
+        request_sha256,
         identity_before: before,
         identity_after: None,
         evidence: Evidence::default(),
         evidence_errors: Vec::new(),
     };
     let errors = &mut receipt.evidence_errors;
-    evidence::check_inputs(inputs, errors);
+    evidence::check_inputs(inputs, errors, scan);
     if !errors.is_empty() {
-        return receipt.finish(dirs);
+        return receipt.finish(dirs, cancel);
     }
     dirs.check_all()?;
     let result = driver.run_program(
@@ -393,20 +434,37 @@ fn execute(
         }
     }
 
+    // The outer reservation allows only a bounded time to reap the host and
+    // publish both receipts. A cancelled replay cannot certify any output.
+    receipt.interrupted = receipt
+        .interrupted
+        .or_else(|| crate::driver::interruption_reason(cancel));
+    if receipt.interrupted.is_some() {
+        errors.push("replay interrupted before postflight verification".into());
+        return receipt.finish(dirs, cancel);
+    }
     // DriverRun has reaped the process tree. Collect identities again before
     // opening the final report and reading the exact files it describes.
-    match Identity::collect(root, verifier, &inputs.host, &inputs.pack, run_output) {
+    match Identity::collect(root, verifier, &inputs.host, &inputs.pack, run_output, scan) {
         Ok(after) => {
             receipt.identity_before.compare(&after, errors);
             receipt.identity_after = Some(after);
         }
         Err(error) => errors.push(format!("cannot verify replay identity: {error}")),
     }
-    evidence::check_inputs(inputs, errors);
-    if let Err(error) = receipt.evidence.verify(&dirs, inputs, request.as_bytes()) {
+    if let Some(reason) = crate::driver::interruption_reason(cancel) {
+        receipt.interrupted = Some(reason);
+        errors.push("replay interrupted during postflight verification".into());
+        return receipt.finish(dirs, cancel);
+    }
+    evidence::check_inputs(inputs, errors, scan);
+    if let Err(error) = receipt
+        .evidence
+        .verify(&dirs, inputs, request.as_bytes(), scan)
+    {
         errors.push(error);
     }
     receipt.pass =
         errors.is_empty() && receipt.interrupted.is_none() && receipt.host_exit == Some(0);
-    receipt.finish(dirs)
+    receipt.finish(dirs, cancel)
 }

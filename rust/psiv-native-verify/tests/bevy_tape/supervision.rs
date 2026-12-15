@@ -83,8 +83,10 @@ exec sleep 120
         assert_eq!(receipt["pass"], false);
         assert_eq!(receipt["timed_out"], !cancel);
         if cancel {
+            assert_eq!(receipt["identity_after"], serde_json::Value::Null);
             assert!(receipt["interrupted"].as_str().unwrap().contains("SIGTERM"));
         } else {
+            assert!(receipt["identity_after"].is_object(), "{receipt}");
             assert_eq!(receipt["host_exit"], 124);
         }
         assert_dead_soon(pid, "CPU replay host");

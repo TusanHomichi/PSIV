@@ -290,7 +290,7 @@ where
                 })
                 && receipt.expected_written_sha256 == final_save_digest
         })
-        && loaded.sources_unchanged()
+        && loaded.sources_unchanged(crate::scan::Scan::Complete)
         && (!full_run
             || optional_sha256_file(&final_pad_save_candidate)
                 .is_ok_and(|hash| hash == final_save_digest));
@@ -611,7 +611,7 @@ where
     let passed = interrupted.is_none()
         && !chapters.is_empty()
         && results.len() == chapters.len()
-        && loaded.sources_unchanged()
+        && loaded.sources_unchanged(crate::scan::Scan::Complete)
         && one_library
         && one_pack
         && results
@@ -671,7 +671,16 @@ pub(super) fn cut_probe_tape(
             run_campaign_cutter(campaign_bin, &chapter.save, tape_out, config)?
         }
     }
-    let input = ReplayInput::read(tape_out, Some(&chapter.save)).map_err(TapeError::Validation)?;
+    let cancel = config.driver.cancel;
+    let input = ReplayInput::read_with_runs(
+        tape_out,
+        Some(&chapter.save),
+        crate::scan::Scan::UntilStop(cancel),
+        |_, _| {},
+    )
+    .map_err(|error| {
+        interruption_reason(cancel).map_or(TapeError::Validation(error), TapeError::Interrupted)
+    })?;
     if input.frames != 0 || input.source_sha256.as_ref() != Some(&chapter.save_sha256) {
         return Err(TapeError::Validation(
             "expected a zero-frame probe for the verified chapter save".to_owned(),

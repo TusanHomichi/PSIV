@@ -200,25 +200,36 @@ pub(super) fn check_schedule(
 }
 
 pub(crate) fn read_artifact(path: &Path, label: &str) -> Result<Vec<u8>, String> {
-    let expected = require_regular_non_symlink_file(path, label)?;
-    let io_error = |error| format!("cannot read {label} {}: {error}", path.display());
-    // The host can still have live descendants at the first validation.
-    // Open nonblocking and check this handle before reading a single byte.
-    let mut file = crate::run_root::open_input(path).map_err(io_error)?;
-    let opened = file.metadata().map_err(io_error)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if opened.nlink() != 1 || (expected.dev(), expected.ino()) != (opened.dev(), opened.ino()) {
+    crate::scan::Scan::Complete.read_artifact(path, label)
+}
+
+impl crate::scan::Scan<'_> {
+    pub(crate) fn read_artifact(self, path: &Path, label: &str) -> Result<Vec<u8>, String> {
+        self.check()?;
+        let expected = require_regular_non_symlink_file(path, label)?;
+        let io_error = |error| format!("cannot read {label} {}: {error}", path.display());
+        // The host can still have live descendants at the first validation.
+        // Open nonblocking and check this handle before reading a single byte.
+        let file = crate::run_root::open_input(path).map_err(io_error)?;
+        let opened = file.metadata().map_err(io_error)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if opened.nlink() != 1
+                || (expected.dev(), expected.ino()) != (opened.dev(), opened.ino())
+            {
+                return Err(format!("{label} changed while opening {}", path.display()));
+            }
+        }
+        if !opened.is_file() || opened.len() != expected.len() {
             return Err(format!("{label} changed while opening {}", path.display()));
         }
+        let mut bytes = Vec::new();
+        self.reader(file)
+            .read_to_end(&mut bytes)
+            .map_err(io_error)?;
+        Ok(bytes)
     }
-    if !opened.is_file() || opened.len() != expected.len() {
-        return Err(format!("{label} changed while opening {}", path.display()));
-    }
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).map_err(io_error)?;
-    Ok(bytes)
 }
 
 fn check_state(

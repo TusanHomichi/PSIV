@@ -741,6 +741,41 @@ fn interrupted_route_has_no_invented_postflight_tape_digest() {
 }
 
 #[test]
+fn cancellation_at_the_cutter_boundary_stops_before_reading_the_probe() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let fx = RouteFixture::new("route-probe-stop");
+    let mut config = config_for(&fx);
+    let cancel = Arc::new(AtomicBool::new(false));
+    config.tape.cancel = Some(cancel.clone());
+    let loaded = load_chapters(&fx.run_dir, Some("academy")).unwrap();
+    let out = fx.checkout.dir.join("interrupted");
+    fs::create_dir(&out).unwrap();
+    let args = RouteArgs::new(&fx.run_dir, &out);
+    let mut cut = |save: &Path, tape: &Path| {
+        write_probe(save, tape)?;
+        cancel.store(true, Ordering::Release);
+        Ok(())
+    };
+    let result = run_continue_probes_with_hooks(
+        &loaded,
+        &out,
+        &mut ProbeCutter::Hook(&mut cut),
+        &fx.pack,
+        &args,
+        &config,
+        |_, _| panic!("started a replay after the cutter observed cancellation"),
+    )
+    .unwrap();
+    let summary = read_json(&result.summary_path);
+    assert_eq!(summary["pass"], false);
+    assert_eq!(summary["interrupted"], "interrupted");
+    assert_eq!(summary["chapters"][0]["error"], "interrupted");
+}
+
+#[test]
 fn continue_rejects_nonempty_tapes_and_sources_substituted_after_preflight() {
     let fx = RouteFixture::new("route-probe-source");
     let config = config_for(&fx);

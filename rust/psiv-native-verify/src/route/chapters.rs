@@ -14,9 +14,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::run_root::RunRootRecord;
-use crate::tape::evidence::{
-    CheckpointSpec, HostPower, ReplayInput, optional_sha256_file, read_input,
-};
+use crate::scan::Scan;
+use crate::tape::evidence::{CheckpointSpec, HostPower, ReplayInput};
 
 pub use psiv_runtime::tape::fnv1a64;
 
@@ -82,9 +81,9 @@ pub struct LoadedRun {
 }
 
 impl LoadedRun {
-    pub(super) fn sources_unchanged(&self) -> bool {
+    pub(super) fn sources_unchanged(&self, scan: Scan<'_>) -> bool {
         let matches = |path: &Path, hash: &str| {
-            optional_sha256_file(path).ok().flatten().as_deref() == Some(hash)
+            scan.optional_sha256_file(path).ok().flatten().as_deref() == Some(hash)
         };
         matches(&self.report_path, &self.report_sha256)
             && self
@@ -138,10 +137,19 @@ fn round_digits(value: f64, digits: usize) -> f64 {
 /// hashes of every selected chapter save up to `until` (all chapters by
 /// default).
 pub fn load_chapters(run_dir: &Path, until: Option<&str>) -> Result<LoadedRun, RouteError> {
+    load_scanned_chapters(run_dir, until, Scan::Complete)
+}
+
+pub(super) fn load_scanned_chapters(
+    run_dir: &Path,
+    until: Option<&str>,
+    scan: Scan<'_>,
+) -> Result<LoadedRun, RouteError> {
     let report_path = run_dir.join("report.json");
-    let bytes = read_input(&report_path, "campaign report")
+    let bytes = scan
+        .read_input(&report_path, "campaign report")
         .map_err(|error| RouteError::new(format!("cannot read campaign report: {error}")))?;
-    let report: Value = serde_json::from_slice(&bytes).map_err(|error| {
+    let report: Value = scan.json(&bytes).map_err(|error| {
         RouteError::new(format!("cannot read {}: {error}", report_path.display()))
     })?;
     let Some(report_obj) = report.as_object() else {
@@ -164,6 +172,7 @@ pub fn load_chapters(run_dir: &Path, until: Option<&str>) -> Result<LoadedRun, R
     let mut ids = BTreeSet::new();
     let mut indices = BTreeSet::new();
     for row in raw_records {
+        scan.check().map_err(RouteError::new)?;
         let obj = row.as_object().ok_or_else(|| {
             RouteError::new(format!(
                 "{} has a non-object chapter entry",
@@ -261,13 +270,13 @@ pub fn load_chapters(run_dir: &Path, until: Option<&str>) -> Result<LoadedRun, R
         let save = run_dir
             .join(format!("{:02}-{}", record.index, record.id))
             .join("slot_1.sram");
-        let data = read_input(&save, "chapter save").map_err(|error| {
+        let data = scan.read_input(&save, "chapter save").map_err(|error| {
             RouteError::new(format!(
                 "cannot read chapter save {}: {error}",
                 save.display()
             ))
         })?;
-        let actual_fnv = format!("{:016x}", fnv1a64(&data));
+        let actual_fnv = format!("{:016x}", scan.save_hash(&data).map_err(RouteError::new)?);
         if data.is_empty() || actual_fnv != record.save_fnv {
             return Err(RouteError::new(format!(
                 "{} does not hash to the report's save_fnv {}: \
@@ -284,7 +293,7 @@ pub fn load_chapters(run_dir: &Path, until: Option<&str>) -> Result<LoadedRun, R
             end_frame,
             save,
             save_fnv: record.save_fnv.clone(),
-            save_sha256: crate::sha256(&data),
+            save_sha256: scan.sha256_bytes(&data).map_err(RouteError::new)?,
         });
     }
 
@@ -293,7 +302,8 @@ pub fn load_chapters(run_dir: &Path, until: Option<&str>) -> Result<LoadedRun, R
     if !tape.is_file() {
         return Err(RouteError::new(format!("{} is missing", tape.display())));
     }
-    let input = ReplayInput::read(&tape, None).map_err(RouteError::new)?;
+    let input =
+        ReplayInput::read_with_runs(&tape, None, scan, |_, _| {}).map_err(RouteError::new)?;
     if input.frames != sum_frames {
         return Err(RouteError::new(format!(
             "run.tape holds {} frames but the report covers {sum_frames}",
@@ -302,7 +312,7 @@ pub fn load_chapters(run_dir: &Path, until: Option<&str>) -> Result<LoadedRun, R
     }
 
     Ok(LoadedRun {
-        report_sha256: crate::sha256(&bytes),
+        report_sha256: scan.sha256_bytes(&bytes).map_err(RouteError::new)?,
         report_path,
         tape_sha256: input.tape_sha256,
         digest: report_obj.get("digest").cloned(),

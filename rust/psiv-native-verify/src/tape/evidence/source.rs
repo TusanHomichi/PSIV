@@ -75,6 +75,8 @@ fn run_git(root: &Path, args: &[&str]) -> Result<Output, EvidenceError> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // Under CLI supervision the query is itself cancellable. Never wait
+    // for a Git process holding a pipe with a plain Command::output.
     let output = crate::preflight_output(&mut command).map_err(|error| {
         EvidenceError::new(format!("cannot run git in {}: {error}", root.display()))
     })?;
@@ -226,62 +228,99 @@ pub fn parse_porcelain_z(raw: &[u8]) -> Result<Vec<DirtyStatusEntry>, EvidenceEr
 /// Identify a single repository entry via `lstat` without traversing symbolic
 /// links.
 pub fn source_entry_identity(path: &Path) -> Result<SourceEntryIdentity, EvidenceError> {
-    let info = fs::symlink_metadata(path)
-        .map_err(|error| EvidenceError::new(format!("cannot lstat {}: {error}", path.display())))?;
-    let (device, inode, size, mtime_ns, ctime_ns) = extract_stat_fields(&info, path)?;
-    let mode = extract_unix_mode(&info, path)?;
-    let file_type = info.file_type();
-    if file_type.is_symlink() {
-        let target = fs::read_link(path).map_err(|error| {
-            EvidenceError::new(format!("cannot readlink {}: {error}", path.display()))
+    crate::scan::Scan::Complete.source_entry_identity(path)
+}
+
+impl crate::scan::Scan<'_> {
+    pub(crate) fn source_entry_identity(
+        self,
+        path: &Path,
+    ) -> Result<SourceEntryIdentity, EvidenceError> {
+        self.check().map_err(EvidenceError::new)?;
+        let info = fs::symlink_metadata(path).map_err(|error| {
+            EvidenceError::new(format!("cannot lstat {}: {error}", path.display()))
         })?;
-        let target_bytes = os_str_bytes(target.as_os_str(), path)?;
-        Ok(SourceEntryIdentity {
-            mode,
-            device,
-            inode,
-            size,
-            mtime_ns,
-            ctime_ns,
-            kind: SourceEntryKind::Symlink,
-            sha256: None,
-            link_sha256: Some(crate::sha256(target_bytes)),
-        })
-    } else if file_type.is_file() {
-        let file = open_regular_nofollow(path, device, inode)?;
-        let digest = kit_oracle::sha256_reader(file).map_err(|error| {
-            EvidenceError::new(format!("cannot hash {}: {error}", path.display()))
-        })?;
-        Ok(SourceEntryIdentity {
-            mode,
-            device,
-            inode,
-            size,
-            mtime_ns,
-            ctime_ns,
-            kind: SourceEntryKind::File,
-            sha256: Some(digest),
-            link_sha256: None,
-        })
-    } else {
-        Ok(SourceEntryIdentity {
-            mode,
-            device,
-            inode,
-            size,
-            mtime_ns,
-            ctime_ns,
-            kind: SourceEntryKind::Special,
-            sha256: None,
-            link_sha256: None,
-        })
+        let (device, inode, size, mtime_ns, ctime_ns) = extract_stat_fields(&info, path)?;
+        let mode = extract_unix_mode(&info, path)?;
+        let file_type = info.file_type();
+        if file_type.is_symlink() {
+            let target = fs::read_link(path).map_err(|error| {
+                EvidenceError::new(format!("cannot readlink {}: {error}", path.display()))
+            })?;
+            let target_bytes = os_str_bytes(target.as_os_str(), path)?;
+            Ok(SourceEntryIdentity {
+                mode,
+                device,
+                inode,
+                size,
+                mtime_ns,
+                ctime_ns,
+                kind: SourceEntryKind::Symlink,
+                sha256: None,
+                link_sha256: Some(crate::sha256(target_bytes)),
+            })
+        } else if file_type.is_file() {
+            let file = open_regular_nofollow(path, device, inode)?;
+            let digest = kit_oracle::sha256_reader(self.reader(file)).map_err(|error| {
+                EvidenceError::new(format!("cannot hash {}: {error}", path.display()))
+            })?;
+            Ok(SourceEntryIdentity {
+                mode,
+                device,
+                inode,
+                size,
+                mtime_ns,
+                ctime_ns,
+                kind: SourceEntryKind::File,
+                sha256: Some(digest),
+                link_sha256: None,
+            })
+        } else {
+            Ok(SourceEntryIdentity {
+                mode,
+                device,
+                inode,
+                size,
+                mtime_ns,
+                ctime_ns,
+                kind: SourceEntryKind::Special,
+                sha256: None,
+                link_sha256: None,
+            })
+        }
     }
+}
+
+/// Sample both parts of the revision under the same stop policy. A Git
+/// process can finish just as the caller requests cancellation, before we
+/// start hashing its (potentially large) output.
+fn git_revision(
+    root: &Path,
+    scan: crate::scan::Scan<'_>,
+    query: impl Fn(&[&str]) -> Result<Vec<u8>, EvidenceError>,
+) -> Result<(String, String), EvidenceError> {
+    scan.check().map_err(EvidenceError::new)?;
+    let head_out = query(&["rev-parse", "HEAD"])?;
+    let head = std::str::from_utf8(&head_out)
+        .map_err(|error| EvidenceError::new(format!("non-UTF-8 HEAD: {error}")))?
+        .trim()
+        .to_owned();
+    if head.is_empty() {
+        return Err(EvidenceError::new(format!(
+            "git rev-parse HEAD returned empty output in {}",
+            root.display()
+        )));
+    }
+    scan.check().map_err(EvidenceError::new)?;
+    let diff = query(&["diff", "--no-ext-diff", "--binary", "HEAD"])?;
+    let digest = scan.sha256_bytes(&diff).map_err(EvidenceError::new)?;
+    Ok((head, digest))
 }
 
 /// Capture `HEAD`, porcelain `-z` dirty status, binary diff SHA-256 against
 /// `HEAD`, and `lstat`-based identities of all repository files at `root`.
 pub fn source_identity(root: &Path) -> Result<SourceIdentity, EvidenceError> {
-    source_identity_for_run(root, None)
+    source_identity_for_run(root, None, crate::scan::Scan::Complete)
 }
 
 /// Exclude only the untracked descendants of a previously absent, privately
@@ -289,7 +328,9 @@ pub fn source_identity(root: &Path) -> Result<SourceIdentity, EvidenceError> {
 pub(crate) fn source_identity_for_run(
     root: &Path,
     output: Option<&Path>,
+    scan: crate::scan::Scan<'_>,
 ) -> Result<SourceIdentity, EvidenceError> {
+    scan.check().map_err(EvidenceError::new)?;
     ensure_git_worktree_root(root)?;
     let status_out = run_git(
         root,
@@ -307,25 +348,15 @@ pub(crate) fn source_identity_for_run(
             }
         });
     }
-    let head_out = run_git(root, &["rev-parse", "HEAD"])?;
-    let head = std::str::from_utf8(&head_out.stdout)
-        .map_err(|error| EvidenceError::new(format!("non-UTF-8 HEAD: {error}")))?
-        .trim()
-        .to_owned();
-    if head.is_empty() {
-        return Err(EvidenceError::new(format!(
-            "git rev-parse HEAD returned empty output in {}",
-            root.display()
-        )));
-    }
-    let diff_out = run_git(root, &["diff", "--no-ext-diff", "--binary", "HEAD"])?;
-    let diff_sha256 = crate::sha256(&diff_out.stdout);
+    let (head, diff_sha256) = git_revision(root, scan, |args| {
+        run_git(root, args).map(|result| result.stdout)
+    })?;
     let mut repository_entries = BTreeMap::new();
     for name in repo_files_checked(root, &[])? {
         if generated.contains(&name) {
             continue;
         }
-        let entry = source_entry_identity(&root.join(&name))?;
+        let entry = scan.source_entry_identity(&root.join(&name))?;
         repository_entries.insert(name, entry);
     }
     Ok(SourceIdentity {
@@ -423,4 +454,42 @@ fn os_str_bytes<'a>(value: &'a std::ffi::OsStr, path: &Path) -> Result<&'a [u8],
     value.to_str().map(str::as_bytes).ok_or_else(|| {
         EvidenceError::new(format!("non-UTF-8 symlink target at {}", path.display()))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scan::Scan;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn cancellation_after_git_exits_prevents_a_revision_claim() {
+        let diff = vec![0xA7; 3 * 64 * 1024];
+        for stop_at in [Some("rev-parse"), Some("diff"), None] {
+            let stop = AtomicBool::new(false);
+            let result = git_revision(Path::new("."), Scan::UntilStop(Some(&stop)), |args| {
+                assert!(
+                    !stop.load(Ordering::Acquire),
+                    "started Git after cancellation"
+                );
+                let bytes = match args {
+                    ["rev-parse", "HEAD"] => b"abc123\n".to_vec(),
+                    ["diff", "--no-ext-diff", "--binary", "HEAD"] => diff.clone(),
+                    _ => panic!("unexpected query {args:?}"),
+                };
+                if stop_at == Some(args[0]) {
+                    stop.store(true, Ordering::Release);
+                }
+                Ok(bytes)
+            });
+            if stop_at.is_some() {
+                assert_eq!(result.unwrap_err().0, "interrupted");
+            } else {
+                assert_eq!(
+                    result.unwrap(),
+                    (String::from("abc123"), crate::sha256(&diff))
+                );
+            }
+        }
+    }
 }

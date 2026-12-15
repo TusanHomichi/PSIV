@@ -110,21 +110,28 @@ pub(crate) fn path_to_utf8(path: &Path) -> Result<&str, EvidenceError> {
 
 /// Refuse pipes and other non-regular input before opening a file under a reservation.
 pub(crate) fn read_input(path: &Path, kind: &str) -> Result<Vec<u8>, EvidenceError> {
-    let meta = std::fs::symlink_metadata(path).map_err(|error| {
-        EvidenceError::new(format!("cannot inspect {}: {error}", path.display()))
-    })?;
-    if meta.file_type().is_symlink() {
-        return Err(EvidenceError::new(format!(
-            "refusing symbolic link {kind} file {}",
-            path.display()
-        )));
+    crate::scan::Scan::Complete.read_input(path, kind)
+}
+
+impl crate::scan::Scan<'_> {
+    pub(crate) fn read_input(self, path: &Path, kind: &str) -> Result<Vec<u8>, EvidenceError> {
+        self.check().map_err(EvidenceError::new)?;
+        let meta = std::fs::symlink_metadata(path).map_err(|error| {
+            EvidenceError::new(format!("cannot inspect {}: {error}", path.display()))
+        })?;
+        if meta.file_type().is_symlink() {
+            return Err(EvidenceError::new(format!(
+                "refusing symbolic link {kind} file {}",
+                path.display()
+            )));
+        }
+        if !meta.is_file() {
+            return Err(EvidenceError::new(format!(
+                "{kind} file {} is not a regular file",
+                path.display()
+            )));
+        }
+        self.read_regular_input(path)
+            .map_err(|error| EvidenceError::new(format!("cannot read {}: {error}", path.display())))
     }
-    if !meta.is_file() {
-        return Err(EvidenceError::new(format!(
-            "{kind} file {} is not a regular file",
-            path.display()
-        )));
-    }
-    crate::run_root::read_regular_input(path)
-        .map_err(|error| EvidenceError::new(format!("cannot read {}: {error}", path.display())))
 }
