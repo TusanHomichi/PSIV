@@ -87,6 +87,34 @@ fn tape_start_edges_and_sample_frames_match_the_committed_input() {
     assert!(FRAMES.last().unwrap() <= &frame);
 }
 
+// A renderer move must not leave the check pointing at a retired source file.
+// Neither the frame compositor nor its client may own a second prompt cycle.
+#[test]
+fn title_presenters_have_no_private_prompt_palette_or_offset() {
+    fn check_sources(directory: &Path) {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                check_sources(&path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let source = std::fs::read_to_string(&path).unwrap();
+                assert!(
+                    !source.contains("PRESS_START_PALETTE")
+                        && !source.contains("TITLE_MAIN_FRAME_OFFSET"),
+                    "{} must drive the Press Start cycle from the title palette manifest",
+                    path.display()
+                );
+            }
+        }
+    }
+
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    for owner in ["psiv-frame", "psiv-godot"] {
+        check_sources(&workspace.join(owner).join("src"));
+    }
+}
+
 #[test]
 fn derived_cycle_shape_and_prompt_offset_and_fail_closed_paths() {
     let Some(rom) = retail_rom("title sequencing") else {
@@ -123,17 +151,6 @@ fn derived_cycle_shape_and_prompt_offset_and_fail_closed_paths() {
                 serde_json::json!(words[i * 16..i * 16 + 16])
             );
         }
-    }
-    for owner in ["psiv-frame", "psiv-godot"] {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join(owner)
-            .join("src/title.rs");
-        let source = std::fs::read_to_string(path).unwrap();
-        assert!(
-            !source.contains("PRESS_START_PALETTE") && !source.contains("TITLE_MAIN_FRAME_OFFSET"),
-            "{owner} must drive the Press Start cycle from the title palette manifest"
-        );
     }
     let offset = d["press_start"]["main_frame_offset"].as_u64().unwrap() as u32;
     let step_frames = d["press_start"]["step_frames"].as_u64().unwrap() as u32;
