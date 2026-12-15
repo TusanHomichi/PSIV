@@ -198,13 +198,17 @@ fn native_target_config_reuses_checked_products_without_scanning_foreign_directo
         for subdir in ["unrelated", "another-target"] {
             write_marker_script(&base.join(subdir).join("release").join(NATIVE), &unexpected);
         }
+        let escaping_target = Path::new("..").join("escape");
         let call = || {
             f.command(&["--root", f.root_arg(), "--check", NATIVE])
-                .env("CARGO_BUILD_TARGET", "../escape")
+                .env("CARGO_BUILD_TARGET", &escaping_target)
                 .output()
                 .unwrap()
         };
-        write_marker_script(&base.join("../escape/release").join(NATIVE), &unexpected);
+        write_marker_script(
+            &base.join(&escaping_target).join("release").join(NATIVE),
+            &unexpected,
+        );
         assert_refused(&call(), "unrelated and escaping products");
         f.write_current_identity(&product, &f.logs.join("native"));
         assert_mapping(
