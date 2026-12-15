@@ -336,10 +336,12 @@ fn ending_staff_and_credits_compose_matches_pinned_oracles() {
     let require = require_oracle();
     let repo_root = psiv_testkit::repo_root();
     let root = oracle_root();
+    let staff_dir = std::env::var_os(STAFF_ORACLE_ENV);
+    let credits_dir = std::env::var_os(CREDITS_ORACLE_ENV);
     let staff_oracle = resolve_oracle_dir(
         "ending-staff",
         STAFF_ORACLE_ENV,
-        std::env::var_os(STAFF_ORACLE_ENV).as_deref(),
+        staff_dir.as_deref(),
         &root,
         require,
     )
@@ -347,7 +349,7 @@ fn ending_staff_and_credits_compose_matches_pinned_oracles() {
     let credits_oracle = resolve_oracle_dir(
         "ending-credits",
         CREDITS_ORACLE_ENV,
-        std::env::var_os(CREDITS_ORACLE_ENV).as_deref(),
+        credits_dir.as_deref(),
         &root,
         require,
     )
@@ -357,6 +359,7 @@ fn ending_staff_and_credits_compose_matches_pinned_oracles() {
         std::env::var_os("PSIV_RUNTIME_PACK").as_deref(),
         &repo_root,
         require,
+        [staff_dir.as_deref(), credits_dir.as_deref()],
     )
     .unwrap_or_else(|err| panic!("ending_compose: {err}"));
     let Some(pack) = pack else {

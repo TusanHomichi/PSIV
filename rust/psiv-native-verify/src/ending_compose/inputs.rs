@@ -32,6 +32,7 @@ pub(super) fn resolve_runtime_pack(
     explicit: Option<&OsStr>,
     repo_root: &Path,
     require: bool,
+    oracle_dirs: [Option<&OsStr>; 2],
 ) -> Result<Option<PathBuf>, String> {
     if let Some(raw) = explicit.filter(|value| !value.is_empty()) {
         let path = PathBuf::from(raw);
@@ -47,9 +48,9 @@ pub(super) fn resolve_runtime_pack(
     if default.join(PRESENTATION_FILE).is_file() {
         return Ok(Some(default));
     }
-    if require {
+    if require || oracle_dirs.into_iter().flatten().any(|dir| !dir.is_empty()) {
         return Err(format!(
-            "runtime pack ({PRESENTATION_FILE}) unavailable at {} while PSIV_REQUIRE_ORACLE is set",
+            "runtime pack ({PRESENTATION_FILE}) unavailable at {} for requested oracle comparison",
             default.display()
         ));
     }
@@ -65,7 +66,13 @@ fn latest_discovered_oracle(root: &Path, prefix: &str) -> Result<Option<PathBuf>
     };
     let mut latest = None;
     for entry in entries {
-        let dir = entry.map_err(|err| err.to_string())?.path().join("oracle");
+        let run = entry.map_err(|err| err.to_string())?.path();
+        let metadata = std::fs::metadata(&run)
+            .map_err(|err| format!("cannot inspect {}: {err}", run.display()))?;
+        if !metadata.is_dir() {
+            continue;
+        }
+        let dir = run.join("oracle");
         if dir
             .try_exists()
             .map_err(|err| format!("{}: {err}", dir.display()))?
@@ -172,10 +179,14 @@ fn ending_compose_contract_and_path_resolution() {
 
     let scratch = psiv_testkit::scratch_dir("ending-compose-paths");
     assert_eq!(
-        resolve_runtime_pack(None, scratch.path(), false).unwrap(),
+        resolve_runtime_pack(None, scratch.path(), false, [None; 2]).unwrap(),
         None
     );
-    assert!(resolve_runtime_pack(None, scratch.path(), true).is_err());
+    assert!(resolve_runtime_pack(None, scratch.path(), true, [None; 2]).is_err());
+    let selected = Some(scratch.path().as_os_str());
+    for dirs in [[selected, None], [None, selected]] {
+        assert!(resolve_runtime_pack(None, scratch.path(), false, dirs).is_err());
+    }
     for (name, env) in [
         ("ending-staff", STAFF_ORACLE_ENV),
         ("ending-credits", CREDITS_ORACLE_ENV),
@@ -188,7 +199,9 @@ fn ending_compose_contract_and_path_resolution() {
         assert!(err.contains(env), "{err}");
     }
     let missing = scratch.join("missing");
-    assert!(resolve_runtime_pack(Some(missing.as_os_str()), scratch.path(), false).is_err());
+    assert!(
+        resolve_runtime_pack(Some(missing.as_os_str()), scratch.path(), false, [None; 2]).is_err()
+    );
     assert!(
         resolve_oracle_dir(
             "ending-staff",
@@ -239,6 +252,12 @@ fn ending_compose_contract_and_path_resolution() {
     // Discovered directories with tampered bytes must also fail, never skip.
     let discovered = scratch.join("build/ending-staff/20261213T000000Z/oracle");
     std::fs::create_dir_all(&discovered).unwrap();
+    let stray = scratch.join("build/ending-staff/notes");
+    std::fs::write(stray, b"not a run").unwrap();
+    assert_eq!(
+        latest_discovered_oracle(scratch.path(), "ending-staff").unwrap(),
+        Some(discovered.clone())
+    );
     for pair in staff_pairs {
         std::fs::write(
             discovered.join(format!("frame_{}.png", pair.frame())),

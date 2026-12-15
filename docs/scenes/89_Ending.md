@@ -366,8 +366,9 @@ PSIV_REQUIRE_ORACLE=1 cargo test --locked --manifest-path rust/Cargo.toml \
 By default the test reads the latest `oracle` directory under each of
 `build/ending-staff` and `build/ending-credits`. Set
 `PSIV_ENDING_STAFF_ORACLE_DIR` and `PSIV_ENDING_CREDITS_ORACLE_DIR` to
-choose specific directories. Strict mode requires the local runtime pack
-and both sets. Without it, the workspace suite can run with absent inputs.
+choose specific directories. Selecting either directory requires the local
+runtime pack. Strict mode requires the pack and both sets. With no explicit
+selection, the ordinary workspace suite can run with absent inputs.
 An invalid explicit path or a digest mismatch always fails.
 
 Remaining boundary notes:
