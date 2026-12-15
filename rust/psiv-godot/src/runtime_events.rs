@@ -73,7 +73,11 @@ impl Field {
         }
         if let Some(fixture) = hooks.battle_fixture {
             match fixture {
-                BattleFixtureOutcome::Entered { label } => {
+                BattleFixtureOutcome::Entered {
+                    label,
+                    camera_target,
+                } => {
+                    self.smooth_camera.select_target(camera_target);
                     self.enter_battle_viewport(label);
                     self.sync_stage_plane_now();
                 }
@@ -132,6 +136,7 @@ impl Field {
                 .borrow_mut()
                 .recover_failed_battle(session, &mut effects);
         }
+        self.smooth_camera.select_target(effects.camera_target);
         if let Some(entered) = effects.battle.entered {
             self.enter_battle_viewport(&entered.label());
         }
@@ -140,6 +145,7 @@ impl Field {
         }
         if effects.title_restored {
             self.take_down_host_for_title();
+            self.align_camera();
         }
 
         self.set_letterbox(effects.letterbox);

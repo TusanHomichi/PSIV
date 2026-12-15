@@ -440,6 +440,8 @@ impl Field {
             godot_error!("{error}");
         }
 
+        self.smooth_camera
+            .select_target(reload_effects.camera_target);
         self.set_letterbox(reload_effects.letterbox);
 
         let watch_roots = watch_roots_for_source(&mod_boot.source);

@@ -107,11 +107,10 @@ fn sandbox_setup(
     (overlay, assets, session, renderer, presenter)
 }
 
-#[test]
-fn camp_keeps_the_field_aperture_but_stops_interpolation() {
+fn free_field() -> (SandboxPictures, Session, PresentationState) {
     let (_, assets, mut session, _, mut state) = sandbox_setup(true, BTreeMap::new());
     let _ = state.enter_field(&session);
-    // The entry fade also disables interpolation. Finish it before isolating Camp.
+    // The entry fade also disables interpolation. Let it finish before testing other camera constraints.
     for _ in 0..240 {
         if state.display().transition().is_none() {
             break;
@@ -121,6 +120,26 @@ fn camp_keeps_the_field_aperture_but_stops_interpolation() {
     assert!(state.display().transition().is_none());
     assert!(state.can_expand_field(&session));
     assert!(state.can_interpolate_camera(&session));
+    (assets, session, state)
+}
+
+#[test]
+fn scene_bars_alone_hold_the_retail_aperture_until_the_presenter_removes_them() {
+    let (_, session, mut state) = free_field();
+    // Deliver the presentation edge in isolation. During the handoff the
+    // runtime's scene state alone cannot tell a host whether bars remain.
+    let entered = state.observe_events(&session, &[RuntimeEvent::SceneStarted { trigger: 1 }]);
+    assert!(entered.letterbox && !session.runtime().scene_active());
+    assert!(!state.can_expand_field(&session));
+    assert!(!state.can_interpolate_camera(&session));
+    let left = state.observe_events(&session, &[RuntimeEvent::SceneEnded]);
+    assert!(!left.letterbox && state.can_expand_field(&session));
+    assert!(state.can_interpolate_camera(&session));
+}
+
+#[test]
+fn camp_keeps_the_field_aperture_but_stops_interpolation() {
+    let (assets, mut session, mut state) = free_field();
     assert!(session.open_camp_menu());
     let _ = state.step(&mut session, Pad::NEUTRAL, &assets);
     assert!(session.camp_view().is_some());

@@ -22,7 +22,7 @@ use crate::animation::DebugCampReceiptPin;
 use crate::battle::art::Pictures as BattlePictures;
 use crate::battle::setup::{BattleSetup, command_idle_fixture};
 use crate::battle::stage::BattleDriver;
-use crate::presenter::{HostAudio, HostEffects, PresentationState};
+use crate::presenter::{CameraTarget, HostAudio, HostEffects, PresentationState};
 use crate::software::RenderOptions;
 
 use super::schedule::ShotSchedule;
@@ -95,7 +95,10 @@ impl PendingCapture {
 pub enum BattleFixtureOutcome {
     /// Fixture installed onto [`PresentationState`]; hosts switch into battle
     /// viewport coordinates and sync the stage plane.
-    Entered { label: &'static str },
+    Entered {
+        label: &'static str,
+        camera_target: CameraTarget,
+    },
     /// Fixture installation failed; hosts sync stage-plane state and report
     /// `error`.
     Failed { error: String },
@@ -750,8 +753,11 @@ fn finish_battle_fixture(
     hooks: &mut HookOutcome,
 ) {
     match result {
-        Ok(_effects) => {
-            hooks.battle_fixture = Some(BattleFixtureOutcome::Entered { label });
+        Ok(effects) => {
+            hooks.battle_fixture = Some(BattleFixtureOutcome::Entered {
+                label,
+                camera_target: effects.camera_target,
+            });
         }
         Err(error) => {
             hooks.battle_fixture = Some(BattleFixtureOutcome::Failed { error });

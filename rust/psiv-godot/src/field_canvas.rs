@@ -286,7 +286,7 @@ impl Field {
     /// letterbox state, smooth-camera guard and active map edges.
     pub(crate) fn desired_field_viewport(&self, session: &Session) -> Option<FieldViewport> {
         let runtime = session.runtime();
-        let runtime_camera = runtime.camera().position();
+        let runtime_camera = self.smooth_camera.surface_origin();
         let verification_neutral = self.settings_store.is_verification_neutral();
         let presentation_center = self
             .camera

@@ -660,8 +660,12 @@ Each unpaused step calls `begin_tick` once — returning a linear, non-`Copy`
 `TickToken` — and passes that token and the `Session::frame` output by value
 into `observe_frame` (or `step` for headless callers), returning typed
 `HostEffects` (`HostAudio`, `CameraTarget`, `BattleStep`, letterbox, title and
-diagnostics). Shell pauses and blocking title modals skip `begin_tick`, keeping
-every presentation clock frozen. `observe_frame` owns the retail cross-plane
+diagnostics). Both live hosts use `CameraTarget` from the last observed step.
+Battle and title put the retail surface at the origin and discard any pending
+fractional field scroll. Scene bars preserve the retail aperture until the
+presenter releases them, even after the runtime leaves its scene. Shell pauses
+and blocking title modals skip `begin_tick`, keeping every presentation clock
+frozen. `observe_frame` owns the retail cross-plane
 rules once: picture `DmaPlanes` blanking the field map, `DialogueSignal::Closed`
 clearing panels only on `DialogueWindow::Standard`, dialogue red-flash
 durations (`ZioEyesRed` = 6 ticks, `SabotageAlarmRedPalette` = 18 ticks),

@@ -12,7 +12,6 @@ use psiv_frame::display::{
     PresentationStyle, cram_transition_color, display_off_colour, poison_flash_color,
 };
 use psiv_frame::field::FieldViewport;
-use psiv_frame::presenter::CameraTarget;
 use psiv_frame::scene::planes::PlaneStatus;
 use psiv_frame::software::Unsupported;
 use psiv_frame::surface::Sheet;
@@ -100,14 +99,7 @@ fn sync_live_planes_checked(
         return Err(err.to_owned());
     }
 
-    let surface_origin = match state.last_camera_target() {
-        CameraTarget::Field(x, y)
-            if state.session().title().is_none() && !state.presenter().battle_active() =>
-        {
-            (x, y)
-        }
-        CameraTarget::BattleOrigin | CameraTarget::Title | CameraTarget::Field(_, _) => (0, 0),
-    };
+    let surface_origin = state.last_camera_target().surface_origin();
     let style = state.render_options().style;
     live.last_diagnostics.clear();
 
