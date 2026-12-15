@@ -17,7 +17,8 @@ use super::receipt::{AdapterPolicy, ControlKind, ControlVerdict};
 use super::{SANDBOX_HALL_MAP, assert_idempotent_exact_readback};
 
 /// Negative control 1: Walks into `SandboxHall` (`0x011`) until a random battle
-/// starts, runs a dense `step()` during battle, and verifies `rgb24()` refuses
+/// starts, verifies the refusal before any further input and checks that
+/// the next dense step recovers the field. Readback on the failed tick returns
 /// with exact `Unsupported::Mode("battle")` instead of faking pixels or
 /// returning a stale field frame.
 ///
@@ -91,21 +92,11 @@ pub fn run_neg_unsupported_battle(
         return Err("random encounter did not start in SandboxHall".into());
     }
 
-    // Exercise a real dense step while battle is active so Update/sync observes the refusal.
-    host.step(&[])?;
-    if !host.session().battle_active() || host.state().last_frame_mode() != Some(FrameMode::Battle)
-    {
-        return Err(format!(
-            "expected active battle after dense step, active={} mode={:?}",
-            host.session().battle_active(),
-            host.state().last_frame_mode()
-        ));
-    }
-
+    verify_unmounted_start(&mut host)?;
     let expected_refusal = Unsupported::Mode("battle").to_string();
     if host.state().last_render_error() != Some(expected_refusal.as_str()) {
         return Err(format!(
-            "expected battle render error {expected_refusal:?} during dense step, got {:?}",
+            "expected battle render error {expected_refusal:?} on the failed start, got {:?}",
             host.state().last_render_error()
         ));
     }
@@ -168,6 +159,8 @@ pub fn run_neg_unsupported_battle(
         ));
     }
 
+    verify_unmounted_recovery(&mut host)?;
+    assert_idempotent_exact_readback(&mut host, "recovered Hall", false)?;
     host.paths().verify_all_untouched()?;
     Ok(ControlVerdict {
         name: "neg-unsupported-battle".into(),
@@ -591,4 +584,35 @@ pub fn run_neg_stale_observation(
             &sha256_hex(&recovered_rgb)[..12]
         ),
     })
+}
+
+/// Inspect the failure while the failed encounter is still the current frame.
+pub(super) fn verify_unmounted_start(host: &mut PsivPreviewHost) -> Result<(), String> {
+    let before = host.clock();
+    if !host.session().battle_active()
+        || !host
+            .state()
+            .last_effects()
+            .is_some_and(|effects| effects.battle.abort_battle)
+    {
+        return Err("unmounted encounter did not request recovery on its first frame".into());
+    }
+    let expected = Unsupported::Mode("battle").to_string();
+    if host.rgb24().err().as_deref() != Some(expected.as_str()) || host.clock() != before {
+        return Err("expected battle refusal without advancing the encounter".into());
+    }
+    Ok(())
+}
+
+pub(super) fn verify_unmounted_recovery(host: &mut PsivPreviewHost) -> Result<(), String> {
+    host.step(&[])?;
+    if host.session().battle_active()
+        || host.state().last_frame_mode() != Some(FrameMode::Field)
+        || host.state().last_render_error().is_some()
+    {
+        return Err("the next input failed to restore the field after the unmounted battle".into());
+    }
+    host.software_frame()?
+        .covered(super::SANDBOX_HALL_RECT)
+        .map_err(|e| format!("recovered Hall coverage gap: {e}"))
 }

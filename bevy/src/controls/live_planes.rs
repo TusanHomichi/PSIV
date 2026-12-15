@@ -9,7 +9,7 @@ use bevy::prelude::KeyCode;
 use psiv_frame::battle::stage::BattleEntered;
 use psiv_frame::software::Unsupported;
 use psiv_frame::{HEIGHT, Rect, WIDTH};
-use psiv_runtime::{Button, CampPage, FrameMode, Pad, TitlePhase, TitleWindow};
+use psiv_runtime::{Button, CampPage, Pad, TitlePhase, TitleWindow};
 
 use crate::bevy_host::{verify_covered_rect_exact, verify_rgb24_exact};
 use crate::isolation::{IsolatedRoot, sha256_hex};
@@ -22,10 +22,9 @@ use crate::session_host::{BootConfig, DisplayPath, FULL_RECT, PsivPreviewHost, S
 
 use super::receipt::{AdapterPolicy, ControlKind, ControlVerdict};
 use super::{
-    SANDBOX_HALL_MAP, SANDBOX_TOWN_MAP, assert_flat_telemetry, pulse_fast, walk_to_cell_fast,
+    SANDBOX_HALL_MAP, SANDBOX_HALL_RECT, SANDBOX_TOWN_MAP, assert_flat_telemetry, pulse_fast,
+    walk_to_cell_fast,
 };
-
-const SANDBOX_HALL_RECT: Rect = Rect::new(0, 0, 192, 160);
 
 /// Positive GPU control: Drives `DisplayPath::LivePlanes` (shared `StagePlane`,
 /// `WindowPlane`, `FieldCanvas`, bound `PresentationState`, and `HostEffects`)
@@ -563,12 +562,7 @@ pub fn run_neg_live_planes_errors(
     if !started {
         return Err("live unmounted-battle control did not trigger encounter".into());
     }
-    battle_host.step(&[])?;
-    if !battle_host.session().battle_active()
-        || battle_host.state().last_frame_mode() != Some(FrameMode::Battle)
-    {
-        return Err("expected active unmounted battle after dense step".into());
-    }
+    super::negative::verify_unmounted_start(&mut battle_host)?;
     let expected_battle = Unsupported::Mode("battle").to_string();
     if battle_host.state().last_render_error() != Some(expected_battle.as_str()) {
         return Err(format!(
@@ -586,6 +580,8 @@ pub fn run_neg_live_planes_errors(
             "live unmounted battle did not clear all plane textures and hide sprites".into(),
         );
     }
+    super::negative::verify_unmounted_recovery(&mut battle_host)?;
+    assert_live_exact_readback(&mut battle_host, "recovered Hall", SANDBOX_HALL_RECT)?;
     battle_host.paths().verify_all_untouched()?;
     root.verify_pack_untouched()?;
 

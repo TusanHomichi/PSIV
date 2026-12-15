@@ -428,6 +428,22 @@ fn refuses_root_pack_aliasing_schedule_overlap_and_interior_dot_paths() {
             .is_err(),
             "pack symlink located inside receipt parent must be refused"
         );
+        // A separate mount can reach the same forbidden link through a
+        // chain with a relative symlink target.
+        let chained = outside.join("through-receipt");
+        symlink(&pack_link_inside_receipt, &chained).unwrap();
+        let indirect = outside.join("relative-alias");
+        symlink("through-receipt", &indirect).unwrap();
+        assert!(
+            CapturePlan::prepare(
+                &receipt_path,
+                env_lookup_from(&make_env(&indirect, &canonical_save, &schedule_path))
+            )
+            .is_err(),
+            "a mount link hidden inside the output directory was accepted"
+        );
+        fs::remove_file(&indirect).unwrap();
+        fs::remove_file(&chained).unwrap();
         fs::remove_file(&pack_link_inside_receipt).unwrap();
 
         let pack_link_to_receipt = outside.join("pack-to-receipt");

@@ -46,6 +46,7 @@ pub use save_flow::{
 
 pub(crate) const SANDBOX_TOWN_MAP: u16 = 0x010;
 pub(crate) const SANDBOX_HALL_MAP: u16 = 0x011;
+pub(crate) const SANDBOX_HALL_RECT: Rect = Rect::new(0, 0, 192, 160);
 
 /// Positive control 1: Title -> START -> SandboxTown field -> Guide NPC dialogue
 /// through real keyboard edges, shared `Renderer` / observed field APIs, fast
@@ -421,7 +422,7 @@ pub fn run_cache_lifecycle(pack_dir: &Path, scratch_dir: &Path) -> Result<Contro
     }
     let hall_rgb = assert_idempotent_exact_readback(&mut host, "cache-hall-after-skip", false)?;
     host.software_frame()?
-        .covered(Rect::new(0, 0, 192, 160))
+        .covered(SANDBOX_HALL_RECT)
         .map_err(|e| format!("SandboxHall 192x160 coverage gap: {e}"))?;
     if hall_rgb == town_rgb {
         return Err("SandboxHall pixels matched stale SandboxTown pixels".into());

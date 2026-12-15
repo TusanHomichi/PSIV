@@ -550,12 +550,26 @@ fn resolve_path_components(
                                 {
                                     symlink_aliases.push(candidate.clone());
                                 }
-                                resolved = fs::canonicalize(&candidate).map_err(|e| {
+                                // Ask the OS to check the chain (including loops)
+                                // before tracing its intermediate mount locations.
+                                let canonical = fs::canonicalize(&candidate).map_err(|e| {
                                     format!(
                                         "{label} traverses an unreadable or dangling symlink {}: {e}",
                                         candidate.display()
                                     )
                                 })?;
+                                let target = fs::read_link(&candidate).map_err(|e| {
+                                    format!("cannot read {label} link {}: {e}", candidate.display())
+                                })?;
+                                let traced =
+                                    resolve_path_components(&resolved.join(target), label, false)?;
+                                if traced.path != canonical {
+                                    return Err(format!(
+                                        "{label} changed while resolving its symlinks"
+                                    ));
+                                }
+                                symlink_aliases.extend(traced.symlink_aliases);
+                                resolved = canonical;
                             } else {
                                 leaf_is_symlink = false;
                                 resolved = candidate;

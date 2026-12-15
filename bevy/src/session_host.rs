@@ -535,11 +535,23 @@ impl PsivSessionResource {
         }
     }
 
+    // The unmounted-stage diagnostic can inspect the failed start until
+    // the next input. Its recovery stamp is valid only on that observation.
+    fn finish_battle_observation(&mut self) {
+        if let Some(effects) = self.last_effects.as_mut()
+            && effects.battle.abort_battle
+        {
+            self.presenter
+                .recover_failed_battle(&mut self.session, effects);
+        }
+    }
+
     /// Advances `PresentationState` and `Session` by exactly one 60 Hz frame
     /// using `pad` via [`PresentationState::step`] (`begin_tick` ->
     /// `Session::frame` -> `observe_frame`), without rasterizing or touching
     /// GPU resources.
     pub fn step_with_pad(&mut self, pad: Pad) {
+        self.finish_battle_observation();
         let before = self.presenter.tick();
         let effects = if self.battle_stage_mounted {
             self.presenter
@@ -565,6 +577,7 @@ impl PsivSessionResource {
         stepper: &mut HarnessStepper,
         host_pad: Pad,
     ) -> StepOutcome {
+        self.finish_battle_observation();
         let outcome = stepper.step(
             &mut self.session,
             &mut self.presenter,

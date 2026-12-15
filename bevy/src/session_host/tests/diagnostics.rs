@@ -308,3 +308,71 @@ fn from_capture_parts_latches_boot_battle_diagnostics_and_display_app_refuses() 
         .expect_err("display_app must refuse boot-latched capture resource");
     assert_eq!(err, latched);
 }
+
+#[test]
+fn the_next_pad_after_an_unmounted_encounter_goes_to_the_field() {
+    let scratch = unique_scratch("unmounted-recovery");
+    let pack = crate::controls::default_sandbox_pack();
+    let paths = IsolatedPaths::create(&pack, &scratch).unwrap();
+    let cfg = BootConfig {
+        pack_dir: pack,
+        scratch_dir: scratch.clone(),
+        start_at_title: false,
+        enable_battles: true,
+        mount_battle_stage: false,
+        attach_save_store: false,
+        seed_slot_0: None,
+        display_path: DisplayPath::StrictCompose,
+    };
+    let mut state = PsivSessionResource::load(&cfg, &paths).unwrap();
+    for _ in 0..22 {
+        state.step_with_pad(Pad::NEUTRAL);
+    }
+    for _ in 0..300 {
+        if state.session().runtime().map_id().0 == crate::controls::SANDBOX_HALL_MAP {
+            break;
+        }
+        state.step_with_pad(Pad::new(Button::Up));
+    }
+    assert_eq!(
+        state.session().runtime().map_id().0,
+        crate::controls::SANDBOX_HALL_MAP
+    );
+    'walk: for leg in 0..160 {
+        let target_x = if leg % 2 == 0 { 4 } else { 6 };
+        let direction = if state.session().runtime().state().cell().x < target_x {
+            Button::Right
+        } else {
+            Button::Left
+        };
+        for _ in 0..16 {
+            state.step_with_pad(Pad::new(direction));
+            if state.session().battle_active() {
+                break 'walk;
+            }
+        }
+    }
+    assert!(state.session().battle_active());
+    assert!(state.last_effects().unwrap().battle.abort_battle);
+    assert_eq!(
+        state.compose_expected_frame(),
+        Err(Unsupported::Mode("battle").to_string())
+    );
+    let tick = state.presenter().tick();
+    state.step_with_pad(Pad::NEUTRAL);
+    assert!(
+        !state.session().battle_active(),
+        "the next input advanced an invisible battle"
+    );
+    assert_eq!(state.presenter().tick(), tick + 1);
+    assert_eq!(state.last_frame_mode(), Some(FrameMode::Field));
+    assert!(state.presenter().is_synced_with(state.session()));
+    // SandboxHall has twelve by ten 16-pixel cells. Check every one,
+    // then compare the entire image, including the surrounding margin.
+    let expected = state.compose_expected_frame().unwrap();
+    expected
+        .covered(crate::controls::SANDBOX_HALL_RECT)
+        .unwrap();
+    assert_eq!(state.compose_warm_frame().unwrap(), expected);
+    fs::remove_dir_all(&scratch).unwrap();
+}
