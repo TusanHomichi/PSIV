@@ -94,6 +94,17 @@ impl Marker {
 /// roots. Leaves any foreign files and `run-root.json` intact when foreign
 /// entries are present.
 pub fn remove_run_root(root: &Path, keep_record: bool) -> Result<(), RunRootError> {
+    // A trailing separator or "/." forces lstat to follow a final
+    // symlink. Strip those spellings before inspecting the managed entry.
+    if root.file_name().is_none()
+        || root
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err(not_a_run_root(root));
+    }
+    let normalized = root.components().collect::<std::path::PathBuf>();
+    let root = normalized.as_path();
     let root_meta = fs::symlink_metadata(root).map_err(|_| not_a_run_root(root))?;
     if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
         return Err(not_a_run_root(root));

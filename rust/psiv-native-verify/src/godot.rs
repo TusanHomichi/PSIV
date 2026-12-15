@@ -7,7 +7,9 @@
 //! [`godot_command`] binds directly to [`crate::run_root::RunRoot`] without
 //! duplicating snapshot logic.
 
+mod cli;
 mod command;
+mod launch;
 mod pins;
 mod probe;
 mod resolve;
@@ -16,9 +18,11 @@ mod version;
 use std::error::Error;
 use std::fmt;
 
+pub use cli::{GODOT_USAGE, GodotAction, GodotPinArgs, GodotRunArgs, parse_godot_args};
 pub use command::{
     GodotCommand, GodotCommandOptions, godot_command, godot_command_for, godot_command_with,
 };
+pub use launch::run_godot;
 pub use pins::{
     DownloadKind, PinnedDownload, VersionPins, is_sha512, pin, pin_with_fetcher, pins_from_sums,
     release_url, sums_url,

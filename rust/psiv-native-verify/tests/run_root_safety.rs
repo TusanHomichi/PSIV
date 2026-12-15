@@ -365,6 +365,11 @@ fn remove_run_root_refuses_symlink_root_or_record_and_never_follows_inner_symlin
     let err = remove_run_root(&root_alias, false).expect_err("symlink root refused");
     assert!(err.to_string().contains("is not a run root"), "{err}");
     assert!(made.root.is_dir());
+    for name in ["root-alias/", "root-alias/.", "root-alias/./"] {
+        remove_run_root(&checkout.dir.join(name), false).expect_err("disguised symlink");
+        assert!(made.record_path().is_file());
+        assert!(made.root.join("godot/project.godot").is_file());
+    }
 
     // A directory whose `run-root.json` is a symlink must be refused.
     let fake_root = checkout.dir.join("fake-root");

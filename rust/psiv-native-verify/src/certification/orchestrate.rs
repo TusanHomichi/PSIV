@@ -52,7 +52,6 @@ const EXIT_FAIL: u8 = 1;
 const EXIT_REFUSED: u8 = 2;
 // Exceed `psiv-gate lock run`'s forward + reap grace (5s + 2s) so the inner
 // lock holder finishes escalating and reaping before dropping its lock.
-#[cfg(unix)]
 const OUTER_FORWARD_GRACE: Duration = Duration::from_secs(8);
 
 pub(crate) fn signal_exit_code(signal: u8) -> u8 {
@@ -111,7 +110,7 @@ pub(crate) fn reap_descendants() {
     }
 }
 
-pub(super) enum ChildOutcome {
+pub(crate) enum ChildOutcome {
     Exited(ExitStatus),
     Stopped(u8),
 }
@@ -120,30 +119,48 @@ pub(super) fn run_supervised_child(
     cmd: &mut Command,
     label: &Path,
 ) -> Result<ChildOutcome, String> {
+    supervise_launch(cmd, label, OUTER_FORWARD_GRACE, || {})
+}
+
+/// Report startup only once the process exists. The caller retains cleanup
+/// ownership until the supervised child and its descendants have exited.
+pub(crate) fn supervise_launch(
+    cmd: &mut Command,
+    label: &Path,
+    grace: Duration,
+    after_spawn: impl FnOnce(),
+) -> Result<ChildOutcome, String> {
     if let Some(sig) = stopped_signal() {
         return Ok(ChildOutcome::Stopped(sig));
     }
     #[cfg(all(unix, not(target_os = "linux")))]
     {
-        super::portable::run(cmd, OUTER_FORWARD_GRACE)
-            .map_err(|error| format!("cannot supervise {}: {error}", label.display()))
+        super::portable::run(cmd, grace, after_spawn)
+            .map_err(|error| format!("cannot start or supervise {}: {error}", label.display()))
     }
     #[cfg(any(not(unix), target_os = "linux"))]
-    let mut child = cmd
-        .spawn()
-        .map_err(|error| format!("cannot execute {}: {error}", label.display()))?;
+    let mut child = {
+        let child = super::display::spawn_retrying_etxtbsy(cmd)
+            .map_err(|error| format!("cannot start {}: {error}", label.display()))?;
+        after_spawn();
+        child
+    };
     #[cfg(target_os = "linux")]
     {
-        let exit = psiv_gate::supervise::wait_supervised_child(&mut child, OUTER_FORWARD_GRACE)
-            .map_err(|error| format!("cannot wait for {}: {error}", label.display()))?;
+        let exit = psiv_gate::supervise::wait_supervised_child(&mut child, grace);
+        if exit.is_err() {
+            let _ = psiv_gate::supervise::terminate_child_tree(&mut child, grace);
+        }
         reap_descendants();
-        if let Some(sig) = exit.stop_signal {
+        let exit = exit.map_err(|error| format!("cannot wait for {}: {error}", label.display()))?;
+        if let Some(sig) = exit.stop_signal.or_else(stopped_signal) {
             return Ok(ChildOutcome::Stopped(sig));
         }
         Ok(ChildOutcome::Exited(exit.status))
     }
     #[cfg(not(unix))]
     {
+        let _ = grace;
         let status = child
             .wait()
             .map_err(|error| format!("cannot wait for {}: {error}", label.display()))?;
@@ -187,7 +204,7 @@ impl Drop for RunRootGuard<'_> {
     }
 }
 
-pub(super) fn exit_status_u8(status: std::process::ExitStatus) -> u8 {
+pub(crate) fn exit_status_u8(status: std::process::ExitStatus) -> u8 {
     #[cfg(unix)]
     {
         use std::os::unix::process::ExitStatusExt;

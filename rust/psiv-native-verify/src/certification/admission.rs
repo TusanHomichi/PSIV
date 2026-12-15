@@ -89,10 +89,19 @@ pub fn resolve_tool(
     label: &str,
     path_var: Option<&str>,
 ) -> Result<PathBuf, String> {
+    resolve_tool_os(explicit, default_name, label, path_var.map(OsStr::new))
+}
+
+pub(crate) fn resolve_tool_os(
+    explicit: Option<&Path>,
+    default_name: &str,
+    label: &str,
+    path_var: Option<&OsStr>,
+) -> Result<PathBuf, String> {
     if let Some(path) = explicit {
         return require_executable_path(path, label);
     }
-    find_on_path(default_name, path_var.map(OsStr::new))
+    find_on_path(default_name, path_var)
         .ok_or_else(|| format!("missing {label}: `{default_name}` not found on PATH"))
 }
 

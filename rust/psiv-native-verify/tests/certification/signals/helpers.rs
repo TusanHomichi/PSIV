@@ -495,33 +495,58 @@ pub(crate) fn run_detached_orphan_helper_if_requested() {
     let stubborn = std::env::var_os(ORPHAN_STUBBORN_ENV).as_deref() == Some(OsStr::new("1"));
     match mode.to_str() {
         Some("spawn") => {
+            use std::io::Read;
+            use std::os::fd::OwnedFd;
+            use std::os::unix::net::UnixStream;
+
+            // The fake editor may exit immediately after this helper returns.
+            // Keep it alive until the new session and signal handling exist.
+            // Use fd 0 for the handshake so libtest output cannot satisfy it.
+            let (mut ready, notify) = UnixStream::pair().expect("orphan readiness channel");
+            ready.set_read_timeout(Some(TIMEOUT)).unwrap();
             let exe = std::env::current_exe().expect("current test executable");
-            let child = Command::new(exe)
+            let mut child = Command::new(exe)
                 .args(["--exact", "detached_orphan_helper", "--nocapture"])
                 .env(ORPHAN_MODE_ENV, "hold")
-                .env(ORPHAN_PID_ENV, &pid_file)
-                .env(ORPHAN_STUBBORN_ENV, if stubborn { "1" } else { "0" })
-                .stdin(Stdio::null())
+                .stdin(Stdio::from(OwnedFd::from(notify)))
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
                 .expect("spawn detached orphan");
-            std::hint::black_box(child.id());
+            let mut message = [0; 5];
+            let publish = ready.read_exact(&mut message).and_then(|()| {
+                if &message != b"ready" {
+                    return Err(std::io::Error::other("unexpected orphan readiness message"));
+                }
+                let tmp = pid_file.with_extension("tmp");
+                fs::write(&tmp, format!("{}\n", child.id()))?;
+                fs::rename(tmp, &pid_file)
+            });
+            if let Err(error) = publish {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("detached orphan did not become ready: {error}");
+            }
             std::process::exit(0);
         }
         Some("hold") => {
             setsid().expect("setsid in detached orphan");
-            let tmp = pid_file.with_extension("tmp");
-            fs::write(&tmp, format!("{}\n", std::process::id())).expect("write orphan pid");
-            fs::rename(&tmp, &pid_file).expect("rename orphan pid");
             if stubborn {
                 let err = Command::new("/bin/sh")
-                    .args(["-c", "trap '' TERM INT HUP; while true; do sleep 1; done"])
+                    .args([
+                        "-c",
+                        "trap '' TERM INT HUP; printf ready >&0 || exit 1; exec 0</dev/null; \
+                         while true; do sleep 1; done",
+                    ])
                     .exec();
                 panic!("exec stubborn orphan shell failed: {err}");
             }
+            assert_eq!(
+                rustix::io::write(std::io::stdin(), b"ready").expect("announce detached orphan"),
+                5
+            );
             loop {
-                std::thread::sleep(Duration::from_secs(60));
+                std::thread::park();
             }
         }
         other => panic!("unknown orphan helper mode: {other:?}"),

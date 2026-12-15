@@ -17,6 +17,8 @@ use crate::driver::{ProcessGroupGuard, stop_unreaped_group};
 
 struct Signals {
     wake: UnixStream,
+    // Unlike the child status pipe, this stays readable only on cancellation.
+    stop: UnixStream,
     cancel: Arc<AtomicBool>,
     signal: Arc<AtomicUsize>,
 }
@@ -27,16 +29,19 @@ pub(super) fn install() -> Result<Arc<AtomicBool>, String> {
     let signals = HANDLERS
         .get_or_init(|| {
             let (wake, send) = UnixStream::pair()?;
+            let (stop, notify) = UnixStream::pair()?;
             let cancel = Arc::new(AtomicBool::new(false));
             let signal = Arc::new(AtomicUsize::new(0));
             for sig in [SIGTERM, SIGINT, SIGHUP] {
                 flag::register_usize(sig, signal.clone(), sig as usize)?;
                 flag::register(sig, cancel.clone())?;
+                pipe::register(sig, notify.try_clone()?)?;
                 pipe::register(sig, send.try_clone()?)?;
             }
             pipe::register(SIGCHLD, send)?;
             Ok(Signals {
                 wake,
+                stop,
                 cancel,
                 signal,
             })
@@ -44,6 +49,11 @@ pub(super) fn install() -> Result<Arc<AtomicBool>, String> {
         .as_ref()
         .map_err(|e| format!("cannot install signal supervision: {e}"))?;
     Ok(signals.cancel.clone())
+}
+
+pub(crate) fn stop_events() -> Option<std::os::fd::BorrowedFd<'static>> {
+    use std::os::fd::AsFd;
+    Some(HANDLERS.get()?.as_ref().ok()?.stop.as_fd())
 }
 
 pub(super) fn stopped_signal() -> Option<u8> {
@@ -56,12 +66,18 @@ pub(crate) fn installed() -> bool {
     matches!(HANDLERS.get(), Some(Ok(_)))
 }
 
-pub(super) fn run(cmd: &mut Command, grace: Duration) -> io::Result<ChildOutcome> {
+pub(super) fn run(
+    cmd: &mut Command,
+    grace: Duration,
+    after_spawn: impl FnOnce(),
+) -> io::Result<ChildOutcome> {
     let Some(Ok(signals)) = HANDLERS.get() else {
         // Library calls inherit the caller's signal disposition.
-        return Ok(ChildOutcome::Exited(cmd.spawn()?.wait()?));
+        let mut child = super::display::spawn_retrying_etxtbsy(cmd)?;
+        after_spawn();
+        return Ok(ChildOutcome::Exited(child.wait()?));
     };
-    supervise(cmd, signals, grace, None)
+    supervise(cmd, signals, grace, None, after_spawn)
 }
 
 /// Read both query pipes in the same wait as cancellation. Never leave a
@@ -76,7 +92,13 @@ pub(crate) fn query(cmd: &mut Command) -> io::Result<std::process::Output> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut streams = [Vec::new(), Vec::new()];
-    match supervise(cmd, signals, Duration::from_secs(1), Some(&mut streams))? {
+    match supervise(
+        cmd,
+        signals,
+        Duration::from_secs(1),
+        Some(&mut streams),
+        || {},
+    )? {
         ChildOutcome::Exited(status) => {
             let [stdout, stderr] = streams;
             Ok(std::process::Output {
@@ -97,6 +119,7 @@ fn supervise(
     signals: &Signals,
     grace: Duration,
     streams: Option<&mut [Vec<u8>; 2]>,
+    after_spawn: impl FnOnce(),
 ) -> io::Result<ChildOutcome> {
     use rustix::event::{PollFd, PollFlags, poll};
     use rustix::io::{Errno, read};
@@ -105,7 +128,11 @@ fn supervise(
     if let Some(sig) = stopped_signal() {
         return Ok(ChildOutcome::Stopped(sig));
     }
-    let mut group = ProcessGroupGuard::new(cmd.process_group(0).spawn()?, grace);
+    let mut group = ProcessGroupGuard::new(
+        super::display::spawn_retrying_etxtbsy(cmd.process_group(0))?,
+        grace,
+    );
+    after_spawn();
     let mut pipes = Vec::new();
     let (stdout, stderr);
     if let Some([out, err]) = streams {
@@ -223,6 +250,16 @@ mod tests {
                 "preflight incorrectly finished: {result:?}"
             );
             assert_eq!(stopped_signal(), Some(15));
+            let fd = stop_events().expect("installed stop descriptor");
+            let mut events = [rustix::event::PollFd::from_borrowed_fd(
+                fd,
+                rustix::event::PollFlags::IN,
+            )];
+            assert_eq!(
+                rustix::event::poll(&mut events, Some(&rustix::event::Timespec::default()))
+                    .unwrap(),
+                1
+            );
             return;
         }
         let root = psiv_testkit::scratch_dir("portable-preflight");
@@ -243,15 +280,18 @@ mod tests {
             Ok(role @ ("gate" | "worker")) => return gate_or_worker(role),
             Ok("launcher") => {
                 let cancel = install().unwrap();
+                let mut started = false;
                 let ok = run(
                     Command::new("/bin/sh").args(["-c", "exit 0"]),
                     Duration::from_secs(1),
+                    || started = true,
                 )
                 .unwrap();
+                assert!(started);
                 assert!(matches!(ok, ChildOutcome::Exited(status) if status.success()));
                 let mut gate = helper("gate");
                 gate.env(LAUNCHER, std::process::id().to_string());
-                let outcome = run(&mut gate, Duration::from_secs(1)).unwrap();
+                let outcome = run(&mut gate, Duration::from_secs(1), || {}).unwrap();
                 assert!(matches!(outcome, ChildOutcome::Stopped(15)));
                 assert!(cancel.load(Ordering::Acquire));
                 return;

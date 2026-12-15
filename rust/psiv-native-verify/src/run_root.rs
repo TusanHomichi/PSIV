@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use cleanup::remove_run_root;
+pub(crate) use create::create_for_launch;
 pub use create::{create_run_root, create_run_root_with_hooks};
 pub use git_files::repo_godot_files;
 pub use prepare::{prepare, prepared};
