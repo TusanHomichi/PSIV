@@ -82,6 +82,25 @@ go to Godot). `python3 tools/godot.py prepare` writes
 checkout in the editor (`run` prepares its own copy). `godot/run.sh` is a local
 convenience launcher with build/launch locking (`rg` and `flock`).
 
+The Rust command `psiv-native-verify godot` is available alongside the
+Python launcher. It prints the resolved executable by default. Its `check`,
+`prepare`, `run` and `exit-leaks` subcommands use the same project and log
+checks. Supply `--root DIR` before the subcommand when running from outside
+the checkout. To test a built extension in the dev shell, use a fresh
+save directory and settings path under the Godot lock.
+
+```bash
+scratch=$(mktemp -d)
+PSIV_SAVE_DIR="$scratch/saves" PSIV_SETTINGS="$scratch/settings.json" \
+  python3 tools/heavy_lock.py run --class godot -- \
+  rust/target/debug/psiv-native-verify godot run -- --headless --quit
+```
+
+`run --dir DIR --replace` checks the extension and the existing run-root
+record before removing a kept snapshot. Use `pin --sums-file FILE` with
+the release's local SHA512-SUMS.txt or `pin` to fetch it with curl. Both
+write the [download pins](development/toolchains.md#nix-development-shell-and-godot-upgrades).
+
 `PSIV_GODOT` names the Godot executable (falling back to `godot` on `PATH`),
 verified against `.godot-version` via `tools/godot.py`
 (`python3 tools/godot.py check`). Campaign tape and whole-route replay use

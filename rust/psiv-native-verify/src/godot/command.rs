@@ -178,7 +178,7 @@ fn select_project(run_root: &RunRoot, requested: Option<&Path>) -> Result<PathBu
     Ok(project.to_path_buf())
 }
 
-fn validate_options(options: &GodotCommandOptions) -> Result<(), GodotError> {
+pub(crate) fn validate_options(options: &GodotCommandOptions) -> Result<(), GodotError> {
     if let Some(first) = options.prefix.first()
         && first.is_empty()
     {

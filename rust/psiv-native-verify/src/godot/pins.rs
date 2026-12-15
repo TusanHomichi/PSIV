@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
-use std::fs;
 use std::path::Path;
 
 use serde_json::{Map, Value};
@@ -186,7 +185,24 @@ pub fn pin(
 ) -> Result<VersionPins, GodotError> {
     let pins = pins_from_sums(version, sums_text)?;
     let rendered = pins.to_pins_json()?;
-    fs::write(downloads_path, rendered).map_err(|error| {
+    let invalid = || GodotError::new(format!("cannot write {}", downloads_path.display()));
+    let name = downloads_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(invalid)?;
+    let dir = downloads_path.parent().ok_or_else(invalid)?;
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err(invalid());
+    }
+    if crate::certification::orchestrate::stopped_signal().is_some() {
+        return Err(GodotError::new("checksum pin update interrupted"));
+    }
+    crate::certification::provenance::write_json_atomic(dir, name, &rendered).map_err(|error| {
         GodotError::new(format!(
             "cannot write {}: {error}",
             downloads_path.display()

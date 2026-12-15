@@ -36,6 +36,25 @@ pub fn create_run_root_with_hooks(
     options: &RunRootOptions,
     hooks: &mut CreateHooks<'_>,
 ) -> Result<RunRoot, RunRootError> {
+    create(root, options, hooks, false)
+}
+
+/// The editor CLI may replace a kept root, but only after all inputs and
+/// destination boundaries have passed the same checks as a fresh launch.
+pub(crate) fn create_for_launch(
+    root: &Path,
+    options: &RunRootOptions,
+    replace: bool,
+) -> Result<RunRoot, RunRootError> {
+    create(root, options, &mut CreateHooks::default(), replace)
+}
+
+fn create(
+    root: &Path,
+    options: &RunRootOptions,
+    hooks: &mut CreateHooks<'_>,
+    replace: bool,
+) -> Result<RunRoot, RunRootError> {
     let started = Instant::now();
     if options.projects < 1 {
         return Err(RunRootError(format!(
@@ -75,13 +94,20 @@ pub fn create_run_root_with_hooks(
         )));
     }
 
-    let (abs_root, physical_root) = validate_new_root(
+    let (abs_root, physical_root, remove_existing) = validate_root(
         root,
         &options.source,
         &built,
         pack_plan.as_ref().map(|plan| plan.target.as_path()),
+        replace,
     )?;
     let _ = path_to_utf8(&abs_root)?;
+    if remove_existing {
+        if crate::certification::orchestrate::stopped_signal().is_some() {
+            return Err(RunRootError("run root replacement interrupted".into()));
+        }
+        remove_run_root(&abs_root, false)?;
+    }
 
     if let Some(parent) = abs_root.parent() {
         fs::create_dir_all(parent).map_err(|error| {
@@ -197,12 +223,13 @@ fn validate_pack_input(
     }))
 }
 
-fn validate_new_root(
+fn validate_root(
     root: &Path,
     source: &Path,
     built: &Path,
     pack_target: Option<&Path>,
-) -> Result<(PathBuf, PathBuf), RunRootError> {
+    replace: bool,
+) -> Result<(PathBuf, PathBuf, bool), RunRootError> {
     if root.as_os_str().is_empty() {
         return Err(RunRootError("run root path must not be empty".to_owned()));
     }
@@ -231,21 +258,23 @@ fn validate_new_root(
             abs_root.display()
         )));
     }
-    match fs::symlink_metadata(&abs_root) {
+    let abs_root = abs_root.components().collect::<PathBuf>();
+    let remove_existing = match fs::symlink_metadata(&abs_root) {
+        Ok(_) if replace => true,
         Ok(_) => {
             return Err(RunRootError(format!(
                 "cannot create the run root {}: already exists",
                 abs_root.display()
             )));
         }
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => false,
         Err(error) => {
             return Err(RunRootError(format!(
                 "cannot inspect the run root {}: {error}",
                 abs_root.display()
             )));
         }
-    }
+    };
 
     let physical_root = resolve_nonexistent_physical(&abs_root)?;
     let source_canon = fs::canonicalize(source).map_err(|error| {
@@ -287,7 +316,7 @@ fn validate_new_root(
             pack_canon.display()
         )));
     }
-    Ok((abs_root, physical_root))
+    Ok((abs_root, physical_root, remove_existing))
 }
 
 fn resolve_nonexistent_physical(path: &Path) -> Result<PathBuf, RunRootError> {

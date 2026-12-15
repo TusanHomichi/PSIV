@@ -7,6 +7,11 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use super::VERSION_TIMEOUT_SECS;
+use crate::certification::orchestrate::stopped_signal;
+#[cfg(all(unix, not(target_os = "linux")))]
+use crate::certification::portable::stop_events;
+#[cfg(target_os = "linux")]
+use psiv_gate::supervise::stop_events;
 
 /// Captured exit code and text output from a `godot --version` probe.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +81,9 @@ fn probe_error(error: impl fmt::Display) -> VersionProbeError {
 }
 
 fn remaining(deadline: Instant, timeout: Duration) -> Result<Duration, VersionProbeError> {
+    if stopped_signal().is_some() {
+        return Err(probe_error("version probe interrupted"));
+    }
     deadline
         .checked_duration_since(Instant::now())
         .ok_or(VersionProbeError::Timeout(timeout))
@@ -108,12 +116,23 @@ fn drain(
             .iter()
             .map(|(fd, _)| PollFd::from_borrowed_fd(*fd, PollFlags::IN))
             .collect();
+        // Observe cancellation even when the editor or one of its
+        // descendants holds both output pipes open without writing.
+        if let Some(stop) = stop_events() {
+            fds.push(PollFd::from_borrowed_fd(stop, PollFlags::IN));
+        }
         match poll(&mut fds, Some(&wait)) {
             Err(Errno::INTR) => continue,
             Err(error) => return Err(probe_error(error)),
             Ok(_) => {}
         }
-        for (index, fd) in fds.iter().enumerate().rev() {
+        if fds
+            .get(open.len())
+            .is_some_and(|stop| !stop.revents().is_empty())
+        {
+            return Err(probe_error("version probe interrupted"));
+        }
+        for (index, fd) in fds[..open.len()].iter().enumerate().rev() {
             if fd.revents().is_empty() {
                 continue;
             }
@@ -221,6 +240,9 @@ pub fn probe_version_with_timeout(
     // written script's writable fd open until `O_CLOEXEC` closes it (`ETXTBSY`).
     let busy_deadline = deadline.min(Instant::now() + Duration::from_millis(200));
     let mut child = loop {
+        if stopped_signal().is_some() {
+            return Err(probe_error("version probe interrupted"));
+        }
         match command.spawn() {
             Ok(child) => break child,
             Err(error)

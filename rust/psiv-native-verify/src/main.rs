@@ -14,6 +14,7 @@ usage: psiv-native-verify
        psiv-native-verify alarm <DIRECTORY>
        psiv-native-verify certify [OPTIONS]
        psiv-native-verify flash-attack [OPTIONS]
+       psiv-native-verify godot [OPTIONS] [check | prepare | pin | run | exit-leaks]
        psiv-native-verify order --source <FILE> --ordered <FILE> --route <FILE> --oracle-ram <FILE> --oracle-frames <DIR> --out <FILE>
        psiv-native-verify route [OPTIONS]
        psiv-native-verify tape [OPTIONS]
@@ -264,6 +265,9 @@ fn main() -> ExitCode {
             psiv_native_verify::flash_attack::run_flash_attack(rest, HandoffMode::Cli),
         ),
         [mode, rest @ ..] if mode == "order" => run_order(rest),
+        [mode, rest @ ..] if mode == "godot" => {
+            ExitCode::from(psiv_native_verify::godot::run_godot(rest))
+        }
         [mode, rest @ ..] if mode == "route" => {
             ExitCode::from(psiv_native_verify::route::run_route(rest, HandoffMode::Cli))
         }

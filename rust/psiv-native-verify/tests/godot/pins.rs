@@ -151,3 +151,63 @@ fn negative_control_missing_or_malformed_sums_pin_nothing() {
         "unexpected write error: {err}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn pin_does_not_follow_links_or_mutate_a_second_name_for_the_old_file() {
+    use std::os::unix::fs::symlink;
+    let fixture = FakeGodotFixture::new("godot-pin-links");
+    let version = GodotVersion::parse("9.9.9").unwrap();
+    let (_, _, sums) = sample_sums(&version);
+    let victim = fixture.dir.join("unrelated.json");
+    let pins = fixture.dir.join("pins.json");
+    fs::write(&victim, b"preserve").unwrap();
+    symlink(&victim, &pins).unwrap();
+    assert!(pin(&version, &pins, &sums).is_err());
+    assert!(pins.is_symlink());
+    assert_eq!(fs::read(&victim).unwrap(), b"preserve");
+    fs::remove_file(&pins).unwrap();
+    fs::hard_link(&victim, &pins).unwrap();
+    let written = pin(&version, &pins, &sums).unwrap();
+    assert_eq!(fs::read(&victim).unwrap(), b"preserve");
+    assert_eq!(
+        fs::read_to_string(pins).unwrap(),
+        written.to_pins_json().unwrap()
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cancelled_pin_leaves_previous_manifest_intact() {
+    const CHILD: &str = "PSIV_TEST_PIN_STOPPED";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "pins::cancelled_pin_leaves_previous_manifest_intact",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+        return;
+    }
+    let fixture = FakeGodotFixture::new("godot-pin-stop");
+    let version = GodotVersion::parse("9.9.9").unwrap();
+    let (_, _, sums) = sample_sums(&version);
+    let path = fixture.dir.join("pinned.json");
+    fs::write(&path, "original").unwrap();
+    psiv_gate::supervise::install().unwrap();
+    // Deliver on this thread. A process-directed signal can still be queued
+    // on the harness thread when the test reaches the publication check.
+    signal_hook::low_level::raise(signal_hook::consts::SIGTERM).unwrap();
+    assert_eq!(psiv_gate::supervise::stopped().unwrap(), Some(15));
+    let result = pin(&version, &path, &sums);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+    assert!(result.is_err());
+}

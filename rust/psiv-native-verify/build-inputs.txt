@@ -320,7 +320,9 @@ rust/psiv-native-verify/src/flash_attack/orchestrate.rs
 rust/psiv-native-verify/src/flash_attack/runner.rs
 rust/psiv-native-verify/src/flash_attack/verdict.rs
 rust/psiv-native-verify/src/godot.rs
+rust/psiv-native-verify/src/godot/cli.rs
 rust/psiv-native-verify/src/godot/command.rs
+rust/psiv-native-verify/src/godot/launch.rs
 rust/psiv-native-verify/src/godot/pins.rs
 rust/psiv-native-verify/src/godot/probe.rs
 rust/psiv-native-verify/src/godot/resolve.rs
