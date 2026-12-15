@@ -10,8 +10,8 @@
 //! defeat hold draws through its owned [`crate::battle::stage::Stage`]
 //! presenter and [`crate::display::FieldDisplay`]
 //! ([`Renderer::render_battle`]). Each pixel of a window is drawn through the
-//! live CRAM window line ([`crate::window::WindowLine`]), matching Godot's
-//! window shader (`cram_rgb`). With no window line known (a pack without
+//! live CRAM window line ([`crate::window::WindowLine`]) shared with the
+//! client's [`crate::window_plane::WindowPlane`]. With no window line known (a pack without
 //! `Pal_Init_Line_3`), the art's own colours draw, as the shell draws them
 //! while no live palette is known.
 //!

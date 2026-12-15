@@ -16,14 +16,10 @@ mod audio_router;
 mod audio_shutdown;
 mod battle;
 mod boot;
-mod camp;
-mod cram_art;
 mod cutscene;
 #[path = "debug.rs"]
 mod debug;
 mod debug_config;
-mod destination;
-mod dialogue;
 mod display;
 mod field_canvas;
 mod field_overlay;
@@ -34,7 +30,6 @@ mod hot_reload;
 mod input;
 mod input_remap;
 mod install;
-mod job_board;
 mod mod_boot;
 mod mod_ui;
 mod named_caches;
@@ -55,7 +50,6 @@ mod self_check;
 mod settings_store;
 mod shell_hud;
 mod shell_ui;
-mod shop;
 mod smooth_camera;
 #[path = "sound_hooks.rs"]
 mod sound_hooks;
@@ -66,21 +60,13 @@ mod title;
 mod title_bridge;
 mod transitions;
 mod viewport;
-mod window_layer;
-mod window_palette;
-mod world_map;
+mod window_plane;
 use battle::BattleScreen;
 use boot::title_bypassed;
-use camp::CampMenu;
 use cutscene::{CutsceneLayer, DebugMusicCue};
 use debug_config::DebugVar;
-use destination::DestinationScreen;
-use dialogue::DialogueWindow;
 use input::requested_save_slot;
-use job_board::JobBoardScreen;
 use save_dir::session_store;
-use shop::ShopWindow;
-use world_map::WorldMapScreen;
 
 use psiv_core::StepFrames;
 use psiv_data::GameData;
@@ -261,16 +247,11 @@ struct Field {
     presenter: SharedPresentation,
     /// Runtime-less debug fixture music cue fallback.
     debug_music: DebugMusicCue,
-    /// The native windows' line-2 material and its debug override.
-    window_line: field_visuals::WindowLineState,
+    /// Single reusable nearest-filter `z = 1000` window plane driven by
+    /// `psiv_frame::window_plane::WindowPlane`.
+    window_plane: window_plane::WindowPlaneHost,
     camera: Option<Gd<Camera2D>>,
-    dialogue: Option<Gd<DialogueWindow>>,
     status_presentation: field_status::StatusPresentation,
-    shop: Option<Gd<ShopWindow>>,
-    destination: Option<Gd<DestinationScreen>>,
-    world_map: Option<Gd<WorldMapScreen>>,
-    job_board: Option<Gd<JobBoardScreen>>,
-    camp_menu: Option<Gd<CampMenu>>,
     title: Option<title::TitleScreen>,
     /// The title's art failed to build once; a pack does not change while the
     /// game runs, so it is not rebuilt every title frame.
@@ -400,15 +381,9 @@ impl INode2D for Field {
             field_plane: field_canvas::FieldPlane::default(),
             presenter: Rc::new(RefCell::new(PresentationState::default())),
             debug_music: DebugMusicCue::default(),
-            window_line: field_visuals::WindowLineState::default(),
+            window_plane: window_plane::WindowPlaneHost::default(),
             camera: None,
-            dialogue: None,
             status_presentation: field_status::StatusPresentation::default(),
-            shop: None,
-            destination: None,
-            world_map: None,
-            job_board: None,
-            camp_menu: None,
             title: None,
             title_build_failed: false,
             mod_title_state: None,
@@ -589,52 +564,12 @@ impl INode2D for Field {
             self.title_build_failed = self.title.is_none();
         }
 
-        let mut window = DialogueWindow::new_alloc();
-        window.bind_mut().configure(&self.pack_assets, &set);
-        window.set_z_index(30);
-        self.base_mut().add_child(&window);
-        self.dialogue = Some(window);
-
-        // One copy of the menu windows' art for the five screens that draw
-        // them.
-        let menu_chrome = crate::camp::load_chrome(&self.pack_assets, &set).map(Rc::new);
-        let mut shop = ShopWindow::new_alloc();
-        shop.bind_mut()
-            .configure(&self.pack_assets, menu_chrome.clone());
-        self.base_mut().add_child(&shop);
-        self.shop = Some(shop);
-
-        let mut destination = DestinationScreen::new_alloc();
-        destination.bind_mut().configure(
-            &self.pack_assets,
-            menu_chrome.clone(),
-            session.runtime().data().ship_menu().cloned(),
-        );
-        self.base_mut().add_child(&destination);
-        self.destination = Some(destination);
-
-        let mut world_map = WorldMapScreen::new_alloc();
-        world_map
-            .bind_mut()
-            .configure(&self.pack_assets, menu_chrome.clone());
-        self.base_mut().add_child(&world_map);
-        self.world_map = Some(world_map);
-
-        let mut job_board = JobBoardScreen::new_alloc();
-        job_board.bind_mut().configure(
-            menu_chrome.clone(),
-            session.runtime().data().guild().cloned(),
-        );
-        self.base_mut().add_child(&job_board);
-        self.job_board = Some(job_board);
-
-        let mut camp = CampMenu::new_alloc();
-        camp.bind_mut().configure(&self.pack_assets, menu_chrome);
-        self.base_mut().add_child(&camp);
-        self.camp_menu = Some(camp);
+        let window_sprite = self.window_plane.alloc_sprite();
+        self.base_mut().add_child(&window_sprite);
+        self.window_plane.configure(&self.pack_assets, &set);
 
         // Scene presentation has its own plane stack. It is intentionally
-        // separate from DialogueWindow: Panel_Create writes the VDP planes
+        // separate from WindowPlane: Panel_Create writes the VDP planes
         // directly and only exposes a new stack on DmaPlanes.
         let mut cutscene_layer = CutsceneLayer::new_alloc();
         {
@@ -677,8 +612,8 @@ impl INode2D for Field {
         self.audio = Some(audio);
         let boot_effects = self.presenter.borrow_mut().enter_field(&session);
         self.session = Some(session);
-        self.attach_window_line();
         self.sync_cram_gpu(boot_effects.cram_changed);
+        self.sync_window_plane();
         self.sync_cutscene_layer(
             boot_effects.cram_changed,
             false,

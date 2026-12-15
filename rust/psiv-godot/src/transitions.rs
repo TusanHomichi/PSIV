@@ -66,7 +66,7 @@ impl FadeMaterial {
 /// field surface, including a window whose text has already returned.
 pub(crate) fn z_index(kind: TransitionKind) -> i32 {
     match kind.plane() {
-        CoverPlane::AboveWindows => super::dialogue::Z_INDEX + 100,
+        CoverPlane::AboveWindows => crate::plane::OVERLAY_Z_INDEX + 100,
         CoverPlane::Scene => 600,
         CoverPlane::Field => 25,
     }
@@ -100,9 +100,9 @@ mod tests {
             bottom: 120,
             word: 0xEEE,
         };
-        assert!(z_index(TransitionKind::Band(band)) > crate::dialogue::Z_INDEX);
-        assert!(z_index(TransitionKind::Screen(0xCCC)) > crate::dialogue::Z_INDEX);
-        assert!(z_index(TransitionKind::SceneFadeOut) < crate::dialogue::Z_INDEX);
+        assert!(z_index(TransitionKind::Band(band)) > crate::plane::OVERLAY_Z_INDEX);
+        assert!(z_index(TransitionKind::Screen(0xCCC)) > crate::plane::OVERLAY_Z_INDEX);
+        assert!(z_index(TransitionKind::SceneFadeOut) < crate::plane::OVERLAY_Z_INDEX);
     }
 
     #[test]

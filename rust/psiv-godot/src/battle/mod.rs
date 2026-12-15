@@ -26,7 +26,6 @@ use super::Field;
 
 pub(super) struct FieldVisibility {
     canvas: bool,
-    dialogue: bool,
 }
 
 impl Field {
@@ -209,8 +208,8 @@ impl Field {
         }
         let visibility = FieldVisibility {
             canvas: hide_opt(self.field_plane.sprite_mut()),
-            dialogue: hide_opt(&mut self.dialogue),
         };
+        self.window_plane.hide();
         self.battle_field_visibility = Some(visibility);
     }
 
@@ -222,7 +221,6 @@ impl Field {
         }
         if let Some(visibility) = self.battle_field_visibility.take() {
             restore_opt(self.field_plane.sprite_mut(), visibility.canvas);
-            restore_opt(&mut self.dialogue, visibility.dialogue);
         }
         godot_print!("battle presentation ended");
     }
@@ -249,10 +247,7 @@ macro_rules! impl_visibility_node {
     };
 }
 
-impl_visibility_node!(
-    Gd<godot::classes::Sprite2D>,
-    Gd<crate::dialogue::DialogueWindow>,
-);
+impl_visibility_node!(Gd<godot::classes::Sprite2D>);
 
 fn hide_opt<T: VisibilityNode>(slot: &mut Option<T>) -> bool {
     slot.as_mut().is_some_and(|node| {

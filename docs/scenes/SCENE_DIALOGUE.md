@@ -147,9 +147,9 @@ only input type.
 scene recorded an address no packed tree claims; the dialogue barrier stays
 pending, as before).
 
-`psiv-godot/src/dialogue.rs` is a renderer now: it takes a `DialogueView` per
-frame and draws the pack's nine frame tiles, the glyph strip, the portrait and
-the arrow. `Field::physics_process` builds the `Pad`, hands it to
+`psiv-frame/src/window_plane.rs` and `psiv-godot/src/window_plane.rs` compose
+and upload `DialogueView` onto the shared `z = 1000` window plane, drawing the
+pack's nine frame tiles, the glyph strip, the portrait and the arrow. `Field::physics_process` builds the `Pad`, hands it to
 `Runtime::dialogue_frame` before the field tick, runs the field, and calls
 `Runtime::dialogue_tick` afterwards, because a `$F2` flag write must land after
 the field tick that precedes it.

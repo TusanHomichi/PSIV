@@ -214,9 +214,7 @@ impl Field {
         if let Some(screen) = self.battle_screen.as_ref() {
             reports.extend(screen.bind().cache_reports());
         }
-        if let Some(window) = self.dialogue.as_ref() {
-            reports.extend(window.bind().cache_reports());
-        }
+        reports.extend(self.window_plane.cache_reports());
         use crate::named_caches::CacheReport;
         reports.push(CacheReport::textures(
             "field_plane",
@@ -284,8 +282,8 @@ impl Field {
             "party_resources": rt.game().party_members().into_iter().filter_map(|who| rt.game().roster().get(who).map(|stats| serde_json::json!({"id":who.0,"level":stats.level,"tp":stats.curr_tp,"max_tp":stats.max_tp,"techniques":stats.techniques,"skills":stats.skills,"skill_uses":stats.curr_skill_uses,"max_skill_uses":stats.max_skill_uses}))).collect::<Vec<_>>(),
             "party_status": rt.game().party_members().into_iter().filter_map(|who| rt.game().roster().get(who).map(|stats| serde_json::json!({"id":who.0,"hp":stats.curr_hp,"max_hp":stats.max_hp,"status":stats.status}))).collect::<Vec<_>>(),
             "transition": presenter.display().transition().is_some(), "money": rt.game().money(),
-            "camp": self.camp_menu.as_ref().filter(|menu| menu.bind().is_open()).map(|menu| menu.bind().debug_menu()),
-            "shop": self.shop.as_ref().filter(|menu| menu.bind().is_open()).map(|menu| menu.bind().debug_menu()),
+            "camp": self.session.as_ref().and_then(Session::camp_view).map(camp_debug_menu),
+            "shop": self.session.as_ref().and_then(Session::shop_view).map(shop_debug_menu),
             "job_board": self.session.as_ref().and_then(Session::job_board_view).map(|view| serde_json::json!({
                 "columns": view.columns,
                 "rows": view.rows.iter().map(|row| format!("{:?}", row.colour)).collect::<Vec<_>>(),
@@ -548,7 +546,9 @@ impl Field {
                 return;
             }
             godot_print!("debug: opening camp menu");
-            self.open_camp_menu();
+            if let Some(session) = self.session.as_mut() {
+                session.open_camp_menu();
+            }
             if crate::boot::debug_camp_telepipe() {
                 self.debug_open_telepipe_towns();
             }
@@ -563,7 +563,7 @@ impl Field {
                 .is_some_and(|session| session.open_shop_counter(index));
             if opened {
                 godot_print!("debug: opening shop counter {index}");
-                self.place_shop_window();
+                self.place_window_plane();
             } else {
                 godot_error!("shop debug selector {index} did not name a live counter");
             }
@@ -741,6 +741,43 @@ impl Field {
             godot_print!("debug: teleport message acknowledged");
         }
     }
+}
+
+fn camp_debug_menu(view: &psiv_runtime::CampView) -> serde_json::Value {
+    serde_json::json!({
+        "mode": format!("{:?}", view.page), "root": view.root_selection,
+        "state": view.state_selection, "save": view.save_selection,
+        "item": view.item_selection, "target": view.target_selection,
+        "caster": view.ability_character_selection, "ability": view.ability_selection,
+        "town": view.travel_selection,
+        "status_selection": view.status_selection,
+        "order_cursor": view.order_draft.cursor,
+        "order_remaining": view.order_draft.remaining,
+        "order_chosen": view.order_draft.chosen,
+        "equipment_character": view.equipment_character_selection,
+        "equipment_slot": view.equipment_slot_selection,
+        "equipment_item": view.equipment_item_selection,
+        "equipment_hand": view.equipment_hand_selection,
+        "equipment_options": view.equipment_options.iter().map(|item| serde_json::json!({"id": item.id, "slot": item.slot, "name": item.name})).collect::<Vec<_>>(),
+        "towns": view.travel_towns.iter().map(|town| serde_json::json!({"index": town.index, "name": town.name})).collect::<Vec<_>>(),
+        "abilities": view.ability_options.iter().map(|a| serde_json::json!({"id": a.id, "name": a.name, "cost": a.cost, "remaining": a.remaining})).collect::<Vec<_>>(),
+        "party": view.snapshot.party.iter().map(|c| serde_json::json!({"id": c.id, "name": c.name, "profession": c.profession, "age": c.age, "hp": c.current_hp, "max_hp": c.max_hp, "tp": c.current_tp, "status": c.status, "equipment": c.equipment, "attack": c.attack_power, "defense": c.defense_power})).collect::<Vec<_>>(),
+        "message": view.message,
+    })
+}
+
+fn shop_debug_menu(view: &psiv_runtime::ShopView) -> serde_json::Value {
+    serde_json::json!({
+        "mode": format!("{:?}", view.page),
+        "root": view.root_selection,
+        "item": view.item_selection,
+        "confirm": view.confirm_selection,
+        "stock": view.stock.iter().map(|item| serde_json::json!({
+            "id": item.item_id, "name": item.name, "price": item.price,
+        })).collect::<Vec<_>>(),
+        "message": view.message,
+        "money": view.money,
+    })
 }
 
 /// Event fixtures start after the normal 30-tick setup. Extra idle frames

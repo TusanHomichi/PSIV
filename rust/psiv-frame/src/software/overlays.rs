@@ -17,10 +17,11 @@ use crate::animation::{AnimatedField, FieldAnimation};
 use crate::camp::{DestinationPicture, DestinationState, job_board_visible};
 use crate::display::{CoverPlane, display_off_colour};
 use crate::frame::{Frame, HEIGHT, WIDTH};
-use crate::surface::{Sheet, Surface};
+use crate::surface::Sheet;
 use crate::window::{
-    GUILD_CLOSED_LINE, GUILD_DONE_LINE, Quad, WINDOW_LINE, WindowLine, rasterize, unlit_line,
+    GUILD_CLOSED_LINE, GUILD_DONE_LINE, Quad, WINDOW_LINE, WindowLine, unlit_line,
 };
+use crate::window_plane::rasterize_recolored_quads;
 
 use super::{CampAssets, Renderer, Unsupported, above_windows, refuse_unsupported};
 
@@ -421,8 +422,7 @@ pub(super) fn render_job_board(
         )));
     }
     let cram = runtime.cram();
-    // Exact `JobBoardScreen::layers()` child order: Window (line 2),
-    // Done (line 1), Closed (line 3).
+    // Match the window plane's order of frame, collected and closed rows.
     for (layer_quads, cram_line, label) in [
         (&quads.window, WINDOW_LINE, "guild board window"),
         (&quads.done, GUILD_DONE_LINE, "guild board done rows"),
@@ -598,8 +598,9 @@ pub(super) fn frame_from_opaque_rgba(pixels: &[u8], label: &str) -> Result<Frame
     Ok(frame)
 }
 
-/// Rasterizes `quads` into a transparent window plane and composites opaque
-/// pixels onto `frame` through `line`.
+/// Rasterizes `quads` into a transparent window plane through the shared
+/// [`crate::window_plane::rasterize_recolored_quads`] helper and composites
+/// opaque pixels onto `frame`.
 fn composite_quads(
     frame: &mut Frame,
     quads: &[Quad],
@@ -609,30 +610,18 @@ fn composite_quads(
     if quads.is_empty() {
         return Ok(());
     }
-    let mut plane = Surface::default();
-    rasterize(quads, &mut plane).map_err(|(src, dest)| {
-        Unsupported::Art(format!("{label} blit {src} at {dest} leaves its sheet"))
-    })?;
-    composite_window(frame, &plane, line)
+    let plane = rasterize_recolored_quads(quads, line, label)?;
+    composite_window(frame, &plane)
 }
 
-/// Composites a transparent window [`Surface`] onto `frame` using Godot's
-/// [`WindowLine`] colour rule: transparent pixels preserve the field and its
-/// coverage, opaque pixels write recoloured pixels and cover them, and partial
-/// alpha is refused rather than guessed.
-fn composite_window(
-    frame: &mut Frame,
-    plane: &Surface,
-    line: Option<&WindowLine>,
-) -> Result<(), Unsupported> {
+/// Composites a recoloured transparent window [`Surface`] onto `frame`:
+/// transparent pixels preserve the field and its coverage, opaque pixels write
+/// and cover them, and partial alpha is refused rather than guessed.
+fn composite_window(frame: &mut Frame, plane: &crate::surface::Surface) -> Result<(), Unsupported> {
     for (at, &[r, g, b, alpha]) in plane.rgba().as_chunks::<4>().0.iter().enumerate() {
         match alpha {
             0 => continue,
-            255 => {
-                let rgb = [r, g, b];
-                let colour = line.map_or(rgb, |line| line.recolor(rgb));
-                frame.put((at % WIDTH) as i32, (at / WIDTH) as i32, colour);
-            }
+            255 => frame.put((at % WIDTH) as i32, (at / WIDTH) as i32, [r, g, b]),
             _ => {
                 return Err(Unsupported::Art(format!(
                     "translucent pixel (alpha {alpha}) on the window plane"

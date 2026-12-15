@@ -12,6 +12,9 @@
 //!   for the shell to upload, separate from [`software`];
 //! - [`window`]: the window strip's nine roles, their flips, the cell order and
 //!   the palette line window art draws with;
+//! - [`window_plane`]: unified 320×224 `z = 1000` retail window plane
+//!   composing Dialogue/Choice, Shop, Destination, WorldMap, JobBoard and Camp
+//!   with shared CRAM line recolouring;
 //! - [`text_plane`]: opening and staff text, glyph placement, crawl fades,
 //!   redraw state and reusable software rasterizer;
 //! - [`dialogue`]: the message box as a draw list (frame, glyphs, portrait,
@@ -75,6 +78,7 @@ pub mod text_plane;
 pub mod title;
 pub mod transitions;
 pub mod window;
+pub mod window_plane;
 
 #[cfg(test)]
 #[path = "../tests/support/png.rs"]

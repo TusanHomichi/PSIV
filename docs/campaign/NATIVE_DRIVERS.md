@@ -132,7 +132,7 @@ already covered. Keep them while those rendering paths ship.
 | `native_battle_load.gd` | Stage, enabled enemies and camera framing through 20 loading frames and the first frame after loading. A live renderer also checks the texture at every frame (`PSIV_LOAD_REQUIRE_UPLOADS=1` requires this). Fixtures with `PSIV_LOAD_REQUIRE_BARS=1` also require scene bars |
 | `native_temporary_palette.gd` | A temporary sprite placed in `FieldCanvas` retains full-sheet line-3 colours and matching viewport pixels while line 1 cycles |
 | `native_vehicle_palette.gd` | Mounted vehicle full-sheet pixels, captured viewport pixels and line 3 change together in `FieldCanvas` while line 2, transparency and placement stay fixed |
-| `native_window_palette.gd` | Hiding or changing one material affects only windows using that palette line |
+| `native_window_palette.gd` | Hiding or changing one CRAM line on `WindowPlane` affects only window layers bound to that line, with live GPU upload parity and unbind/rebind negative controls |
 
 The shared camp driver also provides the harness for eight other drivers.
 Move those callers before retiring it. Keep the generic tape driver until

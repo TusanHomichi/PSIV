@@ -343,11 +343,17 @@ fn post_opening_game(data: &GameData, step_frames: StepFrames) -> Result<GameSta
         .map_err(|error| error.to_string())?
         .game()
         .clone();
+    mark_opening_complete(&mut game)?;
+    Ok(game)
+}
+
+/// Apply the opening's two event flags to a first-control test fixture.
+pub(crate) fn mark_opening_complete(game: &mut GameState) -> Result<(), String> {
     for id in [7, 21] {
         game.set(Flag::event(id))
             .map_err(|error| format!("post-opening flag {id}: {error}"))?;
     }
-    Ok(game)
+    Ok(())
 }
 
 /// The debug selectors that drive a session from outside its own frame.

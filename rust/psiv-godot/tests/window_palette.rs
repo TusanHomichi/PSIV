@@ -1,30 +1,25 @@
-//! The native windows' palette-line binding (#533, #622): every window node
-//! draws its art through the [`WindowLine`] of the CRAM line its tiles name,
-//! and a CRAM change reaches the art on that line and nothing else: line 2
-//! for every window, and lines 1 and 3 for the Hunter's Guild board's
-//! collected and closed rows. Imports the production module without starting
+//! The retail windows' palette-line binding (#533, #622, #886): every window
+//! layer draws its art through the [`WindowLine`] of the CRAM line its tiles
+//! name, and a CRAM change reaches the art on that line and nothing else: line
+//! 2 for every window, and lines 1 and 3 for the Hunter's Guild board's
+//! collected and closed rows. Tests `psiv_frame::window_plane` without starting
 //! Godot; the pack-backed checks skip without a local pack.
-
-#[path = "../src/window_palette.rs"]
-mod window_palette;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use psiv_data::color::cram_rgb;
-use psiv_frame::window::cram_words;
-use window_palette::{
-    WINDOW_LINE, WINDOW_LINE_ROM, WindowFamily, WindowLine, WindowNode, unlit_line,
-};
+use psiv_frame::window::{WINDOW_LINE, WINDOW_LINE_ROM, WindowLine, cram_words, unlit_line};
+use psiv_frame::window_plane::{WindowFamily, WindowLayer};
 
 /// A binding under test: the line a window draws with from `words`
 /// (`Palette_Table_Buffer`), whether they are live, and the baked words.
 type Binding<'a> = &'a dyn Fn(&[u16; 64], bool, &[u16]) -> Option<WindowLine>;
 
-/// The production binding of `node`.
-fn production(node: WindowNode) -> impl Fn(&[u16; 64], bool, &[u16]) -> Option<WindowLine> {
-    move |words, live, baked| WindowLine::new(node.line(), words, live, baked, None)
+/// The production binding of `layer`.
+fn production(layer: WindowLayer) -> impl Fn(&[u16; 64], bool, &[u16]) -> Option<WindowLine> {
+    move |words, live, baked| WindowLine::new(layer.line(), words, live, baked, None)
 }
 
 /// A deliberately wrong binding: the window art on line 3.
@@ -37,28 +32,28 @@ fn on_line_3(words: &[u16; 64], live: bool, baked: &[u16]) -> Option<WindowLine>
     })
 }
 
-/// The line each node's tiles name, pinned here apart from the module:
+/// The line each layer's tiles name, pinned here apart from the module:
 /// `$C000` for every window, `$A000` for the guild's collected rows and
 /// `$E000` for its closed ones (`Event_HuntersGuild`, [retired guild_pack](https://github.com/TusanHomichi/PSIV/blob/902868b517fd6b8eb0aee15b5dd500623cc7954c/psiv_tools/guild_pack.py)).
-fn expected_line(node: WindowNode) -> usize {
-    match node {
-        WindowNode::JobDone => 1,
-        WindowNode::JobClosed => 3,
+fn expected_line(layer: WindowLayer) -> usize {
+    match layer {
+        WindowLayer::JobDone => 1,
+        WindowLayer::JobClosed => 3,
         _ => 2,
     }
 }
 
-/// Every node some family draws through.
-fn nodes() -> Vec<WindowNode> {
-    let mut nodes: Vec<WindowNode> = Vec::new();
+/// Every layer some family draws through.
+fn layers() -> Vec<WindowLayer> {
+    let mut layers: Vec<WindowLayer> = Vec::new();
     for family in WindowFamily::ALL {
-        for &node in family.nodes() {
-            if !nodes.contains(&node) {
-                nodes.push(node);
+        for &layer in family.layers() {
+            if !layers.contains(&layer) {
+                layers.push(layer);
             }
         }
     }
-    nodes
+    layers
 }
 
 /// Sixteen distinct CRAM words for `line`: word `i` is `0BBB0GGG0RRR0` with
@@ -93,8 +88,7 @@ fn art(baked: &[u16; 16]) -> Vec<[u8; 4]> {
     pixels
 }
 
-/// The colour the window shader draws a pixel of baked art in: the shared
-/// [`WindowLine::recolor`] rule with alpha preserved.
+/// Apply the window plane's [`WindowLine::recolor`] rule and preserve alpha.
 fn line_colour(line: &WindowLine, rgba: [u8; 4]) -> [u8; 4] {
     let [r, g, b] = line.recolor([rgba[0], rgba[1], rgba[2]]);
     [r, g, b, rgba[3]]
@@ -160,11 +154,11 @@ fn binding_failures(bind: Binding, bound: usize) -> Vec<&'static str> {
 
 #[test]
 fn every_window_node_draws_its_line_and_nothing_else() {
-    for node in nodes() {
+    for layer in layers() {
         assert_eq!(
-            binding_failures(&production(node), expected_line(node)),
+            binding_failures(&production(layer), expected_line(layer)),
             Vec::<&str>::new(),
-            "{node:?}"
+            "{layer:?}"
         );
     }
 }
@@ -176,8 +170,8 @@ fn every_window_node_draws_its_line_and_nothing_else() {
 fn a_window_bound_to_another_line_is_rejected() {
     let wrong: [(Binding, usize); 3] = [
         (&on_line_3, WINDOW_LINE),
-        (&production(WindowNode::JobBoard), 1),
-        (&production(WindowNode::JobClosed), 1),
+        (&production(WindowLayer::JobBoard), 1),
+        (&production(WindowLayer::JobClosed), 1),
     ];
     for (bind, bound) in wrong {
         let failures = binding_failures(bind, bound);
@@ -214,17 +208,17 @@ fn with_no_live_palette_the_guild_rows_keep_the_guild_colours() {
         closed_line: colours(3),
     };
     let baked = line_words(2);
-    for node in nodes() {
-        let line = node.line();
+    for layer in layers() {
+        let line = layer.line();
         let unlit = unlit_line(line, Some(&guild));
         let drawn = WindowLine::new(line, &[0; 64], false, &baked, unlit).expect("bound");
-        let expected = match node {
-            WindowNode::JobDone => line_words(1),
-            WindowNode::JobClosed => line_words(3),
+        let expected = match layer {
+            WindowLayer::JobDone => line_words(1),
+            WindowLayer::JobClosed => line_words(3),
             _ => baked,
         };
-        assert_eq!(drawn.live, expected, "{node:?}");
-        assert_eq!(drawn.baked, baked, "{node:?}");
+        assert_eq!(drawn.live, expected, "{layer:?}");
+        assert_eq!(drawn.baked, baked, "{layer:?}");
     }
     assert_eq!(unlit_line(1, None), None);
 }
@@ -245,7 +239,7 @@ fn cram_words_inverts_cram_rgb() {
 }
 
 #[test]
-fn the_shader_rule_keeps_alpha_and_never_looks_up_index_0() {
+fn window_recolouring_keeps_alpha_and_never_looks_up_index_0() {
     let mut baked = line_words(2);
     // Index 0 and index 1 share black, as `Pal_Init_Line_3` does.
     baked[0] = 0;
@@ -262,38 +256,38 @@ fn the_shader_rule_keeps_alpha_and_never_looks_up_index_0() {
     assert_eq!(WindowLine::new(4, &cram(), true, &baked, None), None);
 }
 
-/// Each family's nodes and their lines: the choice is part of the message
+/// Each family's layers and their lines: the choice is part of the message
 /// box's draw list, the guild board draws a layer per row line, and the
 /// destination screen's windows are a layer apart from its map.
 #[test]
-fn each_window_family_is_drawn_by_nodes_carrying_their_lines() {
-    let nodes: Vec<(WindowFamily, Vec<(WindowNode, usize)>)> = WindowFamily::ALL
+fn each_window_family_uses_the_expected_layers_and_lines() {
+    let family_layers: Vec<(WindowFamily, Vec<(WindowLayer, usize)>)> = WindowFamily::ALL
         .iter()
         .map(|&family| {
-            let nodes = family.nodes().iter().map(|&node| (node, node.line()));
-            (family, nodes.collect())
+            let layers = family.layers().iter().map(|&layer| (layer, layer.line()));
+            (family, layers.collect())
         })
         .collect();
     assert_eq!(
-        nodes,
+        family_layers,
         [
-            (WindowFamily::Dialogue, vec![(WindowNode::Dialogue, 2)]),
-            (WindowFamily::Choice, vec![(WindowNode::Dialogue, 2)]),
-            (WindowFamily::Camp, vec![(WindowNode::Camp, 2)]),
-            (WindowFamily::Shop, vec![(WindowNode::Shop, 2)]),
+            (WindowFamily::Dialogue, vec![(WindowLayer::Dialogue, 2)]),
+            (WindowFamily::Choice, vec![(WindowLayer::Dialogue, 2)]),
+            (WindowFamily::Camp, vec![(WindowLayer::Camp, 2)]),
+            (WindowFamily::Shop, vec![(WindowLayer::Shop, 2)]),
             (
                 WindowFamily::JobBoard,
                 vec![
-                    (WindowNode::JobBoard, 2),
-                    (WindowNode::JobDone, 1),
-                    (WindowNode::JobClosed, 3),
+                    (WindowLayer::JobBoard, 2),
+                    (WindowLayer::JobDone, 1),
+                    (WindowLayer::JobClosed, 3),
                 ]
             ),
             (
                 WindowFamily::Destination,
-                vec![(WindowNode::Destination, 2)]
+                vec![(WindowLayer::Destination, 2)]
             ),
-            (WindowFamily::WorldMap, vec![(WindowNode::WorldMap, 2)]),
+            (WindowFamily::WorldMap, vec![(WindowLayer::WorldMap, 2)]),
         ]
     );
 }
@@ -402,9 +396,8 @@ fn family_art(pack: &Path, family: WindowFamily) -> Vec<(String, usize, bool)> {
     art
 }
 
-/// Every family's art is baked in the words the window shader is given as
-/// `baked` (`Pal_Init_Line_3`), on the line the binding reads, and those
-/// words' colours 1-15 are distinct, so each pixel finds its own index.
+/// Every family's art uses the baked words from `Pal_Init_Line_3` on the line
+/// the binding reads. Colours 1-15 are distinct, so each pixel finds its index.
 #[test]
 fn every_family_draws_art_baked_in_the_bound_line() {
     let Some(pack) = pack() else {
@@ -493,12 +486,12 @@ fn the_guild_map_puts_the_row_colours_on_lines_1_and_3() {
     assert_eq!(runtime.map_id().0, 0x57, "the fixture stands in the guild");
     let view = runtime.cram();
     assert!(view.live, "the guild map has a live palette");
-    for (node, colours) in [
-        (WindowNode::JobDone, &guild.done_line),
-        (WindowNode::JobClosed, &guild.closed_line),
-        (WindowNode::JobBoard, &guild.font_line),
+    for (layer, colours) in [
+        (WindowLayer::JobDone, &guild.done_line),
+        (WindowLayer::JobClosed, &guild.closed_line),
+        (WindowLayer::JobBoard, &guild.font_line),
     ] {
-        let line = node.line();
+        let line = layer.line();
         let drawn = WindowLine::new(
             line,
             &view.words,
@@ -508,7 +501,7 @@ fn the_guild_map_puts_the_row_colours_on_lines_1_and_3() {
         )
         .expect("bound");
         let shown: Vec<[u8; 3]> = drawn.live.iter().map(|&word| cram_rgb(word)).collect();
-        assert_eq!(&shown, colours, "{node:?} at rest");
+        assert_eq!(&shown, colours, "{layer:?} at rest");
         assert_eq!(
             cram_words(colours).map(|words| words.map(cram_rgb).to_vec()),
             Some(colours.clone())

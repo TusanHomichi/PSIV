@@ -782,20 +782,20 @@ directly for the composited field surface:
   pack record names (`palette.cram_line`, from the object's `$13` byte),
   composited into `FieldCanvas`;
 - scene panels, each layer on its art tile's line (bits 13-14);
-- the native windows, whose tiles, glyphs and portraits are line 2: the
-  dialogue window and its YES/NO choice, the camp and chest windows with the
-  STATUS portraits, the shop and inn windows with the innkeeper's portrait,
-  the Hunter's Guild board and the ship's destination windows
-  (`window_palette::WindowFamily`). The guild board also draws the same
-  font's tiles on lines 1 and 3: a collected job's name (`$A000`) and the
-  name of a job that is not open (`$E000`). Each window node names its line
-  (`WindowNode::line`), and one material per line draws every node on it
-  (`Field::attach_window_line`). A screen with art on more than one line, or
-  over a picture that is not window art, draws each line on its own
-  `WindowLayer` child: the board's `Window`, `Done` and `Closed` layers, and
-  the destination screen's `Windows` over the planetary map, which the
-  screen colours from its own palette state (lines 0 and 1,
-  `ShipMenu::render`);
+- the retail `z = 1000` windows (`psiv_frame::window_plane::WindowPlane`,
+  uploaded through one nearest-filtered `WindowPlane` `Sprite2D` in
+  `rust/psiv-godot/src/window_plane.rs`), whose tiles, glyphs and portraits
+  are baked in CRAM line 2: the dialogue window and its YES/NO choice, the
+  camp and chest windows with the STATUS portraits, the shop and inn windows
+  with the shopkeeper's portrait, the Hunter's Guild board, the ship's
+  destination windows / post-reload arrival label, and the overworld planet
+  map's label box (`window_plane::WindowFamily`). The guild board also draws
+  the same font's tiles on lines 1 and 3: a collected job's name (`$A000`)
+  and the name of a job that is not open (`$E000`). Each layer names its
+  CRAM line (`WindowLayer::line`), and `window_plane::recolor_surface`
+  recolours each layer on the CPU before compositing it onto the shared
+  320×224 plane (over the destination planetary map on lines 0–1,
+  `ShipMenu::render`, or the overworld map overview);
 - the opening's image (`presentation/opening_background.png`, each index its
   CRAM slot, as a scene picture's) and its stage, the backdrop word
   (`cutscene/opening.rs`), and the flight's caption in word 47
@@ -813,31 +813,28 @@ Sheets, temporary objects and panels retain a palette index and alpha
 per pixel. [The shared palette](../../rust/psiv-frame/src/palette.rs)
 tracks the words and generation of each line an image uses. Two independent
 sessions can have the same generation and different colours. The client
-reuses its texture and uploads changed pixels on the next draw
-(`rust/psiv-godot/src/cram_art.rs`). A map record without the 64-word
+reuses its textures and uploads changed pixels on redraw. A map record without the 64-word
 shadow is not live (`CramView::live`): every surface on it, the map's base,
 overlay, layout variant and patch atlas pictures included, draws its baked
 colours. The windows' art is baked in
 `Pal_Init_Line_3`'s colours, which are distinct apart from index 0's black
-(index 1 shares it, and no window pixel is an opaque index 0), so their
-shader finds each pixel's index by colour (the software frame,
-`psiv_frame::software`, draws the same rule from the art's indices). The red fades are the CRAM model's too: the
+(index 1 shares it), so `psiv_frame::window_plane::recolor_surface` maps each
+pixel's colour through `WindowLine::recolor` (matching `baked[1..16]` ->
+`live[1..16]`, preserving alpha for translucent mod art, and shared with
+`psiv_frame::software::overlays`). The red fades are the CRAM model's too: the
 screen-space red effect that stood in for them is gone, since it would now
 apply twice.
 
-`rust/psiv-godot/tests/window_palette.rs` checks the windows' binding
-without Godot: for every window node, a change to its line reaches exactly
-the pixels of its index, alpha kept, while a change to any other line or a
-palette that is not live reaches none; the same checks reject line-2 art
-bound to line 3, and the guild's collected rows bound to line 2 or 3 (the
-negative controls). Off a live palette the guild's rows keep the colours
-the pack carries for their lines. With the local pack, every family's PNGs
-(window strip, both fonts, scroll arrow, dialogue, shop and STATUS
-portraits) are baked in the words the shader is given, on the line their
-records name; the field boot's map load puts those words on line 2 and not
-on line 3; and at the guild (`PSIV_DEBUG_EVENT=0x66`'s fixture, which shows
-a collected, an open and a closed row) lines 1 and 3 hold the guild's row
-colours, so the board looks at rest as it did when it drew them baked:
+`rust/psiv-godot/tests/window_palette.rs` checks every window layer without
+starting Godot. A live word change reaches only the pixels that use its
+index and line, preserving alpha. The checks reject line-2 art bound to
+line 3 and the guild's collected rows bound to line 2 or 3. Without a live
+palette the guild's rows keep the colours the pack carries for their lines.
+With the local pack the tests check the baked colours of the window strip,
+both fonts, scroll arrow and dialogue, shop and STATUS portraits against
+the palette records. They also check that the field boot loads these
+words onto line 2 and that lines 1 and 3 hold the guild's row colours in
+the `PSIV_DEBUG_EVENT=0x66` fixture. Run them with
 `cargo test --manifest-path rust/Cargo.toml -p psiv-godot --test window_palette`.
 
 `tools/native/native_window_palette.gd` checks the windows in the running
@@ -849,21 +846,23 @@ portrait), the Hunter's Guild board (`jobs`, `PSIV_DEBUG_EVENT=0x66`) or the
 ship's destination list (`destination`, `PSIV_DEBUG_EVENT=0x800D`), and
 `PSIV_WINDOW_LINE` the line (2 by default; the board also draws on 1 and
 3). The driver pauses the game and changes that line through
-`Field.debug_window_line(line, words)`, an evaluation-only override of that
-line's window material (`PSIV_DEBUG_ROUTE=1`) that leaves the runtime's
-CRAM, the map, the sprites and the other lines' windows alone. It is a
-controlled change at the shell's window seam, not a scene's palette op.
-From captures before, with the line's nodes hidden (the family's, and any
-other visible node drawing through the same material, such as the message
-box under the board), during, hidden again during, and after, it requires
-every footprint pixel of one of the line's colours to take its index's new
-colour, every changed pixel to take its index's new colour, the hidden
-frame to stay exactly the same under the override (nothing else follows
-it), and the frame to come back exactly when the override clears. It is a
-debug fixture, not a campaign route or an original-game comparison. Two
-wrong bindings must fail: `PSIV_WINDOW_UNBIND=1` drops the family nodes'
-material first, and `PSIV_WINDOW_REBIND=1` gives them another of the
-family's lines' material (the board only):
+`Field.debug_window_line(line, words)`, `Field.debug_window_hide_line(line, hidden)`
+and `Field.debug_window_fault(kind, line, target)`, evaluation-only overrides
+on `WindowPlane` (`PSIV_DEBUG_ROUTE=1`) that leave the runtime's CRAM, the
+map, the sprites and the other lines' window layers alone. It is a controlled
+change at the shell's window seam, not a scene's palette op. From GPU viewport
+captures before, with the line's layers hidden (every visible layer on `line`,
+such as the message box under the board on line 2), during, hidden again
+during, and after, it requires `WindowPlane` to be a visible nearest-filtered
+`z = 1000` `Sprite2D` whose live GPU texture matches the CPU buffer, every
+footprint pixel of one of the line's colours to take its index's new colour,
+every changed pixel to take its index's new colour, the hidden frame to stay
+exactly the same under the override (nothing else follows it), and the frame
+to come back exactly when the override clears. It is a debug fixture, not a
+campaign route or an original-game comparison. Two wrong bindings must fail:
+`PSIV_WINDOW_UNBIND=1` injects `debug_window_fault("unbind", line, -1)`, and
+`PSIV_WINDOW_REBIND=1` injects `debug_window_fault("rebind", line, other_line)`
+(the board only):
 
 ```bash
 mkdir -p build/window-palette/camp/saves

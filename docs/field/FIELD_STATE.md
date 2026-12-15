@@ -174,7 +174,7 @@ cartridge cannot actually perform.
 `psiv-runtime/src/camp.rs` exposes a renderer-safe snapshot of the live party
 roster, forty-slot inventory, equipment names, next-level experience, and
 meseta. The session processes input, `psiv-frame/src/camp/` draws the menu,
-and `psiv-godot/src/camp/` presents the resulting plane.
+and `psiv-frame/src/window_plane.rs` + `psiv-godot/src/window_plane.rs` present the resulting plane.
 Consumable item commands return to the runtime and mutate `GameState` through
 `inventory_mut().remove()` and `roster_mut().get_mut()`. Healing and status
 cures use the `item_effects` records from `battle/abilities.json`; EQUIP uses

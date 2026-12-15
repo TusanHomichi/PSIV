@@ -341,22 +341,7 @@ impl Field {
         }
         self.battle_field_visibility = None;
         self.field_plane.invalidate();
-        if let Some(board) = self.job_board.as_mut() {
-            board.bind_mut().sync(None, None);
-        }
-        if let Some(shop) = self.shop.as_mut() {
-            shop.bind_mut().sync(None);
-        }
-        if let Some(camp) = self.camp_menu.as_mut() {
-            camp.bind_mut().sync(None);
-        }
-        if let Some(screen) = self.destination.as_mut() {
-            screen.bind_mut().sync(None, None);
-        }
-        if let Some(screen) = self.world_map.as_mut() {
-            screen.bind_mut().sync(None);
-        }
-        self.sync_dialogue_view();
+        self.window_plane.hide_and_clear_transient();
         if let Some(layer) = self.cutscene_layer.as_mut() {
             layer.bind_mut().sync_credits(None);
         }

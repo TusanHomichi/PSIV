@@ -47,13 +47,12 @@ pack. It uses the window, font, portrait and arrow art, the runtime’s
 `dialogue_view` and CRAM line 2. `DialoguePlane` draws a transparent
 320×224 surface from the mounted RGBA sheets. The indexed verifier
 and this plane share the drawing order, atlas, offsets and source
-rectangles. The client decodes custom images, uploads one texture and
-applies its live window shader. It can recolour a held page without a
-redraw. A missing portrait leaves its rectangle clear. An invalid
-source rectangle refuses the draw. Translucent replacement art blends
-into the plane in straight alpha before the shader runs. A blend that
-produces a palette colour may therefore recolour differently from the
-old shader applied to individual tiles.
+rectangles. Godot decodes custom images. `WindowPlane` blends the
+dialogue art in straight alpha, recolours it on the CPU and combines it
+with the other visible windows for a single texture upload. A held page
+redraws when its live palette changes. A missing portrait leaves its
+rectangle clear. An invalid source rectangle refuses the draw. If blending
+translucent art produces a palette colour, the plane recolours that result.
 
 Only the portraits requested by the current pack occupy the growing
 Rust cache. The native memory probe counts those sheets against the
@@ -66,7 +65,7 @@ certify's tick 511 shows it: its `main_frame_count` is pinned to the native
 state dump's at that tick. It then compares two regions of frame 7797,
 through `psiv-compare`'s `region_rmse` and `first_mismatch`: the window
 `(24,160)` 272x48 and the portrait `(40,104)` 48x48. At that hold the
-mounted RGBA pixels before the shader also match both regions exactly.
+mounted RGBA pixels before recolouring also match both regions exactly.
 The indexed comparisons give `rmse=0`, and a
 pixel perturbed in each region is reported as the first mismatch at that
 pixel. The test skips if the local pack or frame is missing. Other errors
@@ -131,8 +130,8 @@ cover, retained scene windows without an `AboveWindows` cover, faulted scenes,
 in-flight planet/caption cutscenes and other modes with their own planes.
 Conflicting z-index 1000 overlays (any overlay during a poison flash, multiple
 modal screens at once, or dialogue alongside camp, shop, destination or world
-map) are refused; dialogue and the guild board compose together in `Field`
-creation order (`DialogueWindow` then `JobBoardScreen`). `Renderer::render` and
+map) are refused. When both dialogue and the guild board appear, the plane
+draws the board over the dialogue. `Renderer::render` and
 bare snapshot `map_layer`/`field_layer` still refuse battle entry covers, shop,
 guild board, destination, world map, flight and active scenes (`Renderer::render`
 also refuses camp). A refusal preserves the option to check an exposed layer
@@ -428,17 +427,18 @@ and marker colours carry over from the client. The software tests check
 placement and layering with invented pictures and menus. They do not
 establish a cartridge match for the map or the flight.
 
-The software surface is the same one used by the battle windows. Each
-field menu layer clears and rasterizes its ordered list on redraw.
-Godot decodes the mounted images, uploads a texture per layer and applies
-the live palette material for that layer. The guild board can therefore
-keep its glyphs on a different CRAM line from its fill and separators.
-A bad source rectangle clears the whole affected plane.
+The field menus and battle windows share the same software surface type.
+On redraw, `WindowPlane` rasterizes each layer's ordered list, recolours
+it through that layer's CRAM line and composites it onto one 320×224
+surface. This keeps the guild board's glyphs on separate lines from its
+fill and separators. A bad source rectangle discards the affected layer.
+Godot uploads the result to one reusable nearest-filtered texture.
 
 ```sh
 cargo test --manifest-path rust/Cargo.toml -p psiv-frame --lib camp::
 cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test software_camp
 cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test software_places
+cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test window_plane
 cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test oracle_field
 ```
 
@@ -447,8 +447,8 @@ the flipped page arrow, the status portrait and a failed redraw.
 With local inputs the field test also draws the
 [three root windows](../camp/CAMP_MENU_LAYOUT.md#windows) at the same
 state as the field check below. They cover 15,744 pixels of the pinned
-frame 7675. The comparison checks the unmodified plane before Godot's
-material. It requires zero error, rejects a moved item cursor and finds
+frame 7675. The comparison checks the plane before live recolouring.
+It requires zero error, rejects a moved item cursor and finds
 an altered pixel in the money window. It does not certify the uncovered
 field, arbitrary palette changes or later menu pages.
 
@@ -669,6 +669,13 @@ the draw order, including title and battle replacement, field and scene
 covers, retained windows and the final display-off and battle entry planes.
 A missing visible asset or conflicting plane returns `Unsupported`.
 Translucent pixels retain any underlying gaps in `Frame::covered`.
+
+At z = 1000, Godot uploads the shared
+[`WindowPlane`](../../rust/psiv-frame/src/window_plane.rs) for dialogue and
+choices, shops, destinations and arrival labels, the world map, job board
+and camp. The poison flash follows the windows. The strict software path
+uses the same palette and raster helpers and reports gaps in the layers it
+draws.
 Hidden planes release their pixel buffers during reconciliation. Call
 `RenderCaches::invalidate` on an in-place pack reload.
 

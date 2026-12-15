@@ -750,7 +750,7 @@ impl Field {
         };
         session.activity() == Activity::Field
             && !self.battle_presentation_active()
-            && !self.job_board.as_ref().is_some_and(|j| j.is_visible())
+            && !psiv_frame::camp::job_board_visible(session.job_board_view())
     }
 
     pub(crate) fn pause_drawer_open(&self) -> bool {

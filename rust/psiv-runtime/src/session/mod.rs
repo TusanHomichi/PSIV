@@ -144,6 +144,8 @@ pub use battle::{
     MenuView, MessageKind, PartyStatus, SkillEntry, SkillSlotView, StripView, TargetKind,
     TechniqueEntry, battle_dwell_frames,
 };
+#[cfg(test)]
+pub(crate) use debug::mark_opening_complete;
 pub use debug::{
     TelepipeMode, camp_fixture, camp_travel_fixture, encounter_entry_fixture, scene_fixture,
 };
