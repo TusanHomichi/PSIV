@@ -43,6 +43,10 @@ fn preflight_output(command: &mut std::process::Command) -> std::io::Result<std:
             ))
         });
     }
+    #[cfg(all(unix, any(test, not(target_os = "linux"))))]
+    if certification::portable::installed() {
+        return certification::portable::query(command);
+    }
     command.stdin(std::process::Stdio::null()).output()
 }
 

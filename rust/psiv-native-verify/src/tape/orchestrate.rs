@@ -320,7 +320,10 @@ pub fn run_tape(args: &[String], handoff: HandoffMode) -> u8 {
         TapeAction::Run(parsed) => {
             if parsed.internal_held_replay {
                 match parsed.absolutize() {
-                    Ok(args) => run_locked_replay(&args),
+                    Ok(args) => crate::certification::admission::worker_exit(
+                        run_locked_replay(&args),
+                        || Some(args.out.join("receipt.json")),
+                    ),
                     Err(error) => refuse(&error),
                 }
             } else {

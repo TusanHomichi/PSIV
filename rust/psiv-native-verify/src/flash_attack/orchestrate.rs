@@ -362,7 +362,14 @@ pub fn run_flash_attack(args: &[String], handoff: HandoffMode) -> u8 {
         FlashAttackAction::Run(parsed) => {
             if parsed.internal_held_flash_attack {
                 match parsed.absolutize() {
-                    Ok(args) => run_locked_flash_attack(&args),
+                    Ok(args) => crate::certification::admission::worker_exit(
+                        run_locked_flash_attack(&args),
+                        || {
+                            args.receipt_dir
+                                .as_ref()
+                                .map(|dir| dir.join("receipt.json"))
+                        },
+                    ),
                     Err(error) => refuse(&error),
                 }
             } else {

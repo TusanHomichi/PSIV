@@ -66,6 +66,14 @@ pub struct RouteArgs {
 }
 
 impl RouteArgs {
+    pub(super) fn summary_path(&self) -> PathBuf {
+        self.out.join(if self.continue_probes {
+            "continue-summary.json"
+        } else {
+            "summary.json"
+        })
+    }
+
     /// Construct minimal valid arguments for `--run-dir` and `--out` with defaults.
     #[must_use]
     pub fn new(run_dir: impl Into<PathBuf>, out: impl Into<PathBuf>) -> Self {

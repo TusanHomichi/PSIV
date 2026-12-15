@@ -320,6 +320,9 @@ pub(crate) fn capture_environment() -> Result<BTreeMap<String, String>, String> 
         let Ok(name) = name.into_string() else {
             continue;
         };
+        if name == super::admission::WORKER_REQUEST {
+            continue;
+        }
         match value.into_string() {
             Ok(value) => {
                 env.insert(name, value);
@@ -885,7 +888,12 @@ pub fn run_certify(args: &[String], handoff: HandoffMode) -> u8 {
         CertifyAction::List { only } => run_list(&only),
         CertifyAction::Run(parsed) => {
             let code = if parsed.internal_held_capture {
-                run_locked_capture(&parsed)
+                super::admission::worker_exit(run_locked_capture(&parsed), || {
+                    parsed
+                        .receipt_dir
+                        .as_ref()
+                        .map(|dir| dir.join("certify.json"))
+                })
             } else {
                 run_outer(&parsed, handoff)
             };

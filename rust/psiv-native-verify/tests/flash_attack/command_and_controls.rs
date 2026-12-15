@@ -950,3 +950,32 @@ fn overflowing_formation_never_reaches_admission() {
     assert!(!dir.exists());
     assert!(!fx.gate_log.exists());
 }
+
+#[test]
+fn skipped_helper_cannot_claim_a_concurrent_workers_matching_receipt() {
+    let fx = FlashAttackFixture::new("flash-other-worker");
+    let (out, passed) = fx.run_flash("passed", &[], &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let missing = fx.checkout.dir.join("no-worker");
+    // Install a real passing receipt between the caller's freshness check
+    // and its gate returning, without starting the requested worker.
+    write_executable(
+        &fx.gate_bin,
+        &format!(
+            r#"#!/bin/sh
+set -eu
+if [ "$#" -eq 1 ]; then echo '{}'; exit 0; fi
+mkdir '{}'
+cp '{}/receipt.json' '{}/receipt.json'
+"#,
+            fx.lock_file.display(),
+            missing.display(),
+            passed.display(),
+            missing.display()
+        ),
+    );
+    let (result, dir) = fx.run_flash("no-worker", &[], &[]);
+    assert_eq!(read_receipt(&dir), read_receipt(&passed));
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stderr).contains("worker"));
+}

@@ -52,12 +52,69 @@ pub(super) fn stopped_signal() -> Option<u8> {
     (signal != 0).then_some(signal as u8)
 }
 
+pub(crate) fn installed() -> bool {
+    matches!(HANDLERS.get(), Some(Ok(_)))
+}
+
 pub(super) fn run(cmd: &mut Command, grace: Duration) -> io::Result<ChildOutcome> {
     let Some(Ok(signals)) = HANDLERS.get() else {
         // Library calls inherit the caller's signal disposition.
         return Ok(ChildOutcome::Exited(cmd.spawn()?.wait()?));
     };
+    supervise(cmd, signals, grace, None)
+}
+
+/// Read both query pipes in the same wait as cancellation. Never leave a
+/// blocking reader behind when a helper or descendant keeps a pipe open.
+pub(crate) fn query(cmd: &mut Command) -> io::Result<std::process::Output> {
+    use std::process::Stdio;
+
+    let Some(Ok(signals)) = HANDLERS.get() else {
+        return Err(io::Error::other("missing preflight signal handlers"));
+    };
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut streams = [Vec::new(), Vec::new()];
+    match supervise(cmd, signals, Duration::from_secs(1), Some(&mut streams))? {
+        ChildOutcome::Exited(status) => {
+            let [stdout, stderr] = streams;
+            Ok(std::process::Output {
+                status,
+                stdout,
+                stderr,
+            })
+        }
+        ChildOutcome::Stopped(_) => Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "query interrupted",
+        )),
+    }
+}
+
+fn supervise(
+    cmd: &mut Command,
+    signals: &Signals,
+    grace: Duration,
+    streams: Option<&mut [Vec<u8>; 2]>,
+) -> io::Result<ChildOutcome> {
+    use rustix::event::{PollFd, PollFlags, poll};
+    use rustix::io::{Errno, read};
+    use std::os::fd::AsFd;
+
+    if let Some(sig) = stopped_signal() {
+        return Ok(ChildOutcome::Stopped(sig));
+    }
     let mut group = ProcessGroupGuard::new(cmd.process_group(0).spawn()?, grace);
+    let mut pipes = Vec::new();
+    let (stdout, stderr);
+    if let Some([out, err]) = streams {
+        stdout = group.child_mut().stdout.take().expect("query stdout");
+        stderr = group.child_mut().stderr.take().expect("query stderr");
+        pipes.push((stdout.as_fd(), out));
+        pipes.push((stderr.as_fd(), err));
+    }
+    let mut buf = [0; 8192];
     loop {
         if let Some(sig) = stopped_signal() {
             let signal = Signal::from_named_raw(i32::from(sig)).expect("registered stop signal");
@@ -65,15 +122,45 @@ pub(super) fn run(cmd: &mut Command, grace: Duration) -> io::Result<ChildOutcome
             group.disarm();
             return Ok(ChildOutcome::Stopped(sig));
         }
-        if let Some(status) = group.child_mut().try_wait()? {
+        // Keep the leader unreaped while a descendant might hold a pipe,
+        // so the process-group ID is still ours on a later cancellation.
+        if pipes.is_empty()
+            && let Some(status) = group.child_mut().try_wait()?
+        {
             group.disarm();
             return Ok(ChildOutcome::Exited(status));
         }
-        match (&signals.wake).read(&mut [0; 128]) {
-            Ok(0) => return Err(io::Error::other("signal wakeup pipe closed")),
+        let mut fds = vec![PollFd::new(&signals.wake, PollFlags::IN)];
+        fds.extend(
+            pipes
+                .iter()
+                .map(|(fd, _)| PollFd::from_borrowed_fd(*fd, PollFlags::IN)),
+        );
+        match poll(&mut fds, None) {
+            Err(Errno::INTR) => continue,
+            Err(error) => return Err(error.into()),
             Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e),
+        }
+        if !fds[0].revents().is_empty() {
+            match (&signals.wake).read(&mut buf[..128]) {
+                Ok(0) => return Err(io::Error::other("signal wakeup pipe closed")),
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        for (i, fd) in fds[1..].iter().enumerate().rev() {
+            if fd.revents().is_empty() {
+                continue;
+            }
+            match read(pipes[i].0, &mut buf[..]) {
+                Ok(0) => {
+                    pipes.remove(i);
+                }
+                Ok(n) => pipes[i].1.extend_from_slice(&buf[..n]),
+                Err(Errno::INTR) => continue,
+                Err(e) => return Err(e.into()),
+            }
         }
     }
 }
@@ -119,6 +206,35 @@ mod tests {
         if let Some(mut worker) = worker {
             assert!(worker.wait().unwrap().success());
         }
+    }
+
+    #[test]
+    fn portable_preflight_forwards_stops_during_a_blocked_query() {
+        const QUERY: &str = "PSIV_TEST_PORTABLE_QUERY";
+        if std::env::var_os(QUERY).is_some() {
+            install().unwrap();
+            let mut query = helper("worker");
+            query
+                .env(LAUNCHER, std::process::id().to_string())
+                .env_remove(QUERY);
+            let result = crate::preflight_output(&mut query);
+            assert!(
+                result.is_err(),
+                "preflight incorrectly finished: {result:?}"
+            );
+            assert_eq!(stopped_signal(), Some(15));
+            return;
+        }
+        let root = psiv_testkit::scratch_dir("portable-preflight");
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "certification::portable::tests::portable_preflight_forwards_stops_during_a_blocked_query"])
+            .env(QUERY, "1")
+            .current_dir(root.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(root.path().join("worker").is_file(), "{output:?}");
+        assert!(!root.path().join("published").exists());
     }
 
     #[test]

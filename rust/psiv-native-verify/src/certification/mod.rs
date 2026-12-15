@@ -16,7 +16,7 @@ pub mod flags;
 pub mod orchestrate;
 pub mod plan;
 #[cfg(all(unix, any(test, not(target_os = "linux"))))]
-mod portable;
+pub(crate) mod portable;
 pub mod provenance;
 pub mod recipes;
 pub mod runner;

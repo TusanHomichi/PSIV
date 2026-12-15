@@ -225,12 +225,7 @@ fn run_outer(args: &RouteArgs, handoff: HandoffMode) -> u8 {
     if let GateAdmission::External(path) = &gate {
         args.gate_bin = Some(path.clone());
     }
-    let file = if args.continue_probes {
-        "continue-summary.json"
-    } else {
-        "summary.json"
-    };
-    let worker_receipt = WorkerReceipt::new(args.out.join(file), |report| report["pass"] == true);
+    let worker_receipt = WorkerReceipt::new(args.summary_path(), |report| report["pass"] == true);
     let inner_args = args.to_internal_route_args(&root);
     let extra_env = [(
         crate::godot::ENV.to_owned(),
@@ -492,7 +487,10 @@ pub fn run_route(args: &[String], handoff: HandoffMode) -> u8 {
         RouteAction::Run(parsed) => {
             if parsed.internal_held_route {
                 match parsed.absolutize() {
-                    Ok(args) => run_locked_route(&args),
+                    Ok(args) => crate::certification::admission::worker_exit(
+                        run_locked_route(&args),
+                        || Some(args.summary_path()),
+                    ),
                     Err(error) => refuse_cli(&error),
                 }
             } else {

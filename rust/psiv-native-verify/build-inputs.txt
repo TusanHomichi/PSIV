@@ -296,6 +296,7 @@ rust/psiv-native-verify/build.rs
 rust/psiv-native-verify/src/alarm.rs
 rust/psiv-native-verify/src/certification/admission.rs
 rust/psiv-native-verify/src/certification/admission/artifacts.rs
+rust/psiv-native-verify/src/certification/admission/completion.rs
 rust/psiv-native-verify/src/certification/cli.rs
 rust/psiv-native-verify/src/certification/display.rs
 rust/psiv-native-verify/src/certification/execute.rs

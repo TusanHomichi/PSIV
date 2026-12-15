@@ -2,6 +2,9 @@
 //! oracle host lookup, and the `PR_SET_PDEATHSIG` exec trampoline (`#887`).
 
 mod artifacts;
+mod completion;
+
+pub(crate) use completion::{WORKER_REQUEST, WorkerReceipt, worker_exit};
 
 pub(crate) use artifacts::verifier_path;
 
@@ -591,47 +594,6 @@ impl Drop for ReceiptDirectory {
     }
 }
 
-/// The admitting process needs evidence that the worker actually ran. A
-/// successful exit from an external lock helper alone cannot establish that.
-pub(crate) struct WorkerReceipt<F> {
-    path: PathBuf,
-    passed: F,
-}
-
-impl<F: FnOnce(&serde_json::Value) -> bool> WorkerReceipt<F> {
-    pub(crate) fn new(path: PathBuf, passed: F) -> Self {
-        Self { path, passed }
-    }
-
-    fn require_fresh(&self) -> Result<(), String> {
-        match fs::symlink_metadata(&self.path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(format!(
-                "cannot inspect worker receipt {}: {error}",
-                self.path.display()
-            )),
-            Ok(_) => Err(format!(
-                "worker receipt already exists: {}",
-                self.path.display()
-            )),
-        }
-    }
-
-    fn verify(self) -> Result<(), String> {
-        let report = crate::tape::evidence::read_json_report(&self.path, None)
-            .map_err(|error| format!("invalid worker receipt: {error}"))?
-            .ok_or_else(|| format!("missing worker receipt {}", self.path.display()))?;
-        if report["interrupted"].is_null() && (self.passed)(&report) {
-            Ok(())
-        } else {
-            Err(format!(
-                "worker did not report success in {}",
-                self.path.display()
-            ))
-        }
-    }
-}
-
 /// Hand off `self_exe <inner_args...>` under a `godot`-class heavy-lock
 /// reservation with `jobs` slots (either explicit external helper or
 /// self-contained linked `psiv-gate` reservation).
@@ -657,9 +619,10 @@ pub(crate) fn run_admitted_godot_handoff(
             for (key, value) in extra_env {
                 lock_cmd.env(key, value);
             }
-            if let Err(error) = receipt.require_fresh() {
-                return AdmissionOutcome::Refused(error);
-            }
+            let receipt = match receipt.prepare(&mut lock_cmd) {
+                Ok(pending) => pending,
+                Err(error) => return AdmissionOutcome::Refused(error),
+            };
             match run_supervised_child(&mut lock_cmd, gate_bin) {
                 Ok(ChildOutcome::Stopped(sig)) => AdmissionOutcome::Exit(signal_exit_code(sig)),
                 Ok(ChildOutcome::Exited(status)) if status.success() => {
@@ -678,7 +641,10 @@ pub(crate) fn run_admitted_godot_handoff(
         }
         GateAdmission::InProcess => {
             let mut inner_cmd = Command::new(self_exe);
-            inner_cmd.args(inner_args).current_dir(root);
+            inner_cmd
+                .args(inner_args)
+                .current_dir(root)
+                .env_remove(WORKER_REQUEST);
             for (key, value) in extra_env {
                 inner_cmd.env(key, value);
             }
