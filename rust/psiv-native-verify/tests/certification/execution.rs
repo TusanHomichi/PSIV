@@ -127,6 +127,8 @@ save_count="$(find "$PSIV_SAVE_DIR" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
   printf 'HOME=%s\n' "${HOME:-}"
   printf 'HAS_XAUTHORITY=%s\n' "${XAUTHORITY+yes}"
   printf 'HAS_PSIV_SETTINGS=%s\n' "${PSIV_SETTINGS+yes}"
+  printf 'HAS_PSIV_LOAD_SLOT=%s\n' "${PSIV_LOAD_SLOT+yes}"
+  printf 'HAS_PSIV_CAPTURE_SOURCE_SAVE=%s\n' "${PSIV_CAPTURE_SOURCE_SAVE+yes}"
   printf 'HAS_PSIV_DEBUG_SHOT=%s\n' "${PSIV_DEBUG_SHOT+yes}"
   printf 'HAS_PSIV_DEBUG_SHOT_FRAME=%s\n' "${PSIV_DEBUG_SHOT_FRAME+yes}"
   printf 'HAS_PSIV_DEBUG_SHOT_LAST=%s\n' "${PSIV_DEBUG_SHOT_LAST+yes}"
@@ -259,6 +261,8 @@ fn end_to_end_execution_groups_shared_envs_checks_regions_and_neutralizes_env() 
         ("HOME", "/caller/home"),
         ("PSIV_RUNTIME_PACK", "/caller/override-pack"),
         ("PSIV_SETTINGS", "/caller/settings.json"),
+        ("PSIV_LOAD_SLOT", "1"),
+        ("PSIV_CAPTURE_SOURCE_SAVE", "/caller/slot"),
         ("XAUTHORITY", "/caller/.Xauthority"),
         ("FAKE_SHOT_FIXTURES", fixtures.to_str().unwrap()),
     ]);
@@ -344,6 +348,8 @@ fn end_to_end_execution_groups_shared_envs_checks_regions_and_neutralizes_env() 
     for stripped_flag in [
         "HAS_XAUTHORITY",
         "HAS_PSIV_SETTINGS",
+        "HAS_PSIV_LOAD_SLOT",
+        "HAS_PSIV_CAPTURE_SOURCE_SAVE",
         "HAS_PSIV_DEBUG_SHOT",
         "HAS_PSIV_DEBUG_SHOT_FRAME",
         "HAS_PSIV_DEBUG_SHOT_LAST",
@@ -351,7 +357,7 @@ fn end_to_end_execution_groups_shared_envs_checks_regions_and_neutralizes_env() 
     ] {
         assert_eq!(shared_probe[stripped_flag], "", "{stripped_flag} leaked");
     }
-    assert_eq!(STRIPPED_INHERITED_ENV_KEYS.len(), 6);
+    assert_eq!(STRIPPED_INHERITED_ENV_KEYS.len(), 8);
 
     let schedule: Value =
         serde_json::from_str(&fs::read_to_string(receipt.join("shared-a-schedule.json")).unwrap())

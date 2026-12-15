@@ -361,7 +361,7 @@ pub fn validate_display_name(display: &str) -> Result<(), String> {
 /// Construct the sanitized environment for one Godot capture launch.
 ///
 /// Strips `XAUTHORITY`, `PSIV_SETTINGS` (keeping scheduled captures
-/// verification-neutral), and single-shot selectors from `inherited`, applies
+/// verification-neutral), save inputs and single-shot selectors from `inherited`, applies
 /// software-GL/scene-tick/save/schedule variables and `group_env`, and pins
 /// `PSIV_RUNTIME_PACK` last so a caller override never reaches the capture.
 pub fn build_launch_env(

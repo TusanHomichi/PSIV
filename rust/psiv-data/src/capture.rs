@@ -175,6 +175,20 @@ pub struct CaptureEntryReceipt {
     pub rgb_sha256: String,
 }
 
+/// Which isolated slot supplied a scheduled capture's initial state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureSave {
+    /// Visible slot number, matching PSIV_LOAD_SLOT.
+    pub slot: usize,
+    /// SHA-256 of the bytes copied into the private slot for this run.
+    pub sha256: String,
+}
+
+fn present_save<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<CaptureSave>, D::Error> {
+    CaptureSave::deserialize(d).map(Some)
+}
+
 /// Completed capture group. The adapter type stays local to the host or
 /// verifier so reading an observation requires no graphics dependency.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,6 +200,14 @@ pub struct CaptureReceipt<A> {
     pub path: String,
     /// Adapter reported by the graphics driver.
     pub adapter: A,
+    /// Absent for normal certification. A fixture recording identifies
+    /// its input explicitly and cannot be admitted as a clean boot.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_save"
+    )]
+    pub source_save: Option<CaptureSave>,
     /// A record for each scheduled destination.
     pub captures: Vec<CaptureEntryReceipt>,
     /// One viewport readback per distinct requested tick.

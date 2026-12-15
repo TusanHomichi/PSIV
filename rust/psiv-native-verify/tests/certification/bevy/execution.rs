@@ -52,6 +52,7 @@ fn bevy_end_to_end_cli_and_plan_preserve_regions_env_isolation_and_receipt() {
                printf 'HAS_SETTINGS=%s\\n' \"${{PSIV_SETTINGS+yes}}\"\n\
                printf 'HAS_DEBUG_SHOT=%s\\n' \"${{PSIV_DEBUG_SHOT+yes}}\"\n\
                printf 'HAS_DEBUG_CAMP=%s\\n' \"${{PSIV_DEBUG_CAMP+yes}}\"\n\
+               printf 'HAS_CAPTURE_SOURCE_SAVE=%s\\n' \"${{PSIV_CAPTURE_SOURCE_SAVE+yes}}\"\n\
                printf 'HAS_DISPLAY=%s\\n' \"${{DISPLAY+yes}}\"\n\
                printf 'HAS_XAUTH=%s\\n' \"${{XAUTHORITY+yes}}\"\n\
              }} > '{env}'\n\
@@ -133,6 +134,7 @@ fn bevy_end_to_end_cli_and_plan_preserve_regions_env_isolation_and_receipt() {
         ("PSIV_DEBUG_SHOT", "/caller/single.png"),
         ("PSIV_DEBUG_CAMP", "1"),
         ("PSIV_RUNTIME_PACK", "/caller/wrong-pack"),
+        ("PSIV_CAPTURE_SOURCE_SAVE", "/caller/source-save.sav"),
         ("DISPLAY", ":0"),
         ("XAUTHORITY", "/caller/Xauthority"),
     ]);
@@ -196,6 +198,7 @@ fn bevy_end_to_end_cli_and_plan_preserve_regions_env_isolation_and_receipt() {
         "HAS_SETTINGS",
         "HAS_DEBUG_SHOT",
         "HAS_DEBUG_CAMP",
+        "HAS_CAPTURE_SOURCE_SAVE",
         "HAS_DISPLAY",
         "HAS_XAUTH",
     ] {
@@ -383,6 +386,98 @@ fn bevy_end_to_end_cli_and_plan_preserve_regions_env_isolation_and_receipt() {
             "{verdict:?}"
         );
     }
+}
+
+#[test]
+fn bevy_plain_certification_refuses_a_receipt_augmented_with_source_save() {
+    let (scratch, root, canonical_pack) =
+        setup_minimal_bevy_root("certify-bevy-source-save-receipt");
+    let scratch_dir = fs::canonicalize(scratch.path()).unwrap();
+    let (oracle_png, oracle_rgb) = solid_retail_png([20, 60, 100]);
+    let oracle_sha = sha256(&oracle_png);
+    let oracle_rel = "frame_200.png";
+    let oracle_path = root.join(oracle_rel);
+    fs::create_dir_all(oracle_path.parent().unwrap()).unwrap();
+    fs::write(&oracle_path, &oracle_png).unwrap();
+
+    let src_png = scratch_dir.join("fixture.png");
+    fs::write(&src_png, &oracle_png).unwrap();
+    let fake_host = scratch_dir.join("bin/source-save-bevy-host");
+    let source_save_sha = "0123456789abcdef".repeat(4);
+    write_executable(
+        &fake_host,
+        &format!(
+            "#!/bin/sh\nset -eu\n\
+             receipt_out=\"$2\"\n\
+             dir=\"$(dirname \"$receipt_out\")\"\n\
+             cp '{src}' \"$dir/win-t200.png\"\n\
+             printf '%s\\n' '{state}' > \"$dir/win-state.json\"\n\
+             if [ \"${{FAKE_SOURCE_SAVE:-}}\" = '1' ]; then\n\
+               cat > \"$receipt_out\" <<EOF\n\
+             {{\"backend\":\"bevy\",\"path\":\"live_planes\",\"adapter\":{{\"name\":\"llvmpipe\",\"backend\":\"Vulkan\",\"device_type\":\"Cpu\",\"driver\":\"llvmpipe\",\"driver_info\":\"Mesa\"}},\"captures\":[{{\"tick\":200,\"shot\":\"$dir/win-t200.png\",\"state\":\"$dir/win-state.json\",\"rgb_sha256\":\"{rgb}\"}}],\"readbacks\":1,\"source_save\":{{\"slot\":1,\"sha256\":\"{source_save}\"}}}}\n\
+             EOF\n\
+             else\n\
+               cat > \"$receipt_out\" <<EOF\n\
+             {{\"backend\":\"bevy\",\"path\":\"live_planes\",\"adapter\":{{\"name\":\"llvmpipe\",\"backend\":\"Vulkan\",\"device_type\":\"Cpu\",\"driver\":\"llvmpipe\",\"driver_info\":\"Mesa\"}},\"captures\":[{{\"tick\":200,\"shot\":\"$dir/win-t200.png\",\"state\":\"$dir/win-state.json\",\"rgb_sha256\":\"{rgb}\"}}],\"readbacks\":1}}\n\
+             EOF\n\
+             fi\n",
+            src = src_png.display(),
+            state = game_state(200),
+            rgb = oracle_rgb,
+            source_save = source_save_sha,
+        ),
+    );
+
+    let pair_env = [("PSIV_DEBUG_EVENT", "0x7D")];
+    let pairs = vec![Pair {
+        name: "win",
+        env: &pair_env,
+        tick: 200,
+        oracle_frame: oracle_rel,
+        oracle_sha256: &oracle_sha,
+        recipe: None,
+    }];
+    let plan = CertificationPlan::from_pairs(pairs, CertifyFlags::bundled().unwrap()).unwrap();
+
+    let baseline_env = env_of(&[("PATH", &std::env::var("PATH").unwrap_or_default())]);
+    let baseline_receipt = scratch_dir.join("receipt-source-save-baseline");
+    let baseline = execute_bevy_plan(
+        &plan,
+        &BevyExecutionConfig::new(&root, &baseline_receipt, &fake_host, &canonical_pack, 1)
+            .with_inherited_env(baseline_env),
+    )
+    .unwrap();
+    assert!(
+        baseline.outcome.all_passed(),
+        "{:?}",
+        baseline.outcome.verdicts
+    );
+    assert_eq!(baseline.group_provenance.len(), 1);
+
+    let source_save_env = env_of(&[
+        ("PATH", &std::env::var("PATH").unwrap_or_default()),
+        ("FAKE_SOURCE_SAVE", "1"),
+    ]);
+    let refused_receipt = scratch_dir.join("receipt-source-save-refused");
+    let refused = execute_bevy_plan(
+        &plan,
+        &BevyExecutionConfig::new(&root, &refused_receipt, &fake_host, &canonical_pack, 1)
+            .with_inherited_env(source_save_env),
+    )
+    .unwrap();
+    assert!(!refused.outcome.all_passed());
+    assert!(refused.group_provenance.is_empty());
+    assert_eq!(refused.outcome.verdicts.len(), 1);
+    let verdict = &refused.outcome.verdicts[0];
+    assert!(!verdict.pass, "{verdict:?}");
+    assert_eq!(verdict.host_exit, Some(0));
+    assert!(
+        verdict
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("source save")),
+        "{verdict:?}"
+    );
 }
 
 #[test]
