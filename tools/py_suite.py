@@ -348,9 +348,9 @@ def _spawn_pool(workers, start, cwd):
 
 def prepare_helpers():
     """Resolve the lock client once, then the helpers under its reservation."""
-    try:
-        from tools import gate_binary, godot, native_verifier, oracle_host, rust_helper
-    except ModuleNotFoundError:
+    if __package__:
+        from . import gate_binary, godot, native_verifier, oracle_host, rust_helper
+    else:
         import gate_binary
         import godot
         import native_verifier

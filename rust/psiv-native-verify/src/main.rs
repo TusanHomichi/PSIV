@@ -1,15 +1,18 @@
 #![forbid(unsafe_code)]
 
+use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use psiv_native_verify::certification::{HandoffMode, PDEATHSIG_SUBCOMMAND};
 use psiv_native_verify::order::OrderPaths;
 use serde_json::{Value, json};
 
 const USAGE: &str = "\
 usage: psiv-native-verify
        psiv-native-verify alarm <DIRECTORY>
+       psiv-native-verify certify [OPTIONS]
        psiv-native-verify order --source <FILE> --ordered <FILE> --route <FILE> --oracle-ram <FILE> --oracle-frames <DIR> --out <FILE>
        psiv-native-verify zema <DIRECTORY> --pack <DIR>";
 
@@ -229,7 +232,21 @@ fn run_order(args: &[String]) -> ExitCode {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let raw_args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if let Some((first, rest)) = raw_args.split_first()
+        && first == PDEATHSIG_SUBCOMMAND
+    {
+        return ExitCode::from(psiv_native_verify::certification::run_pdeathsig_trampoline(
+            rest,
+        ));
+    }
+    let Ok(args) = raw_args
+        .into_iter()
+        .map(OsString::into_string)
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return usage_error(Some("arguments to this command must be valid UTF-8"));
+    };
     match args.as_slice() {
         [] => run_native(),
         [flag] if flag == "-h" || flag == "--help" => {
@@ -237,6 +254,9 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         [mode, rest @ ..] if mode == "alarm" => run_alarm(rest),
+        [mode, rest @ ..] if mode == "certify" => ExitCode::from(
+            psiv_native_verify::certification::run_certify(rest, HandoffMode::Exec),
+        ),
         [mode, rest @ ..] if mode == "order" => run_order(rest),
         [mode, rest @ ..] if mode == "zema" => run_zema(rest),
         _ => usage_error(None),

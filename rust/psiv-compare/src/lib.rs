@@ -283,13 +283,44 @@ pub fn first_mismatch(
     Ok(left.retail()?.first_mismatch(right.retail()?, region)?)
 }
 
-/// One comparison's report line, as `tools/certify.py` reads it:
-/// `godot=WxH normalized=320x224 oracle=320x224[ region=x,y,w,h] rmse=R`.
+/// A measured error and the dimensions needed for a presentation report.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Comparison {
+    godot_width: usize,
+    godot_height: usize,
+    region: Option<Region>,
+    /// RGB root-mean-square error in the selected region.
+    pub rmse: f64,
+}
+
+impl Comparison {
+    /// Six-decimal value used by both the receipt and the command-line report.
+    #[must_use]
+    pub fn metric(&self) -> String {
+        format!("{:.6}", self.rmse)
+    }
+}
+
+impl fmt::Display for Comparison {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "godot={}x{} normalized={WIDTH}x{HEIGHT} oracle={WIDTH}x{HEIGHT}",
+            self.godot_width, self.godot_height
+        )?;
+        if let Some(region) = self.region {
+            write!(f, " region={region}")?;
+        }
+        write!(f, " rmse={}", self.metric())
+    }
+}
+
+/// Compare a Godot capture with a retail-sized reference over a region or the whole frame.
 pub fn compare(
     godot_png: &[u8],
     oracle_png: &[u8],
     region: Option<Region>,
-) -> Result<String, CompareError> {
+) -> Result<Comparison, CompareError> {
     let godot = png::decode(godot_png)?;
     let pixels = Pixels::new(&godot)?;
     let oracle = read_rgb(oracle_png)?;
@@ -300,17 +331,16 @@ pub fn compare(
         )));
     }
     let normalized = normalized(godot.width, godot.height, |index| pixels.at(index))?;
-    let (scope, error) = match region {
-        Some(region) => (
-            format!(" region={region}"),
-            region_rmse(&normalized, &oracle, region)?,
-        ),
-        None => (String::new(), rmse(&normalized, &oracle)?),
+    let rmse = match region {
+        Some(region) => region_rmse(&normalized, &oracle, region)?,
+        None => rmse(&normalized, &oracle)?,
     };
-    Ok(format!(
-        "godot={}x{} normalized={WIDTH}x{HEIGHT} oracle={}x{}{scope} rmse={error:.6}",
-        godot.width, godot.height, oracle.width, oracle.height,
-    ))
+    Ok(Comparison {
+        godot_width: godot.width,
+        godot_height: godot.height,
+        region,
+        rmse,
+    })
 }
 
 #[cfg(test)]

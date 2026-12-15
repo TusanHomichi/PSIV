@@ -22,6 +22,23 @@ pub mod order;
 pub mod run_root;
 pub mod zema;
 
+/// Run a serial Git or lock query before starting any capture workers. The
+/// Linux CLI owns its descendants and must reap those holding the query's
+/// pipes before waiting for EOF. Embedded library callers keep their own
+/// signal and child handling.
+fn preflight_output(command: &mut std::process::Command) -> std::io::Result<std::process::Output> {
+    #[cfg(target_os = "linux")]
+    if psiv_gate::supervise::is_installed() {
+        return psiv_gate::supervise::run_cancellable(command)?.ok_or_else(|| {
+            std::io::Error::other(format!(
+                "cannot start {}",
+                Path::new(command.get_program()).display()
+            ))
+        });
+    }
+    command.stdin(std::process::Stdio::null()).output()
+}
+
 /// What the staff and credits endings share: pinned oracle frames, ordered
 /// observations, exact comparisons and the verdict that records them. Each
 /// ending module holds only its pairs, inputs and per-phase state checks.

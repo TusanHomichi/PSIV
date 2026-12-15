@@ -3,57 +3,42 @@
 Local executables are explicit build prerequisites, like the campaign runner;
 prepare() provisions one, and the Python suite provisions it with the other
 Rust helpers before its workers start (tools/rust_helper.py).
-The source-text handshake rejects stale local builds; packaged overrides are
+The build-digest handshake rejects stale local builds; packaged overrides are
 explicit dependencies and need neither Cargo nor a build inside a Godot lock.
 """
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
-try:
-    from tools import rust_helper
-except ModuleNotFoundError:
+if __package__:
+    from . import rust_helper
+else:
+    # Executing a launcher through an absolute path can put another
+    # checkout's "tools" package on PYTHONPATH. Use our own siblings.
     import rust_helper
 
 ROOT = Path(__file__).resolve().parents[1]
-INPUTS = (
-    "rust/psiv-native-verify/src/alarm.rs",
-    "rust/psiv-native-verify/src/certification/flags.rs",
-    "rust/psiv-native-verify/src/certification/mod.rs",
-    "rust/psiv-native-verify/src/certification/plan.rs",
-    "rust/psiv-native-verify/src/certification/recipes.rs",
-    "rust/psiv-native-verify/src/certification/schedule.rs",
-    "rust/psiv-native-verify/src/certification/types.rs",
-    "rust/psiv-native-verify/src/certification/verify.rs",
-    "rust/psiv-native-verify/src/ending_credits.rs",
-    "rust/psiv-native-verify/src/ending_staff.rs",
-    "rust/psiv-native-verify/src/godot.rs",
-    "rust/psiv-native-verify/src/godot/command.rs",
-    "rust/psiv-native-verify/src/godot/pins.rs",
-    "rust/psiv-native-verify/src/godot/probe.rs",
-    "rust/psiv-native-verify/src/godot/resolve.rs",
-    "rust/psiv-native-verify/src/godot/version.rs",
-    "rust/psiv-native-verify/src/identity.rs",
-    "rust/psiv-native-verify/src/lib.rs",
-    "rust/psiv-native-verify/src/main.rs",
-    "rust/psiv-native-verify/src/memory_verdict.rs",
-    "rust/psiv-native-verify/src/native_rss.rs",
-    "rust/psiv-native-verify/src/native_rss/bracket.rs",
-    "rust/psiv-native-verify/src/order.rs",
-    "rust/psiv-native-verify/src/run_root.rs",
-    "rust/psiv-native-verify/src/run_root/cleanup.rs",
-    "rust/psiv-native-verify/src/run_root/create.rs",
-    "rust/psiv-native-verify/src/run_root/git_files.rs",
-    "rust/psiv-native-verify/src/run_root/prepare.rs",
-    "rust/psiv-native-verify/src/run_root/snapshot.rs",
-    "rust/psiv-native-verify/src/zema.rs",
-    "rust/psiv-native-verify/Cargo.toml",
-    "rust/Cargo.toml",
-    "rust/Cargo.lock",
-    "rust-toolchain.toml",
-    "tools/certify_flags.json",
-)
+IDENTITY_SOURCE = Path("rust/psiv-native-verify/build-inputs.txt")
+
+
+def load_inputs(root: Path = ROOT) -> tuple[str, ...]:
+    """Read the same build manifest as Cargo, without invoking Cargo."""
+    source = root / IDENTITY_SOURCE
+    if not source.exists() and not source.with_name("Cargo.toml").exists():
+        return ()  # A packaged executable may be distributed without sources.
+    names = tuple(source.read_text(encoding="utf-8").splitlines())
+    if IDENTITY_SOURCE.as_posix() not in names or names != tuple(sorted(set(names))):
+        raise ValueError(f"incomplete, duplicate or unordered build inputs in {source}")
+    for name in names:
+        if (not re.fullmatch(r"[a-zA-Z0-9._/-]+", name)
+                or any(part in ("", ".", "..") for part in name.split("/"))):
+            raise ValueError(f"invalid build input {name!r} in {source}")
+    return names
+
+
+INPUTS = load_inputs(ROOT)
 HELPER = rust_helper.Helper("psiv-native-verify", "PSIV_NATIVE_VERIFY_BINARY",
                             "Rust native verifier", INPUTS)
 

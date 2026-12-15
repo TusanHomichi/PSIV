@@ -16,9 +16,9 @@ from pathlib import Path
 import shutil
 import stat
 
-try:
-    from tools import rust_helper
-except ModuleNotFoundError:
+if __package__:
+    from . import rust_helper
+else:
     import rust_helper
 
 ROOT = Path(__file__).resolve().parents[1]

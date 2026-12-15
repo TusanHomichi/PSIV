@@ -221,13 +221,18 @@ fn the_report_line_names_the_region_and_the_error() {
     let oracle = frame();
     let godot = paint(&oracle, 10, 10, [255, 0, 0]);
     let whole = compare(&png(&godot), &png(&oracle), None).unwrap();
+    assert!(whole.rmse > 0.0);
+    let whole = whole.to_string();
     assert!(
         whole.starts_with("godot=320x224 normalized=320x224 oracle=320x224 rmse="),
         "{whole}"
     );
     assert!(!whole.ends_with("rmse=0.000000"), "{whole}");
+    let crop = compare(&png(&godot), &png(&oracle), Some(REGION)).unwrap();
+    assert_eq!(crop.rmse, 0.0);
+    assert_eq!(crop.metric(), "0.000000");
     assert_eq!(
-        compare(&png(&godot), &png(&oracle), Some(REGION)).unwrap(),
+        crop.to_string(),
         "godot=320x224 normalized=320x224 oracle=320x224 region=144,104,112,96 rmse=0.000000"
     );
     let wrong = Rgb {

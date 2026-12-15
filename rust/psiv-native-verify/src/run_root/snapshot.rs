@@ -106,8 +106,8 @@ pub(crate) fn copy_regular_file(source: &Path, target: &Path) -> Result<(), RunR
             target.display()
         )));
     }
-    drop(writer);
-    if let Err(error) = fs::set_permissions(target, src_meta.permissions()) {
+    if let Err(error) = writer.set_permissions(src_meta.permissions()) {
+        drop(writer);
         let _ = fs::remove_file(target);
         return Err(RunRootError(format!(
             "cannot set permissions on {}: {error}",
@@ -217,7 +217,9 @@ where
     }
 
     let mut stage = StageGuard::create(&canon_parent)?;
-    let hardlink_result = populate_hardlinks(&canon_source, stage.path(), &mut link_file);
+    let hardlink_result = populate_tree(&canon_source, stage.path(), &mut |src, dst| {
+        link_file(src, dst).map_err(TreePassError::Fallback)
+    });
     let link_error = match hardlink_result {
         Ok(()) => {
             finalize_stage(&mut stage, &target_phys)?;
@@ -229,7 +231,7 @@ where
     // Never mix hard links with copies in the resulting tree.
     drop(stage);
     let mut copy_stage = StageGuard::create(&canon_parent)?;
-    populate_copies(&canon_source, copy_stage.path())
+    populate_tree(&canon_source, copy_stage.path(), &mut copy_regular_file)
         .and_then(|()| finalize_stage(&mut copy_stage, &target_phys))
         .map_err(|error| {
             RunRootError(format!(
@@ -281,64 +283,20 @@ enum TreePassError {
     Fatal(RunRootError),
 }
 
-fn populate_hardlinks<F>(
-    src_dir: &Path,
-    dst_dir: &Path,
-    link_file: &mut F,
-) -> Result<(), TreePassError>
-where
-    F: FnMut(&Path, &Path) -> io::Result<()>,
-{
-    let entries = fs::read_dir(src_dir).map_err(|error| {
-        TreePassError::Fatal(RunRootError(format!(
-            "cannot list {}: {error}",
-            src_dir.display()
-        )))
-    })?;
-    for entry in entries {
-        let entry = entry.map_err(|error| {
-            TreePassError::Fatal(RunRootError(format!(
-                "cannot read {}: {error}",
-                src_dir.display()
-            )))
-        })?;
-        let file_type = entry.file_type().map_err(|error| {
-            TreePassError::Fatal(RunRootError(format!(
-                "cannot inspect {}: {error}",
-                entry.path().display()
-            )))
-        })?;
-        let src_child = entry.path();
-        let dst_child = dst_dir.join(entry.file_name());
-        if file_type.is_symlink() {
-            return Err(TreePassError::Fatal(RunRootError(format!(
-                "refusing symbolic link inside pack tree: {}",
-                src_child.display()
-            ))));
-        }
-        if file_type.is_dir() {
-            fs::create_dir(&dst_child).map_err(|error| {
-                TreePassError::Fatal(RunRootError(format!(
-                    "cannot create {}: {error}",
-                    dst_child.display()
-                )))
-            })?;
-            populate_hardlinks(&src_child, &dst_child, link_file)?;
-        } else if file_type.is_file() {
-            if let Err(error) = link_file(&src_child, &dst_child) {
-                return Err(TreePassError::Fallback(error));
-            }
-        } else {
-            return Err(TreePassError::Fatal(RunRootError(format!(
-                "refusing non-regular entry inside pack tree: {}",
-                src_child.display()
-            ))));
-        }
+impl From<RunRootError> for TreePassError {
+    fn from(error: RunRootError) -> Self {
+        Self::Fatal(error)
     }
-    Ok(())
 }
 
-fn populate_copies(src_dir: &Path, dst_dir: &Path) -> Result<(), RunRootError> {
+/// Apply identical directory and entry checks during both passes. Staging
+/// directories stay writable even for a frozen source, so a failed attempt
+/// can be removed without touching the permissions of any linked file.
+fn populate_tree<E: From<RunRootError>>(
+    src_dir: &Path,
+    dst_dir: &Path,
+    put: &mut impl FnMut(&Path, &Path) -> Result<(), E>,
+) -> Result<(), E> {
     let entries = fs::read_dir(src_dir)
         .map_err(|error| RunRootError(format!("cannot list {}: {error}", src_dir.display())))?;
     for entry in entries {
@@ -356,20 +314,22 @@ fn populate_copies(src_dir: &Path, dst_dir: &Path) -> Result<(), RunRootError> {
             return Err(RunRootError(format!(
                 "refusing symbolic link inside pack tree: {}",
                 src_child.display()
-            )));
+            ))
+            .into());
         }
         if file_type.is_dir() {
             fs::create_dir(&dst_child).map_err(|error| {
                 RunRootError(format!("cannot create {}: {error}", dst_child.display()))
             })?;
-            populate_copies(&src_child, &dst_child)?;
+            populate_tree(&src_child, &dst_child, put)?;
         } else if file_type.is_file() {
-            copy_regular_file(&src_child, &dst_child)?;
+            put(&src_child, &dst_child)?;
         } else {
             return Err(RunRootError(format!(
                 "refusing non-regular entry inside pack tree: {}",
                 src_child.display()
-            )));
+            ))
+            .into());
         }
     }
     Ok(())

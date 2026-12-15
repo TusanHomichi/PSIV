@@ -30,6 +30,7 @@ struct Audit<'a> {
     root_canon: PathBuf,
     keyed: &'a [&'a str],
     findings: BTreeSet<String>,
+    inputs: BTreeSet<String>,
 }
 
 impl<'a> Audit<'a> {
@@ -39,6 +40,7 @@ impl<'a> Audit<'a> {
             root_canon: fs::canonicalize(root).unwrap(),
             keyed,
             findings: BTreeSet::new(),
+            inputs: BTreeSet::new(),
         }
     }
 
@@ -86,6 +88,7 @@ impl<'a> Audit<'a> {
                     .insert(format!("{rel_file}: {target} (unresolved)"));
             }
             Ok(resolved) => {
+                self.inputs.insert(self.rel_display(&resolved));
                 if !self.is_keyed(&resolved) {
                     self.findings.insert(format!("{rel_file}: {target}"));
                 }
@@ -139,6 +142,7 @@ impl<'a> Audit<'a> {
                     if is_test_only(&ast.attrs) {
                         continue;
                     }
+                    self.inputs.insert(self.rel_display(&canon));
                     let mut scanner = FileScanner {
                         audit: self,
                         crate_canon: &crate_canon,
@@ -502,11 +506,24 @@ pub(super) fn find_unkeyed_embeds_from_targets(
     crate_targets: &[(PathBuf, Vec<PathBuf>)],
     keyed: &[&str],
 ) -> Vec<String> {
+    production_inputs(root, crate_targets, keyed).1
+}
+
+/// Return the files reached from production targets and all audit findings.
+/// A library dependency contributes no standalone binary or test targets.
+pub(super) fn production_inputs(
+    root: &Path,
+    crate_targets: &[(PathBuf, Vec<PathBuf>)],
+    keyed: &[&str],
+) -> (BTreeSet<String>, Vec<String>) {
     let mut audit = Audit::new(root, keyed);
     for (crate_dir, roots) in crate_targets {
+        audit
+            .inputs
+            .insert(audit.rel_display(&crate_dir.join("Cargo.toml")));
         audit.scan_crate(crate_dir, roots.clone());
     }
-    audit.findings.into_iter().collect()
+    (audit.inputs, audit.findings.into_iter().collect())
 }
 
 pub(super) fn production_targets_for(pkg: &Value, include_bins: bool) -> Vec<PathBuf> {

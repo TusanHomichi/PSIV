@@ -46,10 +46,10 @@ import subprocess
 import sys
 import time
 
-try:  # imported as `tools.verify_native_route` by tests
-    from tools import verify_native_tape
-    from tools.godot import GodotError, create_run_root
-except ModuleNotFoundError:  # direct `python3 tools/verify_native_route.py`
+if __package__:
+    from . import verify_native_tape
+    from .godot import GodotError, create_run_root
+else:
     import verify_native_tape
     from godot import GodotError, create_run_root
 

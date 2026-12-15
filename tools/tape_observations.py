@@ -4,9 +4,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-try:
-    from tools.native_verifier import verify
-except ModuleNotFoundError:
+if __package__:
+    from .native_verifier import verify
+else:
     from native_verifier import verify
 
 

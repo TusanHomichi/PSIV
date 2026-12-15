@@ -1,5 +1,5 @@
-//! AST-based production-embed audit for `psiv-pack` and its non-dev workspace
-//! dependencies (PSIV #887, #888).
+//! AST-based production input audit for `psiv-pack`, `psiv-native-verify`
+//! and their non-dev workspace dependencies (PSIV #887, #888).
 //!
 //! Replaces the ad hoc regexes (`strip_cfg_test`, `production_files`,
 //! `find_unkeyed_embeds`) with `syn::parse_file`, `syn::visit::Visit`, and
@@ -64,11 +64,7 @@ fn write_file(root: &Path, rel: &str, content: &str) {
     fs::write(path, content).unwrap();
 }
 
-#[test]
-fn embed_every_embedded_file_is_keyed() {
-    let root = repo_root();
-    let pack = ENTRIES.iter().find(|e| e.name == "runtime-pack").unwrap();
-
+fn production_targets(root: &Path, package: &str) -> Vec<(PathBuf, Vec<PathBuf>)> {
     let output = Command::new("cargo")
         .args([
             "metadata",
@@ -80,7 +76,7 @@ fn embed_every_embedded_file_is_keyed() {
             "--manifest-path",
             "rust/Cargo.toml",
         ])
-        .current_dir(&root)
+        .current_dir(root)
         .output()
         .expect("cargo metadata");
     assert!(
@@ -96,8 +92,8 @@ fn embed_every_embedded_file_is_keyed() {
         packages.insert(dir, pkg);
     }
 
-    let pack_dir = fs::canonicalize(root.join("rust/psiv-pack")).unwrap();
-    let mut pending = vec![pack_dir.clone()];
+    let start = fs::canonicalize(root.join("rust").join(package)).unwrap();
+    let mut pending = vec![start.clone()];
     let mut reached = BTreeSet::new();
     while let Some(path) = pending.pop() {
         if !reached.insert(path.clone()) {
@@ -113,17 +109,52 @@ fn embed_every_embedded_file_is_keyed() {
         }
     }
 
-    let root_canon = fs::canonicalize(&root).unwrap();
-    let crate_targets: Vec<(PathBuf, Vec<PathBuf>)> = reached
-        .iter()
-        .map(|dir| {
-            let roots = production_targets_for(packages[dir], *dir == pack_dir);
-            (dir.clone(), roots)
-        })
-        .collect();
-    let crates: Vec<String> = reached
+    reached
         .into_iter()
-        .map(|p| {
+        .map(|dir| {
+            let roots = production_targets_for(packages[&dir], dir == start);
+            (dir, roots)
+        })
+        .collect()
+}
+
+#[test]
+fn verifier_manifest_matches_production_modules_and_embeds() {
+    let root = repo_root();
+    let targets = production_targets(&root, "psiv-native-verify");
+    let manifest =
+        fs::read_to_string(root.join("rust/psiv-native-verify/build-inputs.txt")).unwrap();
+    let keys: Vec<_> = manifest.lines().collect();
+    let (mut expected, findings) = audit::production_inputs(&root, &targets, &keys);
+    // The only generated file is the output of the verifier's own build
+    // script. Every source used to construct it must be in the manifest.
+    let generated = r#"concat!(env!("OUT_DIR"), "/identity.json")"#.parse().unwrap();
+    assert_eq!(
+        findings,
+        [format!(
+            "rust/psiv-native-verify/src/identity.rs: dynamic include_str!({})",
+            cfg::preview_tokens(&generated)
+        )]
+    );
+    expected
+        .extend(["rust/Cargo.toml", "rust/Cargo.lock", "rust-toolchain.toml"].map(String::from));
+    let actual: BTreeSet<_> = keys.into_iter().map(String::from).collect();
+    assert_eq!(
+        expected.symmetric_difference(&actual).collect::<Vec<_>>(),
+        Vec::<&String>::new(),
+        "update build-inputs.txt for the verifier's production dependency graph"
+    );
+}
+
+#[test]
+fn embed_every_embedded_file_is_keyed() {
+    let root = repo_root();
+    let pack = ENTRIES.iter().find(|e| e.name == "runtime-pack").unwrap();
+    let root_canon = fs::canonicalize(&root).unwrap();
+    let crate_targets = production_targets(&root, "psiv-pack");
+    let crates: Vec<String> = crate_targets
+        .iter()
+        .map(|(p, _)| {
             p.strip_prefix(&root_canon)
                 .unwrap()
                 .to_string_lossy()

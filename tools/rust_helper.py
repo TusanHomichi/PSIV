@@ -33,10 +33,12 @@ from __future__ import annotations
 from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import lru_cache
+import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 
 #: The helpers' own target, under the Cargo target directory.
 HELPER_TARGET = "rust-helpers"
@@ -90,8 +92,8 @@ def scene_scope(root: Path) -> tuple[dict, ...]:
 
 
 def source_inputs(root: Path, names) -> dict[str, str]:
-    """The text of each input a helper declares itself current against."""
-    return {name: (root / name).read_text(encoding="utf-8") for name in names}
+    """SHA-256 of each input, including its original bytes and line endings."""
+    return {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in names}
 
 
 def target_dir(root: Path) -> Path:
@@ -160,11 +162,12 @@ def resolve(helper: Helper, root: Path, workspace: Path | None = None) -> Path |
                  if current(binary, expected, helper.what)), None)
 
 
-def _cargo_build(args, targets, what: str) -> dict[str, Path]:
+def _cargo_build(args, targets, what: str, build_dir: str | None) -> dict[str, Path]:
     """`cargo build <args> --message-format=json`; returns the last executable
     Cargo reports for each target named in `targets`."""
+    env = dict(os.environ, CARGO_BUILD_BUILD_DIR=build_dir) if build_dir else None
     built = subprocess.run(["cargo", "build", *args, "--message-format=json"],
-                           capture_output=True, text=True, check=False)
+                           env=env, capture_output=True, text=True, check=False)
     if built.returncode:
         raise ValueError(f"cannot build {what} (cargo exit {built.returncode}): "
                          + built.stderr.strip())
@@ -192,9 +195,9 @@ def built_executables(stdout: str, targets, what: str) -> dict[str, Path]:
 
 def _build_reservation(root: Path):
     """The build-class heavy-run reservation; a no-op under the gate's exclusive hold."""
-    try:
-        from tools.heavy_lock import BUILD, heavy_lock_path, hold_heavy_lock
-    except ModuleNotFoundError:
+    if __package__:
+        from .heavy_lock import BUILD, heavy_lock_path, hold_heavy_lock
+    else:
         from heavy_lock import BUILD, heavy_lock_path, hold_heavy_lock
     return hold_heavy_lock(heavy_lock_path(root), lock_class=BUILD)
 
@@ -241,9 +244,22 @@ def _build(root: Path, helpers, workspace: Path | None, what: str) -> dict[str, 
                                  capture_output=True, text=True, check=False)
         if cleaned.returncode:
             raise ValueError(f"cannot clean stale {what}: " + cleaned.stderr.strip())
-    built = _cargo_build(["--quiet", "--locked", "--manifest-path", manifest, "--target-dir",
-                          target, *_packages(missing)],
-                         [helper.bin_name for helper in missing], what)
+    # A build script can hash new source while Cargo links a dependency
+    # left by an earlier checkout with newer timestamps. Keep the published
+    # binaries in the helper target, but start any identity-bearing build
+    # with empty intermediates. This also covers a missing executable with
+    # retained objects after a partial build.
+    if any(helper.inputs for helper in missing):
+        # Cargo must create the target itself to mark it as a managed cache.
+        parent = Path(target).parent
+        objects = tempfile.TemporaryDirectory(
+            prefix="helper-objects-", dir=parent if parent.is_dir() else None)
+    else:
+        objects = nullcontext()
+    with objects as build_dir:
+        built = _cargo_build(["--quiet", "--locked", "--manifest-path", manifest, "--target-dir",
+                              target, *_packages(missing)],
+                             [helper.bin_name for helper in missing], what, build_dir)
     for helper in missing:
         binary = found[helper.override] = built[helper.bin_name]
         if helper.inputs and not current(binary, source_inputs(root, helper.inputs), helper.what):

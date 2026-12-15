@@ -89,7 +89,8 @@ class Observations(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import patch
         from tools import native_verifier
-        for initial, configured in itertools.product(('cold', 'stale', 'workspace-stale'), (False, True)):
+        for initial, configured in itertools.product(
+                ('cold', 'stale', 'workspace-stale', 'retained-library'), (False, True)):
             with self.subTest(initial=initial, configured=configured), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 expected = {}
@@ -97,7 +98,7 @@ class Observations(unittest.TestCase):
                     path = root / name
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text('current source')
-                    expected[name] = 'current source'
+                    expected[name] = hashlib.sha256(b'current source').hexdigest()
                 target = root / ('configured-target' if configured else 'rust/target')
                 environment = {'CARGO_TARGET_DIR': str(target)} if configured else {}
                 workspace_test = target / 'debug/deps/workspace-test'
@@ -111,6 +112,10 @@ class Observations(unittest.TestCase):
                 binary.parent.mkdir(parents=True)
                 if initial == 'stale':
                     binary.touch()
+                if initial == 'retained-library':
+                    library = private_target / 'debug/build/linked/old.rlib'
+                    library.parent.mkdir(parents=True)
+                    library.write_bytes(b'old code with restored source timestamp')
                 fresh = False
                 def build(command, **kwargs):
                     nonlocal fresh
@@ -124,6 +129,12 @@ class Observations(unittest.TestCase):
                         return SimpleNamespace(returncode=0, stderr='', stdout='')
                     self.assertEqual(command[:3], ['cargo', 'build', '--quiet'])
                     self.assertIn('psiv-native-verify', command)
+                    # The verifier records source hashes independent of the
+                    # objects Cargo links. Even a missing verifier may have
+                    # left a dependency built from another checkout.
+                    intermediates = Path(kwargs['env']['CARGO_BUILD_BUILD_DIR'])
+                    self.assertEqual(intermediates.parent, target)
+                    self.assertEqual(list(intermediates.iterdir()), [])
                     fresh = True
                     binary.touch()
                     return SimpleNamespace(returncode=0, stderr='', stdout=json.dumps({
@@ -136,7 +147,7 @@ class Observations(unittest.TestCase):
                         patch('tools.heavy_lock.heavy_lock_path', return_value=root / 'lock'), \
                         patch('tools.heavy_lock.hold_heavy_lock', return_value=contextlib.nullcontext()):
                     self.assertEqual(native_verifier.prepare(), binary)
-                    expected_calls = 1 if initial == 'cold' else 2
+                    expected_calls = 2 if initial in ('stale', 'workspace-stale') else 1
                     self.assertEqual(cargo.call_count, expected_calls)
                     self.assertEqual(native_verifier.prepare(), binary)
                     self.assertEqual(cargo.call_count, expected_calls)  # no second build

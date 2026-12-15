@@ -2,12 +2,20 @@
 //!
 //! Hermetic: no Godot, no Xvfb, no oracle host, and no local game assets.
 
+mod cli;
+mod display_and_workers;
+mod execution;
 mod grouping;
+mod oracle_host;
 mod pairs;
 mod plan_contract;
 #[expect(dead_code, reason = "shared run-root test fixture")]
 #[path = "../run_root_common/mod.rs"]
 mod run_root_common;
+#[cfg(target_os = "linux")]
+mod self_contained_admission;
+#[cfg(target_os = "linux")]
+mod signals;
 mod verify;
 
 use std::collections::BTreeMap;
@@ -134,4 +142,22 @@ pub(crate) fn env_of(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
 pub(crate) fn pair_named(name: &str) -> &'static Pair<'static> {
     psiv_native_verify::certification::find_pair(psiv_native_verify::certification::PAIRS, name)
         .unwrap_or_else(|| panic!("missing pair {name}"))
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn psiv_gate_lock_helper() {
+    signals::run_gate_lock_helper_if_requested();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn synthetic_certify_capture_helper() {
+    signals::run_capture_helper_if_requested();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn detached_orphan_helper() {
+    signals::run_detached_orphan_helper_if_requested();
 }

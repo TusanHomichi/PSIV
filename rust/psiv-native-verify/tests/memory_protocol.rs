@@ -51,44 +51,30 @@ fn identity_matches_current_build_input_contents() {
     assert_eq!(library_id, native_id);
 
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for (name, contents) in library_id.as_object().expect("build identity") {
-        assert_eq!(
-            contents.as_str().expect("source text"),
-            std::fs::read_to_string(root.join(name)).expect("current build input"),
-            "{name}"
-        );
+    let inputs = library_id.as_object().expect("build identity");
+    let manifest = include_str!("../build-inputs.txt");
+    assert!(inputs.keys().map(String::as_str).eq(manifest.lines()));
+    for (name, digest) in inputs {
+        let bytes = std::fs::read(root.join(name)).expect("current build input");
+        assert_eq!(digest, &psiv_native_verify::sha256(&bytes), "{name}");
     }
-    let mut expected = std::collections::BTreeSet::from([
-        root.join("rust/Cargo.toml"),
-        root.join("rust/Cargo.lock"),
-        root.join("rust-toolchain.toml"),
-        root.join("rust/psiv-native-verify/Cargo.toml"),
-        root.join("tools/certify_flags.json"),
-    ]);
-    let mut pending = vec![root.join("rust/psiv-native-verify/src")];
-    while let Some(dir) = pending.pop() {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                pending.push(path);
-            } else if path.extension().is_some_and(|ext| ext == "rs")
-                && path.file_name().unwrap() != "tests.rs"
-            {
-                expected.insert(path);
-            }
-        }
+    // The full production module graph and embeds are checked in psiv-gate's
+    // production_embeds suite. These direct controls run on every platform.
+    for name in [
+        "rust/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust-toolchain.toml",
+        "rust/psiv-native-verify/Cargo.toml",
+        "rust/psiv-native-verify/build.rs",
+        "rust/psiv-native-verify/build-inputs.txt",
+        "tools/certify_flags.json",
+        "rust/psiv-compare/src/lib.rs",
+        "rust/psiv-gate/src/supervise.rs",
+        "rust/psiv-exit-leaks/src/lib.rs",
+        "rust/psiv-oracle/src/host_binary/launch.rs",
+    ] {
+        assert!(inputs.contains_key(name), "missing {name}");
     }
-    let inputs = library_id
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(|name| root.join(name))
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(
-        inputs, expected,
-        "verifier identity must cover exactly its production build inputs"
-    );
-
     // Retired JSON operations are refused by the stdin bridge.
     for retired in [
         br#"{"operation":"prepare"}"#.as_slice(),
