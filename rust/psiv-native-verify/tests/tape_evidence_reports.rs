@@ -2,8 +2,7 @@
 //! checkpoints, observation wrappers, and `TapeReceipt` projection/verdicts
 //! (`psiv_native_verify::tape::evidence`, `#887`).
 //!
-//! Old Python test mapping (`tests/test_verify_native_tape.py` and
-//! `tests/test_verify_native_route.py::DriverCheckpoints`):
+//! Python counterparts in `tests/test_verify_native_tape.py`
 //! - `NativeReport::test_a_truncated_report_names_the_file_and_the_log`
 //!   -> [`truncated_report_names_the_file_and_the_log`]
 //! - `DriverCheckpoints::test_every_checkpoint_must_be_reached_and_match`

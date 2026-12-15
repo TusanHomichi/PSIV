@@ -8,8 +8,10 @@ explicit dependencies and need neither Cargo nor a build inside a Godot lock.
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 if __package__:
@@ -91,6 +93,32 @@ def git_info(root):
 def prepare():
     """Provision once before suite workers; verification itself never compiles."""
     return rust_helper.provision(ROOT, [HELPER])[HELPER.override]
+
+
+def launch(*command: str, argv=None) -> int:
+    """Replace this process with a verifier from the launcher's checkout.
+
+    Relative inputs stay relative to the caller. The checkout supplies the
+    default pack and tools, even if the script was invoked by absolute path.
+    The verifier takes its own reservations after provisioning completes.
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not any(arg == "--root" or arg.startswith("--root=") for arg in args):
+        args[:0] = ["--root", os.fspath(ROOT)]
+    try:
+        override = os.environ.get(HELPER.override)
+        if override is not None and not override.strip():
+            raise ValueError(f"{HELPER.override} must name an executable file")
+        binary = prepare().absolute()
+        if not binary.is_file() or not os.access(binary, os.X_OK):
+            origin = HELPER.override if override is not None else HELPER.what
+            raise ValueError(f"{origin} is not an executable file: {binary}")
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.execv(os.fspath(binary), [os.fspath(binary), *command, *args])
+    except (OSError, ValueError) as error:
+        print(f"psiv-native-verify {' '.join(command)}: {error}", file=sys.stderr)
+        return 2
 
 
 def verify(request: dict):
