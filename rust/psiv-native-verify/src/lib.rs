@@ -1,6 +1,7 @@
 //! Native observation contracts, standalone presentation verifiers (BioPlant
-//! alarm, BioPlant ORDER, Zema), recorded state validation, file identity, and
-//! memory verdict calculations and run-root snapshots.
+//! alarm, BioPlant ORDER, Zema), recorded state validation, file identity,
+//! memory verdict calculations, run-root snapshots, Godot resolution, and
+//! certified presentation plans.
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeSet;
@@ -10,8 +11,10 @@ pub use kit_oracle::sha256;
 use serde_json::{Value, json};
 
 pub mod alarm;
+pub mod certification;
 pub mod ending_credits;
 pub mod ending_staff;
+pub mod godot;
 pub mod identity;
 pub mod memory_verdict;
 pub mod native_rss;
@@ -431,6 +434,22 @@ pub(crate) fn require(ok: bool, message: &str) -> Result<()> {
     if ok { Ok(()) } else { Err(message.into()) }
 }
 
+/// True when `text` is exactly `expected_len` lowercase ASCII hex characters.
+pub(crate) const fn is_lowercase_hex(text: &str, expected_len: usize) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.len() != expected_len {
+        return false;
+    }
+    let mut index = 0;
+    while index < expected_len {
+        if !matches!(bytes[index], b'0'..=b'9' | b'a'..=b'f') {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 /// Validate the manifest before paths or frame addresses reach Godot.
 pub fn requests(input: &Value, tape_sha256: Option<&str>) -> Result<Value> {
     let entries = if let Some(obj) = input.as_object() {
@@ -438,11 +457,7 @@ pub fn requests(input: &Value, tape_sha256: Option<&str>) -> Result<Value> {
         require(
             obj.len() == 2
                 && obj.contains_key("requests")
-                && hash.is_some_and(|s| {
-                    s.len() == 64
-                        && s.bytes()
-                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                })
+                && hash.is_some_and(|s| is_lowercase_hex(s, 64))
                 && hash == tape_sha256,
             "observation manifest does not name this tape SHA-256",
         )?;
@@ -678,6 +693,8 @@ pub fn exchange(request: &Value) -> Result<Value> {
                 native_rss::exchange(rest, request)
             } else if let Some(rest) = operation.strip_prefix("run-root-") {
                 run_root_bridge::exchange(rest, request)
+            } else if let Some(rest) = operation.strip_prefix("certification") {
+                certification::exchange(rest, request)
             } else {
                 Err("unknown native verification operation".into())
             }

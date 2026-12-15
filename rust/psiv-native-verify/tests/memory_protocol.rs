@@ -63,6 +63,7 @@ fn identity_matches_current_build_input_contents() {
         root.join("rust/Cargo.lock"),
         root.join("rust-toolchain.toml"),
         root.join("rust/psiv-native-verify/Cargo.toml"),
+        root.join("tools/certify_flags.json"),
     ]);
     let mut pending = vec![root.join("rust/psiv-native-verify/src")];
     while let Some(dir) = pending.pop() {
