@@ -20,8 +20,7 @@ use crate::tape::evidence::{
 
 pub use psiv_runtime::tape::fnv1a64;
 
-/// Receipt schema version emitted by `verify_native_route.py` and
-/// `psiv-native-verify route`.
+/// Receipt schema version emitted by `psiv-native-verify route`.
 pub const RECEIPT_VERSION: u32 = 1;
 
 /// The run directory cannot be verified; nothing was replayed.
@@ -138,8 +137,6 @@ fn round_digits(value: f64, digits: usize) -> f64 {
 /// Load `<run_dir>/report.json`, verify chapter frame sums and FNV-1a 64
 /// hashes of every selected chapter save up to `until` (all chapters by
 /// default).
-///
-/// Mirrors `tools/verify_native_route.py::load_chapters`.
 pub fn load_chapters(run_dir: &Path, until: Option<&str>) -> Result<LoadedRun, RouteError> {
     let report_path = run_dir.join("report.json");
     let bytes = read_input(&report_path, "campaign report")
@@ -372,7 +369,7 @@ impl ChapterReceipt {
 }
 
 /// Build one [`ChapterReceipt`] per chapter from the native report's
-/// `checkpoints` array, matching `tools/verify_native_route.py::chapter_receipts`.
+/// `checkpoints` array.
 #[must_use]
 pub fn chapter_receipts(chapters: &[ChapterRecord], native: Option<&Value>) -> Vec<ChapterReceipt> {
     let mut reached: BTreeMap<&str, &Value> = BTreeMap::new();
@@ -463,8 +460,7 @@ pub fn chapter_receipts(chapters: &[ChapterRecord], native: Option<&Value>) -> V
     receipts
 }
 
-/// Format the Markdown summary table matching
-/// `tools/verify_native_route.py::summary_table`.
+/// Format the Markdown summary table for the chapter receipts.
 #[must_use]
 pub fn summary_table(receipts: &[ChapterReceipt]) -> String {
     let mut lines = Vec::with_capacity(receipts.len() + 2);

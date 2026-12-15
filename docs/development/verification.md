@@ -420,7 +420,7 @@ The gate does not cover:
   them yields a partial gate, and the receipt's `missing_inputs` says which;
 - native Godot drivers (`tools/native/native_*.gd`,
   `tools/native/verify_native_*.py`, `tools/verify_native_tape.py`,
-  `tools/verify_native_route.py`) and anything visual: their ledgers own those
+  `psiv-native-verify route` via `tools/verify_native_route.py`) and anything visual: their ledgers own those
   runs;
 - cartridge comparisons: `./oracle/verify.sh` (fast) and `--full` are separate
   lanes, described in the [oracle guide](../../oracle/README.md).

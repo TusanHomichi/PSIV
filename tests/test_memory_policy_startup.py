@@ -361,17 +361,34 @@ class StartupTests(unittest.TestCase):
                     self.assertEqual(memory_policy._resolve(root), built)
                 self.assertEqual(len([c for c in commands if c[:2] == ["cargo", "build"]]), 1)
 
-    def test_tape_and_route_prepare_before_their_godot_hold(self):
+    def test_route_provisions_the_verifier_before_handing_off_admission(self):
+        for options in ([], ["--rss-bound-mb", "8"]):
+            events = []
+
+            def prepare():
+                events.append("prepare")
+                return Path(sys.executable)
+
+            def handoff(binary, args):
+                events.append("exec")
+                self.assertEqual(args[1:4], ["route", "--root", str(native_verifier.ROOT)])
+                self.assertEqual(args[4:], arguments)
+                raise SystemExit(0)
+
+            arguments = ["--run-dir", "unused", "--out", "unused", *options]
+            with self.subTest(options=options), \
+                    mock.patch.object(native_verifier, "prepare", side_effect=prepare), \
+                    mock.patch("os.execv", side_effect=handoff), self.assertRaises(SystemExit):
+                verify_native_route.main(arguments)
+            self.assertEqual(events, ["prepare", "exec"])
+
+    def test_tape_prepares_before_its_godot_hold(self):
         for module, operation, argv, hook in (
             (verify_native_tape, "replay", ["--tape", "unused", "--out", "unused", "--rss-bound-mb", "8"],
              "prepare_memory_policy"),
             (verify_native_tape, "replay", ["--tape", "unused", "--out", "unused", "--rss-probe-save", "unused"],
              "prepare_memory_policy"),
-            (verify_native_route, "verify_route", ["--run-dir", "unused", "--out", "unused", "--rss-bound-mb", "8"],
-             "prepare_memory_policy"),
             (verify_native_tape, "replay", ["--tape", "unused", "--out", "unused"],
-             "prepare_native_verifier"),
-            (verify_native_route, "verify_route", ["--run-dir", "unused", "--out", "unused"],
              "prepare_native_verifier"),
         ):
             events = []

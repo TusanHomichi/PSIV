@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 
 use psiv_native_verify::route::fnv1a64;
 use psiv_native_verify::run_root::sha256_file;
@@ -287,4 +288,131 @@ fn missing_campaign_bin_is_refused_and_failed_cutter_is_reported() {
     assert_eq!(summary["pass"], json!(false));
     assert_eq!(summary["chapters"][0]["error"], json!("no save"));
     assert_eq!(summary["chapters"][0]["pass"], json!(false));
+}
+
+fn logged_field(inv_log: &Path, key: &str) -> Vec<String> {
+    let prefix = format!("{key}=");
+    fs::read_to_string(inv_log)
+        .expect("read invocation log")
+        .lines()
+        .map(|line| {
+            line.split('|')
+                .find_map(|part| part.strip_prefix(&prefix))
+                .unwrap_or_else(|| panic!("missing {prefix} in {line:?}"))
+                .to_owned()
+        })
+        .collect()
+}
+
+/// The second chapter uses different bytes. All three probes must still
+/// pass locally, so only the cross-chapter provenance check can reject them.
+fn verify_replaced_input(
+    fixture: &RouteFixture,
+    kind: &str,
+    original: &Path,
+    alternate: &Path,
+) -> serde_json::Value {
+    let library = sha256_file(&fixture.checkout.library).unwrap();
+    let pack = pack_manifest_sha256(&fixture.pack).unwrap();
+    let alt = sha256_file(alternate).unwrap();
+    assert_ne!(sha256_file(original).unwrap(), alt);
+    let inv_log = fixture.checkout.dir.join("godot-substitution.log");
+    let (res, out) = fixture.run_route(
+        "out-substitution",
+        &[
+            "--continue-probes",
+            "--campaign-bin",
+            fixture.campaign_bin.to_str().unwrap(),
+        ],
+        &[
+            ("FAKE_GODOT_INVOCATION_LOG", inv_log.display().to_string()),
+            ("FAKE_CAMPAIGN_SWAP", kind.to_owned()),
+            ("FAKE_CAMPAIGN_SWAP_ALT", alternate.display().to_string()),
+            ("FAKE_CAMPAIGN_SWAP_RESTORE", original.display().to_string()),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&res.stdout);
+    let stderr = String::from_utf8_lossy(&res.stderr);
+    assert_eq!(
+        res.status.code(),
+        Some(1),
+        "stdout={stdout}\nstderr={stderr}"
+    );
+    assert!(
+        stdout.contains(
+            "native route: CONTINUE probes FAIL; 3/3 chapter saves load and re-encode identically;"
+        ),
+        "stdout={stdout}"
+    );
+    assert_lock_released(&fixture.lock_file);
+
+    let summary = read_json(&out.join("continue-summary.json"));
+    assert_eq!(summary["pass"], false);
+    assert_eq!(summary["one_library"], kind != "library");
+    assert_eq!(summary["one_pack"], kind != "pack");
+    assert_eq!(summary["library_sha256"], library);
+    assert_eq!(summary["pack_sha256"], pack);
+    let chapters = summary["chapters"].as_array().unwrap();
+    assert_eq!(chapters.len(), 3);
+    for chapter in chapters {
+        assert_eq!(chapter["pass"], true);
+        assert_eq!(chapter["source_unchanged"], true);
+    }
+    // Check exactly what each process opened, independently of the summary.
+    for (field, log_key, original) in [
+        ("library", "lib_sha", library.as_str()),
+        ("pack", "pack_sha", pack.as_str()),
+    ] {
+        let middle = if kind == field {
+            alt.as_str()
+        } else {
+            original
+        };
+        let expected = [original, middle, original];
+        assert_eq!(logged_field(&inv_log, log_key), expected);
+        let key = format!("{field}_sha256");
+        for (chapter, hash) in chapters.iter().zip(expected) {
+            assert_eq!(chapter[&key], hash);
+        }
+    }
+
+    assert_eq!(sha256_file(&fixture.checkout.library).unwrap(), library);
+    assert_eq!(pack_manifest_sha256(&fixture.pack).unwrap(), pack);
+    assert_eq!(sorted_names(&out.join("run-root")), vec!["run-root.json"]);
+    let probe = read_json(&out.join("continue/01-holt/native/receipt.json"));
+    assert_eq!(probe["pass"], true);
+    assert_eq!(probe["run_root"][format!("{kind}_sha256")], alt);
+    probe
+}
+
+#[test]
+fn negative_control_probe_using_different_actual_extension_fails_cli() {
+    let fixture = RouteFixture::new("route-continue-diff-lib-cli");
+    let alternate = fixture.checkout.dir.join("alt-libpsiv_godot.so");
+    let mut bytes = fs::read(&fixture.checkout.library).unwrap();
+    bytes.extend_from_slice(b"ALT-PROBE-LIB-OVERLAY");
+    fs::write(&alternate, &bytes).unwrap();
+    fs::set_permissions(&alternate, fs::Permissions::from_mode(0o755)).unwrap();
+    let probe = verify_replaced_input(&fixture, "library", &fixture.checkout.library, &alternate);
+    let hash = sha256(&bytes);
+    assert_eq!(probe["mapped_library_matches_preflight"], true);
+    assert_eq!(probe["code_identity_before"]["extension"]["sha256"], hash);
+    assert_eq!(probe["code_identity_after"]["extension"]["sha256"], hash);
+}
+
+#[test]
+fn negative_control_probe_using_different_actual_pack_fails_cli() {
+    let fixture = RouteFixture::new("route-continue-diff-pack-cli");
+    let alternate = fixture.checkout.dir.join("alt-manifest.json");
+    let bytes = b"{\"pack\":\"different-probe-pack\"}\n";
+    fs::write(&alternate, bytes).unwrap();
+    let probe = verify_replaced_input(
+        &fixture,
+        "pack",
+        &fixture.pack.join("manifest.json"),
+        &alternate,
+    );
+    let hash = sha256(bytes);
+    assert_eq!(probe["pack_manifest_sha256_before"], hash);
+    assert_eq!(probe["pack_manifest_sha256"], hash);
 }

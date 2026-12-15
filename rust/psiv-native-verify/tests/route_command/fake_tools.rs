@@ -329,13 +329,28 @@ pub(crate) fn run_fake_godot_helper_if_requested() {
             .expect("open invocation log");
         let pack = std::env::var("PSIV_RUNTIME_PACK").unwrap_or_default();
         let src = std::env::var("PSIV_TAPE_SOURCE_SAVE").unwrap_or_default();
-        let lib = project
+        let lib_path = project
             .as_ref()
             .and_then(|p| p.parent())
-            .map(|p| p.join("rust/target/debug/libpsiv_godot.so"))
+            .map(|p| p.join("rust/target/debug/libpsiv_godot.so"));
+        let lib = lib_path
+            .as_ref()
             .map(|p| p.display().to_string())
             .unwrap_or_default();
-        let _ = writeln!(f, "pack={pack}|src={src}|lib={lib}");
+        let pack_sha = (!pack.is_empty())
+            .then(|| fs::read(Path::new(&pack).join("manifest.json")).ok())
+            .flatten()
+            .map(|bytes| sha256(&bytes))
+            .unwrap_or_default();
+        let lib_sha = lib_path
+            .as_ref()
+            .and_then(|p| fs::read(p).ok())
+            .map(|bytes| sha256(&bytes))
+            .unwrap_or_default();
+        let _ = writeln!(
+            f,
+            "pack={pack}|src={src}|lib={lib}|pack_sha={pack_sha}|lib_sha={lib_sha}"
+        );
     }
 
     let tape_path = PathBuf::from(std::env::var_os("PSIV_TAPE_FILE").expect("PSIV_TAPE_FILE"));
@@ -628,5 +643,26 @@ pub(crate) fn run_fake_campaign_helper_if_requested() {
     let fnv = fnv1a64(&save_bytes);
     let tape_text = format!("psiv-tape 1\nstart save {fnv:016x}\nframes 0\npads\n");
     fs::write(&args[2], tape_text).expect("write probe.tape");
+    if let Some(kind) = non_empty_env("FAKE_CAMPAIGN_SWAP") {
+        let chapter = Path::new(&args[2]).parent().unwrap();
+        let source_key = match chapter.file_name().unwrap().to_str().unwrap() {
+            "00-academy" => std::process::exit(0),
+            "01-holt" => "FAKE_CAMPAIGN_SWAP_ALT",
+            "02-rune-dorin" => "FAKE_CAMPAIGN_SWAP_RESTORE",
+            other => panic!("unexpected chapter {other}"),
+        };
+        let out = chapter.parent().and_then(Path::parent).unwrap();
+        let target = out.join("run-root").join(match kind.as_str() {
+            "library" => "rust/target/debug/libpsiv_godot.so",
+            "pack" => "runtime-pack/manifest.json",
+            other => panic!("unknown probe input {other}"),
+        });
+        // Never mutate linked checkout files. Replace only the named copy in
+        // the route's private snapshot, between synchronous tape cuts.
+        assert!(target.is_file());
+        let tmp = target.with_extension("probe-swap");
+        fs::copy(non_empty_env(source_key).unwrap(), &tmp).unwrap();
+        fs::rename(tmp, target).unwrap();
+    }
     std::process::exit(0);
 }

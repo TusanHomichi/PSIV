@@ -388,6 +388,64 @@ fn one_chapter_differing_fails_whole_route() {
     assert_eq!(ch2["match"], json!(false));
 }
 
+/// Maps `Main::test_a_driver_pass_cannot_hide_a_chapter_that_did_not_match`
+/// end-to-end through the CLI when the Godot driver exits 0 and reports
+/// `result: "pass"` with a matching final snapshot despite a mismatching
+/// chapter checkpoint.
+#[test]
+fn driver_claimed_pass_cannot_hide_mismatching_chapter_on_cli() {
+    let fixture = RouteFixture::new("route-driver-claimed-pass");
+    let (res, out) = fixture.run_route(
+        "out-claimed-pass",
+        &[],
+        &[
+            ("FAKE_CHECKPOINT_MATCHES", "1,1,0".to_owned()),
+            ("FAKE_REPORT_RESULT", "pass".to_owned()),
+            ("FAKE_EXIT_CODE", "0".to_owned()),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&res.stdout);
+    let stderr = String::from_utf8_lossy(&res.stderr);
+    assert_eq!(
+        res.status.code(),
+        Some(1),
+        "stdout={stdout}\nstderr={stderr}"
+    );
+    assert!(
+        stdout.contains("native route: FAIL; 2/3 chapters match;"),
+        "stdout={stdout}"
+    );
+    assert_lock_released(&fixture.lock_file);
+
+    let receipt = read_json(&out.join("native-tape/receipt.json"));
+    assert_eq!(receipt["exit_code"], json!(0));
+    assert_eq!(receipt["native_report"]["result"], json!("pass"));
+    assert_eq!(receipt["snapshot_sha256"], json!(sha256(b"save-2")));
+    assert_eq!(receipt["checkpoints_passed"], json!(false));
+    assert_eq!(receipt["pass"], json!(false));
+
+    let summary = read_json(&out.join("summary.json"));
+    assert_eq!(summary["pass"], json!(false));
+    assert_eq!(summary["chapters_matched"], json!(2));
+    assert_eq!(summary["chapters_total"], json!(3));
+
+    let md = fs::read_to_string(out.join("summary.md")).unwrap();
+    assert!(
+        md.contains("DIFFERS at frame 22 (first byte 44)"),
+        "md={md}"
+    );
+    let ch0 = read_json(&out.join("chapters/00-academy.json"));
+    assert_eq!(ch0["reached"], json!(true));
+    assert_eq!(ch0["match"], json!(true));
+    let ch1 = read_json(&out.join("chapters/01-holt.json"));
+    assert_eq!(ch1["reached"], json!(true));
+    assert_eq!(ch1["match"], json!(true));
+    let ch2 = read_json(&out.join("chapters/02-rune-dorin.json"));
+    assert_eq!(ch2["reached"], json!(true));
+    assert_eq!(ch2["match"], json!(false));
+    assert_eq!(ch2["first_differing_byte"], json!(44));
+}
+
 /// Maps `Main::test_a_prefix_replays_only_its_frames_and_says_so` plus
 /// ordinary written save (`route/slot_1.sram`) full-run vs prefix behavior.
 #[test]
@@ -526,6 +584,10 @@ fn rss_bound_and_drop_pad_at_reach_tape_driver() {
     let summary = read_json(&out.join("summary.json"));
     assert_eq!(summary["pass"], json!(true));
     assert_eq!(summary["rss"]["pass"], json!(true));
+    assert_eq!(summary["rss"]["bound_mb"], json!(48.0));
+    assert_eq!(summary["rss"]["warmup_frames"], json!(20_000));
+    assert_eq!(summary["rss"]["baseline_frame"], json!(20_000));
+    assert_eq!(summary["rss"]["cadence_frames"], json!(5_000));
     assert_eq!(summary["rss"]["bracket"]["pass"], json!(true));
     assert!(summary["rss"]["coverage_error"].is_null());
     assert!(
