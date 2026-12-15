@@ -348,7 +348,6 @@ pub const EXEMPT: &[Exempt] = &[
         "rust/psiv-native-verify/tests/route_command/cli_and_replay.rs",
         Some(&["summary.md"]),
     ),
-    ("tools/verify_native_route.py", Some(&["summary.md"])),
     ("docs/campaign/CAMPAIGN_RUNNER.md", Some(&["summary.md"])),
     // The house blocks' source files, in FieldmouseWorks/burrow.
     ("AGENTS.md", Some(&["house/prs.md", "house/rules.md"])),

@@ -31,6 +31,62 @@ use self::helpers::{
     wait_for_pid, write_executable,
 };
 
+/// Reproduce a detached descendant retaining stdout after its parent exits.
+/// The test owns the extra writer so even a broken collector can be released.
+#[test]
+fn child_output_wait_has_a_deadline_even_when_an_inherited_pipe_stays_open() {
+    use std::os::fd::OwnedFd;
+    use std::process::ChildStdout;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let (reader, writer) = std::io::pipe().unwrap();
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", "printf ready"])
+        .stdout(writer.try_clone().unwrap())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdout = Some(ChildStdout::from(OwnedFd::from(reader)));
+    assert!(child.wait().unwrap().success());
+    let (send, receive) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let result = std::panic::catch_unwind(|| {
+            helpers::wait_child_output_for(child, Duration::from_millis(100))
+        });
+        let diagnostic = result.err().and_then(|e| e.downcast::<String>().ok());
+        send.send(diagnostic).unwrap();
+    });
+    let outcome = receive.recv_timeout(Duration::from_secs(3));
+    drop(writer);
+    worker.join().unwrap();
+    let message = outcome
+        .expect("inherited stdout bypassed the deadline")
+        .expect("unexpected success");
+    assert!(
+        message.contains("timed out") && message.contains("ready"),
+        "{message}"
+    );
+}
+
+#[test]
+fn both_output_pipes_drain_while_the_child_is_running() {
+    use std::time::Duration;
+    let child = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "head -c 262144 /dev/zero && head -c 262144 /dev/zero >&2",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let output = helpers::wait_child_output_for(child, Duration::from_secs(3));
+    assert!(output.status.success());
+    assert_eq!(output.stdout, vec![0; 262144]);
+    assert_eq!(output.stderr, vec![0; 262144]);
+}
+
 #[test]
 fn cancelling_a_gate_or_git_query_reaps_its_pipe_holders() {
     for query in ["gate", "git"] {

@@ -84,9 +84,9 @@ convenience launcher with build/launch locking (`rg` and `flock`).
 
 `PSIV_GODOT` names the Godot executable (falling back to `godot` on `PATH`),
 verified against `.godot-version` via `tools/godot.py`
-(`python3 tools/godot.py check`). Campaign tape and whole-route replay use
-`tools/verify_native_tape.py` and `tools/verify_native_route.py` under the
-heavy-run lock ([native tape replay](campaign/CAMPAIGN_RUNNER.md#native-tape-replay),
+(`python3 tools/godot.py check`). For campaign tape replay use
+`tools/verify_native_tape.py`. For a whole route, `tools/verify_native_route.py`
+launches `psiv-native-verify route`. Both reserve the heavy-run lock ([native tape replay](campaign/CAMPAIGN_RUNNER.md#native-tape-replay),
 [native drivers](campaign/NATIVE_DRIVERS.md)). Default bindings live in
 [PLAYING.md](PLAYING.md#controls) (`godot/project.godot` and
 `rust/psiv-data/src/settings.rs`). Set `PSIV_RUNTIME_PACK="$PWD/packs/sandbox"`

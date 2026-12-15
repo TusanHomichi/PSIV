@@ -75,8 +75,6 @@ fn setup_signal_fake_godot(dir: &Path, spec: &SignalGodotSpec<'_>) -> PathBuf {
     }
     if spec.hold {
         preamble.push_str("export FAKE_HOLD_FOREVER='1'\n");
-    } else {
-        preamble.push_str("export FAKE_HOLD_MS='150'\n");
     }
     write_fake_godot_stub(&bin, "synthetic", &preamble)
 }

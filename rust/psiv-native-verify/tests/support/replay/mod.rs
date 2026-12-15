@@ -89,7 +89,28 @@ pub(crate) fn recording_gate(dir: &Path, log: &Path, lock: &Path) -> PathBuf {
     bin
 }
 
-pub(crate) fn hold(lock_file: &Path, class: &str) -> Reservation {
+/// Only the test supervisor owns this grant. Unlike a real handoff to a
+/// client, no other process is meant to keep the grant after teardown.
+pub(crate) struct FixtureReservation(Reservation);
+
+impl FixtureReservation {
+    pub(crate) fn primary_file(&self) -> &fs::File {
+        self.0
+            .primary_file()
+            .expect("non-nested fixture reservation")
+    }
+}
+
+impl Drop for FixtureReservation {
+    fn drop(&mut self) {
+        // A concurrent test can fork between open and close, duplicating this
+        // open file description until exec. Release the primary lock now so
+        // an independent exclusive probe is conclusive as soon as we return.
+        self.primary_file().unlock().expect("release fixture lock");
+    }
+}
+
+pub(crate) fn hold(lock_file: &Path, class: &str) -> FixtureReservation {
     let grant = Reservation::obtain_for_grant(
         lock_file,
         Request {
@@ -101,7 +122,7 @@ pub(crate) fn hold(lock_file: &Path, class: &str) -> Reservation {
     )
     .expect("obtain real isolated test reservation");
     assert!(!grant.is_nested());
-    grant
+    FixtureReservation(grant)
 }
 
 /// Hold the exclusive heavy lock in a separate process until the release FIFO is written.

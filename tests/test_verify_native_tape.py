@@ -20,7 +20,8 @@ from tools import memory_policy, verify_native_tape
 from tools.godot import required_version
 from tools.heavy_lock import (HEAVY_LOCK_ENV, HELD_CLASS_ENV, HELD_ENV, HELD_SLOTS_ENV,
                               PRIORITY_ENV)
-from tools.verify_native_tape import (file_identity, host_power, identities_stable,
+from tools.verify_native_tape import (checkpoint_save_hashes, checkpoints_passed,
+                                      file_identity, host_power, identities_stable,
                                       read_json_report, source_identity,
                                       terminate_process_group)
 
@@ -441,6 +442,47 @@ class NativeTapeReceiptRss(unittest.TestCase):
                        "--rss-bound-mb", "16", "--rss-probe-save", "PROBE")):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 self.run_main([(300, 100, 10, 1)] * 6, extra)
+
+class DriverCheckpoints(unittest.TestCase):
+    """The tape verifier's side of the contract."""
+
+    def listed(self, root: Path, frames=(10, 15)):
+        saves = []
+        for index, frame in enumerate(frames):
+            path = root / f"s{index}.sram"
+            path.write_bytes(bytes([index]))
+            saves.append({"frame": frame, "label": f"c{index}", "expect_save": str(path)})
+        path = root / "checkpoints.json"
+        path.write_text(json.dumps(saves))
+        return path
+
+    def test_every_checkpoint_must_be_reached_and_match(self):
+        with tempfile.TemporaryDirectory() as directory:
+            listed = self.listed(Path(directory))
+            good = {"checkpoints": [{"label": "c0", "frame": 10, "match": True},
+                                    {"label": "c1", "frame": 15, "match": True}]}
+            self.assertTrue(checkpoints_passed(good, listed))
+            self.assertTrue(checkpoints_passed(None, None))
+            short = {"checkpoints": good["checkpoints"][:1]}
+            wrong_frame = {"checkpoints": [dict(good["checkpoints"][0], frame=11),
+                                           good["checkpoints"][1]]}
+            differs = {"checkpoints": [good["checkpoints"][0],
+                                       dict(good["checkpoints"][1], match=False)]}
+            for bad in (None, {}, short, wrong_frame, differs):
+                with self.subTest(bad=bad):
+                    self.assertFalse(checkpoints_passed(bad, listed))
+
+    def test_a_chapter_save_that_changes_during_the_replay_is_seen(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            listed = self.listed(root)
+            before = checkpoint_save_hashes(listed)
+            self.assertEqual(sorted(before), ["c0", "c1"])
+            self.assertEqual(before, checkpoint_save_hashes(listed))
+            (root / "s1.sram").write_bytes(b"changed")
+            self.assertNotEqual(before, checkpoint_save_hashes(listed))
+            self.assertEqual(checkpoint_save_hashes(None), {})
+
 
 class TakesItsGodotSlot(unittest.TestCase):
     """The replay holds one godot-class slot of the heavy lock itself."""
