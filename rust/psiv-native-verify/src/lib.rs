@@ -22,6 +22,7 @@ pub mod memory_verdict;
 pub mod native_rss;
 pub mod order;
 pub mod run_root;
+pub mod tape;
 pub mod zema;
 
 /// Run a serial Git or lock query before starting any capture workers. The
@@ -523,6 +524,24 @@ pub fn requests(input: &Value, tape_sha256: Option<&str>) -> Result<Value> {
     Ok(entries.clone())
 }
 
+/// Validate the same bytes whose digest is recorded by the native driver.
+/// Symlinks and partial or resized viewport images are not captured evidence.
+fn viewport_png(path: &Path) -> Result<Vec<u8>> {
+    let read = |error: std::io::Error| format!("{}: {error}", path.display());
+    require(
+        std::fs::symlink_metadata(path).map_err(read)?.is_file(),
+        "not a regular capture file",
+    )?;
+    let bytes = std::fs::read(path).map_err(read)?;
+    let image =
+        psiv_compare::read_rgb(&bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+    require(
+        (image.width, image.height) == (1280, 800),
+        "expected a 1280x800 capture",
+    )?;
+    Ok(bytes)
+}
+
 /// A successful process cannot hide an omitted, misaddressed or changed product.
 pub fn receipt(wanted: &Value, report: &Value, directory: &Path) -> Result<()> {
     let rows = array(wanted)?;
@@ -554,10 +573,9 @@ pub fn receipt(wanted: &Value, report: &Value, directory: &Path) -> Result<()> {
                 got["capture"].as_str() == Some(expected),
                 "capture path mismatch",
             )?;
-            let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let bytes = viewport_png(&path)?;
             require(
-                !bytes.is_empty()
-                    && got["capture_file_sha256"].as_str() == Some(sha256(&bytes).as_str()),
+                got["capture_file_sha256"].as_str() == Some(sha256(&bytes).as_str()),
                 "capture file SHA-256 mismatch",
             )?;
         }

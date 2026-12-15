@@ -14,6 +14,7 @@ usage: psiv-native-verify
        psiv-native-verify alarm <DIRECTORY>
        psiv-native-verify certify [OPTIONS]
        psiv-native-verify order --source <FILE> --ordered <FILE> --route <FILE> --oracle-ram <FILE> --oracle-frames <DIR> --out <FILE>
+       psiv-native-verify tape [OPTIONS]
        psiv-native-verify zema <DIRECTORY> --pack <DIR>";
 
 fn read_stdin() -> Result<String, String> {
@@ -258,6 +259,9 @@ fn main() -> ExitCode {
             psiv_native_verify::certification::run_certify(rest, HandoffMode::Exec),
         ),
         [mode, rest @ ..] if mode == "order" => run_order(rest),
+        [mode, rest @ ..] if mode == "tape" => {
+            ExitCode::from(psiv_native_verify::tape::run_tape(rest, HandoffMode::Exec))
+        }
         [mode, rest @ ..] if mode == "zema" => run_zema(rest),
         _ => usage_error(None),
     }
