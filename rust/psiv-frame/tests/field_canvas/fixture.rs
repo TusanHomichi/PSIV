@@ -25,16 +25,7 @@ pub fn encode_rgba_png(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
     .encode()
 }
 
-pub fn set_sprite_cram_lines(pack: &Path) {
-    for (file, line) in [("sprites/party.json", 2u8), ("sprites/npcs.json", 3u8)] {
-        let path = pack.join(file);
-        let mut sheets: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        for sheet in sheets["sheets"].as_array_mut().expect("sheets") {
-            sheet["palette"] = json!({ "cram_line": line });
-        }
-        std::fs::write(&path, serde_json::to_vec_pretty(&sheets).unwrap()).unwrap();
-    }
-}
+pub use crate::sprite_lines::set_sprite_cram_lines;
 
 pub fn updated_lit_town(label: &str, baked_partial_overlay: bool) -> psiv_testkit::TempDir {
     let tmp = lit_sandbox(label, false);

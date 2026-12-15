@@ -10,7 +10,8 @@
 //! 6. `z = 100`: `Stage` battle / loading / defeat-hold plane (when battle active)
 //! 7. `z = 550`: `CutsceneLayer` (`OpeningPlane` -> `CreditsCompositor` ->
 //!    `ScenePanels` -> `SceneWindow` -> `RedFlash`)
-//! 8. `z = 560`: `TextPlaneRenderer` (`RunText2` cells -> flight caption)
+//! 8. `z = 560`: `TextPlaneRenderer` (`RunText2` cells; in-flight captions stay
+//!    refused while lower flight planes are unmodelled)
 //! 9. `z = 600`: `CoverPlane::Scene` (`GameStart`, `SceneFadeIn`, `SceneFadeOut`)
 //! 10. `z = 1000`: Field overlays (`DialogueWindow` -> `ShopWindow` ->
 //!     `DestinationScreen` -> `WorldMapScreen` -> `JobBoardScreen` ->
@@ -113,11 +114,10 @@ pub(super) fn compose_frame(
     let above = above_windows::resolve(runtime, cover)?;
     let field_cover = cover.filter(|transition| transition.kind().plane() == CoverPlane::Field);
     let scene_cover = cover.filter(|transition| transition.kind().plane() == CoverPlane::Scene);
-    let arrival = overlays::arrival_label(session)?;
 
     // `CoverPlane::AboveWindows` (`z = 1100`): when opaque and full-screen
     // (e.g. `TransitionKind::Screen` in Retail style), it completely occludes
-    // every lower plane including `display_off`.
+    // every lower plane including `display_off` and in-flight screens.
     if let Some(visual) = above.filter(|visual| visual.is_opaque_full_screen_for(options.style)) {
         return Ok(above_windows::apply_with_style(
             Frame::new(),
@@ -126,7 +126,8 @@ pub(super) fn compose_frame(
         ));
     }
 
-    // `DISPLAY_OFF_Z = 1001`: solid CRAM[0] over all z <= 1000 layers, beneath
+    // `DISPLAY_OFF_Z = 1001`: solid CRAM[0] over all z <= 1000 layers
+    // (including in-flight setup and fade-out dark frames), beneath
     // `CoverPlane::AboveWindows` (`z = 1100`).
     if let Some(rgb) = display_off_colour(runtime.cram()) {
         let mut frame = Frame::new();
@@ -143,6 +144,39 @@ pub(super) fn compose_frame(
     let has_camp = session.camp_view().is_some();
     let poison_flash = state.display().poison_flash();
     let poison_rgba = rgba_f32_to_u8(poison_flash_color(options.style));
+
+    let scene_cover_visual = scene_cover.and_then(Transition::visual);
+    let opaque_scene_cover =
+        scene_cover_visual.filter(|visual| visual.is_opaque_full_screen_for(options.style));
+
+    // In-flight planet screens (`loc_64C1E`, `ps4.asm:134644-134714`) do not
+    // yet carry the cartridge's planet background/sprites (`loc_643B8`,
+    // `loc_644AE`) or `Camera_X_Pos_FG` horizontal scroll. Compose only when
+    // an opaque full-screen `CoverPlane::Scene` (`z = 600`) completely hides
+    // `z <= 560` without conflicting `z = 1000` overlays; otherwise refuse
+    // strictly rather than marking omitted lower planes covered.
+    let arrival = match overlays::flight_overlay(session) {
+        overlays::FlightOverlay::None => None,
+        overlays::FlightOverlay::Arrival(name) => Some(name),
+        overlays::FlightOverlay::InFlight => {
+            if poison_flash {
+                return Err(Unsupported::Overlay(
+                    "a flight screen during a poison flash",
+                ));
+            }
+            if opaque_scene_cover.is_none()
+                || has_dialogue
+                || has_shop
+                || has_destination
+                || has_world_map
+                || has_job_board_visible
+                || has_camp
+            {
+                return Err(Unsupported::Mode("flight"));
+            }
+            None
+        }
+    };
 
     if poison_flash {
         for (active, label) in [
@@ -193,18 +227,12 @@ pub(super) fn compose_frame(
         return Ok(above_windows::apply_with_style(frame, above, options.style));
     }
 
-    let scene_cover_visual = scene_cover.and_then(Transition::visual);
-    let scene_cover_occludes =
-        scene_cover_visual.is_some_and(|visual| visual.is_opaque_full_screen_for(options.style));
-
     let mut frame = Frame::new();
 
-    if scene_cover_occludes {
+    if let Some(visual) = opaque_scene_cover {
         // An opaque full-screen `CoverPlane::Scene` (`z = 600`) completely
         // hides every lower layer (`z <= 560`).
-        scene_cover_visual
-            .expect("checked above")
-            .draw_with_style(&mut frame, options.style);
+        visual.draw_with_style(&mut frame, options.style);
     } else {
         // Opaque full-screen `z = 550` planes (`OpeningPlane` / `CreditsCompositor`)
         // completely occlude `z <= 25` (backdrop, picture, field, Field cover).
@@ -233,7 +261,7 @@ pub(super) fn compose_frame(
             &mut frame,
         )?;
 
-        // z = 560: `TextPlaneRenderer` (`RunText2` cells -> flight caption).
+        // z = 560: `TextPlaneRenderer` (`RunText2` cells).
         compose_text_layer(state, caches, pack, &mut frame)?;
 
         // z = 600: `CoverPlane::Scene` (`GameStart`, `SceneFadeIn`, `SceneFadeOut`).
@@ -414,25 +442,20 @@ fn compose_text_layer(
     pack: &PackOverlay,
     frame: &mut Frame,
 ) -> Result<(), Unsupported> {
+    if state.flight_caption().is_some() {
+        return Err(Unsupported::Mode("flight"));
+    }
     if state.missing_visible_text() {
         return Err(Unsupported::Art(
             "visible plane text entry failed to resolve".into(),
         ));
     }
-    if !state
-        .text_plane()
-        .has_visible_content(state.flight_caption())
-    {
+    if !state.text_plane().is_visible() {
         return Ok(());
     }
     match caches
         .text
-        .sync(
-            state.text_plane(),
-            state.flight_caption(),
-            Some(state.cram()),
-            pack,
-        )
+        .sync(state.text_plane(), None, Some(state.cram()), pack)
         .map_err(|error| Unsupported::Art(error.0))?
     {
         PlaneStatus::Ready { surface, .. } => composite_surface(frame, surface),

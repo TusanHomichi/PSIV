@@ -85,17 +85,44 @@ fn refuse_always_unsupported(session: &Session) -> Result<(), Unsupported> {
     Ok(())
 }
 
+/// Classification of `session.flight_view()` for whole-frame composition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FlightOverlay<'a> {
+    /// Neither an in-flight planet screen nor a post-reload arrival window is active.
+    None,
+    /// Post-`FieldReload` landing place-name window (`FieldRoutine_PlaceName`,
+    /// `ps4.asm:136552-136646`) over the reloaded field.
+    Arrival(&'a str),
+    /// In-flight planet screen (`loc_64C1E`, `ps4.asm:134644-134714`), whose
+    /// lower planet background/sprites (`loc_643B8`, `loc_644AE`) and Plane A
+    /// scroll (`Camera_X_Pos_FG`) are not modelled in the pack.
+    InFlight,
+}
+
+/// Classifies `session.flight_view()` into none, post-reload arrival window, or
+/// in-flight planet/caption state.
+pub(super) fn flight_overlay(session: &Session) -> FlightOverlay<'_> {
+    let Some(flight) = session.flight_view() else {
+        return FlightOverlay::None;
+    };
+    if flight.caption.is_some() {
+        return FlightOverlay::InFlight;
+    }
+    match flight.arrival.as_deref() {
+        Some(name) => FlightOverlay::Arrival(name),
+        None => FlightOverlay::InFlight,
+    }
+}
+
 /// Returns the post-reload arrival place name when `session.flight_view()`
 /// holds only a `PlaceNameWindow` label; refuses any in-flight planet or
 /// caption presentation as [`Unsupported::Mode("flight")`].
 pub(super) fn arrival_label(session: &Session) -> Result<Option<&str>, Unsupported> {
-    let Some(flight) = session.flight_view() else {
-        return Ok(None);
-    };
-    if flight.caption.is_some() || flight.arrival.is_none() {
-        return Err(Unsupported::Mode("flight"));
+    match flight_overlay(session) {
+        FlightOverlay::None => Ok(None),
+        FlightOverlay::Arrival(name) => Ok(Some(name)),
+        FlightOverlay::InFlight => Err(Unsupported::Mode("flight")),
     }
-    Ok(flight.arrival.as_deref())
 }
 
 /// Whether an active scene has no unmodeled cutscene planes, map blanks,
