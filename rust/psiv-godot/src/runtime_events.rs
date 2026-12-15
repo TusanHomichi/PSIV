@@ -1,51 +1,103 @@
-//! Host-side presentation bridge over [`psiv_frame::presenter::PresentationState`].
+//! Host-side presentation bridge over [`psiv_frame::presenter::PresentationState`]
+//! and [`psiv_frame::harness::HarnessStepper`].
 //!
-//! Every real [`psiv_runtime::Session::frame`] call crosses through
-//! [`Field::drive_observed_frame`], which hands the linear [`TickToken`] and
-//! [`psiv_runtime::Frame`] by value to [`PresentationState::observe_frame`] and
-//! applies the resulting [`HostEffects`] to Godot nodes, audio and logs.
+//! Every unpaused tick crosses through [`Field::step_harness_tick`], which
+//! delegates stepping and post-boot selector hooks to [`HarnessStepper`] and
+//! applies the resulting [`HookOutcome`] and [`HostEffects`] to Godot nodes,
+//! audio and logs.
 
+use crate::Field;
 use crate::debug_config::{self, DebugVar};
-use crate::input::debug_trace;
-use crate::{Field, retail_pace_enabled};
+use crate::input::{self, debug_trace};
 use godot::prelude::*;
-use psiv_frame::presenter::{HostAudio, HostEffects, TickToken};
-use psiv_runtime::{FrameMode, NpcDialogueOpen, Pad, Routed, RuntimeEvent, SceneDialogueOpen};
+use psiv_frame::harness::{BattleFixtureOutcome, HookOutcome, StepDriver};
+use psiv_frame::presenter::{HostAudio, HostEffects};
+use psiv_runtime::{NpcDialogueOpen, Routed, RuntimeEvent, SceneDialogueOpen};
 
 impl Field {
-    /// Consumes one `Session::frame(pad)` through the single shared
-    /// [`psiv_frame::presenter::PresentationState`] observer and applies the
-    /// resulting host effects.
-    pub(super) fn drive_observed_frame(
-        &mut self,
-        token: TickToken,
-        pad: Pad,
-        gameplay: bool,
-    ) -> Option<FrameMode> {
-        let Some(frame) = self.session_frame(pad, gameplay) else {
-            token.finish_without_frame();
-            return None;
+    /// Steps one unpaused tick through the shared [`HarnessStepper`] and
+    /// applies the resulting hook actions, tape counters, and host effects.
+    pub(super) fn step_harness_tick(&mut self) -> Option<StepDriver> {
+        let host_pad = input::read_pad();
+        let trace_input = debug_config::is_one(DebugVar::Input);
+        let trace_scene_ticks = debug_config::present(DebugVar::SceneTicks);
+        let outcome = {
+            let session = self.session.as_mut()?;
+            let mut presenter = self.presenter.borrow_mut();
+            let dialogue_pad = &mut self.dialogue_pad;
+            self.harness.step_with(
+                session,
+                &mut presenter,
+                &self.pack_assets,
+                host_pad,
+                |session, pad| {
+                    if trace_input
+                        && pad.pressed(*dialogue_pad).held(psiv_runtime::Button::Speak)
+                        && let Some(view) = session.runtime().dialogue_view()
+                        && view.page_end.is_some()
+                    {
+                        godot_print!("dialogue page {:?}: {:?}", view.page_end, view.lines);
+                    }
+                    *dialogue_pad = pad;
+                },
+                |tick, frame| {
+                    if trace_scene_ticks {
+                        for event in frame.menu_events.iter().chain(frame.events.iter()) {
+                            if let RuntimeEvent::ScenePresentation { op, .. } = event {
+                                godot_print!("scene op t{tick}: {op:?}");
+                            }
+                        }
+                    }
+                },
+            )
         };
-        if debug_config::present(DebugVar::SceneTicks) {
-            let tick = token.tick();
-            for event in frame.menu_events.iter().chain(frame.events.iter()) {
-                if let RuntimeEvent::ScenePresentation { op, .. } = event {
-                    godot_print!("scene op t{tick}: {op:?}");
+
+        self.clear_poison_flash();
+        self.sync_transition();
+
+        if outcome.driver.is_gameplay_frame()
+            && let Some(pad) = outcome.pad
+        {
+            self.tape_frames = self.tape_frames.saturating_add(1);
+            self.tape_last_pad = Some(pad.bits());
+            if let Some(slot) = outcome.effects.camp_save_written
+                && let Some(count) = self.tape_save_writes.get_mut(slot)
+            {
+                *count = count.saturating_add(1);
+            }
+        }
+
+        self.apply_hook_outcome(outcome.hooks);
+        self.apply_host_effects(outcome.effects);
+        Some(outcome.driver)
+    }
+
+    fn apply_hook_outcome(&mut self, hooks: HookOutcome) {
+        for line in &hooks.logs {
+            godot_print!("{line}");
+        }
+        for line in &hooks.errors {
+            godot_error!("{line}");
+        }
+        self.dispatch_host_audio(&hooks.audio);
+        for effects in hooks.effects {
+            self.apply_host_effects(effects);
+        }
+        if let Some(fixture) = hooks.battle_fixture {
+            match fixture {
+                BattleFixtureOutcome::Entered { label } => {
+                    self.enter_battle_viewport(label);
+                    self.sync_stage_plane_now();
+                }
+                BattleFixtureOutcome::Failed { error } => {
+                    self.sync_stage_plane_now();
+                    godot_error!("battle: {error}");
                 }
             }
         }
-        let effects = {
-            let Some(session) = self.session.as_ref() else {
-                token.finish_without_frame();
-                return None;
-            };
-            self.presenter
-                .borrow_mut()
-                .observe_frame(token, session, frame, &self.pack_assets)
-        };
-        let mode = effects.mode;
-        self.apply_host_effects(effects);
-        Some(mode)
+        if hooks.shop_opened.is_some() {
+            self.place_window_plane();
+        }
     }
 
     /// Applies typed [`HostEffects`] produced by [`PresentationState`] to Godot
@@ -117,9 +169,6 @@ impl Field {
         if effects.field_map_prepared {
             self.prepare_field_map();
         }
-        if effects.leader_changed {
-            self.sync_leader_char();
-        }
 
         if effects.field_sampled {
             self.sync_visuals();
@@ -189,12 +238,12 @@ impl Field {
         }
     }
 
-    /// Updates the retail-pace harness counter and logs routed window openings.
+    /// Logs routed window openings (`RetailPace` itself is updated inside
+    /// [`HarnessStepper`]).
     fn present_routed_logs(&mut self, routed: &[Routed]) {
         if routed.is_empty() {
             return;
         }
-        self.retail_pace.observe(routed);
         let tick = self.presenter.borrow().tick();
         for item in routed {
             match *item {
@@ -216,7 +265,7 @@ impl Field {
                 Routed::SceneChoice => godot_print!("scene awaits a dialogue choice"),
                 Routed::SceneDialogue { entry, outcome } => {
                     godot_print!("scene dialogue open: entry {entry:#04x}");
-                    if retail_pace_enabled() && !self.retail_pace_logged {
+                    if self.harness.selectors().retail_pace_enabled() && !self.retail_pace_logged {
                         godot_print!(
                             "debug: retail-paced scene dialogue enabled (3f/char, dismiss hold {}f)",
                             psiv_runtime::RETAIL_DISMISS_HOLD_FRAMES

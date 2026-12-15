@@ -1,4 +1,6 @@
 use super::*;
+use crate::debug_config::{self, DebugVar};
+use psiv_frame::harness::{PendingCapture, format_debug_state, visible_follower_count};
 
 /// The picture `node`'s viewport shows, read back once; `None` while the
 /// viewport has no picture.
@@ -12,67 +14,14 @@ where
         .get_image()
 }
 
-/// Saves the picture `node`'s viewport shows to `path` as a PNG: what every
-/// `PSIV_DEBUG_SHOT` capture writes. `None` while the viewport has no
-/// picture.
+/// Saves the picture `node`'s viewport shows to `path` as a PNG: used by the
+/// sessionless mod error screen (`mod_ui/error_screen.rs`). `None` while the
+/// viewport has no picture.
 pub(crate) fn save_viewport_png<T>(node: &Gd<T>, path: &str) -> Option<godot::global::Error>
 where
     T: Inherits<godot::classes::Node>,
 {
     Some(viewport_image(node)?.save_png(path))
-}
-
-/// Saves the picture `node`'s viewport shows, read back once, to every one of
-/// `paths` as a PNG, handing each path and its result to `saved`. Nothing
-/// while the viewport has no picture.
-pub(crate) fn save_viewport_pngs<T>(
-    node: &Gd<T>,
-    paths: &[String],
-    mut saved: impl FnMut(&str, godot::global::Error),
-) where
-    T: Inherits<godot::classes::Node>,
-{
-    if paths.is_empty() {
-        return;
-    }
-    let Some(image) = viewport_image(node) else {
-        return;
-    };
-    for path in paths {
-        saved(path, image.save_png(path.as_str()));
-    }
-}
-
-/// `PSIV_DEBUG_SHOT_FRAME`, the single-shot selectors' tick (default 180).
-pub(crate) fn single_shot_frame() -> u64 {
-    debug_config::value(DebugVar::ShotFrame)
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(180)
-}
-
-/// The PNGs a capture hook writes at `tick`: the entries
-/// `PSIV_DEBUG_SHOT_SCHEDULE` names for `tick` when it is set, otherwise the
-/// one file the single-shot selectors name (`single`), if any.
-pub(crate) fn shot_paths(tick: u64, single: impl FnOnce() -> Option<String>) -> Vec<String> {
-    match debug_config::shot_schedule() {
-        Some(schedule) => debug_config::scheduled_at(schedule, tick)
-            .map(|entry| entry.shot.clone())
-            .collect(),
-        None => single().into_iter().collect(),
-    }
-}
-
-/// The file `PSIV_DEBUG_SHOT=<path>` names at `tick`: `path` at tick `at`,
-/// or with `PSIV_DEBUG_SHOT_LAST=<last>` every tick from `at` through
-/// `last`, each to `<path stem>-t<tick>.png`, so a frame sweep is one run.
-fn single_shot_path(path: &str, at: u64, last: Option<u64>, tick: u64) -> Option<String> {
-    match last {
-        None => (tick == at).then(|| path.to_owned()),
-        Some(last) => (at..=last).contains(&tick).then(|| {
-            let stem = path.strip_suffix(".png").unwrap_or(path);
-            format!("{stem}-t{tick}.png")
-        }),
-    }
 }
 
 impl Field {
@@ -307,10 +256,10 @@ impl Field {
             "map_patches": rt.map_effects().patch_blits.len(),
             "chunk_patches": rt.map_effects().chunk_patches,
             "cram": {"live": cram.live(), "revision": cram.revision(), "words": cram.words().to_vec()},
-            "leader": self.leader_char,
+            "leader": presenter.animation().leader_sheet(),
             "active_npcs": rt.map().npcs().iter().enumerate().filter_map(|(i, npc)| npc.active.then_some(i)).collect::<Vec<_>>(),
             "npc_sheets": presenter.animation().objects().map(|npc| serde_json::json!({"index":npc.index,"sheet":npc.sheet})).collect::<Vec<_>>(),
-            "followers": self.visible_follower_count(rt),
+            "followers": visible_follower_count(rt, &presenter),
             "inventory": rt.game().inventory().slots().as_slice(),
             "loot": rt.loot_state().map(|loot| format!("{:?}", loot.outcome)),
             "chests": rt.map().chests().iter().map(|chest| serde_json::json!({"flag":chest.flag,"claimed":rt.game().chest_is_open(chest),"cell":[chest.cell.x,chest.cell.y],"open":rt.map().chest_is_open_at_slot(chest.object_slot(rt.map().chest_slot_base()))})).collect::<Vec<_>>(),
@@ -443,310 +392,70 @@ impl Field {
         }
         PackedByteArray::from(self.field_plane.canvas().rgba())
     }
-
-    fn visible_follower_count(&self, runtime: &psiv_runtime::Runtime) -> usize {
-        let presenter = self.presenter.borrow();
-        if presenter.battle_active() {
-            return 0;
-        }
-        let visibility =
-            psiv_frame::sprites::FieldSpriteVisibility::resolve(runtime, Some(presenter.visuals()));
-        let count = presenter.animation().members().len().saturating_sub(1);
-        (0..count)
-            .filter(|&idx| {
-                visibility.follower(
-                    idx,
-                    psiv_frame::sprites::member_sheet(runtime, idx + 1).is_some(),
-                )
-            })
-            .count()
-    }
 }
 
 impl Field {
-    /// Every debug battle stands for a random encounter (tape 07's battles
-    /// enter through `FieldRoutine_Battle`), so its theme is the runtime's
-    /// encounter theme for the current vehicle state.
-    fn play_debug_battle_theme(&mut self) {
-        let vehicle = self
-            .runtime()
-            .is_some_and(|runtime| runtime.vehicle_active());
-        let music = psiv_runtime::encounter_music(vehicle);
-        godot_print!("debug: battle theme dispatch: {music:#04x}");
-        self.play_sound(music);
-    }
-
-    /// Debug-only automation for the fix loop (no effect without the debug
-    /// selectors): `PSIV_DEBUG_BATTLE=<formation hex>` or
-    /// `--psiv-debug-battle=<formation hex>` starts that battle a few frames
-    /// after boot with no play needed; `PSIV_DEBUG_SHOT=<path.png>` (with
-    /// optional `PSIV_DEBUG_SHOT_FRAME=<n>`, default 180) saves a viewport
-    /// screenshot so an agent can see what a player would, and
-    /// `PSIV_DEBUG_SHOT_LAST=<n>` one per tick through tick n;
-    /// `PSIV_DEBUG_SHOT_SCHEDULE=<schedule.json>` instead saves each entry's
-    /// shot (and state) at its own tick, one picture shared by entries that
-    /// share a tick, so several captures are one run. `PSIV_DEBUG_EVENT`
-    /// starts a transcribed scene at tick 30 (or `PSIV_DEBUG_EVENT_FRAME`);
-    /// combine it with
-    /// `PSIV_DEBUG_AUTOCLOSE_SCENE=1` for deterministic headless scene runs,
-    /// or add `PSIV_DEBUG_RETAIL_PACE=1` to keep the retail 3f/character
-    /// typewriter and four-frame dismiss hold while using the debug selector.
-    /// `PSIV_DEBUG_CAMP=1` opens the field camp at tick 30. A screenshot of
-    /// an active battle is deferred until after that tick's battle drive so a
-    /// settled receipt observes the same update boundary as the simulation.
-    pub(super) fn debug_hooks_tick(&mut self) {
-        self.capture_debug_state();
-        let tick = self.presenter.borrow().tick();
-        if tick == 30
-            && let Some(formation) = debug_config::hex_u16(DebugVar::EncounterEntry)
-            && let Some(event) = self
-                .session
-                .as_mut()
-                .map(|session| session.debug_encounter_entry(formation))
-        {
-            let effects = self.session.as_ref().map(|session| {
-                self.presenter
-                    .borrow_mut()
-                    .observe_events(session, &[event])
-            });
-            if let Some(effects) = effects {
-                self.apply_host_effects(effects);
-            }
-        }
-        let vehicle_battle = debug_config::value(DebugVar::VehicleBattle);
-        let formation = debug_config::value(DebugVar::Battle)
-            .or(vehicle_battle)
-            .or_else(debug_config::battle_argument);
-        if tick == 30
-            && let Some(formation) = formation
-        {
-            match debug_config::parse_hex_u16(formation) {
-                Some(id) => {
-                    godot_print!("debug: starting battle {id:#05x}");
-                    self.play_debug_battle_theme();
-                    if id == 0x88 && vehicle_battle.is_none() {
-                        self.start_oracle_debug_battle();
-                    } else if id == 0x89 && vehicle_battle.is_none() {
-                        self.start_newly_exact_debug_battle();
-                    } else {
-                        self.start_random_battle(id);
-                    }
-                }
-                None => {
-                    godot_error!("debug battle selector {formation} is not hex");
-                }
-            }
-        }
-        if tick == 30
-            && let Some(spec) = debug_config::value(DebugVar::BattleWindow)
-        {
-            godot_print!("debug: starting battle with window {spec}");
-            self.play_debug_battle_theme();
-            self.start_window_debug_battle(spec);
-        }
-        if tick == 30 && crate::boot::debug_camp_fixture() {
-            if self.runtime().is_some_and(|rt| rt.scene_active()) {
-                godot_error!(
-                    "debug camp refused: a map-entry trigger already started a scene; \
-                     the fixture state does not match retail at this point"
-                );
-                return;
-            }
-            godot_print!("debug: opening camp menu");
-            if let Some(session) = self.session.as_mut() {
-                session.open_camp_menu();
-            }
-            if crate::boot::debug_camp_telepipe() {
-                self.debug_open_telepipe_towns();
-            }
-        }
-        if tick == 30
-            && let Some(value) = debug_config::value(DebugVar::Shop)
-            && let Ok(index) = value.parse::<usize>()
-        {
-            let opened = self
-                .session
-                .as_mut()
-                .is_some_and(|session| session.open_shop_counter(index));
-            if opened {
-                godot_print!("debug: opening shop counter {index}");
-                self.place_window_plane();
-            } else {
-                godot_error!("shop debug selector {index} did not name a live counter");
-            }
-        }
-        let event_frame = debug_event_frame(debug_config::value(DebugVar::EventFrame));
-        if event_frame.is_none() && tick == 30 {
-            godot_error!("PSIV_DEBUG_EVENT_FRAME must be a decimal tick of at least 30");
-        }
-        if event_frame == Some(tick)
-            && let Some(value) = debug_config::value(DebugVar::Event)
-        {
-            match debug_config::parse_hex_u16(value) {
-                Some(event) => {
-                    // A map-entry trigger that already started a scene would
-                    // make `start_event` refuse and the capture show the wrong
-                    // scene (#44): say so instead of blaming the event.
-                    // A fixture whose map trigger starts the very scene asked
-                    // for (`$99`) is already where the selector would put it.
-                    if self
-                        .runtime()
-                        .and_then(psiv_runtime::Runtime::scene_event)
-                        .is_some_and(|running| running.0 == event)
-                    {
-                        godot_print!("debug event {value}: started by its map trigger");
-                        return;
-                    }
-                    if self.runtime().is_some_and(|rt| rt.scene_active()) {
-                        godot_error!(
-                            "debug event {value} refused: a map-entry trigger already started a scene; \
-                             the fixture state does not match retail at this point"
-                        );
-                        return;
-                    }
-                    let started = self
-                        .session
-                        .as_mut()
-                        .is_some_and(|session| session.debug_start_event(event));
-                    if started {
-                        let effects = self.session.as_ref().map(|session| {
-                            self.presenter
-                                .borrow_mut()
-                                .start_debug_scene(session, event)
-                        });
-                        if let Some(effects) = effects {
-                            self.apply_host_effects(effects);
-                        }
-                        godot_print!("debug: starting scene event {event:#06x}");
-                    } else {
-                        godot_error!("debug event {value} has no transcribed scene");
-                    }
-                }
-                None => {
-                    godot_error!("debug event {value} is not a hexadecimal event id");
-                }
-            }
-        }
-        // Field/camp receipts retain the historical pre-drive capture point.
-        // Battle receipts are captured after observing the battle driver step,
-        // because the battle clock advances in that drive.
-        if !self.battle_presentation_active() {
-            self.capture_debug_shot();
-        }
-    }
-
-    /// Machine-readable evidence from the same runtime the Godot window is
-    /// driving. Uses the screenshot tick, but does not require a renderer:
-    /// `PSIV_DEBUG_STATE` at `PSIV_DEBUG_SHOT_FRAME`, or each state file the
-    /// schedule names for this tick, the report built once for all of them.
-    fn capture_debug_state(&self) {
-        let tick = self.presenter.borrow().tick();
-        let paths: Vec<&str> = match debug_config::shot_schedule() {
-            Some(schedule) => debug_config::scheduled_at(schedule, tick)
-                .filter_map(|entry| entry.state.as_deref())
-                .collect(),
-            None => debug_config::value(DebugVar::State)
-                .filter(|_| tick == single_shot_frame())
-                .into_iter()
-                .collect(),
-        };
-        if paths.is_empty() {
-            return;
-        }
-        let Some(runtime) = self.runtime() else {
-            return;
-        };
-        let state = runtime.game().snapshot();
-        let report = serde_json::json!({
-            "tick": tick,
-            "main_frame_count": self.session.as_ref().map(Session::main_frame_count),
-            "map": runtime.map_id().0,
-            "cell": [runtime.state().cell().x, runtime.state().cell().y],
-            "scene_active": runtime.scene_active(),
-            "cram": {"live": runtime.cram().live, "revision": runtime.cram().revision,
-                "words": runtime.cram().words.to_vec(), "missing": runtime.cram().missing},
-            "leader_sheet": self.leader_char,
-            "beam_draws": runtime.bespoke_actors().iter().filter_map(|actor|
-                actor.beam_draw().map(|(visible, age)| serde_json::json!({"index": actor.npc_index(), "visible": visible, "age": age}))).collect::<Vec<_>>(),
-            "visible_followers": self.visible_follower_count(runtime),
-            "characters": state.characters.iter().enumerate().filter_map(|(id, stats)| stats.as_ref().map(|stats| serde_json::json!({
-                "id": id, "hp": stats.curr_hp, "tp": stats.curr_tp, "status": stats.status,
-                "skill_uses": stats.curr_skill_uses,
-            }))).collect::<Vec<_>>(),
-            "battle": runtime.battle_roster().map(|roster| roster.iter().map(|fighter| serde_json::json!({
-                "id": fighter.id.get(), "name": fighter.name,
-                "active": fighter.active,
-                "hp": fighter.stats.curr_hp, "tp": fighter.stats.curr_tp,
-                "status": fighter.stats.status,
-                "attack": fighter.stats.attack.battle, "agility": fighter.stats.agility.battle,
-                "dexterity": fighter.stats.dexterity.battle,
-                "skills": fighter.stats.skills, "skill_uses": fighter.stats.curr_skill_uses,
-                "max_skill_uses": fighter.stats.max_skill_uses,
-            })).collect::<Vec<_>>()),
-            "money": state.money,
-            "inventory": runtime.game().inventory().slots().to_vec(),
-            "party": state.party,
-            "event_flags": state.event_flags.as_slice(),
-            "town_flags": state.town_flags,
+    /// Queries and executes any capture due immediately **before**
+    /// `begin_tick(T)` (`T = presenter.tick() + 1`), sharing one state report
+    /// and one viewport texture readback across all coinciding paths.
+    pub(super) fn capture_pending_before_tick(&mut self) {
+        let capture = self.session.as_ref().and_then(|session| {
+            self.harness
+                .take_pending_capture(session, &self.presenter.borrow())
         });
-        let report = format!("{report:#}\n");
-        for path in paths {
-            match std::fs::write(path, &report) {
-                Ok(()) => godot_print!("debug: runtime state -> {path}"),
-                Err(error) => {
-                    godot_error!("debug: runtime state failed: {error}");
-                }
-            }
+        if let Some(capture) = capture {
+            self.execute_pending_capture(&capture);
         }
     }
 
-    pub(super) fn capture_debug_shot(&mut self) {
-        let at = self.presenter.borrow().tick();
-        let paths = shot_paths(at, || {
-            let path = debug_config::value(DebugVar::Shot)?;
-            let last = debug_config::value(DebugVar::ShotLast).and_then(|v| v.parse().ok());
-            single_shot_path(path, single_shot_frame(), last, at)
-        });
-        if paths.is_empty() {
-            return;
-        }
-        if self.battle_presentation_active() {
+    fn execute_pending_capture(&self, capture: &PendingCapture) {
+        let _ = capture.emit_states(
+            |tick| {
+                let session = self.session.as_ref().ok_or(())?;
+                let presenter = self.presenter.borrow();
+                format_debug_state(session, &presenter, tick).ok_or(())
+            },
+            |path, report| {
+                match std::fs::write(path, report) {
+                    Ok(()) => godot_print!("debug: runtime state -> {path}"),
+                    Err(error) => {
+                        godot_error!("debug: runtime state failed: {error}");
+                    }
+                }
+                Ok(())
+            },
+        );
+        if !capture.shot_paths.is_empty() && !capture.on_title && self.battle_presentation_active()
+        {
             godot_print!(
-                "debug: overlay clocks at tick {at}: {:?}",
+                "debug: overlay clocks at tick {}: {:?}",
+                capture.tick,
                 self.presenter.borrow().stage().overlay_clocks()
             );
         }
-        save_viewport_pngs(&self.to_gd(), &paths, |path, err| {
-            godot_print!("debug: screenshot -> {path} ({err:?})");
-        });
-    }
-
-    /// Tape 36's path from the camp root to the TELEPIPE town list (ITEM,
-    /// the TELEPIPE, USE): the session's own pad path, pressed in one tick.
-    /// Debug receipt only; the frames it spends are the fixture's lead-in.
-    fn debug_open_telepipe_towns(&mut self) {
-        use psiv_runtime::TelepipeMode;
-        let Some(session) = self.session.as_mut() else {
-            return;
-        };
-        let mode = if !crate::boot::debug_camp_telepipe_message() {
-            TelepipeMode::Towns
-        } else if crate::boot::debug_camp_telepipe_close() {
-            TelepipeMode::Close
+        let title_ticks = if capture.on_title {
+            self.session
+                .as_ref()
+                .and_then(Session::title)
+                .map_or(0, |view| view.ticks)
         } else {
-            TelepipeMode::Message
+            0
         };
-        if let Err(message) = session.debug_open_telepipe(mode) {
-            godot_error!("debug: {message}");
-            return;
-        }
-        godot_print!("debug: TELEPIPE town list open");
-        if mode != TelepipeMode::Towns {
-            godot_print!("debug: teleport message open");
-        }
-        if mode == TelepipeMode::Close {
-            godot_print!("debug: teleport message acknowledged");
-        }
+        let _ = capture.emit_shots(
+            || viewport_image(&self.to_gd()).ok_or(()),
+            |path, image| {
+                let err = image.save_png(path);
+                if capture.on_title {
+                    godot_print!(
+                        "debug: title screenshot -> {path} ({err:?}, anim_tick={}, title_ticks={title_ticks})",
+                        capture.tick
+                    );
+                } else {
+                    godot_print!("debug: screenshot -> {path} ({err:?})");
+                }
+                Ok(())
+            },
+        );
     }
 }
 
@@ -785,66 +494,4 @@ fn shop_debug_menu(view: &psiv_runtime::ShopView) -> serde_json::Value {
         "message": view.message,
         "money": view.money,
     })
-}
-
-/// Event fixtures start after the normal 30-tick setup. Extra idle frames
-/// let a capture share the cartridge's palette-cycle phase without changing
-/// a runtime clock or a game rule.
-fn debug_event_frame(value: Option<&str>) -> Option<u64> {
-    match value {
-        None => Some(30),
-        Some(value) => value.parse::<u64>().ok().filter(|tick| *tick >= 30),
-    }
-}
-
-#[cfg(test)]
-mod single_shot_tests {
-    use super::single_shot_path;
-
-    #[test]
-    fn a_single_shot_is_its_path_at_its_tick_only() {
-        assert_eq!(
-            single_shot_path("/r/a.png", 180, None, 180),
-            Some("/r/a.png".to_owned())
-        );
-        for tick in [0, 179, 181] {
-            assert_eq!(single_shot_path("/r/a.png", 180, None, tick), None);
-        }
-    }
-
-    #[test]
-    fn a_sweep_names_each_tick_through_the_last() {
-        for tick in [30, 31, 33] {
-            assert_eq!(
-                single_shot_path("/r/a.png", 30, Some(33), tick),
-                Some(format!("/r/a-t{tick}.png"))
-            );
-        }
-        assert_eq!(
-            single_shot_path("/r/a", 30, Some(30), 30),
-            Some("/r/a-t30.png".to_owned())
-        );
-        for tick in [29, 34] {
-            assert_eq!(single_shot_path("/r/a.png", 30, Some(33), tick), None);
-        }
-    }
-}
-
-#[cfg(test)]
-mod event_frame_tests {
-    use super::debug_event_frame;
-
-    #[test]
-    fn the_default_and_explicit_event_frames_keep_the_setup() {
-        assert_eq!(debug_event_frame(None), Some(30));
-        assert_eq!(debug_event_frame(Some("30")), Some(30));
-        assert_eq!(debug_event_frame(Some("35")), Some(35));
-    }
-
-    #[test]
-    fn an_invalid_or_premature_event_frame_is_refused() {
-        for value in ["", "-1", "0", "29", "3.5", "x", "18446744073709551616"] {
-            assert_eq!(debug_event_frame(Some(value)), None, "{value}");
-        }
-    }
 }

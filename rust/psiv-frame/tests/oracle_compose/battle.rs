@@ -238,6 +238,9 @@ fn run_window_fixture_pairs(
     let (mut skip_session, mut skip_state, mut skip_caches) =
         build_retail_host(&data, &overlay, &files);
 
+    // A window fixture seats its battle party without changing the last
+    // observed field. Read that field's leader before the fixture starts.
+    let mut field_leader = None;
     let max_tick = pins.iter().map(|pin| pin.tick).max().unwrap_or(0);
     let mut report = VerifyReport::new(suite);
 
@@ -246,6 +249,7 @@ fn run_window_fixture_pairs(
         let skip_token = skip_state.begin_tick(Some(skip_session.activity()));
 
         if step == 30 {
+            field_leader = session.runtime().game().party_slot(0).map(|id| id.0);
             for (sess, pres) in [
                 (&mut session, &mut state),
                 (&mut skip_session, &mut skip_state),
@@ -281,6 +285,23 @@ fn run_window_fixture_pairs(
             assert!(step > 29, "expected an earlier primary draw");
             assert_eq!(state.tick(), u64::from(pin.tick - 1));
             assert_eq!(skip_state.tick(), state.tick());
+            let prior = field_leader.expect("field leader before battle");
+            for (host, world) in [(&state, &session), (&skip_state, &skip_session)] {
+                let report =
+                    psiv_frame::harness::format_debug_state(world, host, u64::from(shot_tick))
+                        .unwrap();
+                let observed: psiv_data::capture::DebugState =
+                    serde_json::from_str(&report).unwrap();
+                assert_ne!(
+                    observed.party[0], prior,
+                    "fixture should seat a different party"
+                );
+                assert_eq!(
+                    observed.leader_sheet, prior,
+                    "lost field leader for {}",
+                    pin.name
+                );
+            }
             if let Some(start) = attack_start {
                 assert_eq!(
                     u32::from(

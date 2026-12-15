@@ -14,15 +14,16 @@ mod stage_plane {
     mod visibility_and_errors;
 }
 
-use std::cell::RefCell;
+#[path = "support/sandbox_pictures.rs"]
+mod sandbox_pictures;
+use sandbox_pictures::SandboxPictures;
+
 use std::path::Path;
 
 use psiv_core::SceneOp;
 use psiv_data::PackOverlay;
-use psiv_frame::battle::art::Pictures;
 use psiv_frame::battle::setup::BattleSetup;
 use psiv_frame::presenter::PresentationState;
-use psiv_frame::surface::Sheet;
 use psiv_frame::{HEIGHT, Rect, WIDTH};
 use psiv_pack::png;
 use psiv_runtime::{
@@ -34,38 +35,6 @@ pub(crate) const SYNTH_PIC_SOURCE: u32 = 0x0012_3400;
 pub(crate) const SYNTH_PIC_ART: u32 = 0x0012_0000;
 pub(crate) const SYNTH_PIC_TILE: u16 = 256;
 pub(crate) const SYNTH_TREE_ADDR: u32 = 0x0015_0000;
-
-pub(crate) struct SandboxPictures {
-    overlay: PackOverlay,
-    diagnostics: RefCell<Vec<String>>,
-}
-
-impl SandboxPictures {
-    pub(crate) fn new(overlay: PackOverlay) -> Self {
-        Self {
-            overlay,
-            diagnostics: RefCell::new(Vec::new()),
-        }
-    }
-}
-
-impl Pictures for SandboxPictures {
-    fn sheet(&self, path: &str) -> Result<Sheet, String> {
-        self.overlay.sheet(path)
-    }
-
-    fn invalid_art(&self, error: String) -> Result<(), String> {
-        self.diagnostics.borrow_mut().push(error);
-        Ok(())
-    }
-
-    fn unknown_colour(&self, path: &str) -> Result<(), String> {
-        self.diagnostics
-            .borrow_mut()
-            .push(format!("unknown_colour:{path}"));
-        Ok(())
-    }
-}
 
 pub(crate) fn sandbox_copy(label: &str) -> (psiv_testkit::TempDir, PackOverlay) {
     let dir = psiv_testkit::scratch_dir(label);

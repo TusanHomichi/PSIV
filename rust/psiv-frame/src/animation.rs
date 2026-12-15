@@ -186,6 +186,7 @@ pub struct FieldAnimation {
     /// Screen effects that advance on the same clock as field sprites.
     pub display: crate::display::FieldDisplay,
     tick: u64,
+    leader_sheet: u8,
     party: [Playback; PARTY_SLOTS],
     member_count: usize,
     cast: Vec<ScriptedActor>,
@@ -375,7 +376,18 @@ impl FieldAnimation {
         self.rebuild(session.runtime());
     }
 
+    /// Character sheet last selected by the field. A battle fixture may
+    /// replace the party while the field keeps its original leader.
+    pub fn leader_sheet(&self) -> u8 {
+        self.leader_sheet
+    }
+
+    fn observe_leader(&mut self, runtime: &Runtime) {
+        self.leader_sheet = runtime.game().party_slot(0).map_or(0, |id| id.0);
+    }
+
     fn rebuild(&mut self, runtime: &Runtime) {
+        self.observe_leader(runtime);
         self.order.rebuild_npcs();
         self.npcs = map_objects(runtime)
             .into_iter()
@@ -488,6 +500,10 @@ impl FieldAnimation {
     pub fn event(&mut self, runtime: &Runtime, event: &RuntimeEvent) -> bool {
         self.display.event(runtime.cram().live, event);
         let rebuild = match event {
+            RuntimeEvent::PartyChanged | RuntimeEvent::RosterChanged { .. } => {
+                self.observe_leader(runtime);
+                false
+            }
             RuntimeEvent::StepCompleted { .. } => {
                 // Vehicle landings share the event but never advance the hidden party.
                 self.stepped = runtime.vehicle_draw_state().is_none();
@@ -656,6 +672,7 @@ impl FieldAnimation {
 
     fn sample_poses(&mut self, session: &Session, input: Option<Input>) {
         let runtime = session.runtime();
+        self.observe_leader(runtime);
         // A window-owned tick has no input even during a step. On a
         // landing the step is over but a held direction bridges the gap.
         let walking = input.is_some_and(|input| {

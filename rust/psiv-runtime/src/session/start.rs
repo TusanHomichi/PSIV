@@ -48,6 +48,45 @@ use super::{Session, SessionCore};
 /// invents, and the shell's own fallback before this module owned it.
 pub const FALLBACK_SPAWN: (u16, Cell, Direction) = (0x010, Cell { x: 31, y: 8 }, Direction::Up);
 
+/// Run configuration applied to a [`Start`] or a fixture [`Session`].
+///
+/// Hosts that share startup, slot continuation, and hot-reload configuration
+/// pass this typed record to [`Start::with_config`] or
+/// [`BootSessionConfig::apply_to_fixture`] rather than repeating the
+/// individual setters at every call site.
+#[derive(Clone, Debug, Default)]
+pub struct BootSessionConfig<'a> {
+    /// Save store resolved for this run, if any.
+    pub store: Option<&'a SaveStore>,
+    /// Mod-authored scene programs registered on every runtime the session builds.
+    pub mod_scenes: Option<&'a BTreeMap<u16, DataSceneProgram>>,
+    /// Optional mod `(entry_map, entry_spawn)` override replacing retail START.
+    pub entry_override: Option<(u16, u16)>,
+    /// Battle PRNG strategy applied to the session and its runtime.
+    pub battle_rng: BattleRngMode,
+    /// Field step timing applied to standard starts and debug fixtures.
+    pub step_frames: StepFrames,
+    /// Whether the title walks its phases automatically to START.
+    pub title_autostart: bool,
+    /// Whether scene dialogue lines are acknowledged unseen without opening a window.
+    pub scene_dialogue_autoclose: bool,
+}
+
+impl BootSessionConfig<'_> {
+    /// Applies the run's save store, harness switches, and battle RNG mode to
+    /// a session built by one of the runtime's debug fixtures.
+    #[must_use]
+    pub fn apply_to_fixture(&self, mut session: Session) -> Session {
+        if let Some(store) = self.store {
+            session.set_save_store(store.clone());
+        }
+        session.set_scene_dialogue_autoclose(self.scene_dialogue_autoclose);
+        session.set_title_autostart(self.title_autostart);
+        session.set_battle_rng(self.battle_rng);
+        session
+    }
+}
+
 /// A session about to start, and what the run has to hand it.
 ///
 /// Built by [`Session::start`]; each constructor below turns it into a playing
@@ -172,6 +211,24 @@ impl Start {
     pub fn with_entry_override(mut self, entry: Option<(u16, u16)>) -> Start {
         self.entry_override = entry;
         self
+    }
+
+    /// Applies a [`BootSessionConfig`] to this [`Start`].
+    #[must_use]
+    pub fn with_config(self, config: &BootSessionConfig<'_>) -> Start {
+        let mut start = self
+            .with_step_frames(config.step_frames)
+            .with_title_autostart(config.title_autostart)
+            .with_scene_dialogue_autoclose(config.scene_dialogue_autoclose)
+            .with_battle_rng(config.battle_rng)
+            .with_entry_override(config.entry_override);
+        if let Some(store) = config.store {
+            start = start.with_saves(store.clone());
+        }
+        if let Some(mod_scenes) = config.mod_scenes {
+            start = start.with_mod_scenes(mod_scenes.clone());
+        }
+        start
     }
 
     /// Retail's power-on (`MainGameProgram`, `ps4.asm:349`): a game at the

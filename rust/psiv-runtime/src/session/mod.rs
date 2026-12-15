@@ -155,7 +155,7 @@ pub use game_over::{GAME_OVER_FADE_FRAMES, GameOverFrame};
 pub use job_board::JobBoardView;
 pub use notices::FieldNoticeOpened;
 pub use retail_pace::{RETAIL_DISMISS_HOLD_FRAMES, RetailPace};
-pub use start::{FALLBACK_SPAWN, Start};
+pub use start::{BootSessionConfig, FALLBACK_SPAWN, Start};
 pub use title::{
     TitleEntry, TitleErase, TitleFailure, TitleFrame, TitlePhase, TitleView, TitleWindow,
 };

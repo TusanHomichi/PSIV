@@ -12,7 +12,10 @@
 //!   identity enforcement, display-plane layering, and defeat game-over hold
 //!   through title restore.
 
-use std::cell::RefCell;
+#[path = "support/sandbox_pictures.rs"]
+mod sandbox_pictures;
+use sandbox_pictures::SandboxPictures;
+
 use std::collections::BTreeMap;
 
 use psiv_core::battle::{BattleEvent, FighterId};
@@ -29,42 +32,6 @@ use psiv_frame::{Coverage, HEIGHT, Rect, WIDTH};
 use psiv_runtime::{BattleFrame, BattleStart, BattleTimeline, Button, Pad, RuntimeEvent, Session};
 
 const FULL: Rect = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
-
-/// Interactive-style asset source matching `psiv-godot`'s `PackAssets`
-/// policy: decodes indexed PNGs from `packs/sandbox` while recording mod-pack
-/// geometry/palette diagnostics (sandbox `00_Meadow.png` is 320x160 and
-/// `slime.png` uses non-CRAM RGB values) without aborting the stage.
-struct SandboxPictures {
-    overlay: PackOverlay,
-    diagnostics: RefCell<Vec<String>>,
-}
-
-impl SandboxPictures {
-    fn new(overlay: PackOverlay) -> Self {
-        Self {
-            overlay,
-            diagnostics: RefCell::new(Vec::new()),
-        }
-    }
-}
-
-impl Pictures for SandboxPictures {
-    fn sheet(&self, path: &str) -> Result<Sheet, String> {
-        self.overlay.sheet(path)
-    }
-
-    fn invalid_art(&self, error: String) -> Result<(), String> {
-        self.diagnostics.borrow_mut().push(error);
-        Ok(())
-    }
-
-    fn unknown_colour(&self, path: &str) -> Result<(), String> {
-        self.diagnostics
-            .borrow_mut()
-            .push(format!("unknown_colour:{path}"));
-        Ok(())
-    }
-}
 
 fn sandbox_session(enable_battles: bool) -> (PackOverlay, Session) {
     let pack = psiv_testkit::sandbox_pack();

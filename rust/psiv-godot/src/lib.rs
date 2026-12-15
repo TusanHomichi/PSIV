@@ -61,17 +61,14 @@ mod title_bridge;
 mod transitions;
 mod viewport;
 mod window_plane;
-use boot::title_bypassed;
 use cutscene::DebugMusicCue;
-use debug_config::DebugVar;
-use input::requested_save_slot;
 use save_dir::session_store;
 
 use psiv_core::StepFrames;
 use psiv_data::GameData;
-use psiv_frame::battle::stage::BattleDriver;
-use psiv_frame::presenter::{PresentationState, TickToken};
-use psiv_runtime::{Pad, SaveStore, Session};
+use psiv_frame::harness::{BootOptions, BootOutcome, BootSource, HarnessStepper, SlotBootIssue};
+use psiv_frame::presenter::PresentationState;
+use psiv_runtime::{Pad, Session};
 use psiv_sound::SAMPLE_RATE;
 
 /// Single shared [`PresentationState`] owned by [`Field`] and borrowed
@@ -86,136 +83,43 @@ unsafe impl ExtensionLibrary for PsivExtension {}
 /// The cinema letterbox: four bars, made the first time a scene needs them.
 pub(crate) const LETTERBOX_BARS: usize = 4;
 
-/// The shell's configuration of a session it did not build itself — a runtime
-/// fixture (`psiv_runtime::camp_fixture`, `scene_fixture`): the run's store and
-/// the harness switches.
-///
-/// A session the shell builds through `psiv_runtime::Session::start` gets the
-/// same configuration from the constructor
-/// (`with_saves`, `with_title_autostart`, `with_scene_dialogue_autoclose`),
-/// because the title reads its switch and its slot rows as it installs.
-pub(crate) fn configure_session(mut session: Session, store: Option<SaveStore>) -> Session {
-    if let Some(store) = store {
-        session.set_save_store(store);
-    }
-    session.set_scene_dialogue_autoclose(scene_dialogue_autoclose());
-    session.set_title_autostart(title_autostart());
-    session
-}
-
-fn configure_fixture(session: Session, config: &boot::BootSessionConfig<'_>) -> Session {
-    let mut session = configure_session(session, config.store.cloned());
-    session.set_battle_rng(config.battle_rng);
-    session
-}
-
-/// The fixtures are the runtime's (`psiv_runtime::camp_fixture`,
-/// `scene_fixture`): they build their own session from the retail initializer,
-/// so no shell ever needs a mutable runtime for one. The slot load stays the
-/// fallback behind them, and it stays lazy: a debug run must not touch a save
-/// directory it never asked for.
-fn boot_session(
-    data: GameData,
-    boot_config: &boot::BootSessionConfig<'_>,
-    starts_at_title: bool,
-) -> Option<Session> {
-    if crate::boot::debug_camp_fixture() {
-        let fixture = if crate::boot::debug_camp_telepipe() {
-            psiv_runtime::camp_travel_fixture
-        } else {
-            psiv_runtime::camp_fixture
-        };
-        return match fixture(data, StepFrames::default()) {
-            Ok(session) => Some(configure_fixture(session, boot_config)),
-            Err(error) => {
-                godot_error!("debug scene runtime failed: {error}");
-                None
+/// Runs the shared launch/fixture boot precedence (`psiv_frame::harness::boot_session`)
+/// and emits Godot diagnostics for slot fallbacks, mounted vehicles, and fatal boot errors.
+fn boot_field_session(data: GameData, options: &BootOptions<'_>) -> Option<Session> {
+    match psiv_frame::harness::boot_session(data, debug_config::selectors(), options) {
+        Ok(BootOutcome {
+            session,
+            source,
+            slot_issue,
+            mounted_vehicle,
+        }) => {
+            if let Some(issue) = slot_issue {
+                match issue {
+                    SlotBootIssue::InvalidSelector(_) => {
+                        godot_error!("PSIV_LOAD_SLOT must be a visible slot number 1, 2, or 3");
+                    }
+                    SlotBootIssue::NoSaveDirectory { slot } => {
+                        godot_error!("save boot for slot {} refused: no save directory", slot + 1);
+                    }
+                    SlotBootIssue::LoadFailed { slot, error } => {
+                        godot_error!(
+                            "save boot for slot {} failed: {error}; starting new game",
+                            slot + 1
+                        );
+                    }
+                }
             }
-        };
-    }
-    if debug_config::present(DebugVar::EncounterEntry) {
-        return match psiv_runtime::encounter_entry_fixture(data, StepFrames::default()) {
-            Ok(session) => Some(configure_fixture(session, boot_config)),
-            Err(error) => {
-                godot_error!("debug encounter fixture failed: {error}");
-                None
+            if let BootSource::LoadedSlot(slot) = source {
+                godot_print!("save boot: loaded slot {}", slot + 1);
             }
-        };
-    }
-    if let Some(Ok(session)) = debug_config::hex_u16(DebugVar::Event)
-        .and_then(|event| psiv_runtime::scene_fixture(data.clone(), event, StepFrames::default()))
-    {
-        return Some(configure_fixture(session, boot_config));
-    }
-    if let Some(session) =
-        requested_save_slot().and_then(|slot| load_requested_slot(&data, slot, boot_config))
-    {
-        return Some(session);
-    }
-    // The shell's own boot, through the runtime's constructors: retail powers
-    // on into the title (`MainGameProgram`, ps4.asm:349; `GameMode_Title`,
-    // ps4.asm:86206), and a selector that must reach its surface now takes the
-    // same boot with no front door. The run's configuration rides on the
-    // constructor, because the title reads its slot rows and its autostart
-    // switch as it installs.
-    let start = boot::configured_start(data, boot_config);
-    let built = if starts_at_title {
-        start.power_on()
-    } else {
-        start.field()
-    };
-    match built {
-        Ok(session) => Some(session),
-        Err(error) => {
-            godot_error!("runtime failed to start: {error}");
-            None
-        }
-    }
-}
-
-/// `PSIV_DEBUG_TITLE_AUTOSTART=1`: the title walks its own phases to START, so
-/// the new-game handoff is testable without an input device.
-fn title_autostart() -> bool {
-    debug_config::is_one(DebugVar::TitleAutostart)
-}
-
-pub(crate) fn retail_pace_enabled() -> bool {
-    debug_config::is_one(DebugVar::AutocloseScene) && debug_config::is_one(DebugVar::RetailPace)
-}
-
-/// `PSIV_DEBUG_AUTOCLOSE_SCENE=1` without the retail pace: scene dialogue
-/// lines are acknowledged unseen, for deterministic headless scene runs. Every
-/// session the shell builds gets it once, at construction
-/// ([`configure_session`], or the constructor's own setter).
-fn scene_dialogue_autoclose() -> bool {
-    debug_config::is_one(DebugVar::AutocloseScene) && !retail_pace_enabled()
-}
-
-/// Opens the slot named by `PSIV_LOAD_SLOT` for the field boot path.
-///
-/// The load is the session's own CONTINUE over the same [`SaveStore`]
-/// (`Session::start(...).continue_slot`): a scripted run without
-/// `PSIV_SAVE_DIR` is refused before any filesystem access, and the caller
-/// starts a new game instead of reading a directory the run did not name.
-fn load_requested_slot(
-    data: &GameData,
-    slot: usize,
-    config: &boot::BootSessionConfig<'_>,
-) -> Option<Session> {
-    if config.store.is_none() {
-        godot_error!("save boot for slot {} refused: no save directory", slot + 1);
-        return None;
-    }
-    match boot::continue_requested_slot(data, slot, config) {
-        Ok(session) => {
-            godot_print!("save boot: loaded slot {}", slot + 1);
+            if let Some(index) = mounted_vehicle {
+                let name = psiv_core::profile(index).map_or("UNKNOWN", |profile| profile.name);
+                godot_print!("debug: {name} mounted (Vehicle_Index={index})");
+            }
             Some(session)
         }
         Err(error) => {
-            godot_error!(
-                "save boot for slot {} failed: {error}; starting new game",
-                slot + 1
-            );
+            godot_error!("{error}");
             None
         }
     }
@@ -272,11 +176,8 @@ struct Field {
     fade: transitions::FadeMaterial,
     /// The rect drawn while the display bit is off (`display.rs`).
     display_off: Option<Gd<ColorRect>>,
-    /// The character id whose sheet the leader sprite currently uses.
-    leader_char: u8,
-    /// The retail pace's dismiss hold: used only when the debug autoclose
-    /// harness is explicitly put back on retail cadence.
-    retail_pace: psiv_runtime::RetailPace,
+    /// Shared post-boot capture clock, fixture hooks and retail-pace stepper.
+    harness: HarnessStepper,
     retail_pace_logged: bool,
     /// Last frame's pad, for the `PSIV_DEBUG_INPUT` page trace, which logs the
     /// pages a Speak press dismissed and so has to read the view before the
@@ -389,14 +290,13 @@ impl INode2D for Field {
             mod_error_screen: None,
             title_slot_details: None,
             smooth_camera: smooth_camera::SmoothCamera::default(),
-            retail_pace: psiv_runtime::RetailPace::default(),
+            harness: HarnessStepper::default(),
             retail_pace_logged: false,
             dialogue_pad: Pad::NEUTRAL,
             letterbox: Vec::new(),
             transition_nodes: Vec::new(),
             fade: Default::default(),
             display_off: None,
-            leader_char: 0,
             audio: None,
             settings_store: settings_store::SettingsStore::default(),
             viewport_mask: Vec::new(),
@@ -437,6 +337,10 @@ impl INode2D for Field {
             self.base().get_tree().quit_ex().exit_code(code).done();
             return;
         }
+        self.harness = HarnessStepper::new(
+            debug_config::selectors().clone(),
+            debug_config::shot_schedule_state().clone(),
+        );
         // One pack selects every loader below, including battle art: an
         // installed game's in its user data folder, a checkout's own, or the
         // one PSIV_RUNTIME_PACK names (`install.rs`).
@@ -505,31 +409,16 @@ impl INode2D for Field {
             ),
         );
         let battle_rng = self.core_battle_rng();
-        let starts_at_title = !title_bypassed();
-        let boot_config = boot::BootSessionConfig {
+        let boot_options = BootOptions {
             store: store.as_ref(),
-            mod_scenes: mod_boot.overlay.mod_scenes(),
+            mod_scenes: Some(mod_boot.overlay.mod_scenes()),
             entry_override: mod_boot.overlay.entry_override(),
             battle_rng,
-            title_autostart: title_autostart(),
-            scene_dialogue_autoclose: scene_dialogue_autoclose(),
+            step_frames: StepFrames::default(),
         };
-        let Some(mut session) = boot_session(data, &boot_config, starts_at_title) else {
+        let Some(mut session) = boot_field_session(data, &boot_options) else {
             return;
         };
-        let debug_vehicle = debug_config::value(DebugVar::VehicleIndex)
-            .or_else(|| debug_config::value(DebugVar::Vehicle))
-            .and_then(|value| value.parse::<u16>().ok())
-            .filter(|index| (1..=3).contains(index))
-            .or_else(|| debug_config::present(DebugVar::VehicleBattle).then_some(1));
-        if let Some(index) = debug_vehicle {
-            if let Err(error) = session.debug_mount_vehicle(index) {
-                godot_error!("debug vehicle selector {index} failed: {error}");
-                return;
-            }
-            let name = psiv_core::profile(index).map_or("UNKNOWN", |profile| profile.name);
-            godot_print!("debug: {name} mounted (Vehicle_Index={index})");
-        }
         self.configure_battles(&mut session, validated_battle, command_art);
         for error in self
             .presenter
@@ -657,73 +546,28 @@ impl INode2D for Field {
                 self.sync_viewport();
                 return;
             }
-            let token = self.begin_presentation_tick();
-            let pad = self.frame_pad();
-            let _ = self.drive_observed_frame(token, pad, false);
+            self.capture_pending_before_tick();
+            let _ = self.step_harness_tick();
             self.sync_display(false);
             self.sync_viewport();
             return;
         }
+        if self.session.is_none() {
+            self.sync_viewport();
+            return;
+        }
         let steps = self.turbo_steps();
-        let step0_shot_armed =
-            debug_config::present(DebugVar::Shot) || debug_config::shot_schedule().is_some();
+        let step0_shot_armed = self.harness.has_shot_selector();
         for step in 0..steps {
             self.defer_stage_upload =
                 steps > 1 && step + 1 < steps && !(step == 0 && step0_shot_armed);
-            let token = self.begin_presentation_tick();
             if step == 0 {
-                self.debug_hooks_tick();
+                self.capture_pending_before_tick();
             }
-
-            match self.battle_driver() {
-                BattleDriver::Fixture => {
-                    let effects = self.presenter.borrow_mut().advance_battle_fixture(
-                        token,
-                        self.session.as_ref(),
-                        &self.pack_assets,
-                    );
-                    self.apply_host_effects(effects);
-                    if step == 0 {
-                        self.capture_debug_shot();
-                    }
-                    self.sync_display(false);
-                }
-                BattleDriver::Loading => {
-                    let window_open = self
-                        .session
-                        .as_ref()
-                        .is_some_and(|session| session.runtime().dialogue_open());
-                    let pad = self.frame_pad();
-                    if !window_open {
-                        self.retail_pace.window_closed();
-                    }
-                    let _ = self.drive_observed_frame(token, pad, true);
-                    if step == 0 {
-                        self.capture_debug_shot();
-                    }
-                    self.sync_display(false);
-                }
-                BattleDriver::Session => {
-                    let pad = self.frame_pad();
-                    let _ = self.drive_observed_frame(token, pad, true);
-                    if step == 0 {
-                        self.capture_debug_shot();
-                    }
-                    self.sync_display(false);
-                }
-                BattleDriver::Field | BattleDriver::GameOverHold => {
-                    let window_open = self
-                        .session
-                        .as_ref()
-                        .is_some_and(|session| session.runtime().dialogue_open());
-                    let pad = self.frame_pad();
-                    if !window_open {
-                        self.retail_pace.window_closed();
-                    }
-                    let _ = self.drive_observed_frame(token, pad, true);
-                    self.sync_display(true);
-                }
-            }
+            let Some(driver) = self.step_harness_tick() else {
+                break;
+            };
+            self.sync_display(driver.uses_field_display());
         }
         self.defer_stage_upload = false;
         self.record_smooth_camera_tick();
@@ -742,52 +586,8 @@ impl Field {
         }
     }
 
-    /// One unpaused step, before debug hooks, session input or display.
-    fn begin_presentation_tick(&mut self) -> TickToken {
-        let activity = self.session.as_ref().map(Session::activity);
-        let token = self.presenter.borrow_mut().begin_tick(activity);
-        self.clear_poison_flash();
-        self.sync_transition();
-        token
-    }
-
-    /// One observation point around every real session invocation. The title
-    /// dispatch excludes its bootstrap frames; field and battle dispatches
-    /// both count through this same adapter after the call returned.
-    pub(crate) fn session_frame(
-        &mut self,
-        pad: Pad,
-        gameplay: bool,
-    ) -> Option<psiv_runtime::Frame> {
-        let frame = self.session.as_mut()?.frame(pad);
-        if gameplay {
-            self.tape_frames = self.tape_frames.saturating_add(1);
-            self.tape_last_pad = Some(pad.bits());
-            if let Some(slot) = frame.camp_save_written
-                && let Some(count) = self.tape_save_writes.get_mut(slot)
-            {
-                *count = count.saturating_add(1);
-            }
-        }
-        Some(frame)
-    }
-
     /// The runtime behind the session, for what the shell reads.
     pub(crate) fn runtime(&self) -> Option<&psiv_runtime::Runtime> {
         self.session.as_ref().map(Session::runtime)
-    }
-
-    /// Tracks the party leader's character id on party/roster changes and map
-    /// loads for diagnostics (`debug_play_state`, `capture_debug_state`).
-    pub(crate) fn sync_leader_char(&mut self) {
-        let leader = self
-            .runtime()
-            .and_then(|runtime| runtime.game().party_slot(0))
-            .map(|c| c.0)
-            .unwrap_or(0);
-        if leader != self.leader_char {
-            self.leader_char = leader;
-            godot_print!("party leader is now sheet {leader}");
-        }
     }
 }
