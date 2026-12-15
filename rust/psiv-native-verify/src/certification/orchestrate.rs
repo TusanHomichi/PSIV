@@ -23,7 +23,7 @@ use crate::run_root::{BuildProfile, RunRoot, RunRootOptions, create_run_root};
 use super::CertificationPlan;
 use super::admission::{
     AdmissionOutcome, EXTENSION_BUILD_PACKAGES, HEAVY_LOCK_CLASS_ENV, HEAVY_LOCK_HELD_ENV,
-    HEAVY_LOCK_SLOTS_ENV, ORACLE_HOST_ENV, build_certify_frame_dump,
+    HEAVY_LOCK_SLOTS_ENV, ORACLE_HOST_ENV, WorkerReceipt, build_certify_frame_dump,
     build_xvfb_config_with_trampoline, ensure_oracle_host_lazy, is_heavy_lock_already_held,
     query_godot_slots, require_executable_path, resolve_explicit_oracle_host,
     resolve_gate_admission, resolve_repo_root, resolve_tool, run_admitted_extension_build,
@@ -137,13 +137,12 @@ pub(super) fn run_supervised_child(
     }
 }
 
-/// How the outer `certify` command hands off to `psiv-gate lock run --class godot`.
+/// The CLI owns signal handling. Library callers can retain their handlers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HandoffMode {
-    /// Replace the outer process with `psiv-gate lock run` on Unix (falls back
-    /// to spawning on non-Unix).
-    Exec,
-    /// Spawn `psiv-gate lock run` as a child and wait (for library callers/tests).
+    /// Install process-wide signal handling and descendant cleanup.
+    Cli,
+    /// Use the caller’s existing supervision.
     Spawn,
 }
 
@@ -321,7 +320,7 @@ pub(crate) fn capture_environment() -> Result<BTreeMap<String, String>, String> 
 }
 
 fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
-    if handoff == HandoffMode::Exec
+    if handoff == HandoffMode::Cli
         && let Err(error) = install_supervision()
     {
         return refuse(&error);
@@ -453,6 +452,18 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
         return signal_exit_code(sig);
     }
 
+    let mut args = (*args).clone();
+    let receipt_path = args
+        .receipt_dir
+        .get_or_insert_with(|| {
+            receipt_dir(&root, &collect_git_provenance(&root), SystemTime::now())
+        })
+        .join("certify.json");
+    let worker_receipt = WorkerReceipt::new(receipt_path, |report| {
+        report["pairs"].as_array().is_some_and(|pairs| {
+            pairs.len() == plan.pairs.len() && pairs.iter().all(|pair| pair["pass"] == true)
+        })
+    });
     let inner_args = args.to_internal_capture_args(&root, jobs, already_held);
     // The pinned probe resolved this path relative to the original caller.
     // The inner capture runs from the project root and must launch the same editor.
@@ -476,7 +487,7 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
         &inner_args,
         &root,
         &extra_env,
-        handoff,
+        worker_receipt,
     ) {
         AdmissionOutcome::Exit(code) => code,
         AdmissionOutcome::Refused(error) => refuse(&error),

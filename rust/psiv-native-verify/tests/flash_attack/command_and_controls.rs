@@ -907,3 +907,46 @@ fn no_build_skips_cargo_check_and_custom_cases_override_defaults() {
     assert!(!receipt_dir.join("locusta-saves").exists());
     assert!(!receipt_dir.join("sand-newt-saves").exists());
 }
+
+#[test]
+fn successful_external_gate_must_not_skip_the_worker() {
+    let fx = FlashAttackFixture::new("flash-skipped-worker");
+    // This helper can answer lock queries but never runs its command.
+    write_executable(
+        &fx.gate_bin,
+        &format!(
+            "#!/bin/sh\nif [ $# -eq 1 ]; then echo '{}'; fi\nexit 0\n",
+            fx.lock_file.display()
+        ),
+    );
+    let (result, dir) = fx.run_flash("skipped", &[], &[]);
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stderr).contains("worker"));
+    assert!(!dir.join("receipt.json").exists());
+}
+
+#[test]
+fn previous_case_cannot_provide_a_later_cases_report() {
+    let fx = FlashAttackFixture::new("flash-stale-case");
+    let (result, dir) = fx.run_flash("stale", &[], &[("FAKE_REPORT_MODE", "stale-next".into())]);
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    let receipt = read_receipt(&dir);
+    assert_eq!(receipt["cases"][0]["pass"], true);
+    let stale = &receipt["cases"][1];
+    assert_eq!(stale["case"], "sand-newt");
+    assert_eq!(stale["pass"], false);
+    assert!(stale["godot_exit"].is_null());
+    assert_eq!(stale["flash_attacks"], 0);
+    assert!(stale["failures"].to_string().contains("already exists"));
+    assert_eq!(sorted_names(&dir.join("run-root")), ["run-root.json"]);
+}
+
+#[test]
+fn overflowing_formation_never_reaches_admission() {
+    let fx = FlashAttackFixture::new("flash-overflow");
+    let (result, dir) = fx.run_flash("overflow", &["--case", "overflow=10000"], &[]);
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stderr).contains("formation"));
+    assert!(!dir.exists());
+    assert!(!fx.gate_log.exists());
+}

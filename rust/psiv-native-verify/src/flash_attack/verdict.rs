@@ -19,13 +19,13 @@ use super::WHITE;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlashAttackCase {
     pub name: String,
-    pub formation: u32,
+    pub formation: u16,
 }
 
 impl FlashAttackCase {
     /// Construct a named formation case.
     #[must_use]
-    pub fn new(name: impl Into<String>, formation: u32) -> Self {
+    pub fn new(name: impl Into<String>, formation: u16) -> Self {
         Self {
             name: name.into(),
             formation,
@@ -373,7 +373,7 @@ pub fn flash_attack_count(report: Option<&Value>) -> usize {
 /// unrelated host variables. No player settings, tape or lock markers cross.
 pub fn build_case_env(
     inherited: &BTreeMap<String, String>,
-    formation: u32,
+    formation: u16,
     saves: &Path,
     report: &Path,
     pack: &Path,
@@ -424,7 +424,8 @@ pub fn default_receipt_dir(root: &Path, provenance: &GitProvenance, when: System
 pub struct CaseVerdict {
     pub case: String,
     pub formation: String,
-    pub godot_exit: i32,
+    /// Absent if the case was refused before launch.
+    pub godot_exit: Option<i32>,
     pub seconds: f64,
     pub flash_attacks: usize,
     pub failures: Vec<String>,

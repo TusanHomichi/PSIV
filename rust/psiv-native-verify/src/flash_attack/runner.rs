@@ -464,13 +464,36 @@ where
             break;
         }
 
-        let saves = abs_receipt.join(format!("{}-saves", case.name));
-        fs::create_dir(&saves).map_err(|error| {
-            FlashAttackError::Runtime(format!("cannot create {}: {error}", saves.display()))
-        })?;
         let report_path = abs_receipt.join(format!("{}-report.json", case.name));
         let godot_log = abs_receipt.join(format!("{}-godot.log", case.name));
         let run_log = abs_receipt.join(format!("{}-run.log", case.name));
+        let saves = abs_receipt.join(format!("{}-saves", case.name));
+        // A preceding driver invocation could have written a later case's
+        // paths. Never consume those files or truncate them for a new run.
+        if let Some(failure) = [&report_path, &godot_log, &run_log, &saves]
+            .into_iter()
+            .find_map(|path| match fs::symlink_metadata(path) {
+                Err(error) if error.kind() == ErrorKind::NotFound => None,
+                Err(error) => Some(format!("cannot inspect {}: {error}", path.display())),
+                Ok(_) => Some(format!("case output already exists: {}", path.display())),
+            })
+        {
+            let refused = CaseVerdict {
+                case: case.name.clone(),
+                formation: case.formation_hex(),
+                godot_exit: None,
+                seconds: 0.0,
+                flash_attacks: 0,
+                pass: false,
+                failures: vec![failure],
+            };
+            on_case(&refused);
+            results.push(refused);
+            continue;
+        }
+        fs::create_dir(&saves).map_err(|error| {
+            FlashAttackError::Runtime(format!("cannot create {}: {error}", saves.display()))
+        })?;
 
         let env = build_case_env(
             &config.inherited_env,
@@ -533,7 +556,7 @@ where
         let case_verdict = CaseVerdict {
             case: case.name.clone(),
             formation: case.formation_hex(),
-            godot_exit: exec.exit_code,
+            godot_exit: Some(exec.exit_code),
             seconds: exec.seconds,
             flash_attacks: flashes,
             pass: case_interrupted.is_none() && failures.is_empty(),

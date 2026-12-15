@@ -29,7 +29,7 @@ pub fn terminate_process_group(child: &mut Child, grace: Duration) -> io::Result
     if let Some(status) = child.try_wait()? {
         return Ok(status);
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         use rustix::process::{Pid, Signal, kill_process_group};
         let pgid = Pid::from_child(child);
@@ -40,7 +40,7 @@ pub fn terminate_process_group(child: &mut Child, grace: Duration) -> io::Result
         let _ = kill_process_group(pgid, Signal::KILL);
         child.wait()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         crate::certification::display::terminate_and_wait(child, grace)
     }

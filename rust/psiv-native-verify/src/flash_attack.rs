@@ -17,7 +17,7 @@ pub const RECEIPTS_RELATIVE_PATH: &str = "oracle/fixtures/battle_animation_remai
 
 /// Default `(name, formation)` cases: one formation per shared routine body
 /// (Locusta `$012` / `0x010C7C` and Sand Newt `$013` / `0x00FCCA`).
-pub const DEFAULT_CASES: [(&str, u32); 2] = [("locusta", 0x012), ("sand-newt", 0x013)];
+pub const DEFAULT_CASES: [(&str, u16); 2] = [("locusta", 0x012), ("sand-newt", 0x013)];
 
 /// Flash attacks each case plays before its cleanup is measured.
 pub const DEFAULT_ATTACKS: usize = 3;

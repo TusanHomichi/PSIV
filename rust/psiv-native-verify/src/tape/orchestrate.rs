@@ -10,7 +10,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::certification::admission::{
-    AdmissionOutcome, GateAdmission, HEAVY_LOCK_HELD_ENV, require_executable_path,
+    AdmissionOutcome, GateAdmission, HEAVY_LOCK_HELD_ENV, WorkerReceipt, require_executable_path,
     resolve_gate_admission, resolve_repo_root, run_admitted_godot_handoff,
 };
 use crate::certification::orchestrate::{
@@ -90,7 +90,7 @@ fn preflight_inputs(args: &TapeArgs, root: &Path) -> Result<(), String> {
 }
 
 fn run_outer(args: &TapeArgs, handoff: HandoffMode) -> u8 {
-    if handoff == HandoffMode::Exec
+    if handoff == HandoffMode::Cli
         && let Err(error) = install_supervision()
     {
         return refuse(&error);
@@ -138,6 +138,9 @@ fn run_outer(args: &TapeArgs, handoff: HandoffMode) -> u8 {
     if let GateAdmission::External(path) = &gate {
         args.gate_bin = Some(path.clone());
     }
+    let worker_receipt = WorkerReceipt::new(args.out.join("receipt.json"), |report| {
+        report["pass"] == true
+    });
     let inner_args = args.to_internal_replay_args(&root);
     // Keep the probed editor when the worker changes to the checkout root.
     let extra_env = [(
@@ -145,7 +148,15 @@ fn run_outer(args: &TapeArgs, handoff: HandoffMode) -> u8 {
         godot.path().as_os_str().to_os_string(),
     )];
 
-    match run_admitted_godot_handoff(&gate, &self_exe, 1, &inner_args, &root, &extra_env, handoff) {
+    match run_admitted_godot_handoff(
+        &gate,
+        &self_exe,
+        1,
+        &inner_args,
+        &root,
+        &extra_env,
+        worker_receipt,
+    ) {
         AdmissionOutcome::Exit(code) => code,
         AdmissionOutcome::Refused(error) => refuse(&error),
     }

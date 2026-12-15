@@ -357,7 +357,7 @@ fn tracked_receipt_ids_are_the_32_enemy_census_set_covering_default_case_routine
         serde_json::from_str(&fs::read_to_string(&receipts_path).expect("read receipts"))
             .expect("parse receipts");
     let receipts = raw["receipts"].as_array().expect("receipts array");
-    let synthetic_formations: BTreeMap<u32, Vec<i64>> =
+    let synthetic_formations: BTreeMap<u16, Vec<i64>> =
         BTreeMap::from([(0x012, vec![14, 14]), (0x013, vec![56, 56])]);
     let mut routines = BTreeSet::new();
     for (name, formation) in DEFAULT_CASES {
@@ -469,12 +469,12 @@ fn default_cases_field_only_receipt_enemies_of_two_routines_when_pack_present() 
             .expect("read battle/formations.json"),
     )
     .expect("parse battle/formations.json");
-    let mut formations: BTreeMap<u32, Vec<i64>> = BTreeMap::new();
+    let mut formations: BTreeMap<u16, Vec<i64>> = BTreeMap::new();
     for entry in formations_raw["formations"]
         .as_array()
         .expect("formations array")
     {
-        let id = u32::try_from(entry["id"].as_u64().expect("formation id")).expect("u32 id");
+        let id = u16::try_from(entry["id"].as_u64().expect("formation id")).expect("u16 id");
         let members: Vec<i64> = entry["enemies"]
             .as_array()
             .expect("formation enemies")
@@ -611,4 +611,10 @@ fn help_spelling_in_a_path_cannot_skip_case_validation() {
         args.extend(["--case".into(), "invalid".into()]);
         assert!(parse_flash_attack_args(&args).is_err());
     }
+}
+
+#[test]
+fn formation_matches_the_native_unsigned_word() {
+    assert_eq!(parse_case("upper=FFFF").unwrap().formation, 0xffff);
+    assert!(parse_case("overflow=0x10000").is_err());
 }

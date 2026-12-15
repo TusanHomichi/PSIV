@@ -185,7 +185,8 @@ pub(crate) fn run_fake_godot_helper_if_requested() {
     let report_path =
         PathBuf::from(std::env::var_os("PSIV_FLASH_REPORT").expect("PSIV_FLASH_REPORT"));
     match report_mode.as_str() {
-        "pass" => {
+        "stale-next" if formation == "13" => {}
+        "pass" | "stale-next" => {
             let enemy_id = match formation.as_str() {
                 "13" => 56,
                 _ => 14,
@@ -196,6 +197,13 @@ pub(crate) fn run_fake_godot_helper_if_requested() {
                 serde_json::to_string_pretty(&report).expect("encode passing report"),
             )
             .expect("write passing report");
+            if report_mode == "stale-next" {
+                fs::copy(
+                    &report_path,
+                    report_path.with_file_name("sand-newt-report.json"),
+                )
+                .expect("plant stale next report");
+            }
         }
         "sheet" => {
             let report = sheet_report();

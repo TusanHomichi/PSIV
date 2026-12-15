@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use crate::certification::admission::{
-    AdmissionOutcome, GateAdmission, HEAVY_LOCK_HELD_ENV, require_executable_path,
+    AdmissionOutcome, GateAdmission, HEAVY_LOCK_HELD_ENV, WorkerReceipt, require_executable_path,
     resolve_gate_admission, resolve_repo_root, resolve_tool, run_admitted_extension_build,
     run_admitted_godot_handoff, verifier_path,
 };
@@ -69,7 +69,7 @@ fn preflight_inputs(args: &FlashAttackArgs, root: &Path) -> Result<(), String> {
 }
 
 fn run_outer(args: &FlashAttackArgs, handoff: HandoffMode) -> u8 {
-    if handoff == HandoffMode::Exec
+    if handoff == HandoffMode::Cli
         && let Err(error) = install_supervision()
     {
         return refuse(&error);
@@ -153,12 +153,37 @@ fn run_outer(args: &FlashAttackArgs, handoff: HandoffMode) -> u8 {
         return signal_exit_code(sig);
     }
 
+    let path = args
+        .receipt_dir
+        .get_or_insert_with(|| {
+            default_receipt_dir(&root, &collect_git_provenance(&root), SystemTime::now())
+        })
+        .join("receipt.json");
+    let cases = args.effective_cases();
+    let worker_receipt = WorkerReceipt::new(path, |report| {
+        report["cases"].as_array().is_some_and(|rows| {
+            rows.len() == cases.len()
+                && rows.iter().zip(&cases).all(|(row, case)| {
+                    row["case"] == case.name
+                        && row["formation"] == case.formation_hex()
+                        && row["pass"] == true
+                })
+        })
+    });
     let inner_args = args.to_internal_args(&root);
     let extra_env = [(
         crate::godot::ENV.to_owned(),
         godot.path().as_os_str().to_owned(),
     )];
-    match run_admitted_godot_handoff(&gate, &self_exe, 1, &inner_args, &root, &extra_env, handoff) {
+    match run_admitted_godot_handoff(
+        &gate,
+        &self_exe,
+        1,
+        &inner_args,
+        &root,
+        &extra_env,
+        worker_receipt,
+    ) {
         AdmissionOutcome::Exit(code) => code,
         AdmissionOutcome::Refused(error) => refuse(&error),
     }
@@ -192,7 +217,6 @@ fn run_locked_flash_attack(args: &FlashAttackArgs) -> u8 {
         Ok(root) => root,
         Err(error) => return refuse(&error),
     };
-    #[cfg(target_os = "linux")]
     if let Err(error) =
         crate::certification::admission::verify_godot_handoff(args.gate_bin.as_deref(), &root, &env)
     {

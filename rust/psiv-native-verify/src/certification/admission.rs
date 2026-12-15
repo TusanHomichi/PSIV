@@ -24,8 +24,7 @@ use super::cli::OracleOption;
 use super::display::XvfbConfig;
 use super::flags::CertifyFlags;
 use super::orchestrate::{
-    ChildOutcome, HandoffMode, exit_status_u8, run_supervised_child, signal_exit_code,
-    stopped_signal,
+    ChildOutcome, exit_status_u8, run_supervised_child, signal_exit_code, stopped_signal,
 };
 use super::types::Recipe;
 
@@ -279,6 +278,31 @@ pub(crate) fn verify_godot_handoff(
     )
 }
 
+/// The portable helper reports its lock path and the compatible class it
+/// granted. Only Linux has the additional ancestor descriptor checks.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn verify_godot_handoff(
+    gate_bin: Option<&Path>,
+    root: &Path,
+    env: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    let gate = resolve_gate_admission(gate_bin, env)?;
+    let held = is_heavy_lock_already_held(&gate, root, env)?;
+    let compatible = match env.get(HEAVY_LOCK_CLASS_ENV).map(String::as_str) {
+        Some("exclusive") => true,
+        Some("godot") => env
+            .get(HEAVY_LOCK_SLOTS_ENV)
+            .and_then(|n| n.parse::<usize>().ok())
+            .is_some_and(|n| n > 0),
+        _ => false,
+    };
+    if held && compatible {
+        Ok(())
+    } else {
+        Err("worker requires a matching Godot reservation from the lock helper".into())
+    }
+}
+
 pub(crate) fn is_heavy_lock_already_held(
     gate: &GateAdmission,
     root: &Path,
@@ -509,6 +533,47 @@ pub(crate) fn run_admitted_extension_build(
     result
 }
 
+/// The admitting process needs evidence that the worker actually ran. A
+/// successful exit from an external lock helper alone cannot establish that.
+pub(crate) struct WorkerReceipt<F> {
+    path: PathBuf,
+    passed: F,
+}
+
+impl<F: FnOnce(&serde_json::Value) -> bool> WorkerReceipt<F> {
+    pub(crate) fn new(path: PathBuf, passed: F) -> Self {
+        Self { path, passed }
+    }
+
+    fn require_fresh(&self) -> Result<(), String> {
+        match fs::symlink_metadata(&self.path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(format!(
+                "cannot inspect worker receipt {}: {error}",
+                self.path.display()
+            )),
+            Ok(_) => Err(format!(
+                "worker receipt already exists: {}",
+                self.path.display()
+            )),
+        }
+    }
+
+    fn verify(self) -> Result<(), String> {
+        let report = crate::tape::evidence::read_json_report(&self.path, None)
+            .map_err(|error| format!("invalid worker receipt: {error}"))?
+            .ok_or_else(|| format!("missing worker receipt {}", self.path.display()))?;
+        if report["interrupted"].is_null() && (self.passed)(&report) {
+            Ok(())
+        } else {
+            Err(format!(
+                "worker did not report success in {}",
+                self.path.display()
+            ))
+        }
+    }
+}
+
 /// Hand off `self_exe <inner_args...>` under a `godot`-class heavy-lock
 /// reservation with `jobs` slots (either explicit external helper or
 /// self-contained linked `psiv-gate` reservation).
@@ -519,7 +584,7 @@ pub(crate) fn run_admitted_godot_handoff(
     inner_args: &[OsString],
     root: &Path,
     extra_env: &[(String, OsString)],
-    handoff: HandoffMode,
+    receipt: WorkerReceipt<impl FnOnce(&serde_json::Value) -> bool>,
 ) -> AdmissionOutcome {
     let _ = io::stdout().flush();
     let _ = io::stderr().flush();
@@ -534,24 +599,26 @@ pub(crate) fn run_admitted_godot_handoff(
             for (key, value) in extra_env {
                 lock_cmd.env(key, value);
             }
-            #[cfg(unix)]
-            if handoff == HandoffMode::Exec {
-                use std::os::unix::process::CommandExt;
-                let error = lock_cmd.exec();
-                return AdmissionOutcome::Refused(format!(
-                    "cannot exec {}: {error}",
-                    gate_bin.display()
-                ));
+            if let Err(error) = receipt.require_fresh() {
+                return AdmissionOutcome::Refused(error);
             }
-            let _ = handoff;
             match run_supervised_child(&mut lock_cmd, gate_bin) {
                 Ok(ChildOutcome::Stopped(sig)) => AdmissionOutcome::Exit(signal_exit_code(sig)),
+                Ok(ChildOutcome::Exited(status)) if status.success() => {
+                    let result = receipt.verify();
+                    if let Some(sig) = stopped_signal() {
+                        return AdmissionOutcome::Exit(signal_exit_code(sig));
+                    }
+                    match result {
+                        Ok(()) => AdmissionOutcome::Exit(0),
+                        Err(error) => AdmissionOutcome::Refused(error),
+                    }
+                }
                 Ok(ChildOutcome::Exited(status)) => AdmissionOutcome::Exit(exit_status_u8(status)),
                 Err(error) => AdmissionOutcome::Refused(error),
             }
         }
         GateAdmission::InProcess => {
-            let _ = handoff;
             let mut inner_cmd = Command::new(self_exe);
             inner_cmd.args(inner_args).current_dir(root);
             for (key, value) in extra_env {

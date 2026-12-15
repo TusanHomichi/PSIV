@@ -174,7 +174,7 @@ pub fn parse_case(text: &str) -> Result<FlashAttackCase, String> {
     if digits.is_empty() || digits.starts_with('+') || digits.starts_with('-') {
         return Err(format!("{text:?}: invalid hex formation {formation_raw:?}"));
     }
-    let formation = u32::from_str_radix(digits, 16)
+    let formation = u16::from_str_radix(digits, 16)
         .map_err(|_| format!("{text:?}: invalid hex formation {formation_raw:?}"))?;
     Ok(FlashAttackCase::new(name, formation))
 }
