@@ -5,7 +5,7 @@
 //!
 //! Temporary objects are keyed by their scene slot in
 //! [`SceneVisuals::temporary_draws`], resolved against packed temporary sheets
-//! (`presentation/panels.json`, [`TemporarySheets`]) by `(object_id, art_tile)`.
+//! (`presentation/panels.json`, [`TemporarySheets`](crate::field::actors::TemporarySheets)) by `(object_id, art_tile)`.
 //! Every placement, playback, `$124` moving-platform layer, absence and
 //! pooled-node visibility decision lives here so Godot and software never
 //! diverge.

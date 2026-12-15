@@ -74,7 +74,7 @@ impl OverlayKey {
 
 /// Reusable, clock-free render caches for [`super::Renderer::compose_frame`].
 ///
-/// Owns [`FieldCanvas`] plus shared [`SceneCaches`] (`ScenePanels`,
+/// Owns [`FieldCanvas`] plus shared `SceneCaches` (`ScenePanels`,
 /// `ScenePictureLayer`, `OpeningPlane`, `TextPlaneRenderer`, lazy ending
 /// credits composition and lazy generic scene-window sheets). Switching to a
 /// different [`PackOverlay`] or calling [`Self::invalidate`] immediately drops
