@@ -253,6 +253,10 @@ pub fn verify_directory(directory: &Path) -> Result<AlarmVerdict> {
         .map_err(|error| format!("{}: {error}", receipt_path.display()))?;
     let native: Value = serde_json::from_slice(&receipt_bytes)
         .map_err(|error| format!("{}: {error}", receipt_path.display()))?;
+    require(
+        native.get("graphics").is_none(),
+        "use --backend bevy with the verified replay root",
+    )?;
     let frames = parse_observation_frames(&native)?;
 
     let observations_dir = directory.join("observations");
@@ -281,10 +285,29 @@ pub fn verify_directory(directory: &Path) -> Result<AlarmVerdict> {
 /// Structural, I/O, blank-reference, and size-change errors fail before writing
 /// the output file.
 pub fn run_directory(directory: &Path) -> Result<(AlarmVerdict, PathBuf)> {
-    let verdict = verify_directory(directory)?;
-    let output = directory.join(OUTPUT_FILE);
+    publish(directory, verify_directory(directory)?)
+}
+
+/// Judge a Bevy replay from its verifier-owned output directory.
+///
+/// # Errors
+/// Return an error if replay evidence is missing or malformed, the alarm
+/// observations are incomplete, or the verdict cannot be written.
+pub fn run_bevy_directory(directory: &Path) -> Result<(AlarmVerdict, PathBuf)> {
+    let root = crate::tape::bevy::presentations::open_replay(directory)?;
+    let shots = crate::tape::bevy::presentations::Captures::load(&root)?;
+    let frames = parse_observation_frames(&shots.native)?;
+    let verdict = verify_observations(&frames, &shots.images)?;
+    root.check()?;
+    publish(&root.path, verdict)
+}
+
+fn publish(directory: &Path, verdict: AlarmVerdict) -> Result<(AlarmVerdict, PathBuf)> {
     let body = serde_json::to_string_pretty(&verdict).map_err(|error| error.to_string())?;
-    std::fs::write(&output, format!("{body}\n"))
-        .map_err(|error| format!("{}: {error}", output.display()))?;
+    let output = crate::certification::provenance::write_json_atomic(
+        directory,
+        OUTPUT_FILE,
+        &(body + "\n"),
+    )?;
     Ok((verdict, output))
 }

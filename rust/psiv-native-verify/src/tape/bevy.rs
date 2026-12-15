@@ -4,6 +4,7 @@
 mod evidence;
 mod graphics;
 mod inputs;
+pub(crate) mod presentations;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -13,7 +14,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use same_file::Handle;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::TapeArgs;
 use super::evidence::{FileIdentity, format_utc_iso};
@@ -51,6 +52,23 @@ impl Directory {
         builder.create(&path).map_err(io)?;
         let owner = Handle::from_path(&path).map_err(io)?;
         Ok(Self { path, owner })
+    }
+
+    fn open_existing(path: PathBuf) -> Result<Self, String> {
+        if !path
+            .symlink_metadata()
+            .map_err(|e| format!("{}: {e}", path.display()))?
+            .is_dir()
+        {
+            return Err(format!(
+                "expected a real replay directory: {}",
+                path.display()
+            ));
+        }
+        let owner = Handle::from_path(&path).map_err(|e| e.to_string())?;
+        let directory = Self { path, owner };
+        directory.check()?;
+        Ok(directory)
     }
 
     /// Restore access through the pinned handle, never through a path
@@ -128,9 +146,10 @@ impl Directories {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Receipt {
-    backend: &'static str,
+    backend: String,
     pass: bool,
     host_exit: Option<i32>,
     timed_out: bool,
@@ -384,7 +403,7 @@ fn execute(
         .ok_or("missing replay supervisor")?;
     let request_path = write_json_atomic(&dirs.out.path, "request.json", request)?;
     let mut receipt = Receipt {
-        backend: "bevy",
+        backend: "bevy".into(),
         pass: false,
         host_exit: None,
         timed_out: false,

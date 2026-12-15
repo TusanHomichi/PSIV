@@ -21,6 +21,7 @@ mod fake_host;
 mod graphics;
 mod healthy;
 mod integrity;
+mod presentations;
 mod refusals;
 mod supervision;
 

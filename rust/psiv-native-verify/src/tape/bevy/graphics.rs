@@ -3,10 +3,11 @@
 
 use std::{collections::BTreeSet, fs, path::Path};
 
+use psiv_compare::{HEIGHT, Rgb, WIDTH};
 use psiv_data::tape_replay::TapeReplayReport;
 use same_file::Handle;
 
-use super::{Directories, Directory};
+use super::{Directory, evidence::Artifact};
 use crate::certification::bevy::native_pixels;
 use crate::scan::Scan;
 
@@ -50,26 +51,16 @@ pub(super) fn require_absent(native: &Path) -> Result<(), String> {
 /// including its label, completed tick and whether an image is required.
 /// Never use a host-supplied path to locate an image.
 pub(super) fn verify(
-    dirs: &Directories,
+    native: &Path,
     report: &TapeReplayReport,
     scan: Scan<'_>,
-    mut read: impl FnMut(&str, Option<&str>) -> Result<Vec<u8>, String>,
+    mut record: impl FnMut(String, Artifact, &str, Rgb),
 ) -> Result<Option<Shots>, String> {
-    let native = &dirs.native.path;
     let Some(graphics) = &report.graphics else {
         require_absent(native)?;
         return Ok(None);
     };
-    let path = native.join("observations");
-    if !path
-        .symlink_metadata()
-        .map_err(|e| format!("missing observation directory: {e}"))?
-        .is_dir()
-    {
-        return Err("observations must be a real directory".into());
-    }
-    let owner = Handle::from_path(&path).map_err(|e| e.to_string())?;
-    let dir = Directory { path, owner };
+    let dir = Directory::open_existing(native.join("observations"))?;
     let mut names = BTreeSet::new();
     dir.check()?;
     let canonical = dir
@@ -89,6 +80,7 @@ pub(super) fn verify(
         scan.check()?;
         let entry = captures.next().ok_or("missing capture entry")?;
         let name = format!("{}.png", row.label);
+        let path = dir.path.join(&name);
         let canonical_shot = canonical.join(&name);
         // The host publishes paths below its canonical output root. Match the
         // canonical path as an exact string; component equality would accept
@@ -96,13 +88,25 @@ pub(super) fn verify(
         if canonical_shot.to_str() != Some(entry.shot.as_str()) || !names.insert(name.clone()) {
             return Err(format!("wrong path or repeated observation {}", row.label));
         }
-        let bytes = read(
-            &format!("native/observations/{name}"),
-            row.capture_file_sha256.as_deref(),
-        )?;
-        if scan.sha256_bytes(&native_pixels(&bytes, &canonical_shot)?)? != entry.rgb_sha256 {
+        let bytes = scan.read_artifact(&path, "rendered observation")?;
+        let artifact = Artifact::new(&bytes, scan)?;
+        if row.capture_file_sha256.as_ref() != Some(&artifact.sha256) {
+            return Err(format!("PNG hash differs for observation {}", row.label));
+        }
+        let pixels = native_pixels(&bytes, &canonical_shot)?;
+        if scan.sha256_bytes(&pixels)? != entry.rgb_sha256 {
             return Err(format!("RGB24 hash differs for observation {}", row.label));
         }
+        record(
+            format!("native/observations/{name}"),
+            artifact,
+            &row.label,
+            Rgb {
+                width: WIDTH,
+                height: HEIGHT,
+                pixels,
+            },
+        );
     }
     if captures.next().is_some() {
         return Err("unrequested capture entry".into());

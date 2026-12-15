@@ -429,6 +429,8 @@ RGB24 pixels and compares their hash with the recorded readback. The
 `evidence.graphics` block covers the adapter, capture paths, completed
 ticks and readback count. Labels on the same tick must share identical
 pixels. A state-only run has no graphics block or screenshot directory.
+The [campaign presentation checks](../campaign/CAMPAIGN_RUNNER.md#compare-the-campaign-presentations)
+use those verified images to check the BioPlant alarm and Zema sequence.
 
 The default Godot backend handles the final `--render-capture` viewport,
 memory samples, extension mapping and leak checks.

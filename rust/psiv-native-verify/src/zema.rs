@@ -1,5 +1,5 @@
 //! Check tape-addressed Zema pages, Igglanova entrance, restored resident
-//! palette, and rendered 1280x800 captures.
+//! palette and rendered captures from Godot or Bevy.
 //!
 //! This proves captured presentation state and decoded viewport captures, not
 //! whole-scene retail pixel parity. The palette copy is
@@ -51,7 +51,7 @@ pub struct ZemaStateVerdict {
     pub captures: Vec<ZemaCapture>,
 }
 
-/// Full Zema presentation verdict (state plus decoded 1280x800 captures).
+/// Zema presentation verdict for state and decoded captures.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ZemaVerdict {
     pub pass: bool,
@@ -292,14 +292,18 @@ pub fn verify(native: &Value, pack: &Path) -> Result<ZemaVerdict> {
         .map_err(|error| format!("{}: {error}", map_path.display()))?;
     let state = verify_state(native, &map)?;
     verify_captures(&state.captures)?;
-    Ok(ZemaVerdict {
+    Ok(verdict(state))
+}
+
+fn verdict(state: ZemaStateVerdict) -> ZemaVerdict {
+    ZemaVerdict {
         pass: state.pass,
         pages: state.pages,
         resident_sheets: state.resident_sheets,
         palette_copy: state.palette_copy,
         cram_line: state.cram_line,
         frames: state.frames,
-    })
+    }
 }
 
 /// Read `directory/native.json` and verify Zema state and captures against
@@ -316,13 +320,45 @@ pub fn verify_directory(directory: &Path, pack: &Path) -> Result<ZemaVerdict> {
 /// Verify `directory` against `pack` and write `zema-presentation.json` for
 /// both pass and fail verdicts, matching the standalone presentation contract.
 pub fn run_directory(directory: &Path, pack: &Path) -> Result<(ZemaReport, PathBuf)> {
-    let report = match verify_directory(directory, pack) {
+    publish(directory, verify_directory(directory, pack))
+}
+
+/// Check the Zema observations from a verified Bevy tape against its
+/// fingerprinted runtime pack and decoded native-size images.
+///
+/// # Errors
+/// Return an error if the verdict file cannot be published. As for Godot,
+/// invalid state or missing capture evidence yields a failing report.
+pub fn run_bevy_directory(directory: &Path, pack: &Path) -> Result<(ZemaReport, PathBuf)> {
+    let root = crate::tape::bevy::presentations::open_replay(directory)?;
+    let result = verify_bevy(&root, pack);
+    root.check()?;
+    publish(&root.path, result)
+}
+
+fn verify_bevy(directory: &crate::tape::bevy::Directory, pack: &Path) -> Result<ZemaVerdict> {
+    let shots = crate::tape::bevy::presentations::Captures::load(directory)?;
+    let map = shots.map(pack, MAP_RELATIVE_PATH)?;
+    let state = verify_state(&shots.native, &map)?;
+    for capture in &state.captures {
+        require(
+            shots.images.contains_key(&capture.label),
+            &format!("missing verified image for {}", capture.label),
+        )?;
+    }
+    Ok(verdict(state))
+}
+
+fn publish(directory: &Path, result: Result<ZemaVerdict>) -> Result<(ZemaReport, PathBuf)> {
+    let report = match result {
         Ok(verdict) => ZemaReport::Pass(verdict),
         Err(error) => ZemaReport::Fail { pass: false, error },
     };
-    let output = directory.join(OUTPUT_FILE);
     let body = serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?;
-    std::fs::write(&output, format!("{body}\n"))
-        .map_err(|error| format!("{}: {error}", output.display()))?;
+    let output = crate::certification::provenance::write_json_atomic(
+        directory,
+        OUTPUT_FILE,
+        &(body + "\n"),
+    )?;
     Ok((report, output))
 }
