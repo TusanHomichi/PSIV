@@ -1,4 +1,4 @@
-"""Subprocess glue for the Rust native-observation contract owner.
+"""Launchers and JSON requests for the Rust native verifier.
 
 Local executables are explicit build prerequisites, like the campaign runner;
 prepare() provisions one, and the Python suite provisions it with the other
@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -43,49 +42,6 @@ def load_inputs(root: Path = ROOT) -> tuple[str, ...]:
 INPUTS = load_inputs(ROOT)
 HELPER = rust_helper.Helper("psiv-native-verify", "PSIV_NATIVE_VERIFY_BINARY",
                             "Rust native verifier", INPUTS)
-
-
-def utc_stamp(when):
-    """`YYYYmmddTHHMMSSZ`, the UTC stamp a receipt directory is named with.
-
-    Used by the Python certification and ending drivers.
-    """
-    return when.strftime("%Y%m%dT%H%M%SZ")
-
-
-def display_path(path, root):
-    """`path` relative to `root` when it is inside, else the path itself."""
-    path, root = Path(path), Path(root)
-    return str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
-
-
-def _git(root, *args):
-    """(exit code, stdout, stderr) of a git command run in `root`."""
-    completed = subprocess.run(["git", *args], cwd=str(root), stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, text=True)
-    return completed.returncode, completed.stdout.strip(), completed.stderr.strip()
-
-
-def git_info(root):
-    """The candidate SHA, dirty flag and `git status --porcelain` paths of `root`.
-
-    A root git cannot describe (a test fixture, an exported tree) still yields a
-    receipt: sha null, dirty null, no paths, and the reason in `git_error`.
-    Retained here only for the Python native verifiers until those callers move
-    to Rust.
-    """
-    code, head, err = _git(root, "rev-parse", "HEAD")
-    if code != 0 or not head:
-        return {"candidate_sha": None, "short_sha": "nogit", "dirty": None,
-                "dirty_paths": [], "git_error": err or "git cannot describe this tree"}
-    _, short, _ = _git(root, "rev-parse", "--short", "HEAD")
-    code, status, err = _git(root, "status", "--porcelain")
-    if code != 0:
-        return {"candidate_sha": head, "short_sha": short or head[:7], "dirty": None,
-                "dirty_paths": [], "git_error": err or "git status failed"}
-    paths = status.splitlines()
-    return {"candidate_sha": head, "short_sha": short or head[:7],
-            "dirty": bool(paths), "dirty_paths": paths}
 
 
 def prepare():
@@ -125,3 +81,13 @@ def verify(request: dict):
         raise ValueError("Rust native verifier missing or stale: build psiv-native-verify "
                          "under the build lock before entering a Godot or Python holder")
     return rust_helper.exchange(binary, request, HELPER.what)
+
+
+def certification_recipes(*names: str) -> tuple[str, dict]:
+    """Read the selected oracle inputs from the verifier that runs certification."""
+    request = {"operation": "certification-plan", "only": list(names)}
+    plan = rust_helper.exchange(prepare(), request, HELPER.what)
+    recipes = {pair["name"]: pair["recipe"] for pair in plan["pairs"]}
+    if recipes.keys() != set(names) or not all(recipes.values()):
+        raise ValueError(f"missing certification recipe for {names}")
+    return plan["rom"], recipes

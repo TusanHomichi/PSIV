@@ -1,6 +1,6 @@
 //! `presentation-rmse [--region x,y,width,height] GODOT.png ORACLE.png`: one
 //! presentation comparison (`psiv_compare`), printed as the line
-//! `tools/certify.py` reads. Exit 0 with the line, 1 when an image or the
+//! the verifier reads when an external comparison is requested. Exit 0 with the line, 1 when an image or the
 //! region can't be compared, 2 on bad usage.
 
 use std::path::PathBuf;

@@ -336,16 +336,16 @@ certify ([#269](https://github.com/TusanHomichi/PSIV/issues/269)). Run it alone
 for any change to Godot-visible paths while iterating, and report that apart
 from the gate.
 
-To compare the Rust capture runner with the gate on Linux, build
-[`psiv-native-verify` under the build lock](../DEVELOPMENT.md#memory-verdict-prerequisite)
+The launcher runs `psiv-native-verify certify`. For a direct run on Linux,
+[build the verifier under the build lock](../DEVELOPMENT.md#memory-verdict-prerequisite)
 and run `rust/target/debug/psiv-native-verify certify --jobs 4` in the
 dev shell with `PSIV_GODOT_SLOTS=4`. Its default build verifies Cargo's
 reported extension and worker paths before handing off to the Godot lock.
 The runner uses the linked reservation code unless an explicit gate helper
-is selected. Each run needs a fresh output directory. Compare the candidate,
-pack and library hashes, then each pair's capture and oracle hashes, region,
-metric, exit status and leak verdict. The two runs have separate timestamps,
-elapsed times and output paths. The gate still runs the Python driver.
+is selected. Each run needs a fresh output directory. To compare two runs,
+check the candidate, pack and library hashes, then each pair's capture and
+oracle hashes, region, metric, exit status and leak verdict. The two runs
+have separate timestamps, elapsed times and output paths.
 
 ### Compare Bevy captures
 

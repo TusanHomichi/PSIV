@@ -5,8 +5,8 @@
 //! the retail 320x224 surface at 3x, centred in that viewport, so
 //! [`normalize_godot`] crops that surface and samples one pixel from each
 //! 3x3 block. An already-normalized 320x224 capture passes through.
-//! `tools/certify.py` runs the `presentation-rmse` binary on each pair, and a
-//! pair whose recipe names a region is compared over that rectangle only.
+//! `psiv-native-verify certify` compares each pair through this library. A
+//! recipe with a region limits the comparison to that rectangle.
 
 use std::fmt;
 

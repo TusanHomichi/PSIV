@@ -2,10 +2,61 @@
 use super::*;
 
 #[test]
+fn each_capture_needs_a_prepared_project_at_launch() {
+    for wrapped in [false, true] {
+        let checkout = Checkout::new("certify-project");
+        let run_root = setup_run_root(&checkout, 1);
+        let godot = if wrapped {
+            setup_leak_godot(&checkout.dir)
+        } else {
+            setup_fake_godot(&checkout.dir, &fake_godot_script())
+        };
+        let png = solid_retail_png([21, 33, 54]);
+        let shot = "title-t480.png";
+        fs::write(checkout.dir.join(shot), &png).unwrap();
+        let flags = CertifyFlags::bundled().unwrap();
+        let plan = CertificationPlan::for_selection(&["title"]).unwrap();
+        let env = env_of(&[
+            ("PATH", &std::env::var("PATH").unwrap()),
+            ("FAKE_SHOT_FIXTURES", checkout.dir.to_str().unwrap()),
+        ]);
+        let launch = |name| {
+            capture_launch_group(&LaunchRequest {
+                group: &plan.groups[0],
+                run_root: &run_root,
+                godot: &godot,
+                flags: &flags,
+                receipt: &checkout.dir.join(name),
+                display: ":9",
+                project: run_root.project(),
+                inherited_env: &env,
+                timeout: LaunchTimeout::ScaledInProcess,
+            })
+            .unwrap()
+            .godot_exit
+        };
+        assert_eq!(launch("prepared"), 0, "wrapped={wrapped}");
+        assert_eq!(
+            fs::read(checkout.dir.join("prepared").join(shot)).unwrap(),
+            png
+        );
+        fs::remove_file(
+            run_root
+                .project()
+                .join(psiv_native_verify::run_root::EXTENSION_INDEX),
+        )
+        .unwrap();
+        assert_eq!(launch("unprepared"), 47, "wrapped={wrapped}");
+        assert!(!checkout.dir.join("unprepared").join(shot).exists());
+        run_root.release().unwrap();
+    }
+}
+
+#[test]
 fn launch_refuses_previous_outputs_before_writing_any_schedule() {
     let checkout = Checkout::new("certify-old-shots");
     let root = setup_run_root(&checkout, 1);
-    let godot = setup_fake_godot(&checkout.dir, FAKE_GODOT_SCRIPT);
+    let godot = setup_fake_godot(&checkout.dir, &fake_godot_script());
     let plan = CertificationPlan::for_selection(&["title"]).unwrap();
     let group = &plan.groups[0];
     let receipt = checkout.dir.join("existing");

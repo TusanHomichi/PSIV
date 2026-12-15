@@ -26,21 +26,12 @@ use psiv_native_verify::sha256;
 use psiv_pack::png::encode_rgb;
 use serde_json::Value;
 
+use crate::cli::write_executable;
 use crate::env_of;
 use crate::run_root_common::Checkout;
 
 const RETAIL_W: u32 = 320;
 const RETAIL_H: u32 = 224;
-
-#[cfg(unix)]
-fn write_executable(path: &Path, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).expect("create executable parent");
-    }
-    fs::write(path, body).expect("write executable");
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod +x");
-}
 
 fn solid_retail_png(rgb: [u8; 3]) -> Vec<u8> {
     let mut pixels = Vec::with_capacity((RETAIL_W * RETAIL_H * 3) as usize);
@@ -73,6 +64,23 @@ fn setup_fake_godot(dir: &Path, script_body: &str) -> GodotExecutable {
     resolve(&env, &version_file).expect("resolve synthetic Godot via real version probe")
 }
 
+// The wrapper changes leak behavior while the same fake checks the project and runs the shots.
+fn setup_leak_godot(dir: &Path) -> GodotExecutable {
+    write_executable(&dir.join("bin/base-godot"), &fake_godot_script());
+    setup_fake_godot(
+        dir,
+        r#"#!/bin/sh
+set -eu
+if [ "${PSIV_DEBUG_EVENT:-}" = '0x7D' ]; then
+    export FAKE_GODOT_MODE=leak-godot
+else
+    export FAKE_GODOT_MODE=normal
+fi
+exec "${0%/*}/base-godot" "$@"
+"#,
+    )
+}
+
 fn setup_run_root(checkout: &Checkout, projects: usize) -> RunRoot {
     create_run_root(
         &checkout.dir.join("run-root"),
@@ -86,12 +94,16 @@ fn setup_run_root(checkout: &Checkout, projects: usize) -> RunRoot {
 /// - Records launch argv, cwd, save-dir emptiness, and env vars into `$PSIV_SAVE_DIR/probe.env`
 /// - Copies fixture PNGs from `$FAKE_SHOT_FIXTURES/<shot-basename>` to each scheduled shot path
 ///   (unless `$FAKE_GODOT_MODE` selects hang / skip / corrupt / leak-run / leak-godot / fail-exit)
-const FAKE_GODOT_SCRIPT: &str = r#"#!/bin/sh
+fn fake_godot_script() -> String {
+    r#"#!/bin/sh
 set -eu
 if [ "${1:-}" = "--version" ]; then
   echo "4.7.1.stable.official.synthetic"
   exit 0
 fi
+
+# The shipped client discovers its extension in this project, not the checkout.
+[ -f "@INDEX@" ] && grep -Fxq "@ENTRY@" "@INDEX@" || exit 47
 
 godot_log=""
 prev=""
@@ -156,7 +168,10 @@ case "$mode" in
     ;;
 esac
 exit 0
-"#;
+"#
+        .replace("@INDEX@", psiv_native_verify::run_root::EXTENSION_INDEX)
+        .replace("@ENTRY@", psiv_native_verify::run_root::EXTENSION_ENTRY)
+}
 
 fn parse_probe_env(path: &Path) -> BTreeMap<String, String> {
     let text = fs::read_to_string(path).expect("read launch probe.env");
@@ -179,7 +194,7 @@ fn write_expected_frames(root: &std::path::Path, pairs: &[Pair<'_>], png: &[u8])
 fn end_to_end_execution_groups_shared_envs_checks_regions_and_neutralizes_env() {
     let checkout = Checkout::new("certify-e2e-pass");
     let run_root = setup_run_root(&checkout, 2);
-    let godot = setup_fake_godot(&checkout.dir, FAKE_GODOT_SCRIPT);
+    let godot = setup_fake_godot(&checkout.dir, &fake_godot_script());
     let receipt = checkout.dir.join("receipt");
     let fixtures = checkout.dir.join("shot-fixtures");
     fs::create_dir_all(&fixtures).unwrap();
@@ -354,7 +369,7 @@ fn end_to_end_execution_groups_shared_envs_checks_regions_and_neutralizes_env() 
 fn non_empty_save_directory_is_refused_before_launch() {
     let checkout = Checkout::new("certify-dirty-saves");
     let run_root = setup_run_root(&checkout, 1);
-    let godot = setup_fake_godot(&checkout.dir, FAKE_GODOT_SCRIPT);
+    let godot = setup_fake_godot(&checkout.dir, &fake_godot_script());
     let receipt = checkout.dir.join("receipt");
     let flags = CertifyFlags::bundled().unwrap();
     let plan = CertificationPlan::for_selection(&["title"]).unwrap();
@@ -386,7 +401,7 @@ fn non_empty_save_directory_is_refused_before_launch() {
 fn scaled_timeout_passes_exact_timeout_argv_and_fixed_timeout_terminates_hung_launch() {
     let checkout = Checkout::new("certify-timeouts");
     let run_root = setup_run_root(&checkout, 1);
-    let godot = setup_fake_godot(&checkout.dir, FAKE_GODOT_SCRIPT);
+    let godot = setup_fake_godot(&checkout.dir, &fake_godot_script());
     let receipt = checkout.dir.join("receipt");
     let flags = CertifyFlags::bundled().unwrap();
     let plan = CertificationPlan::for_selection(&["camp-root"]).unwrap();
@@ -479,16 +494,7 @@ fn exit_leaks_fail_all_pairs_of_leaked_group_only_and_cache_one_scan_per_group()
         fs::write(fixtures.join(shot), &png).unwrap();
     }
 
-    // Fake Godot leaks only when PSIV_DEBUG_EVENT=0x7D (the shared leaked group).
-    let leak_godot_script = format!(
-        "#!/bin/sh\nset -eu\n\
-         if [ \"${{1:-}}\" = '--version' ]; then echo '4.7.1.stable.official.synthetic'; exit 0; fi\n\
-         if [ \"${{PSIV_DEBUG_EVENT:-}}\" = '0x7D' ]; then export FAKE_GODOT_MODE=leak-godot; else export FAKE_GODOT_MODE=normal; fi\n\
-         exec '{}'/bin/base-godot \"$@\"\n",
-        checkout.dir.display()
-    );
-    write_executable(&checkout.dir.join("bin/base-godot"), FAKE_GODOT_SCRIPT);
-    let godot = setup_fake_godot(&checkout.dir, &leak_godot_script);
+    let godot = setup_leak_godot(&checkout.dir);
 
     let leaked_env: &[(&str, &str)] = &[("PSIV_DEBUG_EVENT", "0x7D")];
     let clean_env: &[(&str, &str)] = &[("PSIV_DEBUG_CAMP", "1")];
@@ -618,7 +624,7 @@ fn exit_leaks_fail_all_pairs_of_leaked_group_only_and_cache_one_scan_per_group()
 fn oracle_regeneration_shared_recipes_hash_pins_and_missing_or_corrupt_shots() {
     let checkout = Checkout::new("certify-oracle-and-shots");
     let run_root = setup_run_root(&checkout, 1);
-    let godot = setup_fake_godot(&checkout.dir, FAKE_GODOT_SCRIPT);
+    let godot = setup_fake_godot(&checkout.dir, &fake_godot_script());
     let receipt = checkout.dir.join("receipt");
     let fixtures = checkout.dir.join("fixtures");
     fs::create_dir_all(&fixtures).unwrap();
@@ -816,7 +822,7 @@ fn oracle_regeneration_shared_recipes_hash_pins_and_missing_or_corrupt_shots() {
 fn end_to_end_execution_works_with_fake_xvfb_display_mode() {
     let checkout = Checkout::new("certify-e2e-xvfb");
     let run_root = setup_run_root(&checkout, 1);
-    let godot = setup_fake_godot(&checkout.dir, FAKE_GODOT_SCRIPT);
+    let godot = setup_fake_godot(&checkout.dir, &fake_godot_script());
     let receipt = checkout.dir.join("receipt");
     let fixtures = checkout.dir.join("fixtures");
     fs::create_dir_all(&fixtures).unwrap();

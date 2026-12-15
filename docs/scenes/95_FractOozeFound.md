@@ -25,7 +25,7 @@ The retained window stays up through the battle request, as for every `Dialogue2
 
 ## Where the window goes (#644)
 
-Tape 45 (`tools/certify.py` `TAPE_45`) runs the event on Monsen from a fixture.
+Tape 45 (`TAPE_45` in the [certification recipes](../../rust/psiv-native-verify/src/certification/recipes.rs)) runs the event on Monsen from a fixture.
 The C on frame 7799 ends the last page ("It's coming for us!"), and the routine
 returns with the window and Rika's portrait up: frame 7800 shows both
 untouched. `RunEventBattle` (`ps4.asm:120803`) then runs `FieldRoutine_Battle2`'s

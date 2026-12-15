@@ -140,7 +140,7 @@ impl From<ExecutionError> for String {
 /// How launch timeouts are enforced for each Godot capture group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LaunchTimeout {
-    /// Exact `tools/certify.py` parity: prepend `["timeout", "<N>s"]` via
+    /// Prepend `["timeout", "<N>s"]` via
     /// [`LaunchGroup::godot_command_options`] (`capture_timeout_s(last_tick)`)
     /// with a Rust-side backstop grace window.
     #[default]
@@ -448,8 +448,7 @@ pub(crate) fn capture_launch_group_with_cancel(
     })
 }
 
-/// Regenerate a missing oracle frame via an external oracle host executable,
-/// matching `tools/certify.py`'s `regenerate()` contract.
+/// Regenerate a missing oracle frame via an external oracle host executable.
 pub fn regenerate_oracle_with_command(
     host_binary: &Path,
     repo_root: &Path,

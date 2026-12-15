@@ -1,7 +1,7 @@
 //! Xvfb and configured X11 display lifecycle for certified native captures.
 //!
 //! Each worker owns one display for its life: either a dedicated Xvfb server
-//! allocated via `-displayfd` (matching `tools/certify.py`) or a caller-pinned
+//! allocated via `-displayfd` or a caller-pinned
 //! `:<N>` display validated through [`super::schedule::validate_display_name`].
 //! Displays are opened on the caller's thread before worker threads start and
 //! torn down deterministically on [`DisplayLease`] drop.

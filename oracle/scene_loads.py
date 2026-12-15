@@ -15,10 +15,9 @@ import subprocess
 import time
 from pathlib import Path
 
-from tools import oracle_host
+from tools import native_verifier, oracle_host
 
 ROOT = Path(__file__).resolve().parents[1]
-ROM = ROOT / "Phantasy Star IV (USA).md"
 CORE = ROOT / "oracle/core/genesis_plus_gx_libretro.so"
 
 
@@ -46,7 +45,7 @@ def read_csv(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(line for line in handle if not line.startswith("#")))
 
 
-def capture(scene: int, recipe: dict, out: Path, config: dict) -> None:
+def capture(scene: int, recipe: dict, out: Path, config: dict, rom: Path) -> None:
     directory = out / f"tape-{scene}"
     directory.mkdir()
     tape = directory / "input.tape"
@@ -55,15 +54,16 @@ def capture(scene: int, recipe: dict, out: Path, config: dict) -> None:
     ram_map.write_text((ROOT / "oracle/ram_map.tsv").read_text()
                        + "\npanel_index\tFFFFED00\t2\tscene_load\thex\n")
     trace, frames = directory / "pc.csv", directory / "frames.csv"
-    command = [str(oracle_host.ensure().path), "--core", str(CORE), "--rom", str(ROM),
+    command = [str(oracle_host.ensure().path), "--core", str(CORE), "--rom", str(rom),
                "--map", str(ram_map), "--tape", str(tape), "--groups", "core,rng,scene_load",
                "--out", str(frames), "--pc-trace", str(trace), "--pc-trace-from", "7200"]
     for pc in config["watches"]:
         command += ["--pc-watch", f"{pc:06X}"]
     for patch in recipe["patches"]:
         command += ["--ram-patch", patch]
-    inputs = {"rom": ROM, "core": CORE, "host": Path(command[0]),
-              "ram_map": ram_map, "tape": tape, "certify_recipes": ROOT / "tools/certify.py"}
+    inputs = {"rom": rom, "core": CORE, "host": Path(command[0]),
+              "ram_map": ram_map, "tape": tape,
+              "certify_recipes": ROOT / "rust/psiv-native-verify/src/certification/recipes.rs"}
     sources = [ROOT / "oracle/scene_loads.py",
                ROOT / "rust/psiv-pack/src/presentation/load_work.rs",
                ROOT / "rust/psiv-pack/src/decode/nemesis.rs",
@@ -96,15 +96,16 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True, help="new evidence directory")
     parser.add_argument("--scenes", type=int, nargs="+", choices=(46, 43, 38), default=[46, 43])
     args = parser.parse_args()
+    names = {38: "ending-elsydeon", 43: "rykros-palette-cycle", 46: "eclipse-torch-white"}
+    cartridge, recipes = native_verifier.certification_recipes(*names.values())
+    rom = ROOT / cartridge
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=False)
-    run_tool(["verify", str(ROM)], out, "verify")
+    run_tool(["verify", str(rom)], out, "verify")
     config = json.loads((out / "verify.stdout").read_bytes())
-    from tools.certify import TAPE_38, TAPE_43, TAPE_46
-    recipes = {38: TAPE_38, 43: TAPE_43, 46: TAPE_46}
     for scene in args.scenes:
-        capture(scene, recipes[scene], out, config)
-    run_tool(["analyze", str(ROM), str(out), *map(str, args.scenes)], out, "analysis")
+        capture(scene, recipes[names[scene]], out, config, rom)
+    run_tool(["analyze", str(rom), str(out), *map(str, args.scenes)], out, "analysis")
     print((out / "analysis.stdout").read_text(), end="")
 
 

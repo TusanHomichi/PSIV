@@ -250,7 +250,7 @@ impl FrameDumpRequest {
     }
 }
 
-/// Typed oracle frame regeneration request matching `tools/certify.py`.
+/// Typed oracle frame regeneration request for the native verifier.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CertifyFrameDump {
     pub repo_root: PathBuf,

@@ -124,7 +124,7 @@ pub fn scene_fixture(
         // (`$D9`) held and `EventFlag_AngerTower` (`$E0`) clear, so the map's
         // entry trigger (`RunEvent_EnterAngerTower`, `ps4.asm:116397`) starts
         // the scene on load, as on the cartridge, and the barrier breaks.
-        // Chaz alone, as tape 37 (`tools/certify.py` TAPE_37) leaves him: a
+        // Chaz alone, as tape 37 (certification recipe TAPE_37) leaves him: a
         // line-2 sprite, the line the scene holds.
         0x0099 => {
             flags = vec![0xD9];
@@ -139,13 +139,13 @@ pub fn scene_fixture(
         // the cartridge at frame 7200, Chaz alone on map `$13` at pixel
         // (768, 288), so the field sprite the cutscene draws over its panels
         // (`Render_Sprites_In_Cutscenes`) stands where the oracle's does
-        // (`tools/certify.py` TAPE_38).
+        // (certification recipe TAPE_38).
         0x8021 => (0x0013, 768, 288, [Some(CharId(0)), None, None, None, None]),
         // `Cutscene_Rykros`: tape 43's explicit fixture shares the ending's
         // post-opening map and leader position; its panels replace the field.
         0x801B => (0x0013, 768, 288, [Some(CharId(0)), None, None, None, None]),
         // `Event_Recovery` (`PSIV_DEBUG_EVENT=0x21`): the same state, which
-        // tape 42 (`tools/certify.py` TAPE_42) starts the event in; the
+        // tape 42 (certification recipe TAPE_42) starts the event in; the
         // flashes are palette writes, so any map shows them. The event
         // keeps the field's camera, so the leader stands where tape 28
         // leaves him: object Y 288, whose standing row is one row below.
@@ -158,7 +158,7 @@ pub fn scene_fixture(
         // `Event_FractOozeFound` (`PSIV_DEBUG_EVENT=0x7D`), a `Retained`
         // window's caller (#644): Monsen (`$73`), whose tree 12 holds its
         // entry `$2F`, with Chaz alone where the overworld's door lands him:
-        // object (288, 704), as tape 45 (`tools/certify.py` TAPE_45) patches
+        // object (288, 704), as tape 45 (certification recipe TAPE_45) patches
         // `$F406`/`$F408` before it sets `Event_Index`. The location is the
         // standing row, one row below the object's Y.
         0x007D => (
@@ -169,7 +169,7 @@ pub fn scene_fixture(
         ),
         // `Event_EclipseTorchUsed` (`PSIV_DEBUG_EVENT=0x47`, #593): Dezolis
         // (`$001`, World_Index 1) on foot, Chaz alone at object ($BA0, $F0),
-        // as tape 46 (`tools/certify.py` TAPE_46) patches `$F406`/`$F408`:
+        // as tape 46 (certification recipe TAPE_46) patches `$F406`/`$F408`:
         // just below the trigger's `y<=$E0`, so only the fixture starts it.
         // `EventFlag_Snowstorm` (`$80`) keeps the arrival talk off the load
         // and `EventFlag_Lashiec` (`$9B`) is the trigger's own condition.

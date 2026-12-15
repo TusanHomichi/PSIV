@@ -15,8 +15,7 @@ from pathlib import Path
 import subprocess
 import time
 
-from tools import oracle_host
-from tools.certify import ROM, TAPE_35
+from tools import native_verifier, oracle_host
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIRM_FRAME = 7401
@@ -71,6 +70,8 @@ def fade_tool(arguments: list[str], output: Path, name: str) -> object:
 
 
 def run(output: Path, *, fades: bool = False) -> dict:
+    rom, recipes = native_verifier.certification_recipes("ship-menu")
+    ship = recipes["ship-menu"]
     output.mkdir(parents=True, exist_ok=True)
     host = oracle_host.ensure()
     binary = host.path
@@ -92,11 +93,11 @@ def run(output: Path, *, fades: bool = False) -> dict:
         ("mota-zelan", 0xBF, 0, 0x18D), ("zelan-mota", 0x18D, 3, 0xBF)
     ]:
         patches = [f"7000:FFFFEC28:{origin:04X}" if "FFFFEC28" in patch else patch
-                   for patch in TAPE_35["patches"]]
+                   for patch in ship["patches"]]
         patches.append(f"7000:FFFFF400:{world:02X}00")
         trace = output / f"{name}.csv"
         command = [str(binary), "--core", "oracle/core/genesis_plus_gx_libretro.so",
-                   "--rom", ROM, "--map", str(map_path), "--tape", TAPE_35["tape"],
+                   "--rom", rom, "--map", str(map_path), "--tape", ship["tape"],
                    "--groups", "core,camera,window,rng,flight", "--cpu-trace",
                    "--out", str(trace)]
         if fades:
@@ -120,8 +121,8 @@ def run(output: Path, *, fades: bool = False) -> dict:
                       trace_sha256=hashlib.sha256(trace.read_bytes()).hexdigest())
         results[name] = result
     receipt = {"host_build_id": host.build_id,
-               "rom_sha256": hashlib.sha256((ROOT / ROM).read_bytes()).hexdigest(),
-               "tape_sha256": hashlib.sha256((ROOT / TAPE_35["tape"]).read_bytes()).hexdigest(),
+               "rom_sha256": hashlib.sha256((ROOT / rom).read_bytes()).hexdigest(),
+               "tape_sha256": hashlib.sha256((ROOT / ship["tape"]).read_bytes()).hexdigest(),
                "legs": results}
     (output / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     return receipt

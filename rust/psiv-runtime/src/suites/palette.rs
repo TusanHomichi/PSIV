@@ -405,7 +405,7 @@ fn rykros_tone() -> Option<([u16; 64], Vec<Frame>)> {
 /// none held, whiten every word, and thirty of the restore bring each back
 /// to the copy taken before it. The oracle's `Palette_Table_Buffer` and the
 /// native capture pair word for word on every frame of both loops
-/// (`rykros-tone-*` in tools/certify.py).
+/// (`rykros-tone-*` in the certification plan).
 #[test]
 fn the_rykros_tone_whitens_every_line_and_restores_the_copy() {
     let Some((start, frames)) = rykros_tone() else {
