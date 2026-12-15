@@ -528,41 +528,26 @@ packaged binary (as the Nix platform check does).
 continuous New Game prefix through the BioPlant alarm. It pins the tape hash;
 a changed route or runtime requires rediscovering the addresses with the
 [`presentation_frames` example](../../rust/psiv-campaign/examples/presentation_frames.rs).
-Review its output before replacing the pinned manifest. The prefix
-keeps the main route through objective 7 of `bioplant-elevators` (arrival on
-map `$A4`), then ends. On arrival at `$A3`, it inserts an ordinary `wait`
-objective for 80 frames so the [doorway transition](../field/TRANSITIONS_DECODED.md#doorway-fade-through-black)
-finishes before walking into the alarm. Inputs match the main route through
-arrival at `$A3`; the dwell makes the remainder a presentation route rather
-than a byte-identical main tape prefix. It does not exercise the later
-elevators or Rika. Prepare
-that route from its owning data, without duplicating its chapter bodies:
+The `presentation-route` command keeps the main route through the BioPlant
+doorway. It finds consecutive arrivals on maps `$A3` and `$A4`, inserts an
+ordinary 80-frame wait after arrival at `$A3` so the
+[doorway transition](../field/TRANSITIONS_DECODED.md#doorway-fade-through-black)
+finishes, and ends on arrival at `$A4`. It refuses missing or ambiguous
+doorways. Inputs match the main tape until that wait. Later elevators and
+Rika are outside this check.
+
+Use a fresh output directory. The timeout covers one continuous Godot
+replay, which can take more than half an hour on a busy machine.
 
 ```sh
-mkdir -p build/presentation-prefix
-python3 - <<'PYCODE'
-import json
-from pathlib import Path
-route = json.loads(Path("rust/psiv-campaign/routes/main.json").read_text())
-index = next(i for i, c in enumerate(route["chapters"])
-             if c["id"] == "bioplant-elevators")
-route["chapters"] = route["chapters"][:index + 1]
-chapter = route["chapters"][-1]
-assert chapter["objectives"][6]["do"] == "go_to_map"
-assert chapter["objectives"][6]["map"] == 0xA3
-assert chapter["objectives"][7]["do"] == "go_to_map"
-assert chapter["objectives"][7]["map"] == 0xA4
-objectives = (chapter["objectives"][:7] + [{"do": "wait", "frames": 80}]
-              + chapter["objectives"][7:8])
-chapter.update(id="bioplant-alarm", objectives=objectives, closing=[])
-Path("build/presentation-prefix/route.json").write_text(json.dumps(route))
-PYCODE
+rust/target/debug/psiv-campaign presentation-route rust/psiv-campaign/routes/main.json \
+  build/presentation-prefix/route.json
 heavy -- rust/target/debug/psiv-campaign run build/presentation-prefix/route.json \
   --pack runtime-pack --save-dir build/presentation-prefix/run \
   --tape build/presentation-prefix/run/run.tape \
   --report build/presentation-prefix/run/report.json
 heavy -- python3 tools/verify_native_route.py --run-dir build/presentation-prefix/run \
-  --out build/presentation-prefix/native --pack runtime-pack \
+  --out build/presentation-prefix/native --pack runtime-pack --timeout 4800 \
   --observations tools/native/campaign_presentations.json
 rust/target/debug/psiv-native-verify alarm build/presentation-prefix/native/native-tape
 rust/target/debug/psiv-native-verify zema build/presentation-prefix/native/native-tape \
@@ -573,6 +558,20 @@ Build the current runner and extension first, and run heavy commands through
 [the development entry points](../DEVELOPMENT.md#heavy-run-lock). This prefix's
 last ordinary SAVE is in `zema-armour`; the final `bioplant-alarm` chapter is a
 read-only snapshot, so its comparison does not claim a SAVE at the alarm.
+
+For a route change, build the `presentation_frames` example and run it
+against the new tape and report. This writes a fresh request file and
+isolated saves. Review the tape identity and every changed address. Check
+the new requests through the same replay and both comparators above before
+updating the declaration in the repository.
+
+```sh
+heavy -- cargo build --locked --manifest-path rust/Cargo.toml -p psiv-campaign --example presentation_frames
+heavy -- rust/target/debug/examples/presentation_frames \
+  build/presentation-prefix/run/run.tape build/presentation-prefix/run/report.json \
+  runtime-pack build/presentation-prefix/discovered.json
+diff -u tools/native/campaign_presentations.json build/presentation-prefix/discovered.json
+```
 
 The alarm comparison retains the restored native frame as its reference and
 checks the original component ramps and four-frame cadence over the whole

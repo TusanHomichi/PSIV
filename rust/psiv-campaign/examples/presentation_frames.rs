@@ -24,6 +24,12 @@ use serde_json::Value;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 #[derive(Serialize)]
+struct Manifest {
+    requests: Vec<Request>,
+    tape_sha256: String,
+}
+
+#[derive(Serialize)]
 struct Request {
     frame: u64,
     label: String,
@@ -169,7 +175,10 @@ fn run() -> Result<()> {
     if requests.len() != 69 || requests.iter().any(|request| request.frame > total) {
         return Err("capture requests extend beyond the complete tape".into());
     }
-    let manifest = serde_json::json!({"tape_sha256": sha256_hex(&bytes), "requests": requests});
+    let manifest = Manifest {
+        requests,
+        tape_sha256: sha256_hex(&bytes),
+    };
     let mut output = OpenOptions::new().write(true).create_new(true).open(out)?;
     serde_json::to_writer_pretty(&mut output, &manifest)?;
     writeln!(output)?;

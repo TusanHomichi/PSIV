@@ -5,6 +5,7 @@
 //! psiv-campaign validate <route.json> [--pack DIR]
 //! psiv-campaign plan (--from-map M --from-cell X,Y | --from-save FILE) --to-map N [--to-cell X,Y]
 //!                    [--flag bank:id]... [--vehicle N] [--pack DIR]
+//! psiv-campaign presentation-route <main.json> <out.json>
 //! psiv-campaign run <route.json> [--from-chapter ID] [--until-chapter ID]
 //!                   [--save-dir DIR] [--tape OUT] [--report OUT] [--pack DIR]
 //! psiv-campaign sweep NAME [--level CHAPTER=N]... [--money CHAPTER=N]... [--drop ID]...
@@ -36,6 +37,7 @@
 //! families differ because `validate` and `plan` shipped first with R0, and a
 //! verified command's statuses are not changed under it.
 
+mod presentation_cmd;
 mod resume_cmd;
 mod run_cmd;
 mod sweep;
@@ -53,6 +55,7 @@ use psiv_runtime::tape::{Tape, TapeStart, fnv1a64};
 
 const USAGE: &str = "usage:\n  psiv-campaign validate <route.json> [--pack DIR]\n  \
 psiv-campaign plan (--from-map M --from-cell X,Y | --from-save FILE) --to-map N [--to-cell X,Y] [--flag bank:id]... [--vehicle N] [--pack DIR]\n  \
+psiv-campaign presentation-route <main.json> <out.json>\n  \
 psiv-campaign run <route.json> [--from-chapter ID] [--until-chapter ID] [--save-dir DIR] [--tape OUT] [--report OUT] [--pack DIR]\n  \
 psiv-campaign sweep NAME [--level CHAPTER=N]... [--money CHAPTER=N]... [--drop ID]... [--seed RUN --from-chapter ID] [--until-chapter ID] [--route FILE] [--pack DIR] [--binary FILE] [--out-root DIR] [--replace]\n  \
 psiv-campaign sweep --summarize RUN...\n  \
@@ -67,6 +70,7 @@ psiv-campaign resume-check (--run DIR | --evaluate DIR) [--route FILE] [--manife
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        Some("presentation-route") => run_cli(1, || presentation_cmd::prepare(&args[1..])),
         Some("run") => run_cmd::cmd_run(&args[1..]),
         Some("sweep") => sweep::cmd_sweep(&args[1..]),
         Some("replay") => run_cmd::cmd_replay(&args[1..]),
