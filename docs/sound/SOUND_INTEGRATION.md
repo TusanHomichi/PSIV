@@ -58,8 +58,8 @@ The music ID table is the retail `MusicPtrs` table at `$D1C40`, with IDs
 
 | Retail route | Runtime/presentation route | Status |
 |---|---|---|
-| Map arrival: `GameMode_LoadFieldMap`'s change edge (`$FFFFECED`, set at `$051812` when the music branch writes `Saved_Sound_Index`; at `$051958` a set edge sends `Sound_StopAll`, one `VInt_Prepare` and the saved word, a clear one nothing) | The runtime's `LoadedMap::music_change` on `MapChanged`; the shell plays exactly that id, and a load that raised no edge leaves the music playing. `Field::ready` and CONTINUE still play the map's raw request | Wired |
-| Restore edges (battle close `$033E0C`, scene end): `Saved_Sound_Index` copied to `Sound_Index` | `restore_saved_music` reads the runtime word; a zero word keeps the current music (the driver's queue drops ids below `$81`), never the map's raw id | Wired |
+| Map arrival: `GameMode_LoadFieldMap`'s change edge (`$FFFFECED`, set at `$051812` when the music branch writes `Saved_Sound_Index`; at `$051958` a set edge sends `Sound_StopAll`, one `VInt_Prepare` and the saved word, a clear one nothing) | The presenter sends `LoadedMap::music_change` on `MapChanged`. Boot, direct START, CONTINUE, field reload after a pack swap and a dismount without a scene cue use the map's enabled, nonzero id. Only those raw map requests honor the host's music override. | Wired |
+| Restore edges (battle close `$033E0C`, scene end) copy `Saved_Sound_Index` to `Sound_Index` | The presenter records the runtime word in the tick's `HostAudio` command. A zero word keeps the current music because the driver's queue drops ids below `$81`. | Wired |
 | Normal field battle `$8F` `MeetThemHeadOn` | `EncounterRolled { music }` from `psiv_runtime::encounter_music` (`FieldRoutine_Battle`, `ps4.asm:117926-117934`); every debug battle asks the same rule | Wired |
 | Event battle `EventBattleMusicData` | `EventBattleEntered { music }` from `psiv_runtime::event_battle_music`, all 27 entries (`ps4.asm:120820-120847`) | Wired |
 | Victory `$8B` `Winners` | `service_battle_finish` on `Outcome::Victory` | Wired |

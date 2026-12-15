@@ -1,28 +1,30 @@
-//! Runtime-less debug fixture music cue fallback.
-//!
-//! Live sessions own their persistent retail `Saved_Sound_Index` word in
-//! `psiv-runtime` and their `scene_music_retained` flag in
-//! `psiv_frame::presenter::PresentationState`. Only runtime-less debug
-//! fixtures consult this one-shot cue.
+//! Resolve music at the observation that owns the request. Battle return
+//! (`$033E0C`) and `loc_33DEC` copy the persistent saved word without
+//! consuming it. `DoSoundQueue` drops zero, so a zero restore keeps the
+//! current track even on a map with a nonzero music id.
+
+use psiv_runtime::{Runtime, Session};
+
+use super::{HostAudio, HostEffects, PresentationState};
 
 #[derive(Debug, Default)]
-pub(crate) struct DebugMusicCue {
+pub(super) struct DebugMusicCue {
     saved_music: Option<u8>,
 }
 
 impl DebugMusicCue {
-    pub(crate) fn set(&mut self, id: u8) {
+    pub(super) fn set(&mut self, id: u8) {
         self.saved_music = (id != 0).then_some(id);
     }
 
-    pub(crate) fn take(&mut self) -> Option<u8> {
+    pub(super) fn take(&mut self) -> Option<u8> {
         self.saved_music.take()
     }
 
     /// What a restore edge does with the saved word: the runtime's
     /// `Saved_Sound_Index` when a session runs (a zero word keeps the current
     /// music, never the map's raw id), else the debug fixture's one-shot cue.
-    pub(crate) fn restore_music_id(&mut self, runtime_saved: Option<u8>) -> MusicRestore {
+    pub(super) fn restore_music_id(&mut self, runtime_saved: Option<u8>) -> MusicRestore {
         match runtime_saved {
             Some(0) => MusicRestore::Keep,
             Some(id) => MusicRestore::Play(id),
@@ -31,16 +33,39 @@ impl DebugMusicCue {
     }
 }
 
-/// A restore edge's answer ([`DebugMusicCue::restore_music_id`]).
+/// Resolved when the scene or battle closes, before the next runtime tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MusicRestore {
+pub enum MusicRestore {
     /// Request this id.
     Play(u8),
-    /// The saved word is zero: a request the driver drops, so the music
-    /// already playing goes on.
+    /// The driver drops a zero request and keeps the current track.
     Keep,
-    /// A runtime-less fixture with no cue: the caller decides.
+    /// A fixture without a runtime or a saved cue.
     None,
+}
+
+impl PresentationState {
+    /// Runtime-less fixtures can request one restore. Normal sessions keep
+    /// their persistent `Saved_Sound_Index` word in the runtime.
+    pub fn set_fixture_music(&mut self, id: u8) {
+        self.fixture_music.set(id);
+    }
+
+    pub(super) fn post_battle_music(&mut self, session: Option<&Session>) -> HostAudio {
+        let saved = session.map(|s| s.runtime().saved_sound_index());
+        HostAudio::RestorePostBattleMusic(self.fixture_music.restore_music_id(saved))
+    }
+}
+
+impl HostEffects {
+    pub(super) fn request_map_music(&mut self, runtime: &Runtime) {
+        if let Some(record) = runtime.map_record()
+            && record.music.changes_music
+            && record.music.id != 0
+        {
+            self.audio.push(HostAudio::PlayMapMusic(record.music.id));
+        }
+    }
 }
 
 #[cfg(test)]

@@ -20,9 +20,11 @@
 //! staged/visible state.
 
 mod events;
+mod music;
 mod observe;
 mod state;
 
+pub use music::MusicRestore;
 pub use state::{
     CameraTarget, HostAudio, HostEffects, PresentationState, SABOTAGE_ALARM_RED_FRAMES, TickToken,
     ZIO_EYES_RED_FRAMES,

@@ -546,8 +546,10 @@ pub struct TitleFrame {
 /// The game a title frame entered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TitleEntry {
-    /// START: the retail initializer rebuilt the runtime. `event_started` is
-    /// whether the opening's scene is running.
+    /// START enters a pack's field directly, through an entry override or
+    /// an initializer without an opening event.
+    StartedDirectly,
+    /// START ran the retail initializer and attempted the opening event.
     Started {
         /// Whether Event_GameStart's scene started.
         event_started: bool,
@@ -721,7 +723,7 @@ impl SessionCore {
                 }
             },
             TitleAction::Start => match self.start_new_game() {
-                Ok(event_started) => entered = Some(TitleEntry::Started { event_started }),
+                Ok(entry) => entered = Some(entry),
                 Err(error) => failure = Some(TitleFailure::NewGame(error)),
             },
             TitleAction::Continue(slot) => match self.continue_save(slot) {

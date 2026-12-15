@@ -320,6 +320,12 @@ impl PresentationState {
         );
         self.sync_cram(session, effects);
         self.sync_flight_caption(session, effects);
+        if matches!(
+            entry,
+            TitleEntry::StartedDirectly | TitleEntry::Continued { .. }
+        ) {
+            effects.request_map_music(session.runtime());
+        }
         effects.title_entered = Some(entry);
         effects.field_map_prepared = true;
         effects.field_sampled = true;
@@ -448,7 +454,7 @@ impl PresentationState {
             && !session.runtime().game_over()
             && !effects.title_restored
         {
-            effects.audio.push(HostAudio::RestorePostBattleMusic);
+            effects.audio.push(self.post_battle_music(Some(session)));
         }
         if effects.title_restored {
             if session.title().is_some() {
@@ -578,7 +584,7 @@ impl PresentationState {
         }
 
         if battle_was_active && !self.stage.active() && !session.runtime().game_over() {
-            effects.audio.push(HostAudio::RestorePostBattleMusic);
+            effects.audio.push(self.post_battle_music(Some(session)));
         }
 
         self.last_observed = Some(ObservedSnapshot::capture(
@@ -625,7 +631,7 @@ impl PresentationState {
             self.letterbox = false;
             effects.letterbox = false;
             if battle_was_active {
-                effects.audio.push(HostAudio::RestorePostBattleMusic);
+                effects.audio.push(self.post_battle_music(session));
             }
         }
         effects.cutscene_changed |= red_flash_ticked;
@@ -714,7 +720,7 @@ impl PresentationState {
                 effects.field_sampled = true;
             }
             if battle_was_active && !session.runtime().game_over() {
-                effects.audio.push(HostAudio::RestorePostBattleMusic);
+                effects.audio.push(self.post_battle_music(Some(session)));
             }
         }
         effects.battle = step;
