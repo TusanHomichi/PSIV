@@ -107,6 +107,34 @@ struct BattleCanvas {
     windows: Option<DrawList>,
 }
 
+/// Monotonic identity for a sessionless static battle fixture
+/// (`PSIV_DEBUG_BATTLE=0x88`) bound to an [`ObservedSnapshot`](crate::presenter).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StaticFixtureIdentity {
+    pub(crate) id: u64,
+    pub(crate) ticks: u64,
+}
+
+/// How the active encounter's setup and lifecycle are bound to a live
+/// [`psiv_runtime::Session`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EncounterBinding {
+    /// Ordinary runtime battle or entry load whose map, vehicle and background
+    /// must match `session.runtime()`.
+    Runtime,
+    /// Live session-backed battle fixture (`PSIV_DEBUG_BATTLE_WINDOW`,
+    /// `PSIV_DEBUG_BATTLE=0x89`) with an explicit fixture `map_id` and
+    /// `background` override scoped to one battle `sequence`.
+    SessionFixture {
+        sequence: u32,
+        map_id: u16,
+        background: Option<u8>,
+    },
+    /// Sessionless static battle fixture (`PSIV_DEBUG_BATTLE=0x88`) advanced
+    /// only through [`Stage::advance_fixture`].
+    StaticFixture(StaticFixtureIdentity),
+}
+
 struct Encounter {
     canvas: BattleCanvas,
     map_id: u16,
@@ -123,6 +151,8 @@ struct Encounter {
     /// Last continuously observed live [`psiv_runtime::Session`] battle
     /// identity accepted for this encounter.
     battle_identity: Option<BattleIdentity>,
+    /// Setup and observation binding for this encounter.
+    binding: EncounterBinding,
 }
 
 /// Reusable owned battle presenter at 320 by 224, shared by the engine-free
@@ -138,6 +168,7 @@ pub struct Stage {
     mounted_chromes: BTreeMap<u16, BattleChrome>,
     commands: Option<CommandTiles>,
     encounter: Option<Encounter>,
+    next_fixture_id: u64,
 }
 
 fn load_pictures(
@@ -213,6 +244,7 @@ impl Stage {
                     mounted_chromes: BTreeMap::new(),
                     commands,
                     encounter: None,
+                    next_fixture_id: 0,
                 });
             }
         };
@@ -247,6 +279,7 @@ impl Stage {
             mounted_chromes,
             commands,
             encounter: None,
+            next_fixture_id: 0,
         })
     }
 
@@ -264,6 +297,7 @@ impl Stage {
             view: None,
             holding_game_over: false,
             battle_identity: None,
+            binding: EncounterBinding::Runtime,
         });
         Ok(())
     }
@@ -434,6 +468,22 @@ impl Stage {
     #[must_use]
     pub(crate) fn battle_identity(&self) -> Option<BattleIdentity> {
         self.encounter.as_ref()?.battle_identity
+    }
+
+    #[must_use]
+    pub(crate) fn static_fixture_identity(&self) -> Option<StaticFixtureIdentity> {
+        match self.encounter.as_ref()?.binding {
+            EncounterBinding::StaticFixture(identity) => Some(identity),
+            EncounterBinding::Runtime | EncounterBinding::SessionFixture { .. } => None,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn is_session_fixture(&self) -> bool {
+        matches!(
+            self.encounter.as_ref().map(|encounter| encounter.binding),
+            Some(EncounterBinding::SessionFixture { .. })
+        )
     }
 
     /// Whether [`Self::draw`] currently has a valid loading snapshot or

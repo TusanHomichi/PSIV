@@ -348,7 +348,7 @@ impl Session {
     /// Certification selector: fire the ordinary encounter entry, without
     /// walking until a random encounter. All its timing is the product path.
     pub fn debug_encounter_entry(&mut self, formation: u16) -> crate::RuntimeEvent {
-        self.runtime.begin_encounter_entry(formation)
+        self.core_mut().runtime.begin_encounter_entry(formation)
     }
 
     /// Debug-selector family: starts `formation` as an ordinary encounter
@@ -358,12 +358,13 @@ impl Session {
     /// A real battle starts, so the capture that follows plays the same rounds
     /// a player would; nothing about it is a fixture.
     pub fn debug_battle(&mut self, formation: u16) -> BattleFrame {
-        match self.start_encounter(formation) {
+        let core = self.core_mut();
+        match core.start_encounter(formation) {
             Ok(timeline) => {
                 let mut mode =
-                    BattleMode::begin(&self.runtime, timeline, BattleStart::Encounter(formation));
-                let frame = mode.start_frame(&self.runtime);
-                self.install_battle(mode);
+                    BattleMode::begin(&core.runtime, timeline, BattleStart::Encounter(formation));
+                let frame = mode.start_frame(&core.runtime);
+                core.install_battle(mode);
                 frame
             }
             Err(error) => BattleFrame {
@@ -383,7 +384,8 @@ impl Session {
     /// advances here where the old fixture's did not; no certified capture
     /// covers this selector.
     pub fn debug_battle_probe(&mut self, formation: u16, timeline: BattleTimeline) -> BattleFrame {
-        let party = self.runtime.battle_party();
+        let core = self.core_mut();
+        let party = core.runtime.battle_party();
         if party.is_empty() {
             return BattleFrame {
                 view: None,
@@ -394,12 +396,12 @@ impl Session {
                 ..BattleFrame::default()
             };
         }
-        match self.runtime.start_battle(formation, party) {
+        match core.runtime.start_battle(formation, party) {
             Ok(_) => {
                 let mut mode =
-                    BattleMode::begin(&self.runtime, timeline, BattleStart::Encounter(formation));
-                let frame = mode.start_frame(&self.runtime);
-                self.install_battle(mode);
+                    BattleMode::begin(&core.runtime, timeline, BattleStart::Encounter(formation));
+                let frame = mode.start_frame(&core.runtime);
+                core.install_battle(mode);
                 frame
             }
             Err(error) => BattleFrame {
@@ -417,7 +419,7 @@ impl Session {
     /// `false` means the pack has no scene for that event, or the runtime
     /// refused to start one (a map-entry trigger already holds the story).
     pub fn debug_start_event(&mut self, event: u16) -> bool {
-        self.runtime.start_event(event)
+        self.core_mut().runtime.start_event(event)
     }
 
     /// Debug-selector family: mounts vehicle `index`, which is what
@@ -429,7 +431,7 @@ impl Session {
     /// Whatever [`Runtime::set_vehicle_index`] rejects: an unknown index, or a
     /// mount the current map cannot carry.
     pub fn debug_mount_vehicle(&mut self, index: u16) -> Result<(), crate::BridgeError> {
-        self.runtime.set_vehicle_index(index)
+        self.core_mut().runtime.set_vehicle_index(index)
     }
 
     /// Debug/replay setup seam: restores one object's cell, facing and wander
@@ -445,12 +447,14 @@ impl Session {
         facing: Direction,
         state: WanderState,
     ) -> Result<(), psiv_core::MapError> {
-        self.runtime.restore_object(npc_index, cell, facing, state)
+        self.core_mut()
+            .runtime
+            .restore_object(npc_index, cell, facing, state)
     }
 
     /// Debug/replay setup seam: seeds the shared field RNG word before driving
     /// ordinary frames.
     pub fn debug_set_rng_seed(&mut self, seed: u32) {
-        self.runtime.set_rng_seed(seed);
+        self.core_mut().runtime.set_rng_seed(seed);
     }
 }

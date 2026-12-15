@@ -97,30 +97,59 @@ impl TransitionVisual {
         }
     }
 
+    /// Whether this visual opaquely fills every pixel of the 320x224 retail
+    /// surface under `style`, completely occluding all lower layers.
+    #[must_use]
+    pub(crate) fn is_opaque_full_screen_for(
+        self,
+        style: crate::display::PresentationStyle,
+    ) -> bool {
+        if !self.is_opaque_full_screen() {
+            return false;
+        }
+        match self.color {
+            TransitionColor::Black => true,
+            TransitionColor::Cram(word) => {
+                let rgb = psiv_data::color::cram_rgb(word);
+                crate::display::rgba_f32_to_u8(crate::display::cram_transition_color(rgb, style))[3]
+                    == 255
+            }
+        }
+    }
+
     /// The geometry and palette level on an unscaled retail surface.
     pub(crate) fn draw(self, frame: &mut crate::Frame) {
-        let colour = match self.color {
-            TransitionColor::Black => [0; 3],
-            TransitionColor::Cram(word) => psiv_data::color::cram_rgb(word),
-        };
-        let draw = |frame: &mut crate::Frame, rect: Rect| {
-            for y in rect.y..rect.y + rect.height {
-                for x in rect.x..rect.x + rect.width {
-                    frame.put(x, y, colour);
-                }
+        self.draw_with_style(frame, crate::display::PresentationStyle::Retail);
+    }
+
+    /// The geometry, palette level and render-time accessibility style on an
+    /// unscaled retail surface.
+    pub(crate) fn draw_with_style(
+        self,
+        frame: &mut crate::Frame,
+        style: crate::display::PresentationStyle,
+    ) {
+        let color = match self.color {
+            TransitionColor::Black => [0, 0, 0, 255],
+            TransitionColor::Cram(word) => {
+                let rgb = psiv_data::color::cram_rgb(word);
+                crate::display::rgba_f32_to_u8(crate::display::cram_transition_color(rgb, style))
             }
         };
+        let full = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
         match self.geometry {
-            TransitionGeometry::Full if self.level == PALETTE_LEVELS => frame.fill(colour),
+            TransitionGeometry::Full if self.level == PALETTE_LEVELS => {
+                frame.blend_rect(full, color);
+            }
             TransitionGeometry::Full => {
                 if let Some(channels) = self.black_ramp() {
                     frame.darken(&channels);
                 }
             }
-            TransitionGeometry::Band(rect) => draw(frame, rect),
+            TransitionGeometry::Band(rect) => frame.blend_rect(rect, color),
             TransitionGeometry::Wipe(wipe) => {
                 for rect in wipe.retail_rects() {
-                    draw(frame, rect);
+                    frame.blend_rect(rect, color);
                 }
             }
         }

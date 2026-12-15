@@ -52,8 +52,8 @@ mod updates;
 #[cfg(test)]
 use refusals::effect_refusal;
 pub(crate) use refusals::{
-    active_camera_geometry_refusal, camera_refusal, field_map_effect_gap, field_map_refusal,
-    field_map_refusal_with_gate,
+    active_camera_geometry_refusal, camera_refusal, field_map_effect_gap, field_map_effect_refusal,
+    field_map_refusal, field_map_refusal_with_gate,
 };
 pub use updates::{MapPlan, MapPlane, TileAtlas, TileBlit};
 

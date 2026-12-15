@@ -26,13 +26,13 @@ use crate::Runtime;
 use crate::pad::Button;
 use crate::save::{SaveStore, SessionSaveError};
 
-use super::{CampSaveFailure, Mode, Session};
+use super::{CampSaveFailure, Mode, Session, SessionCore};
 
 impl Session {
     /// The run's save store, when the shell resolved a directory for it.
     #[must_use]
     pub fn save_store(&self) -> Option<&SaveStore> {
-        self.save_store.as_ref()
+        self.core().save_store.as_ref()
     }
 
     /// Hands the session the store over the run's directory.
@@ -40,7 +40,7 @@ impl Session {
     /// The shell resolves the path once, at construction; a driver that owns
     /// its own run directory sets the store before its first frame.
     pub fn set_save_store(&mut self, store: SaveStore) {
-        self.save_store = Some(store);
+        self.core_mut().save_store = Some(store);
     }
 
     /// The three visible slots, presence only: the validation CONTINUE runs,
@@ -50,30 +50,17 @@ impl Session {
     /// shell presented after its resolver refused.
     #[must_use]
     pub fn save_slots(&self) -> [bool; 3] {
-        self.save_store.as_ref().map_or([false; 3], |store| {
-            store.slots_of(self.runtime.shared_data())
+        let core = self.core();
+        core.save_store.as_ref().map_or([false; 3], |store| {
+            store.slots_of(core.runtime.shared_data())
         })
-    }
-
-    /// Read-only summaries for the three visible save slots.
-    #[must_use]
-    pub(crate) fn save_slot_summaries(&self) -> [Option<crate::save::SaveSlotSummary>; 3] {
-        self.save_store
-            .as_ref()
-            .map_or([None, None, None], |store| {
-                store.slot_summaries(self.runtime.data())
-            })
     }
 
     /// Whether the game-cleared flag is set in the live runtime or save store
     /// (unlocks `Title_SoundTest` on Cancel at the Title menu, `ps4.asm:87520`).
     #[must_use]
     pub fn game_cleared(&self) -> bool {
-        self.runtime.game_cleared()
-            || self
-                .save_store
-                .as_ref()
-                .is_some_and(SaveStore::game_cleared)
+        self.core().game_cleared()
     }
 
     /// Writes the current state to `slot`.
@@ -83,7 +70,7 @@ impl Session {
     /// [`SessionSaveError::NoDirectory`] when the run named no directory, or
     /// the store's own I/O or encoding failure.
     pub fn save_slot(&self, slot: usize) -> Result<PathBuf, SessionSaveError> {
-        Ok(self.store()?.write(&self.runtime, slot)?)
+        self.core().save_slot(slot)
     }
 
     /// Serializes live runtime state into retail SRAM slot bytes in memory
@@ -95,7 +82,8 @@ impl Session {
     /// Returns the retail slot encoder error if the active position cannot be
     /// represented on the 16-pixel retail grid.
     pub fn snapshot_sram_bytes(&self) -> Result<Vec<u8>, String> {
-        self.runtime
+        self.core()
+            .runtime
             .slot_bytes(0)
             .map_err(|error| error.to_string())
     }
@@ -108,6 +96,55 @@ impl Session {
     /// [`SessionSaveError::NoDirectory`] when the run named no directory, or
     /// the store's own I/O or format failure.
     pub fn erase_slot(&self, slot: usize) -> Result<PathBuf, SessionSaveError> {
+        self.core().erase_slot(slot)
+    }
+
+    /// Enables the battle pack on this session's runtime and remembers it for
+    /// every runtime the front door builds afterwards.
+    ///
+    /// The pack is loaded by the shell (`psiv-data` owns the schema) and handed
+    /// here, because only the session may put it on the runtime.
+    ///
+    /// # Errors
+    ///
+    /// Whatever [`Runtime::enable_battles`] rejects: battle data that does not
+    /// convert.
+    pub fn enable_battles(
+        &mut self,
+        files: &psiv_data::BattleFiles,
+    ) -> Result<(), crate::BridgeError> {
+        let core = self.core_mut();
+        core.runtime.enable_battles(files)?;
+        core.battle_files = Some(files.clone());
+        Ok(())
+    }
+}
+
+impl SessionCore {
+    /// Read-only summaries for the three visible save slots.
+    #[must_use]
+    pub(crate) fn save_slot_summaries(&self) -> [Option<crate::save::SaveSlotSummary>; 3] {
+        self.save_store
+            .as_ref()
+            .map_or([None, None, None], |store| {
+                store.slot_summaries(self.runtime.data())
+            })
+    }
+
+    #[must_use]
+    pub(super) fn game_cleared(&self) -> bool {
+        self.runtime.game_cleared()
+            || self
+                .save_store
+                .as_ref()
+                .is_some_and(SaveStore::game_cleared)
+    }
+
+    pub(super) fn save_slot(&self, slot: usize) -> Result<PathBuf, SessionSaveError> {
+        Ok(self.store()?.write(&self.runtime, slot)?)
+    }
+
+    pub(super) fn erase_slot(&self, slot: usize) -> Result<PathBuf, SessionSaveError> {
         Ok(self.store()?.erase(slot)?)
     }
 
@@ -226,31 +263,13 @@ impl Session {
         }
         failure
     }
-
-    /// Enables the battle pack on this session's runtime and remembers it for
-    /// every runtime the front door builds afterwards.
-    ///
-    /// The pack is loaded by the shell (`psiv-data` owns the schema) and handed
-    /// here, because only the session may put it on the runtime.
-    ///
-    /// # Errors
-    ///
-    /// Whatever [`Runtime::enable_battles`] rejects: battle data that does not
-    /// convert.
-    pub fn enable_battles(
-        &mut self,
-        files: &psiv_data::BattleFiles,
-    ) -> Result<(), crate::BridgeError> {
-        self.runtime.enable_battles(files)?;
-        self.battle_files = Some(files.clone());
-        Ok(())
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::pad::Pad;
+    use crate::session::Session;
     use crate::session::menu_scene::MenuScene;
     use crate::{RuntimeEvent, TitleEntry, TitlePhase};
     use std::path::Path;
@@ -267,7 +286,7 @@ mod tests {
             .with_saves(SaveStore::new(&directory))
             .field()
             .expect("field boot");
-        played.runtime.game.set_money(100);
+        played.core_mut().runtime.game.set_money(100);
         played.save_slot(0).expect("write the slot");
         let path = SaveStore::new(&directory).directory().join("slot_1.sram");
         let bytes = std::fs::read(&path).expect("read the slot");
@@ -281,7 +300,10 @@ mod tests {
             .with_saves(SaveStore::new(&directory))
             .field()
             .expect("field boot");
-        resumed.continue_save(0).expect("CONTINUE loads the slot");
+        resumed
+            .core_mut()
+            .continue_save(0)
+            .expect("CONTINUE loads the slot");
         assert!(resumed.runtime().game_cleared());
         assert_eq!(resumed.runtime().game().money(), 100);
     }
@@ -342,14 +364,17 @@ mod tests {
             .with_saves(SaveStore::new(&directory))
             .field()
             .expect("field boot");
-        played.runtime.saved_party_slots = Some(bridge);
+        played.core_mut().runtime.saved_party_slots = Some(bridge);
         played.save_slot(0).expect("write the slot");
 
         let mut resumed = Session::start(data)
             .with_saves(SaveStore::new(&directory))
             .field()
             .expect("field boot");
-        resumed.continue_save(0).expect("CONTINUE loads the slot");
+        resumed
+            .core_mut()
+            .continue_save(0)
+            .expect("CONTINUE loads the slot");
         assert_eq!(resumed.runtime().saved_party_slots, Some(bridge));
     }
 
@@ -365,16 +390,21 @@ mod tests {
             palette: [0; psiv_core::palette::PALETTE_WORDS],
         };
         let assert_not_replayed = |session: &mut Session| {
-            assert_eq!(session.menu_scene, None);
+            assert_eq!(session.core().menu_scene, None);
             let money = session.runtime().game().money();
-            session.resume_menu_scene(&[RuntimeEvent::SceneEnded]);
+            session
+                .core_mut()
+                .resume_menu_scene(&[RuntimeEvent::SceneEnded]);
             assert_eq!(session.runtime().game().money(), money, "no stale bill");
-            assert!(session.shop.is_none(), "no stale inn window");
+            assert!(session.shop_view().is_none(), "no stale inn window");
         };
 
         let mut start = Session::start(data.clone()).field().expect("field boot");
-        start.menu_scene = Some(stale_bill);
-        start.start_new_game().expect("START installs a runtime");
+        start.core_mut().menu_scene = Some(stale_bill);
+        start
+            .core_mut()
+            .start_new_game()
+            .expect("START installs a runtime");
         assert_eq!(start.runtime().saved_sound_index(), 0);
         assert_not_replayed(&mut start);
 
@@ -383,10 +413,11 @@ mod tests {
             .with_saves(SaveStore::new(&directory))
             .field()
             .expect("field boot");
-        resumed.runtime.game.set_money(100);
+        resumed.core_mut().runtime.game.set_money(100);
         resumed.save_slot(0).expect("write isolated source slot");
-        resumed.menu_scene = Some(stale_bill);
+        resumed.core_mut().menu_scene = Some(stale_bill);
         resumed
+            .core_mut()
             .continue_save(0)
             .expect("CONTINUE installs a runtime");
         assert_eq!(
@@ -596,8 +627,9 @@ mod tests {
 
         // No SaveStore attached: proves snapshot_sram_bytes is purely in-memory.
         let mut live = Session::start(data.clone()).field().expect("field boot");
-        live.runtime.game.set_money(777);
-        live.runtime
+        live.core_mut().runtime.game.set_money(777);
+        live.core_mut()
+            .runtime
             .game
             .set(psiv_core::Flag::event(0x2A))
             .expect("set event flag");

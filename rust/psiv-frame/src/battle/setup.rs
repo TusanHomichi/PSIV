@@ -34,6 +34,36 @@ pub fn fixture_frame(view: BattleView) -> psiv_runtime::BattleFrame {
 }
 
 impl BattleSetup {
+    /// Initial diagnostic command window, with the supplied placements at
+    /// full HP and no statuses. Live combat uses the session's actual view.
+    #[must_use]
+    pub fn command_idle_view(&self) -> BattleView {
+        let party = self
+            .party
+            .iter()
+            .map(|member| PartyStatus {
+                fighter: member.fighter_id,
+                name: member.name.as_str().into(),
+                hp: member.hp,
+                max_hp: member.hp,
+                tp: member.tp,
+                status: 0,
+            })
+            .collect();
+        let enemies = self
+            .enemies
+            .iter()
+            .map(|enemy| EnemyStatus {
+                fighter: enemy.fighter_id,
+                name: enemy.name.as_str().into(),
+                visible: true,
+                enemy_id: enemy.enemy_id,
+                position: None,
+            })
+            .collect();
+        BattleView::command_idle(party, enemies)
+    }
+
     /// The entry upload freezes the first overlay advance for the whole roll.
     pub fn from_load(
         files: &BattleFiles,
@@ -217,28 +247,6 @@ pub fn command_idle_fixture(runtime: Option<&Runtime>) -> (BattleSetup, BattleVi
             },
         ],
     };
-    let party = setup
-        .party
-        .iter()
-        .map(|member| PartyStatus {
-            fighter: member.fighter_id,
-            name: member.name.as_str().into(),
-            hp: member.hp,
-            max_hp: member.hp,
-            tp: member.tp,
-            status: 0,
-        })
-        .collect();
-    let enemies = setup
-        .enemies
-        .iter()
-        .map(|enemy| EnemyStatus {
-            fighter: enemy.fighter_id,
-            name: enemy.name.as_str().into(),
-            visible: true,
-            enemy_id: enemy.enemy_id,
-            position: None,
-        })
-        .collect();
-    (setup, BattleView::command_idle(party, enemies))
+    let view = setup.command_idle_view();
+    (setup, view)
 }

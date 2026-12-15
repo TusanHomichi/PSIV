@@ -41,7 +41,7 @@ use crate::Runtime;
 use crate::geometry::direction_from_facing_byte;
 use crate::save::SaveStore;
 
-use super::Session;
+use super::{Session, SessionCore};
 
 /// Where the field starts when the pack has no `game_start` record: a pack
 /// that predates game-start extraction. The one placement the runtime ever
@@ -409,14 +409,14 @@ fn session_over(runtime: Runtime, battles: Option<BattleFiles>, run: RunConfig) 
         mod_scenes,
         entry_override,
     } = run;
-    let mut session = Session::over(runtime, store);
-    session.battle_files = battles;
-    session.battle_rng_mode = battle_rng_mode;
-    session.mod_scenes = mod_scenes;
-    session.entry_override = entry_override;
-    session.set_scene_dialogue_autoclose(scene_dialogue_autoclose);
-    session.set_title_autostart(title_autostart);
-    session
+    let mut core = SessionCore::over(runtime, store);
+    core.battle_files = battles;
+    core.battle_rng_mode = battle_rng_mode;
+    core.mod_scenes = mod_scenes;
+    core.entry_override = entry_override;
+    core.scene_dialogue_autoclose = scene_dialogue_autoclose;
+    core.title_autostart = title_autostart;
+    Session::from_core(core)
 }
 
 /// The pack's own first control, or [`FALLBACK_SPAWN`] for a pack that

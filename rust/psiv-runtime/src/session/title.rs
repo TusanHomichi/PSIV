@@ -67,7 +67,7 @@ use crate::pad::{Button, Pad};
 use crate::save::SaveSlotSummary;
 
 use super::cursor::{SFX_MOVING_CURSOR, SFX_SELECTION, wrap_index};
-use super::{Frame, FrameMode, Mode, Session};
+use super::{Frame, FrameMode, Mode, Session, SessionCore};
 
 /// `TitleRoutine_PressStartButton`'s own countdown: `#$233` frames
 /// (`ps4.asm:86926`) in the USA (non-`revision=0`) build.
@@ -601,9 +601,45 @@ impl Session {
     /// behind. The title owns every frame from here until START or CONTINUE
     /// enters the game.
     pub fn start_title(&mut self) -> TitleView {
-        self.enter_title()
+        self.core_mut().enter_title()
     }
 
+    /// Cached read-only save slot summaries for the active title screen
+    /// (`[None, None, None]` outside title mode or when no save store is bound).
+    #[must_use]
+    pub fn title_slot_summaries(&self) -> [Option<SaveSlotSummary>; RETAIL_SLOT_COUNT] {
+        match &self.core().mode {
+            Mode::Title(mode) => mode.slot_summaries.clone(),
+            _ => [None, None, None],
+        }
+    }
+
+    /// The title's view while it owns the session's frames.
+    ///
+    /// `None` once START or CONTINUE handed the frame to the field, and on a
+    /// defeat's last frame, where [`TitleFrame::view`] carries the view the
+    /// shell is about to draw.
+    #[must_use]
+    pub fn title(&self) -> Option<TitleView> {
+        match &self.core().mode {
+            Mode::Title(mode) => Some(mode.view()),
+            _ => None,
+        }
+    }
+
+    /// Whether a defeat's fade owns the frames.
+    ///
+    /// The shell's battle stage keeps its last page on screen through the fade
+    /// — only the frame that restores the title takes it down — so it asks
+    /// this, not the screen's own visibility, before it drives another battle
+    /// frame (`end_battle_presentation` is the other half of the same rule).
+    #[must_use]
+    pub fn game_over_active(&self) -> bool {
+        matches!(self.core().mode, Mode::GameOver(_))
+    }
+}
+
+impl SessionCore {
     /// Installs the front door over whatever the field had up — a power-on's
     /// and a defeat's one way in. Every window closes, and the press that
     /// brought the title up is blocked until it is released.
@@ -627,40 +663,6 @@ impl Session {
             Mode::Title(mode) => mode.view(),
             _ => unreachable!("the title was just installed"),
         }
-    }
-
-    /// Cached read-only save slot summaries for the active title screen
-    /// (`[None, None, None]` outside title mode or when no save store is bound).
-    #[must_use]
-    pub fn title_slot_summaries(&self) -> [Option<SaveSlotSummary>; RETAIL_SLOT_COUNT] {
-        match &self.mode {
-            Mode::Title(mode) => mode.slot_summaries.clone(),
-            _ => [None, None, None],
-        }
-    }
-
-    /// The title's view while it owns the session's frames.
-    ///
-    /// `None` once START or CONTINUE handed the frame to the field, and on a
-    /// defeat's last frame, where [`TitleFrame::view`] carries the view the
-    /// shell is about to draw.
-    #[must_use]
-    pub fn title(&self) -> Option<TitleView> {
-        match &self.mode {
-            Mode::Title(mode) => Some(mode.view()),
-            _ => None,
-        }
-    }
-
-    /// Whether a defeat's fade owns the frames.
-    ///
-    /// The shell's battle stage keeps its last page on screen through the fade
-    /// — only the frame that restores the title takes it down — so it asks
-    /// this, not the screen's own visibility, before it drives another battle
-    /// frame (`end_battle_presentation` is the other half of the same rule).
-    #[must_use]
-    pub fn game_over_active(&self) -> bool {
-        matches!(self.mode, Mode::GameOver(_))
     }
 
     /// One frame of the front door.

@@ -776,10 +776,11 @@ impl INode2D for Field {
 
             match self.battle_driver() {
                 BattleDriver::Fixture => {
-                    let effects = self
-                        .presenter
-                        .borrow_mut()
-                        .advance_battle_fixture(token, &self.pack_assets);
+                    let effects = self.presenter.borrow_mut().advance_battle_fixture(
+                        token,
+                        self.session.as_ref(),
+                        &self.pack_assets,
+                    );
                     self.apply_host_effects(effects);
                     if step == 0 {
                         self.capture_debug_shot();

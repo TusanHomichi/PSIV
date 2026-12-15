@@ -19,7 +19,14 @@
 //! uncovered ([`Frame::covered`]); it never draws a guess.
 
 mod above_windows;
+#[cfg(test)]
+mod battle_tests;
+mod caches;
+mod compose;
 mod overlays;
+
+pub use self::caches::{RenderCaches, RenderOptions, RenderResidency};
+pub use crate::display::PresentationStyle;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -320,6 +327,35 @@ impl Renderer {
         self.with_dialogue(session, Frame::new())
     }
 
+    /// Composes one complete retail 320×224 [`Frame`] from an immutable
+    /// observed [`crate::presenter::PresentationState`] and reusable
+    /// [`RenderCaches`] in `psiv-godot`'s exact z-order stack (title, battle,
+    /// VDP backdrop, plane-A scene picture, field canvas, field covers,
+    /// cutscene opening/credits/panels/scene-window/red-flash, `TextPlane`,
+    /// scene covers, dialogue and field menus, `display_off`, and
+    /// `CoverPlane::AboveWindows`).
+    ///
+    /// Drawing borrows `&PresentationState` immutably and never advances any
+    /// observer clock or mutates staged/visible state. Unobserved, stale,
+    /// faulted, conflicting or undecoded surfaces are refused with
+    /// [`Unsupported`], and uncertain pixels stay uncovered in
+    /// [`Frame::covered`].
+    ///
+    /// # Errors
+    ///
+    /// The presentation state is out of sync with `session`, or a visible
+    /// plane requires unsupported, conflicting or missing presentation art.
+    pub fn compose_frame(
+        &self,
+        state: &crate::presenter::PresentationState,
+        caches: &mut RenderCaches,
+        session: &Session,
+        pack: &PackOverlay,
+        options: RenderOptions,
+    ) -> Result<Frame, Unsupported> {
+        compose::compose_frame(self, state, caches, session, pack, options)
+    }
+
     /// Composes an observed field with live sprite playback, fades, the
     /// dialogue window, shop/inn, Hunter's Guild board, ship destination
     /// screen (including post-reload landing place names), overworld planet
@@ -356,6 +392,17 @@ impl Renderer {
         battle: &ObservedBattle<'_>,
         display: FieldDisplay,
     ) -> Result<Frame, Unsupported> {
+        self.render_battle_with_style(battle, display, PresentationStyle::Retail)
+    }
+
+    /// Shared immutable battle composition used by both [`Self::render_battle`]
+    /// (`Retail`) and [`Self::compose_frame`] (`options.style`).
+    pub(super) fn render_battle_with_style(
+        &self,
+        battle: &ObservedBattle<'_>,
+        display: FieldDisplay,
+        style: PresentationStyle,
+    ) -> Result<Frame, Unsupported> {
         let session = battle.session();
         let stage = battle.stage();
         refuse_other_modes(session, false, true)?;
@@ -376,13 +423,14 @@ impl Renderer {
         if game_over && (session.battle_game_over().is_none() || !stage.holding_game_over()) {
             return Err(Unsupported::Mode("game over"));
         }
-        if !game_over && load_view.is_none() && !battle_active {
+        let is_static_fixture = matches!(battle.phase(), Ok(ObservedPhase::StaticFixture(_)));
+        if !game_over && load_view.is_none() && !battle_active && !is_static_fixture {
             return Err(Unsupported::Mode("field"));
         }
 
         // Observation checks identity and continuity. Coverage still needs
         // every visible sprite, including on hosts with lenient art sources.
-        match battle
+        let defeat_hold_cram = match battle
             .phase()
             .map_err(|why| Unsupported::Stage(why.into()))?
         {
@@ -395,35 +443,19 @@ impl Renderer {
                         )));
                     }
                 }
+                None
             }
-            ObservedPhase::Active(view) => verify_visible_stage_enemies(stage, view)?,
-            ObservedPhase::GameOverHold(view) => {
+            ObservedPhase::Active(view) | ObservedPhase::StaticFixture(view) => {
                 verify_visible_stage_enemies(stage, view)?;
-                // During the defeat hold the display switch sits above scene covers.
-                if let Some(rgb) = display_off_colour(runtime.cram()) {
-                    let mut frame = Frame::new();
-                    frame.fill(rgb);
-                    return Ok(frame);
-                }
+                None
             }
-        }
+            ObservedPhase::GameOverHold { view, fade_frame } => {
+                verify_visible_stage_enemies(stage, view)?;
+                Some((fade_frame, runtime.cram()))
+            }
+        };
 
-        let mut surface = Surface::default();
-        stage.draw(&mut surface).map_err(Unsupported::Art)?;
-        let mut frame = Frame::from_layer(surface.layer());
-        let full = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
-        if let Err(coverage) = frame.covered(full) {
-            return Err(Unsupported::Art(coverage.to_string()));
-        }
-        // Only Scene-plane covers (e.g., the game-over SceneFadeOut) sit above
-        // the battle surface; Field-plane covers sit behind it.
-        if let Some(visual) = cover
-            .filter(|cover| cover.kind().plane() == CoverPlane::Scene)
-            .and_then(crate::transitions::Transition::visual)
-        {
-            visual.draw(&mut frame);
-        }
-        Ok(frame)
+        compose_battle_frame(stage, cover, defeat_hold_cram, style)
     }
 
     pub(super) fn window_line(
@@ -523,6 +555,58 @@ fn verify_visible_stage_enemies(stage: &Stage, view: &BattleView) -> Result<(), 
         }
     }
     Ok(())
+}
+
+/// Resolves the `DISPLAY_OFF_Z` backdrop override during a battle defeat hold.
+///
+/// On `fade_frame == 0`, the defeat-closing tick ran under
+/// `BattleDriver::Session` (`sync_display(false)` in `psiv-godot/src/lib.rs`),
+/// so the display-off plane stays hidden; only subsequent `GameOverHold` ticks
+/// (`fade_frame > 0`, `sync_display(true)`) show the disabled-display backdrop
+/// above scene covers.
+fn defeat_hold_display_off(fade_frame: u16, cram: &CramView) -> Option<[u8; 3]> {
+    (fade_frame > 0).then(|| display_off_colour(cram)).flatten()
+}
+
+/// Draws the validated battle stage surface and any overlying `CoverPlane::Scene`
+/// cover (or defeat-hold `display_off` backdrop when active) under `style`.
+fn compose_battle_frame(
+    stage: &Stage,
+    cover: Option<crate::transitions::Transition>,
+    defeat_hold_cram: Option<(u16, &CramView)>,
+    style: PresentationStyle,
+) -> Result<Frame, Unsupported> {
+    if let Some((fade_frame, cram)) = defeat_hold_cram
+        && let Some(rgb) = defeat_hold_display_off(fade_frame, cram)
+    {
+        let mut frame = Frame::new();
+        frame.fill(rgb);
+        return Ok(frame);
+    }
+    let mut surface = Surface::default();
+    stage.draw(&mut surface).map_err(Unsupported::Art)?;
+    let mut frame = Frame::from_layer(surface.layer());
+    let full = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
+    if let Err(coverage) = frame.covered(full) {
+        return Err(Unsupported::Art(coverage.to_string()));
+    }
+    // Only Scene-plane covers (e.g., the game-over SceneFadeOut) sit above
+    // the battle surface; Field-plane covers sit behind it.
+    if let Some(visual) = cover
+        .filter(|cover| cover.kind().plane() == CoverPlane::Scene)
+        .and_then(crate::transitions::Transition::visual)
+    {
+        apply_battle_cover_visual(&mut frame, visual, style);
+    }
+    Ok(frame)
+}
+
+fn apply_battle_cover_visual(
+    frame: &mut Frame,
+    visual: crate::transitions::TransitionVisual,
+    style: PresentationStyle,
+) {
+    visual.draw_with_style(frame, style);
 }
 
 fn refuse_other_modes(

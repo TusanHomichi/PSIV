@@ -656,6 +656,44 @@ preserving strict `Frame::covered` and bounded scene-plane residency.
 Run `cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test presenter`
 for the zero-ROM sandbox and synthetic contract checks.
 
+### Whole-frame composition
+
+`Renderer::compose_frame` draws a 320×224 `Frame` from the last
+`PresentationState` observation, a live `Session` and its `PackOverlay`.
+Drawing borrows the observation and session immutably. Only `RenderCaches`
+changes between draws. `RenderOptions` selects retail colours or
+`ReduceFlashes` and can supply the existing camp capture pin.
+
+The [compositor](../../rust/psiv-frame/src/software/compose.rs) documents
+the draw order, including title and battle replacement, field and scene
+covers, retained windows and the final display-off and battle entry planes.
+A missing visible asset or conflicting plane returns `Unsupported`.
+Translucent pixels retain any underlying gaps in `Frame::covered`.
+Hidden planes release their pixel buffers during reconciliation. Call
+`RenderCaches::invalidate` on an in-place pack reload.
+
+The runtime stamps each emitted frame with the session identity and
+presentation revision. The presenter checks that stamp on observation and
+again before drawing. Entering a new session or explicitly reloading the pack
+clears retained planes. Moving the session in memory, repeating a draw or
+adjusting a setting that affects only future ticks preserves the observation.
+
+Run the synthetic suite and the independent software comparison from the
+repository root.
+
+```sh
+cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test software_compose
+PSIV_REQUIRE_ORACLE=1 cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test oracle_compose -- --nocapture
+```
+
+The strict run requires the retail pack and all 62 certified comparisons.
+It checks 51 full frames and 11 designated regions, including both regions
+that use the same retained-window capture. All 62 check the PNG digest and
+pixel equality. The 31 cases with an independent RGB24 receipt check that
+digest too. Flipping one bit at each of three positions must identify the
+exact changed pixel. Source-only runs without `PSIV_REQUIRE_ORACLE` report
+missing inputs separately. The shipped client still runs its own certification.
+
 ### Animation at session ticks
 
 [`FieldAnimation`](../../rust/psiv-frame/src/animation.rs) owns the presentation

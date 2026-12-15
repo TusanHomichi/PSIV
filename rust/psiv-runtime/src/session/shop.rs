@@ -46,7 +46,7 @@ use crate::{InnOpening, Runtime, ShopBuyResult, ShopSellResult};
 
 use super::cursor::{SFX_MOVING_CURSOR, SFX_SELECTION, wrap_index};
 use super::menu_scene::MenuScene;
-use super::{Frame, FrameMode, Session};
+use super::{Frame, FrameMode, SessionCore};
 
 /// The page the shop window shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -622,7 +622,7 @@ fn price_word(runtime: &Runtime, item: u8) -> u32 {
         .unwrap_or(0)
 }
 
-impl Session {
+impl SessionCore {
     /// One frame of the shop or inn window, and the scene a rest handed the
     /// party to.
     ///

@@ -9,12 +9,14 @@ use psiv_core::Input;
 use psiv_data::panel_manifest::PanelManifest;
 use psiv_data::{PRESENTATION_FILE, PackOverlay};
 use psiv_runtime::{
-    CampSaveFailure, FieldNoticeOpened, FrameMode, GameOverFrame, Routed, Session, TitleEntry,
-    TitleFrame,
+    CampSaveFailure, FieldNoticeOpened, FrameMode, GameOverFrame, Routed, Session, SessionStamp,
+    TitleEntry, TitleFrame,
 };
 
 use crate::animation::{AnimatedField, FieldAnimation};
-use crate::battle::stage::{BattleDriver, BattleStep, ObservedBattle, Stage};
+use crate::battle::stage::{
+    BattleDriver, BattleStep, ObservedBattle, Stage, StaticFixtureIdentity,
+};
 use crate::display::FieldDisplay;
 use crate::field::actors::TemporarySheets;
 use crate::palette::CramState;
@@ -128,12 +130,14 @@ pub struct HostEffects {
     pub field_input: Option<Input>,
     pub routed: Vec<Routed>,
     pub notice: Option<FieldNoticeOpened>,
-    pub camp_save_error: Option<CampSaveFailure>,
+    pub camp_save_error: Option<Box<CampSaveFailure>>,
     pub camp_save_written: Option<usize>,
     pub title: Option<TitleFrame>,
     pub title_entered: Option<TitleEntry>,
     pub title_restored: bool,
     pub battle: BattleStep,
+    // A delayed error from an earlier encounter must never abort a new one.
+    pub(super) failed_battle: Option<(u64, u64, SessionStamp)>,
     pub audio: Vec<HostAudio>,
     pub camera_target: CameraTarget,
     pub letterbox: bool,
@@ -165,6 +169,7 @@ impl HostEffects {
             title_entered: None,
             title_restored: false,
             battle: BattleStep::default(),
+            failed_battle: None,
             audio: Vec::new(),
             camera_target,
             letterbox,
@@ -185,17 +190,55 @@ impl HostEffects {
 }
 
 /// Snapshot guard recorded on every completed observation so read-only render
-/// borrows (`animated_field`, `observed_battle`) refuse stale or skipped
-/// sessions.
+/// borrows (`animated_field`, `observed_battle`, `compose_frame`) refuse stale,
+/// mutated or swapped sessions.
 #[derive(Clone, Debug)]
-pub(super) struct ObservedSnapshot {
-    pub(super) main_frame_count: u16,
+pub(crate) struct ObservedSnapshot {
+    pub(super) session_stamp: SessionStamp,
     pub(super) tick: u64,
     pub(super) mode: FrameMode,
     pub(super) field_sampled: bool,
     pub(super) battle_step: BattleStep,
     pub(super) game_over: Option<GameOverFrame>,
     pub(super) was_holding_game_over: bool,
+    pub(super) static_fixture: Option<StaticFixtureIdentity>,
+}
+
+impl ObservedSnapshot {
+    pub(super) fn capture(
+        session: &Session,
+        tick: u64,
+        mode: FrameMode,
+        field_sampled: bool,
+        battle_step: BattleStep,
+        game_over: Option<GameOverFrame>,
+        was_holding_game_over: bool,
+    ) -> Self {
+        Self {
+            session_stamp: session.state_stamp(),
+            tick,
+            mode,
+            field_sampled,
+            battle_step,
+            game_over,
+            was_holding_game_over,
+            static_fixture: None,
+        }
+    }
+
+    pub(super) fn with_static_fixture(mut self, fixture: StaticFixtureIdentity) -> Self {
+        self.static_fixture = Some(fixture);
+        self
+    }
+
+    pub(crate) fn matches(&self, session: &Session, tick: u64) -> bool {
+        self.session_stamp == session.state_stamp() && self.tick == tick
+    }
+
+    #[must_use]
+    pub(crate) const fn field_sampled(&self) -> bool {
+        self.field_sampled
+    }
 }
 
 /// Single authoritative owner of engine-independent presentation state for one
@@ -205,6 +248,9 @@ pub(super) struct ObservedSnapshot {
 /// `step`, `advance_battle_fixture`, `reload_pack`, `take_down_for_title` and
 /// explicit debug-hook entry points. All render and probe reads borrow `&self`.
 pub struct PresentationState {
+    // The owner outlives individual observations. Starting a tick invalidates
+    // the previous drawing but retains the session that owns staged planes.
+    pub(super) owner: Option<SessionStamp>,
     pub(super) presenter_id: u64,
     pub(super) pending_tick: Option<u64>,
     pub(super) animation: FieldAnimation,
@@ -223,6 +269,19 @@ pub struct PresentationState {
     pub(super) temporary_sheets: TemporarySheets,
     pub(super) registered_panels: BTreeSet<u16>,
     pub(super) picture_art: BTreeMap<u32, (u32, u16)>,
+    /// Parallel stack tracking staged panels (`None` = valid registered panel
+    /// pushed to `panels`, `Some(id)` = unregistered/undecoded panel ID).
+    pub(super) staged_panel_slots: Vec<Option<u16>>,
+    /// Unregistered/undecoded panel IDs committed by the most recent DMA.
+    pub(super) visible_missing_panels: Vec<u16>,
+    /// Plane-A picture ROM address whose staging failed (`ArtMissing`).
+    pub(super) staged_missing_picture: Option<u32>,
+    /// Failed plane-A picture committed by the most recent DMA.
+    pub(super) visible_missing_picture: Option<u32>,
+    /// Whether `DrawTextToPlane` failed for a staged text entry.
+    pub(super) staged_missing_text: bool,
+    /// Whether a failed `DrawTextToPlane` entry was committed by the last DMA.
+    pub(super) visible_missing_text: bool,
     pub(super) last_observed: Option<ObservedSnapshot>,
 }
 
@@ -230,6 +289,7 @@ impl Default for PresentationState {
     fn default() -> Self {
         Self {
             presenter_id: NEXT_PRESENTER_ID.fetch_add(1, Ordering::Relaxed),
+            owner: None,
             pending_tick: None,
             animation: FieldAnimation::default(),
             visuals: SceneVisuals::default(),
@@ -247,6 +307,12 @@ impl Default for PresentationState {
             temporary_sheets: TemporarySheets::default(),
             registered_panels: BTreeSet::default(),
             picture_art: BTreeMap::default(),
+            staged_panel_slots: Vec::new(),
+            visible_missing_panels: Vec::new(),
+            staged_missing_picture: None,
+            visible_missing_picture: None,
+            staged_missing_text: false,
+            visible_missing_text: false,
             last_observed: None,
         }
     }
@@ -352,6 +418,74 @@ impl PresentationState {
         self.last_observed.as_ref().map(|snap| snap.mode)
     }
 
+    /// Whether this presentation state's last completed observation still
+    /// matches `session` (same session identity, mutation stamp and
+    /// presentation tick).
+    #[must_use]
+    pub fn is_synced_with(&self, session: &Session) -> bool {
+        self.observed_snapshot(session).is_some()
+    }
+
+    #[must_use]
+    pub(crate) fn observed_snapshot(&self, session: &Session) -> Option<&ObservedSnapshot> {
+        let snap = self.last_observed.as_ref()?;
+        snap.matches(session, self.animation.tick()).then_some(snap)
+    }
+
+    /// Unregistered/undecoded panel IDs currently on the DMA-visible stack.
+    #[must_use]
+    pub fn missing_visible_panels(&self) -> &[u16] {
+        &self.visible_missing_panels
+    }
+
+    /// Plane-A picture ROM address whose prerequisite art was missing when
+    /// committed by DMA.
+    #[must_use]
+    pub fn missing_visible_picture(&self) -> Option<u32> {
+        self.visible_missing_picture
+    }
+
+    /// Whether a visible `RunText2` plane entry failed to resolve at draw time.
+    #[must_use]
+    pub fn missing_visible_text(&self) -> bool {
+        self.visible_missing_text
+    }
+
+    /// Single source of truth for whether the `z = 550` cutscene layer has
+    /// anything to show (shared with `psiv-godot`'s `CutsceneLayer`).
+    #[must_use]
+    pub fn shows_cutscene_layer(&self, credits_visible: bool, text_visible: bool) -> bool {
+        self.picture.visible().is_some() || self.has_front_planes(credits_visible, text_visible)
+    }
+
+    fn has_front_planes(&self, credits_visible: bool, text_visible: bool) -> bool {
+        text_visible
+            || self.opening_visible
+            || credits_visible
+            || self.scene_window.visible()
+            || !self.panels.visible().is_empty()
+            || self.red_flash.active()
+    }
+
+    pub(crate) fn draws_scene_window(&self, credits_visible: bool) -> bool {
+        self.scene_window.visible()
+            || (self.scene_window.portrait_rect().is_some()
+                && self.shows_cutscene_layer(
+                    credits_visible,
+                    self.text_plane.has_visible_content(self.flight_caption()),
+                ))
+    }
+
+    pub(crate) fn shows_foreground(&self, credits_visible: bool) -> bool {
+        !self.missing_visible_panels().is_empty()
+            || self.missing_visible_text()
+            || self.has_front_planes(
+                credits_visible,
+                self.text_plane.has_visible_content(self.flight_caption()),
+            )
+            || self.draws_scene_window(credits_visible)
+    }
+
     /// Borrows the current observed field bound to `session` for repeatable,
     /// clock-free software rendering ([`crate::software::Renderer::render_field`],
     /// [`crate::field::FieldCanvas::render_presentation`]).
@@ -361,10 +495,8 @@ impl PresentationState {
     /// active battle, game over) owns the frame.
     #[must_use]
     pub fn animated_field<'a>(&'a self, session: &'a Session) -> Option<AnimatedField<'a>> {
-        let snap = self.last_observed.as_ref()?;
+        let snap = self.observed_snapshot(session)?;
         if !snap.field_sampled
-            || snap.main_frame_count != session.main_frame_count()
-            || snap.tick != self.animation.tick()
             || self.stage.active()
             || session.title().is_some()
             || session.battle_active()
@@ -384,11 +516,8 @@ impl PresentationState {
     /// active.
     #[must_use]
     pub fn observed_battle<'a>(&'a self, session: &'a Session) -> Option<ObservedBattle<'a>> {
-        let snap = self.last_observed.as_ref()?;
-        if snap.main_frame_count != session.main_frame_count()
-            || snap.tick != self.animation.tick()
-            || !self.stage.active()
-        {
+        let snap = self.observed_snapshot(session)?;
+        if !self.stage.active() {
             return None;
         }
         Some(self.stage.observed_battle_snapshot(
@@ -396,12 +525,14 @@ impl PresentationState {
             &snap.battle_step,
             snap.game_over,
             snap.was_holding_game_over,
+            snap.static_fixture,
         ))
     }
 
     /// Replaces the owned battle [`Stage`] (startup or pack hot-reload).
     pub fn set_stage(&mut self, stage: Stage) {
         self.stage = stage;
+        self.last_observed = None;
     }
 
     /// Registers one valid panel ID for `PanelCreate` / `LoadPanel` staging.
@@ -474,11 +605,51 @@ impl PresentationState {
         self.text_plane.clear();
         self.picture.clear();
         self.panels.clear();
+        self.staged_panel_slots.clear();
+        self.visible_missing_panels.clear();
+        self.staged_missing_picture = None;
+        self.visible_missing_picture = None;
+        self.staged_missing_text = false;
+        self.visible_missing_text = false;
+    }
+
+    /// Clears both staged and visible panel stacks, including missing-panel
+    /// records.
+    pub(super) fn clear_panels(&mut self) {
+        self.panels.clear();
+        self.staged_panel_slots.clear();
+        self.visible_missing_panels.clear();
+    }
+
+    /// Commits staged panel, picture and text-plane missing-asset records at
+    /// `DmaPlanes`.
+    pub(super) fn dma_missing_assets(&mut self) {
+        self.visible_missing_panels.clear();
+        self.visible_missing_panels
+            .extend(self.staged_panel_slots.iter().copied().flatten());
+        self.visible_missing_picture = self.staged_missing_picture;
+        self.visible_missing_text = self.staged_missing_text;
     }
 
     /// Initial field entry at boot (tick zero). Starts the `GameStart` wipe
     /// when `session` boots directly onto the field.
     pub fn enter_field(&mut self, session: &Session) -> HostEffects {
+        if self
+            .owner
+            .is_some_and(|owner| !owner.same_session(session.state_stamp()))
+        {
+            // A new run can reuse immutable pack metadata and prepared art.
+            // Its clocks, active encounter and retained planes start clean.
+            self.stage.reset();
+            *self = Self {
+                stage: std::mem::take(&mut self.stage),
+                temporary_sheets: std::mem::take(&mut self.temporary_sheets),
+                registered_panels: std::mem::take(&mut self.registered_panels),
+                picture_art: std::mem::take(&mut self.picture_art),
+                ..Self::default()
+            };
+        }
+        self.owner = Some(session.state_stamp());
         self.pending_tick = None;
         let on_title = session.title().is_some();
         let mode = if on_title {
@@ -495,14 +666,18 @@ impl PresentationState {
         effects.field_map_prepared = !on_title;
         effects.field_sampled = !on_title;
         effects.transition_changed = !on_title;
-        self.last_observed = Some(ObservedSnapshot {
-            main_frame_count: session.main_frame_count(),
-            tick: self.animation.tick(),
-            mode,
-            field_sampled: !on_title,
-            battle_step: BattleStep::default(),
-            game_over: None,
-            was_holding_game_over: false,
+        let mode_matches = on_title == session.title().is_some()
+            && (on_title || (!session.battle_active() && !session.game_over_active()));
+        self.last_observed = mode_matches.then(|| {
+            ObservedSnapshot::capture(
+                session,
+                self.animation.tick(),
+                mode,
+                !on_title,
+                BattleStep::default(),
+                None,
+                false,
+            )
         });
         effects
     }
@@ -523,6 +698,7 @@ impl PresentationState {
             FrameMode::Field
         };
         let manifest_errors = self.configure_manifest(pack);
+        self.owner = Some(session.state_stamp());
         self.pending_tick = None;
         self.stage = stage;
         self.visuals.reload_field_objects();
@@ -531,7 +707,7 @@ impl PresentationState {
         self.red_flash.clear();
         self.flight_caption = None;
         self.letterbox = false;
-        self.animation.display.clear();
+        self.animation.display = FieldDisplay::default();
         if !on_title {
             self.animation.reload_field_with_scene(
                 session,
@@ -549,14 +725,18 @@ impl PresentationState {
         effects.cutscene_changed = true;
         effects.text_changed = true;
         effects.transition_changed = true;
-        self.last_observed = Some(ObservedSnapshot {
-            main_frame_count: session.main_frame_count(),
-            tick: self.animation.tick(),
-            mode,
-            field_sampled: !on_title,
-            battle_step: BattleStep::default(),
-            game_over: None,
-            was_holding_game_over: false,
+        let mode_matches = on_title == session.title().is_some()
+            && (on_title || (!session.battle_active() && !session.game_over_active()));
+        self.last_observed = mode_matches.then(|| {
+            ObservedSnapshot::capture(
+                session,
+                self.animation.tick(),
+                mode,
+                !on_title,
+                BattleStep::default(),
+                None,
+                false,
+            )
         });
         effects
     }
@@ -577,7 +757,7 @@ impl PresentationState {
         self.scene_window.destroy();
         self.red_flash.clear();
         self.flight_caption = None;
-        self.animation.display.clear();
+        self.animation.display = FieldDisplay::default();
         self.letterbox = false;
         self.last_observed = None;
         effects.letterbox = false;

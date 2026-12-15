@@ -30,8 +30,9 @@
 use psiv_core::CharId;
 use psiv_core::battle::{BattleEvent, Command, FighterId, HV_SURROGATE, Lcg41, RoundOrders};
 
+use crate::Runtime;
 use crate::events::{BattleAnimationEvent, BattleTimeline};
-use crate::{Runtime, Session};
+use crate::session::{Session, SessionCore};
 
 use super::view::MenuPage;
 use super::{BattleFrame, BattleMode, BattleStart, Window, blink::CursorBlink, menu};
@@ -212,6 +213,7 @@ impl Session {
     /// The battle opens with no beats queued, so the options are up at once,
     /// like the command-idle capture `PSIV_DEBUG_BATTLE=0x88` draws.
     pub fn debug_battle_window(&mut self, formation: u16, spec: &str) -> BattleFrame {
+        let core = self.core_mut();
         let refuse = |message: String| BattleFrame {
             view: None,
             started: None,
@@ -222,18 +224,18 @@ impl Session {
             Ok(spec) => spec,
             Err(error) => return refuse(error),
         };
-        if let Err(error) = self.runtime.seat_tape_07_party(&spec.statuses) {
+        if let Err(error) = core.runtime.seat_tape_07_party(&spec.statuses) {
             return refuse(error);
         }
         if spec.preemptive {
-            return self.debug_preemptive_opening(formation);
+            return core.debug_preemptive_opening(formation);
         }
-        let party = self.runtime.battle_party();
-        if let Err(error) = self.runtime.start_battle(formation, party) {
+        let party = core.runtime.battle_party();
+        if let Err(error) = core.runtime.start_battle(formation, party) {
             return refuse(error.to_string());
         }
         let mut mode = BattleMode::begin(
-            &self.runtime,
+            &core.runtime,
             BattleTimeline {
                 events: Vec::new(),
                 sounds: Vec::new(),
@@ -241,19 +243,21 @@ impl Session {
             },
             BattleStart::Encounter(formation),
         );
-        mode.debug_open(&self.runtime, &spec);
+        mode.debug_open(&core.runtime, &spec);
         if spec.attack_timeline {
             mode.debug_attack_beats();
         }
         if spec.defend_round {
             let orders = RoundOrders::Commands(vec![Command::Defend; 5]);
-            mode.run_round(&mut self.runtime, &orders);
+            mode.run_round(&mut core.runtime, &orders);
         }
-        let frame = mode.start_frame(&self.runtime);
-        self.install_battle(mode);
+        let frame = mode.start_frame(&core.runtime);
+        core.install_battle(mode);
         frame
     }
+}
 
+impl SessionCore {
     /// Isolated tape-07 origin, not a campaign or natural priority draw.
     /// The real core rolls preemptive using its ordinary HV surrogate; then
     /// the fixture seats the measured post-roll seed/count (US f24840).

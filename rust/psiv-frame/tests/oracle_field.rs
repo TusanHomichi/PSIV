@@ -16,8 +16,8 @@
 //! input (`support/camp_root.rs`).
 
 use psiv_compare::{Rgb, first_mismatch, region_rmse};
-use psiv_core::{Cell, CharId, Direction, Flag, Leash, RetailLocation, RetailSave, WanderState};
-use psiv_data::{BattleFiles, GameData, PackOverlay};
+use psiv_core::Direction;
+use psiv_data::{GameData, PackOverlay};
 use psiv_frame::animation::{AnimatedField, DebugCampReceiptPin, FieldAnimation};
 use psiv_frame::camp::{CampChrome, CampMenu};
 use psiv_frame::field::{
@@ -34,6 +34,8 @@ use psiv_runtime::{Button, Pad, Session};
 
 #[path = "support/camp_root.rs"]
 mod camp_root;
+#[path = "support/camp_root_ordinary.rs"]
+mod camp_root_ordinary;
 
 use camp_root::{
     BAND, CAMERA, MAP, NATIVE_MAIN_FRAME_COUNT, ORACLE_FRAME, ORACLE_SHA256, SCREEN, VDP_SHA256,
@@ -600,50 +602,7 @@ fn observed_field_with_camp_matches_oracle_frame_7675() {
 /// RNG seeded at `0xAD43_F2F3`. No `camp_fixture`, no `DebugCampReceiptPin`,
 /// and no injected `WanderAnimation`.
 fn pre_camp_idle_session(data: GameData, overlay: &PackOverlay) -> (Session, FieldAnimation) {
-    let mut game = Session::start(data.clone())
-        .new_game()
-        .expect("new game builds")
-        .runtime()
-        .game()
-        .clone();
-    for id in [7, 21] {
-        game.set(Flag::event(id)).expect("post-opening flag");
-    }
-    game.set_party([Some(CharId(0)), None, None, None, None]);
-    game.set_money(500);
-    let files = BattleFiles::load_overlay(overlay).expect("battle records");
-    let mut session = Session::start(data)
-        .with_battles(files)
-        .from_save(RetailSave {
-            snapshot: game.snapshot(),
-            location: RetailLocation {
-                world_index: 0,
-                map_index_2: 0xFFFF,
-                map_index: MAP,
-                char_x: 0x2F0,
-                char_y: 0x140 + 16,
-            },
-        })
-        .expect("map $13 save loads");
-    session
-        .debug_restore_object(
-            0,
-            Cell::new(46, 15),
-            Direction::Up,
-            WanderState {
-                timer: 1,
-                leash: Leash {
-                    x_max: 4,
-                    y_max: 4,
-                    x: 4,
-                    y: 1,
-                },
-                step: None,
-                animation: None,
-            },
-        )
-        .expect("slot 0 pre-camp idle state");
-    session.debug_set_rng_seed(0xAD43_F2F3);
+    let session = camp_root_ordinary::pre_camp_idle_session(data, overlay, MAP);
     let mut animation = FieldAnimation::default();
     animation.enter_field(&session);
     animation.display.clear();

@@ -70,8 +70,8 @@ fn menu_input(accept: bool) -> MenuInput {
 fn a_new_game_drops_the_last_runs_flight_text() {
     let Some(data) = data() else { return };
     let mut session = Session::new(runtime(data, trio()));
-    session.flight = Some(flight());
-    session.start_new_game().expect("new game");
+    session.core_mut().flight = Some(flight());
+    session.core_mut().start_new_game().expect("new game");
     assert!(
         session.flight_view().is_none(),
         "the old run's caption leaked"
@@ -82,29 +82,41 @@ fn a_new_game_drops_the_last_runs_flight_text() {
 fn the_title_a_defeat_restores_closes_every_window() {
     let Some(data) = data() else { return };
     let mut session = Session::new(runtime(data, trio()));
-    session.camp = Some(CampView::open(&session.runtime));
-    session.flight = Some(flight());
-    session.notice_open = true;
-    session.mode = Mode::GameOver(Box::new(GameOverMode::new()));
-    for _ in 0..=GAME_OVER_FADE_FRAMES {
-        session.game_over_frame();
+    {
+        let core = session.core_mut();
+        core.camp = Some(CampView::open(&core.runtime));
+        core.flight = Some(flight());
+        core.notice_open = true;
+        core.mode = Mode::GameOver(Box::new(GameOverMode::new()));
     }
-    assert!(matches!(session.mode, Mode::Title(_)), "the title is back");
+    for _ in 0..=GAME_OVER_FADE_FRAMES {
+        session.core_mut().game_over_frame();
+    }
+    assert!(
+        matches!(session.core().mode, Mode::Title(_)),
+        "the title is back"
+    );
     assert!(session.camp_view().is_none(), "the camp window leaked");
     assert!(session.flight_view().is_none(), "the flight text leaked");
-    assert!(!session.notice_open, "the notice latch leaked");
+    assert!(!session.core().notice_open, "the notice latch leaked");
 }
 
 #[test]
 fn starting_the_title_closes_every_window_and_blocks_the_press() {
     let Some(data) = data() else { return };
     let mut session = Session::new(runtime(data, trio()));
-    session.camp = Some(CampView::open(&session.runtime));
-    session.flight = Some(flight());
+    {
+        let core = session.core_mut();
+        core.camp = Some(CampView::open(&core.runtime));
+        core.flight = Some(flight());
+    }
     session.start_title();
     assert!(session.camp_view().is_none(), "the camp window leaked");
     assert!(session.flight_view().is_none(), "the flight text leaked");
-    assert!(session.accept_blocked, "the title's press is blocked");
+    assert!(
+        session.core().accept_blocked,
+        "the title's press is blocked"
+    );
 }
 
 #[test]
@@ -114,26 +126,33 @@ fn a_faulted_menu_scene_hands_the_menus_back() {
     let fault = [RuntimeEvent::SceneFaulted {
         fault: SceneFault::BadWrite,
     }];
-    session.menu_scene = Some(MenuScene::ItemAction { event: 0x10 });
-    session.resume_menu_scene(&fault);
-    assert!(session.menu_scene.is_none(), "the menus stay locked out");
-    assert!(session.accept_blocked);
+    session.core_mut().menu_scene = Some(MenuScene::ItemAction { event: 0x10 });
+    session.core_mut().resume_menu_scene(&fault);
+    assert!(
+        session.core().menu_scene.is_none(),
+        "the menus stay locked out"
+    );
+    assert!(session.core().accept_blocked);
 
     // The inn's transaction closes on a fault as on an ending: the rest was
     // already taken, so the bill is charged.
-    session.runtime.game.set_money(100);
-    session.menu_scene = Some(MenuScene::AiedoInn {
-        event: 0x10,
-        counter: usize::MAX,
-        cost: 30,
-        palette: session.runtime.cram().words,
-    });
-    session.resume_menu_scene(&fault);
-    assert!(session.menu_scene.is_none());
-    assert_eq!(session.runtime.game.money(), 70, "the bill is charged");
+    {
+        let core = session.core_mut();
+        core.runtime.game.set_money(100);
+        let palette = core.runtime.cram().words;
+        core.menu_scene = Some(MenuScene::AiedoInn {
+            event: 0x10,
+            counter: usize::MAX,
+            cost: 30,
+            palette,
+        });
+        core.resume_menu_scene(&fault);
+    }
+    assert!(session.core().menu_scene.is_none());
+    assert_eq!(session.runtime().game().money(), 70, "the bill is charged");
 
-    session.flight = Some(flight());
-    session.sync_flight_view(&fault[0]);
+    session.core_mut().flight = Some(flight());
+    session.core_mut().sync_flight_view(&fault[0]);
     assert!(
         session.flight_view().is_none(),
         "the flight text outlived it"
@@ -152,12 +171,12 @@ fn closing_the_shop_with_speak_held_blocks_the_next_talk() {
     };
     // Release the press that opened it, then leave from the farewell.
     session.frame(Pad::NEUTRAL);
-    session.shop.as_mut().expect("shop").page = ShopPage::Farewell;
+    session.core_mut().shop.as_mut().expect("shop").page = ShopPage::Farewell;
     let frame = session.frame(Pad::new(Button::Speak));
     assert_eq!(frame.mode, FrameMode::Shop);
     assert!(session.shop_view().is_none(), "the window closed");
     assert!(
-        session.accept_blocked,
+        session.core().accept_blocked,
         "the held Speak would read as a talk on the next field frame"
     );
 }
@@ -304,7 +323,7 @@ fn reapplying_same_seeded_rng_preserves_generator_state_and_new_seed_resets() {
     let mut reference = psiv_core::SeededRng::new(seed);
     for _ in 0..3 {
         assert_eq!(
-            session.runtime.seeded_rng.next_roll(),
+            session.core_mut().runtime.seeded_rng.next_roll(),
             reference.next_roll()
         );
     }
@@ -312,7 +331,7 @@ fn reapplying_same_seeded_rng_preserves_generator_state_and_new_seed_resets() {
     // Re-applying the same Seeded mode + seed must not rewind the generator.
     session.set_battle_rng(psiv_core::BattleRngMode::Seeded(seed));
     assert_eq!(
-        session.runtime.seeded_rng.next_roll(),
+        session.core_mut().runtime.seeded_rng.next_roll(),
         reference.next_roll()
     );
 
@@ -325,7 +344,7 @@ fn reapplying_same_seeded_rng_preserves_generator_state_and_new_seed_resets() {
     );
     let mut other_ref = psiv_core::SeededRng::new(other_seed);
     assert_eq!(
-        session.runtime.seeded_rng.next_roll(),
+        session.core_mut().runtime.seeded_rng.next_roll(),
         other_ref.next_roll()
     );
 
@@ -333,7 +352,7 @@ fn reapplying_same_seeded_rng_preserves_generator_state_and_new_seed_resets() {
     session.set_battle_rng(psiv_core::BattleRngMode::Seeded(seed));
     let mut fresh_ref = psiv_core::SeededRng::new(seed);
     assert_eq!(
-        session.runtime.seeded_rng.next_roll(),
+        session.core_mut().runtime.seeded_rng.next_roll(),
         fresh_ref.next_roll()
     );
 }
@@ -344,7 +363,7 @@ fn scene_created_field_objects_outlive_scene_scope_until_map_change() {
 
     let data = GameData::load(&psiv_testkit::sandbox_pack()).unwrap();
     let mut session = Session::start(data).field().unwrap();
-    let rt = &mut session.runtime;
+    let rt = &mut session.core_mut().runtime;
     let map = rt.map_id();
     let cell = rt.state().cell();
     for op in [

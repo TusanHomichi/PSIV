@@ -15,8 +15,8 @@ use psiv_runtime::{
     Session,
 };
 
-use super::{Source, Stage};
-use crate::battle::setup::BattleSetup;
+use super::{Encounter, EncounterBinding, Source, Stage, StaticFixtureIdentity};
+use crate::battle::setup::{BattleSetup, fixture_frame};
 
 /// Only the observation which accepted this step can lend its view to a
 /// renderer. The stage and session stay borrowed together until the last draw.
@@ -24,7 +24,11 @@ use crate::battle::setup::BattleSetup;
 pub(crate) enum ObservedPhase<'a> {
     Loading(BattleLoadView),
     Active(&'a BattleView),
-    GameOverHold(&'a BattleView),
+    StaticFixture(&'a BattleView),
+    GameOverHold {
+        view: &'a BattleView,
+        fade_frame: u16,
+    },
 }
 
 /// A battle, entry load or defeat game-over hold observed together with its
@@ -131,6 +135,7 @@ pub struct BattleStep {
 #[derive(Default)]
 pub(super) struct SessionSnapshot {
     pub(super) load: Option<BattleLoadView>,
+    pub(super) battle_active: bool,
     pub(super) in_title: bool,
     pub(super) game_over_active: bool,
     pub(super) defeated: bool,
@@ -140,6 +145,7 @@ impl From<&Session> for SessionSnapshot {
     fn from(session: &Session) -> Self {
         Self {
             load: session.runtime().battle_load_view(),
+            battle_active: session.battle_active(),
             in_title: session.title().is_some(),
             game_over_active: session.game_over_active(),
             defeated: session.runtime().game_over(),
@@ -163,6 +169,32 @@ pub(crate) fn expected_battle_background(runtime: &Runtime, start: BattleStart) 
     runtime.battle_background(event_battle)
 }
 
+fn matches_encounter_setup(
+    encounter: &Encounter,
+    runtime: &Runtime,
+    identity: BattleIdentity,
+) -> bool {
+    if encounter.vehicle_index != runtime.vehicle_index() {
+        return false;
+    }
+    match encounter.binding {
+        EncounterBinding::Runtime => {
+            encounter.map_id == runtime.map_id().0
+                && encounter.background == expected_battle_background(runtime, identity.start)
+        }
+        EncounterBinding::SessionFixture {
+            sequence,
+            map_id,
+            background,
+        } => {
+            sequence == identity.sequence
+                && encounter.map_id == map_id
+                && encounter.background == background
+        }
+        EncounterBinding::StaticFixture(_) => false,
+    }
+}
+
 impl Stage {
     /// Decide which loop owns the next tick given the current presenter state
     /// and optional live [`Session`].
@@ -182,10 +214,102 @@ impl Stage {
         if session.is_some_and(Session::battle_active) {
             return BattleDriver::Session;
         }
-        if self.view().is_some() {
+        if self.view().is_some() && !self.is_session_fixture() {
             return BattleDriver::Fixture;
         }
         BattleDriver::Field
+    }
+
+    /// Installs a sessionless static battle fixture (`PSIV_DEBUG_BATTLE=0x88`)
+    /// at fixture tick zero without mutating any runtime battle state.
+    ///
+    /// # Errors
+    ///
+    /// Returns the stage setup or observation error when fixture art fails.
+    pub fn begin_static_fixture(
+        &mut self,
+        assets: &impl Source,
+        setup: &BattleSetup,
+        view: BattleView,
+    ) -> Result<BattleStep, String> {
+        let sounds = view.sounds.clone();
+        self.begin(assets, setup)?;
+        if let Err(error) = self.observe(assets, fixture_frame(view)) {
+            self.reset();
+            return Err(error);
+        }
+        let id = self.next_fixture_id;
+        self.next_fixture_id = self.next_fixture_id.wrapping_add(1);
+        let encounter = self.encounter.as_mut().expect("prepared encounter");
+        encounter.binding = EncounterBinding::StaticFixture(StaticFixtureIdentity { id, ticks: 0 });
+        Ok(BattleStep {
+            sounds,
+            updated: true,
+            ..BattleStep::default()
+        })
+    }
+
+    /// Installs a live session-backed battle fixture (`PSIV_DEBUG_BATTLE_WINDOW`,
+    /// `PSIV_DEBUG_BATTLE=0x89`) with an explicit fixture `setup` override and
+    /// binds it to `session`'s active [`BattleIdentity`] at battle tick zero.
+    ///
+    /// Subsequent [`Self::observe_session`] calls continue enforcing full
+    /// `BattleIdentity`, view equality, vehicle match and consecutive tick
+    /// progression while honoring the fixture-pinned `map_id` and `background`
+    /// for this battle sequence only.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `start_frame` is faulted or disagrees with
+    /// `session`, or when stage setup or observation fails.
+    pub fn begin_session_fixture(
+        &mut self,
+        assets: &impl Source,
+        session: &Session,
+        setup: &BattleSetup,
+        start_frame: BattleFrame,
+    ) -> Result<BattleStep, String> {
+        if let Some(fault) = start_frame.fault {
+            return Err(fault);
+        }
+        let start = start_frame
+            .started
+            .ok_or("session battle fixture frame has no battle start")?;
+        let view = start_frame
+            .view
+            .ok_or("session battle fixture frame has no battle view")?;
+        let identity = session
+            .battle_identity()
+            .ok_or("session battle fixture requires an active session battle")?;
+        if identity.start != start || identity.ticks != 0 {
+            return Err(
+                "session battle fixture start disagrees with session battle identity".into(),
+            );
+        }
+        if !session.battle_view_matches(&view) {
+            return Err("session battle fixture view disagrees with session".into());
+        }
+        if setup.vehicle_index != session.runtime().vehicle_index() {
+            return Err("session battle fixture vehicle disagrees with session".into());
+        }
+        let sounds = view.sounds.clone();
+        self.begin(assets, setup)?;
+        if let Err(error) = self.observe(assets, fixture_frame(view)) {
+            self.reset();
+            return Err(error);
+        }
+        let encounter = self.encounter.as_mut().expect("prepared encounter");
+        encounter.battle_identity = Some(identity);
+        encounter.binding = EncounterBinding::SessionFixture {
+            sequence: identity.sequence,
+            map_id: setup.map_id,
+            background: setup.background,
+        };
+        Ok(BattleStep {
+            sounds,
+            updated: true,
+            ..BattleStep::default()
+        })
     }
 
     /// Whether the prepared encounter matches `runtime`'s current map, vehicle
@@ -248,9 +372,7 @@ impl Stage {
             .view
             .as_ref()
             .is_some_and(|view| session.battle_view_matches(view));
-        let setup_matches = encounter.map_id == session.runtime().map_id().0
-            && encounter.vehicle_index == session.runtime().vehicle_index()
-            && encounter.background == expected_battle_background(session.runtime(), now.start);
+        let setup_matches = matches_encounter_setup(encounter, session.runtime(), now);
         let continuous = match battle_started {
             Some(start) => start == now.start && now.ticks == 0,
             None => prior_identity.is_some_and(|prev| {
@@ -317,7 +439,7 @@ impl Stage {
     ) -> (BattleStep, ObservedBattle<'a>) {
         let was_holding_game_over = self.holding_game_over();
         let step = self.observe_session(assets, session, battle, game_over);
-        let phase = self.observed_phase(session, &step, game_over, was_holding_game_over);
+        let phase = self.observed_phase(session, &step, game_over, was_holding_game_over, None);
         (
             step,
             ObservedBattle {
@@ -338,8 +460,9 @@ impl Stage {
         step: &BattleStep,
         game_over: Option<GameOverFrame>,
         was_holding: bool,
+        static_fixture: Option<StaticFixtureIdentity>,
     ) -> ObservedBattle<'a> {
-        let phase = self.observed_phase(session, step, game_over, was_holding);
+        let phase = self.observed_phase(session, step, game_over, was_holding, static_fixture);
         ObservedBattle {
             session,
             stage: self,
@@ -356,12 +479,30 @@ impl Stage {
         step: &BattleStep,
         game_over: Option<GameOverFrame>,
         was_holding: bool,
+        static_fixture: Option<StaticFixtureIdentity>,
     ) -> Result<ObservedPhase<'_>, &'static str> {
         if step.error.is_some() || step.closed || !self.drawable() {
             return Err("a closed or undrawable battle stage");
         }
         let runtime = session.runtime();
         let load = runtime.battle_load_view();
+        if let Some(expected) = static_fixture {
+            if !step.updated
+                || self.loading()
+                || self.holding_game_over()
+                || session.title().is_some()
+                || session.battle_active()
+                || session.game_over_active()
+                || load.is_some()
+                || self.static_fixture_identity() != Some(expected)
+            {
+                return Err("a static battle fixture out of sync with the observation");
+            }
+            return self
+                .view()
+                .map(ObservedPhase::StaticFixture)
+                .ok_or("a stage with no accepted battle view");
+        }
         if let Some((sequence, fade_frame)) = session.battle_game_over() {
             let matching_fade =
                 game_over.is_some_and(|fade| !fade.title_restored && fade.frames == fade_frame);
@@ -376,14 +517,18 @@ impl Stage {
                 return Err("a stage not observed on the current game-over hold");
             }
             if !self.battle_identity().is_some_and(|id| {
-                id.sequence == sequence && self.matches_runtime_setup(runtime, id.start)
+                id.sequence == sequence
+                    && self
+                        .encounter
+                        .as_ref()
+                        .is_some_and(|encounter| matches_encounter_setup(encounter, runtime, id))
             }) {
                 return Err("a held battle from another encounter");
             }
             return self
                 .view()
                 .filter(|view| view.close_ready)
-                .map(ObservedPhase::GameOverHold)
+                .map(|view| ObservedPhase::GameOverHold { view, fade_frame })
                 .ok_or("a held battle view that has not closed");
         }
         if !step.updated || self.holding_game_over() || session.game_over_active() {
@@ -460,7 +605,7 @@ impl Stage {
     /// receipt) by one enemy-overlay tick without mutating any runtime.
     pub fn advance_fixture(&mut self, assets: &impl Source) -> BattleStep {
         let mut step = BattleStep::default();
-        if self.holding_game_over() || self.loading() {
+        if self.holding_game_over() || self.loading() || self.is_session_fixture() {
             return step;
         }
         let Some(view) = self.view().cloned() else {
@@ -473,7 +618,14 @@ impl Stage {
             ..BattleFrame::default()
         };
         match self.observe(assets, frame) {
-            Ok(_) => step.updated = true,
+            Ok(_) => {
+                if let Some(encounter) = self.encounter.as_mut()
+                    && let EncounterBinding::StaticFixture(identity) = &mut encounter.binding
+                {
+                    identity.ticks = identity.ticks.wrapping_add(1);
+                }
+                step.updated = true;
+            }
             Err(error) => step.error = Some(error),
         }
         step
@@ -503,7 +655,14 @@ impl Stage {
             return self.observe_load_with(assets, load, || load_setup(load));
         }
         let mut step = BattleStep::default();
-        if self.loading() || (self.holding_game_over() && !snapshot.game_over_active) {
+        // An external session abort has no final BattleFrame. Release its
+        // running stage on the next field observation, just like a closed load.
+        let abandoned = self.active()
+            && !snapshot.battle_active
+            && !snapshot.game_over_active
+            && !snapshot.defeated
+            && self.static_fixture_identity().is_none();
+        if self.loading() || (self.holding_game_over() && !snapshot.game_over_active) || abandoned {
             self.reset();
             step.closed = true;
         }

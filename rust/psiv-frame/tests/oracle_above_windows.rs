@@ -14,6 +14,13 @@
 //! input. Local ROM-derived packs and oracle frames are optional: when absent
 //! the check skips, and when present with mismatched PNG SHA-256 bytes it fails.
 
+#[expect(
+    dead_code,
+    reason = "pin.rs also provides verified() for RGB24-pinned oracle tests"
+)]
+#[path = "support/pin.rs"]
+mod pin;
+
 use psiv_compare::{Mismatch, Region, Rgb, first_mismatch, read_rgb, region_rmse};
 use psiv_core::StepFrames;
 use psiv_data::color::cram_rgb;
@@ -131,41 +138,27 @@ fn region(rect: Rect) -> Region {
     }
 }
 
-fn pinned(path: &str, sha256: &str) -> Option<Vec<u8>> {
-    let bytes = match std::fs::read(psiv_testkit::repo_root().join(path)) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("{path} not present; skipping");
-            return None;
-        }
-        Err(error) => panic!("cannot read {path}: {error}"),
-    };
-    let digest = kit_oracle::sha256(&bytes);
-    assert_eq!(digest, sha256, "{path} is not the pinned file");
-    Some(bytes)
-}
-
-fn verify_pair_against_oracle(pin: &PairPin, drawn: &Frame, probe_pixel: (i32, i32)) -> bool {
+fn verify_pair_against_oracle(pin_entry: &PairPin, drawn: &Frame, probe_pixel: (i32, i32)) -> bool {
     drawn
-        .covered(pin.rect)
-        .unwrap_or_else(|err| panic!("{} ({}): {err}", pin.name, pin.rect));
-    let Some(bytes) = pinned(pin.path, pin.sha) else {
+        .covered(pin_entry.rect)
+        .unwrap_or_else(|err| panic!("{} ({}): {err}", pin_entry.name, pin_entry.rect));
+    let Some(bytes) = pin::pinned(pin_entry.path, pin_entry.sha) else {
         return false;
     };
     let oracle = read_rgb(&bytes).expect("pinned oracle PNG decodes");
-    let area = region(pin.rect);
+    let area = region(pin_entry.rect);
     let software = frame_rgb(drawn);
     let mismatch = first_mismatch(&software, &oracle, area).expect("comparable");
     let error = region_rmse(&software, &oracle, area).expect("comparable");
     assert_eq!(
         mismatch, None,
         "{} tick {} frame {} ({}): rmse={error:.6}",
-        pin.name, pin.tick, pin.frame, pin.rect
+        pin_entry.name, pin_entry.tick, pin_entry.frame, pin_entry.rect
     );
     assert_eq!(
         error, 0.0,
         "{} tick {} frame {}",
-        pin.name, pin.tick, pin.frame
+        pin_entry.name, pin_entry.tick, pin_entry.frame
     );
 
     // Negative control: 1-pixel perturbation inside the certified region fails at that pixel.
@@ -185,12 +178,12 @@ fn verify_pair_against_oracle(pin: &PairPin, drawn: &Frame, probe_pixel: (i32, i
             right: original,
         }),
         "{} perturbation control",
-        pin.name
+        pin_entry.name
     );
     assert!(region_rmse(&frame_rgb(&perturbed), &oracle, area).expect("comparable") > 0.0);
     eprintln!(
         "{} matched frame {} at tick {} over {}",
-        pin.name, pin.frame, pin.tick, pin.rect
+        pin_entry.name, pin_entry.frame, pin_entry.tick, pin_entry.rect
     );
     true
 }

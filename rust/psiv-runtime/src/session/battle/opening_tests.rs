@@ -1,5 +1,6 @@
 //! Isolated measured preemptive interval, separate from campaign evidence.
 use super::*;
+use crate::Session;
 use psiv_core::battle::{Command, Lcg41, Side};
 
 fn session() -> Option<Session> {
@@ -14,7 +15,7 @@ fn session() -> Option<Session> {
     assert_eq!(view.opening_transient_width, Some(0));
     assert!(!view.ready);
     assert_eq!(
-        session.runtime.battle_pending_priority(),
+        session.runtime().battle_pending_priority(),
         Some(Priority::Preemptive)
     );
     Some(session)
@@ -36,10 +37,10 @@ fn measured_preemptive_interval_pins_every_seed_hold_and_visible_window() {
             seed.step();
         }
         assert_eq!(frame.advance_enemy_overlays, !held, "offset {offset}");
-        assert_eq!(session.runtime.frames, 23949 + counted, "offset {offset}");
-        assert_eq!(session.runtime.rng_seed(), seed.seed(), "offset {offset}");
+        assert_eq!(session.runtime().frames, 23949 + counted, "offset {offset}");
+        assert_eq!(session.runtime().rng_seed(), seed.seed(), "offset {offset}");
         assert_eq!(
-            session.runtime.battle_pending_priority(),
+            session.runtime().battle_pending_priority(),
             Some(Priority::Preemptive)
         );
         let view = frame.view.unwrap();
@@ -139,7 +140,7 @@ fn preemptive_opening_ignores_edges_and_consumes_held_buttons_before_first_poll(
         if button != Button::Down {
             assert!(matches!(view.menu, Some(MenuView::Top { width: None, .. })));
         }
-        assert_eq!(session.runtime.rng_seed(), 0x7C0F6933);
+        assert_eq!(session.runtime().rng_seed(), 0x7C0F6933);
         if button != Button::Down {
             let closing = session.frame(Pad::NEUTRAL).battle.unwrap().view.unwrap();
             assert!(matches!(
@@ -157,6 +158,7 @@ fn preemptive_first_round_keeps_only_party_actors_then_clears_priority() {
         session.frame(Pad::NEUTRAL);
     }
     let events = session
+        .core_mut()
         .runtime
         .battle_round(&RoundOrders::Commands(vec![Command::Defend; 5]))
         .unwrap();
@@ -170,7 +172,7 @@ fn preemptive_first_round_keeps_only_party_actors_then_clears_priority() {
     assert_eq!(order.len(), 3);
     assert!(order.iter().all(|id| id.side() == Side::Party));
     assert_eq!(
-        session.runtime.battle_pending_priority(),
+        session.runtime().battle_pending_priority(),
         Some(Priority::Normal)
     );
 }

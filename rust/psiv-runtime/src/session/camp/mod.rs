@@ -51,7 +51,7 @@ use crate::{
 };
 
 use super::menu_scene::MenuScene;
-use super::{Frame, FrameMode, SceneStart, Session};
+use super::{Frame, FrameMode, SceneStart, SessionCore};
 
 pub use macro_edit::{MACRO_ACTIONS, MacroDraft};
 pub use order::OrderDraft;
@@ -488,7 +488,7 @@ impl CampView {
 
 pub(crate) use crate::session::cursor::wrap_index;
 
-impl Session {
+impl SessionCore {
     /// One frame of the camp menu or a chest window; `None` when neither is up
     /// or opens, and the field has the frame.
     pub(crate) fn camp_frame(&mut self, pressed: Pad, held: Pad) -> Option<Frame> {
@@ -544,14 +544,16 @@ impl Session {
             if drained.talk_requested {
                 self.runtime.open_talk_dialogue();
             }
-            if drained.world_map_requested {
-                let _ = self.open_world_map();
+            if drained.world_map_requested
+                && let Some(mode) = super::world_map::WorldMapMode::open(&self.runtime)
+            {
+                self.install_world_map(mode);
             }
             return Some(Frame {
                 mode: FrameMode::Camp,
                 menu_events: drained.events,
                 sound: drained.sound,
-                camp_save_error: save_error,
+                camp_save_error: save_error.map(Box::new),
                 camp_save_written: save_written,
                 scene_started,
                 ..Frame::default()
@@ -569,7 +571,7 @@ impl Session {
             routed,
             menu_events: drained.events,
             sound: drained.sound,
-            camp_save_error: save_error,
+            camp_save_error: save_error.map(Box::new),
             camp_save_written: save_written,
             ..Frame::default()
         })

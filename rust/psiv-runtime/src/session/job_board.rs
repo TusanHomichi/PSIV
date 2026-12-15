@@ -26,7 +26,7 @@ use crate::Runtime;
 use crate::pad::{Button, Pad};
 
 use super::cursor::{RedCursorBlink, SFX_MOVING_CURSOR, SFX_SELECTION};
-use super::{Frame, FrameMode, Session};
+use super::{Frame, FrameMode, Session, SessionCore};
 
 /// `move.w #$3B, d0` / `DoMapUpdate_JoypadLoop`, a `dbf` loop.
 const HOLD_FRAMES: u16 = 60;
@@ -180,7 +180,7 @@ enum JobAnswer {
     Picked(Option<u8>),
 }
 
-impl Session {
+impl SessionCore {
     /// Drops the board and its retained text: the session is leaving the scene.
     pub(super) fn reset_job_board(&mut self) {
         self.job_board = None;
@@ -304,10 +304,12 @@ impl Session {
             ..Frame::default()
         }
     }
+}
 
+impl Session {
     /// The list window, while the guild's scene holds it.
     #[must_use]
     pub fn job_board_view(&self) -> Option<&JobBoardView> {
-        self.job_board.as_ref().map(|mode| &mode.view)
+        self.core().job_board.as_ref().map(|mode| &mode.view)
     }
 }

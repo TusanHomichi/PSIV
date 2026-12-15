@@ -10,30 +10,20 @@
 //! inputs: without them a check skips, and with files whose bytes are not
 //! the pinned ones it fails.
 
+#[path = "camp_root_fixture.rs"]
+mod fixture;
+
+pub use fixture::{CAMERA, MAP, NATIVE_MAIN_FRAME_COUNT, ORACLE_FRAME, ORACLE_SHA256};
+use fixture::{CAMP_TICK, ORACLE_FRAME_NUMBER, ORACLE_RGB_SHA256, SHOT_TICK, camp_fixture_session};
 use psiv_compare::Rgb;
-use psiv_core::StepFrames;
-use psiv_data::{BattleFiles, GameData, PackOverlay};
+use psiv_data::{GameData, PackOverlay};
 use psiv_frame::animation::FieldAnimation;
 use psiv_frame::scene::SceneVisuals;
 use psiv_frame::{HEIGHT, Rect, WIDTH};
-use psiv_runtime::{Pad, Session, camp_fixture};
+use psiv_runtime::{Pad, Session};
 use serde_json::Value;
 
-/// The shell opens the camp at tick 30 (`debug_hooks_tick`,
-/// `psiv-godot/src/debug.rs`).
-const CAMP_TICK: u32 = 30;
-/// The pair's clone tick.
-const SHOT_TICK: u32 = 60;
-/// `main_frame_count` in certify's state dump for the pair at `SHOT_TICK`
-/// (`camp-root-state.json`).
-pub const NATIVE_MAIN_FRAME_COUNT: u16 = 59;
-/// The receipt's map and settled camera (`docs/scenes/SCENE_PRESENTATION.md`,
-/// "Camp root idle").
-pub const MAP: u16 = 0x13;
-pub const CAMERA: (i32, i32) = (0x258, 0xE8);
-/// The pair's oracle frame and the oracle's VDP state at that frame.
-pub const ORACLE_FRAME: &str = "oracle/frames/frame_7675.png";
-pub const ORACLE_SHA256: &str = "9bf283d9f48b4c0d959eb297ca0b1a997b62f227385ec25cae921e078ceaeca0";
+/// The oracle's VDP state at that frame.
 pub const VDP_STATE: &str = "oracle/states/camp_root_idle_vdp_7675.json";
 pub const VDP_SHA256: &str = "d9bc8f071a6d9ade69b0252ca1fad8ce36edb9f9cf78d72d1d014e6817494450";
 /// The field's band: the root menu window's last row is y 135, the meseta
@@ -46,13 +36,7 @@ pub const SCREEN: Rect = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
 /// session after `t - 1` frames, the camp opened before the `CAMP_TICK`th. No
 /// input reaches it.
 pub fn observed_at_shot(data: GameData, overlay: &PackOverlay) -> (Session, FieldAnimation) {
-    let mut session = camp_fixture(data, StepFrames::default()).expect("the camp fixture builds");
-    // Like the bridge, install the mounted battle data before stepping.
-    // The camp snapshot needs it for the roster and numeric windows.
-    let files = BattleFiles::load_overlay(overlay).expect("the mounted battle records");
-    session
-        .enable_battles(&files)
-        .expect("install the battle records");
+    let mut session = camp_fixture_session(data, overlay);
     let mut animation = FieldAnimation::default();
     let mut scene = SceneVisuals::default();
     animation.enter_field(&session);
@@ -79,11 +63,7 @@ mod reference;
 pub use reference::{pinned, region, rgb};
 
 pub fn oracle_frame(bytes: &[u8]) -> Rgb {
-    reference::verify(
-        bytes,
-        7675,
-        "c0ddb501df6eea8b5c93aaba01e190c9640f87118b5a86f521bcea7cff01c097",
-    )
+    reference::verify(bytes, ORACLE_FRAME_NUMBER, ORACLE_RGB_SHA256)
 }
 
 /// One sprite the oracle's VDP draws.

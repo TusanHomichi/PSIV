@@ -80,20 +80,13 @@ pub(crate) fn cram_transition_color(
     reduce_flashes: bool,
     neutral: bool,
 ) -> godot::prelude::Color {
-    let [r, g, b] = rgb;
-    if neutral || !reduce_flashes {
-        return godot::prelude::Color::from_rgba8(r, g, b, 255);
-    }
-    let rf = f32::from(r) / 255.0;
-    let gf = f32::from(g) / 255.0;
-    let bf = f32::from(b) / 255.0;
-    let luma = 0.299 * rf + 0.587 * gf + 0.114 * bf;
-    if luma > 0.60 {
-        let scale = 0.45 / luma;
-        godot::prelude::Color::from_rgba(rf * scale, gf * scale, bf * scale, 0.62)
+    let style = if !neutral && reduce_flashes {
+        psiv_frame::display::PresentationStyle::ReduceFlashes
     } else {
-        godot::prelude::Color::from_rgba8(r, g, b, 255)
-    }
+        psiv_frame::display::PresentationStyle::Retail
+    };
+    let [r, g, b, a] = psiv_frame::display::cram_transition_color(rgb, style);
+    godot::prelude::Color::from_rgba(r, g, b, a)
 }
 
 #[cfg(test)]

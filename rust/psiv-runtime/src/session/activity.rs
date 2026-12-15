@@ -92,27 +92,28 @@ impl Session {
     /// without running it.
     #[must_use]
     pub fn activity(&self) -> Activity {
-        match self.mode {
+        let core = self.core();
+        match core.mode {
             Mode::Title(_) => return Activity::Title,
             Mode::GameOver(_) => return Activity::GameOver,
             Mode::Battle(_) => return Activity::Battle,
             Mode::Field => {}
         }
-        if self.runtime.game_over() {
+        if core.runtime.game_over() {
             Activity::GameOver
-        } else if self.destination.is_some() {
+        } else if core.destination.is_some() {
             Activity::Destination
-        } else if self.world_map.is_some() {
+        } else if core.world_map.is_some() {
             Activity::WorldMap
-        } else if self.menu_scene.is_some() || self.flight.is_some() {
+        } else if core.menu_scene.is_some() || core.flight.is_some() {
             Activity::Scene
-        } else if !self.runtime.dialogue_open() && self.shop.is_some() {
+        } else if !core.runtime.dialogue_open() && core.shop.is_some() {
             Activity::Shop
-        } else if !self.runtime.dialogue_open() && self.camp.is_some() {
+        } else if !core.runtime.dialogue_open() && core.camp.is_some() {
             Activity::Camp
-        } else if self.runtime.scene_active() {
+        } else if core.runtime.scene_active() {
             Activity::Scene
-        } else if self.runtime.dialogue_open() {
+        } else if core.runtime.dialogue_open() {
             Activity::Dialogue
         } else {
             Activity::Field

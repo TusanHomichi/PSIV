@@ -477,7 +477,7 @@ impl SpritePixel {
     }
 
     #[inline]
-    fn unpack(self) -> Option<(usize, bool)> {
+    pub(super) fn unpack(self) -> Option<(usize, bool)> {
         if self.0 == Self::EMPTY_BITS {
             None
         } else {
@@ -495,6 +495,7 @@ pub(super) struct SpritePass<'a> {
     pub(super) edges: CameraEdges,
     pub(super) words: &'a [u16; PALETTE_WORDS],
     pub(super) live: bool,
+    pub(super) clip_to_map: bool,
     pub(super) sprites: &'a [FieldSprite],
     pub(super) strips: &'a SpriteStrips,
     pub(super) order: Option<&'a FieldSpriteOrder>,
@@ -531,15 +532,16 @@ pub(super) fn compose_sprites_into<T: FieldTarget>(
             !strict,
             (vw, vh),
             |x, y, rgba| {
-                let in_base = picture_shows_in(
-                    pass.base_size.0,
-                    pass.base_size.1,
-                    pass.origin,
-                    (vw, vh),
-                    pass.edges,
-                    x,
-                    y,
-                );
+                let in_base = !pass.clip_to_map
+                    || picture_shows_in(
+                        pass.base_size.0,
+                        pass.base_size.1,
+                        pass.origin,
+                        (vw, vh),
+                        pass.edges,
+                        x,
+                        y,
+                    );
                 if !in_base && strict {
                     return;
                 }

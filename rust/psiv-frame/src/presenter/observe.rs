@@ -5,7 +5,7 @@ use psiv_runtime::{
 };
 
 use crate::battle::art::Pictures as BattlePictures;
-use crate::battle::setup::{BattleSetup, fixture_frame};
+use crate::battle::setup::BattleSetup;
 use crate::battle::stage::BattleStep;
 
 use super::state::{
@@ -13,6 +13,24 @@ use super::state::{
 };
 
 impl PresentationState {
+    fn accepts_session(&mut self, session: &Session) -> bool {
+        let stamp = session.state_stamp();
+        self.owner.get_or_insert(stamp).same_session(stamp)
+    }
+
+    fn reject_observation(&mut self, session: &Session, mode: FrameMode) -> HostEffects {
+        self.last_observed = None;
+        let mut effects = HostEffects::new(
+            mode,
+            self.letterbox,
+            self.logical_camera_target(session, mode, false),
+        );
+        effects
+            .errors
+            .push("presentation frame does not match the current session".into());
+        effects
+    }
+
     /// Advances all per-tick presentation clocks once at the start of an
     /// unpaused step, before debug hooks or `Session::frame`.
     ///
@@ -60,19 +78,34 @@ impl PresentationState {
         pad: Pad,
         battle_assets: &impl BattlePictures,
     ) -> HostEffects {
+        if !self.accepts_session(session) {
+            return self.reject_observation(session, FrameMode::Field);
+        }
         let token = self.begin_tick(Some(session.activity()));
         let frame = session.frame(pad);
         let mut effects = self.observe_frame(token, session, frame, battle_assets);
-        if effects.battle.abort_battle {
-            session.abort_battle();
-            self.sample_after_battle_abort(session, &mut effects);
-        }
+        self.recover_failed_battle(session, &mut effects);
         effects
     }
 
-    /// Samples field presentation once after the caller runs
-    /// `session.abort_battle()` in response to `effects.battle.abort_battle`.
-    pub fn sample_after_battle_abort(&mut self, session: &Session, effects: &mut HostEffects) {
+    fn bind_failed_battle(&self, session: &Session, effects: &mut HostEffects) {
+        if effects.battle.abort_battle {
+            effects.failed_battle = Some((self.presenter_id, self.tick(), session.state_stamp()));
+        }
+    }
+
+    /// Abort a battle whose stage could not be presented, then sample the
+    /// recovered field once. Only the matching observation can advance its
+    /// session stamp. Standalone debug hooks have no frame to certify.
+    pub fn recover_failed_battle(&mut self, session: &mut Session, effects: &mut HostEffects) {
+        if effects.failed_battle != Some((self.presenter_id, self.tick(), session.state_stamp())) {
+            return;
+        }
+        effects.failed_battle = None;
+        let observed = self
+            .observed_snapshot(session)
+            .is_some_and(|snap| snap.battle_step.abort_battle);
+        session.abort_battle();
         if !effects.field_sampled
             && !effects.title_restored
             && !self.stage.active()
@@ -85,9 +118,10 @@ impl PresentationState {
                 &self.temporary_sheets,
             );
             effects.field_sampled = true;
-            if let Some(last) = self.last_observed.as_mut() {
-                last.field_sampled = true;
-            }
+        }
+        if observed && let Some(last) = self.last_observed.as_mut() {
+            last.session_stamp = session.state_stamp();
+            last.field_sampled = effects.field_sampled;
         }
     }
 
@@ -102,6 +136,9 @@ impl PresentationState {
         battle_assets: &impl BattlePictures,
     ) -> HostEffects {
         let (red_flash_ticked, text_plane_ticked) = self.consume_token(token);
+        if frame.session_stamp != Some(session.state_stamp()) || !self.accepts_session(session) {
+            return self.reject_observation(session, frame.mode);
+        }
         let battle_was_active = self.stage.active();
         let was_holding_game_over = self.stage.holding_game_over();
         let was_battle_session =
@@ -164,6 +201,7 @@ impl PresentationState {
             }
         }
 
+        self.bind_failed_battle(session, &mut effects);
         effects.cutscene_changed |= red_flash_ticked;
         effects.text_changed |= text_plane_ticked;
         effects.letterbox = self.letterbox;
@@ -190,15 +228,15 @@ impl PresentationState {
             effects.title = Some(title_frame);
         }
         self.sync_cram(session, effects);
-        self.last_observed = Some(ObservedSnapshot {
-            main_frame_count: session.main_frame_count(),
-            tick: self.animation.tick(),
-            mode: FrameMode::Title,
+        self.last_observed = Some(ObservedSnapshot::capture(
+            session,
+            self.animation.tick(),
+            FrameMode::Title,
             field_sampled,
-            battle_step: BattleStep::default(),
-            game_over: None,
-            was_holding_game_over: false,
-        });
+            BattleStep::default(),
+            None,
+            false,
+        ));
     }
 
     fn apply_title_entry(
@@ -266,16 +304,28 @@ impl PresentationState {
             effects.title = Some(title_frame);
         }
         self.sync_cram(session, effects);
-        if !effects.title_restored {
-            self.last_observed = Some(ObservedSnapshot {
-                main_frame_count: session.main_frame_count(),
-                tick: self.animation.tick(),
-                mode: FrameMode::GameOver,
-                field_sampled: effects.field_sampled,
+        if effects.title_restored {
+            if session.title().is_some() {
+                self.last_observed = Some(ObservedSnapshot::capture(
+                    session,
+                    self.animation.tick(),
+                    FrameMode::Title,
+                    false,
+                    BattleStep::default(),
+                    None,
+                    false,
+                ));
+            }
+        } else {
+            self.last_observed = Some(ObservedSnapshot::capture(
+                session,
+                self.animation.tick(),
+                FrameMode::GameOver,
+                effects.field_sampled,
                 battle_step,
                 game_over,
                 was_holding_game_over,
-            });
+            ));
         }
     }
 
@@ -337,16 +387,28 @@ impl PresentationState {
         {
             effects.audio.push(HostAudio::RestorePostBattleMusic);
         }
-        if !effects.title_restored {
-            self.last_observed = Some(ObservedSnapshot {
-                main_frame_count: session.main_frame_count(),
-                tick: self.animation.tick(),
-                mode: frame.mode,
-                field_sampled: effects.field_sampled,
+        if effects.title_restored {
+            if session.title().is_some() {
+                self.last_observed = Some(ObservedSnapshot::capture(
+                    session,
+                    self.animation.tick(),
+                    FrameMode::Title,
+                    false,
+                    BattleStep::default(),
+                    None,
+                    false,
+                ));
+            }
+        } else {
+            self.last_observed = Some(ObservedSnapshot::capture(
+                session,
+                self.animation.tick(),
+                frame.mode,
+                effects.field_sampled,
                 battle_step,
                 game_over,
                 was_holding_game_over,
-            });
+            ));
         }
     }
 
@@ -459,24 +521,34 @@ impl PresentationState {
             effects.audio.push(HostAudio::RestorePostBattleMusic);
         }
 
-        self.last_observed = Some(ObservedSnapshot {
-            main_frame_count: session.main_frame_count(),
-            tick: self.animation.tick(),
-            mode: frame.mode,
-            field_sampled: effects.field_sampled,
+        self.last_observed = Some(ObservedSnapshot::capture(
+            session,
+            self.animation.tick(),
+            frame.mode,
+            effects.field_sampled,
             battle_step,
             game_over,
             was_holding_game_over,
-        });
+        ));
     }
 
     /// Advances a sessionless static battle fixture by one enemy-overlay tick.
+    ///
+    /// When `session` is supplied and the fixture updated cleanly, binds the
+    /// resulting fixture tick and stage to `session` for repeatable software
+    /// composition ([`crate::software::Renderer::compose_frame`]).
     pub fn advance_battle_fixture(
         &mut self,
         token: TickToken,
+        session: Option<&Session>,
         battle_assets: &impl BattlePictures,
     ) -> HostEffects {
         let (red_flash_ticked, text_plane_ticked) = self.consume_token(token);
+        if let Some(session) = session
+            && !self.accepts_session(session)
+        {
+            return self.reject_observation(session, FrameMode::Battle);
+        }
         let battle_was_active = self.stage.active();
         let step = self.stage.advance_fixture(battle_assets);
         let mut effects = HostEffects::new(
@@ -496,15 +568,36 @@ impl PresentationState {
                 effects.audio.push(HostAudio::RestorePostBattleMusic);
             }
         }
-        effects.battle = step;
         effects.cutscene_changed |= red_flash_ticked;
         effects.text_changed |= text_plane_ticked;
+        effects.battle = step.clone();
+        if let (Some(session), true, Some(fixture_id)) = (
+            session,
+            step.updated && step.error.is_none() && !step.closed,
+            self.stage.static_fixture_identity(),
+        ) {
+            self.last_observed = Some(
+                ObservedSnapshot::capture(
+                    session,
+                    self.animation.tick(),
+                    FrameMode::Battle,
+                    false,
+                    step,
+                    None,
+                    false,
+                )
+                .with_static_fixture(fixture_id),
+            );
+        }
         effects
     }
 
     /// Applies standalone runtime events produced by a debug hook (e.g.
     /// `Session::debug_encounter_entry`) through the same ordered event rules.
     pub fn observe_events(&mut self, session: &Session, events: &[RuntimeEvent]) -> HostEffects {
+        if !self.accepts_session(session) {
+            return self.reject_observation(session, FrameMode::Field);
+        }
         let mut effects = HostEffects::new(
             FrameMode::Field,
             self.letterbox,
@@ -512,6 +605,9 @@ impl PresentationState {
         );
         self.apply_events(session, events, &mut effects);
         self.sync_cram(session, &mut effects);
+        if !events.is_empty() || effects.cram_changed {
+            self.last_observed = None;
+        }
         effects.letterbox = self.letterbox;
         effects.camera_target = self.logical_camera_target(session, FrameMode::Field, false);
         effects
@@ -524,6 +620,10 @@ impl PresentationState {
         session: &Session,
         battle: BattleFrame,
     ) -> HostEffects {
+        if !self.accepts_session(session) {
+            return self.reject_observation(session, FrameMode::Battle);
+        }
+        self.last_observed = None;
         let battle_was_active = self.stage.active();
         let step = self
             .stage
@@ -550,13 +650,15 @@ impl PresentationState {
             }
         }
         effects.battle = step;
+        self.bind_failed_battle(session, &mut effects);
         effects.letterbox = self.letterbox;
         effects.camera_target = self.logical_camera_target(session, FrameMode::Battle, false);
         effects
     }
 
-    /// Installs a static battle fixture (`PSIV_DEBUG_BATTLE=0x88/0x89`,
-    /// `PSIV_DEBUG_BATTLE_WINDOW`) onto the owned [`Stage`].
+    /// Installs a sessionless static battle fixture (`PSIV_DEBUG_BATTLE=0x88`)
+    /// onto the owned [`Stage`]. When `session` is supplied, binds the initial
+    /// fixture tick (`0`) and stage to `session` for repeatable composition.
     ///
     /// # Errors
     ///
@@ -564,26 +666,94 @@ impl PresentationState {
     pub fn begin_battle_fixture(
         &mut self,
         battle_assets: &impl BattlePictures,
+        session: Option<&Session>,
         setup: &BattleSetup,
         view: BattleView,
     ) -> Result<HostEffects, String> {
-        self.stage.begin(battle_assets, setup)?;
-        if let Err(error) = self.stage.observe(battle_assets, fixture_frame(view)) {
-            self.stage.reset();
-            return Err(error);
+        self.last_observed = None;
+        if let Some(session) = session
+            && !self.accepts_session(session)
+        {
+            return Err("static battle fixture belongs to a different session".into());
         }
+        let step = self
+            .stage
+            .begin_static_fixture(battle_assets, setup, view)?;
         let mut effects = HostEffects::new(
             FrameMode::Battle,
             self.letterbox,
             CameraTarget::BattleOrigin,
         );
-        effects.battle.updated = true;
+        push_battle_sounds(&step, &mut effects);
+        effects.battle = step.clone();
+        if let (Some(session), Some(fixture_id)) = (session, self.stage.static_fixture_identity()) {
+            self.last_observed = Some(
+                ObservedSnapshot::capture(
+                    session,
+                    self.animation.tick(),
+                    FrameMode::Battle,
+                    false,
+                    step,
+                    None,
+                    false,
+                )
+                .with_static_fixture(fixture_id),
+            );
+        }
+        Ok(effects)
+    }
+
+    /// Installs a live session-backed battle fixture (`PSIV_DEBUG_BATTLE_WINDOW`,
+    /// `PSIV_DEBUG_BATTLE=0x89`) with an explicit fixture [`BattleSetup`]
+    /// override and binds it to `session`'s active battle identity so
+    /// subsequent [`Self::observe_frame`] ticks and
+    /// [`crate::software::Renderer::compose_frame`] stay bound to the same
+    /// observation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `start_frame` is faulted or disagrees with
+    /// `session`, or when fixture stage setup or observation fails.
+    pub fn begin_session_battle_fixture(
+        &mut self,
+        battle_assets: &impl BattlePictures,
+        session: &Session,
+        setup: &BattleSetup,
+        start_frame: BattleFrame,
+    ) -> Result<HostEffects, String> {
+        self.last_observed = None;
+        if !self.accepts_session(session) {
+            return Err("battle fixture belongs to a different session".into());
+        }
+        let step = self
+            .stage
+            .begin_session_fixture(battle_assets, session, setup, start_frame)?;
+        let mut effects = HostEffects::new(
+            FrameMode::Battle,
+            self.letterbox,
+            CameraTarget::BattleOrigin,
+        );
+        push_battle_sounds(&step, &mut effects);
+        effects.battle = step.clone();
+        self.last_observed = Some(ObservedSnapshot::capture(
+            session,
+            self.animation.tick(),
+            FrameMode::Battle,
+            false,
+            step,
+            None,
+            false,
+        ));
         Ok(effects)
     }
 
     /// Starts a debug scene event (`PSIV_DEBUG_EVENT`), matching
     /// `Field::debug_hooks_tick`'s reset + scene-start display sequence.
     pub fn start_debug_scene(&mut self, session: &Session, event: u16) -> HostEffects {
+        if !self.accepts_session(session) {
+            return self.reject_observation(session, FrameMode::Field);
+        }
+        self.last_observed = None;
         self.reset_scene_state();
         self.letterbox = true;
         let live = session.runtime().cram().live;

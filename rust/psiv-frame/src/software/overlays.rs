@@ -24,9 +24,11 @@ use crate::window::{
 
 use super::{CampAssets, Renderer, Unsupported, above_windows, refuse_unsupported};
 
-/// Whether a field-layer check is for a standalone layer draw or for the field
+/// Whether a field-layer check is for a standalone layer draw, for the field
 /// plane underneath a reconciled partial `CoverPlane::AboveWindows` band
-/// inside [`Renderer::render_field`].
+/// inside [`Renderer::render_field`], or for the `z = 5` field plane inside
+/// [`Renderer::compose_frame`] (which composes scene planes, opening, credits,
+/// text and `AboveWindows` covers itself).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FieldLayerGate {
     /// Standalone `map_layer`, `field_layer`, `field_sprites`, `FieldCanvas`,
@@ -35,10 +37,23 @@ pub(crate) enum FieldLayerGate {
     /// Underlying field layer composed beneath an already-reconciled partial
     /// `CoverPlane::AboveWindows` band inside [`Renderer::render_field`].
     UnderAboveWindowsBand,
+    /// Field layer composed inside whole-frame [`Renderer::compose_frame`],
+    /// where active scenes, blanked maps and `AboveWindows` covers are handled
+    /// by the surrounding composer.
+    WholeFrame {
+        /// A known lower picture and backdrop paint outside the map too.
+        picture_visible: bool,
+    },
+}
+
+impl FieldLayerGate {
+    pub(crate) fn composes_scene(self) -> bool {
+        matches!(self, Self::WholeFrame { .. })
+    }
 }
 
 /// Refuses modes that never belong to the observed field path.
-fn refuse_non_field_modes(session: &Session) -> Result<(), Unsupported> {
+pub(super) fn refuse_non_field_modes(session: &Session) -> Result<(), Unsupported> {
     let modes = [
         (session.title().is_some(), "title"),
         (session.game_over_active(), "game over"),
@@ -73,7 +88,7 @@ fn refuse_always_unsupported(session: &Session) -> Result<(), Unsupported> {
 /// Returns the post-reload arrival place name when `session.flight_view()`
 /// holds only a `PlaceNameWindow` label; refuses any in-flight planet or
 /// caption presentation as [`Unsupported::Mode("flight")`].
-fn arrival_label(session: &Session) -> Result<Option<&str>, Unsupported> {
+pub(super) fn arrival_label(session: &Session) -> Result<Option<&str>, Unsupported> {
     let Some(flight) = session.flight_view() else {
         return Ok(None);
     };
@@ -128,6 +143,9 @@ pub(crate) fn refuse_field_layer_with_gate(
                 return Err(Unsupported::Overlay("a battle's entry screen"));
             }
         }
+        FieldLayerGate::WholeFrame { .. } => {
+            refuse_non_field_modes(session)?;
+        }
     }
     let arrival = arrival_label(session)?;
     if session.destination_view().is_some() {
@@ -141,7 +159,7 @@ pub(crate) fn refuse_field_layer_with_gate(
             "a faulted scene with retained visibility",
         ));
     }
-    if runtime.scene_active() {
+    if runtime.scene_active() && !gate.composes_scene() {
         let panel_cutscene = runtime
             .scene_event()
             .is_some_and(|event| event.0 & 0x8000 != 0);
@@ -329,7 +347,7 @@ fn camp_assets(renderer: &Renderer) -> Result<&CampAssets, Unsupported> {
         .map_err(|error| Unsupported::Art(error.0.clone()))
 }
 
-fn render_shop(
+pub(super) fn render_shop(
     renderer: &Renderer,
     session: &Session,
     pack: &PackOverlay,
@@ -351,7 +369,7 @@ fn render_shop(
     Ok(frame)
 }
 
-fn render_job_board(
+pub(super) fn render_job_board(
     renderer: &Renderer,
     session: &Session,
     mut frame: Frame,
@@ -436,7 +454,7 @@ fn validate_destination_windows(
     Ok(())
 }
 
-fn render_destination_page(
+pub(super) fn render_destination_page(
     renderer: &Renderer,
     session: &Session,
     view: &DestinationView,
@@ -463,7 +481,7 @@ fn render_destination_page(
     Ok(frame)
 }
 
-fn render_destination_arrival(
+pub(super) fn render_destination_arrival(
     renderer: &Renderer,
     session: &Session,
     arrival: Option<&str>,
@@ -485,7 +503,7 @@ fn render_destination_arrival(
     Ok(frame)
 }
 
-fn render_world_map(
+pub(super) fn render_world_map(
     renderer: &Renderer,
     session: &Session,
     view: &WorldMapView,
@@ -533,7 +551,7 @@ pub(super) fn render_camp(
 
 /// Fills a full `320x224` [`Frame`] from an opaque RGBA8 buffer, refusing
 /// wrong dimensions or non-opaque pixels rather than fabricating coverage.
-fn frame_from_opaque_rgba(pixels: &[u8], label: &str) -> Result<Frame, Unsupported> {
+pub(super) fn frame_from_opaque_rgba(pixels: &[u8], label: &str) -> Result<Frame, Unsupported> {
     let expected = WIDTH * HEIGHT * 4;
     if pixels.len() != expected {
         return Err(Unsupported::Art(format!(

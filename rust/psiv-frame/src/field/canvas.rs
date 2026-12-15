@@ -37,13 +37,15 @@ use super::actors::TemporarySheets;
 use super::strips::{SpritePass, SpritePixel, compose_sprites_into};
 use super::{
     FieldSprite, FieldSpriteOrder, RenderMode, SceneContext, SpritePlan, SpriteViewport,
-    sprites_in_viewport,
+    sprites_in_viewport_with_gate,
 };
 use crate::animation::{AnimatedField, DebugCampReceiptPin, FieldAnimation};
-use crate::frame::{Coverage, HEIGHT, Layer, Rect, WIDTH};
-use crate::map::{MAP_COLOURS, TileBlit, field_map_effect_gap, field_map_refusal};
+use crate::frame::{Coverage, Frame, HEIGHT, Layer, Rect, WIDTH};
+use crate::map::{
+    MAP_COLOURS, TileBlit, field_map_effect_gap, field_map_effect_refusal, field_map_refusal,
+};
 use crate::scene::SceneVisuals;
-use crate::software::Unsupported;
+use crate::software::{FieldLayerGate, Unsupported, refuse_field_layer_with_gate};
 
 /// Integer viewport rectangle in map pixels rendered by [`FieldCanvas`].
 ///
@@ -169,6 +171,7 @@ struct BaseCacheKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FrameCacheKey {
     mode: RenderMode,
+    gate: FieldLayerGate,
     map_visible: bool,
     strict_coverage: bool,
     cram_live: bool,
@@ -194,6 +197,7 @@ struct RenderRequest<'a> {
     scene_visuals: Option<&'a SceneVisuals>,
     viewport: FieldViewport,
     mode: RenderMode,
+    gate: FieldLayerGate,
 }
 
 /// Reusable, cached, viewport-aware software renderer for the field layer
@@ -333,6 +337,7 @@ impl FieldCanvas {
             scene_visuals: None,
             viewport,
             mode: RenderMode::Strict,
+            gate: FieldLayerGate::Standard,
         })
     }
 
@@ -357,6 +362,7 @@ impl FieldCanvas {
             scene_visuals: None,
             viewport,
             mode: RenderMode::Strict,
+            gate: FieldLayerGate::Standard,
         })
     }
 
@@ -383,7 +389,41 @@ impl FieldCanvas {
             scene_visuals: Some(scene),
             viewport,
             mode: RenderMode::Strict,
+            gate: FieldLayerGate::Standard,
         })
+    }
+
+    /// Renders the `z = 5` field plane for whole-frame composition
+    /// ([`crate::software::Renderer::compose_frame`]): allows active scenes,
+    /// blanked maps (sprites only) and observed character visibility hides
+    /// while enforcing all strict map-effect, camera, art, history and
+    /// wrapping refusals and preserving conservative per-pixel coverage.
+    pub(crate) fn render_whole_frame(
+        &mut self,
+        field: &AnimatedField<'_>,
+        scene: &SceneVisuals,
+        pack: &PackOverlay,
+        viewport: FieldViewport,
+        picture_visible: bool,
+    ) -> Result<FieldRender, Unsupported> {
+        self.render_guarded(RenderRequest {
+            session: field.session,
+            pack,
+            history: History::Sampled(Some(field.animation)),
+            debug_camp_receipt: field.debug_camp_receipt,
+            scene_visuals: Some(scene),
+            viewport,
+            mode: RenderMode::Strict,
+            gate: FieldLayerGate::WholeFrame { picture_visible },
+        })
+    }
+
+    /// Draw the native field over the already composed lower planes. The
+    /// rasterizer records unknown pixels as it draws, including ambiguous
+    /// sprite overlaps and unavailable frames. A later opaque tile can hide
+    /// them, so compositing never needs to scan the sprite list again.
+    pub(crate) fn composite_onto_frame(&self, frame: &mut Frame) {
+        self.plane.composite(frame);
     }
 
     /// Renders the live retained field presentation behind active scenes, full
@@ -423,6 +463,7 @@ impl FieldCanvas {
             scene_visuals: Some(scene),
             viewport,
             mode: RenderMode::Presentation,
+            gate: FieldLayerGate::Standard,
         })
     }
 
@@ -446,14 +487,23 @@ impl FieldCanvas {
             scene_visuals,
             viewport,
             mode,
+            gate,
         } = request;
         let animation = history.animation();
-        let (overlay_cover, effect_gap) = match mode {
-            RenderMode::Strict => {
+        let map_visible = scene_visuals.is_none_or(SceneVisuals::map_visible);
+        let (overlay_cover, effect_gap) = match (mode, gate) {
+            (RenderMode::Strict, FieldLayerGate::WholeFrame { .. }) => {
+                refuse_field_layer_with_gate(session, animation, gate)?;
+                if map_visible {
+                    field_map_effect_refusal(session.runtime())?;
+                }
+                (false, false)
+            }
+            (RenderMode::Strict, _) => {
                 field_map_refusal(session, animation)?;
                 (false, false)
             }
-            RenderMode::Presentation => {
+            (RenderMode::Presentation, _) => {
                 let cover = mode.has_overlay(session, animation)?;
                 let gap = field_map_effect_gap(session.runtime())?;
                 (cover, gap)
@@ -469,50 +519,65 @@ impl FieldCanvas {
         }
         let runtime = session.runtime();
         let cram = runtime.cram();
-        let map_visible = scene_visuals.is_none_or(SceneVisuals::map_visible);
-        let mut counters = MapCounters {
-            map_decodes: &mut self.map_decodes,
-            map_frame_evictions: &mut self.map_frame_evictions,
-            window_reloads: &mut self.window_reloads,
-        };
-        let ensured = ensure_map(
-            &mut self.map,
-            &mut self.next_generation,
-            runtime,
-            pack,
-            viewport,
-            self.budget,
-            &mut counters,
-        )?;
-        let active = self.map.as_ref().expect("cached map ensured").active(
-            ensured.base_frame,
-            ensured.over_frame,
-            ensured.transient_belts.as_ref(),
-        );
-        let base_size = (active.base.width(), active.base.height());
         let map_words: [u16; MAP_COLOURS] = cram.words[..MAP_COLOURS]
             .try_into()
             .expect("PALETTE_WORDS >= MAP_COLOURS");
-        let base_uses_cram = active.base.is_indexed()
-            || active
-                .belt_atlas
-                .is_some_and(|atlas| !active.belt_blits.is_empty() && atlas.is_indexed());
-        let base_key = BaseCacheKey {
-            map_generation: active.generation,
-            base_frame: active.base_frame,
-            belt_generation: active.belt_generation,
-            belt_blits: active.belt_blits.to_vec(),
-            viewport,
-            edges: active.edges,
-            map_palette: base_uses_cram.then_some(map_words),
-        };
-        let over_frame = active.over_frame;
-        let over_palette = active
-            .over
-            .filter(|over| over.is_indexed())
-            .map(|_| map_words);
-        let edges = active.edges;
-        let _ = active;
+        let (ensured, base_size, base_key, over_frame, over_palette, edges) =
+            if map_visible || !gate.composes_scene() {
+                let mut counters = MapCounters {
+                    map_decodes: &mut self.map_decodes,
+                    map_frame_evictions: &mut self.map_frame_evictions,
+                    window_reloads: &mut self.window_reloads,
+                };
+                let ensured = ensure_map(
+                    &mut self.map,
+                    &mut self.next_generation,
+                    runtime,
+                    pack,
+                    viewport,
+                    self.budget,
+                    &mut counters,
+                )?;
+                let active = self.map.as_ref().expect("cached map ensured").active(
+                    ensured.base_frame,
+                    ensured.over_frame,
+                    ensured.transient_belts.as_ref(),
+                );
+                let base_size = (active.base.width(), active.base.height());
+                let base_uses_cram = active.base.is_indexed()
+                    || active
+                        .belt_atlas
+                        .is_some_and(|atlas| !active.belt_blits.is_empty() && atlas.is_indexed());
+                let base_key = BaseCacheKey {
+                    map_generation: active.generation,
+                    base_frame: active.base_frame,
+                    belt_generation: active.belt_generation,
+                    belt_blits: active.belt_blits.to_vec(),
+                    viewport,
+                    edges: active.edges,
+                    map_palette: base_uses_cram.then_some(map_words),
+                };
+                let over_frame = active.over_frame;
+                let over_palette = active
+                    .over
+                    .filter(|over| over.is_indexed())
+                    .map(|_| map_words);
+                let edges = active.edges;
+                (
+                    Some(ensured),
+                    base_size,
+                    Some(base_key),
+                    over_frame,
+                    over_palette,
+                    edges,
+                )
+            } else {
+                let edges = runtime
+                    .camera()
+                    .bounds_on(runtime.camera().active_plane())
+                    .edges;
+                (None, (0, 0), None, None, None, edges)
+            };
 
         if scene_visuals.is_some() {
             let resolved = pack.resolve_asset(PRESENTATION_FILE);
@@ -536,13 +601,14 @@ impl FieldCanvas {
         let SpritePlan {
             sprites,
             incomplete_custom,
-        } = sprites_in_viewport(
+        } = sprites_in_viewport_with_gate(
             session,
             animation,
             debug_camp_receipt,
             scene_ctx,
             Some(viewport.sprite_viewport()),
             mode,
+            gate,
         )?;
         self.strips
             .ensure(runtime, pack, &sprites, temp_sheets, self.budget)?;
@@ -595,10 +661,11 @@ impl FieldCanvas {
         }
         let frame_key = FrameCacheKey {
             mode,
+            gate,
             map_visible,
             strict_coverage,
             cram_live: cram.live,
-            base: map_visible.then_some(base_key.clone()),
+            base: map_visible.then(|| base_key.clone()).flatten(),
             over_frame: map_visible.then_some(over_frame).flatten(),
             over_palette: map_visible.then_some(over_palette).flatten(),
             sprites,
@@ -615,12 +682,14 @@ impl FieldCanvas {
             });
         }
 
-        let active = self.map.as_ref().expect("cached map ensured").active(
-            ensured.base_frame,
-            ensured.over_frame,
-            ensured.transient_belts.as_ref(),
-        );
-        if map_visible {
+        let active = ensured.as_ref().map(|ensured| {
+            self.map.as_ref().expect("cached map ensured").active(
+                ensured.base_frame,
+                ensured.over_frame,
+                ensured.transient_belts.as_ref(),
+            )
+        });
+        if map_visible && let (Some(active), Some(base_key)) = (active.as_ref(), base_key) {
             if self.last_base_key.as_ref() != Some(&base_key) {
                 self.base_plane
                     .resize_clear(viewport.width, viewport.height);
@@ -654,14 +723,23 @@ impl FieldCanvas {
                 edges,
                 words: &cram.words,
                 live: cram.live,
+                clip_to_map: map_visible
+                    && !matches!(
+                        gate,
+                        FieldLayerGate::WholeFrame {
+                            picture_visible: true
+                        }
+                    ),
                 sprites: &frame_key.sprites,
                 strips: self.strips.strips(),
                 order: frame_key.order.as_ref(),
                 mode,
             };
             compose_sprites_into(&mut self.plane, &pass, &mut self.sprite_pixels)?;
+        } else {
+            self.sprite_pixels.clear();
         }
-        if map_visible && let Some(over) = active.over {
+        if map_visible && let Some(over) = active.as_ref().and_then(|active| active.over) {
             over.draw_into(&mut self.plane, viewport.origin, edges, &cram.words);
         }
         if !strict_coverage {

@@ -44,6 +44,13 @@ impl SceneWindow {
         self.portrait.is_some()
     }
 
+    /// Whether window border/fill tiles and bounds have been mounted on this
+    /// state directly.
+    #[must_use]
+    pub fn has_window_tiles(&self) -> bool {
+        self.frame.is_some() && self.bounds.is_some()
+    }
+
     /// The window flag alone can make the scene layer visible. A portrait
     /// may still draw if another part of that layer already shows.
     #[must_use]
@@ -83,9 +90,21 @@ impl SceneWindow {
     /// fill the requested area, with the last copy cropped at its edges.
     #[must_use]
     pub fn quads(&self) -> Vec<Quad> {
+        let frame = self.frame.as_ref().zip(self.bounds);
+        self.quads_with(frame, self.portrait.as_ref())
+    }
+
+    /// Shared draw-list rule using either mounted art on `self` or lazily
+    /// supplied art from an external render cache.
+    #[must_use]
+    pub(crate) fn quads_with(
+        &self,
+        frame: Option<(&WindowTiles, Rect)>,
+        portrait: Option<&Arc<Sheet>>,
+    ) -> Vec<Quad> {
         let mut out = Vec::new();
         if self.visible
-            && let (Some(tiles), Some(rect)) = (&self.frame, self.bounds)
+            && let Some((tiles, rect)) = frame
         {
             // The old client rounded the positive pixel extents to cells.
             let cells = |n: i32| n / CELL + i32::from(n % CELL >= CELL / 2);
@@ -96,7 +115,7 @@ impl SceneWindow {
                 cells(rect.height),
             );
         }
-        if let (Some(art), Some(rect)) = (&self.portrait, self.portrait_rect) {
+        if let (Some(art), Some(rect)) = (portrait, self.portrait_rect) {
             Quad::tile(&mut out, art, rect);
         }
         out

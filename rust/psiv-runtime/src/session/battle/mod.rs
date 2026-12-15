@@ -78,7 +78,7 @@ use psiv_core::battle::{BattleEvent, FighterId, Outcome, Priority, RoundOrders, 
 use crate::events::{BattleAnimationEvent, BattleTimeline};
 use crate::{Runtime, RuntimeEvent};
 
-use super::Session;
+use super::SessionCore;
 use crate::pad::{Button, Pad};
 
 /// Retail `$FFFFEE66`: `12 * (Battle_Speed + 1)`, clamped to `0..4`.
@@ -895,7 +895,7 @@ impl BattleMode {
     }
 }
 
-impl Session {
+impl SessionCore {
     /// Starts the battle this frame's events asked for, if they asked for one.
     ///
     /// An `EncounterBattleReady` is the runtime's own battle to start; a
