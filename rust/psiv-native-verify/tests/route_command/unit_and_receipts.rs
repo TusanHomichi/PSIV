@@ -860,3 +860,65 @@ fn probe_verifies_the_pack_and_library_in_the_inner_run_root_and_keeps_startup_e
         }
     }
 }
+
+#[test]
+fn godot_library_boundaries_require_the_requested_backend_before_writing() {
+    use psiv_native_verify::route::continue_probe_with_hooks;
+    use psiv_native_verify::tape::TapeBackend;
+    let fx = RouteFixture::new("route-backend-refusal");
+    let config = config_for(&fx);
+    let loaded = load_chapters(&fx.run_dir, None).unwrap();
+    let out = fx.checkout.dir.join("refused");
+    fs::create_dir(&out).unwrap();
+    let mut args = RouteArgs::new(&fx.run_dir, &out);
+    args.backend = TapeBackend::Bevy {
+        host: out.join("unused"),
+    };
+    let assert_refused = |error: psiv_native_verify::route::RouteError| {
+        assert!(error.to_string().contains("Godot backend"), "{error}");
+        assert_eq!(fs::read_dir(&out).unwrap().count(), 0);
+    };
+    args.continue_probes = true;
+    let mut cut = write_probe;
+    let mut cutter = ProbeCutter::Hook(&mut cut);
+    assert_refused(
+        run_continue_probes_with_hooks(
+            &loaded,
+            &out,
+            &mut cutter,
+            &fx.pack,
+            &args,
+            &config,
+            |_, _| panic!("the Godot runner was called for a Bevy probe"),
+        )
+        .unwrap_err(),
+    );
+    assert_refused(
+        continue_probe_with_hooks(
+            &loaded.chapters[0],
+            &out.join("probe"),
+            &mut cutter,
+            &fx.pack,
+            args.timeout,
+            &fx.checkout.library,
+            &args,
+            &config,
+            &mut |_, _| panic!("the single Godot probe was called for Bevy"),
+        )
+        .unwrap_err(),
+    );
+    args.continue_probes = false;
+    assert_refused(
+        verify_route_replay_with_runner(
+            &args,
+            &loaded,
+            &fx.run_dir,
+            &fx.run_dir.join("run.tape"),
+            &fx.pack,
+            &out,
+            &config,
+            |_, _| panic!("the Godot runner was called for a Bevy replay"),
+        )
+        .unwrap_err(),
+    );
+}

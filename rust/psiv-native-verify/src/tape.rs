@@ -6,7 +6,7 @@
 //! [`crate::requests`], [`crate::receipt`], [`crate::certification`], and
 //! [`evidence`].
 
-mod bevy;
+pub(crate) mod bevy;
 pub mod cli;
 pub mod env;
 pub mod evidence;

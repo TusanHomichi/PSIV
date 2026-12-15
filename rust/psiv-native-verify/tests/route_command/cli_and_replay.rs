@@ -18,6 +18,8 @@ use crate::run_root_common::sorted_names;
 use crate::signal_helpers::assert_lock_released;
 use crate::{BIN, RouteFixture, read_json, write_executable, write_run};
 
+pub(super) const CHAPTER_TABLE: &str = "summary.md";
+
 #[test]
 fn cli_errors_and_invalid_option_combinations_exit_2_without_replaying() {
     let fixture = RouteFixture::new("route-cli-errors");
@@ -264,7 +266,7 @@ fn every_chapter_matching_passes_holds_godot_slot_and_writes_full_provenance() {
         vec!["run-root.json"]
     );
     assert!(out.join("checkpoints.json").is_file());
-    assert!(out.join("summary.md").is_file());
+    assert!(out.join(CHAPTER_TABLE).is_file());
 
     // Tape driver evidence fields match current tape/TapeFeed contract.
     let receipt = read_json(&out.join("native-tape/receipt.json"));
@@ -369,7 +371,7 @@ fn one_chapter_differing_fails_whole_route() {
     let summary = read_json(&out.join("summary.json"));
     assert_eq!(summary["pass"], json!(false));
     assert_eq!(summary["chapters_matched"], json!(1));
-    let md = fs::read_to_string(out.join("summary.md")).unwrap();
+    let md = fs::read_to_string(out.join(CHAPTER_TABLE)).unwrap();
     assert!(
         md.contains("DIFFERS at frame 15 (first byte 44)"),
         "md={md}"
@@ -429,7 +431,7 @@ fn driver_claimed_pass_cannot_hide_mismatching_chapter_on_cli() {
     assert_eq!(summary["chapters_matched"], json!(2));
     assert_eq!(summary["chapters_total"], json!(3));
 
-    let md = fs::read_to_string(out.join("summary.md")).unwrap();
+    let md = fs::read_to_string(out.join(CHAPTER_TABLE)).unwrap();
     assert!(
         md.contains("DIFFERS at frame 22 (first byte 44)"),
         "md={md}"

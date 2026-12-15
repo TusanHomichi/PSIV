@@ -54,6 +54,25 @@ pub enum TapeBackend {
     Bevy { host: PathBuf },
 }
 
+impl TapeBackend {
+    pub(crate) fn parse(backend: Option<&str>, bevy_host: Option<PathBuf>) -> Result<Self, String> {
+        match (backend.unwrap_or("godot"), bevy_host) {
+            ("godot", None) => Ok(Self::Godot),
+            ("bevy", Some(host)) => Ok(Self::Bevy { host }),
+            ("bevy", None) => Err("--backend bevy requires --bevy-host".to_owned()),
+            ("godot", Some(_)) => Err("--bevy-host requires --backend bevy".to_owned()),
+            (other, _) => Err(format!("unknown tape backend {other:?}")),
+        }
+    }
+
+    pub(crate) fn push_flags(&self, out: &mut Vec<OsString>) {
+        if let Self::Bevy { host } = self {
+            out.push(OsString::from("--backend=bevy"));
+            push_opt_path(out, "--bevy-host", Some(host));
+        }
+    }
+}
+
 /// Parsed arguments for running `psiv-native-verify tape`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TapeArgs {
@@ -230,10 +249,7 @@ impl TapeArgs {
             OsString::from("--timeout"),
             OsString::from(self.timeout.to_string()),
         ];
-        if let TapeBackend::Bevy { host } = &self.backend {
-            out.push(OsString::from("--backend=bevy"));
-            push_opt_path(&mut out, "--bevy-host", Some(host));
-        }
+        self.backend.push_flags(&mut out);
         push_opt_path(&mut out, "--from-save", self.from_save.as_deref());
         push_opt_path(&mut out, "--expect-save", self.expect_save.as_deref());
         push_opt_path(
@@ -505,13 +521,7 @@ pub fn parse_tape_args(args: &[String]) -> Result<TapeAction, String> {
     let tape = tape.ok_or_else(|| "the following arguments are required: --tape".to_owned())?;
     let out = out.ok_or_else(|| "the following arguments are required: --out".to_owned())?;
 
-    let backend = match (backend.unwrap_or("godot"), bevy_host) {
-        ("godot", None) => TapeBackend::Godot,
-        ("bevy", Some(host)) => TapeBackend::Bevy { host },
-        ("bevy", None) => return Err("--backend bevy requires --bevy-host".to_owned()),
-        ("godot", Some(_)) => return Err("--bevy-host requires --backend bevy".to_owned()),
-        (other, _) => return Err(format!("unknown tape backend {other:?}")),
-    };
+    let backend = TapeBackend::parse(backend, bevy_host)?;
     Ok(TapeAction::Run(Box::new(TapeArgs {
         backend,
         tape,

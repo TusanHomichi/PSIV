@@ -6,7 +6,7 @@ mod inputs;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -23,20 +23,21 @@ use crate::certification::orchestrate::{
 };
 use crate::certification::provenance::write_json_atomic;
 use crate::driver::{DEFAULT_CANCEL_GRACE, DEFAULT_TIMEOUT_GRACE, DriverRun};
-use evidence::{Evidence, Identity};
+use evidence::Evidence;
+pub(crate) use evidence::Identity;
 use inputs::Inputs;
 
-pub(super) fn preflight(args: &TapeArgs, root: &Path, host: &Path) -> Result<(), String> {
+pub(crate) fn preflight(args: &TapeArgs, root: &Path, host: &Path) -> Result<(), String> {
     Inputs::read(args, root, host).map(drop)
 }
 
-struct Directory {
-    path: PathBuf,
+pub(crate) struct Directory {
+    pub(crate) path: PathBuf,
     owner: Handle,
 }
 
 impl Directory {
-    fn create(path: PathBuf) -> Result<Self, String> {
+    pub(crate) fn create(path: PathBuf) -> Result<Self, String> {
         let io = |error| format!("cannot create private {}: {error}", path.display());
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
@@ -50,7 +51,24 @@ impl Directory {
         Ok(Self { path, owner })
     }
 
-    fn check(&self) -> Result<(), String> {
+    /// Restore access through the pinned handle, never through a path
+    /// that a child might have redirected to another directory.
+    pub(crate) fn restore_mode(&self) -> Result<bool, String> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let file = self.owner.as_file();
+            let permissions = file.metadata().map_err(|e| e.to_string())?.permissions();
+            if permissions.mode() & 0o7777 != 0o700 {
+                file.set_permissions(fs::Permissions::from_mode(0o700))
+                    .map_err(|e| format!("cannot restore private receipt directory: {e}"))?;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn check(&self) -> Result<(), String> {
         let io = |error| format!("cannot inspect {}: {error}", self.path.display());
         let meta = fs::symlink_metadata(&self.path).map_err(io)?;
         if !meta.is_dir() || Handle::from_path(&self.path).map_err(io)? != self.owner {
@@ -62,7 +80,7 @@ impl Directory {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            if meta.permissions().mode() & 0o777 != 0o700 {
+            if meta.permissions().mode() & 0o7777 != 0o700 {
                 return Err(format!(
                     "replay directory must have mode 0700: {}",
                     self.path.display()
@@ -109,7 +127,7 @@ impl Directories {
 }
 
 #[derive(Serialize)]
-struct Receipt<'a> {
+struct Receipt {
     backend: &'static str,
     pass: bool,
     host_exit: Option<i32>,
@@ -118,8 +136,8 @@ struct Receipt<'a> {
     started_at: Option<String>,
     ended_at: Option<String>,
     elapsed_s: Option<f64>,
-    runtime_pack: &'a Path,
-    inputs: &'a BTreeMap<String, FileIdentity>,
+    runtime_pack: PathBuf,
+    inputs: BTreeMap<String, FileIdentity>,
     request_sha256: String,
     identity_before: Identity,
     identity_after: Option<Identity>,
@@ -127,7 +145,7 @@ struct Receipt<'a> {
     evidence_errors: Vec<String>,
 }
 
-impl Receipt<'_> {
+impl Receipt {
     fn interrupt(&mut self, signal: u8) {
         self.interrupted = Some(format_stop_signal(signal));
         self.pass = false;
@@ -139,72 +157,106 @@ impl Receipt<'_> {
         write_json_atomic(&dirs.out.path, "receipt.json", &(json + "\n"))
     }
 
-    fn finish(mut self, dirs: &Directories) -> Result<u8, String> {
+    fn finish(mut self, dirs: Directories) -> Result<Outcome, String> {
         if let Some(sig) = stopped_signal() {
             self.interrupt(sig);
         }
-        // Restore privacy on our open handle if the host relaxed or
-        // removed access. A mode change fails the run, but must not prevent
-        // us from quarantining a host-supplied verdict. Never chmod a path
-        // that could have been replaced while the host was running.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let file = dirs.out.owner.as_file();
-            let permissions = file.metadata().map_err(|e| e.to_string())?.permissions();
-            if permissions.mode() & 0o7777 != 0o700 {
-                file.set_permissions(fs::Permissions::from_mode(0o700))
-                    .map_err(|e| format!("cannot restore private receipt directory: {e}"))?;
-                self.pass = false;
-                self.evidence_errors
-                    .push("receipt directory permissions changed".into());
-            }
+        if dirs.out.restore_mode()? {
+            self.pass = false;
+            self.evidence_errors
+                .push("receipt directory permissions changed".into());
         }
         dirs.check_root()?;
-        match fs::symlink_metadata(dirs.out.path.join("receipt.json")) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("cannot inspect receipt: {error}")),
-            Ok(_) => {
-                // Only this verifier may publish the verdict. The output was
-                // created exclusively for this run, so any pre-existing entry
-                // came from the host. Move the entry itself, never its target.
-                let mut sequence = 0u64;
-                let quarantine = loop {
-                    let path = dirs.out.path.join(format!("untrusted-{sequence}"));
-                    match fs::create_dir(&path) {
-                        Ok(()) => break path,
-                        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => sequence += 1,
-                        Err(err) => return Err(format!("cannot retain untrusted receipt: {err}")),
-                    }
-                };
-                fs::rename(
-                    dirs.out.path.join("receipt.json"),
-                    quarantine.join("receipt.json"),
-                )
-                .map_err(|e| format!("cannot move untrusted receipt: {e}"))?;
-                self.pass = false;
-                self.evidence_errors
-                    .push("host supplied a verifier receipt".to_owned());
+        if crate::certification::provenance::quarantine_report(&dirs.out.path, "receipt.json")? {
+            self.pass = false;
+            self.evidence_errors
+                .push("host supplied a verifier receipt".to_owned());
+        }
+        let path = self.publish(&dirs)?;
+        Ok(Outcome {
+            dirs,
+            receipt: self,
+            path,
+        })
+    }
+}
+
+/// A completed worker run. Routes keep the directory handles and hashes
+/// alive so later CONTINUE probes cannot silently alter an earlier one.
+pub(crate) struct Outcome {
+    dirs: Directories,
+    receipt: Receipt,
+    pub(crate) path: PathBuf,
+}
+
+impl Outcome {
+    pub(crate) fn passed(&self) -> bool {
+        self.receipt.pass
+    }
+    pub(crate) fn errors(&self) -> &[String] {
+        &self.receipt.evidence_errors
+    }
+    pub(crate) fn interrupted(&self) -> Option<&str> {
+        self.receipt.interrupted.as_deref()
+    }
+    pub(crate) fn report(&self) -> Option<&psiv_data::tape_replay::TapeReplayReport> {
+        self.receipt.evidence.report.as_ref()
+    }
+    pub(crate) fn recorded(&self, name: &str) -> Option<&str> {
+        self.receipt.evidence.sha(name)
+    }
+    pub(crate) fn input(&self, name: &str) -> Option<&str> {
+        self.receipt.inputs.get(name).map(|id| id.sha256.as_str())
+    }
+    pub(crate) fn before(&self) -> &Identity {
+        &self.receipt.identity_before
+    }
+    pub(crate) fn after(&self) -> Option<&Identity> {
+        self.receipt.identity_after.as_ref()
+    }
+
+    pub(crate) fn recheck_path(&self, path: &Path, digest: &str) -> bool {
+        self.dirs.check_all().is_ok()
+            && path.parent() == Some(&self.dirs.native.path)
+            && crate::certification::bevy::read_artifact(path, "checkpoint")
+                .is_ok_and(|bytes| crate::sha256(&bytes) == digest)
+    }
+    pub(crate) fn recheck(&self) -> Result<(), String> {
+        for (name, expected) in &self.receipt.inputs {
+            let actual = super::evidence::file_identity(Path::new(&expected.path))?;
+            if actual != *expected {
+                return Err(format!("{name} changed after replay"));
             }
         }
-        let path = self.publish(dirs)?;
+        self.receipt.evidence.recheck(&self.dirs)?;
+        let bytes = crate::certification::bevy::read_artifact(&self.path, "tape receipt")?;
+        let expected =
+            serde_json::to_string_pretty(&self.receipt).map_err(|e| e.to_string())? + "\n";
+        if bytes != expected.as_bytes() {
+            return Err("tape receipt changed after verification".into());
+        }
+        Ok(())
+    }
+
+    fn print(mut self) -> Result<u8, String> {
+        let path = &self.path;
         let mut out = crate::output::stdout();
-        let verdict = if self.pass { "PASS" } else { "FAIL" };
+        let verdict = if self.receipt.pass { "PASS" } else { "FAIL" };
         let _ = writeln!(out, "Bevy tape: {verdict} receipt={}", path.display());
-        for error in &self.evidence_errors {
+        for error in &self.receipt.evidence_errors {
             let _ = writeln!(out, "  {error}");
         }
         let _ = out.flush();
         // stdout can block long after the child exited. Do not retain a
         // passing certificate for a signal received during publication.
         if let Some(sig) = stopped_signal() {
-            if self.interrupted.is_none() {
-                self.interrupt(sig);
-                self.publish(dirs)?;
+            if self.receipt.interrupted.is_none() {
+                self.receipt.interrupt(sig);
+                self.receipt.publish(&self.dirs)?;
             }
             return Ok(signal_exit_code(sig));
         }
-        Ok(u8::from(!self.pass))
+        Ok(u8::from(!self.receipt.pass))
     }
 }
 
@@ -212,33 +264,48 @@ pub(super) fn run(
     args: &TapeArgs,
     root: &Path,
     host: &Path,
-    mut env: BTreeMap<String, String>,
+    env: BTreeMap<String, String>,
     cancel: Option<&AtomicBool>,
 ) -> u8 {
-    let inputs = match Inputs::read(args, root, host) {
-        Ok(inputs) => inputs,
-        Err(error) => return refuse(&error),
+    let result = match replay(args, root, host, env, cancel, &args.out) {
+        Ok(outcome) => outcome.print(),
+        Err(super::TapeError::Validation(error)) => return refuse(&error),
+        Err(error) => Err(error.to_string()),
     };
-    let verifier = match std::env::current_exe() {
-        Ok(path) => path,
-        Err(error) => return refuse(&format!("cannot locate verifier: {error}")),
-    };
-    let before = match Identity::collect(root, &verifier, &inputs, &args.out) {
-        Ok(identity) => identity,
-        Err(error) => return refuse(&error),
-    };
-    if let Some(signal) = stopped_signal() {
-        return signal_exit_code(signal);
+    result.unwrap_or_else(|error| {
+        let _ = writeln!(
+            crate::output::stderr(),
+            "cannot publish Bevy tape evidence: {error}"
+        );
+        stopped_signal().map_or(1, signal_exit_code)
+    })
+}
+
+/// The parent route already owns its reservation. Reuse the same supervisor
+/// and receipt checks without recursing through command-line admission.
+pub(crate) fn replay(
+    args: &TapeArgs,
+    root: &Path,
+    host: &Path,
+    mut env: BTreeMap<String, String>,
+    cancel: Option<&AtomicBool>,
+    run_output: &Path,
+) -> Result<Outcome, super::TapeError> {
+    use super::TapeError;
+    let inputs = Inputs::read(args, root, host).map_err(TapeError::Validation)?;
+    let verifier = std::env::current_exe()
+        .map_err(|e| TapeError::Validation(format!("cannot locate verifier: {e}")))?;
+    let before = Identity::collect(root, &verifier, &inputs.host, &inputs.pack, run_output)
+        .map_err(TapeError::Validation)?;
+    if let Some(reason) = crate::driver::interruption_reason(cancel) {
+        return Err(TapeError::Interrupted(reason));
     }
     env.retain(|key, _| {
         !key.starts_with("PSIV_")
             && !key.starts_with("WGPU_")
             && !matches!(key.as_str(), "DISPLAY" | "WAYLAND_DISPLAY" | "XAUTHORITY")
     });
-    let dirs = match Directories::create(&args.out, &inputs.pack) {
-        Ok(dirs) => dirs,
-        Err(error) => return refuse(&error),
-    };
+    let dirs = Directories::create(&args.out, &inputs.pack).map_err(TapeError::Validation)?;
     env.insert(
         "PSIV_RUNTIME_PACK".into(),
         inputs.pack.display().to_string(),
@@ -255,24 +322,19 @@ pub(super) fn run(
         timeout_grace: DEFAULT_TIMEOUT_GRACE,
         cancel_grace: DEFAULT_CANCEL_GRACE,
     };
-    let result = execute(&dirs, &inputs, before, driver, &env);
+    let result = execute(dirs, &inputs, before, driver, &env, run_output);
     reap_descendants();
-    result.unwrap_or_else(|error| {
-        let _ = writeln!(
-            crate::output::stderr(),
-            "cannot publish Bevy tape evidence: {error}"
-        );
-        stopped_signal().map_or(1, signal_exit_code)
-    })
+    result.map_err(TapeError::Runtime)
 }
 
 fn execute(
-    dirs: &Directories,
+    dirs: Directories,
     inputs: &Inputs,
     before: Identity,
     driver: DriverRun<'_>,
     env: &BTreeMap<String, String>,
-) -> Result<u8, String> {
+    run_output: &Path,
+) -> Result<Outcome, String> {
     let root = driver.root;
     let verifier = driver
         .pdeathsig_self_exe
@@ -288,8 +350,8 @@ fn execute(
         started_at: None,
         ended_at: None,
         elapsed_s: None,
-        runtime_pack: &inputs.pack,
-        inputs: &inputs.files,
+        runtime_pack: inputs.pack.clone(),
+        inputs: inputs.files.clone(),
         request_sha256: crate::sha256(request.as_bytes()),
         identity_before: before,
         identity_after: None,
@@ -333,7 +395,7 @@ fn execute(
 
     // DriverRun has reaped the process tree. Collect identities again before
     // opening the final report and reading the exact files it describes.
-    match Identity::collect(root, verifier, inputs, &dirs.out.path) {
+    match Identity::collect(root, verifier, &inputs.host, &inputs.pack, run_output) {
         Ok(after) => {
             receipt.identity_before.compare(&after, errors);
             receipt.identity_after = Some(after);
@@ -341,7 +403,7 @@ fn execute(
         Err(error) => errors.push(format!("cannot verify replay identity: {error}")),
     }
     evidence::check_inputs(inputs, errors);
-    if let Err(error) = receipt.evidence.verify(dirs, inputs, request.as_bytes()) {
+    if let Err(error) = receipt.evidence.verify(&dirs, inputs, request.as_bytes()) {
         errors.push(error);
     }
     receipt.pass =

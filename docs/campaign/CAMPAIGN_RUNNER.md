@@ -364,7 +364,11 @@ presentation evidence, not proof of input or persistent state.
 admission and uses its own checkout for default tools and pack paths. Relative
 arguments still resolve from the caller's working directory. The verifier
 reserves one Godot slot, replays a completed tape once from New Game and checks
-every chapter save at the frame its chapter ended on. `native_tape.gd` takes
+every chapter save at the frame its chapter ended on. Godot is the default.
+For state and save checks without the extension, use the
+[Bevy route backend](#replay-a-campaign-with-bevy).
+
+On Godot, `native_tape.gd` takes
 a checkpoint list (`PSIV_TAPE_CHECKPOINTS`: frame, label, expected save) and
 compares `Runtime::slot_bytes` with each saved chapter the moment the Field has
 consumed that many Session frames; the first mismatch fails the run naming the
@@ -462,6 +466,41 @@ whole route is `#[ignore]`d:
 `cargo test --release --manifest-path rust/Cargo.toml -p psiv-campaign --test
 runner -- --ignored`. Cases that need the pack skip with a
 message when it is absent.
+
+### Replay a campaign with Bevy
+
+On Linux, build the [CPU replay host and verifier](../development/verification.md#verify-bevy-replay)
+from the same checkout. Use a completed `psiv-campaign run` directory with
+its `run.tape`, `report.json` and chapter saves. The CONTINUE command also
+needs the campaign executable that cuts the zero-frame probes.
+
+```bash
+python3 tools/heavy_lock.py run --class build -- \
+  cargo build --locked --manifest-path rust/Cargo.toml -p psiv-campaign
+host="$PWD/bevy/target/debug/psiv-bevy-tape"
+python3 tools/verify_native_route.py --backend bevy --bevy-host "$host" \
+  --run-dir build/r2-route --out build/bevy-route
+python3 tools/verify_native_route.py --backend bevy --bevy-host "$host" \
+  --run-dir build/r2-route --out build/bevy-continue --continue-probes \
+  --campaign-bin "$PWD/rust/target/debug/psiv-campaign"
+```
+
+Each command reserves one `godot` slot for its entire run. Give each a
+fresh `--out`. The continuous replay checks each checkpoint file against
+the corresponding chapter save. If a complete route includes
+`route/slot_1.sram`, it also requires a camp SAVE acknowledgement and
+that exact live file. A prefix selected with `--until-chapter ID` checks
+the selected chapters without requiring a later SAVE.
+
+Keep `summary.json` with `summary.md`, `chapters/` and `native-tape/`.
+For persistence, `continue-summary.json` links to a fresh process for
+each chapter under `continue/`. Each must load the selected save, consume
+zero gameplay frames and produce the same bytes. The verifier checks the
+host, pack and source identities across processes and rechecks the saved
+evidence at the end. A passing chapter cannot override a failed route.
+
+Use `--observations` for state during a continuous replay. Select Godot
+for screenshots, extension checks or memory measurements.
 
 ### Frame-addressed presentation observations
 

@@ -5,6 +5,7 @@
 //! cadence, verdict, snapshot, run-root, observation, and supervision logic
 //! have a single owner.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -15,7 +16,7 @@ use crate::certification::admission::build_pdeathsig_command;
 use crate::certification::display::{spawn_retrying_etxtbsy, status_exit_code};
 use crate::certification::orchestrate::{RunRootGuard, reap_descendants};
 use crate::certification::provenance::publish_cancellable;
-use crate::driver::{ProcessGroupGuard, interruption_reason};
+use crate::driver::{DriverRun, ProcessGroupGuard, interruption_reason};
 use crate::run_root::{BuildProfile, RunRootOptions, create_run_root};
 use crate::tape::evidence::{
     ReplayInput, TapeReceipt, optional_sha256_file, read_json_report, round_elapsed_s,
@@ -72,6 +73,13 @@ pub enum ProbeCutter<'a> {
     Hook(&'a mut dyn FnMut(&Path, &Path) -> Result<(), String>),
 }
 
+fn require_godot_backend(args: &RouteArgs) -> Result<(), RouteError> {
+    if !matches!(args.backend, crate::tape::TapeBackend::Godot) {
+        return Err(RouteError::new("this route API requires the Godot backend"));
+    }
+    Ok(())
+}
+
 fn read_tape_receipt(path: &Path) -> Option<TapeReceipt> {
     let raw = read_json_report(path, None).ok().flatten()?;
     serde_json::from_value::<TapeReceipt>(raw).ok()
@@ -99,6 +107,7 @@ pub fn build_route_tape_args(
     let full_run = loaded.chapters.len() == loaded.chapters_in_run;
 
     let mut tape_args = TapeArgs::new(tape, out.join("native-tape"));
+    tape_args.backend = args.backend.clone();
     tape_args.pack = Some(pack.to_path_buf());
     tape_args.timeout = args.timeout;
     tape_args.checkpoints = Some(checkpoints_path.to_path_buf());
@@ -137,6 +146,45 @@ pub fn build_route_tape_args(
     Ok(tape_args)
 }
 
+pub(super) fn checkpoint_payload(loaded: &LoadedRun) -> Result<String, RouteError> {
+    let mut text = serde_json::to_string_pretty(&checkpoint_list(&loaded.chapters))
+        .map_err(|error| RouteError::new(format!("cannot encode checkpoints.json: {error}")))?;
+    text.push('\n');
+    Ok(text)
+}
+
+pub(super) fn write_chapters(
+    chapters_dir: &Path,
+    receipts: &[ChapterReceipt],
+) -> Result<(), RouteError> {
+    for item in receipts {
+        write_text_atomic(
+            &chapters_dir.join(format!("{}.json", item.label())),
+            &item.to_pretty_json_line()?,
+        )?;
+    }
+    Ok(())
+}
+
+/// Both backends publish the same chapter table. A child process may
+/// not supply a table on the verifier's behalf.
+pub(super) fn write_summary_table(
+    out: &Path,
+    receipts: &[ChapterReceipt],
+) -> Result<String, RouteError> {
+    let path = out.join("summary.md");
+    if path
+        .try_exists()
+        .map_err(|error| RouteError::new(error.to_string()))?
+        || path.is_symlink()
+    {
+        return Err(RouteError::new("unexpected summary.md before publication"));
+    }
+    let table = summary_table(receipts);
+    write_text_atomic(&path, &table)?;
+    Ok(table)
+}
+
 /// Replay a verified campaign route through [`replay_tape`] and write
 /// `checkpoints.json`, `chapters/NN-id.json`, `summary.json`, and `summary.md`.
 pub fn verify_route_replay(
@@ -170,6 +218,7 @@ pub fn verify_route_replay_with_runner<F>(
 where
     F: FnMut(&TapeArgs, &TapeRunConfig) -> Result<TapeOutcome, TapeError>,
 {
+    require_godot_backend(args)?;
     let Some(last) = loaded.chapters.last() else {
         return Err(RouteError::new("route has no chapters to replay"));
     };
@@ -186,13 +235,7 @@ where
         .map(|_| final_pad_save_candidate.as_path());
 
     let checkpoints_path = out.join("checkpoints.json");
-    let checkpoints_payload = {
-        let mut text = serde_json::to_string_pretty(&checkpoint_list(&loaded.chapters))
-            .map_err(|error| RouteError::new(format!("cannot encode checkpoints.json: {error}")))?;
-        text.push('\n');
-        text
-    };
-    write_text_atomic(&checkpoints_path, &checkpoints_payload)?;
+    write_text_atomic(&checkpoints_path, &checkpoint_payload(loaded)?)?;
 
     let tape_args = build_route_tape_args(
         args,
@@ -260,13 +303,7 @@ where
     fs::create_dir_all(&chapters_dir).map_err(|error| {
         RouteError::new(format!("cannot create {}: {error}", chapters_dir.display()))
     })?;
-    for item in &receipts {
-        let payload = item.to_pretty_json_line()?;
-        write_text_atomic(
-            &chapters_dir.join(format!("{}.json", item.label())),
-            &payload,
-        )?;
-    }
+    write_chapters(&chapters_dir, &receipts)?;
 
     let passed =
         interrupted.is_none() && tape_ok && stable && receipts.iter().all(|item| item.matched);
@@ -324,9 +361,8 @@ where
         interrupted,
     };
 
-    let table = summary_table(&receipts);
-    let summary_path = out.join("summary.json");
-    write_text_atomic(&out.join("summary.md"), &table)?;
+    let table = write_summary_table(out, &receipts)?;
+    let summary_path = out.join(super::cli::SUMMARY);
     publish_cancellable(
         &mut summary,
         || interruption_reason(config.tape.cancel.as_deref()),
@@ -362,42 +398,42 @@ pub fn continue_probe_with_hooks<F>(
 where
     F: FnMut(&TapeArgs, &TapeRunConfig) -> Result<TapeOutcome, TapeError>,
 {
+    require_godot_backend(args)?;
     fs::create_dir_all(probe_dir).map_err(|error| {
         RouteError::new(format!("cannot create {}: {error}", probe_dir.display()))
     })?;
     let tape = probe_dir.join("probe.tape");
     let label = chapter.label();
 
-    let input = match cut_probe_tape(cutter, &chapter.save, &tape, timeout, &config.tape) {
-        CutOutcome::Ok => ReplayInput::read(&tape, Some(&chapter.save)).and_then(|input| {
-            if input.frames == 0 && input.source_sha256.as_ref() == Some(&chapter.save_sha256) {
-                Ok(input)
-            } else {
-                Err("expected a zero-frame probe for the verified chapter save".to_owned())
-            }
-        }),
-        CutOutcome::Interrupted(reason) => {
-            return Ok((
-                ContinueProbeResult::StartError {
-                    chapter: label,
-                    pass: false,
-                    error: reason.clone(),
-                },
-                Some(reason),
-            ));
-        }
-        CutOutcome::Failed(error) => Err(error),
+    let cutter_config = CutterConfig {
+        driver: DriverRun {
+            root: &config.tape.repo_root,
+            cancel: config.tape.cancel.as_deref(),
+            pdeathsig_self_exe: config.tape.pdeathsig_self_exe.as_deref(),
+            timeout: Duration::from_secs(timeout.max(1) as u64),
+            timeout_grace: config.tape.timeout_grace,
+            cancel_grace: config.tape.cancel_grace,
+        },
+        env: &config.tape.inherited_env,
     };
-    let input = match input {
+    let input = match cut_probe_tape(cutter, chapter, &tape, &cutter_config) {
         Ok(input) => input,
         Err(error) => {
+            let stop = match &error {
+                TapeError::Interrupted(reason) => Some(reason.clone()),
+                _ => None,
+            };
             return Ok((
                 ContinueProbeResult::StartError {
                     chapter: label,
                     pass: false,
-                    error,
+                    error: match error {
+                        TapeError::Validation(msg)
+                        | TapeError::Runtime(msg)
+                        | TapeError::Interrupted(msg) => msg,
+                    },
                 },
-                None,
+                stop,
             ));
         }
     };
@@ -503,6 +539,7 @@ pub fn run_continue_probes_with_hooks<F>(
 where
     F: FnMut(&TapeArgs, &TapeRunConfig) -> Result<TapeOutcome, TapeError>,
 {
+    require_godot_backend(args)?;
     let chapters = &loaded.chapters;
     let mut rr_opts = RunRootOptions::new(&config.tape.repo_root)
         .with_profile(BuildProfile::Debug)
@@ -593,7 +630,7 @@ where
         interrupted,
     };
 
-    let summary_path = out.join("continue-summary.json");
+    let summary_path = out.join(super::cli::CONTINUE_SUMMARY);
     publish_cancellable(
         &mut summary,
         || interruption_reason(config.tape.cancel.as_deref()),
@@ -607,68 +644,68 @@ where
     })
 }
 
-enum CutOutcome {
-    Ok,
-    Failed(String),
-    Interrupted(String),
+pub(super) struct CutterConfig<'a> {
+    pub(super) driver: DriverRun<'a>,
+    pub(super) env: &'a BTreeMap<String, String>,
 }
 
-fn cut_probe_tape(
+pub(super) fn cut_probe_tape(
     cutter: &mut ProbeCutter<'_>,
-    save: &Path,
+    chapter: &ChapterRecord,
     tape_out: &Path,
-    timeout_secs: i64,
-    tape_config: &TapeRunConfig,
-) -> CutOutcome {
-    if let Some(reason) = interruption_reason(tape_config.cancel.as_deref()) {
-        return CutOutcome::Interrupted(reason);
+    config: &CutterConfig<'_>,
+) -> Result<ReplayInput, TapeError> {
+    if let Some(reason) = interruption_reason(config.driver.cancel) {
+        return Err(TapeError::Interrupted(reason));
     }
     match cutter {
-        ProbeCutter::Hook(hook) => match hook(save, tape_out) {
-            Ok(()) => CutOutcome::Ok,
-            Err(error) => {
-                let trimmed = error.trim();
-                CutOutcome::Failed(if trimmed.is_empty() {
-                    "no probe tape".to_owned()
-                } else {
-                    trimmed.to_owned()
-                })
-            }
-        },
+        ProbeCutter::Hook(hook) => hook(&chapter.save, tape_out).map_err(|error| {
+            let trimmed = error.trim();
+            TapeError::Runtime(if trimmed.is_empty() {
+                "no probe tape".to_owned()
+            } else {
+                trimmed.to_owned()
+            })
+        })?,
         ProbeCutter::Command(campaign_bin) => {
-            run_campaign_cutter(campaign_bin, save, tape_out, timeout_secs, tape_config)
+            run_campaign_cutter(campaign_bin, &chapter.save, tape_out, config)?
         }
     }
+    let input = ReplayInput::read(tape_out, Some(&chapter.save)).map_err(TapeError::Validation)?;
+    if input.frames != 0 || input.source_sha256.as_ref() != Some(&chapter.save_sha256) {
+        return Err(TapeError::Validation(
+            "expected a zero-frame probe for the verified chapter save".to_owned(),
+        ));
+    }
+    Ok(input)
 }
 
 fn run_campaign_cutter(
     campaign_bin: &Path,
     save: &Path,
     tape_out: &Path,
-    timeout_secs: i64,
-    tape_config: &TapeRunConfig,
-) -> CutOutcome {
+    config: &CutterConfig<'_>,
+) -> Result<(), TapeError> {
     // A descendant can inherit the cutter's stderr. A private regular file
     // lets the supervisor finish without waiting for that pipe to close.
     let log_path = tape_out.with_file_name("campaign.log");
     let log = match fs::File::create_new(&log_path) {
         Ok(file) => file,
         Err(error) => {
-            return CutOutcome::Failed(format!("cannot create {}: {error}", log_path.display()));
+            return Err(TapeError::Runtime(format!(
+                "cannot create {}: {error}",
+                log_path.display()
+            )));
         }
     };
-    let mut cmd = build_pdeathsig_command(tape_config.pdeathsig_self_exe.as_deref(), campaign_bin);
-    cmd.env_clear().envs(
-        tape_config
-            .inherited_env
-            .iter()
-            .filter(|(k, _)| !k.starts_with("PSIV_")),
-    );
+    let mut cmd = build_pdeathsig_command(config.driver.pdeathsig_self_exe, campaign_bin);
+    cmd.env_clear()
+        .envs(config.env.iter().filter(|(k, _)| !k.starts_with("PSIV_")));
     cmd.arg("save-probe-tape")
         .arg(save)
         .arg(tape_out)
         .arg("0")
-        .current_dir(&tape_config.repo_root)
+        .current_dir(config.driver.root)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::from(log));
@@ -681,19 +718,22 @@ fn run_campaign_cutter(
     let child = match spawn_retrying_etxtbsy(&mut cmd) {
         Ok(child) => child,
         Err(error) => {
-            return CutOutcome::Failed(format!("cannot start {}: {error}", campaign_bin.display()));
+            return Err(TapeError::Runtime(format!(
+                "cannot start {}: {error}",
+                campaign_bin.display()
+            )));
         }
     };
 
-    let mut guarded = ProcessGroupGuard::new(child, tape_config.cancel_grace);
-    let timeout = Duration::from_secs(timeout_secs.max(1) as u64);
+    let mut guarded = ProcessGroupGuard::new(child, config.driver.cancel_grace);
+    let timeout = config.driver.timeout;
     let started = Instant::now();
     loop {
-        if let Some(reason) = interruption_reason(tape_config.cancel.as_deref()) {
-            let _ = terminate_process_group(guarded.child_mut(), tape_config.cancel_grace);
+        if let Some(reason) = interruption_reason(config.driver.cancel) {
+            let _ = terminate_process_group(guarded.child_mut(), config.driver.cancel_grace);
             guarded.disarm();
             reap_descendants();
-            return CutOutcome::Interrupted(reason);
+            return Err(TapeError::Interrupted(reason));
         }
         match guarded.child_mut().try_wait() {
             Ok(Some(status)) => {
@@ -701,33 +741,37 @@ fn run_campaign_cutter(
                 reap_descendants();
                 let code = status_exit_code(&status);
                 if code == 0 {
-                    return CutOutcome::Ok;
+                    return Ok(());
                 }
                 let mut stderr_bytes = Vec::new();
-                if let Ok(file) = fs::File::open(&log_path) {
+                if let Ok(file) = crate::run_root::open_input(&log_path)
+                    && file.metadata().is_ok_and(|info| info.is_file())
+                {
                     let _ = file.take(64 * 1024).read_to_end(&mut stderr_bytes);
                 }
                 let detail = String::from_utf8_lossy(&stderr_bytes).trim().to_owned();
-                return CutOutcome::Failed(if detail.is_empty() {
+                return Err(TapeError::Runtime(if detail.is_empty() {
                     "no probe tape".to_owned()
                 } else {
                     detail
-                });
+                }));
             }
             Ok(None) => {}
             Err(error) => {
-                let _ = terminate_process_group(guarded.child_mut(), tape_config.cancel_grace);
+                let _ = terminate_process_group(guarded.child_mut(), config.driver.cancel_grace);
                 guarded.disarm();
                 reap_descendants();
-                return CutOutcome::Failed(format!("failed polling probe cutter: {error}"));
+                return Err(TapeError::Runtime(format!(
+                    "failed polling probe cutter: {error}"
+                )));
             }
         }
         let elapsed = started.elapsed();
         if elapsed >= timeout {
-            let _ = terminate_process_group(guarded.child_mut(), tape_config.timeout_grace);
+            let _ = terminate_process_group(guarded.child_mut(), config.driver.timeout_grace);
             guarded.disarm();
             reap_descendants();
-            return CutOutcome::Failed("probe tape cutter timed out".to_owned());
+            return Err(TapeError::Runtime("probe tape cutter timed out".to_owned()));
         }
         std::thread::sleep(timeout.saturating_sub(elapsed).min(CUTTER_POLL_STEP));
     }

@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -25,7 +26,9 @@ use psiv_runtime::tape::{Tape, TapeStart, fnv1a64};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::{ENDPOINT_CELL, ENDPOINT_MAP, HANDOFF_TICK, sh_single_quote, write_executable};
+const DEFAULT_ENDPOINT_MAP: u16 = 0x13;
+const DEFAULT_ENDPOINT_CELL: [u16; 2] = [12, 34];
+const DEFAULT_HANDOFF_TICK: u64 = 120;
 
 const HELPER_ENV: &str = "_BEVY_TEST_HOST_HELPER";
 const CFG_ENV: &str = "_BEVY_TEST_HOST_CFG";
@@ -52,6 +55,16 @@ pub(crate) struct HostBehavior {
     pub report_patch: Option<Map<String, Value>>,
     pub remove_report_keys: Vec<String>,
     pub mutate_paths: Vec<PathBuf>,
+    #[serde(default)]
+    pub write_files: Vec<(PathBuf, Vec<u8>)>,
+    #[serde(default)]
+    pub invocation_log: Option<PathBuf>,
+    #[serde(default)]
+    pub fail_from_save_substring: Option<String>,
+    #[serde(default)]
+    pub report_mismatch_checkpoint: Option<usize>,
+    #[serde(default)]
+    pub omit_checkpoints_from: Option<usize>,
     pub exit_code: i32,
 }
 
@@ -64,8 +77,8 @@ impl Default for HostBehavior {
             symlink_snapshot_target: None,
             write_live_slot: None,
             camp_save_acks: None,
-            endpoint_map: ENDPOINT_MAP,
-            endpoint_cell: ENDPOINT_CELL,
+            endpoint_map: DEFAULT_ENDPOINT_MAP,
+            endpoint_cell: DEFAULT_ENDPOINT_CELL,
             endpoint_scene: false,
             skip_checkpoint_indices: Vec::new(),
             swap_checkpoint: None,
@@ -76,6 +89,11 @@ impl Default for HostBehavior {
             report_patch: None,
             remove_report_keys: Vec::new(),
             mutate_paths: Vec::new(),
+            write_files: Vec::new(),
+            invocation_log: None,
+            fail_from_save_substring: None,
+            report_mismatch_checkpoint: None,
+            omit_checkpoints_from: None,
             exit_code: 0,
         }
     }
@@ -83,6 +101,8 @@ impl Default for HostBehavior {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct HostInvocationRecord {
+    #[serde(default)]
+    pub pid: u32,
     pub argv: Vec<String>,
     pub psiv_env: BTreeMap<String, String>,
     pub display_env: Option<String>,
@@ -163,6 +183,7 @@ pub(crate) fn run_if_requested() {
         .map_or((None, None), |(empty, mode)| (Some(empty), Some(mode)));
 
     let record = HostInvocationRecord {
+        pid: std::process::id(),
         argv: argv.clone(),
         psiv_env,
         display_env,
@@ -177,6 +198,15 @@ pub(crate) fn run_if_requested() {
         serde_json::to_string_pretty(&record).expect("serialize HostInvocationRecord"),
     )
     .expect("write HostInvocationRecord");
+    if let Some(log_path) = &behavior.invocation_log {
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log_path)
+            .expect("open HostInvocationRecord log");
+        let line = serde_json::to_string(&record).expect("serialize HostInvocationRecord line");
+        writeln!(file, "{line}").expect("append HostInvocationRecord line");
+    }
 
     let request_path = request_path.expect("host invoked without --request");
     let out_dir = out_dir.expect("host invoked without --out");
@@ -226,9 +256,32 @@ pub(crate) fn run_if_requested() {
 
     let mut checkpoint_outcomes = Vec::with_capacity(request.checkpoints.len());
     for (index, spec) in request.checkpoints.iter().enumerate() {
+        if let Some(omit_from) = behavior.omit_checkpoints_from
+            && index >= omit_from
+        {
+            break;
+        }
         let expected = fs::read(&spec.expect_save).expect("read checkpoint expect_save");
         let expected_sha = sha256(&expected);
         let cp_path = out_dir.join(format!("checkpoint-{index}.sram"));
+        if behavior.report_mismatch_checkpoint == Some(index) {
+            let wrong = b"mismatched-checkpoint-bytes";
+            if !behavior.skip_checkpoint_indices.contains(&index) {
+                fs::write(&cp_path, wrong).expect("write mismatched checkpoint file");
+            }
+            checkpoint_outcomes.push(CheckpointOutcome {
+                label: spec.label.clone(),
+                frame: spec.frame,
+                elapsed_ms: (index as u64 + 1) * 100,
+                snapshot_bytes: wrong.len(),
+                expected_bytes: expected.len(),
+                snapshot_sha256: sha256(wrong),
+                matched: false,
+                first_differing_byte: Some(44),
+                divergent_snapshot: Some(format!("slot.divergence-{}", spec.label)),
+            });
+            continue;
+        }
         if !behavior.skip_checkpoint_indices.contains(&index) {
             if let Some((sym_idx, target)) = &behavior.symlink_checkpoint
                 && *sym_idx == index
@@ -265,7 +318,7 @@ pub(crate) fn run_if_requested() {
         let mut state = Map::new();
         state.insert("map".to_owned(), json!(behavior.endpoint_map));
         state.insert("cell".to_owned(), json!(behavior.endpoint_cell));
-        state.insert("tick".to_owned(), json!(HANDOFF_TICK + obs.frame));
+        state.insert("tick".to_owned(), json!(DEFAULT_HANDOFF_TICK + obs.frame));
         state.insert("scene_active".to_owned(), json!(behavior.endpoint_scene));
         observation_outcomes.push(ObservationOutcome {
             label: obs.label.clone(),
@@ -280,7 +333,7 @@ pub(crate) fn run_if_requested() {
         .expect_save
         .as_ref()
         .map(|p| fs::read(p).expect("read expect_save"));
-    let snap_bytes = if let Some(custom) = &behavior.snapshot_bytes {
+    let mut snap_bytes = if let Some(custom) = &behavior.snapshot_bytes {
         custom.clone()
     } else if let Some(expected) = &expected_snap_bytes {
         expected.clone()
@@ -289,6 +342,15 @@ pub(crate) fn run_if_requested() {
     } else {
         b"synthetic-default-slot-snapshot!".to_vec()
     };
+    if let Some(needle) = &behavior.fail_from_save_substring
+        && request
+            .from_save
+            .as_deref()
+            .and_then(Path::to_str)
+            .is_some_and(|path| path.contains(needle.as_str()))
+    {
+        snap_bytes = b"mismatched-continue-snapshot".to_vec();
+    }
     let reported_snapshot_len = expected_snap_bytes
         .as_ref()
         .map_or(snap_bytes.len(), Vec::len);
@@ -308,6 +370,9 @@ pub(crate) fn run_if_requested() {
     for path in &behavior.mutate_paths {
         fs::write(path, b"mutated-during-replay").expect("mutate input file during replay");
     }
+    for (path, bytes) in &behavior.write_files {
+        fs::write(path, bytes).expect("write configured host file");
+    }
 
     let (
         first_gameplay_shell_tick,
@@ -319,11 +384,11 @@ pub(crate) fn run_if_requested() {
         (None, None, None, None, None)
     } else {
         (
-            Some(HANDOFF_TICK + 1),
+            Some(DEFAULT_HANDOFF_TICK + 1),
             Some(1),
             tape.pads.first().copied(),
             tape.pads.get((target_frames - 1) as usize).copied(),
-            Some(HANDOFF_TICK + target_frames),
+            Some(DEFAULT_HANDOFF_TICK + target_frames),
         )
     };
 
@@ -359,7 +424,7 @@ pub(crate) fn run_if_requested() {
         source_copied,
         source_bytes,
         title_input_edges: Some(4),
-        title_handoff_shell_tick: Some(HANDOFF_TICK),
+        title_handoff_shell_tick: Some(DEFAULT_HANDOFF_TICK),
         first_gameplay_shell_tick,
         first_gameplay_session_frame,
         first_pad,
@@ -428,4 +493,16 @@ fn inspect_dir(path: &Path) -> Option<(bool, u32)> {
     }
     let empty = fs::read_dir(path).ok()?.next().is_none();
     Some((empty, meta.permissions().mode() & 0o777))
+}
+
+fn sh_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\"'\"'"))
+}
+
+fn write_executable(path: &Path, body: &str) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("create fake host parent dir");
+    }
+    fs::write(path, body).expect("write fake host script");
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod +x fake host");
 }

@@ -18,6 +18,8 @@ mod run_root_common;
 #[path = "../certification/signals/helpers.rs"]
 mod signal_helpers;
 
+mod bevy;
+mod bevy_admission;
 mod cli_and_replay;
 mod continue_probes;
 mod fake_tools;
@@ -202,6 +204,11 @@ pub(crate) fn read_json(path: &Path) -> Value {
         fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
     serde_json::from_str(&text)
         .unwrap_or_else(|e| panic!("invalid JSON at {}: {e}", path.display()))
+}
+
+#[test]
+fn fake_bevy_host_helper() {
+    bevy::run_fake_bevy_host_helper_if_requested();
 }
 
 #[test]

@@ -406,6 +406,8 @@ identities, the files checked and any errors. A requested input drop is
 a negative control and can never certify a run. Keep the default Godot
 backend for viewport captures, memory samples, extension mapping and leak
 checks. The CPU verifier rejects those options before reserving a slot.
+For continuous chapter checks and separate fresh-process CONTINUE probes,
+see [Replay a campaign with Bevy](../campaign/CAMPAIGN_RUNNER.md#replay-a-campaign-with-bevy).
 
 ### Integration candidate
 

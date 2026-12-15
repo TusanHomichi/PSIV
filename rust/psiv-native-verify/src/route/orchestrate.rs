@@ -19,9 +19,9 @@ use crate::certification::orchestrate::{
 };
 use crate::certification::runner::ExitLeakBackend;
 use crate::godot::{GodotEnv, VERSION_FILE, is_executable_file, resolve};
-use crate::tape::TapeRunConfig;
 use crate::tape::evidence::pack_manifest_sha256;
 use crate::tape::runner::resolve_regular_input;
+use crate::tape::{TapeBackend, TapeRunConfig};
 
 use super::chapters::{LoadedRun, load_chapters};
 use super::cli::{ROUTE_USAGE, RouteAction, RouteArgs, parse_route_args};
@@ -71,12 +71,12 @@ enum PreflightError {
     Route(String),
 }
 
-struct PreflightedRoute {
-    run_dir: PathBuf,
-    loaded: LoadedRun,
-    tape: PathBuf,
-    pack: PathBuf,
-    campaign_bin: Option<PathBuf>,
+pub(super) struct PreflightedRoute {
+    pub(super) run_dir: PathBuf,
+    pub(super) loaded: LoadedRun,
+    pub(super) tape: PathBuf,
+    pub(super) pack: PathBuf,
+    pub(super) campaign_bin: Option<PathBuf>,
 }
 
 fn preflight_route(args: &RouteArgs, root: &Path) -> Result<PreflightedRoute, PreflightError> {
@@ -140,13 +140,21 @@ fn preflight_route(args: &RouteArgs, root: &Path) -> Result<PreflightedRoute, Pr
         .unwrap_or_else(|| root.join("runtime-pack"));
     let _ = pack_manifest_sha256(&pack).map_err(|error| PreflightError::Cli(error.to_string()))?;
 
-    Ok(PreflightedRoute {
+    let mut resolved = PreflightedRoute {
         run_dir,
         loaded,
         tape,
         pack,
         campaign_bin,
-    })
+    };
+    if let TapeBackend::Bevy { host } = &args.backend {
+        resolved.pack = resolved
+            .pack
+            .canonicalize()
+            .map_err(|e| PreflightError::Cli(e.to_string()))?;
+        super::bevy::preflight(args, root, host, &resolved).map_err(PreflightError::Cli)?;
+    }
+    Ok(resolved)
 }
 
 fn create_fresh_output_dir(out: &Path) -> Result<(), PreflightError> {
@@ -204,15 +212,21 @@ fn run_outer(args: &RouteArgs, handoff: HandoffMode) -> u8 {
         };
     }
 
-    let godot_env = GodotEnv::from_process();
-    let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
-        Ok(godot) => godot,
-        Err(error) => return refuse_cli(&error.to_string()),
-    };
-    if let Err(error) = validate_optional_backends(&args) {
-        return refuse_cli(&error);
+    let mut extra_env = Vec::new();
+    if args.backend == TapeBackend::Godot {
+        let godot_env = GodotEnv::from_process();
+        let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
+            Ok(godot) => godot,
+            Err(error) => return refuse_cli(&error.to_string()),
+        };
+        if let Err(error) = validate_optional_backends(&args) {
+            return refuse_cli(&error);
+        }
+        extra_env.push((
+            crate::godot::ENV.to_owned(),
+            godot.path().as_os_str().to_os_string(),
+        ));
     }
-
     let gate = match resolve_gate_admission(args.gate_bin.as_deref(), &env) {
         Ok(gate) => gate,
         Err(error) => return refuse_cli(&error),
@@ -226,11 +240,6 @@ fn run_outer(args: &RouteArgs, handoff: HandoffMode) -> u8 {
     }
     let worker_receipt = WorkerReceipt::new(args.summary_path(), |report| report["pass"] == true);
     let inner_args = args.to_internal_route_args(&root);
-    let extra_env = [(
-        crate::godot::ENV.to_owned(),
-        godot.path().as_os_str().to_os_string(),
-    )];
-
     match run_admitted_godot_handoff(
         &gate,
         &self_exe,
@@ -281,6 +290,11 @@ fn run_locked_route(args: &RouteArgs) -> u8 {
         Err(PreflightError::Cli(msg)) => return refuse_cli(&msg),
         Err(PreflightError::Route(msg)) => return refuse_route(&msg),
     };
+    if let TapeBackend::Bevy { host } = &args.backend {
+        let result = super::bevy::run(args, &root, host, &preflighted, &env, cancel.as_deref());
+        reap_descendants();
+        return result.unwrap_or_else(|error| refuse_route(&error));
+    }
     let godot_env = GodotEnv::from_process();
     let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
         Ok(godot) => godot,
@@ -414,18 +428,18 @@ fn refused_replay(error: super::RouteError) -> u8 {
     stopped_signal().map_or_else(|| refuse_route(&error.to_string()), signal_exit_code)
 }
 
-struct RouteReport {
-    header: String,
-    detail: String,
-    pass: bool,
-    interrupted: Option<String>,
+pub(super) struct RouteReport {
+    pub(super) header: String,
+    pub(super) detail: String,
+    pub(super) pass: bool,
+    pub(super) interrupted: Option<String>,
 }
 
 impl RouteReport {
     /// Output can block even after the runner has atomically published its
     /// result. Sample the stop request on both sides of each flush so the
     /// saved verdict and the process status agree.
-    fn finish(
+    pub(super) fn finish(
         self,
         out: &mut impl Write,
         signal: impl Fn() -> Option<u8>,
