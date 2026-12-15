@@ -27,7 +27,7 @@ use super::admission::{
     build_xvfb_config_with_trampoline, ensure_oracle_host_lazy, is_heavy_lock_already_held,
     query_godot_slots, require_executable_path, resolve_explicit_oracle_host,
     resolve_gate_admission, resolve_repo_root, resolve_tool, run_admitted_extension_build,
-    run_admitted_godot_handoff,
+    run_admitted_godot_handoff, verifier_path,
 };
 use super::cli::{
     CERTIFY_USAGE, CertifyAction, CertifyArgs, OracleOption, ProgressMode, parse_certify_args,
@@ -437,8 +437,7 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
         emit_line(args.progress, true, "certify: [build] finished");
         // The launcher may come from a package or another target directory.
         // Re-exec the verifier just built beside the snapshotted extension.
-        let built = root.join("rust/target/debug/psiv-native-verify");
-        let built = built.with_extension(std::env::consts::EXE_EXTENSION);
+        let built = verifier_path(&root);
         match require_executable_path(&built, "built verifier") {
             Ok(path) => path,
             Err(error) => return refuse(&error),

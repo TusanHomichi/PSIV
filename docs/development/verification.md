@@ -14,14 +14,19 @@ together (`psiv-native-verify`, `psiv-exit-leaks`, `psiv-compare`'s
 `psiv-scene-loads`, and `psiv-oracle`, through `tools/rust_helper.py`) under a
 build-class reservation (nested under the gate's exclusive hold), before any
 worker starts, and handing every worker the same four binaries. Cold or stale
-Cargo targets need no manual warm-up. A helper with an identity handshake reuses
-a build that answers with its current inputs; the rest go to one Cargo run,
-which is their freshness check. If only stale handshake executables exist,
-preparation cleans them before rebuilding, since cached Cargo timestamps can
-otherwise retain the stale file. Preparation builds and cleans only in
-`rust-helpers/` under the Cargo target directory, so it never waits on the
-workspace target's lock and keeps workspace test executables safe while the
-gate's Rust lane runs. A prebuilt helper named by its `PSIV_*_BINARY` variable
+Cargo targets need no manual warm-up. For `psiv-native-verify`, the handshake
+checks the SHA-256 of every production input in
+[`build-inputs.txt`](../../rust/psiv-native-verify/build-inputs.txt), including
+linked workspace modules and embedded files. The gate's production input
+audit checks that manifest against the Cargo dependency and Rust module graphs.
+The other helpers go to one Cargo run, which is their freshness check.
+
+Preparation publishes binaries under `rust-helpers/` in the Cargo target
+directory. When a handshake helper needs building, the run starts with empty
+intermediate directories. This prevents a retained dependency with a newer
+timestamp from being linked into a binary that reports the new source hashes.
+The workspace target's lock and test executables remain available to the
+gate's Rust lane. A prebuilt helper named by its `PSIV_*_BINARY` variable
 (`PSIV_NATIVE_VERIFY_BINARY`, `PSIV_EXIT_LEAKS_BINARY`,
 `PSIV_SCENE_LOADS_BINARY`, `PSIV_ORACLE_BINARY`) is used as given and skips its
 build; direct native verification still requires a current artifact
@@ -326,6 +331,17 @@ pair, so a pair that drifts fails that merge rather than the next person to run
 certify ([#269](https://github.com/TusanHomichi/PSIV/issues/269)). Run it alone
 for any change to Godot-visible paths while iterating, and report that apart
 from the gate.
+
+To compare the Rust capture runner with the gate on Linux, build
+[`psiv-native-verify` under the build lock](../DEVELOPMENT.md#memory-verdict-prerequisite)
+and run `rust/target/debug/psiv-native-verify certify --jobs 4` in the
+dev shell with `PSIV_GODOT_SLOTS=4`. Its default build verifies Cargo's
+reported extension and worker paths before handing off to the Godot lock.
+The runner uses the linked reservation code unless an explicit gate helper
+is selected. Each run needs a fresh output directory. Compare the candidate,
+pack and library hashes, then each pair's capture and oracle hashes, region,
+metric, exit status and leak verdict. The two runs have separate timestamps,
+elapsed times and output paths. The gate still runs the Python driver.
 
 An integration candidate is verified as a whole by `psiv-check candidate` on a
 clean tree. Bootstrap `psiv-check` into an isolated target directory under the

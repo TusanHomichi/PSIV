@@ -1,6 +1,10 @@
 //! Tool resolution, `psiv-gate lock` outer admission queries/commands, lazy
 //! oracle host lookup, and the `PR_SET_PDEATHSIG` exec trampoline (`#887`).
 
+mod artifacts;
+
+pub(super) use artifacts::verifier_path;
+
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -454,21 +458,34 @@ pub(crate) fn run_admitted_extension_build(
     root: &Path,
     packages: &[&str],
 ) -> AdmissionOutcome {
-    match gate {
-        GateAdmission::External(gate_bin) => {
-            let mut build_cmd =
-                build_extension_packages_command(gate_bin, cargo_bin, root, packages);
-            match run_supervised_child(&mut build_cmd, gate_bin) {
-                Ok(ChildOutcome::Stopped(sig)) => AdmissionOutcome::Exit(signal_exit_code(sig)),
-                Ok(ChildOutcome::Exited(status)) => AdmissionOutcome::Exit(exit_status_u8(status)),
-                Err(error) => AdmissionOutcome::Refused(error),
-            }
+    let mut command = match gate {
+        GateAdmission::External(bin) => {
+            build_extension_packages_command(bin, cargo_bin, root, packages)
         }
         GateAdmission::InProcess => {
-            let mut cargo_cmd = configure_extension_build(Command::new(cargo_bin), root, packages);
-            run_in_process_reservation(root, "extension", 1, &mut cargo_cmd)
+            configure_extension_build(Command::new(cargo_bin), root, packages)
         }
+    };
+    let report = match artifacts::capture(root, &mut command) {
+        Ok(report) => report,
+        Err(error) => {
+            return AdmissionOutcome::Refused(format!("cannot record Cargo artifacts: {error}"));
+        }
+    };
+    let result = match gate {
+        GateAdmission::External(gate_bin) => match run_supervised_child(&mut command, gate_bin) {
+            Ok(ChildOutcome::Stopped(sig)) => AdmissionOutcome::Exit(signal_exit_code(sig)),
+            Ok(ChildOutcome::Exited(status)) => AdmissionOutcome::Exit(exit_status_u8(status)),
+            Err(error) => AdmissionOutcome::Refused(error),
+        },
+        GateAdmission::InProcess => run_in_process_reservation(root, "extension", 1, &mut command),
+    };
+    if let AdmissionOutcome::Exit(0) = result
+        && let Err(error) = artifacts::verify(report, root, packages)
+    {
+        return AdmissionOutcome::Refused(format!("cannot verify Cargo artifacts: {error}"));
     }
+    result
 }
 
 /// Hand off `self_exe <inner_args...>` under a `godot`-class heavy-lock

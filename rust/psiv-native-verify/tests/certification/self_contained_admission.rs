@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 use psiv_native_verify::certification::GATE_BINARY_ENV;
 use serde_json::Value;
 
+use crate::cargo_artifacts::REPORT;
 use crate::cli::{
     BIN, setup_checkout_with_version, setup_fake_gate, setup_fake_godot, write_executable,
 };
@@ -184,7 +185,7 @@ fn linked_admission_rejects_excess_slots_before_build_and_hands_off_under_godot(
     write_executable(
         &cargo,
         &format!(
-            "#!/bin/sh\nset -eu\n{log}\nln -s \"$WORKER\" rust/target/debug/psiv-native-verify\n"
+            "#!/bin/sh\nset -eu\n{log}\nln -s \"$WORKER\" rust/target/debug/psiv-native-verify\n{REPORT}"
         ),
     );
     write_executable(
@@ -237,6 +238,67 @@ fn linked_admission_rejects_excess_slots_before_build_and_hands_off_under_godot(
     assert_eq!(report["pairs"][0]["pair"], "title");
     assert_eq!(report["pairs"][0]["pass"], false);
     assert_lock_released(&lock);
+}
+
+#[test]
+fn successful_build_cannot_reuse_old_outputs_when_cargo_reports_other_paths() {
+    let checkout = setup_checkout_with_version("certify-diverted-build");
+    let root = checkout.source.canonicalize().unwrap();
+    let lock = checkout.dir.join("heavy.lock");
+    let godot = setup_fake_godot(&checkout.dir, "editor", "4.7.1.stable.official.synthetic");
+    let cargo = checkout.dir.join("bin/cargo");
+    let worker = root.join("rust/target/debug/psiv-native-verify");
+    let ran = checkout.dir.join("stale-worker-ran");
+    write_executable(&worker, "#!/bin/sh\n: > \"$RAN\"\n");
+    assert!(checkout.library.is_file());
+
+    for (name, report) in [
+        ("silent", String::new()),
+        (
+            "other-worker",
+            REPORT.replace("debug/psiv-native-verify", "other/psiv-native-verify"),
+        ),
+        (
+            "other-library",
+            REPORT.replace("debug/libpsiv_godot", "other/libpsiv_godot"),
+        ),
+        (
+            "other-package",
+            REPORT.replace("psiv-godot/Cargo.toml", "other/Cargo.toml"),
+        ),
+        (
+            "incomplete",
+            REPORT.lines().take(4).collect::<Vec<_>>().join("\n"),
+        ),
+    ] {
+        write_executable(&cargo, &format!("#!/bin/sh\nset -eu\n{report}\nexit 0\n"));
+        let receipt = checkout.dir.join(name);
+        let output = isolated_command(Path::new(BIN), &checkout, &godot, &lock, &host_path())
+            .env("RAN", &ran)
+            .args([
+                "certify",
+                "--only",
+                "title",
+                "--no-oracle-regen",
+                "--display",
+                ":41",
+            ])
+            .arg("--root")
+            .arg(&root)
+            .arg("--cargo-bin")
+            .arg(&cargo)
+            .arg("--receipt-dir")
+            .arg(&receipt)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{name}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("Cargo"),
+            "{name}: {output:?}"
+        );
+        assert!(!ran.exists() && !receipt.exists(), "{name}");
+        assert_lock_released(&lock);
+    }
 }
 
 #[test]

@@ -19,6 +19,7 @@ use psiv_native_verify::certification::{
 use psiv_native_verify::godot::VERSION_FILE;
 use serde_json::Value;
 
+use crate::cargo_artifacts::REPORT;
 use crate::run_root_common::Checkout;
 
 pub(crate) const BIN: &str = env!("CARGO_BIN_EXE_psiv-native-verify");
@@ -113,6 +114,7 @@ fn setup_fake_cargo(dir: &Path, log_file: &Path, exit_code: i32) -> PathBuf {
             "#!/bin/sh\nset -eu\n\
              printf '%s\\n' \"$*\" >> '{}'\n\
              ln -s '{BIN}' rust/target/debug/psiv-native-verify\n\
+             {REPORT}\n\
              exit {exit_code}\n",
             log_file.display()
         ),

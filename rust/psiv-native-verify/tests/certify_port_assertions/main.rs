@@ -6,6 +6,8 @@
 //! installed on `PATH`, `PR_SET_PDEATHSIG` armed vs unarmed negative controls,
 //! synthetic executables, and library dependency injection.
 
+#[path = "../support/cargo_artifacts.rs"]
+mod cargo_artifacts;
 mod env_and_cli;
 #[expect(dead_code, reason = "shared run-root test fixture")]
 #[path = "../run_root_common/mod.rs"]

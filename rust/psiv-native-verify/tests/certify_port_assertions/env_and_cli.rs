@@ -18,6 +18,7 @@ use psiv_native_verify::certification::{
 use psiv_native_verify::sha256;
 use serde_json::{Value, json};
 
+use crate::cargo_artifacts::REPORT;
 use crate::run_root_common::Checkout;
 use crate::{
     BIN, env_of, resolve_fake_godot, setup_checkout_with_version, setup_fake_gate,
@@ -226,7 +227,7 @@ fn cli_admission_lock_classes_slot_counts_projects_and_prepare_refusal() {
     write_executable(
         &fake_cargo,
         &format!(
-            "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$*\" >> '{}'\nln -s '{BIN}' rust/target/debug/psiv-native-verify\n",
+            "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$*\" >> '{}'\nln -s '{BIN}' rust/target/debug/psiv-native-verify\n{REPORT}",
             cargo_log_1.display()
         ),
     );
@@ -711,7 +712,7 @@ fn default_build_relinking_self_binary_still_hands_off_to_locked_capture() {
             "#!/bin/sh\nset -eu\n\
              cp '{target}' '{target}.new'\n\
              chmod 755 '{target}.new'\n\
-             mv -f '{target}.new' '{target}'\n",
+             mv -f '{target}.new' '{target}'\n{REPORT}",
             target = copied_bin.display()
         ),
     );

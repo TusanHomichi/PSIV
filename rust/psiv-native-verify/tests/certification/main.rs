@@ -2,6 +2,9 @@
 //!
 //! Hermetic: no Godot, no Xvfb, no oracle host, and no local game assets.
 
+#[cfg(unix)]
+#[path = "../support/cargo_artifacts.rs"]
+mod cargo_artifacts;
 mod cli;
 mod display_and_workers;
 mod execution;
