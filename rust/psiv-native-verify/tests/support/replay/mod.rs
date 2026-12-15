@@ -147,8 +147,12 @@ pub(crate) fn spawn_lock_holder(
     );
 
     ChildCleanupGuard::new(
-        Command::new(real_gate)
-            .args(["lock", "run", "--class", "exclusive", "--"])
+        // Both freshly generated fixtures are shell scripts. Open them as
+        // script inputs so an inherited writer in a concurrent test cannot
+        // make execve fail with ETXTBSY before the waiter even starts.
+        Command::new("/bin/sh")
+            .arg(real_gate)
+            .args(["lock", "run", "--class", "exclusive", "--", "/bin/sh"])
             .arg(&hold_script)
             .env("PSIV_HEAVY_LOCK", lock_file)
             .env_remove(HEAVY_LOCK_HELD_ENV)
