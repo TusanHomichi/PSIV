@@ -34,7 +34,7 @@ pub(super) struct Run {
 }
 
 pub(super) struct Harness {
-    godot: String,
+    godot: PathBuf,
     xvfb: PathBuf,
     scratch: psiv_testkit::TempDir,
 }
@@ -50,21 +50,13 @@ impl Harness {
                 "under a {class}-class heavy-lock holder, which reserved no Godot slot"
             ));
         }
-        let resolved = Command::new("python3")
-            .arg("tools/godot.py")
-            .current_dir(root())
-            .output()
-            .map_err(|error| format!("no python3 to resolve Godot: {error}"))?;
-        if !resolved.status.success() {
-            return Err(format!(
-                "no pinned Godot: {}",
-                String::from_utf8_lossy(&resolved.stderr).trim()
-            ));
-        }
-        let godot = String::from_utf8_lossy(&resolved.stdout).trim().to_owned();
-        if godot.is_empty() || godot.contains('\n') {
-            return Err(format!("tools/godot.py printed no single path: {godot:?}"));
-        }
+        let godot = psiv_native_verify::godot::resolve(
+            &psiv_native_verify::godot::GodotEnv::from_process(),
+            &root().join(psiv_native_verify::godot::VERSION_FILE),
+        )
+        .map_err(|error| format!("no pinned Godot: {error}"))?
+        .path()
+        .to_path_buf();
         let xvfb = std::env::var_os("PATH")
             .iter()
             .flat_map(std::env::split_paths)

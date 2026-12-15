@@ -31,8 +31,9 @@ no digest: every hash that names an image, in the tests and in the pack's
 the file decodes to.
 
 Godot patch releases are taken when they land. A bump changes `.godot-version`
-and runs `python3 tools/godot.py pin`, which takes the downloads' sums from the
-`SHA512-SUMS.txt` the release publishes; a new minor version also moves gdext's
+and runs `python3 tools/godot.py pin`. The Rust command uses `curl` to fetch
+the release's `SHA512-SUMS.txt`. Pass `--sums-file FILE` to check a local
+copy instead. A new minor version also moves gdext's
 `api-4-N` feature in [`rust/psiv-godot/Cargo.toml`](../../rust/psiv-godot/Cargo.toml)
 and `compatibility_minimum` in [`godot/psiv.gdextension`](../../godot/psiv.gdextension)
 to it. The bump is proven by the checks

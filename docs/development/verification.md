@@ -9,11 +9,11 @@ and native comparison rules referenced from
 
 ## Rust helper provisioning
 
-Both gate tiers start the Python suite by provisioning its four Rust helpers
-together (`psiv-native-verify`, `psiv-exit-leaks`, `psiv-compare`'s
+Both gate tiers start the Python suite by provisioning its three Rust helpers
+together (`psiv-native-verify`, `psiv-compare`'s
 `psiv-scene-loads`, and `psiv-oracle`, through `tools/rust_helper.py`) under a
 build-class reservation (nested under the gate's exclusive hold), before any
-worker starts, and handing every worker the same four binaries. Cold or stale
+worker starts, and handing every worker the same three binaries. Cold or stale
 Cargo targets need no manual warm-up. For `psiv-native-verify`, the handshake
 checks the SHA-256 of every production input in
 [`build-inputs.txt`](../../rust/psiv-native-verify/build-inputs.txt), including
@@ -27,7 +27,7 @@ intermediate directories. This prevents a retained dependency with a newer
 timestamp from being linked into a binary that reports the new source hashes.
 The workspace target's lock and test executables remain available to the
 gate's Rust lane. A prebuilt helper named by its `PSIV_*_BINARY` variable
-(`PSIV_NATIVE_VERIFY_BINARY`, `PSIV_EXIT_LEAKS_BINARY`,
+(`PSIV_NATIVE_VERIFY_BINARY`,
 `PSIV_SCENE_LOADS_BINARY`, `PSIV_ORACLE_BINARY`) is used as given and skips its
 build; direct native verification still requires a current artifact
 ([native replay](../campaign/CAMPAIGN_RUNNER.md#native-tape-replay)).

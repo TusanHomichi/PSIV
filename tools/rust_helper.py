@@ -1,9 +1,7 @@
 """The glue between Python tools and the small Rust helpers they run.
 
-Python uses four executables. The native verifier and run-root snapshot
-bridge share `psiv-native-verify` through `tools/native_verifier.py` and
-`tools/godot.py`. The latter also calls the
-exit-leak scanner (`psiv-exit-leaks`). The scene registry reader
+Python uses three executables. The native verification and Godot launchers
+share the Rust verifier through tools/native_verifier.py. The scene registry reader
 (`SCENE_LOADS` here) calls `psiv-compare`'s `psiv-scene-loads` for the
 `scene-scope` data that `oracle/sweep/route_abilities.py` reads.
 `tools/oracle_host.py` calls `psiv-oracle` for headless oracle host builds

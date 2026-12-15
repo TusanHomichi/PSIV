@@ -82,11 +82,11 @@ go to Godot). `python3 tools/godot.py prepare` writes
 checkout in the editor (`run` prepares its own copy). `godot/run.sh` is a local
 convenience launcher with build/launch locking (`rg` and `flock`).
 
-The Rust command `psiv-native-verify godot` is available alongside the
-Python launcher. It prints the resolved executable by default. Its `check`,
-`prepare`, `run` and `exit-leaks` subcommands use the same project and log
-checks. Supply `--root DIR` before the subcommand when running from outside
-the checkout. To test a built extension in the dev shell, use a fresh
+`tools/godot.py` provisions and runs `psiv-native-verify godot`. With no
+arguments the command prints the pinned executable's path. The Python
+entry point selects its own checkout. For a direct Rust invocation from
+outside the checkout, pass `--root DIR` before the subcommand. The
+`exit-leaks` command takes only log paths. To test a built extension in the dev shell, use a fresh
 save directory and settings path under the Godot lock.
 
 ```bash
@@ -368,6 +368,7 @@ The verifier checks an existing binary's embedded source identity before
 reusing it; a stale binary needs the prerequisite again. The same
 `psiv-native-verify` binary serves run-root snapshots and `prepare`, so this
 prerequisite also covers `tests.test_run_root`, `tests.test_godot`, and
-`tools/godot.py` calls under a narrow holder. Standalone tape, route, and
-`tools/godot.py` CLI launchers prepare it before taking their own Godot slot.
+`tools/godot.py` calls under a narrow holder. The tape and route commands
+reserve a Godot slot after provisioning. For a direct `godot run` under a
+narrow lock, provision the verifier before taking the slot.
 Nix checks receive their helper binary as a declared derivation dependency.

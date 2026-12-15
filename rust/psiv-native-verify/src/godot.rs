@@ -1,9 +1,8 @@
 //! Godot version pinning, executable resolution, runtime-env discovery, and
 //! safe run-root command construction.
 //!
-//! Ports the resolver, pin generator, and command-builder surface of
-//! `tools/godot.py` into safe, dependency-light Rust. Run-root creation,
-//! snapshots, and `extension_list.cfg` preparation live in [`crate::run_root`];
+//! The public development launcher delegates to this command. Project
+//! snapshots and extension registration live in [`crate::run_root`].
 //! [`godot_command`] binds directly to [`crate::run_root::RunRoot`] without
 //! duplicating snapshot logic.
 

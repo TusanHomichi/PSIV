@@ -49,7 +49,7 @@ def prepare():
     return rust_helper.provision(ROOT, [HELPER])[HELPER.override]
 
 
-def launch(*command: str, argv=None) -> int:
+def launch(command: str, *subcommands: str, argv=None) -> int:
     """Replace this process with a verifier from the launcher's checkout.
 
     Relative inputs stay relative to the caller. The checkout supplies the
@@ -57,7 +57,11 @@ def launch(*command: str, argv=None) -> int:
     The verifier takes its own reservations after provisioning completes.
     """
     args = list(sys.argv[1:] if argv is None else argv)
-    if not any(arg == "--root" or arg.startswith("--root=") for arg in args):
+    # Forwarded game arguments cannot select the source tree. The standalone
+    # log scanner takes only paths and has no checkout to resolve.
+    options = args[:args.index("--")] if "--" in args else args
+    scan_logs = command == "godot" and options[:1] == ["exit-leaks"]
+    if not scan_logs and not any(arg == "--root" or arg.startswith("--root=") for arg in options):
         args[:0] = ["--root", os.fspath(ROOT)]
     try:
         override = os.environ.get(HELPER.override)
@@ -69,9 +73,10 @@ def launch(*command: str, argv=None) -> int:
             raise ValueError(f"{origin} is not an executable file: {binary}")
         sys.stdout.flush()
         sys.stderr.flush()
-        os.execv(os.fspath(binary), [os.fspath(binary), *command, *args])
+        os.execv(os.fspath(binary), [os.fspath(binary), command, *subcommands, *args])
     except (OSError, ValueError) as error:
-        print(f"psiv-native-verify {' '.join(command)}: {error}", file=sys.stderr)
+        name = " ".join((command, *subcommands))
+        print(f"psiv-native-verify {name}: {error}", file=sys.stderr)
         return 2
 
 

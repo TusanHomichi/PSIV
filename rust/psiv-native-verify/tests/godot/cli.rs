@@ -16,6 +16,16 @@ fn strings(items: &[&str]) -> Vec<String> {
 }
 
 #[test]
+fn the_retired_json_protocol_cannot_prepare_or_change_a_project() {
+    let dir = psiv_testkit::scratch_dir("retired-godot-bridge");
+    std::fs::write(dir.join("project.godot"), "[application]\n").unwrap();
+    let request = serde_json::json!({"operation":"run-root-prepare", "project":dir.path()});
+    let error = psiv_native_verify::exchange(&request).expect_err("the operation was retired");
+    assert_eq!(error.to_string(), "unknown native verification operation");
+    assert!(!dir.join(".godot").exists());
+}
+
+#[test]
 fn parse_godot_args_covers_all_modes_aliases_forwarding_and_errors() {
     assert_eq!(
         parse_godot_args(&strings(&[])),

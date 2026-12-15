@@ -11,9 +11,8 @@
 //! string names at exit" is left out: it prints only under `--verbose`, about
 //! names, not objects.
 //!
-//! The Rust verifiers use this crate directly and the Python verifiers
-//! use its binary through `tools/godot.py`. The census
-//! in tests/census.rs checks both paths.
+//! The native verifier uses this crate for captures and standalone log scans.
+//! The census in tests/census.rs checks the launch sites.
 
 use std::fs;
 use std::io;
