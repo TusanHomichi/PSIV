@@ -401,3 +401,58 @@ fn sigterm_during_initial_identity_hash_never_claims_output_or_launches_host() {
     );
     assert_lock_released(&f.lock_file);
 }
+
+#[test]
+fn sigterm_during_the_git_diff_reaps_the_query_before_unlocking() {
+    let h = BevyRouteHarness::new("route-bevy-stop-git");
+    let f = &h.fixture;
+    let dir = &f.checkout.dir;
+    let bin = dir.join("git-wrapper");
+    fs::create_dir(&bin).unwrap();
+    let ready = ReadyFifo::create(dir.join("git-diff-ready"));
+    let (host, launched) = h.write_host("before-diff", &Default::default());
+    let out = dir.join("cancelled");
+    let mut command = launch(&h, &out, &host);
+    let original = command
+        .get_envs()
+        .find_map(|(key, value)| (key == "PATH").then_some(value).flatten())
+        .expect("harness path");
+    let path =
+        std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(original)))
+            .unwrap();
+    write_executable(
+        &bin.join("git"),
+        &format!(
+            r#"#!/bin/sh
+set -eu
+PATH=${{PATH#*:}}
+export PATH
+if [ "$1" = diff ]; then
+    printf '%s\n' "$$" > {}
+    exec sleep 120
+fi
+exec git "$@"
+"#,
+            sh_single_quote(ready.path().to_str().unwrap())
+        ),
+    );
+    let mut guard = ChildCleanupGuard::new(
+        command
+            .env("PATH", path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let pid = ready
+        .wait_line_or_child_exit(guard.child_mut(), LAUNCH_TIMEOUT)
+        .expect("git diff reached")
+        .parse::<u32>()
+        .unwrap();
+    assert!(is_lock_held(&f.lock_file));
+    interrupt_scan(guard);
+    assert_dead_soon(pid, "git diff");
+    assert!(!launched.exists());
+    assert!(!out.exists());
+    assert_lock_released(&f.lock_file);
+}
