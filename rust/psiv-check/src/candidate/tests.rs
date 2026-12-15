@@ -192,7 +192,7 @@ fn display_command_and_steps_wire_native_binaries_and_overrides() {
     assert_eq!(
         list[0].display_command(),
         format!(
-            "CARGO_BUILD_JOBS=2 CARGO_BUILD_BUILD_DIR='target dir/with spaces' CARGO_TARGET_DIR='target dir/with spaces' cargo build --release --locked --manifest-path rust/Cargo.toml -p psiv-campaign -p psiv-native-verify -p psiv-gate --target-dir '{}' --message-format=json-render-diagnostics",
+            "CARGO_BUILD_JOBS=2 CARGO_BUILD_BUILD_DIR='{0}' CARGO_TARGET_DIR='target dir/with spaces' cargo build --release --locked --manifest-path rust/Cargo.toml -p psiv-campaign -p psiv-native-verify -p psiv-gate --target-dir '{0}' --message-format=json-render-diagnostics",
             target.display()
         )
     );
@@ -235,7 +235,7 @@ fn display_command_and_steps_wire_native_binaries_and_overrides() {
     assert_eq!(
         overridden[0].display_command(),
         format!(
-            "CARGO_BUILD_JOBS=2 CARGO_BUILD_BUILD_DIR=rust/target cargo build --release --locked --manifest-path rust/Cargo.toml -p psiv-campaign --target-dir {} --message-format=json-render-diagnostics",
+            "CARGO_BUILD_JOBS=2 CARGO_BUILD_BUILD_DIR={0} cargo build --release --locked --manifest-path rust/Cargo.toml -p psiv-campaign --target-dir {0} --message-format=json-render-diagnostics",
             Path::new("rust/target").join(&run).display()
         )
     );

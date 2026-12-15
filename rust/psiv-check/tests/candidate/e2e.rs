@@ -286,6 +286,13 @@ if [ "$has_release" -ne 1 ] || [ "$has_locked" -ne 1 ] || [ -z "$target_dir_arg"
   exit 95
 fi
 
+# Both the executable and the workspace objects that produced it belong
+# to this run, even with a shared target or a conflicting caller setting.
+if [ "${CARGO_BUILD_BUILD_DIR:-}" != "$target_dir_arg" ]; then
+  printf 'candidate build used a shared intermediate directory\n' >&2
+  exit 94
+fi
+
 mode="${FAKE_BUILD_MODE:-ok}"
 if [ "$mode" = "signal" ]; then
   kill -TERM $$
@@ -568,6 +575,7 @@ fn e2e_candidate_wraps_only_build_streams_live_wait_honors_target_dir_with_space
             &[
                 ("FAKE_TRACE", trace.to_str().expect("utf8")),
                 ("CARGO_TARGET_DIR", target_rel),
+                ("CARGO_BUILD_BUILD_DIR", "build/shared-objects"),
             ],
         )
         .stdout(Stdio::piped())

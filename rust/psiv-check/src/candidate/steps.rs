@@ -14,8 +14,8 @@ fn target_base(target_dir: Option<&Path>) -> &Path {
         .unwrap_or_else(|| Path::new(DEFAULT_TARGET_DIR))
 }
 
-/// Cargo can reuse intermediates, but every run owns its final programs even
-/// when two worktrees build into the same CARGO_TARGET_DIR.
+/// Reserve both intermediates and final programs for this run. An object
+/// built by another checkout can appear current after a timestamp restore.
 pub(super) fn product_dir(out: &Path, target_dir: Option<&Path>) -> PathBuf {
     target_base(target_dir)
         .join("psiv-candidate")
@@ -98,7 +98,7 @@ pub fn steps(
         (OsString::from("CARGO_BUILD_JOBS"), OsString::from("2")),
         (
             OsString::from("CARGO_BUILD_BUILD_DIR"),
-            target_base(target_dir).as_os_str().to_owned(),
+            target.as_os_str().to_owned(),
         ),
     ];
     let mut build_unset = Vec::new();

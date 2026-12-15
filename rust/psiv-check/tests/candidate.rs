@@ -250,7 +250,7 @@ fn all_steps_pass_in_order_and_only_build_holds_the_heavy_lock() {
         .join(calls[0].log_rel.parent().unwrap().file_name().unwrap());
     assert!(calls[0].env.contains(&(
         OsString::from("CARGO_BUILD_BUILD_DIR"),
-        OsString::from("rust/target")
+        target.as_os_str().to_owned()
     )));
     assert_eq!(
         calls[0].args,
@@ -537,6 +537,10 @@ fn cargo_target_dir_with_spaces_sets_release_binaries_and_build_env() {
     let path = Path::new("custom target/with spaces")
         .join("psiv-candidate")
         .join(calls[0].log_rel.parent().unwrap().file_name().unwrap());
+    assert!(calls[0].env.contains(&(
+        OsString::from("CARGO_BUILD_BUILD_DIR"),
+        path.as_os_str().to_owned()
+    )));
     let target = Some(path.as_path());
     let expected_campaign = candidate::campaign_binary(target);
     let expected_verify = candidate::native_verify_binary(target);

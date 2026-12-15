@@ -449,10 +449,11 @@ It runs six steps in order:
    selects the external gate for this step too.
 6. `psiv-gate gate --wait`, including certification.
 
-The build runs with `--locked`. It reuses intermediates under `CARGO_TARGET_DIR`
-(default `rust/target`) and reserves a fresh `psiv-candidate/<run>/` directory
-there for Cargo’s `--target-dir`. A later build in another worktree can
-replace its own release tools while this candidate keeps its copies. Cargo must
+The build runs with `--locked`. It reserves a fresh `psiv-candidate/<run>/`
+directory under `CARGO_TARGET_DIR` (default `rust/target`) for both Cargo’s
+`--target-dir` and `CARGO_BUILD_BUILD_DIR`. This keeps another worktree’s
+release tools and intermediate objects out of the candidate, even when
+restored source files have older timestamps than those objects. Cargo must
 report the expected executable for every requested package from that
 package’s workspace manifest. If the build fails or reports another path,
 the candidate records unavailable tools and continues with independent
