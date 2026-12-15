@@ -22,8 +22,17 @@ use psiv_runtime::{Button, Pad};
 /// (`Pad::field_input`, in the cartridge's own order), reads the menus' presses
 /// as edges and hands the byte to the dialogue runner, whose presses are its
 /// own edges.
-pub(crate) fn read_pad() -> Pad {
-    let input = Input::singleton();
+pub(crate) fn read_pad(opening_edge: Option<(Button, bool)>) -> Pad {
+    let mut input = Input::singleton();
+    // Exercise the same Godot action as the original opening driver. The
+    // pad below is the only input the harness receives.
+    if let Some((Button::Up, pressed)) = opening_edge {
+        if pressed {
+            input.action_press("ui_up");
+        } else {
+            input.action_release("ui_up");
+        }
+    }
     let mut pad = Pad::NEUTRAL;
     for (action, button) in [
         ("ui_up", Button::Up),

@@ -18,7 +18,14 @@ impl Field {
     /// Steps one unpaused tick through the shared [`HarnessStepper`] and
     /// applies the resulting hook actions, tape counters, and host effects.
     pub(super) fn step_harness_tick(&mut self) -> Option<StepDriver> {
-        let host_pad = input::read_pad();
+        let edge = self
+            .harness
+            .selectors()
+            .opening_input_probe()
+            .ok()
+            .flatten()
+            .and_then(|probe| probe.edge_at(self.presenter.borrow().tick().saturating_add(1)));
+        let host_pad = input::read_pad(edge);
         let trace_input = debug_config::is_one(DebugVar::Input);
         let trace_scene_ticks = debug_config::present(DebugVar::SceneTicks);
         let outcome = {

@@ -19,7 +19,9 @@ use psiv_core::{BattleRngMode, StepFrames};
 use psiv_data::{DataSceneProgram, GameData};
 use psiv_runtime::{BootSessionConfig, SaveStore, Session};
 
-use super::selectors::{CampFixture, DebugVar, LaunchSelectors, RequestedSaveSlot};
+use super::selectors::{
+    CampFixture, DebugVar, LaunchSelectors, OpeningInputConflict, RequestedSaveSlot,
+};
 
 /// Non-selector host inputs for [`boot_session`].
 ///
@@ -99,6 +101,8 @@ pub enum BootError {
     Start(String),
     /// Tier 6 `Session::debug_mount_vehicle` failed.
     VehicleMount { index: u16, error: String },
+    /// Opt-in opening input probe conflicts with the other launch selectors.
+    OpeningInput(OpeningInputConflict),
 }
 
 impl fmt::Display for BootError {
@@ -112,6 +116,9 @@ impl fmt::Display for BootError {
             Self::VehicleMount { index, error } => {
                 write!(formatter, "debug vehicle selector {index} failed: {error}")
             }
+            Self::OpeningInput(conflict) => {
+                write!(formatter, "opening input probe refused: {conflict}")
+            }
         }
     }
 }
@@ -124,6 +131,9 @@ pub fn boot_session(
     selectors: &LaunchSelectors,
     options: &BootOptions<'_>,
 ) -> Result<BootOutcome, BootError> {
+    if let Err(conflict) = selectors.opening_input_probe() {
+        return Err(BootError::OpeningInput(conflict));
+    }
     let config = options.session_config(selectors);
     let (mut session, source, slot_issue) = boot_core_session(data, selectors, &config)?;
     let mounted_vehicle = match selectors.debug_vehicle_index() {

@@ -20,6 +20,7 @@ use psiv_frame::battle::stage::BattleDriver;
 use psiv_frame::display::display_off_colour;
 use psiv_frame::harness::{
     BootOptions, HarnessStepper, LaunchSelectors, ShotSchedule, StepDriver, boot_session,
+    format_debug_state,
 };
 use psiv_frame::presenter::PresentationState;
 
@@ -838,4 +839,83 @@ fn command_window_fixture_failure_cannot_leave_an_invisible_battle_running() {
     assert!(!session.battle_active() && !presenter.battle_active());
     assert_eq!(out.driver, StepDriver::Battle(BattleDriver::Field));
     assert!(presenter.validate_capture(&session).is_ok());
+}
+
+#[test]
+fn opening_input_probe_requires_ordinary_up_at_3344_to_3352_and_tick_3360_state_sees_it() {
+    let base_env = [
+        ("PSIV_DEBUG_TITLE_AUTOSTART", "1"),
+        ("PSIV_DEBUG_AUTOCLOSE_SCENE", "1"),
+        ("PSIV_DEBUG_TITLE_SHOT", "1"),
+    ];
+    let mut probe_env = base_env.to_vec();
+    probe_env.push(("PSIV_DEBUG_OPENING_INPUT", "up"));
+    let probe_selectors = selectors_from(&probe_env, &[]);
+    assert_eq!(
+        probe_selectors.opening_input_probe(),
+        Ok(Some(psiv_frame::harness::OpeningInputProbe::Up))
+    );
+    // A disconnected host must not be rescued by a second Up injection
+    // inside the harness. A missing input is visible in both pad and hooks.
+    let (assets, mut session, mut presenter) = sandbox_host(&probe_selectors, None);
+    let mut disconnected = HarnessStepper::new(probe_selectors.clone(), ShotSchedule::Unset);
+    for _ in 1..3344 {
+        let _ = disconnected.step(&mut session, &mut presenter, &assets, Pad::NEUTRAL);
+    }
+    let missing = disconnected.step(&mut session, &mut presenter, &assets, Pad::NEUTRAL);
+    assert_eq!(missing.tick, 3344);
+    assert_eq!(missing.pad, Some(Pad::NEUTRAL));
+    assert!(
+        missing
+            .hooks
+            .errors
+            .iter()
+            .any(|e| e.contains("opening input"))
+    );
+
+    let (assets, mut session, mut presenter) = sandbox_host(&probe_selectors, None);
+    let probe = probe_selectors.opening_input_probe().unwrap().unwrap();
+    let mut stepper = HarnessStepper::new(probe_selectors, ShotSchedule::Unset);
+    let mut host_pad = Pad::NEUTRAL;
+    for tick in 1..=3359 {
+        if let Some((button, down)) = probe.edge_at(tick) {
+            host_pad = if down {
+                host_pad.with(button)
+            } else {
+                host_pad.without(button)
+            };
+        }
+        let out = stepper.step(&mut session, &mut presenter, &assets, host_pad);
+        assert!(out.hooks.errors.is_empty(), "{:?}", out.hooks.errors);
+        assert_eq!(out.tick, tick);
+        let expected = if (3344..3352).contains(&tick) {
+            Pad::new(Button::Up)
+        } else {
+            Pad::NEUTRAL
+        };
+        assert_eq!(out.pad, Some(expected), "resolved pad at shell tick {tick}");
+    }
+    let report =
+        format_debug_state(&session, &presenter, 3360).expect("field state before tick 3360");
+    let state: serde_json::Value = serde_json::from_str(&report).expect("state JSON");
+    assert_eq!(state["tick"], serde_json::json!(3360));
+    assert_eq!(state["map"], serde_json::json!(16));
+    assert_eq!(state["cell"], serde_json::json!([10, 6]));
+    assert_eq!(state["scene_active"], serde_json::json!(false));
+
+    // Negative control: the same startup without the opt-in probe stays
+    // neutral through the probe window and tick 3360, so the cell does not move.
+    let control_selectors = selectors_from(&base_env, &[]);
+    assert_eq!(control_selectors.opening_input_probe(), Ok(None));
+    let (assets, mut session, mut presenter) = sandbox_host(&control_selectors, None);
+    let mut stepper = HarnessStepper::new(control_selectors, ShotSchedule::Unset);
+    for tick in 1..=3359 {
+        let out = stepper.step(&mut session, &mut presenter, &assets, Pad::NEUTRAL);
+        assert_eq!(out.tick, tick);
+        assert_eq!(out.pad, Some(Pad::NEUTRAL), "control pad at tick {tick}");
+    }
+    let report = format_debug_state(&session, &presenter, 3360)
+        .expect("control field state before tick 3360");
+    let state: serde_json::Value = serde_json::from_str(&report).expect("state JSON");
+    assert_eq!(state["cell"], serde_json::json!([10, 7]));
 }

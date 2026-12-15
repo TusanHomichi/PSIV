@@ -207,6 +207,11 @@ where
     let mut readbacks: usize = 0;
     let mut records: Vec<CaptureEntryReceipt> = Vec::with_capacity(plan.entries.len());
     let mut captured_shots: BTreeSet<PathBuf> = BTreeSet::new();
+    let opening = stepper
+        .selectors()
+        .opening_input_probe()
+        .map_err(|e| e.to_string())?;
+    let mut keys = ButtonInput::<KeyCode>::default();
 
     loop {
         let next_tick = app
@@ -284,7 +289,17 @@ where
             break;
         }
 
-        step_neutral(app, stepper)?;
+        // The capture loop does not run PreUpdate between shots. Keep the
+        // pressed keys across ticks and use the window's normal bindings.
+        if let Some((button, pressed)) = opening.and_then(|probe| probe.edge_at(next_tick)) {
+            let key = crate::keymap::primary_key(button);
+            if pressed {
+                keys.press(key);
+            } else {
+                keys.release(key);
+            }
+        }
+        step_capture(app, stepper, crate::keymap::pad_from_keys(&keys))?;
     }
 
     if captured_shots.len() != plan.entries.len() {
@@ -319,13 +334,17 @@ where
     Ok(receipt)
 }
 
-pub(super) fn step_neutral(app: &mut App, stepper: &mut HarnessStepper) -> Result<(), String> {
+pub(super) fn step_capture(
+    app: &mut App,
+    stepper: &mut HarnessStepper,
+    pad: Pad,
+) -> Result<(), String> {
     // Fast CPU-only simulation/presentation step via HarnessStepper:
     // avoids full Bevy RenderApp / GPU renders across non-capture ticks.
     let outcome = app
         .world_mut()
         .resource_mut::<PsivSessionResource>()
-        .step_harness(stepper, Pad::NEUTRAL);
+        .step_harness(stepper, pad);
     if !outcome.hooks.errors.is_empty() {
         return Err(format!(
             "harness hook error at tick {}: {}",

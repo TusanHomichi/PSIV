@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use bevy::time::{TimePlugin, TimeUpdateStrategy};
 use kit_bevy_host::{AdapterBackend, AdapterDeviceType, AdapterReceipt};
 use psiv_frame::animation::DebugCampReceiptPin;
-use psiv_frame::harness::HarnessStepper;
+use psiv_frame::harness::{HarnessStepper, OpeningInputProbe};
 use psiv_frame::{HEIGHT, WIDTH};
 use serde_json::{Value, json};
 
@@ -434,6 +434,79 @@ fn camp_selector_derives_debug_camp_receipt_pin_and_neutral_style() {
         stepper.render_options().style,
         psiv_frame::display::PresentationStyle::Retail
     );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn opening_probe_conflicts_are_refused_before_capture_side_effects() {
+    let root = unique_temp("opening-probe-conflicts");
+    let receipt_dir = root.join("receipts");
+    make_private_dir(&receipt_dir);
+    let canonical_dir = fs::canonicalize(&receipt_dir).unwrap();
+    let save_dir = canonical_dir.join("opening-saves");
+    make_private_dir(&save_dir);
+    let shot_path = canonical_dir.join("opening-t3360.png");
+    let state_path = canonical_dir.join("opening-t3360.json");
+    let schedule_path = canonical_dir.join("opening-schedule.json");
+    fs::write(
+        &schedule_path,
+        serde_json::to_vec_pretty(&json!([{
+            "tick": 3360,
+            "shot": shot_path.to_str().unwrap(),
+            "state": state_path.to_str().unwrap(),
+        }]))
+        .unwrap(),
+    )
+    .unwrap();
+    let base_env = |extra: &[(&str, &str)]| {
+        let mut env = BTreeMap::new();
+        env.insert(
+            "PSIV_RUNTIME_PACK".into(),
+            default_sandbox_pack().into_os_string(),
+        );
+        env.insert("PSIV_SAVE_DIR".into(), save_dir.clone().into_os_string());
+        env.insert(
+            "PSIV_DEBUG_SHOT_SCHEDULE".into(),
+            schedule_path.clone().into_os_string(),
+        );
+        env.insert("PSIV_DEBUG_TITLE_SHOT".into(), "1".into());
+        env.insert("PSIV_DEBUG_TITLE_AUTOSTART".into(), "1".into());
+        env.insert("PSIV_DEBUG_AUTOCLOSE_SCENE".into(), "1".into());
+        for &(key, value) in extra {
+            env.insert(key.to_owned(), OsString::from(value));
+        }
+        env
+    };
+    let receipt_path = canonical_dir.join("opening-receipt.json");
+    let valid = base_env(&[("PSIV_DEBUG_OPENING_INPUT", "up")]);
+    let plan = CapturePlan::prepare(&receipt_path, env_lookup_from(&valid))
+        .expect("valid opening probe capture plan");
+    assert_eq!(
+        plan.selectors.opening_input_probe(),
+        Ok(Some(OpeningInputProbe::Up))
+    );
+
+    let mut invalid = base_env(&[]);
+    invalid.insert("PSIV_DEBUG_OPENING_INPUT".into(), "sideways".into());
+    let error = CapturePlan::prepare(&receipt_path, env_lookup_from(&invalid)).unwrap_err();
+    assert!(error.contains("opening input probe refused"), "{error}");
+
+    let mut missing_autostart = base_env(&[("PSIV_DEBUG_OPENING_INPUT", "up")]);
+    missing_autostart.remove("PSIV_DEBUG_TITLE_AUTOSTART");
+    let error =
+        CapturePlan::prepare(&receipt_path, env_lookup_from(&missing_autostart)).unwrap_err();
+    assert!(error.contains("PSIV_DEBUG_TITLE_AUTOSTART"), "{error}");
+
+    let retail_pace = base_env(&[
+        ("PSIV_DEBUG_OPENING_INPUT", "up"),
+        ("PSIV_DEBUG_RETAIL_PACE", "1"),
+    ]);
+    let error = CapturePlan::prepare(&receipt_path, env_lookup_from(&retail_pace)).unwrap_err();
+    assert!(error.contains("PSIV_DEBUG_RETAIL_PACE"), "{error}");
+
+    assert!(!receipt_path.exists());
+    assert!(!shot_path.exists());
+    assert!(!state_path.exists());
     fs::remove_dir_all(&root).unwrap();
 }
 
