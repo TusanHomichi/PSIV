@@ -494,8 +494,6 @@ fn the_synthetic_mapping_survives_a_late_first_inspection() {
     use psiv_native_verify::tape::{
         evidence::mapped_extension_in_process_tree, replay_tape_with_probe,
     };
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    use rustix::process::{Pid, PidfdFlags, pidfd_open};
 
     let fixture = TapeFixture::new("tape-late-inspect");
     let ready = fixture.checkout.dir.join("ready");
@@ -513,11 +511,8 @@ fn the_synthetic_mapping_survives_a_late_first_inspection() {
                 &ready,
                 LAUNCH_TIMEOUT
             ));
-            let pid = Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
-            let process = pidfd_open(pid, PidfdFlags::empty()).unwrap();
-            let mut fds = [PollFd::new(&process, PollFlags::IN)];
-            let delay = Timespec::try_from(Duration::from_millis(500)).unwrap();
-            poll(&mut fds, Some(&delay)).unwrap();
+            // Simulate a descheduled reader regardless of when the driver exits.
+            std::thread::sleep(Duration::from_millis(500));
         }
         mapped_extension_in_process_tree(pid, library)
     })

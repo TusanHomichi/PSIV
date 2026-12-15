@@ -126,7 +126,8 @@ fn collect_output(child: &mut Child, timeout: Duration) -> Output {
     use rustix::process::{PidfdFlags, pidfd_open};
     use std::os::fd::AsFd;
 
-    let deadline = Instant::now() + timeout;
+    let mut deadline = Instant::now() + timeout;
+    let mut timed_out = false;
     drop(child.stdin.take());
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -140,15 +141,18 @@ fn collect_output(child: &mut Child, timeout: Duration) -> Output {
         streams.push((stream.as_fd(), &mut err));
     }
     let pid = Pid::from_raw(i32::try_from(child.id()).unwrap()).unwrap();
-    let process = child
-        .try_wait()
-        .unwrap()
-        .is_none()
-        .then(|| pidfd_open(pid, PidfdFlags::empty()).expect("open test child pidfd"));
+    // A pidfd can wake poll on exit even when descendants hold a pipe open.
+    // Older kernels and restricted builders may only support try_wait.
+    let process = if child.try_wait().unwrap().is_none() {
+        pidfd_open(pid, PidfdFlags::empty()).ok()
+    } else {
+        None
+    };
     let mut buffer = [0; 8192];
     loop {
         let status = child.try_wait().expect("poll test child");
-        if let Some(status) = status
+        if !timed_out
+            && let Some(status) = status
             && streams.is_empty()
         {
             return Output {
@@ -158,14 +162,16 @@ fn collect_output(child: &mut Child, timeout: Duration) -> Output {
             };
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
+        if remaining.is_zero() || (timed_out && status.is_some()) {
             if status.is_none() {
-                // Let the gate forward TERM and reap the supervised group
-                // before escalating. The original deadline already failed.
-                let _ = kill_process(pid, Signal::TERM);
-                let mut exit = [PollFd::new(process.as_ref().unwrap(), PollFlags::IN)];
-                let grace = Timespec::try_from(Duration::from_secs(8)).unwrap();
-                let _ = poll(&mut exit, Some(&grace));
+                if !timed_out {
+                    // Drain while the gate forwards TERM and reaps its group.
+                    // Exiting during this grace period still fails the test.
+                    timed_out = true;
+                    let _ = kill_process(pid, Signal::TERM);
+                    deadline = Instant::now() + Duration::from_secs(8);
+                    continue;
+                }
                 let _ = child.kill();
                 let _ = child.wait();
             }
@@ -179,10 +185,15 @@ fn collect_output(child: &mut Child, timeout: Duration) -> Output {
             .iter()
             .map(|(fd, _)| PollFd::from_borrowed_fd(*fd, PollFlags::IN))
             .collect();
-        if status.is_none() {
-            fds.push(PollFd::new(process.as_ref().unwrap(), PollFlags::IN));
-        }
-        let wait = Timespec::try_from(remaining).unwrap();
+        let wait = match (status, &process) {
+            (None, Some(process)) => {
+                fds.push(PollFd::new(process, PollFlags::IN));
+                remaining
+            }
+            (None, None) => remaining.min(Duration::from_millis(20)),
+            (Some(_), _) => remaining,
+        };
+        let wait = Timespec::try_from(wait).unwrap();
         match poll(&mut fds, Some(&wait)) {
             Err(Errno::INTR) => continue,
             Err(error) => panic!("poll test child: {error}"),
