@@ -86,6 +86,14 @@ terminating signal number. A missing command exits 127 and other failures to
 start the command exit 126. If the log cannot be opened, `run` exits 1 without
 starting the command.
 
+On Linux, `run` remembers the first SIGTERM, SIGINT or SIGHUP. A queued
+command leaves the queue without starting. A running command receives the
+same signal and has five seconds to finish writing its results. The lock
+stays held until the command exits and the supervisor has reaped all its
+descendants, including detached processes. Remaining descendants receive
+SIGTERM and have two seconds before SIGKILL. A stopped run exits with 128
+plus the first signal number, even when cleanup exits successfully.
+
 An exclusive holder excludes every shared holder and they exclude it. Under the
 host's budget, a cargo run, two Godot runs, and a Python suite fit together
 (12 units); a second cargo run then waits (19), and two cargo runs fit with one

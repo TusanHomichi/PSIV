@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 mod budget;
+mod cancellation;
 mod cli;
 mod harness;
 mod helper;

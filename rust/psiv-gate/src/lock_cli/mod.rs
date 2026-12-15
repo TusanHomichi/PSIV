@@ -13,7 +13,7 @@ use psiv_gate::reservation::{GateLock, Reservation, budget, cap, check_parent, p
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
 fn usage() {
     eprintln!("usage: psiv-gate lock [--gate | status | slots | check-parent]");
@@ -71,11 +71,15 @@ fn dispatch(action: Action<'_>) -> Result<u8, String> {
         }
         Action::CheckParent => check_parent(&paths.heavy)?,
         Action::Run { options, argv, log } => {
-            let acquired = Reservation::obtain_for_command(&paths.heavy, options)?;
-            return Ok(acquired.run(argv, log.as_deref()).unwrap_or_else(|e| {
-                eprintln!("psiv-gate lock: {e}");
-                1
-            }));
+            psiv_gate::supervise::install().map_err(|error| error.to_string())?;
+            let (program, args) = argv.split_first().ok_or("missing command")?;
+            return Reservation::run_configured_command(
+                &paths.heavy,
+                options,
+                Command::new(program).args(args),
+                log.as_deref(),
+                &mut io::stderr(),
+            );
         }
         Action::Acquire {
             options,
