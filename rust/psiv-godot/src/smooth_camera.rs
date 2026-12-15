@@ -174,9 +174,9 @@ impl Field {
             .as_ref()
             .is_some_and(|ui| ui.bind().is_open())
             || self.pause_ui.as_ref().is_some_and(|ui| ui.bind().is_open())
-            || self.destination.as_ref().is_some_and(|d| d.is_visible())
-            || self.world_map.as_ref().is_some_and(|w| w.is_visible())
-            || self.job_board.as_ref().is_some_and(|j| j.is_visible())
+            || psiv_frame::camp::DestinationState::from_session(session).is_visible()
+            || session.world_map_view().is_some()
+            || psiv_frame::camp::job_board_visible(session.job_board_view())
         {
             return false;
         }

@@ -370,6 +370,7 @@ impl Field {
             (ctx.plan.mask_world_w, ctx.plan.mask_world_h)
         };
         self.ensure_field_canvas_covers(center, aperture);
+        self.place_window_plane();
     }
 
     /// Applies current graphics settings to Camera2D zoom, world-space framing
@@ -390,6 +391,7 @@ impl Field {
                 post_process.bind_mut().disable();
             }
             self.sync_field_canvas_viewport();
+            self.place_window_plane();
             return;
         }
         let ctx = self.resolve_presentation_viewport();
@@ -461,10 +463,12 @@ impl Field {
         if !ctx.plan.mask_enabled || ctx.letterbox_on {
             self.hide_viewport_mask();
             self.sync_field_canvas_viewport();
+            self.place_window_plane();
             return;
         }
         self.sync_viewport_mask_at(center, ctx.viewport_size, ctx.plan);
         self.sync_field_canvas_viewport();
+        self.place_window_plane();
     }
 
     fn is_full_field_presentation(&self) -> bool {

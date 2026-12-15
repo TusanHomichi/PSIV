@@ -17,10 +17,9 @@ use crate::animation::{AnimatedField, FieldAnimation};
 use crate::camp::{DestinationPicture, DestinationState, job_board_visible};
 use crate::display::{CoverPlane, display_off_colour};
 use crate::frame::{Frame, HEIGHT, WIDTH};
-use crate::surface::{Sheet, Surface};
-use crate::window::{
-    GUILD_CLOSED_LINE, GUILD_DONE_LINE, Quad, WINDOW_LINE, WindowLine, rasterize, unlit_line,
-};
+use crate::surface::Sheet;
+use crate::window::{Quad, WindowLine, unlit_line};
+use crate::window_plane::{WindowLayer, guild_layers, rasterize_recolored_quads};
 
 use super::{CampAssets, Renderer, Unsupported, above_windows, refuse_unsupported};
 
@@ -391,7 +390,7 @@ pub(super) fn render_shop(
         None => None,
     };
     let quads = camp.chrome.shop(view, portrait.as_ref());
-    let line = renderer.window_line(WINDOW_LINE, session.runtime().cram(), None);
+    let line = renderer.window_line(WindowLayer::Shop.line(), session.runtime().cram(), None);
     composite_quads(&mut frame, &quads, line.as_ref(), "shop")?;
     Ok(frame)
 }
@@ -421,13 +420,8 @@ pub(super) fn render_job_board(
         )));
     }
     let cram = runtime.cram();
-    // Exact `JobBoardScreen::layers()` child order: Window (line 2),
-    // Done (line 1), Closed (line 3).
-    for (layer_quads, cram_line, label) in [
-        (&quads.window, WINDOW_LINE, "guild board window"),
-        (&quads.done, GUILD_DONE_LINE, "guild board done rows"),
-        (&quads.closed, GUILD_CLOSED_LINE, "guild board closed rows"),
-    ] {
+    for (layer, layer_quads, label) in guild_layers(&quads) {
+        let cram_line = layer.line();
         let line = renderer.window_line(cram_line, cram, unlit_line(cram_line, Some(guild)));
         composite_quads(&mut frame, layer_quads, line.as_ref(), label)?;
     }
@@ -503,7 +497,7 @@ pub(super) fn render_destination_page(
     let mut frame = frame_from_opaque_rgba(&pixels, "destination background")?;
     validate_destination_windows(menu, Some(view), arrival)?;
     let quads = camp.chrome.destination(menu, Some(view), arrival);
-    let line = renderer.window_line(WINDOW_LINE, runtime.cram(), None);
+    let line = renderer.window_line(WindowLayer::Destination.line(), runtime.cram(), None);
     composite_quads(&mut frame, &quads, line.as_ref(), "destination")?;
     Ok(frame)
 }
@@ -525,7 +519,7 @@ pub(super) fn render_destination_arrival(
         .ok_or_else(|| Unsupported::Art("ship destination menu data missing".into()))?;
     validate_destination_windows(menu, None, Some(name))?;
     let quads = camp.chrome.destination(menu, None, Some(name));
-    let line = renderer.window_line(WINDOW_LINE, runtime.cram(), None);
+    let line = renderer.window_line(WindowLayer::Destination.line(), runtime.cram(), None);
     composite_quads(&mut frame, &quads, line.as_ref(), "destination arrival")?;
     Ok(frame)
 }
@@ -541,7 +535,7 @@ pub(super) fn render_world_map(
     let plane = crate::overview::world_map(view, Some(&picture));
     let mut frame = frame_from_opaque_rgba(plane.rgba(), "world map")?;
     let quads = camp.chrome.world_label(view);
-    let line = renderer.window_line(WINDOW_LINE, session.runtime().cram(), None);
+    let line = renderer.window_line(WindowLayer::WorldMap.line(), session.runtime().cram(), None);
     composite_quads(&mut frame, &quads, line.as_ref(), "world map label")?;
     Ok(frame)
 }
@@ -571,7 +565,7 @@ pub(super) fn render_camp(
         }
     }
     let quads = camp.menu.draw_list(view, &camp.chrome);
-    let line = renderer.window_line(WINDOW_LINE, session.runtime().cram(), None);
+    let line = renderer.window_line(WindowLayer::Camp.line(), session.runtime().cram(), None);
     composite_quads(&mut frame, &quads, line.as_ref(), "camp")?;
     Ok(frame)
 }
@@ -598,8 +592,9 @@ pub(super) fn frame_from_opaque_rgba(pixels: &[u8], label: &str) -> Result<Frame
     Ok(frame)
 }
 
-/// Rasterizes `quads` into a transparent window plane and composites opaque
-/// pixels onto `frame` through `line`.
+/// Rasterizes `quads` into a transparent window plane through the shared
+/// [`crate::window_plane::rasterize_recolored_quads`] helper and composites
+/// opaque pixels onto `frame`.
 fn composite_quads(
     frame: &mut Frame,
     quads: &[Quad],
@@ -609,30 +604,18 @@ fn composite_quads(
     if quads.is_empty() {
         return Ok(());
     }
-    let mut plane = Surface::default();
-    rasterize(quads, &mut plane).map_err(|(src, dest)| {
-        Unsupported::Art(format!("{label} blit {src} at {dest} leaves its sheet"))
-    })?;
-    composite_window(frame, &plane, line)
+    let plane = rasterize_recolored_quads(quads, line, label)?;
+    composite_window(frame, &plane)
 }
 
-/// Composites a transparent window [`Surface`] onto `frame` using Godot's
-/// [`WindowLine`] colour rule: transparent pixels preserve the field and its
-/// coverage, opaque pixels write recoloured pixels and cover them, and partial
-/// alpha is refused rather than guessed.
-fn composite_window(
-    frame: &mut Frame,
-    plane: &Surface,
-    line: Option<&WindowLine>,
-) -> Result<(), Unsupported> {
+/// Composites a recoloured transparent window [`Surface`] onto `frame`:
+/// transparent pixels preserve the field and its coverage, opaque pixels write
+/// and cover them, and partial alpha is refused rather than guessed.
+fn composite_window(frame: &mut Frame, plane: &crate::surface::Surface) -> Result<(), Unsupported> {
     for (at, &[r, g, b, alpha]) in plane.rgba().as_chunks::<4>().0.iter().enumerate() {
         match alpha {
             0 => continue,
-            255 => {
-                let rgb = [r, g, b];
-                let colour = line.map_or(rgb, |line| line.recolor(rgb));
-                frame.put((at % WIDTH) as i32, (at / WIDTH) as i32, colour);
-            }
+            255 => frame.put((at % WIDTH) as i32, (at / WIDTH) as i32, [r, g, b]),
             _ => {
                 return Err(Unsupported::Art(format!(
                     "translucent pixel (alpha {alpha}) on the window plane"

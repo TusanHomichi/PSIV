@@ -81,26 +81,10 @@ pub(crate) fn place_frame_bars(
 
 impl Field {
     /// The top-left of the retail surface the camera centres, in world
-    /// pixels: where the modal screens (camp, shop, job board, destination,
-    /// world map) put themselves.
+    /// pixels: where the shared `z = 1000` window plane puts itself.
     pub(crate) fn surface_top_left(&self) -> Option<Vector2> {
         let camera = self.camera.as_ref()?;
         Some(camera.get_position() - super::retail_surface::SURFACE / 2.0)
-    }
-
-    /// Hands the window this frame's runtime view. The runtime owns the
-    /// window's state; the node owns its pixels.
-    pub(super) fn sync_dialogue_view(&mut self) {
-        // The field's visibility mask still applies when its window keeps a
-        // page. Syncing that page must not reopen a node the battle hid.
-        let view = if self.battle_field_visibility.is_some() {
-            None
-        } else {
-            self.runtime().and_then(|rt| rt.dialogue_view())
-        };
-        if let Some(window) = self.dialogue.as_mut() {
-            window.bind_mut().set_view(view);
-        }
     }
 
     /// Cinema mode: letterbox bars over the world, under the dialogue box.

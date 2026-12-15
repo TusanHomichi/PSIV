@@ -20,6 +20,7 @@ fn fixture(caster_status: u8, tp: u16) -> Option<Runtime> {
         ])
         .pos_px(768, 304)
         .build_with(|game| {
+            crate::session::mark_opening_complete(game).unwrap();
             for (id, hp, max, status) in [
                 (0, 10, 400, caster_status),
                 (2, 0, 101, 5),
@@ -110,6 +111,19 @@ fn field_techniques_use_learned_order_confirmation_costs_and_caster_mental() {
         CampUseResult::NoEffect { .. }
     ));
     assert_eq!(rt.game().roster().get(CharId(6)).unwrap().status, 0x40);
+    // The native driver boots this exact slot. Opening Piata's initial
+    // dialogue on the first field tick would block the Camp input.
+    let bytes = rt.slot_bytes(0).expect("ability fixture encodes");
+    let mut resumed = crate::Session::start(crate::test_pack::game_data())
+        .from_slot_bytes(&bytes, 0)
+        .expect("ability fixture reloads");
+    resumed.frame(crate::Pad::NEUTRAL);
+    resumed.frame(crate::Pad::new(crate::Button::Camp));
+    assert!(
+        resumed.camp_view().is_some(),
+        "ability fixture must accept Camp on reload"
+    );
+
     if let Some(dir) = std::env::var_os("PSIV_CAMP_ABILITY_SAVE_DIR") {
         rt.save_slot(Path::new(&dir), 0).unwrap();
     }

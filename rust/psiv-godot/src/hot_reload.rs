@@ -416,8 +416,6 @@ impl Field {
             resolved_save.notice,
         );
         let set = new_session.runtime().dialogue_pack().clone();
-        let ship_menu = new_session.runtime().data().ship_menu().cloned();
-        let guild = new_session.runtime().data().guild().cloned();
         let credits_assets = new_session.runtime().data().ending_credits().cloned();
 
         self.pack_assets = PackAssets::new(mod_boot.overlay);
@@ -430,35 +428,7 @@ impl Field {
             );
         }
 
-        if let Some(dialogue) = self.dialogue.as_mut() {
-            dialogue.bind_mut().configure(&self.pack_assets, &set);
-        }
-        let menu_chrome = crate::camp::load_chrome(&self.pack_assets, &set).map(Rc::new);
-        if let Some(shop) = self.shop.as_mut() {
-            shop.bind_mut()
-                .configure(&self.pack_assets, menu_chrome.clone());
-            shop.bind_mut().sync(None);
-        }
-        if let Some(destination) = self.destination.as_mut() {
-            destination
-                .bind_mut()
-                .configure(&self.pack_assets, menu_chrome.clone(), ship_menu);
-            destination.bind_mut().sync(None, None);
-        }
-        if let Some(world_map) = self.world_map.as_mut() {
-            world_map
-                .bind_mut()
-                .configure(&self.pack_assets, menu_chrome.clone());
-            world_map.bind_mut().sync(None);
-        }
-        if let Some(job_board) = self.job_board.as_mut() {
-            job_board.bind_mut().configure(menu_chrome.clone(), guild);
-            job_board.bind_mut().sync(None, None);
-        }
-        if let Some(camp) = self.camp_menu.as_mut() {
-            camp.bind_mut().configure(&self.pack_assets, menu_chrome);
-            camp.bind_mut().sync(None);
-        }
+        self.window_plane.configure(&self.pack_assets, &set);
         if let Some(battle_screen) = self.battle_screen.as_mut() {
             battle_screen.bind_mut().hide_display();
         }
@@ -503,6 +473,7 @@ impl Field {
         let _ = self.hot_reload.sync_watch_roots(&watch_roots);
 
         self.sync_cram_gpu(true);
+        self.sync_window_plane();
         self.sync_cutscene_layer(true, false, true);
         self.sync_transition();
 

@@ -132,25 +132,7 @@ impl Field {
         }
 
         if !effects.title_restored {
-            match effects.mode {
-                FrameMode::Field | FrameMode::Battle => {
-                    self.present_shop();
-                    self.present_destination();
-                    self.present_world_map();
-                    self.present_job_board();
-                    self.sync_dialogue_view();
-                }
-                FrameMode::Shop
-                | FrameMode::Camp
-                | FrameMode::Destination
-                | FrameMode::WorldMap => {
-                    self.present_shop();
-                    self.present_camp();
-                    self.present_destination();
-                    self.present_world_map();
-                }
-                FrameMode::Title | FrameMode::GameOver => {}
-            }
+            self.sync_window_plane();
         }
 
         if effects.field_sampled {

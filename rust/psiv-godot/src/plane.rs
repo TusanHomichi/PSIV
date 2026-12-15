@@ -1,6 +1,6 @@
 //! The display boundary for transparent 320x224 software planes. Keep
 //! native image decoding for mod formats and reuse the GPU texture.
-use godot::classes::{Image, ImageTexture, Node2D, image::Format};
+use godot::classes::{Image, ImageTexture, image::Format};
 use godot::prelude::*;
 use psiv_frame::surface::{Sheet, Surface};
 use psiv_frame::window::{Quad, rasterize};
@@ -47,6 +47,11 @@ pub(crate) struct PlaneTexture {
 }
 
 impl PlaneTexture {
+    /// Current reusable GPU texture, if one has been uploaded.
+    pub(crate) fn texture(&self) -> Option<&Gd<ImageTexture>> {
+        self.texture.as_ref()
+    }
+
     /// Marks any previously uploaded GPU texture stale so the next `Ready`
     /// status uploads fresh pixels even if the plane reports `changed: false`.
     pub(crate) fn invalidate(&mut self) {
@@ -105,10 +110,3 @@ impl MenuTexture {
 
 /// Shared field-window z-index: above field actors and sprites, below screen transitions.
 pub(crate) const OVERLAY_Z_INDEX: i32 = 1000;
-
-/// Configures an overlay window node's z-layer and initial hidden state.
-pub(crate) fn init_overlay_node(node: &mut Node2D) {
-    node.set_z_index(OVERLAY_Z_INDEX);
-    node.set_z_as_relative(false);
-    node.set_visible(false);
-}

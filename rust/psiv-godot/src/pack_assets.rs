@@ -84,11 +84,6 @@ impl PackAssets {
         let path = self.resolve_path(rel_path)?;
         Image::load_from_file(&GString::from(path.to_string_lossy().as_ref()))
     }
-
-    /// Loads `dialogue/menu_font.png` from the overlay.
-    pub(crate) fn load_menu_font_image(&self) -> Option<Gd<Image>> {
-        self.load_image("dialogue/menu_font.png")
-    }
 }
 
 #[cfg(test)]

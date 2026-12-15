@@ -2,7 +2,7 @@
 
 | Event | Retail bytes | Pointer | Data |
 |---|---|---|---|
-| `$0066` `Event_HuntersGuild` | `$0718E6..$071D73` code, `$071D74..$071E55` tables and names | `EventPtrs[$66]` at `$05A2B4 + $198` | `hunters_guild.rs`, `HUNTERS_GUILD` (56 ops); the list window in `session/job_board.rs` and `psiv-godot/src/job_board.rs`; `guild/guild.json` in the pack |
+| `$0066` `Event_HuntersGuild` | `$0718E6..$071D73` code, `$071D74..$071E55` tables and names | `EventPtrs[$66]` at `$05A2B4 + $198` | `hunters_guild.rs`, `HUNTERS_GUILD` (56 ops); the list window in `session/job_board.rs`, `psiv-frame/src/window_plane.rs`, and `psiv-godot/src/window_plane.rs`; `guild/guild.json` in the pack |
 
 - **Trigger:** interaction area `$09` on `HuntersGuild` (`$057`), the cell in front of the
   counter (29, 25): the leader stands at (29, 26) facing up (`Interaction_EventIndexes`).
@@ -76,9 +76,8 @@ and 7 open with `$FA $D9`, and those rows refuse before their offer once `$D9` i
 swaps in `GuildText_ListingPending`, and it or `closed` writes `$E000`, so a closed job keeps its name
 in the same colour. A row's colour is its palette line: line 2 is the window font's own, and lines 1
 and 3 are `HuntersGuild`'s map palette. Index 15 of each is the font's face: white, red and yellow.
-The shell draws each row's glyphs through its line's window material (`job_board.rs`,
-[Drawing the CRAM](SCENE_PRESENTATION.md#drawing-the-cram)), so the rows follow the live CRAM, and the
-pack's colour lines are what they show while no live palette is known.
+The [window plane](SCENE_PRESENTATION.md#drawing-the-cram) recolours each row's glyphs
+through its own CRAM line. Until the live palette is available, the rows use the pack's colours.
 
 **The cursor.** `Win_UpdateCursorUpDown` wraps at seven. A press ends `.selectjobloop` before the cursor
 moves. `Window_Option_Index_2` keeps its row across a refusal or a NO, and the routine zeroes it on the

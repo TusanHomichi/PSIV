@@ -13,9 +13,8 @@
 //! 8. `z = 560`: `TextPlaneRenderer` (`RunText2` cells; in-flight captions stay
 //!    refused while lower flight planes are unmodelled)
 //! 9. `z = 600`: `CoverPlane::Scene` (`GameStart`, `SceneFadeIn`, `SceneFadeOut`)
-//! 10. `z = 1000`: Field overlays (`DialogueWindow` -> `ShopWindow` ->
-//!     `DestinationScreen` -> `WorldMapScreen` -> `JobBoardScreen` ->
-//!     `CampMenu` -> poison flash)
+//! 10. `z = 1000`: `WindowPlane` (dialogue, shop, destination, world map,
+//!     guild board and camp), then poison flash
 //! 11. `z = 1001`: `display_off` (`CRAM[0]` when `cram.live && !cram.display`)
 //! 12. `z = 1100`: `CoverPlane::AboveWindows` (`Band`, `Screen`)
 //!

@@ -1,7 +1,6 @@
 //! Decoded sprite strips for the software field layer ([`crate::field`]).
 //!
-//! Shares `psiv-godot`'s (`view.rs`, `cram_art.rs`, `cutscene/manifest.rs`)
-//! strip loading and fallback rules:
+//! Both the live field canvas and the software renderer use these rules.
 //! - Non-indexed 8-bit PNGs (colour types 0, 2, 4 or 6, honoring `tRNS`) decode
 //!   via [`rgba_from_png`] to baked straight-alpha RGBA8 ([`Sheet`]) and always
 //!   draw their baked colours, independent of live CRAM (`is_baked_png`).
@@ -344,9 +343,7 @@ fn first_index_past_sprite_line(picture: &Indexed) -> Option<u8> {
         .find_map(|(&index, &opaque)| (opaque && index > 15).then_some(index))
 }
 
-/// Decodes one 8-bit non-interlaced strip PNG using `psiv-godot`'s
-/// live-indexed vs baked-RGBA rules, reusing [`Indexed::from_png`] and
-/// [`rgba_from_png`].
+/// Decodes an 8-bit, non-interlaced strip as live indices or baked RGBA.
 pub(super) fn decode_strip_picture(
     path: &str,
     data: &[u8],

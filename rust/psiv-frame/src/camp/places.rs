@@ -10,8 +10,7 @@ use psiv_core::JobColour;
 use psiv_data::{GuildBoard, ShipMenu, ShipPalette};
 use psiv_runtime::{DestinationPhase, DestinationView, JobBoardView, Session, WorldMapView};
 
-/// The session's active destination screen state, shared between the Godot
-/// bridge (`DestinationScreen`) and the software field compositor.
+/// Destination state shared by the live window plane and the field compositor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DestinationState<'a> {
     /// Active destination menu view and its planetary picture key.
@@ -36,15 +35,14 @@ impl<'a> DestinationState<'a> {
         Self { page, arrival }
     }
 
-    /// Whether `DestinationScreen` is visible on this frame.
+    /// Whether the menu or the landing label is visible on this frame.
     #[must_use]
     pub const fn is_visible(self) -> bool {
         self.page.is_some() || self.arrival.is_some()
     }
 }
 
-/// Whether `JobBoardScreen` is visible on this frame: hidden before
-/// `Window_Draw` uploads its first columns.
+/// The guild board becomes visible when `Window_Draw` uploads its first columns.
 #[must_use]
 pub fn job_board_visible(view: Option<&JobBoardView>) -> bool {
     view.is_some_and(|view| view.columns > 0)
