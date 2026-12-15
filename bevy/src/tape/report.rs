@@ -14,10 +14,13 @@
 //! Publishes `checkpoint-{index}.sram` (zero-based, per ordered checkpoint),
 //! `slot_1.snapshot.sram`, and strict portable `native.json`
 //! (`psiv_data::tape_replay::TapeReplayReport`) via atomic non-replacing
-//! writes. Never emits Godot-only RSS or rendered capture fields.
+//! writes. Explicit capture requests also publish paused live-plane PNGs.
 
+mod shots;
 #[cfg(test)]
 mod tests;
+
+use shots::Shots;
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -56,14 +59,14 @@ const NATIVE_REPORT_FILE: &str = "native.json";
 const SNAPSHOT_FILE: &str = "slot_1.snapshot.sram";
 
 /// Validates `--request`, `--out`, and the current process environment, runs
-/// the CPU-only scheduled Bevy tape replay, and publishes `native.json`,
+/// the scheduled Bevy tape replay, and publishes `native.json`,
 /// `slot_1.snapshot.sram`, and per-checkpoint `checkpoint-{index}.sram`.
 ///
 /// # Errors
 ///
 /// Fails closed with zero writes on invalid environment, path-boundary,
 /// request-schema, tape, checkpoint, or observation preflight checks (including
-/// any requested graphics capture). On replay, checkpoint, or final-snapshot
+/// any conflicting observation filenames). On replay, checkpoint, or final-snapshot
 /// mismatches, preserves actual bytes and publishes a failing `native.json`
 /// before returning `Err`.
 pub fn run_tape_replay_from_env(
@@ -117,6 +120,7 @@ struct ReplayRequestPlan {
 }
 
 struct ReplayJournal {
+    shots: Option<Shots>,
     next_checkpoint: usize,
     next_observation: usize,
     checkpoints: Vec<CheckpointOutcome>,
@@ -130,6 +134,7 @@ struct ReplayJournal {
 impl ReplayJournal {
     fn new(checkpoint_cap: usize, observation_cap: usize) -> Self {
         Self {
+            shots: None,
             next_checkpoint: 0,
             next_observation: 0,
             checkpoints: Vec::with_capacity(checkpoint_cap),
@@ -326,9 +331,12 @@ fn execute_request_plan(
     ));
     let run_result = run_tape_replay_detailed(
         sequencer,
-        &plan.watch_frames,
+        super::Watches {
+            frames: &plan.watch_frames,
+            observations: &plan.observations,
+        },
         inputs,
-        |cp| handle_watch_frame(plan, &mut journal.borrow_mut(), cp),
+        |cp, pixels| handle_watch_frame(plan, &mut journal.borrow_mut(), cp, pixels),
         |fin| handle_finish(plan, &mut journal.borrow_mut(), fin),
     );
     let journal = journal.into_inner();
@@ -341,6 +349,10 @@ fn execute_request_plan(
         });
     }
 
+    plan.out_boundary.verify_private_dir("--out")?;
+    if let Some(shots) = &journal.shots {
+        shots.verify(&journal.observations)?;
+    }
     match run_result {
         Ok(outcome) => {
             let report = build_report(
@@ -389,6 +401,7 @@ fn handle_watch_frame(
     plan: &ReplayRequestPlan,
     journal: &mut ReplayJournal,
     cp: &TapeCheckpoint<'_>,
+    pixels: Option<&super::graphics::Readback>,
 ) -> Result<(), String> {
     let mut handled = false;
 
@@ -442,13 +455,22 @@ fn handle_watch_frame(
         while let Some(obs_req) = plan.observations.get(journal.next_observation)
             && obs_req.frame == cp.frame
         {
-            journal.observations.push(ObservationOutcome {
+            let mut row = ObservationOutcome {
                 label: obs_req.label.clone(),
                 frame: cp.frame,
                 state: state.clone(),
                 capture: None,
                 capture_file_sha256: None,
-            });
+            };
+            if obs_req.capture == Some(true) {
+                let pixels = pixels.ok_or("no readback for rendered observation")?;
+                let shots = match &mut journal.shots {
+                    Some(shots) => shots,
+                    None => journal.shots.insert(Shots::start(plan, pixels)?),
+                };
+                shots.write(&mut row, cp.shell_tick, pixels)?;
+            }
+            journal.observations.push(row);
             journal.next_observation += 1;
         }
     }
@@ -553,6 +575,7 @@ fn validate_observations(
         return Ok(Vec::new());
     }
     validate_observation_requests(&requests).map_err(|e| format!("invalid observations: {e}"))?;
+    let mut names = BTreeSet::new();
     for obs in &requests {
         if obs.frame > expected_frames {
             return Err(format!(
@@ -560,9 +583,9 @@ fn validate_observations(
                 obs.label, obs.frame
             ));
         }
-        if obs.capture == Some(true) {
+        if obs.capture == Some(true) && !names.insert(obs.label.to_ascii_lowercase()) {
             return Err(format!(
-                "observation {:?} requested graphics capture, which is unsupported by CPU-only replay host",
+                "observation {:?} collides with another graphics capture",
                 obs.label
             ));
         }
@@ -650,6 +673,7 @@ fn build_report(
         checkpoints_declared,
         checkpoints,
         observations,
+        graphics: journal.shots.map(Shots::into_receipt),
         dropped_pad_at: summary.dropped_pad_at,
     }
 }

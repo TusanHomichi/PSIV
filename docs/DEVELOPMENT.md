@@ -227,8 +227,19 @@ CONTINUE from a copied save, ordinary camp SAVE, chapter checkpoints and
 state observations. Frame 1 consumes pad byte 0. The output directory holds
 `native.json`, one `checkpoint-N.sram` per reached checkpoint (starting at 0)
 and the final `slot_1.snapshot.sram` when available. A mismatch fails the
-command and preserves the actual checkpoint bytes. For viewport captures
-or memory measurements, use the [native replay driver](campaign/CAMPAIGN_RUNNER.md).
+command and preserves the actual checkpoint bytes.
+
+To capture an observation, set `"capture":true` on its request and use
+the same software Vulkan setup as for [scheduled captures](development/verification.md#compare-bevy-captures).
+The separate display reads the live planes **after** the requested input,
+before replay applies the next one. Labels at the same frame share a single
+320×224 RGB readback. Each gets its own `observations/<label>.png`. The
+`graphics` record in `native.json` identifies the adapter, readback count,
+completed ticks and RGB hashes. Observation rows pin the PNG file hashes.
+Without capture requests the app needs no graphics device. Use the
+[native replay driver](campaign/CAMPAIGN_RUNNER.md) for Godot viewport
+captures and memory measurements.
+
 For an independent check of the report and saved files, run the
 [Bevy tape verifier](development/verification.md#verify-bevy-replay).
 

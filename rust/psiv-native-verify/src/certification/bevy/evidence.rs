@@ -14,7 +14,7 @@ use psiv_data::capture::DebugState;
 use super::{
     BEVY_BACKEND_NAME, BEVY_LIVE_PLANES_PATH, BevyHostReceipt, ExecutionError, LaunchGroup,
     RETAIL_HEIGHT, RETAIL_WIDTH, ScheduleEntry, ValidatedBevyCapture, ValidatedBevyReceipt,
-    ensure_direct_child, path_utf8, validate_adapter, validate_sha256_hex,
+    ensure_direct_child, path_utf8, validate_sha256_hex,
 };
 
 // A linked development worktree has a shared build directory. Resolve
@@ -370,7 +370,7 @@ pub(crate) fn read_host_receipt(body: &[u8], scan: Scan<'_>) -> Result<BevyHostR
             parsed.backend, parsed.path
         ));
     }
-    validate_adapter(&parsed.adapter)?;
+    parsed.adapter.validate_software_vulkan()?;
     Ok(parsed)
 }
 

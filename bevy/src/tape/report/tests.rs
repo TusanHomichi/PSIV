@@ -620,7 +620,7 @@ fn negative_preflight_refusals_leave_out_and_save_dirs_untouched() {
     );
     assert!(dir_is_empty(&out_dir));
 
-    // 4. Graphics capture requested in observation -> refused before any writes.
+    // 4. Case-insensitive PNG filename collision -> refused before any writes.
     let gfx_req = root.join("gfx-obs.json");
     write_request(
         &gfx_req,
@@ -632,15 +632,22 @@ fn negative_preflight_refusals_leave_out_and_save_dirs_untouched() {
             drop_pad_at: None,
             require_save_slot: None,
             checkpoints: Vec::new(),
-            observations: vec![ObservationRequest {
-                frame: 1,
-                label: "wants_png".to_owned(),
-                capture: Some(true),
-            }],
+            observations: vec![
+                ObservationRequest {
+                    frame: 1,
+                    label: "wants_png".to_owned(),
+                    capture: Some(true),
+                },
+                ObservationRequest {
+                    frame: 2,
+                    label: "WANTS_PNG".to_owned(),
+                    capture: Some(true),
+                },
+            ],
         },
     );
     let gfx_err = run_tape_replay_request(&gfx_req, &out_dir, make_env(&pack, &save_dir, None))
-        .expect_err("graphics capture observation must be rejected");
+        .expect_err("graphics capture collision must be rejected");
     assert!(gfx_err.contains("graphics capture"), "got: {gfx_err}");
     assert!(dir_is_empty(&out_dir) && dir_is_empty(&save_dir));
 

@@ -1,3 +1,5 @@
+mod graphics;
+
 use super::*;
 use serde_json::json;
 
@@ -90,6 +92,7 @@ fn passing_report() -> (TapeReplayReport, ReplayReportExpectation) {
             capture: None,
             capture_file_sha256: None,
         }]),
+        graphics: None,
         dropped_pad_at: None,
     };
     let expectation = ReplayReportExpectation {
@@ -255,6 +258,7 @@ fn zero_frame_save_probe_contract_accepts_clean_probe_and_rejects_gameplay_leaka
         checkpoints_declared: None,
         checkpoints: None,
         observations: None,
+        graphics: None,
         dropped_pad_at: None,
     };
     let expected = ReplayReportExpectation {

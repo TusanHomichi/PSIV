@@ -54,6 +54,7 @@ mod game_data;
 mod guild;
 mod hex;
 mod ids;
+mod json_objects;
 mod manifest;
 mod map;
 pub mod mods;

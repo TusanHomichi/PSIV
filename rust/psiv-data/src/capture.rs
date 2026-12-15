@@ -163,11 +163,61 @@ pub const BEVY_BACKEND_NAME: &str = "bevy";
 /// The host rendered the live game planes into a viewport.
 pub const BEVY_LIVE_PLANES_PATH: &str = "live_planes";
 
-/// One result in schedule order. A title has an explicit null state path.
+/// Required Vulkan graphics backend token in the Bevy host adapter receipt.
+pub const BEVY_REQUIRED_ADAPTER_BACKEND: &str = "Vulkan";
+
+/// Required software CPU adapter device type token in the Bevy host receipt.
+pub const BEVY_REQUIRED_ADAPTER_DEVICE_TYPE: &str = "Cpu";
+
+/// Strict `adapter` object reported by the coordinated Bevy host receipt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
+pub struct BevyAdapterReceipt {
+    /// Adapter name supplied by the device driver.
+    pub name: String,
+    /// Graphics API selected by the host.
+    pub backend: String,
+    /// Device class reported by the graphics API.
+    pub device_type: String,
+    /// Driver name when available.
+    #[serde(default)]
+    pub driver: String,
+    /// Driver version and additional details when available.
+    #[serde(default)]
+    pub driver_info: String,
+}
+
+impl BevyAdapterReceipt {
+    /// Check the identity and rendering policy used for deterministic readbacks.
+    pub fn validate_software_vulkan(&self) -> Result<(), String> {
+        if self.name.trim().is_empty()
+            || [&self.name, &self.driver, &self.driver_info]
+                .into_iter()
+                .any(|value| value.chars().any(char::is_control))
+        {
+            return Err("missing or invalid Bevy adapter or driver identity".to_owned());
+        }
+        if self.backend != BEVY_REQUIRED_ADAPTER_BACKEND {
+            return Err(format!(
+                "Bevy host adapter.backend {:?} != {:?}",
+                self.backend, BEVY_REQUIRED_ADAPTER_BACKEND
+            ));
+        }
+        if self.device_type != BEVY_REQUIRED_ADAPTER_DEVICE_TYPE {
+            return Err(format!(
+                "Bevy host adapter.device_type {:?} != {:?}",
+                self.device_type, BEVY_REQUIRED_ADAPTER_DEVICE_TYPE
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// One result in request order. A title has an explicit null state path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct CaptureEntryReceipt {
-    /// Requested pre-step tick for a schedule, or completed tick for an ending phase.
+    /// Requested pre-step tick for a schedule, or completed tick for an ending phase or tape observation.
     pub tick: u64,
     /// Path to the published PNG.
     pub shot: String,
@@ -195,7 +245,7 @@ fn present_save<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Capture
 /// Completed capture group. The adapter type stays local to the host or
 /// verifier so reading an observation requires no graphics dependency.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct CaptureReceipt<A> {
     /// Renderer used for the entire group.
     pub backend: String,
@@ -216,3 +266,5 @@ pub struct CaptureReceipt<A> {
     /// One viewport readback per distinct requested tick.
     pub readbacks: u64,
 }
+
+crate::json_objects::json_objects!(BevyAdapterReceipt, CaptureEntryReceipt, CaptureReceipt<A>);

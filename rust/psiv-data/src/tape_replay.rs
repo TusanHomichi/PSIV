@@ -5,8 +5,7 @@
 //! chapter checkpoints, frame-addressed observations, and non-RSS `native.json`
 //! replay reports.
 //!
-//! Godot-only lifetime/RSS fields (`rss_samples`, `rss_probes`, rendered
-//! `capture`) and `/proc`/run-root provenance stay outside this module so
+//! Godot-only lifetime/RSS fields and run-root provenance stay outside this module so
 //! portable hosts cannot emit or forge Godot-specific claims.
 
 use std::collections::BTreeSet;
@@ -15,36 +14,9 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-// Serde's derived struct decoder also accepts positional arrays. Replay
-// evidence requires named fields at every level. Route only map input to the
-// derive, preserving its duplicate, unknown and missing field diagnostics.
-macro_rules! json_objects {
-    ($($record:ident),+ $(,)?) => {$(
-        impl Serialize for $record {
-            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                $record::serialize(self, serializer)
-            }
-        }
-
-        impl<'de> Deserialize<'de> for $record {
-            fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
-                struct Object;
-                impl<'de> serde::de::Visitor<'de> for Object {
-                    type Value = $record;
-
-                    fn expecting(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                        out.write_str(concat!(stringify!($record), " object"))
-                    }
-
-                    fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-                        $record::deserialize(serde::de::value::MapAccessDeserializer::new(map))
-                    }
-                }
-                input.deserialize_map(Object)
-            }
-        }
-    )+};
-}
+mod graphics;
+use crate::capture::{BevyAdapterReceipt, CaptureReceipt};
+use crate::json_objects::json_objects;
 
 json_objects!(
     TapeReplayRequest,
@@ -75,7 +47,7 @@ pub struct TapeReplayRequest {
     pub require_save_slot: Option<usize>,
     /// Ordered snapshots taken immediately after their numbered frames.
     pub checkpoints: Vec<CheckpointSpec>,
-    /// State observations. A CPU host refuses requests for rendered images.
+    /// State observations with an optional image at the same completed frame.
     pub observations: Vec<ObservationRequest>,
 }
 
@@ -265,7 +237,7 @@ pub struct ReplayEndpoint {
 
 /// Strict, non-RSS `native.json` wire contract emitted by portable replay hosts.
 ///
-/// Godot-only fields (`rss_samples`, `rss_probes`, rendered `capture`) are
+/// Godot-only fields (`rss_samples`, `rss_probes`) are
 /// intentionally omitted and rejected by `#[serde(deny_unknown_fields)]`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", deny_unknown_fields)]
@@ -351,6 +323,9 @@ pub struct TapeReplayReport {
     /// Recorded frame-addressed observations in request order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observations: Option<Vec<ObservationOutcome>>,
+    /// Live-plane readbacks for capture requests only, in observation order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graphics: Option<CaptureReceipt<BevyAdapterReceipt>>,
     /// Negative-control pad index overridden to `0x00` when `--drop-pad-at` fired.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dropped_pad_at: Option<u64>,
@@ -463,6 +438,7 @@ impl TapeReplayReport {
         self.validate_save_and_endpoint(expected)?;
         self.validate_checkpoints(expected, target_frames)?;
         self.validate_observations(expected, target_frames)?;
+        self.validate_graphics()?;
         Ok(())
     }
 

@@ -44,14 +44,10 @@ use super::types::{validate_clone_env_entry, validate_sha256_hex};
 pub const BEVY_HOST_ENV: &str = "PSIV_BEVY_HOST";
 
 pub use psiv_data::capture::{
-    BEVY_BACKEND_NAME, BEVY_LIVE_PLANES_PATH, CaptureEntryReceipt as BevyCaptureReceipt,
+    BEVY_BACKEND_NAME, BEVY_LIVE_PLANES_PATH, BEVY_REQUIRED_ADAPTER_BACKEND,
+    BEVY_REQUIRED_ADAPTER_DEVICE_TYPE, BevyAdapterReceipt,
+    CaptureEntryReceipt as BevyCaptureReceipt,
 };
-
-/// Required Vulkan graphics backend token in the Bevy host adapter receipt.
-pub const BEVY_REQUIRED_ADAPTER_BACKEND: &str = "Vulkan";
-
-/// Required software CPU adapter device type token in the Bevy host receipt.
-pub const BEVY_REQUIRED_ADAPTER_DEVICE_TYPE: &str = "Cpu";
 
 /// Remove display selection and all inherited PSIV and WGPU variables.
 /// The caller may still select the software Vulkan driver through the loader.
@@ -97,19 +93,6 @@ impl fmt::Display for CaptureBackendKind {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.as_str())
     }
-}
-
-/// Strict `adapter` object reported by the coordinated Bevy host receipt.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BevyAdapterReceipt {
-    pub name: String,
-    pub backend: String,
-    pub device_type: String,
-    #[serde(default)]
-    pub driver: String,
-    #[serde(default)]
-    pub driver_info: String,
 }
 
 /// Correlate a completed group with the software adapter used by this run.
@@ -550,29 +533,6 @@ pub(crate) fn capture_bevy_launch_group_with_supervision(
             })
         }
     }
-}
-
-fn validate_adapter(adapter: &BevyAdapterReceipt) -> Result<(), String> {
-    if adapter.name.trim().is_empty()
-        || [&adapter.name, &adapter.driver, &adapter.driver_info]
-            .into_iter()
-            .any(|value| value.chars().any(char::is_control))
-    {
-        return Err("missing or invalid Bevy adapter or driver identity".to_owned());
-    }
-    if adapter.backend != BEVY_REQUIRED_ADAPTER_BACKEND {
-        return Err(format!(
-            "Bevy host adapter.backend {:?} != {:?}",
-            adapter.backend, BEVY_REQUIRED_ADAPTER_BACKEND
-        ));
-    }
-    if adapter.device_type != BEVY_REQUIRED_ADAPTER_DEVICE_TYPE {
-        return Err(format!(
-            "Bevy host adapter.device_type {:?} != {:?}",
-            adapter.device_type, BEVY_REQUIRED_ADAPTER_DEVICE_TYPE
-        ));
-    }
-    Ok(())
 }
 
 fn ensure_direct_child(dir: &Path, path: &Path, label: &str) -> Result<(), String> {

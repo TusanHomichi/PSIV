@@ -13,6 +13,9 @@ use psiv_bevy_preview::isolation::{hash_directory_tree, set_dir_private_mode, sh
 use psiv_frame::{HEIGHT, WIDTH};
 use serde_json::{Value, json};
 
+#[path = "capture_cli/tape.rs"]
+mod tape;
+
 fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_psiv-bevy-capture")
 }

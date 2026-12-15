@@ -1,0 +1,123 @@
+//! Optional live-planes display for completed gameplay frames. The input
+//! app owns the only stepper, including while the display borrows its session.
+
+use std::collections::BTreeSet;
+
+use bevy::prelude::App;
+use kit_bevy_host::{AdapterPolicy, OffscreenDriver};
+use psiv_data::capture::BevyAdapterReceipt;
+use psiv_data::tape_replay::ObservationRequest;
+use psiv_frame::{HEIGHT, WIDTH};
+
+use crate::bevy_host::{HostTelemetry, collect_telemetry};
+use crate::controls::assert_flat_telemetry;
+use crate::isolation::sha256_hex;
+use crate::live_planes::{
+    live_plane_textures_ready, prepare_live_planes_driver, sync_live_planes_in_world,
+};
+use crate::session_host::{DisplayPath, PsivSessionResource, display_app, read_sim_clock};
+
+pub(super) struct Readback {
+    pub(super) adapter: BevyAdapterReceipt,
+    pub(super) png: Vec<u8>,
+    pub(super) rgb_sha256: String,
+}
+
+pub(super) struct Display {
+    app: App,
+    driver: OffscreenDriver,
+    adapter: BevyAdapterReceipt,
+    base: HostTelemetry,
+    frames: BTreeSet<u64>,
+}
+
+impl Display {
+    pub(super) fn prepare(
+        session: PsivSessionResource,
+        observations: &[ObservationRequest],
+    ) -> Result<(PsivSessionResource, Option<Self>), String> {
+        let frames: BTreeSet<_> = observations
+            .iter()
+            .filter(|o| o.capture == Some(true))
+            .map(|o| o.frame)
+            .collect();
+        if frames.is_empty() {
+            return Ok((session, None));
+        }
+        let diagnostics = session.battle_art_diagnostics();
+        if !diagnostics.is_empty() {
+            return Err(diagnostics.join("; "));
+        }
+        // Warm up the live planes at title boot, with no simulation systems
+        // installed. Later renders run only for distinct requested frames.
+        let mut app = display_app(session, DisplayPath::LivePlanes)?;
+        let clock = read_sim_clock(app.world());
+        let mut driver = OffscreenDriver::finish_app(&mut app).map_err(|e| e.to_string())?;
+        prepare_live_planes_driver(&mut app, &mut driver)?;
+        if clock != read_sim_clock(app.world()) {
+            return Err("display preparation advanced the tape clock".into());
+        }
+        let receipt = driver.adapter_receipt();
+        receipt
+            .verify(AdapterPolicy::SoftwareVulkan)
+            .map_err(|e| e.to_string())?;
+        let adapter: BevyAdapterReceipt = serde_json::to_value(receipt)
+            .and_then(serde_json::from_value)
+            .map_err(|e| format!("invalid software adapter receipt: {e}"))?;
+        adapter.validate_software_vulkan()?;
+        let base = collect_telemetry(&app);
+        let session = take_session(&mut app)?;
+        Ok((
+            session,
+            Some(Self {
+                app,
+                driver,
+                adapter,
+                base,
+                frames,
+            }),
+        ))
+    }
+
+    pub(super) fn read_at(
+        &mut self,
+        input: &mut App,
+        frame: u64,
+    ) -> Result<Option<Readback>, String> {
+        if !self.frames.remove(&frame) {
+            return Ok(None);
+        }
+        let clock = read_sim_clock(input.world());
+        self.app.insert_resource(take_session(input)?);
+        let result = self.read_pixels();
+        // Return the same session even on a failed upload or readback. The
+        // sequencer also verifies its pad, step stamp and SAVE counters.
+        input.insert_resource(take_session(&mut self.app)?);
+        if clock != read_sim_clock(input.world()) {
+            return Err(format!("display advanced the clock at frame {frame}"));
+        }
+        result.map(Some)
+    }
+
+    fn read_pixels(&mut self) -> Result<Readback, String> {
+        sync_live_planes_in_world(self.app.world_mut())?;
+        let rgb = self
+            .driver
+            .rerender_and_read_rgb24(&mut self.app, live_plane_textures_ready, read_sim_clock)
+            .map_err(|e| e.to_string())?;
+        assert_flat_telemetry(self.base, collect_telemetry(&self.app))?;
+        let png = psiv_pack::png::encode_rgb(WIDTH as u32, HEIGHT as u32, &rgb)
+            .map_err(|e| format!("cannot encode observation: {e}"))?;
+        Ok(Readback {
+            adapter: self.adapter.clone(),
+            png,
+            rgb_sha256: sha256_hex(&rgb),
+        })
+    }
+}
+
+fn take_session(app: &mut App) -> Result<PsivSessionResource, String> {
+    app.world_mut()
+        .remove_resource::<PsivSessionResource>()
+        .ok_or_else(|| "tape display lost the replay session".to_owned())
+}

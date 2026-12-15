@@ -1,4 +1,4 @@
-//! Standalone CPU-only scheduled Bevy tape replay host binary.
+//! Standalone scheduled Bevy tape replay host binary.
 //!
 //! CLI contract: ONLY `--request ABS_JSON --out ABS_EXISTING_EMPTY_PRIVATE_DIR`.
 //! Pack and isolated save directories come from `PSIV_RUNTIME_PACK` and
@@ -6,7 +6,7 @@
 //! absent. Publishes per-checkpoint `checkpoint-{index}.sram`,
 //! `slot_1.snapshot.sram`, and strict portable `native.json`
 //! (`psiv_data::tape_replay::TapeReplayReport`) atomically without replacing
-//! existing files.
+//! existing files. Only requested screenshots initialize a GPU display.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -17,7 +17,7 @@ use psiv_bevy_preview::tape::run_tape_replay_from_env;
 #[derive(Debug, Parser)]
 #[command(
     name = "psiv-bevy-tape",
-    about = "CPU-only scheduled Bevy tape replay host for PSIV verification"
+    about = "Replay a tape with optional live-plane observations"
 )]
 struct Cli {
     /// Absolute path to the JSON TapeReplayRequest file.
