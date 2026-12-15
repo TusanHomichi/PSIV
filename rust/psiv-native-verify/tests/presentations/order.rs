@@ -68,9 +68,9 @@ fn synthetic_route_receipt() -> Value {
         {"id": 0, "tp": 30},
         {"id": 2, "tp": 55},
     ]);
-    let base = json!({
+    let mut base = json!({
         "map": 0xA7,
-        "cell": [12, 18],
+        "cell": [68, 66],
         "money": 4321,
         "inventory": [1, 2, 3],
         "flags": [0x37],
@@ -78,9 +78,9 @@ fn synthetic_route_receipt() -> Value {
         "party_status": party_status_before,
         "party_resources": party_resources_before,
     });
-    let committed = json!({
+    let mut committed = json!({
         "map": 0xA7,
-        "cell": [12, 18],
+        "cell": [68, 66],
         "money": 4321,
         "inventory": [1, 2, 3],
         "flags": [0x37],
@@ -88,18 +88,39 @@ fn synthetic_route_receipt() -> Value {
         "party_status": party_status_after,
         "party_resources": party_resources_after,
     });
+    for state in [&mut base, &mut committed] {
+        state["camp"] = Value::Null;
+        state["battle"] = Value::Null;
+        for key in ["scene", "title", "dialogue", "stepping", "transition"] {
+            state[key] = json!(false);
+        }
+    }
+    let draft = |mode: &str, chosen: &[u8], remaining: &[u8]| {
+        let mut state = if mode == "OrderDone" {
+            committed.clone()
+        } else {
+            base.clone()
+        };
+        state["camp"] = json!({
+            "mode":mode, "state":1, "order_cursor":0,
+            "order_chosen":chosen, "order_remaining":remaining,
+        });
+        state
+    };
+    let mut saved = committed.clone();
+    saved["camp"] = json!({"mode":"SaveResult", "save":0, "message":"FILE SAVED"});
     json!({
         "complete": true,
         "battles": 0,
         "checkpoints": [
             {"name": "CONTINUE-BioPlant-order", "state": base},
-            {"name": "order-open", "state": base},
-            {"name": "order-picked", "state": base},
-            {"name": "order-undone", "state": base},
-            {"name": "order-cancelled", "state": base},
-            {"name": "order-committed", "state": committed},
+            {"name": "order-open", "state": draft("Order", &[], &[1,0,2,4])},
+            {"name": "order-picked", "state": draft("Order", &[4], &[1,0,2])},
+            {"name": "order-undone", "state": draft("Order", &[], &[1,0,2,4])},
+            {"name": "order-cancelled", "state": draft("State", &[], &[1,0,2,4])},
+            {"name": "order-committed", "state": draft("OrderDone", &[4,1,0,2], &[])},
             {"name": "BioPlant-Gryz-leading", "state": committed},
-            {"name": "Saved", "state": committed},
+            {"name": "Saved", "state": saved},
         ],
     })
 }
@@ -336,6 +357,22 @@ fn order_route_receipt_negative_controls() {
     let root = psiv_testkit::scratch_dir("order-receipt");
     let fixture = write_order_fixture(&root);
     let good = fixture.receipt;
+
+    assert!(order::verify_route_receipt(&good).is_ok());
+    // Each legacy checkpoint must prove the action, including the undo
+    // and cancellation that leave the committed party unchanged.
+    for (dst, src) in [(2, 1), (3, 2), (4, 3), (5, 6), (7, 6)] {
+        let mut bad = good.clone();
+        bad["checkpoints"][dst]["state"]["camp"] =
+            good["checkpoints"][src]["state"]["camp"].clone();
+        assert!(
+            order::verify_route_receipt(&bad).is_err(),
+            "idle checkpoint {dst}"
+        );
+    }
+    let mut swapped = good.clone();
+    swapped["checkpoints"].as_array_mut().unwrap().swap(2, 3);
+    assert!(order::verify_route_receipt(&swapped).is_err());
 
     let mut incomplete = good.clone();
     incomplete["complete"] = json!(false);

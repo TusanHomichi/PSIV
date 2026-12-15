@@ -50,8 +50,13 @@ commit, unchanged roster and field positions, SAVE/load, battle slot order,
 the complete target-roll distribution, and rejection during battle.
 The UI unit test checks nontrivial pick/undo restoration and auto-completion.
 
-`tools/native/native_party_order.gd` loads the connected map `$A7` SAVE, performs
-pick/undo/cancel, commits Gryz/Alys/Chaz/Hahn and saves through the menu.
+The ORDER probe starts from the connected BioPlant SAVE on map `$A7` with
+flag `$37` set. Its 447 ordinary input frames open STATE, pick a party
+member, undo, cancel, reopen ORDER, commit Gryz/Alys/Chaz/Hahn and save to
+slot 1. Both hosts load the source through CONTINUE in a fresh process.
+Eight completed frames supply the menu and party states. Seven also supply
+captures, including the four ORDER windows compared below.
+
 The original emulator can load the very same native SRAM without RAM
 patches; an oracle run of the same ORDER sequence on it (a local tape, not
 committed) supplies the RAM and frames `psiv-native-verify order` reads. Its RAM dump at frame 1985 contains `[4,1,0,2,255]` at `$F40A`.
@@ -63,6 +68,34 @@ to reach the same phase. No pixels inside the compared rectangles are masked.
 This is a bounded ORDER-window comparison: the surrounding camp's
 single-character summary, added SAVE row and field camera do not have
 whole-screen parity.
+
+Build the [tape verifier and hosts](../campaign/CAMPAIGN_RUNNER.md#native-tape-replay).
+Use a private working directory `OUT` containing the source save, the
+original RAM dump and the original frames. Each command that writes a
+directory or verdict needs a new path. Prepare the tape once for both hosts.
+
+```sh
+verify=rust/target/debug/psiv-native-verify
+"$verify" order --source OUT/source.sram --prepare OUT/input
+"$verify" tape --from-save OUT/source.sram --tape OUT/input/order.tape \
+  --observations OUT/input/observations.json --out OUT/godot
+"$verify" tape --backend bevy --bevy-host bevy/target/debug/psiv-bevy-tape \
+  --from-save OUT/source.sram --tape OUT/input/order.tape \
+  --observations OUT/input/observations.json --out OUT/bevy
+for backend in godot bevy; do
+  "$verify" order --backend "$backend" --source OUT/source.sram \
+    --replay "OUT/$backend" --oracle-ram OUT/oracle_ram.bin \
+    --oracle-frames OUT/oracle-frames --out "OUT/$backend-verdict.json"
+done
+```
+
+The check rebuilds the tape and request list from the source save. It
+requires the recorded input, captures, SAVE acknowledgement, slot file and
+final snapshot to agree. On Unix the replay directory and the directories
+holding saves and observations must be private.
+
+For an existing Godot route receipt with its original captures and ordered
+save, use the historical input format.
 
 ```sh
 rust/target/debug/psiv-native-verify order \

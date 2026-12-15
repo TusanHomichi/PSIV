@@ -584,6 +584,24 @@ pub(crate) mod ending_shared {
 
 pub(crate) type Result<T> = std::result::Result<T, String>;
 
+/// Live host whose replay artifacts a presentation comparator should read.
+#[derive(Clone, Copy, Default)]
+pub enum PresentationBackend {
+    #[default]
+    Godot,
+    Bevy,
+}
+
+impl PresentationBackend {
+    pub fn parse(value: &str) -> Result<Self> {
+        match value {
+            "godot" => Ok(Self::Godot),
+            "bevy" => Ok(Self::Bevy),
+            _ => Err("--backend expects godot or bevy".into()),
+        }
+    }
+}
+
 pub(crate) fn array(v: &Value) -> Result<&Vec<Value>> {
     v.as_array().ok_or_else(|| "expected an array".into())
 }
@@ -650,16 +668,20 @@ fn viewport_png(path: &Path) -> Result<Vec<u8>> {
         "not a regular capture file",
     )?;
     let bytes = std::fs::read(path).map_err(read)?;
+    decode_viewport(&bytes, path)?;
+    Ok(bytes)
+}
+
+fn decode_viewport(bytes: &[u8], path: &Path) -> Result<psiv_compare::Rgb> {
     // Validate the declared size before allocating the decoded pixel buffer.
     // The full decode must still reject short streams and invalid palette indices.
-    let header = psiv_pack::png::parse_header(&bytes)
+    let header = psiv_pack::png::parse_header(bytes)
         .map_err(|error| format!("{}: {error}", path.display()))?;
     require(
         (header.width, header.height) == (1280, 800),
         "expected a 1280x800 capture",
     )?;
-    psiv_compare::read_rgb(&bytes).map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok(bytes)
+    psiv_compare::read_rgb(bytes).map_err(|error| format!("{}: {error}", path.display()))
 }
 
 /// Godot serializes the playback state through JSON twice. A whole

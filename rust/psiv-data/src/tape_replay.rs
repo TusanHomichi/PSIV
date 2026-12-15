@@ -418,6 +418,18 @@ impl TapeReplayReport {
     /// missing camp `SAVE` acks, endpoint mismatch, or missing, reordered,
     /// mismatched, or wrong-hash checkpoint/observation outcomes.
     pub fn validate_pass(&self, expected: &ReplayReportExpectation) -> Result<(), String> {
+        self.validate_gameplay(expected)?;
+        self.validate_graphics()
+    }
+
+    /// Check the input clock, saves, endpoint and requested observation rows.
+    /// The caller still has to verify the backend's graphics and actual files.
+    /// Bevy consumers should use [`Self::validate_pass`] for live-plane evidence.
+    ///
+    /// # Errors
+    /// Returns an error if the reported gameplay or addressable observations
+    /// disagree with the independently supplied expectation.
+    pub fn validate_gameplay(&self, expected: &ReplayReportExpectation) -> Result<(), String> {
         if self.result != ReplayResult::Pass {
             return Err(format!(
                 "replay report result is {:?}, not pass",
@@ -451,7 +463,7 @@ impl TapeReplayReport {
         self.validate_frames_and_pads(expected, target_frames)?;
         self.validate_save_and_endpoint(expected)?;
         self.validate_checkpoints(expected, target_frames)?;
-        self.validate_observation_evidence(&expected.observations)
+        self.validate_observation_rows(&expected.observations)
     }
 
     fn validate_start_and_source(&self, expected: &ReplayReportExpectation) -> Result<(), String> {
@@ -797,12 +809,17 @@ impl TapeReplayReport {
         &self,
         requests: &[ObservationRequest],
     ) -> Result<(), String> {
+        self.validate_observation_rows(requests)?;
+        self.validate_graphics()
+    }
+
+    fn validate_observation_rows(&self, requests: &[ObservationRequest]) -> Result<(), String> {
         let target_frames = self.frames_consumed.ok_or("missing replay frame count")?;
         if requests.is_empty() {
             if self.observations.is_some() {
                 return Err("report recorded unexpected observations".to_owned());
             }
-            return self.validate_graphics();
+            return Ok(());
         }
         validate_observation_requests(requests)?;
         if let Some(last) = requests.last()
@@ -885,7 +902,7 @@ impl TapeReplayReport {
                 ));
             }
         }
-        self.validate_graphics()
+        Ok(())
     }
 }
 

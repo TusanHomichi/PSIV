@@ -8,8 +8,10 @@
 
 mod artifacts;
 mod checkpoints;
+mod directory;
 mod host_power;
 mod identity;
+pub(crate) mod presentations;
 mod proc_maps;
 mod reports;
 mod source;
@@ -27,6 +29,7 @@ pub use checkpoints::{
     CheckpointSpec, ObservationRequest, checkpoint_save_hashes, checkpoint_save_hashes_for,
     checkpoints_passed, load_checkpoints, load_observation_requests, observations_passed,
 };
+pub(crate) use directory::Directory;
 pub use host_power::{HostPower, PowerSupply, host_power, host_power_at};
 pub use identity::{
     CodeIdentity, CodePaths, FileIdentity, IdentitySnapshot, PackFingerprint,

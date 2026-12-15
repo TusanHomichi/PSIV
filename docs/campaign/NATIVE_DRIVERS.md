@@ -72,12 +72,19 @@ Chapters are the 50 of `routes/main.json` at digest `40c7f505ecc5c357`
 | `native_bioplant_recovery` | One BioPlant encounter, normal recovery, SAVE | `bioplant-elevators` (9): 4 battles, each followed by the camp recovery | Retired |
 | `native_post_rika` | Zema's inn, then the opened northern crossing to the bank | `north-bank` (12) | Retired |
 
+### Retired through a separate input tape
+
+`native_party_order` covered STATE and ORDER, including pick, undo, cancel,
+commit and SAVE. Chapter `bioplant-order` (10) commits the order and saves it.
+A [separate CONTINUE tape](../camp/PARTY_ORDER.md#validation) exercises the
+other choices on both hosts and checks the menu captures and save against
+the original game's frames and RAM.
+
 ### Kept: isolated fixtures, branches the route never presses, captures
 
 | Driver | What it proves | What the tape does not carry | Decision |
 | --- | --- | --- | --- |
 | `native_continue.gd` + `psiv-campaign verify-continue` | Fresh-process title CONTINUE from slot N, one field step, an ordinary SAVE into slot 2, and the exact bytes that may change between the two files | The tape reads and writes slot 1. The [Bevy resave check](../camp/SAVE_FORMAT.md#fresh-process-continue-and-resave) also exercises different source and destination slots and an optional inventory row | Kept for Godot input and viewport checks |
-| `native_party_order.gd` + `psiv-native-verify order` | STATE, ORDER pick, undo and cancel through ordinary input, the commit, a SAVE, and the comparison of the saved bytes and captures with the original game's RAM and frames | Chapter `bioplant-order` (10) proves the committed order and its save; no tape presses undo or cancel, and none compares with the original | Kept, and made self-contained: it no longer extends the retired route skeleton |
 | `native_camp_abilities.gd` | Field RES and RECOVER from the camp: target cancel leaves HP and TP unchanged, exact TP and use costs | The route casts RES in recovery but never cancels, and never uses RECOVER | Kept as the base for six other fixtures |
 | `native_chests.gd` | Meseta, item and full-pack chests: the discard, compact, return and necessary-item protections, the "already open" message | The route opens three chests with room in the pack | Kept |
 | `native_pipes.gd` | ESCAPIPE and TELEPIPE from ITEM: a blocked cast is not consumed, browsing and cancel are free, the right duplicate is spent | No route objective uses a pipe | Kept |

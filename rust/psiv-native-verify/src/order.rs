@@ -7,12 +7,15 @@
 //! compared rectangles are masked. The surrounding camp summary and field
 //! camera are outside this comparison.
 
+mod probe;
+pub use probe::{prepare, run_replay};
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use psiv_compare::{Region, first_mismatch, normalize_godot, read_rgb};
 use serde::Serialize;
-use serde_json::{Map, Number, Value};
+use serde_json::{Map, Number, Value, json};
 
 use crate::{Result, array, number, require, sha256};
 
@@ -34,13 +37,12 @@ pub const WANTED_PARTY: [u8; PARTY_SLOT_COUNT] = [4, 1, 0, 2, 255];
 pub const WANTED_LEADER: u64 = 4;
 pub const EXPECTED_VIEWPORT: (usize, usize) = (1280, 800);
 
-const UNCHANGED_KEYS: [&str; 8] = [
+const UNCHANGED_KEYS: [&str; 7] = [
     "map",
     "cell",
     "money",
     "inventory",
     "flags",
-    "leader",
     "party_status",
     "party_resources",
 ];
@@ -141,7 +143,7 @@ pub struct OrderVerdict {
 }
 
 fn read_bytes(path: &Path) -> Result<Vec<u8>> {
-    std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))
+    crate::run_root::read_artifact(path, "ORDER input")
 }
 
 /// Verify retail SRAM save length, odd-byte party permutation at `$030A..$030F`,
@@ -152,21 +154,13 @@ pub fn verify_saves(source: &[u8], ordered: &[u8]) -> Result<()> {
         source.len() == SAVE_BYTES && ordered.len() == SAVE_BYTES,
         "ORDER saves must each be 0x1600 bytes",
     )?;
-    let source_payload: Vec<u8> = source[HEADER_BYTES + 1..]
-        .iter()
-        .step_by(2)
-        .copied()
-        .collect();
+    validate_source(source)?;
     let ordered_payload: Vec<u8> = ordered[HEADER_BYTES + 1..]
         .iter()
         .step_by(2)
         .copied()
         .collect();
     let end = PARTY_PAYLOAD_OFFSET + PARTY_SLOT_COUNT;
-    require(
-        source_payload[PARTY_PAYLOAD_OFFSET..end] == ORIGINAL_PARTY,
-        "source save party slots do not match BioPlant ORDER start",
-    )?;
     require(
         ordered_payload[PARTY_PAYLOAD_OFFSET..end] == WANTED_PARTY,
         "ordered save party slots do not match committed BioPlant ORDER party",
@@ -189,19 +183,33 @@ pub fn verify_saves(source: &[u8], ordered: &[u8]) -> Result<()> {
         source[..HEADER_BYTES] == ordered[..HEADER_BYTES],
         "ORDER save header changed",
     )?;
-    let header: Vec<u8> = ordered[1..HEADER_BYTES]
+    verify_checksum(ordered, &ordered_payload)
+}
+
+fn validate_source(source: &[u8]) -> Result<()> {
+    require(
+        source.len() == SAVE_BYTES,
+        "ORDER source must be 0x1600 bytes",
+    )?;
+    let payload: Vec<u8> = source[HEADER_BYTES + 1..]
         .iter()
         .step_by(2)
         .copied()
         .collect();
+    require(
+        payload[PARTY_PAYLOAD_OFFSET..PARTY_PAYLOAD_OFFSET + PARTY_SLOT_COUNT] == ORIGINAL_PARTY,
+        "source save party slots do not match BioPlant ORDER start",
+    )?;
+    verify_checksum(source, &payload)
+}
+
+fn verify_checksum(bytes: &[u8], payload: &[u8]) -> Result<()> {
+    let header: Vec<u8> = bytes[1..HEADER_BYTES].iter().step_by(2).copied().collect();
     let slot = u16::from_be_bytes([header[0x12], header[0x13]]);
     require(slot == 0, "ORDER save header slot must be 0")?;
     let checksum = u16::from_be_bytes([header[0x14], header[0x15]]);
-    let expected_checksum = (ordered_payload
-        .iter()
-        .map(|&byte| u32::from(byte))
-        .sum::<u32>()
-        & 0xFFFF) as u16;
+    let expected_checksum =
+        (payload.iter().map(|&byte| u32::from(byte)).sum::<u32>() & 0xFFFF) as u16;
     require(
         checksum == expected_checksum,
         "ORDER save header additive checksum mismatch",
@@ -304,7 +312,18 @@ pub fn verify_route_receipt(receipt: &Value) -> Result<()> {
         "ORDER route receipt must be complete with zero battles",
     )?;
     let mut states: BTreeMap<&str, &Map<String, Value>> = BTreeMap::new();
-    for entry in array(&receipt["checkpoints"])? {
+    let labels = std::iter::once("CONTINUE-BioPlant-order")
+        .chain(UNCHANGED_LABELS)
+        .chain(COMMITTED_LABELS);
+    let entries = array(&receipt["checkpoints"])?;
+    require(
+        entries
+            .iter()
+            .map(|row| row["name"].as_str())
+            .eq(labels.map(Some)),
+        "ORDER checkpoints are missing, extra or out of sequence",
+    )?;
+    for entry in entries {
         let name = entry["name"]
             .as_str()
             .ok_or("ORDER checkpoint missing name")?;
@@ -317,6 +336,76 @@ pub fn verify_route_receipt(receipt: &Value) -> Result<()> {
         )?;
     }
 
+    verify_states(&states, "leader", "scene")
+}
+
+/// Judge the actual menu pages. An unchanged party until the commit alone
+/// cannot distinguish an undo and a cancel from an idle menu.
+fn check_menu(
+    label: &str,
+    state: &Map<String, Value>,
+    leader_key: &str,
+    scene_key: &str,
+) -> Result<()> {
+    let bad = || format!("unexpected ORDER state at {label}");
+    let camp = state.get("camp").ok_or_else(bad)?;
+    let before = &ORIGINAL_PARTY[..4];
+    let after = &WANTED_PARTY[..4];
+    let committed = matches!(label, "order-committed" | "BioPlant-Gryz-leading" | "Saved");
+    let party = if committed { after } else { before };
+    for name in ["party_status", "party_resources"] {
+        let ids = party_ids(state.get(name).ok_or_else(bad)?)?;
+        require(
+            ids.iter().copied().eq(party.iter().copied().map(u64::from)),
+            &bad(),
+        )?;
+    }
+    require(
+        state.get(leader_key).and_then(number) == Some(u64::from(party[0]))
+            && state.get("map").and_then(number) == Some(0xA7)
+            && state
+                .get("cell")
+                .is_some_and(|cell| json_equal(cell, &json!([68, 66])))
+            && state.get("battle") == Some(&Value::Null)
+            && [scene_key, "title", "dialogue", "stepping", "transition"]
+                .into_iter()
+                .all(|key| state.get(key) == Some(&Value::Bool(false)))
+            && state
+                .get("flags")
+                .and_then(Value::as_array)
+                .is_some_and(|flags| flags.iter().any(|id| number(id) == Some(0x37))),
+        &bad(),
+    )?;
+    let draft = |page: &str, chosen: &[u8], remaining: &[u8]| {
+        camp["mode"] == page
+            && number(&camp["order_cursor"]) == Some(0)
+            && json_equal(&camp["order_chosen"], &json!(chosen))
+            && json_equal(&camp["order_remaining"], &json!(remaining))
+    };
+    let correct = match label {
+        "CONTINUE-BioPlant-order" | "BioPlant-Gryz-leading" => camp.is_null(),
+        "order-open" | "order-undone" => draft("Order", &[], before),
+        "order-picked" => draft("Order", &after[..1], &before[..3]),
+        "order-cancelled" => draft("State", &[], before) && number(&camp["state"]) == Some(1),
+        "order-committed" => draft("OrderDone", after, &[]),
+        "Saved" => {
+            camp["mode"] == "SaveResult"
+                && number(&camp["save"]) == Some(0)
+                && camp["message"] == "FILE SAVED"
+        }
+        _ => false,
+    };
+    require(correct, &bad())
+}
+
+fn verify_states(
+    states: &BTreeMap<&str, &Map<String, Value>>,
+    leader_key: &str,
+    scene_key: &str,
+) -> Result<()> {
+    for (&label, &state) in states {
+        check_menu(label, state, leader_key, scene_key)?;
+    }
     let initial = states
         .get("CONTINUE-BioPlant-order")
         .copied()
@@ -327,7 +416,7 @@ pub fn verify_route_receipt(receipt: &Value) -> Result<()> {
             .get(label)
             .copied()
             .ok_or_else(|| format!("missing {label} checkpoint"))?;
-        for key in UNCHANGED_KEYS {
+        for key in UNCHANGED_KEYS.into_iter().chain([leader_key]) {
             let left = required_field(initial, "CONTINUE-BioPlant-order", key)?;
             let right = required_field(state, label, key)?;
             require(
@@ -348,7 +437,7 @@ pub fn verify_route_receipt(receipt: &Value) -> Result<()> {
             party_ids(status)? == wanted_ids,
             &format!("ORDER checkpoint {label} party_status ids do not match committed order"),
         )?;
-        let leader = required_field(state, label, "leader")?;
+        let leader = required_field(state, label, leader_key)?;
         require(
             number(leader) == Some(WANTED_LEADER),
             &format!("ORDER checkpoint {label} leader must be {WANTED_LEADER}"),
@@ -386,8 +475,7 @@ pub fn verify_menu_regions(
     route_dir: &Path,
     oracle_frames: &Path,
 ) -> Result<Vec<OrderMenuComparison>> {
-    let mut comparisons = Vec::with_capacity(MENU_REGION_SPECS.len());
-    for spec in MENU_REGION_SPECS {
+    compare_regions(oracle_frames, |spec| {
         let native_path = route_dir.join(format!("{}.png", spec.label));
         let native_bytes = read_bytes(&native_path)?;
         let native_rgb = read_rgb(&native_bytes)
@@ -401,11 +489,28 @@ pub fn verify_menu_regions(
         )?;
         let normalized =
             normalize_godot(&native_rgb).map_err(|error| format!("{}: {error}", spec.label))?;
+        Ok((normalized, sha256(&native_bytes)))
+    })
+}
+
+fn compare_regions(
+    oracle_frames: &Path,
+    mut image: impl FnMut(&OrderRegionSpec) -> Result<(psiv_compare::Rgb, String)>,
+) -> Result<Vec<OrderMenuComparison>> {
+    let mut comparisons = Vec::with_capacity(MENU_REGION_SPECS.len());
+    for spec in MENU_REGION_SPECS {
+        let (normalized, native_sha256) = image(&spec)?;
         let region = spec.region();
         let mut first_match: Option<(u64, String)> = None;
         for frame in spec.frame_start..spec.frame_end_exclusive {
             let oracle_path = oracle_frames.join(format!("frame_{frame}.png"));
             let oracle_bytes = read_bytes(&oracle_path)?;
+            let header = psiv_pack::png::parse_header(&oracle_bytes)
+                .map_err(|error| format!("{}: {error}", oracle_path.display()))?;
+            require(
+                (header.width, header.height) == (320, 224),
+                "expected a 320x224 ORDER oracle frame",
+            )?;
             let oracle_rgb = read_rgb(&oracle_bytes)
                 .map_err(|error| format!("{}: {error}", oracle_path.display()))?;
             let mismatch = first_mismatch(&normalized, &oracle_rgb, region)
@@ -422,7 +527,7 @@ pub fn verify_menu_regions(
             oracle_frame,
             different_pixels: 0,
             rmse: 0.0,
-            native_sha256: sha256(&native_bytes),
+            native_sha256,
             oracle_sha256,
         });
     }
@@ -447,18 +552,27 @@ pub fn verify(paths: &OrderPaths) -> Result<OrderVerdict> {
     let route_dir = paths.route.parent().unwrap_or_else(|| Path::new(""));
     let menu_regions = verify_menu_regions(route_dir, &paths.oracle_frames)?;
 
-    Ok(OrderVerdict {
+    Ok(verdict(&source, &ordered, &oracle_ram, menu_regions))
+}
+
+fn verdict(
+    source: &[u8],
+    ordered: &[u8],
+    oracle_ram: &[u8],
+    menu_regions: Vec<OrderMenuComparison>,
+) -> OrderVerdict {
+    OrderVerdict {
         complete: true,
-        source_sha256: sha256(&source),
-        ordered_sha256: sha256(&ordered),
+        source_sha256: sha256(source),
+        ordered_sha256: sha256(ordered),
         party_before: ORIGINAL_PARTY,
         party_after: WANTED_PARTY,
         changed_payload_offsets: (PARTY_PAYLOAD_OFFSET..PARTY_PAYLOAD_OFFSET + 4)
             .map(|offset| format!("0x{offset:x}"))
             .collect(),
-        oracle_ram_sha256: sha256(&oracle_ram),
+        oracle_ram_sha256: sha256(oracle_ram),
         menu_regions,
-    })
+    }
 }
 
 /// Verify ORDER inputs and write the pretty JSON receipt to `out`. Failing

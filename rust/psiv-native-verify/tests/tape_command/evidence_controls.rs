@@ -92,6 +92,16 @@ fn command_uses_linked_gate_and_rejects_bad_explicit_overrides() {
     }
     let output = command("linked").output().unwrap();
     assert!(output.status.success(), "{output:?}");
+    for subdir in ["", "saves", "observations"] {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("linked").join(subdir);
+        assert_eq!(
+            path.metadata().unwrap().permissions().mode() & 0o7777,
+            0o700,
+            "{}",
+            path.display()
+        );
+    }
     let receipt = read_receipt(&dir.join("linked"));
     assert_eq!(receipt["pass"], true);
     assert_eq!(

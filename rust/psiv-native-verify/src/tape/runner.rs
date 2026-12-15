@@ -310,7 +310,7 @@ where
     F: FnMut(u32, &Path) -> Option<MappedExtension>,
 {
     let saves = out.join("saves");
-    fs::create_dir(&saves).map_err(|error| {
+    super::evidence::Directory::create_private(&saves).map_err(|error| {
         TapeError::Runtime(format!("cannot create {}: {error}", saves.display()))
     })?;
     let native_report = out.join("native.json");
@@ -337,7 +337,7 @@ where
         })?;
     }
     let observation_dir = out.join("observations");
-    fs::create_dir(&observation_dir).map_err(|error| {
+    super::evidence::Directory::create_private(&observation_dir).map_err(|error| {
         TapeError::Runtime(format!(
             "cannot create {}: {error}",
             observation_dir.display()
@@ -725,7 +725,7 @@ fn create_fresh_output_dir(out: &Path) -> Result<(), TapeError> {
             TapeError::Runtime(format!("cannot create {}: {error}", parent.display()))
         })?;
     }
-    fs::create_dir(out).map_err(|error| {
+    super::evidence::Directory::create_private(out).map_err(|error| {
         if error.kind() == ErrorKind::AlreadyExists {
             TapeError::Validation(format!(
                 "output directory already exists: {}",

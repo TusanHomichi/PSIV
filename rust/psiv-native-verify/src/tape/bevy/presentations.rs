@@ -5,8 +5,9 @@
 use std::{collections::BTreeMap, path::Path};
 
 use psiv_compare::Rgb;
-use psiv_data::tape_replay::{ReplayResult, TapeReplayReport, TapeReplayRequest};
-use serde::de::DeserializeOwned;
+use psiv_data::tape_replay::{
+    ReplayReportExpectation, ReplayResult, TapeReplayReport, TapeReplayRequest,
+};
 use serde_json::Value;
 
 use super::{
@@ -14,7 +15,11 @@ use super::{
     evidence::{Artifact, digest},
     graphics,
 };
-use crate::{Result, scan::Scan};
+use crate::{
+    Result,
+    scan::Scan,
+    tape::evidence::presentations::{SavedReplay, json},
+};
 
 pub(crate) fn open_replay(directory: &Path) -> Result<Directory> {
     let path = std::path::absolute(directory).map_err(|e| e.to_string())?;
@@ -27,18 +32,73 @@ pub(crate) struct Captures {
     receipt: Receipt,
 }
 
-fn json<T: DeserializeOwned>(bytes: &[u8], name: &str) -> Result<T> {
-    let source = std::str::from_utf8(bytes).map_err(|e| format!("{name}: {e}"))?;
-    if !source.trim_start().starts_with('{') {
-        return Err(format!("{name}: expected an object"));
-    }
-    kit_diag::from_str(source).map_err(|e| format!("{name}: {}", e.message))
-}
-
 impl Captures {
     /// Check the exact request, report, identity and files accepted at replay.
     /// The replay itself already has its own independent save and input checks.
     pub(crate) fn load(root: &Directory) -> Result<Self> {
+        Self::read(root).map(|(captures, _, _)| captures)
+    }
+
+    /// Check a complete CONTINUE replay against the independently rebuilt
+    /// inputs and return the actual slot written through the camp menu.
+    pub(crate) fn load_saved(
+        root: &Directory,
+        source: &[u8],
+        tape: &[u8],
+        expected: &ReplayReportExpectation,
+    ) -> Result<SavedReplay> {
+        let (captures, request, report) = Self::read(root)?;
+        let receipt = &captures.receipt;
+        let evidence = &receipt.evidence;
+        let scan = Scan::UntilStop(None);
+        let pinned = |key: &str, path: Option<&Path>, bytes: &[u8]| -> Result<bool> {
+            let artifact = Artifact::new(bytes, scan)?;
+            Ok(receipt
+                .inputs
+                .get(key)
+                .is_some_and(|id| Some(Path::new(&id.path)) == path && artifact.matches(id)))
+        };
+        if !pinned("tape", Some(&request.tape), tape)?
+            || !pinned("source", request.from_save.as_deref(), source)?
+            || request.stop_at.is_some()
+            || !request.checkpoints.is_empty()
+            || request.observations != expected.observations
+            || report.source_bytes != Some(source.len())
+        {
+            return Err(
+                "replay does not match the complete requested controller sequence and source"
+                    .into(),
+            );
+        }
+        report.validate_pass(expected)?;
+        if !evidence.ordinary_save_acknowledged || report.camp_save_acks != Some([1, 0, 0]) {
+            return Err("expected exactly one ordinary slot 1 SAVE".into());
+        }
+        let saves = Directory::open_existing(root.path.join("saves"))?;
+        let native = Directory::open_existing(root.path.join("native"))?;
+        let read_verified = |name: &str| {
+            let bytes = scan.read_artifact(&root.path.join(name), name)?;
+            if evidence.files.get(name) != Some(&Artifact::new(&bytes, scan)?) {
+                return Err(format!("{name} differs from the verified replay"));
+            }
+            Ok(bytes)
+        };
+        let saved = read_verified("saves/slot_1.sram")?;
+        let snapshot = read_verified("native/slot_1.snapshot.sram")?;
+        if Some(snapshot.len()) != report.snapshot_bytes || snapshot != saved {
+            return Err("the final snapshot disagrees with the menu SAVE".into());
+        }
+        saves.check()?;
+        native.check()?;
+        root.check()?;
+        Ok(SavedReplay {
+            rows: report.observations.ok_or("missing Bevy observations")?,
+            images: captures.images,
+            slot: saved,
+        })
+    }
+
+    fn read(root: &Directory) -> Result<(Self, TapeReplayRequest, TapeReplayReport)> {
         let native = Directory::open_existing(root.path.join("native"))?;
         let scan = Scan::UntilStop(None);
         let read = |name: &str| scan.read_artifact(&root.path.join(name), name);
@@ -107,12 +167,16 @@ impl Captures {
         if read("receipt.json")? != receipt_bytes {
             return Err("tape receipt changed while reading observations".into());
         }
-        let native = serde_json::to_value(report).map_err(|e| e.to_string())?;
-        Ok(Self {
-            native,
-            images,
-            receipt,
-        })
+        let native = serde_json::to_value(&report).map_err(|e| e.to_string())?;
+        Ok((
+            Self {
+                native,
+                images,
+                receipt,
+            },
+            request,
+            report,
+        ))
     }
 
     /// Check the named pack against the replay fingerprint. Bind the bytes
