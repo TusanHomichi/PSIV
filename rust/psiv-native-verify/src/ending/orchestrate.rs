@@ -19,9 +19,10 @@ use std::time::{Duration, SystemTime};
 
 use crate::certification::admission::{
     AdmissionOutcome, EXTENSION_BUILD_PACKAGES, GateAdmission, HEAVY_LOCK_HELD_ENV,
-    ORACLE_HOST_ENV, WorkerReceipt, build_xvfb_config_with_trampoline, require_executable_path,
-    resolve_explicit_oracle_host, resolve_gate_admission, resolve_repo_root, resolve_tool,
-    run_admitted_extension_build, run_admitted_godot_handoff, verifier_path,
+    ORACLE_HOST_ENV, ReceiptDirectory, WorkerReceipt, build_xvfb_config_with_trampoline,
+    require_executable_path, resolve_explicit_oracle_host, resolve_gate_admission,
+    resolve_repo_root, resolve_tool, run_admitted_extension_build, run_admitted_godot_handoff,
+    verifier_path,
 };
 use crate::certification::cli::OracleOption;
 use crate::certification::display::DisplayMode;
@@ -195,10 +196,13 @@ fn run_outer(args: &EndingArgs, handoff: HandoffMode) -> u8 {
     if let Some(sig) = stopped_signal() {
         return signal_exit_code(sig);
     }
-    let receipt_path = args
-        .receipt_dir
-        .get_or_insert_with(|| default_receipt_dir(&root, scene, SystemTime::now()))
-        .join("receipt.json");
+    let destination = match ReceiptDirectory::select(&mut args.receipt_dir, || {
+        default_receipt_dir(&root, scene, SystemTime::now())
+    }) {
+        Ok(destination) => destination,
+        Err(error) => return refuse(scene, &error),
+    };
+    let receipt_path = destination.file("receipt.json");
     let worker_receipt = WorkerReceipt::new(receipt_path, |report| report["pass"] == true);
     let inner_args = args.to_internal_args(&root);
     let mut extra_env: Vec<(String, OsString)> = vec![(
@@ -427,7 +431,14 @@ pub fn run_ending(args: &[String], handoff: HandoffMode) -> u8 {
         EndingAction::Run(parsed) => {
             if parsed.internal_held_ending {
                 match parsed.absolutize() {
-                    Ok(args) => run_locked_ending(&args),
+                    Ok(args) => crate::certification::admission::worker_exit(
+                        run_locked_ending(&args),
+                        || {
+                            args.receipt_dir
+                                .as_ref()
+                                .map(|dir| dir.join("receipt.json"))
+                        },
+                    ),
                     Err(error) => refuse(parsed.scene, &error),
                 }
             } else {
