@@ -38,7 +38,6 @@ PYTHON_LAUNCHERS = (
     "oracle/scripts/navigate.py",
     "oracle/scripts/sweep_encounter.py",
     "tools/certify.py",
-    "tools/ending_verify.py",
 )
 
 EXPECTED_HOST_CALLS = frozenset({"ensure", "ensure_once", "build"})

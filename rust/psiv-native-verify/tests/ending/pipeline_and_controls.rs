@@ -2,9 +2,8 @@
 //! `psiv-native-verify ending` (`#887`), covering both `staff` and `credits`
 //! contracts with zero Python, zero ROM, zero real Godot, and zero real Xvfb.
 //!
-//! Maps every assertion from `tools/ending_verify.py`, `ending_staff/tests.rs`,
-//! `ending_credits/tests.rs`, and `tests/test_gate_native_verifier.py` onto
-//! the native Rust runner.
+//! Exercises driver failure, receipt integrity and phase-specific controls
+//! for both scenes through the shared Rust runner.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

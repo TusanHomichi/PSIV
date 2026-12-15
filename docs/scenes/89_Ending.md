@@ -331,30 +331,23 @@ loops. Text cells and clears are staged until `DmaPlanes`; the fourth entry
 has its own transfer before the fade out. The opening uses this same cell
 and pattern path with its own column-5 destinations and tile words.
 
-`python3 tools/verify_ending_staff.py` regenerates six pairs from tape 47.
-`psiv-native-verify/src/ending_staff.rs` owns oracle identities, observation
-ordering, CRAM/visibility/viewport checks and the comparison verdict, including
-the negative control. Python only launches the tools and transports their
-requests and receipts. The pairs
-compare the staff rectangle, not the surrounding ending scene; the fixture
-starts the ending by explicit RAM patches and is not a campaign completion
-claim.
+The two Python launchers select a scene in `psiv-native-verify ending`.
+Both commands regenerate the pinned references, launch the matching Godot
+driver, and check the capture times, palette, viewport and image digests.
+Each fixture uses explicit RAM patches to reach the ending. The campaign
+ledger covers ordinary play through the ending.
 
-`python3 tools/verify_ending_credits.py` regenerates eight full-screen
-(`320×224`) pairs from tape 48 across stages 1, 2 (including 2-cell column
-scroll), 3, the 14-step palette ramp and the third `PaletteIncreaseTone(60)`
-loop (non-white baseline, active rise midpoint and white endpoint), plus the
-untoned-baseline negative control. `psiv-native-verify/src/ending_credits.rs`
-owns oracle identities, observation ordering, state/CRAM/viewport checks and
-the comparison verdict. As with `verify_ending_staff.py`, the fixture starts
-the ending by explicit RAM patches and is not a campaign completion claim.
+- `python3 tools/verify_ending_staff.py` runs `psiv-native-verify ending staff`.
+  It checks six samples from tape 47 in the 256×88 staff rectangle at (24,64).
+  The cleared staff image must differ from frame 42,525 during the fade.
+- `python3 tools/verify_ending_credits.py` runs `psiv-native-verify ending credits`.
+  It checks eight full 320×224 frames from tape 48 across the three credits
+  stages, including two-cell column scroll, the 14-step palette ramp and the
+  third `PaletteIncreaseTone(60)` loop. The untoned baseline must differ from
+  the rising palette at frame 53,230.
 
-The parallel Rust commands `psiv-native-verify ending staff` and
-`psiv-native-verify ending credits` regenerate the same frames, launch the
-same Godot drivers and check the same pins and negative controls. Each run
-keeps its receipts under `build/ending-<scene>/<UTC>/`. Use `--receipt-dir`
-to compare runs in separate empty directories. The Python launchers remain
-available while the two paths are compared.
+Each run keeps its receipts under `build/ending-<scene>/<UTC>/`. Pass
+`--receipt-dir` to choose a fresh directory.
 
 The [software comparison](../../rust/psiv-native-verify/src/ending_compose.rs)
 uses the same phase checks, PNG hashes and regions as the two native runs.

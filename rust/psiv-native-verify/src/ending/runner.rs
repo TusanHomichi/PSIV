@@ -236,7 +236,6 @@ impl EndingOutcome {
 }
 
 /// Default receipt directory `<root>/build/ending-<scene>/<YYYYmmddTHHMMSSZ>`
-/// (matching `tools/ending_verify.py`).
 #[must_use]
 pub fn default_receipt_dir(root: &Path, scene: EndingScene, when: SystemTime) -> PathBuf {
     root.join("build")
