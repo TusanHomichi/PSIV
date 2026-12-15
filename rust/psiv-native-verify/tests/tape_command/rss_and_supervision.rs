@@ -487,6 +487,45 @@ fn cancellable_config(fixture: &TapeFixture, cancel: Arc<AtomicBool>) -> TapeRun
         .with_cancel_grace(Duration::from_millis(200))
 }
 
+/// Leave the driver descheduled past both former 150/250 ms fixture holds.
+/// The real process and its mapped library must still be there to inspect.
+#[test]
+fn the_synthetic_mapping_survives_a_late_first_inspection() {
+    use psiv_native_verify::tape::{
+        evidence::mapped_extension_in_process_tree, replay_tape_with_probe,
+    };
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use rustix::process::{Pid, PidfdFlags, pidfd_open};
+
+    let fixture = TapeFixture::new("tape-late-inspect");
+    let ready = fixture.checkout.dir.join("ready");
+    let mut config = cancellable_config(&fixture, Arc::new(AtomicBool::new(false)));
+    config
+        .inherited_env
+        .insert("FAKE_READY_FILE".into(), ready.display().to_string());
+    let mut args = TapeArgs::new(&fixture.tape, fixture.checkout.dir.join("late"));
+    args.pack = Some(fixture.pack.clone());
+
+    let mut first = true;
+    let outcome = replay_tape_with_probe(&args, &config, |pid, library| {
+        if std::mem::take(&mut first) {
+            assert!(crate::replay::readiness::wait_for_file_ready(
+                &ready,
+                LAUNCH_TIMEOUT
+            ));
+            let pid = Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
+            let process = pidfd_open(pid, PidfdFlags::empty()).unwrap();
+            let mut fds = [PollFd::new(&process, PollFlags::IN)];
+            let delay = Timespec::try_from(Duration::from_millis(500)).unwrap();
+            poll(&mut fds, Some(&delay)).unwrap();
+        }
+        mapped_extension_in_process_tree(pid, library)
+    })
+    .unwrap();
+    assert!(outcome.receipt.mapped_library_matches_preflight);
+    assert!(outcome.receipt.pass, "{:?}", outcome.receipt);
+}
+
 #[test]
 fn cancel_during_final_observation_cannot_publish_a_passing_receipt() {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};

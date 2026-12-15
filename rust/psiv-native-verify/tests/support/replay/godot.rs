@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io::{self, BufRead, BufReader};
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -54,10 +55,12 @@ pub(crate) fn write_fake_godot_stub(
 pub(crate) struct MappedLibraryHolder {
     child: Option<Child>,
     keepalive: Option<ChildStdin>,
+    maps_watch: OwnedFd,
 }
 
 impl MappedLibraryHolder {
     fn spawn(target: &Path) -> Self {
+        use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
         use std::os::unix::process::CommandExt;
 
         let mut cmd = Command::new(target);
@@ -70,6 +73,14 @@ impl MappedLibraryHolder {
             .stderr(Stdio::null());
         let mut child = spawn_retrying_etxtbsy(&mut cmd)
             .unwrap_or_else(|err| panic!("spawn synthetic extension {}: {err}", target.display()));
+        let maps_watch = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC)
+            .expect("watch synthetic process maps");
+        inotify::add_watch(
+            &maps_watch,
+            format!("/proc/{}/maps", child.id()),
+            WatchFlags::CLOSE_NOWRITE,
+        )
+        .expect("watch the mapped library holder before announcing readiness");
         let keepalive = child.stdin.take().expect("piped holder stdin");
         let stdout = child.stdout.take().expect("piped holder stdout");
         let mut line = String::new();
@@ -85,6 +96,7 @@ impl MappedLibraryHolder {
         Self {
             child: Some(child),
             keepalive: Some(keepalive),
+            maps_watch,
         }
     }
 
@@ -92,7 +104,28 @@ impl MappedLibraryHolder {
         self.child.as_ref().expect("active holder child").id()
     }
 
-    pub(crate) fn close(&mut self) {
+    /// Keep a short replay visible until the verifier has read /proc/maps.
+    /// A fast verifier may already have sampled it before we armed the watch.
+    /// In that case bound this wait and let its actual mapping decide the test.
+    pub(crate) fn finish(self) {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut fds = [PollFd::new(&self.maps_watch, PollFlags::IN)];
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let timeout = Timespec::try_from(remaining).unwrap();
+            match poll(&mut fds, Some(&timeout)) {
+                Err(rustix::io::Errno::INTR) if !remaining.is_zero() => continue,
+                other => {
+                    other.expect("wait for a process map read");
+                    break;
+                }
+            }
+        }
+    }
+
+    fn close(&mut self) {
         drop(self.keepalive.take());
         if let Some(mut child) = self.child.take() {
             let _ = child.wait();

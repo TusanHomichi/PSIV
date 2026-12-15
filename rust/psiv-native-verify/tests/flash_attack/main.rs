@@ -236,7 +236,7 @@ impl FlashAttackFixture {
     /// Acquire a real isolated reservation in the test process for direct
     /// admitted-worker or incompatible-holder tests.
     #[cfg(target_os = "linux")]
-    pub fn hold(&self, class: &str) -> psiv_gate::reservation::Reservation {
+    pub fn hold(&self, class: &str) -> replay::FixtureReservation {
         replay::hold(&self.lock_file, class)
     }
 

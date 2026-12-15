@@ -78,20 +78,7 @@ pub(super) fn wait_for_pid(child: &mut Child, path: &Path) -> u32 {
         {
             return pid;
         }
-        if let Some(status) = child.try_wait().expect("poll child") {
-            let mut stdout = String::new();
-            let mut stderr = String::new();
-            if let Some(mut out) = child.stdout.take() {
-                let _ = std::io::Read::read_to_string(&mut out, &mut stdout);
-            }
-            if let Some(mut err) = child.stderr.take() {
-                let _ = std::io::Read::read_to_string(&mut err, &mut stderr);
-            }
-            panic!(
-                "child exited early ({status}) before creating {}\nstdout:\n{stdout}\nstderr:\n{stderr}",
-                path.display()
-            );
-        }
+        check_running(child, path, deadline);
         std::thread::sleep(Duration::from_millis(15));
     }
     panic!("timed out waiting for pid file {}", path.display());
@@ -103,41 +90,117 @@ pub(super) fn wait_for_file(child: &mut Child, path: &Path) {
         if path.is_file() {
             return;
         }
-        if let Some(status) = child.try_wait().expect("poll child") {
-            let mut stdout = String::new();
-            let mut stderr = String::new();
-            if let Some(mut out) = child.stdout.take() {
-                let _ = std::io::Read::read_to_string(&mut out, &mut stdout);
-            }
-            if let Some(mut err) = child.stderr.take() {
-                let _ = std::io::Read::read_to_string(&mut err, &mut stderr);
-            }
-            panic!(
-                "child exited early ({status}) before creating {}\nstdout:\n{stdout}\nstderr:\n{stderr}",
-                path.display()
-            );
-        }
+        check_running(child, path, deadline);
         std::thread::sleep(Duration::from_millis(15));
     }
     panic!("timed out waiting for {}", path.display());
 }
 
-pub(super) fn wait_child_output(mut child: Child) -> Output {
-    let deadline = Instant::now() + TIMEOUT;
+fn check_running(child: &mut Child, path: &Path, deadline: Instant) {
+    if child.try_wait().expect("poll child").is_some() {
+        let out = collect_output(child, deadline.saturating_duration_since(Instant::now()));
+        panic!(
+            "child exited early ({}) before creating {}\nstdout:\n{}\nstderr:\n{}",
+            out.status,
+            path.display(),
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+pub(super) fn wait_child_output(child: Child) -> Output {
+    wait_child_output_for(child, TIMEOUT)
+}
+
+pub(super) fn wait_child_output_for(mut child: Child, timeout: Duration) -> Output {
+    collect_output(&mut child, timeout)
+}
+
+// Wait for both stream EOFs and process exit under one deadline. Waiting
+// before reading can fill either pipe. Reading to EOF after exit can hang
+// on a still-running descendant that inherited the write end.
+fn collect_output(child: &mut Child, timeout: Duration) -> Output {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use rustix::io::{Errno, read};
+    use rustix::process::{PidfdFlags, pidfd_open};
+    use std::os::fd::AsFd;
+
+    let deadline = Instant::now() + timeout;
+    drop(child.stdin.take());
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let mut streams = Vec::new();
+    if let Some(stream) = &stdout {
+        streams.push((stream.as_fd(), &mut out));
+    }
+    if let Some(stream) = &stderr {
+        streams.push((stream.as_fd(), &mut err));
+    }
+    let pid = Pid::from_raw(i32::try_from(child.id()).unwrap()).unwrap();
+    let process = child
+        .try_wait()
+        .unwrap()
+        .is_none()
+        .then(|| pidfd_open(pid, PidfdFlags::empty()).expect("open test child pidfd"));
+    let mut buffer = [0; 8192];
     loop {
-        if child.try_wait().expect("poll child").is_some() {
-            return child.wait_with_output().expect("collect output");
+        let status = child.try_wait().expect("poll test child");
+        if let Some(status) = status
+            && streams.is_empty()
+        {
+            return Output {
+                status,
+                stdout: out,
+                stderr: err,
+            };
         }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let out = child.wait_with_output().expect("collect timed-out output");
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            if status.is_none() {
+                // Let the gate forward TERM and reap the supervised group
+                // before escalating. The original deadline already failed.
+                let _ = kill_process(pid, Signal::TERM);
+                let mut exit = [PollFd::new(process.as_ref().unwrap(), PollFlags::IN)];
+                let grace = Timespec::try_from(Duration::from_secs(8)).unwrap();
+                let _ = poll(&mut exit, Some(&grace));
+                let _ = child.kill();
+                let _ = child.wait();
+            }
             panic!(
-                "child timed out after {TIMEOUT:?}\nstdout:\n{}\nstderr:\n{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
+                "child or output pipe timed out after {timeout:?}\nstdout:\n{}\nstderr:\n{}",
+                String::from_utf8_lossy(&out),
+                String::from_utf8_lossy(&err)
             );
         }
-        std::thread::sleep(Duration::from_millis(20));
+        let mut fds: Vec<_> = streams
+            .iter()
+            .map(|(fd, _)| PollFd::from_borrowed_fd(*fd, PollFlags::IN))
+            .collect();
+        if status.is_none() {
+            fds.push(PollFd::new(process.as_ref().unwrap(), PollFlags::IN));
+        }
+        let wait = Timespec::try_from(remaining).unwrap();
+        match poll(&mut fds, Some(&wait)) {
+            Err(Errno::INTR) => continue,
+            Err(error) => panic!("poll test child: {error}"),
+            Ok(_) => {}
+        }
+        for i in (0..streams.len()).rev() {
+            if fds[i].revents().is_empty() {
+                continue;
+            }
+            match read(streams[i].0, &mut buffer[..]) {
+                Ok(0) => {
+                    streams.remove(i);
+                }
+                Ok(n) => streams[i].1.extend_from_slice(&buffer[..n]),
+                Err(Errno::INTR | Errno::AGAIN) => {}
+                Err(error) => panic!("read test output: {error}"),
+            }
+        }
     }
 }
 
@@ -147,7 +210,7 @@ pub(super) fn is_lock_held(path: &Path) -> bool {
     };
     match file.try_lock() {
         Ok(()) => {
-            drop(file);
+            file.unlock().expect("release independent lock probe");
             false
         }
         Err(fs::TryLockError::WouldBlock) => true,
@@ -155,6 +218,7 @@ pub(super) fn is_lock_held(path: &Path) -> bool {
     }
 }
 
+#[track_caller]
 pub(super) fn assert_lock_released(path: &Path) {
     assert!(
         !is_lock_held(path),

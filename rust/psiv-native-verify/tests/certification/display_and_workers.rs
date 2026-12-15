@@ -81,8 +81,8 @@ fn fake_xvfb_script(mode: &str, display_num: u32, pid_file: Option<&Path>) -> St
          case '{mode}' in\n\
            normal)\n\
              trap 'exit 0' TERM INT\n\
-             printf '%s\\n' '{display_num}' > \"/proc/self/fd/$fd\"\n\
              echo 'fake-xvfb-ready' >&2\n\
+             printf '%s\\n' '{display_num}' > \"/proc/self/fd/$fd\"\n\
              while true; do sleep 1; done\n\
              ;;\n\
            ignore-term)\n\
@@ -126,14 +126,15 @@ fn xvfb_lease_reads_displayfd_logs_output_and_terminates_cleanly_on_drop() {
     assert_eq!(lease.log_path(), Some(log.as_path()));
     let pid = lease.pid().expect("Xvfb lease carries child pid");
     assert!(process_alive(pid));
+    let logged = fs::read_to_string(&log).expect("read Xvfb log at readiness");
+    assert!(logged.lines().any(|line| line == "fake-xvfb-ready"));
     drop(lease);
 
     assert!(
         wait_until_exited(pid, Duration::from_secs(3)),
         "Xvfb pid {pid} still alive after drop"
     );
-    let logged = fs::read_to_string(&log).expect("read Xvfb log");
-    assert!(!logged.is_empty());
+    assert!(fs::read_to_string(&log).unwrap().starts_with(&logged));
 }
 
 #[cfg(target_os = "linux")]
