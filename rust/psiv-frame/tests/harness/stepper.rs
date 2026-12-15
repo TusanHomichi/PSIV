@@ -728,3 +728,56 @@ fn an_ordinary_encounter_failure_is_recovered_by_the_shared_step() {
     }
     panic!("expected an encounter on a stage with no resources");
 }
+
+#[test]
+fn command_window_fixture_failure_cannot_leave_an_invisible_battle_running() {
+    let selectors = selectors_from(
+        &[
+            ("PSIV_DEBUG_BATTLE_WINDOW", "top"),
+            ("PSIV_DEBUG_BATTLE_FORMATION", "0"),
+        ],
+        &[],
+    );
+    // The command fixture seats three characters. Fill the missing slots
+    // with the sandbox leader's synthetic stats before opening the window.
+    let pack = psiv_testkit::sandbox_pack();
+    let (_, seed, _) = sandbox_host(&selectors, None);
+    let sram = seed.snapshot_sram_bytes().unwrap();
+    let mut save = psiv_core::RetailSlot::from_bytes(&sram, 0)
+        .unwrap()
+        .decode()
+        .unwrap();
+    for index in 1..=2 {
+        save.snapshot.characters[index] = save.snapshot.characters[0].clone();
+    }
+    let session = Session::start(GameData::load(&pack).unwrap())
+        .from_save(save)
+        .unwrap();
+    let (assets, mut session, mut presenter) = crate::with_stage(&pack, session);
+    presenter.set_stage(psiv_frame::battle::stage::Stage::default());
+    let mut stepper = HarnessStepper::new(selectors, ShotSchedule::Unset);
+    for _ in 1..30 {
+        let _ = stepper.step(&mut session, &mut presenter, &assets, Pad::NEUTRAL);
+    }
+    let mut active_when_reading_input = None;
+    let out = stepper.step_with(
+        &mut session,
+        &mut presenter,
+        &assets,
+        Pad::NEUTRAL,
+        |session, _| active_when_reading_input = Some(session.battle_active()),
+        |_, _| {},
+    );
+    assert!(
+        matches!(
+            out.hooks.battle_fixture,
+            Some(psiv_frame::harness::BattleFixtureOutcome::Failed { .. })
+        ),
+        "{:?}",
+        out.hooks
+    );
+    assert_eq!(active_when_reading_input, Some(false));
+    assert!(!session.battle_active() && !presenter.battle_active());
+    assert_eq!(out.driver, StepDriver::Battle(BattleDriver::Field));
+    assert!(presenter.validate_capture(&session).is_ok());
+}

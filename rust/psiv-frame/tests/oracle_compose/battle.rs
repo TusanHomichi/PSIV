@@ -519,3 +519,49 @@ fn battle_window_attack_fixtures_compose_through_presentation_state() {
 fn battle_window_preemptive_fixtures_compose_through_presentation_state() {
     run_window_fixture_pairs("preemptive", 0x8a, None, Some(2), PREEMPTIVE, None);
 }
+
+#[test]
+fn live_probe_requires_a_presentable_stage_before_battle_input() {
+    use psiv_frame::harness::{
+        BattleFixtureOutcome, HarnessStepper, LaunchSelectors, ShotSchedule,
+    };
+
+    let Some(pack) = load_retail_pack("manifest.json", "live probe admission") else {
+        return;
+    };
+    let overlay = PackOverlay::base(&pack);
+    let data = GameData::load(&pack).unwrap();
+    let files = BattleFiles::load_overlay(&overlay).unwrap();
+    for loaded in [false, true] {
+        let selectors = LaunchSelectors::from_lookup(
+            |name| (name == "PSIV_DEBUG_BATTLE").then(|| "0x89".into()),
+            Vec::new(),
+        );
+        let (mut session, mut state, _caches) = build_retail_host(&data, &overlay, &files);
+        if !loaded {
+            state.set_stage(Stage::default());
+        }
+        let mut stepper = HarnessStepper::new(selectors, ShotSchedule::Unset);
+        for _ in 1..30 {
+            let _ = stepper.step(&mut session, &mut state, &overlay, Pad::NEUTRAL);
+        }
+        let mut active = None;
+        let result = stepper.step_with(
+            &mut session,
+            &mut state,
+            &overlay,
+            Pad::NEUTRAL,
+            |session, _| active = Some(session.battle_active()),
+            |_, _| {},
+        );
+        assert_eq!(active, Some(loaded), "{:?}", result.hooks);
+        assert!(matches!(
+            (loaded, result.hooks.battle_fixture),
+            (false, Some(BattleFixtureOutcome::Failed { .. }))
+                | (true, Some(BattleFixtureOutcome::Entered { .. }))
+        ));
+        assert_eq!(session.battle_active(), loaded);
+        assert_eq!(state.battle_active(), loaded);
+        assert!(state.validate_capture(&session).is_ok());
+    }
+}

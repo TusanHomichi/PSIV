@@ -573,23 +573,18 @@ impl HarnessStepper {
         if frame.view.is_none() {
             return;
         }
-        let setup = {
-            let Some(files) = session.battle_files() else {
-                hooks
-                    .errors
-                    .push("battle window fixture needs battle files and a runtime".into());
-                return;
-            };
-            match BattleSetup::window_fixture(files, session.runtime(), formation, map, phase) {
-                Ok(setup) => setup,
-                Err(error) => {
-                    hooks.errors.push(format!("battle: {error}"));
-                    return;
-                }
-            }
-        };
-        finish_battle_fixture(
-            presenter.begin_session_battle_fixture(battle_assets, session, &setup, frame),
+        let setup = session
+            .battle_files()
+            .ok_or_else(|| "battle window fixture needs battle files and a runtime".to_owned())
+            .and_then(|files| {
+                BattleSetup::window_fixture(files, session.runtime(), formation, map, phase)
+            });
+        finish_session_fixture(
+            presenter,
+            session,
+            battle_assets,
+            setup,
+            frame,
             "tape-07 battle with a command window open",
             hooks,
         );
@@ -664,11 +659,36 @@ fn start_newly_exact_debug_battle(
     if frame.view.is_none() {
         return;
     }
-    finish_battle_fixture(
-        presenter.begin_session_battle_fixture(battle_assets, session, &setup, frame),
+    finish_session_fixture(
+        presenter,
+        session,
+        battle_assets,
+        Ok(setup),
+        frame,
         "formation 0x0f7 newly-exact Worker Pod attack probe",
         hooks,
     );
+}
+
+// These two selectors have already installed a session battle. If either
+// the setup or the stage fails, release it before choosing the input driver.
+// The separate static fixture never takes ownership of a session battle.
+fn finish_session_fixture(
+    presenter: &mut PresentationState,
+    session: &mut Session,
+    battle_assets: &impl BattlePictures,
+    setup: Result<BattleSetup, String>,
+    frame: psiv_runtime::BattleFrame,
+    label: &'static str,
+    hooks: &mut HookOutcome,
+) {
+    let result = setup.and_then(|setup| {
+        presenter.begin_session_battle_fixture(battle_assets, session, &setup, frame)
+    });
+    if result.is_err() {
+        session.abort_battle();
+    }
+    finish_battle_fixture(result, label, hooks);
 }
 
 fn finish_battle_fixture(
