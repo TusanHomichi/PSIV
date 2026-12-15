@@ -19,13 +19,14 @@ use super::runner::{
     build_route_tape_args, checkpoint_payload, write_chapters, write_summary_table,
 };
 use crate::certification::admission::require_executable_path;
-use crate::certification::bevy::{check_destination, read_artifact};
+use crate::certification::bevy::check_destination;
 use crate::certification::orchestrate::stopped_signal;
 use crate::certification::provenance::{publish_cancellable, quarantine_report};
 use crate::driver::interruption_reason;
+use crate::scan::Scan;
 use crate::tape::TapeArgs;
 use crate::tape::bevy::{self, Directory, Identity, Outcome};
-use crate::tape::evidence::{file_identity, optional_sha256_file, round_elapsed_s};
+use crate::tape::evidence::round_elapsed_s;
 use crate::tape::runner::resolve_regular_input;
 
 type Result<T> = std::result::Result<T, String>;
@@ -38,11 +39,12 @@ fn resolve_host(host: &Path) -> Result<PathBuf> {
     .map_err(|error| error.to_string())
 }
 
-fn final_save(route: &PreflightedRoute) -> Result<Option<String>> {
+fn final_save(route: &PreflightedRoute, scan: Scan<'_>) -> Result<Option<String>> {
     if route.loaded.chapters.len() != route.loaded.chapters_in_run {
         return Ok(None);
     }
-    optional_sha256_file(&route.run_dir.join("route/slot_1.sram")).map_err(|e| e.to_string())
+    scan.optional_sha256_file(&route.run_dir.join("route/slot_1.sram"))
+        .map_err(|e| e.to_string())
 }
 
 fn continuous_args(
@@ -73,7 +75,12 @@ pub(super) fn preflight(
     check_destination(&args.out, &route.pack).map_err(|error| error.to_string())?;
     let host = resolve_host(host)?;
     if !args.continue_probes {
-        let mut tape = continuous_args(args, root, route, final_save(route)?.is_some())?;
+        let mut tape = continuous_args(
+            args,
+            root,
+            route,
+            final_save(route, Scan::UntilStop(None))?.is_some(),
+        )?;
         // The route writes its frozen checkpoint list only after admission.
         // Validate the tape prefix and observation manifest without creating it.
         tape.checkpoints = None;
@@ -105,10 +112,20 @@ impl Drop for Workspace<'_> {
 }
 
 impl Workspace<'_> {
+    fn scan(&self) -> Scan<'_> {
+        Scan::UntilStop(self.cancel)
+    }
+
     fn check_campaign(&self) -> Result<()> {
+        self.scan().check()?;
         let route = self.route;
         if !route.loaded.sources_unchanged()
-            || optional_sha256_file(&route.tape).ok().flatten().as_ref()
+            || self
+                .scan()
+                .optional_sha256_file(&route.tape)
+                .ok()
+                .flatten()
+                .as_ref()
                 != Some(&route.loaded.tape_sha256)
         {
             return Err("campaign report, chapter save or route tape changed".into());
@@ -128,6 +145,7 @@ impl Workspace<'_> {
             &self.host,
             &self.route.pack,
             &self.args.out,
+            self.scan(),
         )
     }
 
@@ -171,9 +189,15 @@ impl Workspace<'_> {
         if let Err(message) = self.check_campaign() {
             status.drift(message);
         }
-        match self.identity() {
-            Ok(final_id) => status.observe_identity(&final_id),
-            Err(error) => status.unknown(error),
+        // Preserve the output ownership checks even on cancellation, but never
+        // start another host, verifier and pack scan during the shutdown grace.
+        if interruption_reason(self.cancel).is_some() {
+            status.unknown("route interrupted before final identity verification");
+        } else {
+            match self.identity() {
+                Ok(final_id) => status.observe_identity(&final_id),
+                Err(error) => status.unknown(error),
+            }
         }
         let one_host = status.one_host;
         let one_pack = status.one_pack;
@@ -250,6 +274,9 @@ struct Summary<'a, T> {
 impl<T> Summary<'_, T> {
     fn interrupt(&mut self, reason: String) {
         self.pass = false;
+        self.one_host = false;
+        self.one_pack = false;
+        self.identity_stable = false;
         self.interrupted = Some(reason);
     }
 }
@@ -319,12 +346,16 @@ struct Continuous {
     final_pad_save_matches: Option<bool>,
 }
 
-fn continuous(work: &Workspace<'_>, status: &mut Status) -> Result<Run<Continuous>> {
+fn continuous(
+    work: &Workspace<'_>,
+    status: &mut Status,
+    written: Option<String>,
+) -> Result<Run<Continuous>> {
     let route = work.route;
     let loaded = &route.loaded;
     let out = &work.args.out;
     let last = loaded.chapters.last().ok_or("no chapters to replay")?;
-    let written = final_save(route)?;
+    let scan = work.scan();
     let args = continuous_args(work.args, work.root, route, written.is_some())?;
     let path = out.join("checkpoints.json");
     let payload = checkpoint_payload(loaded)?;
@@ -333,7 +364,7 @@ fn continuous(work: &Workspace<'_>, status: &mut Status) -> Result<Run<Continuou
     let outcome = match work.replay(&args) {
         Ok(outcome) => {
             status.observe(&outcome);
-            if let Err(message) = outcome.recheck() {
+            if let Err(message) = outcome.recheck(scan) {
                 status.drift(message);
             }
             let matches = outcome.input("tape") == Some(&loaded.tape_sha256)
@@ -354,10 +385,18 @@ fn continuous(work: &Workspace<'_>, status: &mut Status) -> Result<Run<Continuou
         }
     };
     work.check()?;
-    if final_save(route).as_ref() != Ok(&written) {
+    let native_receipt = outcome.as_ref().map(|o| o.path.clone());
+    let interrupted = interruption_reason(work.cancel).is_some();
+    let outcome = outcome.filter(|_| !interrupted);
+    if !interrupted && final_save(route, scan).as_ref() != Ok(&written) {
         status.drift("campaign's final ordinary save changed");
     }
-    if read_artifact(&path, "checkpoint declarations").as_deref() != Ok(payload.as_bytes()) {
+    if !interrupted
+        && scan
+            .read_artifact(&path, "checkpoint declarations")
+            .as_deref()
+            != Ok(payload.as_bytes())
+    {
         status.drift("route checkpoint declarations changed");
     }
     let report = outcome.as_ref().and_then(Outcome::report);
@@ -372,11 +411,15 @@ fn continuous(work: &Workspace<'_>, status: &mut Status) -> Result<Run<Continuou
         let file = out.join(format!("native-tape/native/checkpoint-{index}.sram"));
         row.matched &= outcome
             .as_ref()
-            .is_some_and(|o| o.recheck_path(&file, &chapter.save_sha256));
+            .is_some_and(|o| o.recheck_path(&file, &chapter.save_sha256, scan));
     }
-    let dir = Directory::create(out.join("chapters"))?;
-    write_chapters(&dir.path, &receipts)?;
-    let header = write_summary_table(out, &receipts)?;
+    let header = if interruption_reason(work.cancel).is_some() {
+        String::new()
+    } else {
+        let dir = Directory::create(out.join("chapters"))?;
+        write_chapters(&dir.path, &receipts)?;
+        write_summary_table(out, &receipts)?
+    };
     let matched = receipts.iter().filter(|item| item.matched).count();
     let acknowledged = report.map(|r| r.ordinary_save_acknowledged());
     let saved = written.as_deref().map(|want| {
@@ -401,7 +444,7 @@ fn continuous(work: &Workspace<'_>, status: &mut Status) -> Result<Run<Continuou
         chapters_matched: matched,
         chapters: receipts.iter().map(|row| row.label()).collect(),
         wall_s: round_elapsed_s(started.elapsed().as_secs_f64()).unwrap_or_default(),
-        native_receipt: outcome.as_ref().map(|o| o.path.clone()),
+        native_receipt,
         ordinary_save_acknowledged: acknowledged,
         camp_save_acks: report.and_then(|r| r.camp_save_acks),
         final_pad_save_matches: saved,
@@ -432,29 +475,40 @@ pub(super) fn run(
     let parent = args.out.parent().ok_or("route output needs a parent")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     check_destination(&args.out, &route.pack).map_err(|e| e.to_string())?;
-    let mut work = Workspace {
-        args,
-        root,
-        route,
-        host,
-        verifier,
-        env,
-        cancel,
-        owner: Directory::create(args.out.clone())?,
-        published: false,
-    };
+    // Finish preflight before claiming the output directory. In particular a
+    // cancelled scan of a large executable must not strand an empty run.
+    let scan = Scan::UntilStop(cancel);
     let mut status = Status {
-        start: work.identity()?,
+        start: Identity::collect(root, &verifier, &host, &route.pack, &args.out, scan)?,
         one_host: true,
         one_pack: true,
         stable: true,
         errors: Vec::new(),
     };
+    let open = || -> Result<_> {
+        scan.check()?;
+        check_destination(&args.out, &route.pack).map_err(|e| e.to_string())?;
+        Ok(Workspace {
+            args,
+            root,
+            route,
+            host,
+            verifier,
+            env,
+            cancel,
+            owner: Directory::create(args.out.clone())?,
+            published: false,
+        })
+    };
     if let Some(campaign) = &route.campaign_bin {
-        let result = probes::execute(&work, &mut status, campaign)?;
+        let cutter = scan.file_identity(campaign)?;
+        let mut work = open()?;
+        let result = probes::execute(&work, &mut status, campaign, cutter)?;
         work.finish(result, status)
     } else {
-        let result = continuous(&work, &mut status)?;
+        let written = final_save(route, scan)?;
+        let mut work = open()?;
+        let result = continuous(&work, &mut status, written)?;
         work.finish(result, status)
     }
 }

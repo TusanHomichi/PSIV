@@ -226,62 +226,73 @@ pub fn parse_porcelain_z(raw: &[u8]) -> Result<Vec<DirtyStatusEntry>, EvidenceEr
 /// Identify a single repository entry via `lstat` without traversing symbolic
 /// links.
 pub fn source_entry_identity(path: &Path) -> Result<SourceEntryIdentity, EvidenceError> {
-    let info = fs::symlink_metadata(path)
-        .map_err(|error| EvidenceError::new(format!("cannot lstat {}: {error}", path.display())))?;
-    let (device, inode, size, mtime_ns, ctime_ns) = extract_stat_fields(&info, path)?;
-    let mode = extract_unix_mode(&info, path)?;
-    let file_type = info.file_type();
-    if file_type.is_symlink() {
-        let target = fs::read_link(path).map_err(|error| {
-            EvidenceError::new(format!("cannot readlink {}: {error}", path.display()))
+    crate::scan::Scan::Complete.source_entry_identity(path)
+}
+
+impl crate::scan::Scan<'_> {
+    pub(crate) fn source_entry_identity(
+        self,
+        path: &Path,
+    ) -> Result<SourceEntryIdentity, EvidenceError> {
+        self.check().map_err(EvidenceError::new)?;
+        let info = fs::symlink_metadata(path).map_err(|error| {
+            EvidenceError::new(format!("cannot lstat {}: {error}", path.display()))
         })?;
-        let target_bytes = os_str_bytes(target.as_os_str(), path)?;
-        Ok(SourceEntryIdentity {
-            mode,
-            device,
-            inode,
-            size,
-            mtime_ns,
-            ctime_ns,
-            kind: SourceEntryKind::Symlink,
-            sha256: None,
-            link_sha256: Some(crate::sha256(target_bytes)),
-        })
-    } else if file_type.is_file() {
-        let file = open_regular_nofollow(path, device, inode)?;
-        let digest = kit_oracle::sha256_reader(file).map_err(|error| {
-            EvidenceError::new(format!("cannot hash {}: {error}", path.display()))
-        })?;
-        Ok(SourceEntryIdentity {
-            mode,
-            device,
-            inode,
-            size,
-            mtime_ns,
-            ctime_ns,
-            kind: SourceEntryKind::File,
-            sha256: Some(digest),
-            link_sha256: None,
-        })
-    } else {
-        Ok(SourceEntryIdentity {
-            mode,
-            device,
-            inode,
-            size,
-            mtime_ns,
-            ctime_ns,
-            kind: SourceEntryKind::Special,
-            sha256: None,
-            link_sha256: None,
-        })
+        let (device, inode, size, mtime_ns, ctime_ns) = extract_stat_fields(&info, path)?;
+        let mode = extract_unix_mode(&info, path)?;
+        let file_type = info.file_type();
+        if file_type.is_symlink() {
+            let target = fs::read_link(path).map_err(|error| {
+                EvidenceError::new(format!("cannot readlink {}: {error}", path.display()))
+            })?;
+            let target_bytes = os_str_bytes(target.as_os_str(), path)?;
+            Ok(SourceEntryIdentity {
+                mode,
+                device,
+                inode,
+                size,
+                mtime_ns,
+                ctime_ns,
+                kind: SourceEntryKind::Symlink,
+                sha256: None,
+                link_sha256: Some(crate::sha256(target_bytes)),
+            })
+        } else if file_type.is_file() {
+            let file = open_regular_nofollow(path, device, inode)?;
+            let digest = kit_oracle::sha256_reader(self.reader(file)).map_err(|error| {
+                EvidenceError::new(format!("cannot hash {}: {error}", path.display()))
+            })?;
+            Ok(SourceEntryIdentity {
+                mode,
+                device,
+                inode,
+                size,
+                mtime_ns,
+                ctime_ns,
+                kind: SourceEntryKind::File,
+                sha256: Some(digest),
+                link_sha256: None,
+            })
+        } else {
+            Ok(SourceEntryIdentity {
+                mode,
+                device,
+                inode,
+                size,
+                mtime_ns,
+                ctime_ns,
+                kind: SourceEntryKind::Special,
+                sha256: None,
+                link_sha256: None,
+            })
+        }
     }
 }
 
 /// Capture `HEAD`, porcelain `-z` dirty status, binary diff SHA-256 against
 /// `HEAD`, and `lstat`-based identities of all repository files at `root`.
 pub fn source_identity(root: &Path) -> Result<SourceIdentity, EvidenceError> {
-    source_identity_for_run(root, None)
+    source_identity_for_run(root, None, crate::scan::Scan::Complete)
 }
 
 /// Exclude only the untracked descendants of a previously absent, privately
@@ -289,7 +300,9 @@ pub fn source_identity(root: &Path) -> Result<SourceIdentity, EvidenceError> {
 pub(crate) fn source_identity_for_run(
     root: &Path,
     output: Option<&Path>,
+    scan: crate::scan::Scan<'_>,
 ) -> Result<SourceIdentity, EvidenceError> {
+    scan.check().map_err(EvidenceError::new)?;
     ensure_git_worktree_root(root)?;
     let status_out = run_git(
         root,
@@ -325,7 +338,7 @@ pub(crate) fn source_identity_for_run(
         if generated.contains(&name) {
             continue;
         }
-        let entry = source_entry_identity(&root.join(&name))?;
+        let entry = scan.source_entry_identity(&root.join(&name))?;
         repository_entries.insert(name, entry);
     }
     Ok(SourceIdentity {

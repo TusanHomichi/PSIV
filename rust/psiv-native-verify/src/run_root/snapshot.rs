@@ -38,19 +38,26 @@ pub(crate) fn read_regular_input(path: &Path) -> io::Result<Vec<u8>> {
 
 /// Streaming SHA-256 hex digest of a regular file.
 pub fn sha256_file(path: &Path) -> Result<String, RunRootError> {
-    let file = open_input(path)
-        .map_err(|error| RunRootError(format!("cannot open {}: {error}", path.display())))?;
-    let meta = file
-        .metadata()
-        .map_err(|error| RunRootError(format!("cannot stat {}: {error}", path.display())))?;
-    if !meta.is_file() {
-        return Err(RunRootError(format!(
-            "{} is not a regular file",
-            path.display()
-        )));
+    crate::scan::Scan::Complete.sha256_file(path)
+}
+
+impl crate::scan::Scan<'_> {
+    pub(crate) fn sha256_file(self, path: &Path) -> Result<String, RunRootError> {
+        self.check().map_err(RunRootError)?;
+        let file = open_input(path)
+            .map_err(|error| RunRootError(format!("cannot open {}: {error}", path.display())))?;
+        let meta = file
+            .metadata()
+            .map_err(|error| RunRootError(format!("cannot stat {}: {error}", path.display())))?;
+        if !meta.is_file() {
+            return Err(RunRootError(format!(
+                "{} is not a regular file",
+                path.display()
+            )));
+        }
+        kit_oracle::sha256_reader(self.reader(file))
+            .map_err(|error| RunRootError(format!("cannot hash {}: {error}", path.display())))
     }
-    kit_oracle::sha256_reader(file)
-        .map_err(|error| RunRootError(format!("cannot hash {}: {error}", path.display())))
 }
 
 /// Copy `source` to the new file `target`: never a hard link, never overwrites

@@ -6,10 +6,8 @@ use psiv_data::tape_replay::TapeReplayReport;
 use serde::Serialize;
 
 use super::{Directories, inputs::Inputs};
-use crate::certification::bevy::read_artifact;
-use crate::tape::evidence::{
-    FileIdentity, file_identity, pack_fingerprint, source_identity_for_run,
-};
+use crate::scan::Scan;
+use crate::tape::evidence::{FileIdentity, source_identity_for_run};
 
 fn digest(value: &impl Serialize) -> Result<String, String> {
     serde_json::to_vec(value)
@@ -36,11 +34,12 @@ impl Identity {
         host: &Path,
         pack: &Path,
         out: &Path,
+        scan: Scan<'_>,
     ) -> Result<Self, String> {
-        let host = file_identity(host)?;
-        let verifier = file_identity(verifier)?;
-        let source = source_identity_for_run(root, Some(out))?;
-        let pack = pack_fingerprint(pack)?;
+        let host = scan.file_identity(host)?;
+        let verifier = scan.file_identity(verifier)?;
+        let source = source_identity_for_run(root, Some(out), scan)?;
+        let pack = scan.pack_fingerprint(pack)?;
         Ok(Self {
             host,
             verifier,
@@ -67,9 +66,9 @@ impl Identity {
     }
 }
 
-pub(super) fn check_inputs(inputs: &Inputs, errors: &mut Vec<String>) {
+pub(super) fn check_inputs(inputs: &Inputs, errors: &mut Vec<String>, scan: Scan<'_>) {
     for (name, expected) in &inputs.files {
-        match file_identity(Path::new(&expected.path)) {
+        match scan.file_identity(Path::new(&expected.path)) {
             Ok(id) if id == *expected => {}
             Ok(_) => errors.push(format!("{name} changed during replay")),
             Err(error) => errors.push(format!("cannot verify {name}: {error}")),
@@ -107,8 +106,8 @@ pub(super) struct Evidence {
 }
 
 impl Evidence {
-    fn read(&mut self, root: &Path, name: &str) -> Result<Vec<u8>, String> {
-        let bytes = read_artifact(&root.join(name), name)?;
+    fn read(&mut self, scan: Scan<'_>, root: &Path, name: &str) -> Result<Vec<u8>, String> {
+        let bytes = scan.read_artifact(&root.join(name), name)?;
         self.files.insert(name.to_owned(), Artifact::new(&bytes));
         Ok(bytes)
     }
@@ -118,19 +117,20 @@ impl Evidence {
         dirs: &Directories,
         inputs: &Inputs,
         request: &[u8],
+        scan: Scan<'_>,
     ) -> Result<(), String> {
         dirs.check_all()?;
         let root = &dirs.out.path;
-        if self.read(root, "request.json")? != request {
+        if self.read(scan, root, "request.json")? != request {
             return Err("the replay request changed during execution".into());
         }
-        let bytes = self.read(root, "native/native.json")?;
+        let bytes = self.read(scan, root, "native/native.json")?;
         let report = TapeReplayReport::from_bytes(&bytes)
             .map_err(|error| format!("invalid native replay report: {error}"))?;
         self.frames_consumed = report.frames_consumed;
         self.endpoint.clone_from(&report.endpoint_line);
         self.ordinary_save_acknowledged = report.ordinary_save_acknowledged();
-        let verdict = self.check_report(&report, root, dirs, inputs);
+        let verdict = self.check_report(&report, root, dirs, inputs, scan);
         // Keep typed observations on failure for chapter diagnostics. The
         // caller must still require the independent file and process checks.
         self.report = Some(report);
@@ -143,10 +143,10 @@ impl Evidence {
             .map(|artifact| artifact.sha256.as_str())
     }
 
-    pub(super) fn recheck(&self, dirs: &Directories) -> Result<(), String> {
+    pub(super) fn recheck(&self, dirs: &Directories, scan: Scan<'_>) -> Result<(), String> {
         dirs.check_all()?;
         for (name, artifact) in &self.files {
-            let bytes = read_artifact(&dirs.out.path.join(name), name)?;
+            let bytes = scan.read_artifact(&dirs.out.path.join(name), name)?;
             if bytes.len() != artifact.bytes || crate::sha256(&bytes) != artifact.sha256 {
                 return Err(format!("replay artifact {name} changed after verification"));
             }
@@ -169,6 +169,7 @@ impl Evidence {
         root: &Path,
         dirs: &Directories,
         inputs: &Inputs,
+        scan: Scan<'_>,
     ) -> Result<(), String> {
         if let Some(error) = &report.error {
             return Err(format!("host replay failed: {error}"));
@@ -190,7 +191,7 @@ impl Evidence {
         }
 
         let snapshot_path = "native/slot_1.snapshot.sram";
-        let snapshot = self.read(root, snapshot_path)?;
+        let snapshot = self.read(scan, root, snapshot_path)?;
         if snapshot.is_empty() || Some(snapshot.len()) != report.snapshot_bytes {
             return Err("final snapshot is empty or has a different length from the report".into());
         }
@@ -202,7 +203,7 @@ impl Evidence {
 
         for (index, cp) in inputs.expected.checkpoints.iter().enumerate() {
             let path = format!("native/checkpoint-{index}.sram");
-            let actual = self.read(root, &path)?;
+            let actual = self.read(scan, root, &path)?;
             if actual.is_empty()
                 || actual.len() != cp.expected_bytes
                 || self.files[&path].sha256 != cp.expected_sha256
@@ -221,6 +222,7 @@ impl Evidence {
         }
 
         self.verify_saves(
+            scan,
             dirs,
             inputs,
             report
@@ -231,6 +233,7 @@ impl Evidence {
 
     fn verify_saves(
         &mut self,
+        scan: Scan<'_>,
         dirs: &Directories,
         inputs: &Inputs,
         acks: [u64; 3],
@@ -260,7 +263,7 @@ impl Evidence {
                 .map_err(|e| e.to_string())?
                 .to_str()
                 .ok_or("invalid slot path")?;
-            if self.read(root, name)?.is_empty() {
+            if self.read(scan, root, name)?.is_empty() {
                 return Err(format!("empty live save for slot {}", index + 1));
             }
             // The final synthetic snapshot may be later than the last camp SAVE.

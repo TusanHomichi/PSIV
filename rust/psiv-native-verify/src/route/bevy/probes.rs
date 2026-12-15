@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{Directory, Outcome, Result, Run, Status, Workspace, file_identity};
+use super::{Directory, Outcome, Result, Run, Status, Workspace};
 use crate::driver::{DEFAULT_CANCEL_GRACE, DEFAULT_TIMEOUT_GRACE, DriverRun, interruption_reason};
 use crate::route::runner::{CutterConfig, cut_probe_tape};
 use crate::route::{ChapterRecord, ProbeCutter};
@@ -67,6 +67,7 @@ fn probe(
     status: &mut Status,
     row: &mut Probe,
 ) -> Result<(Directory, Outcome)> {
+    work.scan().check()?;
     work.check()?;
     let dir = Directory::create(work.args.out.join("continue").join(chapter.label()))?;
     let tape = dir.path.join("probe.tape");
@@ -82,7 +83,7 @@ fn probe(
         env: work.env,
     };
     let campaign = Path::new(&cutter.path);
-    if file_identity(campaign)? != *cutter {
+    if work.scan().file_identity(campaign)? != *cutter {
         return Err("probe cutter changed before CONTINUE".into());
     }
     let input = cut_probe_tape(&mut ProbeCutter::Command(campaign), chapter, &tape, &config)
@@ -90,7 +91,7 @@ fn probe(
     work.check()?;
     dir.check()?;
     work.check_campaign()?;
-    if file_identity(campaign)? != *cutter {
+    if work.scan().file_identity(campaign)? != *cutter {
         return Err("probe cutter changed during CONTINUE".into());
     }
     if let Some(reason) = interruption_reason(work.cancel) {
@@ -105,6 +106,9 @@ fn probe(
     let outcome = work.replay(&args)?;
     status.observe(&outcome);
     row.receipt = Some(outcome.path.clone());
+    if let Some(reason) = interruption_reason(work.cancel) {
+        return Err(reason);
+    }
     row.snapshot_sha256 = outcome
         .recorded("native/slot_1.snapshot.sram")
         .map(str::to_owned);
@@ -112,7 +116,10 @@ fn probe(
     row.pack_sha256 = Some(outcome.before().pack_sha256.clone());
     row.source_unchanged = outcome.input("source") == Some(&chapter.save_sha256)
         && outcome.input("snapshot") == Some(&chapter.save_sha256)
-        && file_identity(&chapter.save).is_ok_and(|id| id.sha256 == chapter.save_sha256);
+        && work
+            .scan()
+            .file_identity(&chapter.save)
+            .is_ok_and(|id| id.sha256 == chapter.save_sha256);
     let same_tape = outcome.input("tape") == Some(&input.tape_sha256);
     if !row.source_unchanged || !same_tape {
         status.drift(format!("{} used a different save or tape", chapter.label()));
@@ -141,8 +148,8 @@ pub(super) fn execute(
     work: &Workspace<'_>,
     status: &mut Status,
     campaign: &Path,
+    cutter: FileIdentity,
 ) -> Result<Run<Probes>> {
-    let cutter = file_identity(campaign)?;
     let parent = Directory::create(work.args.out.join("continue"))?;
     let mut probes = Vec::new();
     let mut completed = Vec::new();
@@ -179,16 +186,30 @@ pub(super) fn execute(
     parent.check()?;
     for (index, dir, outcome) in completed {
         let row = &mut probes[index];
-        if let Err(message) = dir.check().and_then(|()| outcome.recheck()) {
+        if interruption_reason(work.cancel).is_some() {
+            row.source_unchanged = false;
+            row.fail("interrupted before final probe verification".into());
+            continue;
+        }
+        if let Err(message) = dir.check().and_then(|()| outcome.recheck(work.scan())) {
             status.drift(format!("{}: {message}", row.chapter));
             row.fail(message);
         }
-        if !file_identity(&chapters[index].save).is_ok_and(|id| id.sha256 == row.save_sha256) {
+        if !work
+            .scan()
+            .file_identity(&chapters[index].save)
+            .is_ok_and(|id| id.sha256 == row.save_sha256)
+        {
             row.source_unchanged = false;
             row.fail("chapter source save changed".into());
         }
     }
-    if !file_identity(campaign).is_ok_and(|id| id == cutter) {
+    if interruption_reason(work.cancel).is_none()
+        && !work
+            .scan()
+            .file_identity(campaign)
+            .is_ok_and(|id| id == cutter)
+    {
         status.drift("probe cutter changed across CONTINUE processes");
     }
     let passed = probes.iter().filter(|row| row.pass).count();

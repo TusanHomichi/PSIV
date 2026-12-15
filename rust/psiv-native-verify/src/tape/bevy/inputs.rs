@@ -14,9 +14,7 @@ use psiv_runtime::tape::TapeStart;
 use crate::certification::{admission::require_executable_path, bevy::check_destination};
 use crate::tape::{
     TapeArgs,
-    evidence::{
-        FileIdentity, ReplayInput, file_identity, load_checkpoints, load_observation_requests,
-    },
+    evidence::{FileIdentity, ReplayInput, load_checkpoints, load_observation_requests},
     runner::resolve_regular_input,
 };
 
@@ -34,7 +32,13 @@ fn regular(path: &Path, label: &str) -> Result<PathBuf, String> {
 }
 
 impl Inputs {
-    pub fn read(args: &TapeArgs, root: &Path, host: &Path) -> Result<Self, String> {
+    pub fn read(
+        args: &TapeArgs,
+        root: &Path,
+        host: &Path,
+        scan: crate::scan::Scan<'_>,
+    ) -> Result<Self, String> {
+        scan.check()?;
         let host = regular(
             &require_executable_path(host, "--bevy-host")?,
             "--bevy-host",
@@ -68,7 +72,7 @@ impl Inputs {
             ("observations", args.observations.as_deref()),
         ] {
             if let Some(path) = path {
-                files.insert(name.to_owned(), file_identity(path)?);
+                files.insert(name.to_owned(), scan.file_identity(path)?);
             }
         }
 
@@ -125,7 +129,7 @@ impl Inputs {
                 ));
             }
             spec.expect_save = regular(&root.join(&spec.expect_save), "checkpoint save")?;
-            let id = file_identity(&spec.expect_save)?;
+            let id = scan.file_identity(&spec.expect_save)?;
             expected.push(ExpectedCheckpoint {
                 spec: spec.clone(),
                 expected_bytes: usize::try_from(id.size)

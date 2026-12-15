@@ -26,6 +26,7 @@ pub mod order;
 mod output;
 pub mod route;
 pub mod run_root;
+mod scan;
 pub mod tape;
 pub mod zema;
 

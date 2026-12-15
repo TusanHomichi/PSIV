@@ -293,7 +293,15 @@ fn run_locked_route(args: &RouteArgs) -> u8 {
     if let TapeBackend::Bevy { host } = &args.backend {
         let result = super::bevy::run(args, &root, host, &preflighted, &env, cancel.as_deref());
         reap_descendants();
-        return result.unwrap_or_else(|error| refuse_route(&error));
+        return result.unwrap_or_else(|error| {
+            if let Some(sig) = stopped_signal() {
+                signal_exit_code(sig)
+            } else if crate::driver::interruption_reason(cancel.as_deref()).is_some() {
+                EXIT_FAIL
+            } else {
+                refuse_route(&error)
+            }
+        });
     }
     let godot_env = GodotEnv::from_process();
     let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
