@@ -2,7 +2,7 @@
 
 pub const REPORT: &str = r#"
 root=$(pwd -P)
-printf '{"reason":"compiler-artifact","manifest_path":"%s/rust/psiv-native-verify/Cargo.toml","target":{"name":"psiv-native-verify"},"executable":"%s/rust/target/debug/psiv-native-verify"}\n' "$root" "$root"
-printf '{"reason":"compiler-artifact","manifest_path":"%s/rust/psiv-godot/Cargo.toml","target":{"name":"psiv_godot"},"filenames":["%s/rust/target/debug/libpsiv_godot.so"]}\n' "$root" "$root"
+printf '{"reason":"compiler-artifact","manifest_path":"%s","target":{"name":"psiv-native-verify"},"executable":"%s"}\n' "$root"/rust/psiv-native-verify/Cargo.toml "$root"/rust/target/debug/psiv-native-verify
+printf '{"reason":"compiler-artifact","manifest_path":"%s","target":{"name":"psiv_godot"},"filenames":["%s"]}\n' "$root"/rust/psiv-godot/Cargo.toml "$root"/rust/target/debug/libpsiv_godot.so
 printf '{"reason":"build-finished","success":true}\n'
 "#;

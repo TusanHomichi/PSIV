@@ -264,7 +264,7 @@ fn successful_build_cannot_reuse_old_outputs_when_cargo_reports_other_paths() {
         ),
         (
             "other-package",
-            REPORT.replace("psiv-godot/Cargo.toml", "other/Cargo.toml"),
+            REPORT.replace("psiv-godot/Cargo.toml", "psiv-frame/Cargo.toml"),
         ),
         (
             "incomplete",

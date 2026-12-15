@@ -24,7 +24,7 @@ pub(super) fn capture(root: &Path, command: &mut Command) -> io::Result<File> {
     let build = root.join("build");
     fs::create_dir_all(&build)?;
     let path = build.join(format!(
-        ".psiv-cargo-{}-{}",
+        "psiv-cargo-report-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));

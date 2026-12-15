@@ -293,8 +293,9 @@ class StartupTests(unittest.TestCase):
     def test_absolute_launchers_do_not_load_another_checkouts_tools(self):
         with tempfile.TemporaryDirectory() as temp:
             foreign = Path(temp)
-            (foreign / "tools").mkdir()
-            (foreign / "tools/__init__.py").write_text(
+            foreign_tools = foreign / "tools"
+            foreign_tools.mkdir()
+            (foreign_tools / "__init__.py").write_text(
                 'raise AssertionError("imported tools from the caller checkout")\n')
             for name in ("godot", "verify_native_tape", "verify_native_route",
                          "verify_native_flash_attack"):
