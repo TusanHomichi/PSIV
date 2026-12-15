@@ -3,6 +3,8 @@ mod harness {
     mod launch;
     mod state;
     mod stepper;
+    mod tape;
+    mod tape_controls;
 }
 
 #[path = "support/sandbox_pictures.rs"]

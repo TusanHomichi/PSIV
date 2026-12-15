@@ -13,6 +13,7 @@ mod schedule;
 mod selectors;
 mod state;
 mod stepper;
+mod tape;
 
 pub use boot::{BootError, BootOptions, BootOutcome, BootSource, SlotBootIssue, boot_session};
 pub use schedule::{
@@ -27,4 +28,9 @@ pub use selectors::{
 pub use state::{format_debug_state, visible_follower_count};
 pub use stepper::{
     BattleFixtureOutcome, HarnessStepper, HookOutcome, PendingCapture, StepDriver, StepOutcome,
+};
+pub use tape::{
+    DEFAULT_POST_STOP_CHECKS, TapeAction, TapeBoundaryCounters, TapeConfigError, TapeNext,
+    TapeObservation, TapeReplayConfig, TapeSequenceError, TapeSequencer, TapeSessionState,
+    TapeSummary, TapeTitleState, TitleDriver, TitleGoal,
 };

@@ -128,7 +128,7 @@ fn boot_field_session(data: GameData, options: &BootOptions<'_>) -> Option<Sessi
 /// The field scene: map picture, the party sprite, NPC sprites.
 #[derive(GodotClass)]
 #[class(base=Node2D)]
-struct Field {
+pub(crate) struct Field {
     base: Base<Node2D>,
     /// The game frame: the runtime, the dialogue window, the field's own input
     /// rules, the battle loop, the title and a defeat's fade. The shell sends
@@ -137,10 +137,6 @@ struct Field {
     /// view is the whole surface a shell gets.
     session: Option<Session>,
     pack_assets: pack_assets::PackAssets,
-    /// Read-only native tape boundary: title frames are excluded.
-    tape_frames: u64,
-    tape_last_pad: Option<u8>,
-    tape_save_writes: [u64; 3],
     /// Single reusable nearest-filter field canvas driven by
     /// `psiv_frame::field::FieldCanvas::present_live`.
     field_plane: field_canvas::FieldPlane,
@@ -237,16 +233,6 @@ impl Field {
     }
 
     #[func]
-    fn debug_tape_boundary(&self) -> PackedInt64Array {
-        self.tape_boundary_probe()
-    }
-
-    #[func]
-    fn debug_tape_save_acks(&self) -> PackedInt64Array {
-        self.tape_save_ack_probe()
-    }
-
-    #[func]
     fn debug_slot_bytes(&self, slot: i32) -> PackedByteArray {
         self.slot_bytes_probe(slot)
     }
@@ -274,9 +260,6 @@ impl INode2D for Field {
             base,
             session: None,
             pack_assets: pack_assets::PackAssets::default(),
-            tape_frames: 0,
-            tape_last_pad: None,
-            tape_save_writes: [0; 3],
             field_plane: field_canvas::FieldPlane::default(),
             presenter: Rc::new(RefCell::new(PresentationState::default())),
             debug_music: DebugMusicCue::default(),

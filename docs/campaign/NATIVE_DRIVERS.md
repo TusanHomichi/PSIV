@@ -9,6 +9,11 @@ bespoke per-hop Godot drivers that once covered the campaign. This document
 lists, driver by driver, what each one checks, which chapter of the tape covers
 it, and whether it stays in `tools/native/`.
 
+The [shared tape sequencer](../scenes/SOFTWARE_FRAME.md#shared-presentation-observer)
+decides which pad to apply and verifies the handoff, consumed inputs and
+post-stop freeze. Godot applies those buttons through its input actions.
+The driver records the results in `native.json` for the verifier.
+
 ## The rule behind the decisions
 
 The retired drivers were removed in commit 138da9f; `git show

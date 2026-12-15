@@ -219,11 +219,26 @@ impl LaunchSelectors {
                 .filter_map(|argument| argument.to_str())
                 .find_map(|argument| argument.strip_prefix(prefix).map(str::to_owned))
         };
-        Self {
+        let mut selectors = Self {
             vars: DebugVar::ALL.map(|var| lookup(var.name())),
             battle_argument: argument(BATTLE_ARGUMENT),
             load_slot_argument: argument(LOAD_SLOT_ARGUMENT),
+        };
+        // A tape owns the title front door and every input edge. Preserve
+        // read-only tracing, but never inject debug commands into its clock.
+        if selectors.is_one(DebugVar::NativeTape) {
+            for var in DebugVar::ALL {
+                if !matches!(
+                    var,
+                    DebugVar::NativeTape | DebugVar::Route | DebugVar::Input | DebugVar::SceneTicks
+                ) {
+                    selectors.vars[var as usize] = None;
+                }
+            }
+            selectors.battle_argument = None;
+            selectors.load_slot_argument = None;
         }
+        selectors
     }
 
     /// Whether `var` is set at all, to any value (including empty or non-Unicode).

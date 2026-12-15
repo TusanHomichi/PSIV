@@ -6,16 +6,18 @@ const ACTIONS := [
     "ui_up", "ui_down", "ui_left", "ui_right",
     "ui_cancel", "ui_accept", "psiv_camp", "psiv_start",
 ]
+const REQUIRED_CODES := [
+    "STEP_FAIL", "STEP_WAIT", "STEP_TITLE_PAD", "STEP_HANDOFF",
+    "STEP_CONSUMED", "STEP_FINISH", "NEXT_APPLY_PAD", "NEXT_FREEZE",
+    "PROBE_TITLE_FAIL", "PROBE_TITLE_NOT_READY", "PROBE_TITLE_GAMEPLAY",
+]
 
 var feed
-var pads: PackedByteArray
+var codes: Dictionary = {}
 var game: Node
 var field_scene: PackedScene
 var expected_count := 0
 var consumed := 0
-var started := false
-var title_down := false
-var frozen_checks := 0
 var failed := false
 var report := {}
 # Chapter checkpoints: [{frame, label, expect_save}], ascending by frame. The
@@ -29,6 +31,8 @@ var observations: Array = []
 var observation_results: Array = []
 var next_observation := 0
 var observing := false
+var pending_next_kind := 0
+var pending_next_pad := 0
 # Resident-memory samples (#92): every PSIV_TAPE_RSS_EVERY gameplay frames the
 # process's resident memory is recorded, so a long replay shows whether memory stays flat.
 var rss_every := 0
@@ -71,25 +75,29 @@ func _prepare_tape() -> void:
     if feed == null:
         _fail("TapeFeed GDExtension class is unavailable")
         return
+    var raw_codes = feed.step_codes()
+    if typeof(raw_codes) != TYPE_DICTIONARY:
+        _fail("TapeFeed decision codes are unavailable")
+        return
+    codes = raw_codes
+    for key in REQUIRED_CODES:
+        if not codes.has(key):
+            _fail("TapeFeed decision code %s is unavailable" % key)
+            return
     if not feed.open_tape(tape_path):
         _fail(str(feed.last_error()))
         return
-    pads = feed.pad_bytes()
-    expected_count = int(str(feed.frame_count_decimal()))
     report["start_kind"] = str(feed.start_kind())
     report["frames_declared"] = str(feed.frame_count_decimal())
     report["source_fnv_hex"] = str(feed.save_hash_hex())
-    if pads.size() != expected_count:
-        _fail("typed feed frame count differs from its pad bytes")
+    if not feed.configure_replay(
+            OS.get_environment("PSIV_TAPE_STOP_AT"),
+            OS.get_environment("PSIV_TAPE_DROP_AT"),
+            OS.get_environment("PSIV_TAPE_REQUIRE_SAVE_SLOT")):
+        _fail(str(feed.last_error()))
         return
-    # A prefix replay: stop after exactly this many gameplay frames.
-    var stop_at := OS.get_environment("PSIV_TAPE_STOP_AT")
-    if not stop_at.is_empty():
-        if not stop_at.is_valid_int() or int(stop_at) < 1 or int(stop_at) > expected_count:
-            _fail("PSIV_TAPE_STOP_AT must be a frame count within the tape")
-            return
-        expected_count = int(stop_at)
-        report["frames_limit"] = expected_count
+    expected_count = int(feed.expected_frames())
+    _sync_feed_report()
     if not _load_checkpoints():
         return
     if not _load_observations():
@@ -260,22 +268,19 @@ func _probe_save_intact() -> bool:
     return true
 
 # One frame of a probe: the title to CONTINUE the probe slot, then the field.
-func _drive_probe(phase: int, window: int, cursor: int) -> void:
-    if phase >= 0:
-        if title_down:
-            _apply_pad(0)
-            title_down = false
-            return
-        if phase <= 2:
-            _apply_pad(0x80)
-        elif phase == 3 and window == 2:
-            _apply_pad(0x01 if cursor != 0 else 0x80) # CONTINUE is row 0.
-        elif phase == 4:
-            _apply_pad(0x02 if cursor < probe_slot else (0x01 if cursor > probe_slot else 0x80))
-        else:
-            _fail("%s memory probe: unexpected title phase %d window %d" % [probe_stage, phase, window])
-            return
-        title_down = true
+func _drive_probe() -> void:
+    var title_pad := int(feed.step_probe_title(game, probe_slot))
+    if title_pad == int(codes["PROBE_TITLE_NOT_READY"]):
+        return
+    if title_pad == int(codes["PROBE_TITLE_FAIL"]):
+        var err := str(feed.last_error())
+        _fail("%s memory probe: %s" % [probe_stage, err if not err.is_empty() else "title probe failed"])
+        return
+    if title_pad >= 0:
+        _apply_pad(title_pad)
+        return
+    if title_pad != int(codes["PROBE_TITLE_GAMEPLAY"]):
+        _fail("%s memory probe: unexpected title decision %d" % [probe_stage, title_pad])
         return
     _apply_pad(0)
     if not probe_entered:
@@ -370,7 +375,7 @@ func _finish_probe() -> void:
             "orphan_monitor_alive": _orphan_monitor_moves()}
     print("native-tape: %s memory probe settled after %d frames" % [probe_stage, probe_frames])
     probe_entered = false
-    title_down = false
+    feed.reset_probe_title()
     if probe_stage == "end":
         probe_stage = ""
         _pass()
@@ -391,83 +396,54 @@ func _start_game() -> void:
 func _physics_process(_delta: float) -> bool:
     if failed or game == null or observing:
         return false
-    var boundary: PackedInt64Array = game.debug_tape_boundary()
-    if boundary.size() != 6:
-        _fail("native tape boundary probe is unavailable")
-        return false
-    var count := int(boundary[0])
-    var phase := int(boundary[2])
-    if phase == -2: # Field has not installed its session yet.
-        return false
     if probe_stage != "":
-        _drive_probe(phase, int(boundary[3]), int(boundary[4]))
+        _drive_probe()
         return false
-    if not started:
-        if phase >= 0:
-            _drive_title(phase, int(boundary[3]), int(boundary[4]))
-            return false
-        if count != 0:
-            _fail("gameplay advanced before the first tape pad")
-            return false
-        report["title_handoff_shell_tick"] = int(boundary[5])
+    var step: PackedInt64Array = feed.step_boundary(game)
+    var kind := int(step[0]) if step.size() == 4 else int(codes["STEP_FAIL"])
+    if kind == int(codes["STEP_FAIL"]):
+        var err := str(feed.last_error())
+        _fail(err if not err.is_empty() else "native tape boundary step failed")
+        return false
+    if kind == int(codes["STEP_WAIT"]):
+        return false
+    if kind == int(codes["STEP_TITLE_PAD"]):
+        _apply_pad(int(step[1]))
+        return false
+    if kind == int(codes["STEP_HANDOFF"]):
         replay_started_ms = Time.get_ticks_msec()
-        started = true
-        title_down = false
-        if expected_count == 0:
-            _freeze_at_end()
-        else:
-            _apply_game_pad(0)
+        _apply_next(int(step[1]), int(step[2]))
         return false
-    if phase >= 0:
-        _fail("title reappeared during tape replay")
-        return false
-    if frozen_checks > 0:
-        if count != expected_count:
-            _fail("gameplay advanced after exact tape stop")
+    if kind == int(codes["STEP_CONSUMED"]):
+        consumed = int(step[1])
+        if consumed % 5000 == 0:
+            print("native-tape: consumed %d/%d gameplay frames" % [consumed, expected_count])
+        if rss_every > 0 and consumed % rss_every == 0:
+            _sample_rss()
+        if not _check_checkpoint():
             return false
-        frozen_checks += 1
-        if frozen_checks >= 3:
-            _finish()
-        return false
-    if count == consumed:
-        return false # The Field callback has not consumed this byte yet.
-    if count != consumed + 1 or count > expected_count:
-        _fail("gameplay boundary jumped or ran past the tape")
-        return false
-    var actual := int(boundary[1])
-    var wanted := int(pads[consumed])
-    if actual != wanted:
-        _fail("pad boundary mismatch at byte %d: expected %02x, got %02x" % [consumed, wanted, actual])
-        return false
-    consumed = count
-    if consumed % 5000 == 0:
-        print("native-tape: consumed %d/%d gameplay frames" % [consumed, expected_count])
-    if rss_every > 0 and consumed % rss_every == 0:
-        _sample_rss()
-    if not _check_checkpoint():
-        return false
-    if consumed == 1:
-        if int(boundary[5]) != int(report["title_handoff_shell_tick"]) + 1:
-            _fail("first gameplay Session frame did not follow title handoff")
+        if next_observation < observations.size() and int(observations[next_observation]["frame"]) == consumed:
+            observing = true
+            pending_next_kind = int(step[2])
+            pending_next_pad = int(step[3])
+            game.set_physics_process(false)
+            _observe.call_deferred()
             return false
-        report["first_gameplay_shell_tick"] = int(boundary[5])
-        report["first_gameplay_session_frame"] = count
-        report["first_pad"] = actual
-    if next_observation < observations.size() and int(observations[next_observation]["frame"]) == consumed:
-        observing = true
-        game.set_physics_process(false)
-        _observe.call_deferred()
+        _apply_next(int(step[2]), int(step[3]))
         return false
-    _advance_replay(boundary, actual)
+    if kind == int(codes["STEP_FINISH"]):
+        _finish()
+        return false
+    _fail("unexpected tape sequencer decision: %d" % kind)
     return false
 
-func _advance_replay(boundary: PackedInt64Array, actual: int) -> void:
-    if consumed == expected_count:
-        report["last_pad"] = actual
-        report["stop_shell_tick"] = int(boundary[5])
+func _apply_next(next_kind: int, next_pad: int) -> void:
+    if next_kind == int(codes["NEXT_FREEZE"]):
         _freeze_at_end()
+    elif next_kind == int(codes["NEXT_APPLY_PAD"]):
+        _apply_pad(next_pad)
     else:
-        _apply_game_pad(consumed)
+        _fail("unexpected tape next decision: %d" % next_kind)
 
 # Stop only the Field's physics callback; no neutral pad or Session tick is
 # inserted. Drawing finishes while the Session remains at the requested frame.
@@ -479,9 +455,9 @@ func _observe() -> void:
         index += 1
     if render:
         await RenderingServer.frame_post_draw
-    var boundary: PackedInt64Array = game.debug_tape_boundary()
-    if int(boundary[0]) != consumed:
-        _fail("Session advanced while capturing a frame-addressed observation")
+    if not feed.verify_paused(game):
+        var err := str(feed.last_error())
+        _fail(err if not err.is_empty() else "native tape pause check failed")
         return
     while next_observation < observations.size() and int(observations[next_observation]["frame"]) == consumed:
         var point: Dictionary = observations[next_observation]
@@ -503,8 +479,13 @@ func _observe() -> void:
     report["observations"] = observation_results
     _write_report()
     observing = false
-    game.set_physics_process(true)
-    _advance_replay(boundary, int(boundary[1]))
+    if pending_next_kind == int(codes["NEXT_FREEZE"]):
+        _freeze_at_end()
+    elif pending_next_kind == int(codes["NEXT_APPLY_PAD"]):
+        game.set_physics_process(true)
+        _apply_pad(pending_next_pad)
+    else:
+        _fail("unexpected tape next decision: %d" % pending_next_kind)
 
 func _check_checkpoint() -> bool:
     if next_checkpoint >= checkpoints.size() or consumed != int(checkpoints[next_checkpoint]["frame"]):
@@ -575,39 +556,6 @@ func _sha256_hex(bytes: PackedByteArray) -> String:
     context.update(bytes)
     return context.finish().hex_encode()
 
-func _drive_title(phase: int, window: int, cursor: int) -> void:
-    if title_down:
-        _apply_pad(0)
-        title_down = false
-        return
-    if phase <= 2: # Sega, reveal, Press Start: ordinary Start presses.
-        _apply_pad(0x80)
-    elif phase == 3:
-        if report["start_kind"] == "new-game" and window == 2 and cursor == 0:
-            _apply_pad(0x02) # START is row 1 when a save exists.
-        elif report["start_kind"] == "save" and window != 2:
-            _fail("verified save is not visible in the CONTINUE title window")
-            return
-        else:
-            _apply_pad(0x80)
-    elif phase == 4 and report["start_kind"] == "save":
-        if cursor != 0:
-            _fail("CONTINUE did not select isolated slot 1")
-            return
-        _apply_pad(0x80)
-    else:
-        _fail("unexpected title phase %d for %s" % [phase, report["start_kind"]])
-        return
-    title_down = true
-    report["title_input_edges"] = int(report.get("title_input_edges", 0)) + 1
-
-func _apply_game_pad(index: int) -> void:
-    var value := int(pads[index])
-    if index == int(OS.get_environment("PSIV_TAPE_DROP_AT")) and OS.has_environment("PSIV_TAPE_DROP_AT"):
-        report["dropped_pad_at"] = index
-        value = 0
-    _apply_pad(value)
-
 func _apply_pad(value: int) -> void:
     for bit in range(ACTIONS.size()):
         if value & (1 << bit):
@@ -618,33 +566,16 @@ func _apply_pad(value: int) -> void:
 func _freeze_at_end() -> void:
     game.set_physics_process(false)
     _apply_pad(0)
-    frozen_checks = 1
     report["frames_consumed"] = consumed
 
 func _finish() -> void:
-    var boundary: PackedInt64Array = game.debug_tape_boundary()
-    if int(boundary[0]) != expected_count:
-        _fail("frozen boundary differs from declared frame count")
-        return
     if next_observation != observations.size():
         _fail("replay ended before all frame-addressed observations")
         return
     if next_checkpoint != checkpoints.size():
         _fail("replay ended before checkpoint %s" % checkpoints[next_checkpoint]["label"])
         return
-    report["post_stop_callbacks_checked"] = frozen_checks - 1
-    report["post_stop_session_frames"] = int(boundary[0])
-    var save_acks: PackedInt64Array = game.debug_tape_save_acks()
-    if save_acks.size() != 3:
-        _fail("native camp SAVE acknowledgement probe is unavailable")
-        return
-    report["camp_save_acks"] = [int(save_acks[0]), int(save_acks[1]), int(save_acks[2])]
-    var required_slot := OS.get_environment("PSIV_TAPE_REQUIRE_SAVE_SLOT")
-    if not required_slot.is_empty():
-        var slot := int(required_slot)
-        if slot < 0 or slot >= save_acks.size() or int(save_acks[slot]) < 1:
-            _fail("ordinary camp SAVE acknowledgement absent for slot %d" % [slot + 1])
-            return
+    _sync_feed_report()
     var snapshot: PackedByteArray = game.debug_slot_bytes(0)
     if snapshot.is_empty():
         _fail("read-only slot snapshot is unavailable")
@@ -723,7 +654,15 @@ func _fail(message: String) -> void:
     push_error("native-tape: " + message)
     quit(1)
 
+func _sync_feed_report() -> void:
+    if feed == null:
+        return
+    var fields: Dictionary = feed.report_fields()
+    for key in fields:
+        report[key] = fields[key]
+
 func _write_report() -> void:
+    _sync_feed_report()
     var path := OS.get_environment("PSIV_TAPE_REPORT")
     if path.is_empty():
         return
