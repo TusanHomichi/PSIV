@@ -376,10 +376,27 @@ env -u PSIV_SETTINGS -u PSIV_DEBUG_SHOT_SCHEDULE \
     --ending staff --receipt "$out/bevy.json"
 ```
 
-The host receipt records readbacks only. For a direct check, match the
-labels, completed ticks and observed values against the Godot run. Compare
-the PNGs with the corresponding pinned originals in the regions below.
-The software test draws its own frames independently of these PNGs.
+To verify the readbacks, build `psiv-native-verify` and `psiv-bevy-capture`
+from the same checkout as for [scheduled captures](../development/verification.md#compare-bevy-captures).
+Use the local oracle inputs and software Vulkan environment. Each command
+below regenerates its pinned reference frames before starting a fresh host.
+
+```bash
+host="$PWD/bevy/target/debug/psiv-bevy-capture"
+rust/target/debug/psiv-native-verify ending staff --backend bevy --bevy-host "$host"
+rust/target/debug/psiv-native-verify ending credits --backend bevy --bevy-host "$host"
+```
+
+Keep `bevy.json`, `captures.json`, the PNGs and `oracle/` with
+`comparisons.json` and `receipt.json`. The verifier checks each tick and
+phase, confirms that the pixels match the host's RGB hash, then compares
+the same image with its pinned reference. It also checks that the cleared
+staff and the untoned credits baseline differ from their deliberately
+mismatched references. Each host gets a fresh empty save directory.
+
+Godot remains the default. Its 1280×800 viewport, extension and exit
+checks apply only to Godot. Bevy reads the 320×224 game plane and records
+the host executable, pack and adapter identities.
 
 The [software comparison](../../rust/psiv-native-verify/src/ending_compose.rs)
 starts event `$8021` on tick 30 and runs both probes through the sequence.

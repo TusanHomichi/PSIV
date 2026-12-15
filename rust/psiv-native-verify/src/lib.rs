@@ -122,13 +122,17 @@ pub(crate) mod ending_shared {
     }
 
     pub(crate) fn read(path: &Path) -> Result<Vec<u8>> {
-        std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))
+        crate::run_root::read_regular_input(path)
+            .map_err(|error| format!("{}: {error}", path.display()))
     }
 
     pub(crate) fn pinned(path: &Path, expected: &str) -> Result<()> {
         require(
-            sha256(&read(path)?) == expected,
-            &format!("oracle identity changed: {}", path.display()),
+            sha256(&crate::run_root::read_artifact(path, "ending oracle")?) == expected,
+            &format!(
+                "oracle identity changed: SHA-256 hash mismatch for {}",
+                path.display()
+            ),
         )
     }
 
@@ -209,6 +213,14 @@ pub(crate) mod ending_shared {
         }
 
         pub fn validate_observations(&self, captures: &Value) -> Result<()> {
+            self.check_viewport(captures, [1280, 800])
+        }
+
+        pub(crate) fn check_viewport(
+            &self,
+            captures: &Value,
+            [width, height]: [u64; 2],
+        ) -> Result<()> {
             let kind = self.kind;
             let rows = array(captures)?;
             require(
@@ -230,9 +242,9 @@ pub(crate) mod ending_shared {
                 let viewport = array(&row["viewport"])?;
                 require(
                     viewport.len() == 2
-                        && number(&viewport[0]) == Some(1280)
-                        && number(&viewport[1]) == Some(800),
-                    &format!("{kind} viewport must be 1280x800"),
+                        && number(&viewport[0]) == Some(width)
+                        && number(&viewport[1]) == Some(height),
+                    &format!("{kind} viewport must be {width}x{height}"),
                 )?;
                 previous = tick;
             }
@@ -252,8 +264,12 @@ pub(crate) mod ending_shared {
             negative: &Value,
             leaks: &Value,
         ) -> Result<()> {
-            let kind = self.kind;
             require(array(leaks)?.is_empty(), "Godot reported exit leaks")?;
+            self.check_pixels(comparisons, negative)
+        }
+
+        fn check_pixels(&self, comparisons: &Value, negative: &Value) -> Result<()> {
+            let kind = self.kind;
             let rows = array(comparisons)?;
             require(
                 rows.len() == self.pairs.len(),
@@ -313,16 +329,39 @@ pub(crate) mod ending_shared {
         /// verdict.
         pub fn verify(&self, request: &Value) -> Result<Value> {
             let directory = directory(request)?;
-            let root = Path::new(request["root"].as_str().ok_or("missing source root")?);
-            self.oracle_identity(&directory.join("oracle"))?;
             let captures = self.observations(directory)?;
             self.validate_comparisons(
                 &request["comparisons"],
                 &request["negative_control"],
                 &request["exit_leaks"],
             )?;
+            let mut verdict = self.assemble(request, &captures)?;
+            verdict["run_root"] = request["metadata"]["run_root"].clone();
+            Ok(verdict)
+        }
+
+        /// Only the supervised Bevy path supplies checked live-plane evidence.
+        /// The JSON bridge always applies the Godot viewport and exit checks.
+        pub(crate) fn verify_bevy(
+            &self,
+            request: &Value,
+            captures: &Value,
+            provenance: Value,
+        ) -> Result<Value> {
+            self.check_viewport(captures, [320, 224])?;
+            self.check_pixels(&request["comparisons"], &request["negative_control"])?;
+            let mut verdict = self.assemble(request, captures)?;
+            verdict["backend"] = json!("bevy");
+            verdict["bevy"] = provenance;
+            Ok(verdict)
+        }
+
+        fn assemble(&self, request: &Value, captures: &Value) -> Result<Value> {
+            let directory = directory(request)?;
+            let root = Path::new(request["root"].as_str().ok_or("missing source root")?);
+            self.oracle_identity(&directory.join("oracle"))?;
             let mut results = Vec::new();
-            for ((native, pair), comparison) in array(&captures)?
+            for ((native, pair), comparison) in array(captures)?
                 .iter()
                 .zip(self.pairs)
                 .zip(array(&request["comparisons"])?)
@@ -347,7 +386,6 @@ pub(crate) mod ending_shared {
             verdict.insert("pass".into(), json!(true));
             verdict.insert("git".into(), request["metadata"]["git"].clone());
             verdict.insert("inputs".into(), self.input_identity(root)?);
-            verdict.insert("run_root".into(), request["metadata"]["run_root"].clone());
             verdict.insert("region".into(), json!(self.region));
             verdict.insert("results".into(), json!(results));
             verdict.insert(self.control_key.into(), request["negative_control"].clone());

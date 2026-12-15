@@ -20,8 +20,8 @@ use super::admission::require_executable_path;
 use super::bevy::{
     BEVY_LIVE_PLANES_PATH, BevyAdapterReceipt, BevyGroupLaunchOutput, BevyGroupProvenance,
     BevyLaunchRequest, BevyPairCapture, BevyReceiptProvenance, CaptureBackendKind, ReceiptClaim,
-    capture_bevy_launch_group_with_supervision, receipt_directory,
-    require_regular_non_symlink_file, resolve_bevy_host, resolve_runtime_pack, validate_launch,
+    capture_bevy_launch_group_with_supervision, receipt_directory, resolve_bevy_host,
+    resolve_runtime_pack, validate_launch,
 };
 use super::cli::OracleOption;
 use super::execute::{
@@ -323,9 +323,10 @@ fn evaluate_bevy_prepared_pairs_cancellable(
                 failed_capture(reason)
             } else if let Some(host_error) = &captured.host_error {
                 failed_capture(host_error.clone())
-            } else if let Err(error) =
-                require_regular_non_symlink_file(&captured.shot, "capture shot artifact")
-            {
+            } else if let Err(error) = crate::run_root::require_regular_non_symlink_file(
+                &captured.shot,
+                "capture shot artifact",
+            ) {
                 failed_capture(error)
             } else {
                 let oracle_path = entry.oracle_path.as_deref().ok_or_else(|| {

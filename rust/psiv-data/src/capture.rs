@@ -6,6 +6,9 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Minimum and default tick for `PSIV_DEBUG_EVENT_FRAME`.
+pub const DEFAULT_EVENT_FRAME: u64 = 30;
+
 /// One requested viewport observation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

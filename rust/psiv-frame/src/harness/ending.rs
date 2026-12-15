@@ -175,7 +175,7 @@ fn match_staff(
     state: StaffState,
 ) -> Result<Option<Phase<StaffState>>, String> {
     let target = STAFF_PHASES[next];
-    if tick > 45_000 {
+    if tick > psiv_data::ending::STAFF_DEADLINE {
         return Err(format!(
             "staff did not reach {} by tick 45000",
             target.label
@@ -203,7 +203,7 @@ fn match_credits(
     live_white: impl FnOnce() -> bool,
 ) -> Result<Option<Phase<CreditsState>>, String> {
     let target = CREDITS_PHASES[next];
-    if tick > 62_000 {
+    if tick > psiv_data::ending::CREDITS_DEADLINE {
         return Err(format!(
             "credits did not reach {} by tick 62000",
             target.label

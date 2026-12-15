@@ -15,6 +15,8 @@ mod replay;
 #[path = "../run_root_common/mod.rs"]
 mod run_root_common;
 
+mod bevy;
+mod bevy_admission;
 mod cli_and_preflight;
 mod input_integrity;
 mod oracle_host;

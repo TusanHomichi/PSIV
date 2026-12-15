@@ -325,6 +325,7 @@ rust/psiv-native-verify/src/certification/types.rs
 rust/psiv-native-verify/src/certification/verify.rs
 rust/psiv-native-verify/src/driver.rs
 rust/psiv-native-verify/src/ending.rs
+rust/psiv-native-verify/src/ending/bevy.rs
 rust/psiv-native-verify/src/ending/cli.rs
 rust/psiv-native-verify/src/ending/orchestrate.rs
 rust/psiv-native-verify/src/ending/runner.rs

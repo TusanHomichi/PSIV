@@ -9,6 +9,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use crate::certification::bevy::CaptureBackendKind;
 use crate::certification::schedule::validate_display_name;
 
 use super::{DEFAULT_NATIVE_TIMEOUT_SECS, EndingScene};
@@ -19,13 +20,15 @@ usage: psiv-native-verify ending <staff|credits> [OPTIONS]
 
 Regenerate an Ending scene's oracle frames and native captures in one scene run
 and verify pinned oracle identity, observations, exact RMSE, negative control,
-and exit leaks.
+and Godot exit leaks when running the shipped client.
 
 Scenes:
   staff                     six Ending staff roll observations (tape 47)
   credits                   eight Ending credits observations (tape 48)
 
 Options:
+  --backend NAME            godot (default) or bevy (prebuilt live-planes host)
+  --bevy-host PATH          psiv-bevy-capture for --backend bevy (or PSIV_BEVY_HOST)
   --no-build                skip `cargo build -p psiv-godot -p psiv-compare -p psiv-native-verify`
   --native-timeout SECS     wall-clock timeout in seconds for the native scene run (default: 1200)
   --oracle-host PATH        use PATH to regenerate oracle frames (or PSIV_ORACLE_HOST)
@@ -44,6 +47,8 @@ Options:
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EndingArgs {
     pub scene: EndingScene,
+    pub backend: CaptureBackendKind,
+    pub bevy_host: Option<PathBuf>,
     pub no_build: bool,
     pub native_timeout_secs: u64,
     pub oracle_host: Option<PathBuf>,
@@ -66,6 +71,8 @@ impl EndingArgs {
     pub fn new(scene: EndingScene) -> Self {
         Self {
             scene,
+            backend: CaptureBackendKind::Godot,
+            bevy_host: None,
             no_build: false,
             native_timeout_secs: DEFAULT_NATIVE_TIMEOUT_SECS,
             oracle_host: None,
@@ -85,6 +92,24 @@ impl EndingArgs {
     /// Validate pure argument invariants (positive timeouts, display name,
     /// display vs `--xvfb-bin` conflict).
     pub fn validate_options(&self) -> Result<(), String> {
+        match self.backend {
+            CaptureBackendKind::Godot if self.bevy_host.is_some() => {
+                return Err("--bevy-host requires --backend bevy".into());
+            }
+            CaptureBackendKind::Bevy => {
+                for (flag, present) in [
+                    ("--cargo-bin", self.cargo_bin.is_some()),
+                    ("--display", self.display.is_some()),
+                    ("--xvfb-bin", self.xvfb_bin.is_some()),
+                    ("--exit-leaks-bin", self.exit_leaks_bin.is_some()),
+                ] {
+                    if present {
+                        return Err(format!("{flag} is incompatible with --backend bevy"));
+                    }
+                }
+            }
+            CaptureBackendKind::Godot => {}
+        }
         if self.native_timeout_secs == 0 {
             return Err("--native-timeout must be positive".to_owned());
         }
@@ -105,6 +130,7 @@ impl EndingArgs {
     /// to `root`).
     pub fn absolutize(&self) -> Result<Self, String> {
         let mut out = self.clone();
+        out.bevy_host = absolutize_opt(self.bevy_host.as_deref())?;
         out.oracle_host = absolutize_opt(self.oracle_host.as_deref())?;
         out.xvfb_bin = absolutize_opt(self.xvfb_bin.as_deref())?;
         out.root = absolutize_opt(self.root.as_deref())?;
@@ -130,6 +156,10 @@ impl EndingArgs {
             OsString::from("--native-timeout"),
             OsString::from(self.native_timeout_secs.to_string()),
         ];
+        if self.backend == CaptureBackendKind::Bevy {
+            out.push("--backend=bevy".into());
+            push_opt_path(&mut out, "--bevy-host", self.bevy_host.as_deref());
+        }
         if let Some(secs) = self.oracle_timeout_secs {
             out.push(OsString::from("--oracle-timeout"));
             out.push(OsString::from(secs.to_string()));
@@ -161,6 +191,8 @@ pub enum EndingAction {
 /// `Xvfb`, or `python3`.
 pub fn parse_ending_args(args: &[String]) -> Result<EndingAction, String> {
     let mut scene: Option<EndingScene> = None;
+    let mut backend = None;
+    let mut bevy_host = None;
     let mut no_build = false;
     let mut native_timeout_secs = DEFAULT_NATIVE_TIMEOUT_SECS;
     let mut native_timeout_set = false;
@@ -201,6 +233,11 @@ pub fn parse_ending_args(args: &[String]) -> Result<EndingAction, String> {
             None => (arg.as_str(), None),
         };
         match flag {
+            "--backend" => {
+                let name = take_str_once(args, &mut index, flag, inline, backend.is_some())?;
+                backend = Some(CaptureBackendKind::parse(name)?);
+            }
+            "--bevy-host" => take_path(args, &mut index, flag, inline, &mut bevy_host)?,
             "--no-build" => {
                 reject_inline(flag, inline)?;
                 no_build = true;
@@ -259,6 +296,8 @@ pub fn parse_ending_args(args: &[String]) -> Result<EndingAction, String> {
     };
     let parsed = EndingArgs {
         scene,
+        backend: backend.unwrap_or_default(),
+        bevy_host,
         no_build,
         native_timeout_secs,
         oracle_host,

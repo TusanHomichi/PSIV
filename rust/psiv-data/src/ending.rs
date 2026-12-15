@@ -4,6 +4,11 @@
 
 use serde::Serialize;
 
+/// Last completed tick at which a staff phase can qualify.
+pub const STAFF_DEADLINE: u64 = 45_000;
+/// Last completed tick at which a credits phase can qualify.
+pub const CREDITS_DEADLINE: u64 = 62_000;
+
 /// A label and the observed state that distinguishes it from earlier phases.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct Phase<S> {

@@ -3,17 +3,17 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::{ErrorKind, Read},
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
+use crate::run_root::read_artifact;
 use psiv_data::capture::DebugState;
 
 use super::{
     BEVY_BACKEND_NAME, BEVY_LIVE_PLANES_PATH, BevyHostReceipt, ExecutionError, LaunchGroup,
     RETAIL_HEIGHT, RETAIL_WIDTH, ScheduleEntry, ValidatedBevyCapture, ValidatedBevyReceipt,
-    ensure_direct_child, path_utf8, require_regular_non_symlink_file, validate_adapter,
-    validate_sha256_hex,
+    ensure_direct_child, path_utf8, validate_adapter, validate_sha256_hex,
 };
 
 // A linked development worktree has a shared build directory. Resolve
@@ -123,12 +123,23 @@ impl ReceiptClaim {
         &self.dir
     }
 
+    /// A failed host can remove the marker. Only quarantine its output
+    /// if the original directory still owns the requested path.
+    pub(crate) fn check_root(&self) -> Result<(), String> {
+        if Self::handle(&self.dir)? != self.owner {
+            return Err(format!(
+                "Bevy receipt directory changed during capture: {}",
+                self.dir.display()
+            ));
+        }
+        Ok(())
+    }
+
     /// Keep both directories open throughout the launch. A replacement
     /// can have the same name and contents, including a copied marker.
     pub(crate) fn check(&self) -> Result<(), String> {
-        if Self::handle(&self.dir)? != self.owner
-            || Self::handle(&self.marker)? != self.marker_handle
-        {
+        self.check_root()?;
+        if Self::handle(&self.marker)? != self.marker_handle {
             return Err(format!(
                 "Bevy receipt directory changed during capture: {}",
                 self.dir.display()
@@ -197,39 +208,6 @@ pub(super) fn check_schedule(
         }
     }
     Ok(())
-}
-
-pub(crate) fn read_artifact(path: &Path, label: &str) -> Result<Vec<u8>, String> {
-    crate::scan::Scan::Complete.read_artifact(path, label)
-}
-
-impl crate::scan::Scan<'_> {
-    pub(crate) fn read_artifact(self, path: &Path, label: &str) -> Result<Vec<u8>, String> {
-        self.check()?;
-        let expected = require_regular_non_symlink_file(path, label)?;
-        let io_error = |error| format!("cannot read {label} {}: {error}", path.display());
-        // The host can still have live descendants at the first validation.
-        // Open nonblocking and check this handle before reading a single byte.
-        let file = crate::run_root::open_input(path).map_err(io_error)?;
-        let opened = file.metadata().map_err(io_error)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if opened.nlink() != 1
-                || (expected.dev(), expected.ino()) != (opened.dev(), opened.ino())
-            {
-                return Err(format!("{label} changed while opening {}", path.display()));
-            }
-        }
-        if !opened.is_file() || opened.len() != expected.len() {
-            return Err(format!("{label} changed while opening {}", path.display()));
-        }
-        let mut bytes = Vec::new();
-        self.reader(file)
-            .read_to_end(&mut bytes)
-            .map_err(io_error)?;
-        Ok(bytes)
-    }
 }
 
 fn check_state(
@@ -301,18 +279,7 @@ pub fn validate_bevy_host_receipt(
     // Each digest contributes exactly 64 ASCII bytes. The first binds the
     // requested paths, ticks and presence of each state to the remaining list.
     let mut digests = crate::sha256(&body);
-    let parsed: BevyHostReceipt = serde_json::from_slice(&body)
-        .map_err(|error| format!("invalid Bevy host receipt JSON: {error}"))?;
-    if parsed.source_save.is_some() {
-        return Err("Bevy certification cannot start from a source save".to_owned());
-    }
-    if parsed.backend != BEVY_BACKEND_NAME || parsed.path != BEVY_LIVE_PLANES_PATH {
-        return Err(format!(
-            "unexpected Bevy host backend or display path {:?} / {:?}",
-            parsed.backend, parsed.path
-        ));
-    }
-    validate_adapter(&parsed.adapter)?;
+    let parsed = read_host_receipt(&body)?;
     if parsed.captures.len() != entries.len() {
         return Err(format!(
             "Bevy host receipt captures count {} != scheduled {}",
@@ -339,15 +306,7 @@ pub fn validate_bevy_host_receipt(
             digests.push_str(hash);
             expected.state.clone()
         });
-        validate_sha256_hex(&actual.rgb_sha256)?;
-        let bytes = read_artifact(&expected.shot, "capture shot artifact")?;
-        let pixels = native_pixels(&bytes, &expected.shot)?;
-        if crate::sha256(&pixels) != actual.rgb_sha256 {
-            return Err(format!(
-                "capture shot RGB24 hash disagrees with receipt at tick {}",
-                expected.tick
-            ));
-        }
+        let shot_file_sha256 = checked_shot(&expected.shot, &actual.rgb_sha256, expected.tick)?;
         if let Some((previous_rgb, previous_state)) = by_tick.insert(
             expected.tick,
             (actual.rgb_sha256.clone(), state_hash.clone()),
@@ -365,7 +324,6 @@ pub fn validate_bevy_host_receipt(
                 ));
             }
         }
-        let shot_file_sha256 = crate::sha256(&bytes);
         digests.push_str(&shot_file_sha256);
         captures.push(ValidatedBevyCapture {
             tick: actual.tick,
@@ -388,6 +346,35 @@ pub fn validate_bevy_host_receipt(
         readbacks: parsed.readbacks,
         captures,
     })
+}
+
+/// The scheduled and phase-driven hosts use identical adapter and PNG contracts.
+pub(crate) fn read_host_receipt(body: &[u8]) -> Result<BevyHostReceipt, String> {
+    let parsed: BevyHostReceipt = serde_json::from_slice(body)
+        .map_err(|error| format!("invalid Bevy host receipt JSON: {error}"))?;
+    if parsed.source_save.is_some() {
+        return Err("Bevy certification and ending capture cannot start from a source save".to_owned());
+    }
+    if parsed.backend != BEVY_BACKEND_NAME || parsed.path != BEVY_LIVE_PLANES_PATH {
+        return Err(format!(
+            "unexpected Bevy host backend or display path {:?} / {:?}",
+            parsed.backend, parsed.path
+        ));
+    }
+    validate_adapter(&parsed.adapter)?;
+    Ok(parsed)
+}
+
+pub(crate) fn checked_shot(path: &Path, rgb_sha256: &str, tick: u64) -> Result<String, String> {
+    validate_sha256_hex(rgb_sha256)?;
+    let bytes = read_artifact(path, "capture shot artifact")?;
+    let pixels = native_pixels(&bytes, path)?;
+    if crate::sha256(&pixels) != rgb_sha256 {
+        return Err(format!(
+            "capture shot RGB24 hash disagrees with receipt at tick {tick}"
+        ));
+    }
+    Ok(crate::sha256(&bytes))
 }
 
 fn native_pixels(bytes: &[u8], path: &Path) -> Result<Vec<u8>, String> {

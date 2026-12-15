@@ -10,8 +10,10 @@
 
 mod evidence;
 pub(crate) use evidence::check_destination;
+pub(crate) use evidence::default_destination;
 pub use evidence::validate_bevy_host_receipt;
-pub(super) use evidence::{ReceiptClaim, default_destination, receipt_directory, validate_launch};
+pub(super) use evidence::validate_launch;
+pub(crate) use evidence::{ReceiptClaim, checked_shot, read_host_receipt, receipt_directory};
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -277,8 +279,26 @@ pub fn build_bevy_launch_env(
             runtime_pack.display()
         ));
     }
-    let saves_str = path_utf8(saves, "save directory")?;
     let schedule_str = path_utf8(schedule, "schedule path")?;
+    let mut env = live_planes_env(inherited, saves, runtime_pack)?;
+    env.insert(
+        "PSIV_DEBUG_SHOT_SCHEDULE".to_owned(),
+        schedule_str.to_owned(),
+    );
+    for (key, value) in group_env {
+        validate_clone_env_entry(key, value)?;
+        env.insert(key.clone(), value.clone());
+    }
+    Ok(env)
+}
+
+/// Common headless environment. Each command adds only its own selectors.
+pub(crate) fn live_planes_env(
+    inherited: &BTreeMap<String, String>,
+    saves: &Path,
+    runtime_pack: &Path,
+) -> Result<BTreeMap<String, String>, String> {
+    let saves_str = path_utf8(saves, "save directory")?;
     let pack_str = path_utf8(runtime_pack, "runtime pack path")?;
 
     let mut env = BTreeMap::new();
@@ -292,14 +312,6 @@ pub fn build_bevy_launch_env(
         env.insert(key.clone(), value.clone());
     }
     env.insert("PSIV_SAVE_DIR".to_owned(), saves_str.to_owned());
-    env.insert(
-        "PSIV_DEBUG_SHOT_SCHEDULE".to_owned(),
-        schedule_str.to_owned(),
-    );
-    for (key, value) in group_env {
-        validate_clone_env_entry(key, value)?;
-        env.insert(key.clone(), value.clone());
-    }
     env.insert("PSIV_RUNTIME_PACK".to_owned(), pack_str.to_owned());
     Ok(env)
 }
@@ -540,29 +552,6 @@ pub(crate) fn capture_bevy_launch_group_with_supervision(
     }
 }
 
-/// Require an unaliased file before decoding or comparing an artifact.
-pub(crate) fn require_regular_non_symlink_file(
-    path: &Path,
-    label: &str,
-) -> Result<fs::Metadata, String> {
-    let meta = fs::symlink_metadata(path)
-        .map_err(|error| format!("missing or unreadable {label} {}: {error}", path.display()))?;
-    if meta.file_type().is_symlink() {
-        return Err(format!("refusing symlink {label}: {}", path.display()));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if meta.nlink() != 1 {
-            return Err(format!("{label} must have one link: {}", path.display()));
-        }
-    }
-    if !meta.is_file() {
-        return Err(format!("{label} is not a regular file: {}", path.display()));
-    }
-    Ok(meta)
-}
-
 fn validate_adapter(adapter: &BevyAdapterReceipt) -> Result<(), String> {
     if adapter.name.trim().is_empty()
         || [&adapter.name, &adapter.driver, &adapter.driver_info]
@@ -628,7 +617,10 @@ fn ensure_not_exists(path: &Path, label: &str, group: &str) -> Result<(), Execut
     }
 }
 
-fn prepare_private_fresh_saves_dir(saves: &Path, group: &str) -> Result<(), ExecutionError> {
+pub(crate) fn prepare_private_fresh_saves_dir(
+    saves: &Path,
+    group: &str,
+) -> Result<(), ExecutionError> {
     match fs::symlink_metadata(saves) {
         Err(error) if error.kind() == ErrorKind::NotFound => {
             #[cfg(unix)]
