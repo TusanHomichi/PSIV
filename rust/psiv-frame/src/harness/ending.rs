@@ -3,9 +3,10 @@
 //! recur at different scroll positions, so match the registers as well.
 
 use psiv_data::ending::{CREDITS_PHASES, CreditsState, Phase, STAFF_PHASES, StaffState};
-use psiv_runtime::{Session, SessionStamp};
+use psiv_runtime::Session;
 use serde_json::Value;
 
+use super::probe::CompletedTick;
 use crate::presenter::PresentationState;
 
 /// Shared event used to enter the two ending capture sequences.
@@ -57,8 +58,7 @@ enum Sequence {
 pub struct EndingProbe {
     sequence: Sequence,
     next: usize,
-    tick: u64,
-    previous: Option<(u64, SessionStamp)>,
+    observed: CompletedTick,
 }
 
 impl EndingProbe {
@@ -78,8 +78,7 @@ impl EndingProbe {
         Self {
             sequence,
             next: 0,
-            tick: 0,
-            previous: None,
+            observed: CompletedTick::default(),
         }
     }
 
@@ -112,21 +111,8 @@ impl EndingProbe {
         if self.complete() {
             return Err("ending sequence is already complete".into());
         }
+        let next = self.observed.next(session, state, "ending")?;
         let tick = state.tick();
-        let stamp = session.state_stamp();
-        let presenter = state.presenter_id();
-        if tick != self.tick + 1
-            || !state
-                .observed_snapshot(session)
-                .is_some_and(|snapshot| snapshot.emitted_frame)
-            || self.previous.is_some_and(|(owner, _)| owner != presenter)
-            || !stamp.can_observe_after(self.previous.map(|(_, stamp)| stamp))
-        {
-            return Err(format!(
-                "expected the next completed ending tick after {}",
-                self.tick
-            ));
-        }
         let words = state.cram().words();
         let sample = match &mut self.sequence {
             Sequence::Staff { visible_frames } => {
@@ -159,8 +145,7 @@ impl EndingProbe {
                 .map(Sample::Credits)
             }
         };
-        self.previous = Some((presenter, stamp));
-        self.tick = tick;
+        self.observed = next;
         Ok(sample.map(|sample| {
             self.next += 1;
             EndingCapture { tick, sample }

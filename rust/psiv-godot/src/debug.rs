@@ -1,7 +1,7 @@
 use super::*;
 use crate::debug_config::{self, DebugVar};
 use psiv_frame::harness::{
-    PendingCapture, TapeObservation, format_debug_state, observed_battle_menu, observed_play_state,
+    PendingCapture, TapeObservation, format_debug_state, observed_battle_menu, play_observation,
 };
 
 /// The picture `node`'s viewport shows, read back once; `None` while the
@@ -189,34 +189,19 @@ impl Field {
             return GString::new();
         };
         let presenter = self.presenter.borrow();
-        let Some(mut state) = observed_play_state(session, &presenter) else {
+        let battle =
+            observed_battle_menu(session, &presenter, self.stage_plane.stage_child_count());
+        let Some(state) = play_observation(
+            session,
+            &presenter,
+            self.poison_flash_node()
+                .is_some_and(|node| node.is_visible()),
+            self.stage_plane.text_visible(),
+            battle,
+        ) else {
             return GString::new();
         };
-        if ["poison_flash", "battle", "text_plane_visible"]
-            .iter()
-            .any(|key| state.contains_key(*key))
-        {
-            return GString::new();
-        }
-        state.insert(
-            "poison_flash".into(),
-            self.poison_flash_node()
-                .is_some_and(|node| node.is_visible())
-                .into(),
-        );
-        state.insert(
-            "battle".into(),
-            serde_json::json!(observed_battle_menu(
-                session,
-                &presenter,
-                self.stage_plane.stage_child_count()
-            )),
-        );
-        state.insert(
-            "text_plane_visible".into(),
-            self.stage_plane.text_visible().into(),
-        );
-        GString::from(serde_json::Value::Object(state).to_string().as_str())
+        GString::from(state.to_string().as_str())
     }
 
     /// Current patched collision and doorway areas; never moves the party.

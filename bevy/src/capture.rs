@@ -1,4 +1,4 @@
-//! Scheduled and ending captures on the live GPU planes use PSIV's shared
+//! Scheduled and event captures on the live GPU planes use PSIV's shared
 //! [`LaunchSelectors`], [`psiv_frame::harness::boot_session`],
 //! [`psiv_frame::harness::HarnessStepper`], and
 //! [`psiv_frame::harness::PendingCapture`].
@@ -13,12 +13,15 @@
 //!   `Renderer` disabled;
 //! - intermediate ticks use [`HarnessStepper`] without rendering. Scheduled
 //!   captures share one pre-input readback per tick. Ending probes request a
-//!   readback after the frame that completes each observed phase.
+//!   readback after the frame that completes each observed phase. The meeting
+//!   observes state before the tick that draws its deferred screenshot.
 //! - every artifact and the signature JSON receipt are published atomically
 //!   without replacing existing files, and the receipt is published only after
 //!   every scheduled capture succeeds.
 
 mod ending;
+mod event;
+mod meeting;
 mod runner;
 mod seed;
 #[cfg(test)]
@@ -35,6 +38,7 @@ use psiv_frame::harness::{LaunchSelectors, ShotSchedule};
 use crate::isolation::FreshFileTarget;
 
 pub use ending::run_ending_capture_from_env;
+pub use meeting::run_meeting_rika_from_env;
 pub use runner::{run_scheduled_capture, run_scheduled_capture_from_env};
 
 pub use psiv_data::capture::{

@@ -178,6 +178,35 @@ pub fn observed_campaign_details(
     Some(details)
 }
 
+/// Format a live play observation at the current completed tick. Hosts report
+/// actual overlay and text-plane visibility and supply their stage diagnostics.
+/// A missing battle report on an active stage is an incomplete observation.
+#[must_use]
+pub fn play_observation(
+    session: &Session,
+    presenter: &PresentationState,
+    poison_flash: bool,
+    text_plane_visible: bool,
+    battle: Option<Value>,
+) -> Option<Value> {
+    if presenter.battle_active() != battle.is_some() {
+        return None;
+    }
+    let mut state = observed_play_state(session, presenter)?;
+    let Value::Object(host) = json!({
+        "poison_flash": poison_flash,
+        "battle": battle.unwrap_or(Value::Null),
+        "text_plane_visible": text_plane_visible,
+    }) else {
+        unreachable!("play probe host state is an object")
+    };
+    if host.keys().any(|field| state.contains_key(field)) {
+        return None;
+    }
+    state.extend(host);
+    Some(Value::Object(state))
+}
+
 fn camp_debug_menu(view: &psiv_runtime::CampView) -> Value {
     json!({
         "mode": format!("{:?}", view.page), "root": view.root_selection,
