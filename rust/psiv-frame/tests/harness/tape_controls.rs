@@ -834,6 +834,46 @@ fn frozen_replay_cannot_borrow_a_matching_hosts_save_acknowledgement() {
 }
 
 #[test]
+fn a_fresh_stepper_cannot_hide_gameplay_before_handoff() {
+    for (fresh, step_again) in [(true, false), (true, true), (false, true)] {
+        let (assets, mut session, mut presenter, mut owner) = sandbox_title_host(None);
+        let mut seq = TapeSequencer::new(
+            Tape {
+                start: TapeStart::NewGame,
+                pads: vec![Button::Right.bit()],
+            },
+            TapeReplayConfig::default(),
+        )
+        .unwrap();
+        while session.title().is_some() {
+            let observation = owner.tape_observation(Some(&session), &presenter);
+            let TapeAction::ApplyTitlePad(pad) = seq.observe(observation).unwrap() else {
+                panic!("expected a title input");
+            };
+            let _ = owner.step(&mut session, &mut presenter, &assets, pad);
+        }
+        let handoff = owner.tape_observation(Some(&session), &presenter);
+        assert_eq!(handoff.session, TapeSessionState::Gameplay);
+        assert_eq!(handoff.gameplay_frames, 0);
+
+        // The presenter is current, but the observer missed the first input.
+        let mut observer = if fresh {
+            Default::default()
+        } else {
+            owner.clone()
+        };
+        let _ = owner.step(&mut session, &mut presenter, &assets, Pad::NEUTRAL);
+        if step_again {
+            let _ = observer.step(&mut session, &mut presenter, &assets, Pad::NEUTRAL);
+        }
+        assert!(presenter.is_synced_with(&session));
+        let lost = observer.tape_observation(Some(&session), &presenter);
+        assert_eq!(seq.observe(lost), Err(TapeSequenceError::UnobservedSession));
+        assert_eq!(seq.observe(handoff), Err(TapeSequenceError::AlreadyFailed));
+    }
+}
+
+#[test]
 fn identical_synchronized_title_hosts_cannot_take_over_one_anothers_replay() {
     let (_, a, a_presenter, a_stepper) = sandbox_title_host(None);
     let (_, b, b_presenter, b_stepper) = sandbox_title_host(None);

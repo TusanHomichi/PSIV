@@ -224,14 +224,22 @@ impl HarnessStepper {
         presenter: &PresentationState,
     ) -> TapeObservation {
         let mut observation = self.tape.observe(session, presenter);
-        // A newly synchronized presenter does not acquire another stepper's
-        // counters. A direct return to title can change the revision in place.
-        if let (Some(last), Some(current)) = (self.tape_stamp, observation.session_stamp)
-            && !last.same_frame(current)
+        if let Some(current) = observation.session_stamp
+            && !self.owns_tape_history(current)
         {
             observation.session = TapeSessionState::Unobserved;
         }
         observation
+    }
+
+    // A synchronized presenter can be shared by several steppers. Only
+    // the stepper that saw every emitted frame can attest to the counters.
+    // Returning to title directly can change a revision in the same frame.
+    fn owns_tape_history(&self, stamp: SessionStamp) -> bool {
+        match self.tape_stamp {
+            Some(last) => last.same_frame(stamp),
+            None => stamp.before_first_frame(),
+        }
     }
 
     /// The selector snapshot governing this run.
@@ -376,6 +384,15 @@ impl HarnessStepper {
                 effects: presenter.reject_observation(session, FrameMode::Field),
             };
         }
+        let before = session.state_stamp();
+        if self
+            .tape_stamp
+            .is_some_and(|last| !last.same_session(before))
+        {
+            self.tape.reset();
+            self.tape_stamp = None;
+        }
+        let contiguous = self.owns_tape_history(before);
         let token = presenter.begin_tick(Some(session.activity()));
         let tick = token.tick();
         let (driver, hooks) = if session.title().is_some() {
@@ -414,13 +431,10 @@ impl HarnessStepper {
             hooks,
             effects,
         };
-        let current = session.state_stamp();
-        if let Some(last) = self.tape_stamp.replace(current)
-            && !last.same_session(current)
-        {
-            self.tape.reset();
+        if contiguous {
+            self.tape_stamp = Some(session.state_stamp());
+            self.tape.record_step(&outcome);
         }
-        self.tape.record_step(&outcome);
         outcome
     }
 
