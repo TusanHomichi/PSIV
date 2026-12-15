@@ -145,6 +145,9 @@ the adapter and a digest of the decoded RGB pixels in schedule order.
 The title has no gameplay state file. To run the full comparison plan,
 use the [Bevy capture backend](development/verification.md#compare-bevy-captures).
 
+The [ending capture mode](scenes/89_Ending.md) reads back completed phases
+selected from the live plane and palette state.
+
 #### Replay a tape without a display
 
 `psiv-bevy-tape` feeds the shared input sequencer through a fresh Bevy

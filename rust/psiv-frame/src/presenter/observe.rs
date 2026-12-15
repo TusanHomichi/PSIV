@@ -175,7 +175,11 @@ impl PresentationState {
             return self.reject_observation(session, frame.mode);
         }
         self.owner = Some(stamp);
-        self.apply_frame(clocks, session, frame, battle_assets)
+        let effects = self.apply_frame(clocks, session, frame, battle_assets);
+        if let Some(snapshot) = &mut self.last_observed {
+            snapshot.emitted_frame = true;
+        }
+        effects
     }
 
     /// Run a hand-authored presentation tick without advancing the simulation.

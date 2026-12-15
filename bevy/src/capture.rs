@@ -1,4 +1,4 @@
-//! Reusable scheduled live-planes GPU capture host over PSIV's shared
+//! Scheduled and ending captures on the live GPU planes use PSIV's shared
 //! [`LaunchSelectors`], [`psiv_frame::harness::boot_session`],
 //! [`psiv_frame::harness::HarnessStepper`], and
 //! [`psiv_frame::harness::PendingCapture`].
@@ -11,14 +11,14 @@
 //! - every capture runs strictly on `DisplayPath::LivePlanes` over a verified
 //!   [`kit_bevy_host::AdapterPolicy::SoftwareVulkan`] adapter, with strict
 //!   `Renderer` disabled;
-//! - intermediate non-capture stretches advance through [`HarnessStepper`]
-//!   without full GPU renders, and captures execute pre-step before tick `T`
-//!   sharing ONE GPU readback, ONE lossless RGB PNG encode, and ONE state
-//!   computation per unique tick in non-decreasing schedule order;
+//! - intermediate ticks use [`HarnessStepper`] without rendering. Scheduled
+//!   captures share one pre-input readback per tick. Ending probes request a
+//!   readback after the frame that completes each observed phase.
 //! - every artifact and the signature JSON receipt are published atomically
 //!   without replacing existing files, and the receipt is published only after
 //!   every scheduled capture succeeds.
 
+mod ending;
 mod runner;
 #[cfg(test)]
 mod tests;
@@ -33,6 +33,7 @@ use psiv_frame::harness::{LaunchSelectors, ShotSchedule};
 
 use crate::isolation::FreshFileTarget;
 
+pub use ending::run_ending_capture_from_env;
 pub use runner::{run_scheduled_capture, run_scheduled_capture_from_env};
 
 pub use psiv_data::capture::{

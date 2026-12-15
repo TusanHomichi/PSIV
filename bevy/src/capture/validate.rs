@@ -20,13 +20,23 @@ const RUNTIME_PACK_ENV: &str = "PSIV_RUNTIME_PACK";
 const SAVE_DIR_ENV: &str = "PSIV_SAVE_DIR";
 const SCHEDULE_ENV: &str = "PSIV_DEBUG_SHOT_SCHEDULE";
 
-pub(super) fn prepare_plan<F>(receipt_path: &Path, mut env_lookup: F) -> Result<CapturePlan, String>
+pub(super) struct CaptureInputs {
+    pub boundary: PathBoundary,
+    pub receipt_target: FreshFileTarget,
+    pub save_dir: PathBuf,
+    pub selectors: LaunchSelectors,
+}
+
+pub(super) fn prepare_inputs<F>(
+    receipt_path: &Path,
+    mut env_lookup: F,
+) -> Result<CaptureInputs, String>
 where
     F: FnMut(&str) -> Option<OsString>,
 {
     if env_lookup(SETTINGS_ENV).is_some() {
         return Err(format!(
-            "{SETTINGS_ENV} must be absent for neutral scheduled captures"
+            "{SETTINGS_ENV} must be absent for neutral captures"
         ));
     }
 
@@ -61,6 +71,24 @@ where
         ));
     }
 
+    Ok(CaptureInputs {
+        boundary,
+        receipt_target,
+        save_dir,
+        selectors,
+    })
+}
+
+pub(super) fn prepare_plan<F>(receipt_path: &Path, env_lookup: F) -> Result<CapturePlan, String>
+where
+    F: FnMut(&str) -> Option<OsString>,
+{
+    let CaptureInputs {
+        boundary,
+        receipt_target,
+        save_dir,
+        selectors,
+    } = prepare_inputs(receipt_path, env_lookup)?;
     let raw_schedule = selectors
         .shot_schedule_path()
         .ok_or_else(|| format!("{SCHEDULE_ENV} is required"))?;
@@ -90,8 +118,7 @@ where
         }
     };
 
-    let mut claimed_outputs: BTreeSet<PathBuf> = BTreeSet::new();
-    claimed_outputs.insert(receipt_target.path().to_path_buf());
+    let mut claimed_outputs = BTreeSet::from([output_key(receipt_target.path())]);
 
     let mut shot_lookup: BTreeMap<String, FreshFileTarget> = BTreeMap::new();
     let mut state_lookup: BTreeMap<String, FreshFileTarget> = BTreeMap::new();
@@ -183,13 +210,19 @@ where
     }
 }
 
+// Receipts and all art destinations are siblings. Reserve the portable
+// spelling before boot even on a case-sensitive development filesystem.
+pub(super) fn output_key(path: &Path) -> OsString {
+    path.as_os_str().to_ascii_lowercase()
+}
+
 fn validate_scheduled_output(
     raw: &str,
     label: &str,
     boundary: &PathBoundary,
     save_dir: &Path,
     schedule_path: &Path,
-    claimed_outputs: &mut BTreeSet<PathBuf>,
+    claimed_outputs: &mut BTreeSet<OsString>,
 ) -> Result<FreshFileTarget, String> {
     let output_label = format!("scheduled {label} path");
     let target = boundary.validate_fresh_canonical_child(Path::new(raw), &output_label)?;
@@ -206,7 +239,7 @@ fn validate_scheduled_output(
             target.path().display()
         ));
     }
-    if !claimed_outputs.insert(target.path().to_path_buf()) {
+    if !claimed_outputs.insert(output_key(target.path())) {
         return Err(format!(
             "duplicate output path across receipt/schedule: {}",
             target.path().display()

@@ -73,7 +73,7 @@ fn cli_refuses_missing_receipt_extra_flags_psiv_settings_and_isolation_violation
     let no_args = Command::new(bin()).output().expect("spawn capture bin");
     assert!(!no_args.status.success());
 
-    // 2. Extra CLI flag refused (CLI accepts ONLY --receipt PATH).
+    // 2. Extra CLI flag refused even when the schedule is otherwise valid.
     let extra_flag = base_cmd(&pack, &saves, &schedule, &receipt)
         .arg("--pack")
         .arg(&pack)
@@ -168,6 +168,16 @@ fn cli_refuses_unsorted_schedule_symlink_ancestors_root_and_pack_aliasing_before
     let shot_a = canonical_dir.join("a-t10.png");
     let shot_b = canonical_dir.join("b-t25.png");
     let receipt = canonical_dir.join("group-receipt.json");
+
+    // A schedule cannot overwrite its receipt through a case alias.
+    let alias = canonical_dir.join("GROUP-RECEIPT.JSON");
+    fs::write(&schedule, json!([{"tick": 1, "shot": alias}]).to_string()).unwrap();
+    let conflict = base_cmd(&pack, &canonical_saves, &schedule, &receipt)
+        .output()
+        .unwrap();
+    assert!(!conflict.status.success());
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("duplicate output"));
+    assert!(!receipt.exists() && !alias.exists());
 
     // 1. Unsorted schedule refused before any write.
     fs::write(
@@ -474,5 +484,84 @@ fn lavapipe_title_capture_runs_with_title_shot_selector() {
     assert_eq!(sha256_hex(&decoded.pixels), receipt.captures[0].rgb_sha256);
 
     assert_eq!(hash_directory_tree(&pack).unwrap(), initial_pack_hash);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn ending_requires_an_isolated_event_and_all_fresh_targets_before_boot() {
+    let root = unique_temp("ending-validation");
+    make_private_dir(&root);
+    let root = root.canonicalize().unwrap();
+    let pack = root.join("pack");
+    make_private_dir(&pack);
+    fs::write(pack.join("manifest.json"), b"{}").unwrap();
+    let digest = hash_directory_tree(&pack).unwrap();
+    let output = root.join("out");
+    let saves = output.join("saves");
+    make_private_dir(&saves);
+    let command = |scene: &str, filename: &str| {
+        let mut cmd = Command::new(bin());
+        cmd.env_clear()
+            .env("PSIV_SAVE_DIR", &saves)
+            .env("PSIV_RUNTIME_PACK", &pack)
+            .env("PSIV_DEBUG_EVENT", "0x8021")
+            .arg("--ending")
+            .arg(scene)
+            .arg("--receipt")
+            .arg(output.join(filename));
+        cmd
+    };
+    let refuse = |cmd: &mut Command, reason: &str| {
+        let result = cmd.output().expect("run capture validator");
+        let err = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && err.contains(reason),
+            "{result:?}"
+        );
+        assert_eq!(fs::read_dir(&saves).unwrap().count(), 0);
+        assert_eq!(hash_directory_tree(&pack).unwrap(), digest);
+        assert!(!output.join("receipt.json").exists());
+    };
+    for (scene, last) in [("staff", "cleared.png"), ("credits", "tone_white.png")] {
+        refuse(
+            command(scene, "receipt.json").env_remove("PSIV_DEBUG_EVENT"),
+            "PSIV_DEBUG_EVENT",
+        );
+        refuse(
+            command(scene, "receipt.json").env("PSIV_DEBUG_EVENT", "0x8022"),
+            "PSIV_DEBUG_EVENT",
+        );
+        for (var, value) in [
+            ("PSIV_DEBUG_SHOT_SCHEDULE", "unused.json"),
+            ("PSIV_DEBUG_BATTLE", "0"),
+            ("PSIV_DEBUG_EVENT_FRAME", "31"),
+            ("PSIV_SETTINGS", ""),
+            ("PSIV_LOAD_SLOT", "1"),
+        ] {
+            refuse(command(scene, "receipt.json").env(var, value), var);
+        }
+        // The same layout with the correct selectors must pass preflight.
+        // Our deliberately empty pack reaches the loader without needing a GPU.
+        refuse(
+            command(scene, "receipt.json")
+                .env("PSIV_DEBUG_ROUTE", "1")
+                .env("PSIV_DEBUG_SCENE_TICKS", "1"),
+            "GameData::load failed",
+        );
+        refuse(&mut command(scene, ".PSIV-TMP-424242-0.tmp"), "reserved");
+        for conflict in ["captures.json", last] {
+            refuse(&mut command(scene, conflict), "collides");
+            refuse(
+                &mut command(scene, &conflict.to_ascii_uppercase()),
+                "collides",
+            );
+            let path = output.join(conflict);
+            fs::write(&path, b"preserve").unwrap();
+            refuse(&mut command(scene, "receipt.json"), conflict);
+            assert_eq!(fs::read(&path).unwrap(), b"preserve");
+            fs::remove_file(path).unwrap();
+        }
+    }
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
     fs::remove_dir_all(&root).unwrap();
 }

@@ -792,7 +792,8 @@ fn is_filesystem_root(path: &Path) -> bool {
 fn require_unreserved_output(path: &Path) -> Result<(), String> {
     if path.file_name().is_some_and(|leaf| {
         leaf.as_encoded_bytes()
-            .starts_with(super::TEMP_PREFIX.as_bytes())
+            .get(..super::TEMP_PREFIX.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(super::TEMP_PREFIX.as_bytes()))
     }) {
         Err(format!(
             "output uses a reserved temporary name: {}",

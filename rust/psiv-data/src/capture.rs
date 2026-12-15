@@ -164,11 +164,11 @@ pub const BEVY_LIVE_PLANES_PATH: &str = "live_planes";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CaptureEntryReceipt {
-    /// Tick as requested in the schedule.
+    /// Requested pre-step tick for a schedule, or completed tick for an ending phase.
     pub tick: u64,
     /// Path to the published PNG.
     pub shot: String,
-    /// Path to the matching gameplay observation, if present.
+    /// Path to the matching gameplay observation or the shared ending phase list.
     #[serde(deserialize_with = "Option::deserialize")]
     pub state: Option<String>,
     /// SHA-256 of the decoded, tightly packed RGB24 pixels.

@@ -14,11 +14,11 @@ use crate::{ending_credits::CREDITS, ending_staff::STAFF, sha256};
 use psiv_compare::{Mismatch, Region, Rgb, first_mismatch, read_rgb, region_rmse};
 use psiv_core::StepFrames;
 use psiv_data::{GameData, PRESENTATION_FILE, PackOverlay};
+use psiv_frame::harness::{ENDING_EVENT, EndingProbe};
 use psiv_frame::presenter::PresentationState;
 use psiv_frame::software::{RenderCaches, RenderOptions, Renderer, Unsupported};
 use psiv_frame::{Frame, HEIGHT, Rect, WIDTH};
 use psiv_runtime::{Pad, Session, scene_fixture};
-use serde_json::json;
 
 mod inputs;
 use inputs::{
@@ -26,7 +26,6 @@ use inputs::{
     resolve_runtime_pack,
 };
 
-const ENDING_EVENT: u16 = 0x8021;
 const EVENT_TICK: u64 = 30;
 const MAX_TICKS: u64 = 62_000;
 
@@ -316,21 +315,6 @@ fn region_pixels_equal(left: &Frame, right: &Frame, rect: Rect) -> bool {
     })
 }
 
-fn credits_matches(
-    credits: &psiv_runtime::EndingCreditsView,
-    words: &[u16; 64],
-    index: usize,
-) -> bool {
-    let row = json!({
-        "stage":credits.stage, "text_counter":credits.text_counter,
-        "fg_y":credits.fg_y_scroll, "bg_y":credits.bg_y_scroll,
-        "column_scroll":credits.column_scroll,
-        "word0":words[0], "word18":words[18], "word30":words[30],
-        "word47":words[47], "word50":words[50]
-    });
-    (CREDITS.phase)(index, &row, &CREDITS.pairs[index]).is_ok()
-}
-
 #[test]
 fn ending_staff_and_credits_compose_matches_pinned_oracles() {
     let require = require_oracle();
@@ -392,8 +376,8 @@ fn ending_staff_and_credits_compose_matches_pinned_oracles() {
     let mut drew_before_staff = false;
     let mut drew_during_staff = false;
     let mut drew_during_credits = false;
-    let mut staff_seen = false;
-    let mut staff_visible_frames: u32 = 0;
+    let mut staff_probe = EndingProbe::staff();
+    let mut credits_probe = EndingProbe::credits();
     let mut staff_next: usize = 0;
     let mut staff_ticks = Vec::new();
     let mut staff_frames: BTreeMap<String, Frame> = BTreeMap::new();
@@ -416,38 +400,17 @@ fn ending_staff_and_credits_compose_matches_pinned_oracles() {
         assert_eq!(host.state.tick(), skip.state.tick());
         // Staff roll observations (`native_ending_staff.gd` contract).
         if staff_next < staff_pairs.len() {
-            assert!(
-                tick <= 45_000,
-                "staff observations missed their native deadline"
-            );
-            let text_visible = host
-                .state
-                .text_plane()
-                .has_visible_content(host.state.flight_caption());
-            let word47 = u64::from(host.state.cram().words()[47]);
-            let target = &staff_pairs[staff_next];
-            let phase = || {
-                (STAFF.phase)(
-                    staff_next,
-                    &json!({
-                        "word47": word47, "visible": text_visible
-                    }),
-                    target,
-                )
-            };
-            let matched = if text_visible {
-                staff_seen = true;
-                staff_visible_frames += 1;
-                // native_ending_staff.gd waits for all four plane transfers.
-                staff_visible_frames >= 4 && phase().is_ok()
-            } else if staff_seen && staff_next + 1 == staff_pairs.len() {
-                phase().unwrap_or_else(|err| panic!("staff clear at tick {tick}: {err}"));
-                true
-            } else {
-                false
-            };
-
-            if matched {
+            if let Some(sample) = staff_probe.observe(&host.session, &host.state).unwrap() {
+                let target = &staff_pairs[staff_next];
+                assert_eq!(sample.tick, tick);
+                assert_eq!(sample.label(), target.label());
+                let row = sample.row([WIDTH as u32, HEIGHT as u32]);
+                (STAFF.phase)(staff_next, &row, target).unwrap();
+                let word47 = host.state.cram().words()[47];
+                let text_visible = host
+                    .state
+                    .text_plane()
+                    .has_visible_content(host.state.flight_caption());
                 assert!(
                     staff_ticks.last().is_none_or(|&prev| tick > prev),
                     "staff ticks must be strictly increasing"
@@ -489,20 +452,23 @@ fn ending_staff_and_credits_compose_matches_pinned_oracles() {
 
         // Credits observations (`native_ending_credits.gd` contract).
         if credits_next < credits_pairs.len()
-            && let Some((stage, text_counter, fg_y, bg_y)) = host
+            && let Some(sample) = credits_probe.observe(&host.session, &host.state).unwrap()
+        {
+            assert_eq!(sample.tick, tick);
+            assert_eq!(sample.label(), credits_pairs[credits_next].label());
+            let row = sample.row([WIDTH as u32, HEIGHT as u32]);
+            (CREDITS.phase)(credits_next, &row, &credits_pairs[credits_next]).unwrap();
+            let credits = host
                 .session
                 .runtime()
                 .ending_credits()
-                .filter(|credits| credits_matches(credits, host.state.cram().words(), credits_next))
-                .map(|credits| {
-                    (
-                        credits.stage,
-                        credits.text_counter,
-                        credits.fg_y_scroll,
-                        credits.bg_y_scroll,
-                    )
-                })
-        {
+                .expect("credits view");
+            let (stage, text_counter, fg_y, bg_y) = (
+                credits.stage,
+                credits.text_counter,
+                credits.fg_y_scroll,
+                credits.bg_y_scroll,
+            );
             if credits_next != 0 {
                 assert!(drew_during_credits);
             }
@@ -556,7 +522,7 @@ fn ending_staff_and_credits_compose_matches_pinned_oracles() {
             drew_during_credits = true;
         }
 
-        if staff_next == staff_pairs.len() && credits_next == credits_pairs.len() {
+        if staff_probe.complete() && credits_probe.complete() {
             break;
         }
     }

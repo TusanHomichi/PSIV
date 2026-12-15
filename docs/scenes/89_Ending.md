@@ -349,9 +349,41 @@ ledger covers ordinary play through the ending.
 Each run keeps its receipts under `build/ending-<scene>/<UTC>/`. Pass
 `--receipt-dir` to choose a fresh directory.
 
+The [phase targets](../../rust/psiv-data/src/ending.rs) pair each label with
+the expected palette and plane state. The [ending probe](../../rust/psiv-frame/src/harness/ending.rs)
+reads them after each completed presentation tick in a single session. It
+waits for four visible staff transfers and samples the first clear. The
+final credits sample requires live white CRAM with no transition cover.
+Every tick must observe an emitted frame on the same presenter. A fresh
+presenter, field reset or pack reload cannot fill a gap.
+
+The [Bevy capture host](../../bevy/src/capture/ending.rs) samples these
+completed ticks and reads back the live 320×224 planes once per phase. It
+writes the labelled PNGs, then the observations in `captures.json` and
+finally a receipt with adapter details and RGB hashes. The ordinary shot
+schedule still captures before the input tick. To capture the staff roll
+locally with a software Vulkan adapter, run from the repository root with
+the private runtime pack and a clean environment. For credits, use a fresh
+directory and substitute `credits` for `staff`.
+
+```bash
+out=$(mktemp -d)
+mkdir -m 700 "$out/saves"
+env -u PSIV_SETTINGS -u PSIV_DEBUG_SHOT_SCHEDULE \
+  PSIV_RUNTIME_PACK="$PWD/runtime-pack" PSIV_SAVE_DIR="$out/saves" \
+  PSIV_DEBUG_EVENT=0x8021 \
+  cargo run --locked --manifest-path bevy/Cargo.toml --bin psiv-bevy-capture -- \
+    --ending staff --receipt "$out/bevy.json"
+```
+
+The host receipt records readbacks only. For a direct check, match the
+labels, completed ticks and observed values against the Godot run. Compare
+the PNGs with the corresponding pinned originals in the regions below.
+The software test draws its own frames independently of these PNGs.
+
 The [software comparison](../../rust/psiv-native-verify/src/ending_compose.rs)
-uses the same phase checks, PNG hashes and regions as the two native runs.
-It starts event `$8021` on tick 30 and observes every session frame. It
+starts event `$8021` on tick 30 and runs both probes through the sequence.
+It uses the same phase checks, PNG hashes and regions as the native runs. It
 checks the six staff samples only inside the 256×88 rectangle at (24,64)
 and all eight credits samples across the full 320×224 frame. Each comparison
 requires complete coverage, zero error and no differing pixels. A second

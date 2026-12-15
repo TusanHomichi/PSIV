@@ -71,6 +71,25 @@ pub(crate) mod ending_shared {
         fn digest(&self) -> &str;
     }
 
+    /// Pair an engine-neutral capture target with an independent oracle pin.
+    pub(crate) struct PinnedPhase<S> {
+        pub phase: psiv_data::ending::Phase<S>,
+        pub frame: u64,
+        pub digest: &'static str,
+    }
+
+    impl<S> Frame for PinnedPhase<S> {
+        fn label(&self) -> &str {
+            self.phase.label
+        }
+        fn frame(&self) -> u64 {
+            self.frame
+        }
+        fn digest(&self) -> &str {
+            self.digest
+        }
+    }
+
     /// An ending's comparison contract.
     pub struct Ending<'a, P> {
         /// How messages name it: `staff`, `credits`.
