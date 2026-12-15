@@ -22,6 +22,17 @@ use crate::{Runtime, Session};
 use super::battle::BattleMode;
 use super::{BattleFrame, BattleStart};
 
+/// Tape 36's three debug capture points within the camp travel menu.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TelepipeMode {
+    /// Leave the town list open.
+    Towns,
+    /// Select the destination and leave the confirmation visible.
+    Message,
+    /// Acknowledge the message just before the shell's teardown tick.
+    Close,
+}
+
 /// The `PSIV_DEBUG_EVENT=0x8007` MeetingRika fixture: the BioPlant B4 entry
 /// with a full party, an in-memory retail save and no file behind it.
 ///
@@ -345,10 +356,61 @@ fn post_opening_game(data: &GameData, step_frames: StepFrames) -> Result<GameSta
 /// reads the variable, and the state it asks for is built here so no shell
 /// needs a mutable runtime for it.
 impl Session {
+    /// Run tape 36's navigation inside the camp-open debug hook. These inputs
+    /// advance the simulation, but the shell receives only its next ordinary
+    /// frame. That neutral frame begins teardown after acknowledgement.
+    pub fn debug_open_telepipe(&mut self, mode: TelepipeMode) -> Result<(), &'static str> {
+        use crate::{Button, CampPage, FrameMode, Pad};
+
+        if self
+            .camp_view()
+            .is_none_or(|view| view.page != CampPage::Root)
+        {
+            return Err("the TELEPIPE fixture needs the camp root");
+        }
+        let advance = |session: &mut Self, pad| {
+            let frame = session.core_mut().frame(pad);
+            if frame.mode != FrameMode::Camp
+                || !frame.events.is_empty()
+                || !frame.menu_events.is_empty()
+            {
+                return Err("unexpected event during TELEPIPE navigation");
+            }
+            Ok(())
+        };
+        let press = |session: &mut Self, button| {
+            advance(session, Pad::new(button))?;
+            advance(session, Pad::NEUTRAL)
+        };
+        for _ in 0..6 {
+            if self
+                .camp_view()
+                .is_some_and(|view| view.page == CampPage::TravelTowns)
+            {
+                if mode != TelepipeMode::Towns {
+                    press(self, Button::Down)?;
+                    press(self, Button::Speak)?;
+                    if self
+                        .camp_view()
+                        .is_none_or(|view| view.page != CampPage::TravelReady)
+                    {
+                        return Err("the teleport message never opened");
+                    }
+                    if mode == TelepipeMode::Close {
+                        advance(self, Pad::new(Button::Speak))?;
+                    }
+                }
+                return Ok(());
+            }
+            press(self, Button::Speak)?;
+        }
+        Err("the TELEPIPE town list never opened")
+    }
+
     /// Certification selector: fire the ordinary encounter entry, without
     /// walking until a random encounter. All its timing is the product path.
     pub fn debug_encounter_entry(&mut self, formation: u16) -> crate::RuntimeEvent {
-        self.runtime.begin_encounter_entry(formation)
+        self.core_mut().runtime.begin_encounter_entry(formation)
     }
 
     /// Debug-selector family: starts `formation` as an ordinary encounter
@@ -358,12 +420,13 @@ impl Session {
     /// A real battle starts, so the capture that follows plays the same rounds
     /// a player would; nothing about it is a fixture.
     pub fn debug_battle(&mut self, formation: u16) -> BattleFrame {
-        match self.start_encounter(formation) {
+        let core = self.core_mut();
+        match core.start_encounter(formation) {
             Ok(timeline) => {
                 let mut mode =
-                    BattleMode::begin(&self.runtime, timeline, BattleStart::Encounter(formation));
-                let frame = mode.start_frame(&self.runtime);
-                self.install_battle(mode);
+                    BattleMode::begin(&core.runtime, timeline, BattleStart::Encounter(formation));
+                let frame = mode.start_frame(&core.runtime);
+                core.install_battle(mode);
                 frame
             }
             Err(error) => BattleFrame {
@@ -383,7 +446,8 @@ impl Session {
     /// advances here where the old fixture's did not; no certified capture
     /// covers this selector.
     pub fn debug_battle_probe(&mut self, formation: u16, timeline: BattleTimeline) -> BattleFrame {
-        let party = self.runtime.battle_party();
+        let core = self.core_mut();
+        let party = core.runtime.battle_party();
         if party.is_empty() {
             return BattleFrame {
                 view: None,
@@ -394,12 +458,12 @@ impl Session {
                 ..BattleFrame::default()
             };
         }
-        match self.runtime.start_battle(formation, party) {
+        match core.runtime.start_battle(formation, party) {
             Ok(_) => {
                 let mut mode =
-                    BattleMode::begin(&self.runtime, timeline, BattleStart::Encounter(formation));
-                let frame = mode.start_frame(&self.runtime);
-                self.install_battle(mode);
+                    BattleMode::begin(&core.runtime, timeline, BattleStart::Encounter(formation));
+                let frame = mode.start_frame(&core.runtime);
+                core.install_battle(mode);
                 frame
             }
             Err(error) => BattleFrame {
@@ -417,7 +481,7 @@ impl Session {
     /// `false` means the pack has no scene for that event, or the runtime
     /// refused to start one (a map-entry trigger already holds the story).
     pub fn debug_start_event(&mut self, event: u16) -> bool {
-        self.runtime.start_event(event)
+        self.core_mut().runtime.start_event(event)
     }
 
     /// Debug-selector family: mounts vehicle `index`, which is what
@@ -429,7 +493,7 @@ impl Session {
     /// Whatever [`Runtime::set_vehicle_index`] rejects: an unknown index, or a
     /// mount the current map cannot carry.
     pub fn debug_mount_vehicle(&mut self, index: u16) -> Result<(), crate::BridgeError> {
-        self.runtime.set_vehicle_index(index)
+        self.core_mut().runtime.set_vehicle_index(index)
     }
 
     /// Debug/replay setup seam: restores one object's cell, facing and wander
@@ -445,12 +509,14 @@ impl Session {
         facing: Direction,
         state: WanderState,
     ) -> Result<(), psiv_core::MapError> {
-        self.runtime.restore_object(npc_index, cell, facing, state)
+        self.core_mut()
+            .runtime
+            .restore_object(npc_index, cell, facing, state)
     }
 
     /// Debug/replay setup seam: seeds the shared field RNG word before driving
     /// ordinary frames.
     pub fn debug_set_rng_seed(&mut self, seed: u32) {
-        self.runtime.set_rng_seed(seed);
+        self.core_mut().runtime.set_rng_seed(seed);
     }
 }

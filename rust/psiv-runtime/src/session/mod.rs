@@ -128,10 +128,13 @@ mod route;
 mod saves;
 mod shop;
 mod start;
+mod state;
 #[cfg(test)]
 mod tests;
 mod title;
 mod world_map;
+
+pub use state::{Session, SessionStamp};
 
 pub use activity::Activity;
 pub use battle::{
@@ -141,7 +144,9 @@ pub use battle::{
     MenuView, MessageKind, PartyStatus, SkillEntry, SkillSlotView, StripView, TargetKind,
     TechniqueEntry, battle_dwell_frames,
 };
-pub use debug::{camp_fixture, camp_travel_fixture, encounter_entry_fixture, scene_fixture};
+pub use debug::{
+    TelepipeMode, camp_fixture, camp_travel_fixture, encounter_entry_fixture, scene_fixture,
+};
 pub use destination::{DestinationPhase, DestinationView};
 pub use flight::FlightView;
 pub use game_over::{GAME_OVER_FADE_FRAMES, GameOverFrame};
@@ -296,6 +301,8 @@ pub struct CampSaveFailure {
 /// What one frame produced, in the order the frame produced it.
 #[derive(Debug, Default)]
 pub struct Frame {
+    // Only Session::frame can bind an output to an emission.
+    session_stamp: Option<SessionStamp>,
     /// Which mode owned the frame.
     pub mode: FrameMode,
     /// The field's or the scene's events, for the shell to apply: a map to
@@ -330,7 +337,7 @@ pub struct Frame {
     /// The camp's SAVE when its write failed this frame. The session owns the
     /// store, so the write is no longer a request the shell answers; the
     /// failure carries what the shell's log line said.
-    pub camp_save_error: Option<CampSaveFailure>,
+    pub camp_save_error: Option<Box<CampSaveFailure>>,
     /// The zero-based slot written by a successful ordinary camp SAVE on this
     /// frame. A pre-existing slot or a failed write never sets this edge.
     pub camp_save_written: Option<usize>,
@@ -343,11 +350,28 @@ pub struct Frame {
     pub game_over: Option<GameOverFrame>,
 }
 
-// Per-frame session output struct returned at 60 Hz: measured 64-bit Linux size is 696 B.
+impl Frame {
+    /// State after this output completed. A synthetic frame has no owner.
+    ///
+    /// A caller cannot turn a fixture into a missed session output.
+    /// ```compile_fail
+    /// # fn forge(session: &psiv_runtime::Session) {
+    /// let mut frame = psiv_runtime::Frame::default();
+    /// frame.session_stamp = Some(session.state_stamp());
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn session_stamp(&self) -> Option<SessionStamp> {
+        self.session_stamp
+    }
+}
+
+// Keep the 60 Hz output within its existing budget. Only failed saves need
+// space for a diagnostic, so the common case carries just its pointer.
 const _: () = assert!(std::mem::size_of::<Frame>() <= 696);
 
-/// The cartridge's main loop: the runtime, the latches, the modes and one frame.
-pub struct Session {
+/// Internal session state wrapped by [`Session`]'s tracked stamp owner.
+struct SessionCore {
     runtime: Runtime,
     /// The run's save store, when the shell resolved a directory for it. A
     /// session without one refuses every slot operation (`saves.rs`).
@@ -428,19 +452,16 @@ fn scene_field_input(
     }
 }
 
-impl Session {
-    /// A session over `runtime`, ready for its first frame.
-    ///
-    /// Crate-private: a runtime outside the crate can only be a session that
-    /// one of [`super::Start`]'s constructors built.
+impl SessionCore {
+    /// A session core over `runtime`, ready for its first frame.
     #[must_use]
-    pub(crate) fn new(runtime: Runtime) -> Session {
-        Session::over(runtime, None)
+    pub(super) fn new(runtime: Runtime) -> SessionCore {
+        SessionCore::over(runtime, None)
     }
 
-    fn over(runtime: Runtime, save_store: Option<SaveStore>) -> Session {
+    pub(super) fn over(runtime: Runtime, save_store: Option<SaveStore>) -> SessionCore {
         let game_cleared_written = runtime.game_cleared();
-        Session {
+        SessionCore {
             runtime,
             save_store,
             battle_files: None,
@@ -466,49 +487,8 @@ impl Session {
         }
     }
 
-    /// The debug harness's switch: with it on, a scene's dialogue lines are
-    /// acknowledged without opening a window.
-    pub fn set_scene_dialogue_autoclose(&mut self, on: bool) {
-        self.scene_dialogue_autoclose = on;
-    }
-
-    /// The debug harness's switch: with it on, the title walks its phases with
-    /// synthetic accepts and selects START, so the new-game handoff is
-    /// testable without an input device (`PSIV_DEBUG_TITLE_AUTOSTART`).
-    pub fn set_title_autostart(&mut self, on: bool) {
-        self.title_autostart = on;
-    }
-
-    /// The active battle PRNG strategy (`RetailFeel`, `Fair`, or `Seeded(seed)`).
-    #[must_use]
-    pub fn battle_rng_mode(&self) -> psiv_core::BattleRngMode {
-        self.battle_rng_mode
-    }
-
-    /// Selects the battle RNG mode (`RetailFeel`, `Fair`, or `Seeded(seed)`),
-    /// applying it immediately and preserving it across front-door rebuilds.
-    /// Re-applying the already-active mode and seed preserves live RNG state.
-    pub fn set_battle_rng(&mut self, mode: psiv_core::BattleRngMode) {
-        self.battle_rng_mode = mode;
-        self.runtime.set_battle_rng(mode);
-    }
-
-    /// The active dialogue text reveal speed (`Retail`, `Fast`, or `Instant`).
-    #[must_use]
-    pub fn text_speed(&self) -> psiv_data::TextSpeed {
-        self.text_speed
-    }
-
-    /// Selects the opt-in dialogue text reveal speed (`Retail`, `Fast`, or
-    /// `Instant`), applying it immediately and preserving it across front-door
-    /// rebuilds.
-    pub fn set_text_speed(&mut self, speed: psiv_data::TextSpeed) {
-        self.text_speed = speed;
-        self.runtime.set_text_speed(speed);
-    }
-
     /// Advances one frame with this frame's joypad byte.
-    pub fn frame(&mut self, pad: Pad) -> Frame {
+    pub(super) fn frame(&mut self, pad: Pad) -> Frame {
         let pressed = pad.pressed(self.prev_pad);
         self.prev_pad = pad;
         // The title owns every frame it is up: the shell's own title driver
@@ -737,46 +717,82 @@ impl Session {
         self.notice_open = false;
     }
 
-    /// Opens the camp menu as the debug hook does, with no button. Refused
-    /// while a scene runs, as the Camp button is.
-    pub fn open_camp_menu(&mut self) -> bool {
-        if self.runtime.scene_active() {
-            return false;
-        }
-        self.camp = Some(CampView::open(&self.runtime));
-        true
-    }
-
-    /// Opens the shop or inn at counter row `index`, as the debug selector
-    /// does, with no talk.
-    pub fn open_shop_counter(&mut self, index: usize) -> bool {
-        let Some(shops) = self.runtime.data().shops() else {
-            return false;
-        };
-        let Some(counter) = shops.counter_index(index) else {
-            return false;
-        };
-        self.shop = Some(ShopView::open(counter, shops, &self.runtime));
-        true
-    }
-
-    /// The shop or inn window, while it is up.
-    #[must_use]
-    pub fn shop_view(&self) -> Option<&ShopView> {
-        self.shop.as_ref()
-    }
-
     /// Installs a freshly started battle mode and advances this session's
     /// monotonic battle sequence.
-    pub(crate) fn install_battle(&mut self, mode: BattleMode) {
+    pub(super) fn install_battle(&mut self, mode: BattleMode) {
         self.battle_sequence = self.battle_sequence.wrapping_add(1);
         self.mode = Mode::Battle(Box::new(mode));
     }
 
     /// Whether the battle loop owns this session's frames.
     #[must_use]
-    pub fn battle_active(&self) -> bool {
+    pub(super) fn battle_active(&self) -> bool {
         matches!(self.mode, Mode::Battle(_))
+    }
+
+    /// The mode of a frame that may have begun a battle: an encounter that
+    /// could not start reports its fault on a frame the field still owns.
+    fn frame_mode_after_battle_start(&self) -> FrameMode {
+        if self.battle_active() {
+            FrameMode::Battle
+        } else {
+            FrameMode::Field
+        }
+    }
+}
+
+impl Session {
+    /// A session over `runtime`, ready for its first frame.
+    ///
+    /// Crate-private: a runtime outside the crate can only be a session that
+    /// one of [`Start`]'s constructors built.
+    #[must_use]
+    pub(crate) fn new(runtime: Runtime) -> Self {
+        Self::from_core(SessionCore::new(runtime))
+    }
+
+    /// Advances one frame with this frame's joypad byte.
+    pub fn frame(&mut self, pad: Pad) -> Frame {
+        let mut frame = self.core_mut().frame(pad);
+        frame.session_stamp = Some(self.record_emission());
+        frame
+    }
+
+    /// Opens the camp menu as the debug hook does, with no button. Refused
+    /// while a scene runs, as the Camp button is.
+    pub fn open_camp_menu(&mut self) -> bool {
+        if self.core().runtime.scene_active() {
+            return false;
+        }
+        let view = CampView::open(&self.core().runtime);
+        self.core_mut().camp = Some(view);
+        true
+    }
+
+    /// Opens the shop or inn at counter row `index`, as the debug selector
+    /// does, with no talk.
+    pub fn open_shop_counter(&mut self, index: usize) -> bool {
+        let Some(shops) = self.core().runtime.data().shops() else {
+            return false;
+        };
+        let Some(counter) = shops.counter_index(index) else {
+            return false;
+        };
+        let view = ShopView::open(counter, shops, &self.core().runtime);
+        self.core_mut().shop = Some(view);
+        true
+    }
+
+    /// The shop or inn window, while it is up.
+    #[must_use]
+    pub fn shop_view(&self) -> Option<&ShopView> {
+        self.core().shop.as_ref()
+    }
+
+    /// Whether the battle loop owns this session's frames.
+    #[must_use]
+    pub fn battle_active(&self) -> bool {
+        self.core().battle_active()
     }
 
     /// Identity of the active battle loop on this session, when one owns the
@@ -784,10 +800,11 @@ impl Session {
     /// global state.
     #[must_use]
     pub fn battle_identity(&self) -> Option<BattleIdentity> {
-        match &self.mode {
+        let core = self.core();
+        match &core.mode {
             Mode::Battle(mode) => Some(BattleIdentity {
                 start: mode.battle_start,
-                sequence: self.battle_sequence,
+                sequence: core.battle_sequence,
                 ticks: mode.battle_ticks,
                 started_main_frame_count: mode.started_main_frame_count,
                 started_rng_seed: mode.started_rng_seed,
@@ -800,8 +817,9 @@ impl Session {
     /// on this session. Returns `false` when no battle is active.
     #[must_use]
     pub fn battle_view_matches(&self, view: &BattleView) -> bool {
-        match &self.mode {
-            Mode::Battle(mode) => mode.matches_view(&self.runtime, view),
+        let core = self.core();
+        match &core.mode {
+            Mode::Battle(mode) => mode.matches_view(&core.runtime, view),
             _ => false,
         }
     }
@@ -809,17 +827,7 @@ impl Session {
     /// The battle pack enabled on this session, when one was supplied.
     #[must_use]
     pub fn battle_files(&self) -> Option<&BattleFiles> {
-        self.battle_files.as_ref()
-    }
-
-    /// The mode of a frame that may have begun a battle: an encounter that
-    /// could not start reports its fault on a frame the field still owns.
-    fn frame_mode_after_battle_start(&self) -> FrameMode {
-        if self.battle_active() {
-            FrameMode::Battle
-        } else {
-            FrameMode::Field
-        }
+        self.core().battle_files.as_ref()
     }
 
     /// Ends the current battle as escaped and gives the field the next frame.
@@ -829,35 +837,26 @@ impl Session {
     /// answered exactly this way (`finish_battle_for_outcome(Escaped, 0)`).
     /// Everything else about a battle's end is the battle mode's own decision.
     pub fn abort_battle(&mut self) {
-        if self.battle_active() {
-            let _ = self
-                .runtime
-                .finish_battle_for_outcome(psiv_core::battle::Outcome::Escaped, 0);
-            self.mode = Mode::Field;
+        if !self.battle_active() {
+            return;
         }
+        let core = self.core_mut();
+        let _ = core
+            .runtime
+            .finish_battle_for_outcome(psiv_core::battle::Outcome::Escaped, 0);
+        core.mode = Mode::Field;
     }
 
     /// The camp menu or chest window, while it is up.
     #[must_use]
     pub fn camp_view(&self) -> Option<&CampView> {
-        self.camp.as_ref()
-    }
-
-    /// Blocks the confirm press until the pad releases it.
-    ///
-    /// The session's own modes hand the field back this way: the press that
-    /// closed a camp menu, left the game-over fade or opened the title must not
-    /// read as a talk on the next field frame. A driver that answers a window
-    /// outside the session's own flow — a replay harness handing the field back
-    /// after a fixture — uses it the same way.
-    pub fn block_accept(&mut self) {
-        self.accept_blocked = true;
+        self.core().camp.as_ref()
     }
 
     /// The retail frame clock, including presentation-only and modal frames.
     #[must_use]
     pub fn main_frame_count(&self) -> u16 {
-        self.runtime.main_frame_count()
+        self.core().runtime.main_frame_count()
     }
 
     /// The runtime, for presentation views.
@@ -868,7 +867,7 @@ impl Session {
     /// through this reference (see the module's boundary doctests).
     #[must_use]
     pub fn runtime(&self) -> &Runtime {
-        &self.runtime
+        &self.core().runtime
     }
 }
 

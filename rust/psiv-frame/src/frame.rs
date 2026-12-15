@@ -203,6 +203,66 @@ impl Frame {
         self.0.put(x, y, colour);
     }
 
+    /// Marks (`x`, `y`) as uncovered (black, not drawn), clipped to the frame.
+    pub(crate) fn uncover(&mut self, x: i32, y: i32) {
+        self.0.uncover(x, y);
+    }
+
+    /// Straight-alpha composites `src` onto (`x`, `y`): transparent leaves the
+    /// pixel untouched, opaque writes and covers, and partial alpha blends over
+    /// a covered pixel while leaving an uncovered pixel uncovered.
+    pub(crate) fn blend_over(&mut self, x: i32, y: i32, src: [u8; 4]) {
+        let alpha = src[3];
+        if alpha == 0 {
+            return;
+        }
+        if alpha == 255 {
+            self.0.put(x, y, [src[0], src[1], src[2]]);
+            return;
+        }
+        let (Ok(ux), Ok(uy)) = (usize::try_from(x), usize::try_from(y)) else {
+            return;
+        };
+        if ux >= WIDTH || uy >= HEIGHT {
+            return;
+        }
+        let index = uy * WIDTH + ux;
+        if !self.0.drawn[index] {
+            return;
+        }
+        let at = index * 3;
+        let a = u16::from(alpha);
+        let inv = 255 - a;
+        for c in 0..3 {
+            let dst = u16::from(self.0.rgb[at + c]);
+            self.0.rgb[at + c] = ((u16::from(src[c]) * a + dst * inv + 127) / 255) as u8;
+        }
+    }
+
+    /// Straight-alpha composites a solid rectangle `color` across `rect`,
+    /// preserving uncovered pixels when `color[3] < 255`.
+    pub(crate) fn blend_rect(&mut self, rect: Rect, color: [u8; 4]) {
+        if color[3] == 0 {
+            return;
+        }
+        let x0 = rect.x.max(0);
+        let y0 = rect.y.max(0);
+        let x1 = rect.x.saturating_add(rect.width).min(WIDTH as i32);
+        let y1 = rect.y.saturating_add(rect.height).min(HEIGHT as i32);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        if color[3] == 255 && x0 == 0 && y0 == 0 && x1 == WIDTH as i32 && y1 == HEIGHT as i32 {
+            self.fill([color[0], color[1], color[2]]);
+            return;
+        }
+        for y in y0..y1 {
+            for x in x0..x1 {
+                self.blend_over(x, y, color);
+            }
+        }
+    }
+
     /// `Ok` when a supported layer drew every pixel of `region`.
     ///
     /// # Errors

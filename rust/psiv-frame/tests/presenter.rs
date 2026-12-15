@@ -21,8 +21,7 @@ use psiv_frame::surface::{Sheet, Surface};
 use psiv_frame::{HEIGHT, Rect, WIDTH};
 use psiv_pack::png;
 use psiv_runtime::{
-    BattleView, Button, DialogueAction, DialogueSignal, Frame, FrameMode, Pad, RuntimeEvent,
-    Session,
+    BattleView, Button, DialogueAction, DialogueSignal, Frame, Pad, RuntimeEvent, Session,
 };
 use serde_json::{Value, json};
 
@@ -105,6 +104,48 @@ fn sandbox_setup(
         presenter.set_stage(stage);
     }
     (overlay, assets, session, renderer, presenter)
+}
+
+#[test]
+fn rejected_battle_start_exposes_the_recovered_field_in_the_same_tick() {
+    let (_, assets, mut session, _, mut state) = sandbox_setup(true, BTreeMap::new());
+    state.set_stage(Stage::default());
+    let _ = state.enter_field(&session);
+    let event = session.debug_encounter_entry(0);
+    let _ = state.observe_events(&session, &[event]);
+    for _ in 0..240 {
+        let effects = state.step(&mut session, Pad::NEUTRAL, &assets);
+        if effects.battle.abort_battle {
+            assert!(effects.battle.error.is_some());
+            assert!(effects.field_sampled);
+            assert!(!session.battle_active());
+            assert!(state.animated_field(&session).is_some());
+            let _ = session.frame(Pad::NEUTRAL);
+            assert!(state.animated_field(&session).is_none());
+            return;
+        }
+    }
+    panic!("an unconfigured battle stage must reject encounter entry");
+}
+
+#[test]
+fn delayed_battle_errors_cannot_cancel_another_encounter() {
+    let (_, assets, mut session, _, mut state) = sandbox_setup(true, BTreeMap::new());
+    state.set_stage(Stage::default());
+    let _ = state.enter_field(&session);
+    let frame = session.debug_battle(0);
+    let mut effects = state.observe_battle_frame(&assets, &session, frame);
+    assert!(effects.battle.abort_battle);
+    let mut stale = effects.clone();
+    state.recover_failed_battle(&mut session, &mut effects);
+    assert!(!session.battle_active());
+    assert!(effects.field_sampled);
+    assert!(!state.is_synced_with(&session));
+    let _ = session.debug_battle(0);
+    assert!(session.battle_active());
+    state.recover_failed_battle(&mut session, &mut stale);
+    assert!(session.battle_active());
+    assert!(!stale.field_sampled);
 }
 
 fn copy_dir(src: &std::path::Path, dst: &std::path::Path) {
@@ -354,21 +395,18 @@ fn temporary_slot_tie_order_is_observed_before_read_only_field_draws() {
 
     let before_order = state.animation().sprite_order().clone();
     let token = state.begin_tick(Some(session.activity()));
-    let frame = Frame {
-        mode: FrameMode::Field,
-        events: vec![RuntimeEvent::ScenePresentation {
-            op: SceneOp::CreateFieldObject {
-                slot: 9,
-                object_id: 0x035C,
-                art_tile: 0x03BA,
-                x: leader_anchor.0,
-                y: leader_anchor.1,
-            },
-            panel_dialogue_mode: false,
-        }],
-        ..Frame::default()
-    };
-    let effects = state.observe_frame(token, &session, frame, &assets);
+    let mut frame = Frame::default();
+    frame.events = vec![RuntimeEvent::ScenePresentation {
+        op: SceneOp::CreateFieldObject {
+            slot: 9,
+            object_id: 0x035C,
+            art_tile: 0x03BA,
+            x: leader_anchor.0,
+            y: leader_anchor.1,
+        },
+        panel_dialogue_mode: false,
+    }];
+    let effects = state.observe_synthetic_frame(token, &session, frame, &assets);
     assert!(effects.field_sampled);
     assert_ne!(
         state.animation().sprite_order(),
@@ -436,18 +474,18 @@ fn battle_load_closing_in_field_frame_samples_field_exactly_once() {
     }
     assert!(entered_load && state.stage().loading());
 
-    // Now simulate the abandoned-load edge on a clean field session where
-    // `runtime.battle_load_view()` is `None` while `stage.loading()` is still
-    // `true` and the closing `FrameMode::Field` carries `field_input: Some(Down)`.
-    let (_overlay2, _assets2, clean_field, _renderer2, _) = sandbox_setup(true, BTreeMap::new());
+    // A new entry starts its field sweep before the first load finished.
+    // The previous load is gone without skipping any observation.
+    let event = session.debug_encounter_entry(0x0000);
+    let _ = state.observe_events(&session, &[event]);
+    assert!(!session.battle_active());
+    assert!(session.runtime().battle_load_view().is_none());
+    assert!(state.stage().loading());
     let before_tick = state.tick();
-    let token = state.begin_tick(Some(clean_field.activity()));
-    let frame = Frame {
-        mode: FrameMode::Field,
-        field_input: Some(Input::Direction(Direction::Down)),
-        ..Frame::default()
-    };
-    let effects = state.observe_frame(token, &clean_field, frame, &assets);
+    let token = state.begin_tick(Some(session.activity()));
+    let mut frame = Frame::default();
+    frame.field_input = Some(Input::Direction(Direction::Down));
+    let effects = state.observe_synthetic_frame(token, &session, frame, &assets);
 
     assert_eq!(state.tick(), before_tick + 1);
     assert!(effects.battle.closed, "abandoned load closes cleanly");
@@ -459,7 +497,7 @@ fn battle_load_closing_in_field_frame_samples_field_exactly_once() {
     );
     assert!(!state.letterbox());
     assert!(
-        state.animated_field(&clean_field).is_some(),
+        state.animated_field(&session).is_some(),
         "single post-close sample exposes valid AnimatedField"
     );
     // Negative check: `Stage::draw` on a closed stage fails and clears surface.
@@ -482,18 +520,15 @@ fn dma_planes_blanks_field_map_only_when_picture_is_visible() {
 
     let send_ops = |state: &mut PresentationState, ops: Vec<SceneOp>| {
         let token = state.begin_tick(Some(session.activity()));
-        let frame = Frame {
-            mode: FrameMode::Field,
-            events: ops
-                .into_iter()
-                .map(|op| RuntimeEvent::ScenePresentation {
-                    op,
-                    panel_dialogue_mode: false,
-                })
-                .collect(),
-            ..Frame::default()
-        };
-        state.observe_frame(token, &session, frame, &assets)
+        let mut frame = Frame::default();
+        frame.events = ops
+            .into_iter()
+            .map(|op| RuntimeEvent::ScenePresentation {
+                op,
+                panel_dialogue_mode: false,
+            })
+            .collect();
+        state.observe_synthetic_frame(token, &session, frame, &assets)
     };
 
     // 1. DmaPlanes without any staged picture must NOT blank the map.
@@ -641,12 +676,9 @@ fn dialogue_red_flash_durations_and_paused_tick_invariance() {
 
     let fire_action = |state: &mut PresentationState, action: DialogueAction| {
         let token = state.begin_tick(Some(session.activity()));
-        let frame = Frame {
-            mode: FrameMode::Field,
-            signals: vec![DialogueSignal::Action(action)],
-            ..Frame::default()
-        };
-        state.observe_frame(token, &session, frame, &assets)
+        let mut frame = Frame::default();
+        frame.signals = vec![DialogueSignal::Action(action)];
+        state.observe_synthetic_frame(token, &session, frame, &assets)
     };
 
     // ZioEyesRed: active for exactly 6 ticks.
@@ -655,7 +687,7 @@ fn dialogue_red_flash_durations_and_paused_tick_invariance() {
     for i in 1..ZIO_EYES_RED_FRAMES {
         let token = state.begin_tick(Some(session.activity()));
         assert!(token.red_flash_ticked());
-        let _ = state.observe_frame(token, &session, Frame::default(), &assets);
+        let _ = state.observe_synthetic_frame(token, &session, Frame::default(), &assets);
         assert!(
             state.red_flash().active(),
             "ZioEyesRed must stay active after {i} tick(s)"
@@ -663,7 +695,7 @@ fn dialogue_red_flash_durations_and_paused_tick_invariance() {
     }
     let last_zio = state.begin_tick(Some(session.activity()));
     assert!(last_zio.red_flash_ticked());
-    let _ = state.observe_frame(last_zio, &session, Frame::default(), &assets);
+    let _ = state.observe_synthetic_frame(last_zio, &session, Frame::default(), &assets);
     assert!(
         !state.red_flash().active(),
         "ZioEyesRed must clear on tick {ZIO_EYES_RED_FRAMES}"
@@ -680,7 +712,7 @@ fn dialogue_red_flash_durations_and_paused_tick_invariance() {
     }
     for i in 1..SABOTAGE_ALARM_RED_FRAMES {
         let token = state.begin_tick(Some(session.activity()));
-        let _ = state.observe_frame(token, &session, Frame::default(), &assets);
+        let _ = state.observe_synthetic_frame(token, &session, Frame::default(), &assets);
         assert!(
             state.red_flash().active(),
             "SabotageAlarmRedPalette must stay active after {i} tick(s)"
@@ -688,7 +720,7 @@ fn dialogue_red_flash_durations_and_paused_tick_invariance() {
     }
     let last_alarm = state.begin_tick(Some(session.activity()));
     assert!(last_alarm.red_flash_ticked());
-    let _ = state.observe_frame(last_alarm, &session, Frame::default(), &assets);
+    let _ = state.observe_synthetic_frame(last_alarm, &session, Frame::default(), &assets);
     assert!(
         !state.red_flash().active(),
         "SabotageAlarmRedPalette must clear on tick {SABOTAGE_ALARM_RED_FRAMES}"
@@ -708,32 +740,29 @@ fn reload_pack_preserves_tick_omits_game_start_wipe_and_clears_stale_state() {
         let _ = state.step(&mut session, Pad::NEUTRAL, &assets);
     }
     let token = state.begin_tick(Some(session.activity()));
-    let dirty_frame = Frame {
-        mode: FrameMode::Field,
-        signals: vec![
-            DialogueSignal::Action(DialogueAction::LoadPanel(0x0007)),
-            DialogueSignal::Action(DialogueAction::ZioEyesRed),
-        ],
-        events: vec![
-            RuntimeEvent::SceneStarted { trigger: 1 },
-            RuntimeEvent::ScenePresentation {
-                op: SceneOp::LoadTitleImage {
-                    art: 0,
-                    mapping: 0,
-                    width: 40,
-                    height: 16,
-                    vram: 0,
-                },
-                panel_dialogue_mode: false,
+    let mut dirty_frame = Frame::default();
+    dirty_frame.signals = vec![
+        DialogueSignal::Action(DialogueAction::LoadPanel(0x0007)),
+        DialogueSignal::Action(DialogueAction::ZioEyesRed),
+    ];
+    dirty_frame.events = vec![
+        RuntimeEvent::SceneStarted { trigger: 1 },
+        RuntimeEvent::ScenePresentation {
+            op: SceneOp::LoadTitleImage {
+                art: 0,
+                mapping: 0,
+                width: 40,
+                height: 16,
+                vram: 0,
             },
-            RuntimeEvent::ScenePresentation {
-                op: SceneOp::Presentation(PresentationOp::WindowCreate { render_mode: 1 }),
-                panel_dialogue_mode: false,
-            },
-        ],
-        ..Frame::default()
-    };
-    let _ = state.observe_frame(token, &session, dirty_frame, &assets);
+            panel_dialogue_mode: false,
+        },
+        RuntimeEvent::ScenePresentation {
+            op: SceneOp::Presentation(PresentationOp::WindowCreate { render_mode: 1 }),
+            panel_dialogue_mode: false,
+        },
+    ];
+    let _ = state.observe_synthetic_frame(token, &session, dirty_frame, &assets);
     assert_eq!(state.panels().visible(), &[0x0007]);
     assert!(state.opening_visible());
     assert!(state.scene_window().visible());
@@ -830,7 +859,7 @@ fn begin_battle_fixture_resets_stage_when_observe_fails() {
         enemies: Vec::new(),
     };
     let err = state
-        .begin_battle_fixture(&assets, &bad_setup, BattleView::default())
+        .begin_battle_fixture(&assets, None, &bad_setup, BattleView::default())
         .expect_err("unknown vehicle chrome must fail Stage::observe");
     assert!(!err.is_empty());
     assert!(
@@ -888,22 +917,20 @@ fn step_and_observe_frame_propagate_red_flash_and_text_plane_tick_flags() {
         sandbox_setup(false, BTreeMap::new());
 
     let token = state.begin_tick(Some(session.activity()));
-    let flash_frame = Frame {
-        mode: FrameMode::Field,
-        signals: vec![DialogueSignal::Action(DialogueAction::ZioEyesRed)],
-        ..Frame::default()
-    };
-    let _ = state.observe_frame(token, &session, flash_frame, &assets);
+    let mut flash_frame = Frame::default();
+    flash_frame.signals = vec![DialogueSignal::Action(DialogueAction::ZioEyesRed)];
+    let _ = state.observe_synthetic_frame(token, &session, flash_frame, &assets);
 
     let step_flash = state.step(&mut session, Pad::default(), &assets);
     assert!(step_flash.cutscene_changed);
     for _ in 1..(ZIO_EYES_RED_FRAMES - 1) {
         let tok = state.begin_tick(Some(session.activity()));
-        let fx = state.observe_frame(tok, &session, Frame::default(), &assets);
+        let fx = state.observe_synthetic_frame(tok, &session, Frame::default(), &assets);
         assert!(fx.cutscene_changed);
     }
     let last_flash_tok = state.begin_tick(Some(session.activity()));
-    let last_flash = state.observe_frame(last_flash_tok, &session, Frame::default(), &assets);
+    let last_flash =
+        state.observe_synthetic_frame(last_flash_tok, &session, Frame::default(), &assets);
     assert!(last_flash.cutscene_changed);
     assert!(!state.red_flash().active());
 
@@ -916,7 +943,7 @@ fn step_and_observe_frame_propagate_red_flash_and_text_plane_tick_flags() {
     );
     for tick in 1..=4 {
         let tok = state.begin_tick(Some(session.activity()));
-        let fx = state.observe_frame(tok, &session, Frame::default(), &assets);
+        let fx = state.observe_synthetic_frame(tok, &session, Frame::default(), &assets);
         assert_eq!(fx.text_changed, tick == 4);
     }
     for tick in 1..=4 {
@@ -932,5 +959,5 @@ fn tick_token_from_another_presenter_panics() {
         sandbox_setup(false, BTreeMap::new());
     let mut presenter_b = PresentationState::default();
     let foreign_token = presenter_b.begin_tick(Some(session.activity()));
-    let _ = presenter_a.observe_frame(foreign_token, &session, Frame::default(), &assets);
+    let _ = presenter_a.observe_synthetic_frame(foreign_token, &session, Frame::default(), &assets);
 }

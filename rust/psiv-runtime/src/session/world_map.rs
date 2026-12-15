@@ -11,7 +11,7 @@ use psiv_data::WorldMapAsset;
 use crate::Runtime;
 use crate::pad::{Button, Pad};
 
-use super::{Frame, FrameMode, Session};
+use super::{Frame, FrameMode, Session, SessionCore};
 
 /// Scroll speed in pixels per frame (`loc_668CA`: `-2` / `+2`).
 const SCROLL_STEP: i16 = 2;
@@ -161,17 +161,23 @@ impl Session {
     /// Active world-map screen view, if open.
     #[must_use]
     pub fn world_map_view(&self) -> Option<WorldMapView> {
-        self.world_map.as_ref().map(WorldMapMode::view)
+        self.core().world_map.as_ref().map(WorldMapMode::view)
     }
 
     /// Opens the world-map screen directly on Motavia or Dezolis.
     pub fn open_world_map(&mut self) -> bool {
-        let Some(mode) = WorldMapMode::open(&self.runtime) else {
+        let Some(mode) = WorldMapMode::open(&self.core().runtime) else {
             return false;
         };
+        self.core_mut().install_world_map(mode);
+        true
+    }
+}
+
+impl SessionCore {
+    pub(super) fn install_world_map(&mut self, mode: WorldMapMode) {
         self.world_map = Some(mode);
         self.runtime.set_field_suspended(true);
-        true
     }
 
     pub(super) fn world_map_frame(&mut self, pad: Pad, pressed: Pad) -> Frame {

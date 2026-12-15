@@ -11,7 +11,7 @@ use crate::software::{FieldLayerGate, Unsupported, refuse_field_layer_with_gate}
 /// Refuses a map effect or camera state that the map pictures cannot represent,
 /// used by strict verification draws and checked as a coverage gate by live
 /// presentation canvases.
-fn field_map_effect_refusal(runtime: &Runtime) -> Result<(), Unsupported> {
+pub(crate) fn field_map_effect_refusal(runtime: &Runtime) -> Result<(), Unsupported> {
     let programs = runtime
         .map_record()
         .and_then(|record| record.map_updates.as_deref())

@@ -31,7 +31,7 @@ pub struct GameOverFrame {
 }
 
 use super::title::TitleFrame;
-use super::{Frame, FrameMode, Mode, Session};
+use super::{Frame, FrameMode, Mode, Session, SessionCore};
 
 /// The fade's own state.
 #[derive(Debug, Default)]
@@ -85,12 +85,14 @@ impl Session {
     /// field defeat.
     #[must_use]
     pub fn battle_game_over(&self) -> Option<(u32, u16)> {
-        match &self.mode {
+        match &self.core().mode {
             Mode::GameOver(mode) => mode.battle_defeat(),
             _ => None,
         }
     }
+}
 
+impl SessionCore {
     /// One frame of the defeat fade.
     ///
     /// Nothing else runs: the runtime's tick refuses while `game_over` is up,

@@ -80,6 +80,34 @@ fn compose_opening_and_text(
     (surface_rgb(&surface), opening_only)
 }
 
+fn assert_cached_text(
+    presenter: &PresentationState,
+    text: &mut TextPlaneRenderer,
+    overlay: &PackOverlay,
+    page: &str,
+) {
+    let plane = presenter.text_plane();
+    let caption = presenter.flight_caption();
+    let cram = Some(presenter.cram());
+    let mut expected = Surface::default();
+    assert!(
+        text.paint(plane, caption, cram, &mut expected, overlay)
+            .unwrap()
+    );
+    for repaint in [true, false] {
+        let PlaneStatus::Ready { changed, surface } =
+            text.sync(plane, caption, cram, overlay).unwrap()
+        else {
+            panic!("expected ready text plane at {page}");
+        };
+        assert_eq!(changed, repaint, "unexpected text cache state at {page}");
+        assert!(
+            surface.rgba() == expected.rgba(),
+            "cached text pixels differ from direct painting at {page} (repaint={repaint})"
+        );
+    }
+}
+
 #[test]
 fn opening_crawl_pages_match_pinned_oracle_frames() {
     let Some(pack) = psiv_testkit::runtime_pack(PRESENTATION_FILE) else {
@@ -144,37 +172,14 @@ fn opening_crawl_pages_match_pinned_oracle_frames() {
                 &mut text,
                 &overlay,
             ));
-            // Verify cached sync path produces identical pixels and skips repeat repaint.
-            let PlaneStatus::Ready { changed, .. } = text
-                .sync(
-                    presenter.text_plane(),
-                    presenter.flight_caption(),
-                    Some(presenter.cram()),
-                    &overlay,
-                )
-                .unwrap()
-            else {
-                panic!("expected ready text plane at opening-p1");
-            };
-            assert!(changed);
-            let PlaneStatus::Ready { changed, .. } = text
-                .sync(
-                    presenter.text_plane(),
-                    presenter.flight_caption(),
-                    Some(presenter.cram()),
-                    &overlay,
-                )
-                .unwrap()
-            else {
-                panic!("expected cached text plane at opening-p1");
-            };
-            assert!(!changed);
+            assert_cached_text(&presenter, &mut text, &overlay, "opening-p1");
         }
     }
 
     let (mut p1, p1_without_text) = rendered_p1.expect("reached opening-p1");
     let (p2, p2_without_text) =
         compose_opening_and_text(&presenter, &mut opening, &mut text, &overlay);
+    assert_cached_text(&presenter, &mut text, &overlay, "opening-p2");
     let pre_ramp = pre_ramp_p1.expect("observed pre-ramp opening crawl frame");
 
     assert_eq!(first_mismatch(&p1, &oracle_p1, SCREEN).unwrap(), None);

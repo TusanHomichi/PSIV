@@ -80,12 +80,12 @@ impl Field {
         if let Some(fault) = &frame.fault {
             godot_error!("{fault}");
         }
-        let Some(view) = frame.view else {
+        if frame.view.is_none() {
             return;
-        };
-        self.begin_battle_fixture_presentation(
+        }
+        self.begin_session_battle_fixture_presentation(
             setup,
-            view,
+            frame,
             "formation 0x0f7 newly-exact Worker Pod attack probe",
         );
     }
@@ -114,9 +114,9 @@ impl Field {
         if let Some(fault) = &frame.fault {
             godot_error!("{fault}");
         }
-        let Some(view) = frame.view else {
+        if frame.view.is_none() {
             return;
-        };
+        }
         let setup = {
             let Some(session) = self.session.as_ref() else {
                 godot_error!("battle window fixture needs battle files and a runtime");
@@ -136,9 +136,9 @@ impl Field {
             };
             setup
         };
-        self.begin_battle_fixture_presentation(
+        self.begin_session_battle_fixture_presentation(
             setup,
-            view,
+            frame,
             "tape-07 battle with a command window open",
         );
     }

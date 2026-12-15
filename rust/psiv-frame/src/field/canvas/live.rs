@@ -54,6 +54,7 @@ impl FieldCanvas {
             scene_visuals: Some(scene),
             viewport,
             mode: RenderMode::Presentation,
+            gate: crate::software::FieldLayerGate::Standard,
         })
     }
 }

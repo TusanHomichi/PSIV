@@ -43,7 +43,7 @@ use crate::Runtime;
 use crate::pad::{Button, Pad};
 
 use super::cursor::{RedCursorBlink, SFX_MOVING_CURSOR, SFX_SELECTION, wrap_index};
-use super::{Frame, FrameMode, Session};
+use super::{Frame, FrameMode, Session, SessionCore};
 
 /// `Sound_StopSpcSFX` (`ps4.constants.asm:1057`), written once the message is typed
 /// (`ps4.asm:133795`).
@@ -405,7 +405,7 @@ fn confirm_message(runtime: &Runtime, world: u8) -> Vec<char> {
     text.chars().collect()
 }
 
-impl Session {
+impl SessionCore {
     /// Opens the menu for a scene's `SceneOp::DestinationMenu`. A mode is
     /// already up only if a scene asked twice, which the runner cannot do: it
     /// blocks on the first request.
@@ -457,10 +457,12 @@ impl Session {
             ..Frame::default()
         }
     }
+}
 
+impl Session {
     /// The destination menu's window, while it is up.
     #[must_use]
     pub fn destination_view(&self) -> Option<&DestinationView> {
-        self.destination.as_ref().map(DestinationMode::view)
+        self.core().destination.as_ref().map(DestinationMode::view)
     }
 }

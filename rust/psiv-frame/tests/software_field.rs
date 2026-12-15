@@ -465,10 +465,8 @@ fn held_landing_keeps_the_stride_even_when_draws_are_skipped() {
         let draw = animation.observe(&session, &frame).unwrap();
         let other = skipped.observe(&session, &frame).unwrap();
         // Negative control: omit just the held landing's StepCompleted.
-        let missing = psiv_runtime::Frame {
-            field_input: frame.field_input,
-            ..Default::default()
-        };
+        let mut missing = psiv_runtime::Frame::default();
+        missing.field_input = frame.field_input;
         let wrong = perturbed
             .observe(&session, if tick == 8 { &missing } else { &frame })
             .unwrap();

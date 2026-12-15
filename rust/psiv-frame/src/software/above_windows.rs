@@ -1,10 +1,10 @@
 //! `CoverPlane::AboveWindows` (`z_index = 1100`) reconciliation and
 //! composition for [`super::Renderer::render_field`].
 //!
-//! Retail battle entry (`FieldRoutine_Battle` `ps4.asm:117926` /
-//! `RunEventBattle` `ps4.asm:120803` -> `loc_58498` `ps4.asm:117966` ->
-//! `GameMode_LoadBattle` `ps4.asm:9911`)
-//! draws an opaque CRAM-coloured band or uniform full screen above field
+//! `FieldRoutine_Battle` (`ps4.asm:117926`) and `RunEventBattle` (`ps4.asm:120803`)
+//! enter battle through `loc_58498` (`ps4.asm:117966`) before
+//! `GameMode_LoadBattle` (`ps4.asm:9911`). The entry transition draws an
+//! opaque CRAM-coloured band or uniform full screen above field
 //! windows (`z_index = 1000`, including retained dialogue/portraits) and above
 //! the disabled-display backdrop (`DISPLAY_OFF_Z = 1001`). Once
 //! `battle_load_view()` becomes active, the loaded stage takes over through
@@ -74,9 +74,19 @@ pub(super) fn resolve(
 /// Draws `visual` (if present) on top of `frame` at `CoverPlane::AboveWindows`
 /// (`z_index = 1100`), above windows (`z = 1000`) and `display_off`
 /// (`z = 1001`).
-pub(super) fn apply(mut frame: Frame, visual: Option<TransitionVisual>) -> Frame {
+pub(super) fn apply(frame: Frame, visual: Option<TransitionVisual>) -> Frame {
+    apply_with_style(frame, visual, crate::display::PresentationStyle::Retail)
+}
+
+/// Draws `visual` (if present) on top of `frame` at `CoverPlane::AboveWindows`
+/// (`z_index = 1100`) under render-time `style`.
+pub(super) fn apply_with_style(
+    mut frame: Frame,
+    visual: Option<TransitionVisual>,
+    style: crate::display::PresentationStyle,
+) -> Frame {
     if let Some(visual) = visual {
-        visual.draw(&mut frame);
+        visual.draw_with_style(&mut frame, style);
     }
     frame
 }

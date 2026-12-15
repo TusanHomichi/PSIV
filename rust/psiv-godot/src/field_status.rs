@@ -36,13 +36,15 @@ impl Field {
     }
 
     pub(super) fn flash_field_poison(&mut self) {
-        let reduce = !self.settings_store.is_verification_neutral()
-            && self.settings_store.settings().graphics.reduce_flashes;
-        let color = if reduce {
-            Color::from_rgba(0.70, 0.14, 0.18, 0.35)
+        let style = if !self.settings_store.is_verification_neutral()
+            && self.settings_store.settings().graphics.reduce_flashes
+        {
+            psiv_frame::display::PresentationStyle::ReduceFlashes
         } else {
-            Color::from_rgb(1.0, 0.0, 0.0)
+            psiv_frame::display::PresentationStyle::Retail
         };
+        let [r, g, b, a] = psiv_frame::display::poison_flash_color(style);
+        let color = Color::from_rgba(r, g, b, a);
         let mut flash = self.status_presentation.flash.take().unwrap_or_else(|| {
             let mut rect = godot::classes::ColorRect::new_alloc();
             rect.set_z_index(1000);

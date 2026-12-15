@@ -433,26 +433,7 @@ fn sprites_with_gate(
     .map(|plan| plan.sprites)
 }
 
-pub(super) fn sprites_in_viewport(
-    session: &Session,
-    animation: Option<&FieldAnimation>,
-    debug_camp_receipt: Option<DebugCampReceiptPin>,
-    scene: Option<SceneContext<'_>>,
-    viewport: Option<SpriteViewport>,
-    mode: RenderMode,
-) -> Result<SpritePlan, Unsupported> {
-    sprites_in_viewport_with_gate(
-        session,
-        animation,
-        debug_camp_receipt,
-        scene,
-        viewport,
-        mode,
-        FieldLayerGate::Standard,
-    )
-}
-
-fn sprites_in_viewport_with_gate(
+pub(super) fn sprites_in_viewport_with_gate(
     session: &Session,
     animation: Option<&FieldAnimation>,
     debug_camp_receipt: Option<DebugCampReceiptPin>,
@@ -464,6 +445,7 @@ fn sprites_in_viewport_with_gate(
     mode.has_overlay_with_gate(session, animation, gate)?;
     let runtime = session.runtime();
     if mode == RenderMode::Strict
+        && !gate.composes_scene()
         && let Some(ctx) = scene
     {
         if !ctx.visuals.map_visible() {
@@ -907,6 +889,7 @@ pub fn compose_ordered(
         edges: pictures.edges(),
         words,
         live,
+        clip_to_map: true,
         sprites,
         strips,
         order,

@@ -263,28 +263,27 @@ fn opening_overlay_clock_holds_across_encounter_event_and_debug_entry() {
         let Some(mut runtime) = runtime() else { return };
         // This seed gives an ordinary priority roll in the encounter routes.
         runtime.rng = psiv_core::battle::Lcg41::new(0);
-        let mut session = Session::new(runtime);
+        let mut session = crate::Session::new(runtime);
         let start = match entry {
             "encounter" => session
+                .core_mut()
                 .begin_battle(&[RuntimeEvent::EncounterBattleReady { formation: 0x8A }])
                 .unwrap(),
             "event" => {
                 // Scene entry has already created the fight and carries its timeline.
-                session
-                    .runtime
-                    .start_battle(0x8A, session.runtime.battle_party())
-                    .unwrap();
-                session
-                    .begin_battle(&[RuntimeEvent::SceneBattleStarted {
-                        index: 7,
-                        events: vec![BattleEvent::Started {
-                            priority: Priority::Normal,
-                            enemies: vec![FighterId::new(6).unwrap(), FighterId::new(7).unwrap()],
-                        }],
-                        sounds: Vec::new(),
-                        animations: Vec::new(),
-                    }])
-                    .unwrap()
+                let party = session.runtime().battle_party();
+                let core = session.core_mut();
+                core.runtime.start_battle(0x8A, party).unwrap();
+                core.begin_battle(&[RuntimeEvent::SceneBattleStarted {
+                    index: 7,
+                    events: vec![BattleEvent::Started {
+                        priority: Priority::Normal,
+                        enemies: vec![FighterId::new(6).unwrap(), FighterId::new(7).unwrap()],
+                    }],
+                    sounds: Vec::new(),
+                    animations: Vec::new(),
+                }])
+                .unwrap()
             }
             "debug" => session.debug_battle(0x8A),
             _ => unreachable!(),

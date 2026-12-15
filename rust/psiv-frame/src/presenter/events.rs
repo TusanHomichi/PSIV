@@ -224,6 +224,18 @@ impl PresentationState {
             effects.text_changed = true;
             effects.cutscene_changed = true;
         }
+        if matches!(
+            op,
+            SceneOp::InitVramAndCram
+                | SceneOp::LoadMap { .. }
+                | SceneOp::Presentation(PresentationOp::ReloadMapChunks)
+        ) {
+            self.staged_missing_text = false;
+            self.visible_missing_text = false;
+        } else if matches!(op, SceneOp::Presentation(PresentationOp::ClearPlanes)) {
+            self.staged_missing_text = false;
+            self.staged_missing_picture = None;
+        }
         let had_picture_state = self.picture != PicturePlane::default();
         let picture_art = &self.picture_art;
         let visuals = &self.visuals;
@@ -234,29 +246,35 @@ impl PresentationState {
         );
         match picture_change {
             PictureChange::Staged(source) => {
+                self.staged_missing_picture = None;
                 effects
                     .logs
                     .push(format!("scene picture staged: {source:#08x}"));
             }
             PictureChange::ArtMissing { source, art, tile } => {
+                self.staged_missing_picture = Some(source);
                 effects.errors.push(format!(
                     "scene picture {source:#08x} needs LoadArt {art:#08x} at tile {tile:#05x} first"
                 ));
             }
-            PictureChange::Cleared if had_picture_state => {
-                effects.logs.push("scene picture cleared".into());
-                effects.cutscene_changed = true;
+            PictureChange::Cleared => {
+                self.staged_missing_picture = None;
+                self.visible_missing_picture = None;
+                if had_picture_state {
+                    effects.logs.push("scene picture cleared".into());
+                    effects.cutscene_changed = true;
+                }
             }
             PictureChange::Dma => {
                 effects.cutscene_changed = true;
             }
-            _ => {}
+            PictureChange::None => {}
         }
 
         match op {
             SceneOp::FadeIn | SceneOp::FadeOut | SceneOp::FlightPlanet | SceneOp::FlightPan => {}
             SceneOp::InitVramAndCram => {
-                self.panels.clear();
+                self.clear_panels();
                 self.visuals.set_map_blanked(true);
                 self.visuals.set_vram_blanked(true);
                 effects.cutscene_changed = true;
@@ -278,6 +296,8 @@ impl PresentationState {
             SceneOp::LoadTitleImage { .. } => {
                 self.opening_visible = true;
                 self.text_plane.clear();
+                self.staged_missing_text = false;
+                self.visible_missing_text = false;
                 effects.cutscene_changed = true;
                 effects.text_changed = true;
                 effects.logs.push("scene title image loaded".into());
@@ -300,12 +320,14 @@ impl PresentationState {
                     Some(entry_record) => {
                         if let Err(error) = self.text_plane.draw_entry(entry_record, *plane, *vram)
                         {
+                            self.staged_missing_text = true;
                             effects
                                 .errors
                                 .push(format!("{error}: {plane:#010x}, {vram:#06x}"));
                         }
                     }
                     None => {
+                        self.staged_missing_text = true;
                         effects.warnings.push(format!(
                             "plane text entry {entry} has no decoded tree record"
                         ));
@@ -341,28 +363,38 @@ impl PresentationState {
             SceneOp::PanelCreate(id) => {
                 if self.registered_panels.contains(id) {
                     self.panels.push(*id);
+                    self.staged_panel_slots.push(None);
                     effects.logs.push(format!("scene panel staged: {id:#05x}"));
                 } else {
+                    self.staged_panel_slots.push(Some(*id));
                     effects.errors.push(format!(
                         "scene panel {id:#05x} is not decoded in the runtime pack"
                     ));
                 }
             }
-            SceneOp::PanelDestroyLast => match self.panels.pop() {
-                Some(id) => effects
+            SceneOp::PanelDestroyLast => match self.staged_panel_slots.pop() {
+                Some(None) => {
+                    if let Some(id) = self.panels.pop() {
+                        effects
+                            .logs
+                            .push(format!("scene panel destroyed: last {id:#05x}"));
+                    }
+                }
+                Some(Some(id)) => effects
                     .logs
-                    .push(format!("scene panel destroyed: last {id:#05x}")),
+                    .push(format!("scene panel destroyed: last missing {id:#05x}")),
                 None => effects
                     .warnings
                     .push("Panel_Destroy stack underflow: no staged panel".into()),
             },
             SceneOp::PanelDestroyAll => {
-                self.panels.clear();
+                self.clear_panels();
                 effects.cutscene_changed = true;
                 effects.logs.push("scene panels destroyed: all".into());
             }
             SceneOp::DmaPlanes => {
                 self.panels.dma();
+                self.dma_missing_assets();
                 effects.cutscene_changed = true;
                 // A visible plane-A picture replaced the field map planes until
                 // a subsequent map redraw restores them.
@@ -448,6 +480,7 @@ impl PresentationState {
             }
             PresentationOp::ClearPlanes => {
                 self.panels.stage_clear();
+                self.staged_panel_slots.clear();
                 self.visuals.set_map_blanked(true);
             }
             PresentationOp::WindowDestroy { .. } => {
@@ -521,7 +554,7 @@ impl PresentationState {
                         runtime.scene_dialogue_window(),
                         Some(DialogueWindow::Standard)
                     ) {
-                        self.panels.clear();
+                        self.clear_panels();
                         effects.cutscene_changed = true;
                         effects.logs.push("scene panels destroyed: all".into());
                     }
@@ -547,32 +580,43 @@ impl PresentationState {
             DialogueAction::LoadPanel(id) => {
                 if self.registered_panels.contains(&id) {
                     self.panels.push(id);
+                    self.staged_panel_slots.push(None);
                 } else {
+                    self.staged_panel_slots.push(Some(id));
                     effects.errors.push(format!(
                         "scene panel {id:#05x} is not decoded in the runtime pack"
                     ));
                 }
                 self.panels.dma();
+                self.visible_missing_panels.clear();
+                self.visible_missing_panels
+                    .extend(self.staged_panel_slots.iter().copied().flatten());
                 effects.cutscene_changed = true;
                 effects
                     .logs
                     .push(format!("dialogue action: LoadPanel({id:#05x})"));
             }
             DialogueAction::DestroyLastPanel => {
-                if self.panels.pop().is_none() {
-                    effects
+                match self.staged_panel_slots.pop() {
+                    Some(None) => {
+                        let _ = self.panels.pop();
+                    }
+                    Some(Some(_)) => {}
+                    None => effects
                         .warnings
-                        .push("Panel_Destroy stack underflow: no staged panel".into());
+                        .push("Panel_Destroy stack underflow: no staged panel".into()),
                 }
                 self.panels.dma();
+                self.visible_missing_panels.clear();
+                self.visible_missing_panels
+                    .extend(self.staged_panel_slots.iter().copied().flatten());
                 effects.cutscene_changed = true;
                 effects
                     .logs
                     .push("dialogue action: DestroyLastPanel".into());
             }
             DialogueAction::DestroyAllPanels => {
-                self.panels.clear();
-                self.panels.dma();
+                self.clear_panels();
                 effects.cutscene_changed = true;
                 effects
                     .logs

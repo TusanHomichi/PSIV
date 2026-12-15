@@ -458,6 +458,7 @@ fn presentation_mode_withheld_sprite_does_not_zero_map_rgba_pixels() {
         edges: CameraEdges::Clamped,
         words: &words,
         live: false,
+        clip_to_map: true,
         sprites: &sprites,
         strips: &strips,
         order: None,
@@ -915,4 +916,50 @@ fn decode_cached_picture_skips_tiling_when_disallowed_and_window_intersects_rect
     assert!(wrap_win.intersects_rect(1024, 1024, 960, 960, 32, 32));
     assert!(!wrap_win.intersects_rect(1024, 1024, 400, 400, 32, 32));
     assert!(!wrap_win.intersects_rect(1024, 1024, 200, 0, 32, 32));
+}
+
+#[test]
+fn picture_shows_through_clear_pixels_but_never_through_undetermined_ones() {
+    // All four samples start clear. Uncertain samples can have the same
+    // RGBA as a clear one, or a colour, if only the drawing order is unknown.
+    let mut plane = RgbaPlane::default();
+    plane.resize_clear(WIDTH, HEIGHT);
+    plane.uncover(1, 0);
+    plane.put_rgba(2, 0, [18, 19, 20, 128]);
+    plane.put_rgb(3, 0, [11, 12, 13]);
+    plane.mark_uncovered(3, 0);
+    assert_eq!(plane.pixel_rgba(0, 0), plane.pixel_rgba(1, 0));
+    let mut frame = crate::frame::Frame::new();
+    let picture = [240, 56, 23];
+    frame.fill(picture);
+    plane.composite(&mut frame);
+    frame.covered(Rect::new(0, 0, 1, 1)).unwrap();
+    assert_eq!(frame.pixel(0, 0), Some(picture));
+    for x in 1..=3 {
+        assert_eq!(
+            frame.covered(Rect::new(x, 0, 1, 1)),
+            Err(Coverage::Uncovered {
+                x: x as usize,
+                y: 0
+            })
+        );
+    }
+
+    // An opaque priority tile actually hides the uncertainty, causing the
+    // sample to be covered on both the independent and whole-frame paths.
+    for x in 1..=3 {
+        plane.put_rgba(x, 0, [20, 30, 40, 255]);
+    }
+    plane.composite(&mut frame);
+    frame.covered(Rect::new(0, 0, 4, 1)).unwrap();
+    assert_eq!(frame.pixel(1, 0), Some([20, 30, 40]));
+    let layer = plane.to_layer().unwrap();
+    layer.covered(Rect::new(1, 0, 3, 1)).unwrap();
+    assert!(layer.covered(Rect::new(0, 0, 1, 1)).is_err());
+
+    // Reusing the storage for a later draw restores transparency.
+    plane.resize_clear(WIDTH, HEIGHT);
+    frame.fill(picture);
+    plane.composite(&mut frame);
+    assert_eq!(frame.pixel(1, 0), Some(picture));
 }

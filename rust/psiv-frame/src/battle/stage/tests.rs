@@ -215,6 +215,7 @@ fn synthetic_stage() -> Stage {
         mounted_chromes: BTreeMap::from([(1, test_chrome(Some(panel), MOUNTED_FRAME_RGB))]),
         commands: Some(CommandTiles::test_icons()),
         encounter: None,
+        next_fixture_id: 0,
     }
 }
 

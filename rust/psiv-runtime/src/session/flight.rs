@@ -2,7 +2,7 @@
 
 use psiv_core::{PresentationOp, SceneOp};
 
-use super::Session;
+use super::{Session, SessionCore};
 use crate::RuntimeEvent;
 
 /// Complete text records for RunText2 (d4=1) and FieldRoutine_PlaceName.
@@ -14,7 +14,7 @@ pub struct FlightView {
     pub arrival: Option<String>,
 }
 
-impl Session {
+impl SessionCore {
     pub(super) fn sync_flight_view(&mut self, event: &RuntimeEvent) {
         match event {
             RuntimeEvent::ScenePresentation {
@@ -67,10 +67,12 @@ impl Session {
             _ => {}
         }
     }
+}
 
+impl Session {
     /// Text the shell draws during a flight; no presentation clock lives there.
     #[must_use]
     pub fn flight_view(&self) -> Option<&FlightView> {
-        self.flight.as_ref()
+        self.core().flight.as_ref()
     }
 }

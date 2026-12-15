@@ -29,7 +29,7 @@
 
 use crate::{FieldNotice, Runtime};
 
-use super::Session;
+use super::SessionCore;
 
 /// The field-status window the session opened this frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,7 +40,7 @@ pub struct FieldNoticeOpened {
     pub lines: Vec<String>,
 }
 
-impl Session {
+impl SessionCore {
     /// Services the runtime's field-status windows.
     ///
     /// The window that has been read is acknowledged, and the next one opens;

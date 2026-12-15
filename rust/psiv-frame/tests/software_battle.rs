@@ -950,5 +950,8 @@ fn render_battle_holds_defeat_page_through_game_over_fade_until_title_restore() 
         .unwrap();
 }
 
+#[path = "software_battle/defeat_display_style.rs"]
+mod defeat_display_style;
+
 #[path = "software_battle/identity.rs"]
 mod identity;

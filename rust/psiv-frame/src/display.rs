@@ -8,6 +8,65 @@ use crate::transitions::{Transition, TransitionKind, after_palette_fade_in};
 use psiv_core::{PresentationOp, SceneOp, WarpTrigger};
 use psiv_runtime::{CramView, GameOverFrame, Runtime, RuntimeEvent};
 
+/// Render-time visual style applied during composition without mutating
+/// observed presentation state or advancing any clock.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PresentationStyle {
+    /// Exact retail colours and flash opacity (matches `verification_neutral`).
+    #[default]
+    Retail,
+    /// Accessibility `reduce_flashes` attenuation for bright CRAM screens,
+    /// field poison flashes and cutscene red flashes.
+    ReduceFlashes,
+}
+
+/// Overlay colour for the one-tick field poison flash (`z = 1000`), in
+/// normalized straight-alpha RGBA `[r, g, b, a]`.
+#[must_use]
+pub const fn poison_flash_color(style: PresentationStyle) -> [f32; 4] {
+    match style {
+        PresentationStyle::Retail => [1.0, 0.0, 0.0, 1.0],
+        PresentationStyle::ReduceFlashes => [0.70, 0.14, 0.18, 0.35],
+    }
+}
+
+/// Overlay colour for the cutscene dialogue red flash (`ZioEyesRed` /
+/// `SabotageAlarmRedPalette`, `z = 550`), in normalized straight-alpha RGBA.
+#[must_use]
+pub const fn red_flash_color(style: PresentationStyle) -> [f32; 4] {
+    match style {
+        PresentationStyle::Retail => [0.8, 0.0, 0.0, 0.55],
+        PresentationStyle::ReduceFlashes => [0.65, 0.10, 0.14, 0.24],
+    }
+}
+
+/// Converts a cartridge CRAM transition RGB triple into the overlay colour in
+/// normalized straight-alpha RGBA, attenuating bright flashes under
+/// [`PresentationStyle::ReduceFlashes`].
+#[must_use]
+pub fn cram_transition_color(rgb: [u8; 3], style: PresentationStyle) -> [f32; 4] {
+    let rf = f32::from(rgb[0]) / 255.0;
+    let gf = f32::from(rgb[1]) / 255.0;
+    let bf = f32::from(rgb[2]) / 255.0;
+    if style == PresentationStyle::Retail {
+        return [rf, gf, bf, 1.0];
+    }
+    let luma = 0.299 * rf + 0.587 * gf + 0.114 * bf;
+    if luma > 0.60 {
+        let scale = 0.45 / luma;
+        [rf * scale, gf * scale, bf * scale, 0.62]
+    } else {
+        [rf, gf, bf, 1.0]
+    }
+}
+
+/// Converts normalized straight-alpha RGBA floats into 8-bit straight-alpha
+/// RGBA bytes using nearest-byte rounding.
+#[must_use]
+pub(crate) fn rgba_f32_to_u8(color: [f32; 4]) -> [u8; 4] {
+    color.map(|channel| (channel * 255.0).round().clamp(0.0, 255.0) as u8)
+}
+
 /// Position relative to the field, scene pictures and text windows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CoverPlane {

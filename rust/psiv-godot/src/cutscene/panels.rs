@@ -28,23 +28,19 @@ impl CutsceneLayer {
 
     /// Whether the layer has anything to draw from `state` or its credits surface.
     pub(super) fn shows_anything_for(&self, state: &PresentationState, text_visible: bool) -> bool {
-        text_visible
-            || state.opening_visible()
-            || self.credits_visible()
-            || state.scene_window().visible()
-            || !state.panels().visible().is_empty()
-            || state.picture().visible().is_some()
-            || state.red_flash().active()
+        state.shows_cutscene_layer(self.credits_visible(), text_visible)
     }
 
     /// Draws the red-palette overlay while observed `RedFlash` frames remain.
     pub(super) fn draw_red_flash(&mut self, flash: &RedFlash) {
         if flash.active() {
-            let color = if self.reduce_flashes {
-                Color::from_rgba(0.65, 0.10, 0.14, 0.24)
+            let style = if self.reduce_flashes {
+                psiv_frame::display::PresentationStyle::ReduceFlashes
             } else {
-                Color::from_rgba(0.8, 0.0, 0.0, 0.55)
+                psiv_frame::display::PresentationStyle::Retail
             };
+            let [r, g, b, a] = psiv_frame::display::red_flash_color(style);
+            let color = Color::from_rgba(r, g, b, a);
             self.base_mut()
                 .draw_rect(Rect2::new(Vector2::ZERO, SCREEN), color);
         }

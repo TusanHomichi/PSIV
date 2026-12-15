@@ -25,7 +25,7 @@
 
 use crate::RuntimeEvent;
 
-use super::Session;
+use super::SessionCore;
 use super::shop::ShopPage;
 
 /// A menu command that handed the field to a scene, and what finishes when
@@ -63,7 +63,7 @@ impl MenuScene {
     }
 }
 
-impl Session {
+impl SessionCore {
     /// Starts `event` for the menu command in `what`, closing the menu as the
     /// cartridge's `DestroyAllWindows` does. `false` when the pack has no such
     /// scene (or one already runs), leaving the caller to answer the command
@@ -96,7 +96,7 @@ impl Session {
             // and set `Routine_Exit_Flags` bit 1 with no window to rebuild
             // (`ps4.asm:123419-123431`). The press the player is still holding
             // must not read as a talk on the field it comes back to.
-            Some(MenuScene::ItemAction { .. }) | None => self.block_accept(),
+            Some(MenuScene::ItemAction { .. }) | None => self.accept_blocked = true,
             Some(MenuScene::AiedoInn {
                 event: _,
                 counter,
@@ -127,11 +127,11 @@ impl Session {
         let Some(counter) = shops.and_then(|shops| shops.counter_index(counter)) else {
             // A counter the pack does not have cannot have opened the window;
             // the bill is charged above and the party keeps the field.
-            self.block_accept();
+            self.accept_blocked = true;
             return;
         };
         let Some(shops) = shops else {
-            self.block_accept();
+            self.accept_blocked = true;
             return;
         };
         let mut view = super::shop::ShopView::open(counter, shops, &self.runtime);

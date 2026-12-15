@@ -19,7 +19,8 @@ use godot::prelude::*;
 use psiv_data::{BattleFiles, CommandUiArt, DialogueSet};
 use psiv_frame::battle::setup::BattleSetup;
 use psiv_frame::battle::stage::{BattleDriver, Stage};
-use psiv_runtime::{BattleView, Session};
+use psiv_frame::presenter::HostEffects;
+use psiv_runtime::{BattleFrame, BattleView, Session};
 
 use super::Field;
 
@@ -101,8 +102,8 @@ impl Field {
         self.apply_host_effects(effects);
     }
 
-    /// Installs a diagnostic battle fixture onto the shared [`Stage`] and
-    /// switches the Godot viewport into battle coordinates.
+    /// Installs a sessionless static battle fixture onto the shared [`Stage`]
+    /// and switches the Godot viewport into battle coordinates.
     pub(super) fn begin_battle_fixture_presentation(
         &mut self,
         setup: BattleSetup,
@@ -113,10 +114,46 @@ impl Field {
             godot_error!("battle started without a BattleScreen node");
             return;
         }
-        let result =
-            self.presenter
-                .borrow_mut()
-                .begin_battle_fixture(&self.pack_assets, &setup, view);
+        let result = self.presenter.borrow_mut().begin_battle_fixture(
+            &self.pack_assets,
+            self.session.as_ref(),
+            &setup,
+            view,
+        );
+        self.finish_battle_fixture_presentation(result, label);
+    }
+
+    /// Installs a live session-backed battle fixture onto the shared [`Stage`]
+    /// bound to the active session's battle identity, and switches the Godot
+    /// viewport into battle coordinates.
+    pub(super) fn begin_session_battle_fixture_presentation(
+        &mut self,
+        setup: BattleSetup,
+        start_frame: BattleFrame,
+        label: &str,
+    ) {
+        if self.battle_screen.is_none() {
+            godot_error!("battle started without a BattleScreen node");
+            return;
+        }
+        let Some(session) = self.session.as_ref() else {
+            godot_error!("session battle fixture started without a session");
+            return;
+        };
+        let result = self.presenter.borrow_mut().begin_session_battle_fixture(
+            &self.pack_assets,
+            session,
+            &setup,
+            start_frame,
+        );
+        self.finish_battle_fixture_presentation(result, label);
+    }
+
+    fn finish_battle_fixture_presentation(
+        &mut self,
+        result: Result<HostEffects, String>,
+        label: &str,
+    ) {
         match result {
             Ok(effects) => {
                 self.enter_battle_viewport(label);

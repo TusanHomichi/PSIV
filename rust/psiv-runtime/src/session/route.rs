@@ -15,7 +15,7 @@ use crate::{NpcDialogueOpen, RuntimeEvent, SceneDialogueOpen};
 
 use super::cursor::SFX_SELECTION;
 use super::shop::ShopView;
-use super::{Routed, Session};
+use super::{Routed, SessionCore};
 
 /// The `Sound_Index` write a talk made. `Interaction_ProcessDialogueTree`
 /// writes `SFXID_Selection` as it opens an object's text window, after a
@@ -34,7 +34,7 @@ pub(super) fn interaction_sound(routed: &[Routed]) -> Option<u8> {
     })
 }
 
-impl Session {
+impl SessionCore {
     /// Applies the events that open windows and hands back the rest, in order,
     /// with a record of what opened.
     pub(super) fn route(&mut self, events: Vec<RuntimeEvent>) -> (Vec<RuntimeEvent>, Vec<Routed>) {
