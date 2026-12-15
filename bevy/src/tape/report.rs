@@ -575,18 +575,11 @@ fn validate_observations(
         return Ok(Vec::new());
     }
     validate_observation_requests(&requests).map_err(|e| format!("invalid observations: {e}"))?;
-    let mut names = BTreeSet::new();
     for obs in &requests {
         if obs.frame > expected_frames {
             return Err(format!(
                 "observation {:?} frame {} exceeds replay frame count {expected_frames}",
                 obs.label, obs.frame
-            ));
-        }
-        if obs.capture == Some(true) && !names.insert(obs.label.to_ascii_lowercase()) {
-            return Err(format!(
-                "observation {:?} collides with another graphics capture",
-                obs.label
             ));
         }
     }

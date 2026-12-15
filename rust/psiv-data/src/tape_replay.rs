@@ -171,19 +171,29 @@ fn requested_capture<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Optio
 }
 
 /// Validate that `requests` is non-empty, has positive non-decreasing frames,
-/// and has unique safe artifact labels.
+/// and has unique safe artifact labels. PNGs must also fit a 255-byte
+/// filename and remain unique on case-insensitive filesystems.
 pub fn validate_observation_requests(requests: &[ObservationRequest]) -> Result<(), String> {
     if requests.is_empty() {
         return Err("observations must be a non-empty JSON array".to_owned());
     }
     let mut previous_frame = 0u64;
     let mut labels = BTreeSet::new();
+    let mut captures = BTreeSet::new();
     for request in requests {
         if request.frame == 0 || request.frame < previous_frame {
             return Err("observation frames must be positive ascending integers".to_owned());
         }
         if !is_safe_observation_label(&request.label) || !labels.insert(request.label.as_str()) {
             return Err("observation labels must be unique safe artifact names".to_owned());
+        }
+        if request.capture == Some(true) {
+            if request.label.len() > 255 - ".png".len() {
+                return Err("graphics capture filename exceeds 255 bytes".into());
+            }
+            if !captures.insert(request.label.to_ascii_lowercase()) {
+                return Err("graphics capture filenames must differ even ignoring case".into());
+            }
         }
         previous_frame = request.frame;
     }

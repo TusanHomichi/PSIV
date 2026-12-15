@@ -111,3 +111,54 @@ fn graphics_disallows_positional_records_at_every_level() {
         );
     }
 }
+
+#[test]
+fn png_names_fit_a_portable_filename_and_remain_distinct_when_case_is_ignored() {
+    fn check(a: &str, b: &str) -> Result<(), String> {
+        let (mut report, mut expected) = rendered_pair();
+        for (i, label) in [(0, a), (1, b)] {
+            let at = i * 2;
+            expected.observations[at].label = label.into();
+            let row = &mut report.observations.as_mut().unwrap()[at];
+            let file = std::path::Path::new(row.capture.as_deref().unwrap())
+                .with_file_name(format!("{label}.png"))
+                .display()
+                .to_string();
+            row.label = label.into();
+            row.capture = Some(file.clone());
+            report.graphics.as_mut().unwrap().captures[i].shot = file;
+        }
+        report.validate_pass(&expected)
+    }
+
+    check("Shot", &"a".repeat(251)).unwrap();
+    assert!(check("Shot", "shot").is_err(), "accepted aliased PNGs");
+    assert!(
+        check("Shot", &"a".repeat(252)).is_err(),
+        "accepted a 256 byte name"
+    );
+}
+
+#[test]
+fn the_png_suffix_counts_only_for_captured_labels() {
+    let mut list = vec![
+        ObservationRequest {
+            label: "s".repeat(252),
+            frame: 1,
+            capture: Some(false),
+        },
+        ObservationRequest {
+            label: "S".repeat(251),
+            frame: 1,
+            capture: None,
+        },
+        ObservationRequest {
+            label: "s".repeat(251),
+            frame: 1,
+            capture: Some(true),
+        },
+    ];
+    validate_observation_requests(&list).unwrap();
+    list[0].capture = Some(true);
+    assert!(validate_observation_requests(&list).is_err());
+}

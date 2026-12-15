@@ -432,6 +432,23 @@ fn tape_cli_refuses_extra_flags_and_invalid_rendered_observations_before_writes(
             ),
         ),
         (
+            "oversize-file-name",
+            base_request(
+                tape_path.clone(),
+                vec![obs_req(1, &"a".repeat(252), Some(true))],
+            ),
+        ),
+        (
+            "aliased-files",
+            base_request(
+                tape_path.clone(),
+                vec![
+                    obs_req(1, "Shot", Some(true)),
+                    obs_req(2, "shot", Some(true)),
+                ],
+            ),
+        ),
+        (
             "unsafe-label",
             base_request(
                 tape_path,
