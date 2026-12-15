@@ -189,16 +189,9 @@ fn z_order_stack_and_perturbations_hold_across_backdrop_picture_panels_window_fl
 
     // Fire ZioEyesRed (RedFlash at z = 550) and verify Retail vs ReduceFlashes
     // render-time style without mutating PresentationState.
-    observe_synthetic_frame(
-        &mut state,
-        &session,
-        &assets,
-        RuntimeFrame {
-            mode: FrameMode::Field,
-            signals: vec![DialogueSignal::Action(DialogueAction::ZioEyesRed)],
-            ..RuntimeFrame::default()
-        },
-    );
+    let mut frame = RuntimeFrame::default();
+    frame.signals = vec![DialogueSignal::Action(DialogueAction::ZioEyesRed)];
+    observe_synthetic_frame(&mut state, &session, &assets, frame);
     let tick_before = state.tick();
     let retail_flash = renderer
         .compose_frame(
@@ -371,26 +364,19 @@ fn translucent_opacity_preserves_uncovered_off_map_pixels_while_opaque_panel_cov
     // Translucent panel 3 (alpha 128) + translucent ReduceFlashes poison flash
     // must blend over covered pixels (5, 5) while leaving off-map (250, 180)
     // strictly uncovered!
-    observe_synthetic_frame(
-        &mut state,
-        &session,
-        &assets,
-        RuntimeFrame {
-            mode: FrameMode::Field,
-            events: vec![
-                RuntimeEvent::ScenePresentation {
-                    op: SceneOp::PanelCreate(3),
-                    panel_dialogue_mode: false,
-                },
-                RuntimeEvent::ScenePresentation {
-                    op: SceneOp::DmaPlanes,
-                    panel_dialogue_mode: false,
-                },
-                RuntimeEvent::FieldPoisonFlash,
-            ],
-            ..RuntimeFrame::default()
+    let mut frame = RuntimeFrame::default();
+    frame.events = vec![
+        RuntimeEvent::ScenePresentation {
+            op: SceneOp::PanelCreate(3),
+            panel_dialogue_mode: false,
         },
-    );
+        RuntimeEvent::ScenePresentation {
+            op: SceneOp::DmaPlanes,
+            panel_dialogue_mode: false,
+        },
+        RuntimeEvent::FieldPoisonFlash,
+    ];
+    observe_synthetic_frame(&mut state, &session, &assets, frame);
     let reduced = renderer
         .compose_frame(
             &state,

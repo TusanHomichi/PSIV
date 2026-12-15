@@ -179,12 +179,50 @@ fn missed_dma_frame_cannot_be_hidden_by_a_later_wait_frame() {
     assert!(!fresh.is_synced_with(&session));
     assert!(!fresh.observe_events(&session, &[]).errors.is_empty());
     assert!(!fresh.is_synced_with(&session));
+    // Neither an empty fixture tick nor an explicit reset can reproduce the
+    // unobserved VRAM transfer while the scene is still waiting.
+    assert!(session.runtime().scene_active());
+    let mut restarted = PresentationState::default();
+    let _ = restarted.enter_field(&session);
+    let mut reloaded = PresentationState::default();
+    let _ = reloaded.reload_pack(&session, false, &overlay, Stage::default());
+    observe_synthetic_frame(&mut state, &session, &assets, RuntimeFrame::default());
+    assert_eq!(
+        [
+            state.is_synced_with(&session),
+            restarted.is_synced_with(&session),
+            reloaded.is_synced_with(&session),
+        ],
+        [false; 3],
+        "synthetic tick, field entry and reload must all refuse the gap"
+    );
+    for incomplete in [&state, &restarted, &reloaded] {
+        assert!(matches!(
+            renderer.compose_frame(
+                incomplete,
+                &mut caches,
+                &session,
+                &overlay,
+                RenderOptions::default()
+            ),
+            Err(Unsupported::Stage(_))
+        ));
+    }
     let token = state.begin_tick(Some(session.activity()));
     let wait = session.frame(Pad::NEUTRAL);
     assert!(wait.events.is_empty());
     let rejected = state.observe_frame(token, &session, wait, &assets);
     assert!(!rejected.errors.is_empty());
     assert!(!state.is_synced_with(&session));
+    for incomplete in [&mut restarted, &mut reloaded] {
+        assert!(
+            !incomplete
+                .step(&mut session, Pad::NEUTRAL, &assets)
+                .errors
+                .is_empty()
+        );
+        assert!(!incomplete.is_synced_with(&session));
+    }
     let before = session.state_stamp();
     assert!(
         !state

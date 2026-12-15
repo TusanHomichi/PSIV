@@ -35,10 +35,11 @@ pub const SABOTAGE_ALARM_RED_FRAMES: u8 = 18;
 /// Linear proof that [`PresentationState::begin_tick`] ran once for the
 /// current unpaused presentation tick.
 ///
-/// Consumed by value by [`PresentationState::observe_frame`] or
+/// Consumed by value by [`PresentationState::observe_frame`],
+/// [`PresentationState::observe_synthetic_frame`] or
 /// [`PresentationState::advance_battle_fixture`], preventing double-consumption
 /// or skipped tick boundaries at compile time.
-#[must_use = "consume TickToken via observe_frame, advance_battle_fixture, or finish_without_frame"]
+#[must_use = "consume TickToken in the matching observation or finish_without_frame"]
 #[derive(Debug)]
 pub struct TickToken {
     pub(super) presenter_id: u64,
@@ -631,9 +632,20 @@ impl PresentationState {
         self.visible_missing_text = self.staged_missing_text;
     }
 
+    // An in-progress scene can depend on earlier DMA transfers. Runtime
+    // snapshots alone cannot reconstruct those planes after a reset.
+    fn can_reset_from(session: &Session) -> bool {
+        session.state_stamp().before_first_frame()
+            || session.title().is_some()
+            || !session.runtime().scene_active()
+    }
+
     /// Initial field entry at boot (tick zero). Starts the `GameStart` wipe
     /// when `session` boots directly onto the field.
     pub fn enter_field(&mut self, session: &Session) -> HostEffects {
+        if !Self::can_reset_from(session) {
+            return self.reject_observation(session, FrameMode::Field);
+        }
         if self
             .owner
             .is_some_and(|owner| !owner.same_frame(session.state_stamp()))
@@ -701,6 +713,9 @@ impl PresentationState {
         } else {
             FrameMode::Field
         };
+        if !Self::can_reset_from(session) {
+            return self.reject_observation(session, mode);
+        }
         let manifest_errors = self.configure_manifest(pack);
         self.owner = Some(session.state_stamp());
         self.pending_tick = None;

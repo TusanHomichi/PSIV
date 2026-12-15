@@ -67,16 +67,14 @@ impl SessionStamp {
         self.emitted == 0
     }
 
-    /// An observer may consume the next output, or apply synthetic events
-    /// to the current one. It may never omit an intervening frame's events.
+    /// An observation must consume the next emitted output exactly once.
+    /// A new observer starts at the first output.
     #[must_use]
     pub fn can_observe_after(self, previous: Option<Self>) -> bool {
         match previous {
-            None => self.emitted <= 1,
+            None => self.emitted == 1,
             Some(prior) => {
-                self.same_frame(prior)
-                    || (self.same_session(prior)
-                        && prior.emitted.checked_add(1) == Some(self.emitted))
+                self.same_session(prior) && prior.emitted.checked_add(1) == Some(self.emitted)
             }
         }
     }

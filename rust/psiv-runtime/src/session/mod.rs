@@ -301,9 +301,8 @@ pub struct CampSaveFailure {
 /// What one frame produced, in the order the frame produced it.
 #[derive(Debug, Default)]
 pub struct Frame {
-    /// State after this frame completed. A default frame has no owner and
-    /// cannot be used to certify a session observation.
-    pub session_stamp: Option<SessionStamp>,
+    // Only Session::frame can bind an output to an emission.
+    session_stamp: Option<SessionStamp>,
     /// Which mode owned the frame.
     pub mode: FrameMode,
     /// The field's or the scene's events, for the shell to apply: a map to
@@ -349,6 +348,22 @@ pub struct Frame {
     pub title: Option<TitleFrame>,
     /// The defeat fade's frame, with the title on the frame it restores it.
     pub game_over: Option<GameOverFrame>,
+}
+
+impl Frame {
+    /// State after this output completed. A synthetic frame has no owner.
+    ///
+    /// A caller cannot turn a fixture into a missed session output.
+    /// ```compile_fail
+    /// # fn forge(session: &psiv_runtime::Session) {
+    /// let mut frame = psiv_runtime::Frame::default();
+    /// frame.session_stamp = Some(session.state_stamp());
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn session_stamp(&self) -> Option<SessionStamp> {
+        self.session_stamp
+    }
 }
 
 // Keep the 60 Hz output within its existing budget. Only failed saves need

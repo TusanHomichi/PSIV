@@ -675,8 +675,11 @@ Hidden planes release their pixel buffers during reconciliation. Call
 The runtime stamps each emitted frame with its session, revision and position
 in the output sequence. The presenter checks continuity on observation and
 freshness again before drawing. Skipping a draw is safe. Missing an output
-can lose a plane transfer, so further observations fail until field entry
-or a pack reload clears the retained history. A live battle stage belongs to
+can lose a plane transfer. A synthetic tick can extend only the current
+observation. It cannot replace a missed output. Field entry and pack reload
+can reset history at boot or on a settled field. They refuse a running
+scene whose earlier plane transfers cannot be reconstructed.
+A live battle stage belongs to
 one session even when another encounter has identical counters and seeds.
 Moving the session in memory or adjusting a setting that affects only future
 ticks preserves the observation.

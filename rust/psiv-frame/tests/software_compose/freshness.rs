@@ -1,6 +1,29 @@
 use super::*;
 
 #[test]
+fn emitted_and_synthetic_frames_cannot_substitute_for_each_other() {
+    let scratch = build_synthetic_pack(false);
+    let (overlay, assets, mut session, _, _, mut state) =
+        load_host(scratch.path(), false, BTreeMap::new());
+    let _ = state.enter_field(&session);
+    let token = state.begin_tick(Some(session.activity()));
+    let frame = session.frame(Pad::NEUTRAL);
+    assert_eq!(frame.session_stamp(), Some(session.state_stamp()));
+    let result = state.observe_synthetic_frame(token, &session, frame, &assets);
+    assert!(!result.errors.is_empty());
+    assert!(!state.is_synced_with(&session));
+    let token = state.begin_tick(Some(session.activity()));
+    let frame = RuntimeFrame::default();
+    assert_eq!(frame.session_stamp(), None);
+    let result = state.observe_frame(token, &session, frame, &assets);
+    assert!(!result.errors.is_empty());
+    assert!(!state.is_synced_with(&session));
+    let result = state.reload_pack(&session, false, &overlay, Stage::default());
+    assert!(result.errors.is_empty());
+    assert!(state.is_synced_with(&session));
+}
+
+#[test]
 fn frames_are_bound_to_the_session_at_emission() {
     let scratch = build_synthetic_pack(false);
     let (overlay, assets, mut session, renderer, mut caches, mut state) =

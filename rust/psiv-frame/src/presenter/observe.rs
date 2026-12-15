@@ -32,7 +32,7 @@ impl PresentationState {
         }
     }
 
-    fn reject_observation(&mut self, session: &Session, mode: FrameMode) -> HostEffects {
+    pub(super) fn reject_observation(&mut self, session: &Session, mode: FrameMode) -> HostEffects {
         self.last_observed = None;
         let mut effects = HostEffects::new(
             mode,
@@ -50,7 +50,8 @@ impl PresentationState {
     ///
     /// Must not be called while the shell is paused or a blocking title modal
     /// is open. Returns a linear [`TickToken`] that must be passed by value to
-    /// [`Self::observe_frame`] or [`Self::advance_battle_fixture`].
+    /// [`Self::observe_frame`], [`Self::observe_synthetic_frame`] or
+    /// [`Self::advance_battle_fixture`].
     pub fn begin_tick(&mut self, activity: Option<Activity>) -> TickToken {
         self.last_observed = None;
         self.animation.begin_tick(&mut self.visuals, activity);
@@ -146,12 +147,12 @@ impl PresentationState {
         &mut self,
         token: TickToken,
         session: &Session,
-        mut frame: Frame,
+        frame: Frame,
         battle_assets: &impl BattlePictures,
     ) -> HostEffects {
-        let (red_flash_ticked, text_plane_ticked) = self.consume_token(token);
+        let clocks = self.consume_token(token);
         let stamp = session.state_stamp();
-        if frame.session_stamp != Some(stamp)
+        if frame.session_stamp() != Some(stamp)
             || !stamp.can_observe_after(self.owner)
             || self
                 .stage
@@ -161,6 +162,33 @@ impl PresentationState {
             return self.reject_observation(session, frame.mode);
         }
         self.owner = Some(stamp);
+        self.apply_frame(clocks, session, frame, battle_assets)
+    }
+
+    /// Run a hand-authored presentation tick without advancing the simulation.
+    /// This can only extend an already observed output or the initial state.
+    /// A fixture cannot replace an emitted frame, even a frame with no events.
+    pub fn observe_synthetic_frame(
+        &mut self,
+        token: TickToken,
+        session: &Session,
+        frame: Frame,
+        battle_assets: &impl BattlePictures,
+    ) -> HostEffects {
+        let clocks = self.consume_token(token);
+        if frame.session_stamp().is_some() || !self.accepts_session(session) {
+            return self.reject_observation(session, frame.mode);
+        }
+        self.apply_frame(clocks, session, frame, battle_assets)
+    }
+
+    fn apply_frame(
+        &mut self,
+        (red_flash_ticked, text_plane_ticked): (bool, bool),
+        session: &Session,
+        mut frame: Frame,
+        battle_assets: &impl BattlePictures,
+    ) -> HostEffects {
         let battle_was_active = self.stage.active();
         let was_holding_game_over = self.stage.holding_game_over();
         let was_battle_session =

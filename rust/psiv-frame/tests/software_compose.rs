@@ -121,11 +121,10 @@ fn observe_synthetic_frame(
     state: &mut PresentationState,
     session: &Session,
     assets: &SandboxPictures,
-    mut frame: RuntimeFrame,
+    frame: RuntimeFrame,
 ) {
-    frame.session_stamp = Some(session.state_stamp());
     let token = state.begin_tick(Some(session.activity()));
-    let _ = state.observe_frame(token, session, frame, assets);
+    let _ = state.observe_synthetic_frame(token, session, frame, assets);
 }
 
 fn send_scene_ops(
@@ -134,23 +133,15 @@ fn send_scene_ops(
     assets: &SandboxPictures,
     ops: Vec<SceneOp>,
 ) {
-    let events = ops
+    let mut frame = RuntimeFrame::default();
+    frame.events = ops
         .into_iter()
         .map(|op| RuntimeEvent::ScenePresentation {
             op,
             panel_dialogue_mode: false,
         })
         .collect();
-    observe_synthetic_frame(
-        state,
-        session,
-        assets,
-        RuntimeFrame {
-            mode: FrameMode::Field,
-            events,
-            ..RuntimeFrame::default()
-        },
-    );
+    observe_synthetic_frame(state, session, assets, frame);
 }
 
 fn blend_u8(dst: [u8; 3], src: [u8; 4]) -> [u8; 3] {

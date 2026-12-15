@@ -223,14 +223,12 @@ fn battle_defeat_frame_starts_the_game_over_fade_without_yielding_a_field() {
     let mut animation = FieldAnimation::default();
     animation.enter_field(&session);
     animation.display.clear();
-    let defeat = psiv_runtime::Frame {
-        mode: FrameMode::Battle,
-        game_over: Some(psiv_runtime::GameOverFrame {
-            frames: 0,
-            title_restored: false,
-        }),
-        ..psiv_runtime::Frame::default()
-    };
+    let mut defeat = psiv_runtime::Frame::default();
+    defeat.mode = FrameMode::Battle;
+    defeat.game_over = Some(psiv_runtime::GameOverFrame {
+        frames: 0,
+        title_restored: false,
+    });
     assert!(animation.observe(&session, &defeat).is_none());
     assert_eq!(
         animation.display.transition().map(|cover| cover.kind()),
