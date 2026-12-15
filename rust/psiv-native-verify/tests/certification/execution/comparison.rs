@@ -301,7 +301,9 @@ esac
                 oracle_s: result.oracle_s,
                 capture_s: result.capture_s,
                 interrupted: result.interrupted,
-                run_root: run_root.record.clone(),
+                backend: psiv_native_verify::certification::CaptureBackendKind::Godot,
+                run_root: Some(run_root.record.clone()),
+                bevy: None,
                 pairs: result.verdicts,
             },
         )

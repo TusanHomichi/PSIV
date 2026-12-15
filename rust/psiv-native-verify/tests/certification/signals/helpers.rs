@@ -626,7 +626,9 @@ pub(crate) fn run_capture_helper_if_requested() {
         oracle_s: outcome.oracle_s,
         capture_s: outcome.capture_s,
         interrupted,
-        run_root: run_root.record.clone(),
+        backend: psiv_native_verify::certification::CaptureBackendKind::Godot,
+        run_root: Some(run_root.record.clone()),
+        bevy: None,
         pairs: outcome.verdicts.clone(),
     };
     write_receipt(&receipt, &receipt_record).expect("write partial receipt");

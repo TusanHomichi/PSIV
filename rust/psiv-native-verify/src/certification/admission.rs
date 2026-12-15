@@ -547,6 +547,13 @@ impl ReceiptDirectory {
         requested: &mut Option<PathBuf>,
         default: impl FnOnce() -> PathBuf,
     ) -> Result<Self, String> {
+        Self::try_select(requested, || Ok(default()))
+    }
+
+    pub(crate) fn try_select(
+        requested: &mut Option<PathBuf>,
+        default: impl FnOnce() -> Result<PathBuf, String>,
+    ) -> Result<Self, String> {
         if let Some(path) = requested.as_ref() {
             return Ok(Self {
                 path: path.clone(),
@@ -555,7 +562,7 @@ impl ReceiptDirectory {
         }
         // Several launches can be queued in the same second. Claim an
         // empty directory atomically before handing its name to the gate.
-        let base = default();
+        let base = default()?;
         let parent = base.parent().ok_or("missing receipt directory parent")?;
         fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;

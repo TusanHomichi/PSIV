@@ -7,7 +7,7 @@
 //! Zero real Godot, Xvfb, ROM, or oracle host runs: every external tool is a
 //! synthetic shell script inside a per-test scratch directory.
 
-mod helpers;
+use crate::signal_helpers as helpers;
 
 pub(crate) use helpers::{
     run_capture_helper_if_requested, run_detached_orphan_helper_if_requested,

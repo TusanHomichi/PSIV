@@ -46,7 +46,7 @@ pub(crate) struct CancelFlags<'a> {
 }
 
 impl<'a> CancelFlags<'a> {
-    const fn single(flag: Option<&'a AtomicBool>) -> Self {
+    pub(super) const fn single(flag: Option<&'a AtomicBool>) -> Self {
         Self {
             external: flag,
             pool: None,
@@ -323,17 +323,11 @@ pub(crate) fn capture_launch_group_with_cancel(
             }
         }
     }
-    let schedule_json = group
-        .schedule_json(&abs_receipt)
+    let schedule = group
+        .schedule_bytes(&abs_receipt)
         .map_err(ExecutionError::Validation)?;
-    let mut schedule_text =
-        serde_json::to_string_pretty(&schedule_json).map_err(|error| ExecutionError::Launch {
-            group: group.name.clone(),
-            message: format!("cannot serialize capture schedule: {error}"),
-        })?;
-    schedule_text.push('\n');
     File::create_new(&paths.schedule)
-        .and_then(|mut file| file.write_all(schedule_text.as_bytes()))
+        .and_then(|mut file| file.write_all(&schedule))
         .map_err(|error| ExecutionError::Io {
             path: Some(paths.schedule.clone()),
             message: format!("cannot write capture schedule: {error}"),
@@ -793,7 +787,7 @@ pub(crate) fn wait_cancellable(
     wait_cancellable_flags(child, timeout, CancelFlags::single(cancel), || true)
 }
 
-fn wait_cancellable_flags(
+pub(crate) fn wait_cancellable_flags(
     child: &mut Child,
     timeout: Option<Duration>,
     cancel: CancelFlags<'_>,

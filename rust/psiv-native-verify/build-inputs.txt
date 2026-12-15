@@ -297,12 +297,16 @@ rust/psiv-native-verify/src/alarm.rs
 rust/psiv-native-verify/src/certification/admission.rs
 rust/psiv-native-verify/src/certification/admission/artifacts.rs
 rust/psiv-native-verify/src/certification/admission/completion.rs
+rust/psiv-native-verify/src/certification/bevy.rs
+rust/psiv-native-verify/src/certification/bevy/evidence.rs
+rust/psiv-native-verify/src/certification/bevy_execute.rs
 rust/psiv-native-verify/src/certification/cli.rs
 rust/psiv-native-verify/src/certification/display.rs
 rust/psiv-native-verify/src/certification/execute.rs
 rust/psiv-native-verify/src/certification/flags.rs
 rust/psiv-native-verify/src/certification/mod.rs
 rust/psiv-native-verify/src/certification/orchestrate.rs
+rust/psiv-native-verify/src/certification/orchestrate/finish.rs
 rust/psiv-native-verify/src/certification/plan.rs
 rust/psiv-native-verify/src/certification/portable.rs
 rust/psiv-native-verify/src/certification/provenance.rs

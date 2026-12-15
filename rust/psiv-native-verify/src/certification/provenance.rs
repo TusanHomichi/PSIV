@@ -17,6 +17,7 @@ use serde_json::{Map, Value};
 
 use crate::run_root::RunRootRecord;
 
+use super::bevy::{BevyReceiptProvenance, CaptureBackendKind};
 use super::verify::PairVerdict;
 
 const GIT_ENV_OVERRIDES: [&str; 5] = [
@@ -186,18 +187,20 @@ pub fn receipt_dir(root: &Path, provenance: &GitProvenance, when: SystemTime) ->
 /// Complete receipt serialized to `<receipt_dir>/certify.json`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CertifyReceipt {
+    pub backend: CaptureBackendKind,
     pub git: GitProvenance,
     pub jobs: usize,
     pub launches: usize,
     pub oracle_s: f64,
     pub capture_s: f64,
     pub interrupted: Option<String>,
-    pub run_root: RunRootRecord,
+    pub run_root: Option<RunRootRecord>,
+    pub bevy: Option<BevyReceiptProvenance>,
     pub pairs: Vec<PairVerdict>,
 }
 
 impl CertifyReceipt {
-    /// Encode to the exact JSON object shape emitted by `tools/certify.py`.
+    /// Encode to the canonical JSON object shape written to `certify.json`.
     pub fn to_json(&self) -> Result<Value, String> {
         if !self.oracle_s.is_finite() || self.oracle_s < 0.0 {
             return Err(format!("non-finite oracle_s: {}", self.oracle_s));
@@ -205,7 +208,31 @@ impl CertifyReceipt {
         if !self.capture_s.is_finite() || self.capture_s < 0.0 {
             return Err(format!("non-finite capture_s: {}", self.capture_s));
         }
+        match self.backend {
+            CaptureBackendKind::Godot => {
+                if self.run_root.is_none() {
+                    return Err("godot certify receipt requires run_root provenance".to_owned());
+                }
+                if self.bevy.is_some() {
+                    return Err("godot certify receipt must not carry bevy provenance".to_owned());
+                }
+            }
+            CaptureBackendKind::Bevy => {
+                if self.bevy.is_none() {
+                    return Err("bevy certify receipt requires bevy provenance".to_owned());
+                }
+                if self.run_root.is_some() {
+                    return Err(
+                        "bevy certify receipt must not carry godot run_root provenance".to_owned(),
+                    );
+                }
+            }
+        }
         let mut object = Map::new();
+        object.insert(
+            "backend".into(),
+            Value::String(self.backend.as_str().to_owned()),
+        );
         object.insert(
             "candidate_sha".into(),
             self.git
@@ -245,11 +272,17 @@ impl CertifyReceipt {
                 .as_ref()
                 .map_or(Value::Null, |reason| Value::String(reason.clone())),
         );
-        let run_root_json = self
-            .run_root
-            .to_json()
-            .map_err(|error| format!("cannot encode run_root record: {error}"))?;
-        object.insert("run_root".into(), run_root_json);
+        if let Some(run_root) = &self.run_root {
+            let run_root_json = run_root
+                .to_json()
+                .map_err(|error| format!("cannot encode run_root record: {error}"))?;
+            object.insert("run_root".into(), run_root_json);
+        }
+        if let Some(bevy) = &self.bevy {
+            let bevy_json = serde_json::to_value(bevy)
+                .map_err(|error| format!("cannot encode bevy provenance: {error}"))?;
+            object.insert("bevy".into(), bevy_json);
+        }
         object.insert(
             "pairs".into(),
             Value::Array(self.pairs.iter().map(PairVerdict::to_json).collect()),

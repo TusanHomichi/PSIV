@@ -59,11 +59,12 @@ impl ScheduleEntry {
     pub fn to_json(&self) -> Result<Value, String> {
         let shot = path_utf8(&self.shot, "capture shot path")?;
         let state = path_utf8(&self.state, "capture state path")?;
-        let mut object = Map::new();
-        object.insert("tick".into(), Value::from(self.tick));
-        object.insert("shot".into(), Value::String(shot.to_owned()));
-        object.insert("state".into(), Value::String(state.to_owned()));
-        Ok(Value::Object(object))
+        serde_json::to_value(psiv_data::capture::ShotScheduleEntry {
+            tick: self.tick,
+            shot: shot.to_owned(),
+            state: Some(state.to_owned()),
+        })
+        .map_err(|error| format!("cannot serialize capture schedule: {error}"))
     }
 }
 
@@ -135,6 +136,14 @@ impl LaunchGroup {
             .map(ScheduleEntry::to_json)
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Value::Array(entries))
+    }
+
+    /// Exactly the bytes both capture backends pass to the host.
+    pub(super) fn schedule_bytes(&self, receipt: &Path) -> Result<Vec<u8>, String> {
+        let mut bytes = serde_json::to_vec_pretty(&self.schedule_json(receipt)?)
+            .map_err(|e| format!("cannot serialize capture schedule: {e}"))?;
+        bytes.push(b'\n');
+        Ok(bytes)
     }
 
     /// Godot command arguments for this launch (excluding prefix `timeout` and binary).
