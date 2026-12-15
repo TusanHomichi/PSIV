@@ -191,6 +191,16 @@ fn python_git_owners_and_scratch_maintenance_control_are_allowed() {
             "tests/test_messages.py",
             "git('commit','-m','init','--amend')\nlabels = ['init', 'load']\n# git('init', '-q')\n",
         ),
+        (
+            "tests/sub/test_git_arguments.py",
+            concat!(
+                "git('commit', '-am', 'init')\n",
+                "git('branch', 'init')\n",
+                "run(['git', 'add', 'init', 'readme'])\n",
+                "git('-C', 'init', 'status')\n",
+                "git('-C', root, 'checkout', 'init', '-q')\n",
+            ),
+        ),
         ("tools/not_python.txt", "git ls-files\n"),
     ]);
     let run = repo.run(&["docs"]);
@@ -199,7 +209,14 @@ fn python_git_owners_and_scratch_maintenance_control_are_allowed() {
 
 #[test]
 fn python_tools_and_tests_must_use_the_shared_listing_and_ignore_checks() {
-    let repo = start(&[("tests/test_reader.py", "args = ['git', 'ls-files']\n")]);
+    let repo = start(&[
+        ("tests/test_reader.py", "args = ['git', 'ls-files']\n"),
+        ("tests/sub/test_reader.py", "run(['git', 'ls-files'])\n"),
+    ]);
+    repo.write(
+        "tools/sub/read.py",
+        "run(['git', 'ls-files'])\nrun(['git', 'check-ignore'])\n",
+    );
     repo.write(
         "tools/read.py",
         "# an unstaged new tool\nrun(['git', 'ls-files'])\n",
@@ -210,11 +227,14 @@ fn python_tools_and_tests_must_use_the_shared_listing_and_ignore_checks() {
     for expected in [
         "tests/test_reader.py:1: use tools/repo_files.py",
         "tools/read.py:2: use tools/repo_files.py",
+        "tests/sub/test_reader.py:1: use tools/repo_files.py",
+        "tools/sub/read.py:1: use tools/repo_files.py",
+        "tools/sub/read.py:2: use psiv-check for ignored paths",
         "tools/repo_files.py:1: use psiv-check for ignored paths",
     ] {
         assert!(run.has(expected), "missing {expected} in {}", run.out);
     }
-    assert_eq!(run.count("problem(s)"), 3, "{}", run.out);
+    assert_eq!(run.count("problem(s)"), 6, "{}", run.out);
 }
 
 #[test]
@@ -234,6 +254,11 @@ fn python_tests_reject_direct_git_init_and_separate_argument_lists() {
         "    cmd = ['git'] + ['init', str(root)]",
         "    git(['-C', str(root), 'init', '-q'])",
         "    git(['-C', str(root), 'init'])",
+        "    git('-C', 'tmp', '-c', 'gc.auto=0', 'init')",
+        "    git('-C', str(root), 'init')",
+        "    git('-C', path.join('nested', 'repo'), 'init')",
+        "    git(path.join('nested', 'repo'), 'init', '-q')",
+        "    run(['git', '--git-dir', path, 'init'])",
         "    cmd = ['git'] + ['init', 'repo']",
         "    ['init',]",
     ];

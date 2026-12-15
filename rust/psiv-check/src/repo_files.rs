@@ -267,8 +267,7 @@ pub(crate) fn python_git_owners(root: &Path, files: &[String]) -> Vec<String> {
         let Some((dir, name)) = path.split_once('/') else {
             continue;
         };
-        let direct = !name.contains('/');
-        if !(dir == "tests" || (dir == "tools" && direct)) {
+        if !matches!(dir, "tests" | "tools") {
             continue;
         }
         let source = match fs::read_to_string(root.join(path)) {
@@ -282,7 +281,7 @@ pub(crate) fn python_git_owners(root: &Path, files: &[String]) -> Vec<String> {
         for (index, line) in source.lines().enumerate() {
             let mut problem =
                 |message: &str| problems.push(format!("{path}:{}: {message}", index + 1));
-            if direct && path != "tools/repo_files.py" && line.contains("ls-files") {
+            if path != "tools/repo_files.py" && line.contains("ls-files") {
                 problem("use tools/repo_files.py for the files in the change");
             }
             if dir == "tools" && line.contains("check-ignore") {
@@ -321,21 +320,59 @@ fn is_git_init(tokens: &[crate::lex::python::Token], at: usize) -> bool {
     if literal(&tokens[at]) != Some("init") {
         return false;
     }
+    // Only the subcommand starts a repository. A later "init" can be a
+    // branch, a path or a commit message, regardless of the following flags.
+    // Allow a leading repository expression in git(root, ...) and Git's
+    // global options in nested or concatenated command lists.
     let before = &tokens[..at];
-    // An argument to -m is a commit message, even if more options follow.
-    if at >= 2 && matches!(literal(&before[at - 2]), Some("-m" | "--message")) {
-        return false;
-    }
-
-    // Include a final argument and nested or concatenated command lists,
-    // such as git(["-C", str(repo), "init"]) and ["git"] + ["init", path].
-    if before
+    if let Some((git, _)) = before
         .iter()
+        .enumerate()
         .rev()
-        .take_while(|t| !is_op(t, ";"))
-        .any(|t| matches!(&t.kind, Kind::Name(name) if name == "git") || literal(t) == Some("git"))
+        .take_while(|(_, t)| !is_op(t, ";"))
+        .find(|(i, t)| {
+            literal(t) == Some("git")
+                || (matches!(&t.kind, Kind::Name(name) if name == "git")
+                    && is_op(&tokens[i + 1], "("))
+        })
     {
-        return true;
+        let mut option_value = false;
+        let mut expression = None;
+        for (index, token) in tokens.iter().enumerate().take(at + 1).skip(git + 1) {
+            // Skip a computed argument as a unit. Strings inside a call
+            // such as path.join("base", "repo") are not Git arguments.
+            if let Some(depth) = &mut expression {
+                match &token.kind {
+                    Kind::Op(op) if matches!(op.as_str(), "(" | "[" | "{") => *depth += 1,
+                    Kind::Op(op) if matches!(op.as_str(), ")" | "]" | "}") && *depth > 0 => {
+                        *depth -= 1
+                    }
+                    Kind::Op(op) if op == "," && *depth == 0 => expression = None,
+                    _ => {}
+                }
+                continue;
+            }
+            if matches!(&token.kind, Kind::Op(op) if matches!(op.as_str(), "," | "(" | "[" | "]" | "+" | ")"))
+            {
+                continue;
+            }
+            let Some(word) = literal(token) else {
+                option_value = false;
+                expression = Some(0);
+                continue;
+            };
+            if std::mem::take(&mut option_value) {
+                continue;
+            }
+            if !word.starts_with('-') {
+                return index == at;
+            }
+            option_value = matches!(
+                word,
+                "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env"
+            );
+        }
+        return false;
     }
 
     // Also cover separate command tails such as ["init", "-q"] or
