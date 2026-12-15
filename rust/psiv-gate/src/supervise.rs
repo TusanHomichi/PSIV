@@ -23,7 +23,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use std::{fs, io, process, thread};
 
@@ -35,6 +35,7 @@ const REAP_POLL_STEP: Duration = Duration::from_millis(50);
 
 struct Stops {
     ready: Epoll,
+    first: Mutex<Option<u8>>,
     probe_events: Epoll,
     child_exits: UnixStream,
     cancel: Arc<AtomicBool>,
@@ -84,6 +85,7 @@ pub fn install() -> io::Result<()> {
     STOPS
         .set(Stops {
             ready,
+            first: Mutex::new(None),
             probe_events,
             child_exits,
             cancel,
@@ -110,20 +112,27 @@ pub fn cancel_flag() -> Option<Arc<AtomicBool>> {
 /// this process since [`install`], latching it so subsequent signals cannot
 /// overwrite the original stop cause.
 pub fn stopped() -> io::Result<Option<u8>> {
-    static FIRST: OnceLock<u8> = OnceLock::new();
-    if let Some(first) = FIRST.get() {
-        return Ok(Some(*first));
-    }
     let Some(stops) = STOPS.get() else {
         return Ok(None);
     };
+    // A one-event epoll wait moves its ready descriptor to the end of the
+    // queue. Serialize the read and latch so another thread can't win with
+    // the second signal. Signal handlers only touch the pipes and atomics.
+    let mut first = stops
+        .first
+        .lock()
+        .map_err(|_| io::Error::other("poisoned stop latch"))?;
+    if first.is_some() {
+        return Ok(*first);
+    }
     let mut event = [EpollEvent::empty()];
     loop {
         match stops.ready.wait(&mut event, 0u8) {
             Ok(0) => return Ok(None),
             Ok(_) => {
                 stops.cancel.store(true, Ordering::Release);
-                return Ok(Some(*FIRST.get_or_init(|| event[0].data() as u8)));
+                *first = Some(event[0].data() as u8);
+                return Ok(*first);
             }
             Err(Errno::EINTR) => continue,
             Err(error) => return Err(error.into()),

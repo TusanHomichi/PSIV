@@ -117,7 +117,12 @@ pub(super) fn helper(mode: &str) {
 }
 
 fn start_tree(fx: &LockFixture, signal: i32) -> (ManagedChild, UnixListener, [i32; 3]) {
-    let address = format!("psiv-lock-{}-{signal}", process::id());
+    let address = fx
+        .root()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     let listener =
         UnixListener::bind_addr(&SocketAddr::from_abstract_name(address.as_bytes()).unwrap())
             .unwrap();
@@ -175,7 +180,18 @@ fn lock_run_escalates_stubborn_child_and_detached_orphan_preserving_first_signal
         assert!(is_flock_held(fx.lock()));
         child.send_signal(signal);
     }
-    let out = child.wait_with_output(Duration::from_secs(15));
+    wait_until(TIMEOUT, "direct child reaped", || {
+        (kill(Pid::from_raw(direct), None) == Err(Errno::ESRCH)).then_some(())
+    });
+    assert!(
+        kill(Pid::from_raw(orphan), None).is_ok(),
+        "detached child still in grace"
+    );
+    assert!(
+        is_flock_held(fx.lock()),
+        "lock released while reaping the orphan"
+    );
+    let out = child.wait_with_output(TIMEOUT);
     assert_eq!(out.status.code(), Some(143), "stderr={:?}", out.stderr);
     assert!(began.elapsed() >= Duration::from_secs(4), "grace skipped");
     assert_dead(direct, "stubborn child");
@@ -196,11 +212,13 @@ fn lock_run_signals_mid_wait_leave_queue_clean_wait_dir_and_preserve_exit_code()
         fs::create_dir_all(&waits).expect("create waits dir");
         let waits_str = waits.to_string_lossy().into_owned();
 
+        let log = fx.root().join("unstarted.log");
+        fs::write(&log, b"previous log").unwrap();
         let mut holder = fx.spawn_holder("exclusive", &[], &[]);
         let (mut waiter, _) = fx.spawn_waiter(
             "cancelled-waiter",
             "godot",
-            &["--slots", "1"],
+            &["--slots", "1", "--log", log.to_str().unwrap()],
             &[(RUNNER_WAIT_ENV, waits_str.as_str())],
         );
         let waiter_pid = waiter.pid();
@@ -234,6 +252,7 @@ fn lock_run_signals_mid_wait_leave_queue_clean_wait_dir_and_preserve_exit_code()
             "cancelled waiter ({label}) must remove PROJ_WAIT_DIR entry: {remaining_waits:?}"
         );
         assert!(fx.granted().is_empty());
+        assert_eq!(fs::read(&log).unwrap(), b"previous log");
 
         holder.release_ok(TIMEOUT);
         assert_released(fx.lock());

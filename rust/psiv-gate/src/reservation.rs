@@ -536,7 +536,7 @@ impl Reservation {
         // adopted descendants still hold up the grant.
         Ok(crate::supervise::stopped()
             .map_err(|error| error.to_string())?
-            .map_or(code, |sig| 128 + sig))
+            .map_or(code, |sig| 128u8.saturating_add(sig)))
     }
 
     /// Execute a preconfigured `command` while this reservation is held,
