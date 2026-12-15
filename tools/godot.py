@@ -64,9 +64,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-try:  # imported as `tools.godot` by tests and verifiers
-    from tools import native_verifier, rust_helper
-except ModuleNotFoundError:  # direct `python3 tools/godot.py`, or `from godot import`
+if __package__:
+    from . import native_verifier, rust_helper
+else:
     import native_verifier
     import rust_helper
 

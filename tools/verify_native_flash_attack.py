@@ -50,13 +50,13 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-try:  # imported as `tools.verify_native_flash_attack` by tests
-    from tools.godot import (GodotError, create_run_root, exit_leaks_binary, godot_command,
-                             logged_exit_leaks, require as require_godot)
-    from tools.heavy_lock import EXTENSION, GODOT as GODOT_CLASS, hold_heavy_lock
-    from tools.native_verifier import display_path, git_info, utc_stamp
-    from tools.verify_native_tape import read_json_report
-except ModuleNotFoundError:  # direct `python3 tools/verify_native_flash_attack.py`
+if __package__:
+    from .godot import (GodotError, create_run_root, exit_leaks_binary, godot_command,
+                        logged_exit_leaks, require as require_godot)
+    from .heavy_lock import EXTENSION, GODOT as GODOT_CLASS, hold_heavy_lock
+    from .native_verifier import display_path, git_info, utc_stamp
+    from .verify_native_tape import read_json_report
+else:
     from godot import (GodotError, create_run_root, exit_leaks_binary, godot_command,
                        logged_exit_leaks, require as require_godot)
     from heavy_lock import EXTENSION, GODOT as GODOT_CLASS, hold_heavy_lock

@@ -1,5 +1,6 @@
 """Policy prerequisites are resolved before narrow heavy reservations."""
 import contextlib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from tools import memory_policy, verify_native_route, verify_native_tape
+from tools import memory_policy, native_verifier, rust_helper, verify_native_route, verify_native_tape
+from tools.gate_binary import GATE_BINARY_ENV, gate_binary
 from tools.heavy_lock import GODOT, PYTHON, hold_heavy_lock
 
 
@@ -18,7 +20,7 @@ def write_inputs(root, text):
     for name in memory_policy.BUILD_INPUTS:
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text)
-    return {name: text for name in memory_policy.BUILD_INPUTS}
+    return {name: hashlib.sha256(text.encode()).hexdigest() for name in memory_policy.BUILD_INPUTS}
 
 
 def policy_cache():
@@ -42,7 +44,15 @@ class ExistingArtifactTests(unittest.TestCase):
             with self.subTest(changed=changed):
                 self.check_artifact(changed)
 
+    def test_fresh_process_refuses_stale_binary_when_linked_dependency_changes(self):
+        for changed in ("rust/psiv-gate/src/supervise.rs", "rust/psiv-compare/Cargo.toml"):
+            with self.subTest(changed=changed):
+                self.check_artifact(changed)
+
     def check_artifact(self, stale=None):
+        # Resolve the lock client before restricting Cargo to metadata queries.
+        # The child must still discover the verifier inside the reservation.
+        gate = os.fspath(gate_binary())
         for lock_class in (GODOT, PYTHON):
             with self.subTest(stale=stale, lock_class=lock_class), \
                     tempfile.TemporaryDirectory() as temp:
@@ -52,11 +62,15 @@ class ExistingArtifactTests(unittest.TestCase):
                 binary.parent.mkdir(parents=True)
                 expected = memory_policy._inputs(memory_policy.ROOT)
                 if stale:
-                    expected[f"rust/psiv-native-verify/src/{stale}"] = "old source"
+                    key = stale if stale in expected else f"rust/psiv-native-verify/src/{stale}"
+                    self.assertIn(key, expected)
+                    expected[key] = hashlib.sha256(b"old source").hexdigest()
+                identity_file = root / "identity.json"
+                identity_file.write_text(json.dumps(expected), encoding="utf-8")
                 binary.write_text(
-                    f"#!{sys.executable}\nimport json, sys\n"
+                    f"#!{sys.executable}\nimport json, sys\nfrom pathlib import Path\n"
                     "assert sys.argv[1:] == [], sys.argv\n"
-                    f"identity = {expected!r}\n"
+                    f"identity = json.loads(Path({str(identity_file)!r}).read_text(encoding='utf-8'))\n"
                     "request = json.load(sys.stdin)\n"
                     "op = request.get('operation')\n"
                     "if op == 'identity':\n"
@@ -76,6 +90,7 @@ class ExistingArtifactTests(unittest.TestCase):
                                  f"print(json.dumps({{'target_directory': {str(target)!r}}}))\n")
                 cargo.chmod(0o755)
                 env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"])
+                env[GATE_BINARY_ENV] = gate
                 env.pop("PSIV_NATIVE_VERIFY_BINARY", None)
                 lock = root / "heavy.lock"
                 env["PSIV_HEAVY_LOCK"] = str(lock)
@@ -155,12 +170,145 @@ class ExistingArtifactTests(unittest.TestCase):
 
 
 class StartupTests(unittest.TestCase):
-    def test_identity_covers_every_policy_source_file(self):
-        source = memory_policy.ROOT / "rust/psiv-native-verify/src"
-        expected = {str(path.relative_to(memory_policy.ROOT))
-                    for path in source.rglob("*.rs") if path.name != "tests.rs"}
-        declared = {name for name in memory_policy.BUILD_INPUTS if name.endswith(".rs")}
-        self.assertEqual(declared, expected)
+    def test_memory_policy_and_launcher_use_the_verified_build_manifest(self):
+        # psiv-gate's production_embeds suite follows the actual Rust module
+        # graph, including cfg(test), include! and #[path] overrides.
+        self.assertEqual(memory_policy.BUILD_INPUTS,
+                         native_verifier.load_inputs(memory_policy.ROOT))
+        self.assertEqual(memory_policy.BUILD_INPUTS, native_verifier.HELPER.inputs)
+
+    def test_linked_dependency_changes_invalidate_cached_helper_and_irrelevant_files_do_not(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            expected = write_inputs(root, "v1")
+            binary = root / "rust/target/rust-helpers/debug/psiv-native-verify"
+            binary.parent.mkdir(parents=True)
+            binary.touch()
+
+            with mock.patch.dict(os.environ, {}, clear=True), \
+                    mock.patch.object(rust_helper, "exchange", return_value=expected):
+                self.assertEqual(rust_helper.resolve(native_verifier.HELPER, root), binary)
+
+                # Every linked workspace crate's source, manifest, and production embed invalidates.
+                for mutated in (
+                    "rust/psiv-gate/src/supervise.rs",
+                    "rust/psiv-gate/Cargo.toml",
+                    "rust/psiv-compare/src/lib.rs",
+                    "rust/psiv-compare/Cargo.toml",
+                    "rust/psiv-exit-leaks/src/lib.rs",
+                    "rust/psiv-exit-leaks/Cargo.toml",
+                    "rust/psiv-oracle/src/host_binary/launch.rs",
+                    "rust/psiv-oracle/Cargo.toml",
+                    "rust/psiv-pack/src/png.rs",
+                    "rust/psiv-pack/Cargo.toml",
+                    "rust/psiv-core/src/replay/mod.rs",
+                    "rust/psiv-core/Cargo.toml",
+                    "rust/psiv-data/src/lib.rs",
+                    "rust/psiv-data/Cargo.toml",
+                    "rust/psiv-runtime/src/lib.rs",
+                    "rust/psiv-runtime/Cargo.toml",
+                    "tools/certify_flags.json",
+                    "oracle/fixtures/battle_animation_remainder.json",
+                ):
+                    with self.subTest(mutated=mutated):
+                        target = root / mutated
+                        target.write_text("v2", encoding="utf-8")
+                        self.assertIsNone(rust_helper.resolve(native_verifier.HELPER, root))
+                        target.write_text("v1", encoding="utf-8")
+                        self.assertEqual(rust_helper.resolve(native_verifier.HELPER, root), binary)
+
+                # Irrelevant sources and private/cartridge data (including non-UTF-8 bytes) do not invalidate.
+                for ignored, payload in (
+                    ("rust/psiv-gate/src/main.rs", b"changed bin"),
+                    ("rust/psiv-gate/src/gate.rs", b"changed gate"),
+                    ("rust/psiv-gate/src/lock_cli/mod.rs", b"changed lock cli"),
+                    ("rust/psiv-gate/commands.json", b"{}"),
+                    ("rust/psiv-compare/src/main.rs", b"changed bin"),
+                    ("rust/psiv-compare/src/bin/psiv-scene-loads.rs", b"changed bin"),
+                    ("rust/psiv-compare/src/tests.rs", b"changed test"),
+                    ("rust/psiv-exit-leaks/src/main.rs", b"changed bin"),
+                    ("rust/psiv-oracle/src/main.rs", b"changed bin"),
+                    ("rust/psiv-pack/src/main.rs", b"changed bin"),
+                    ("rust/psiv-native-verify/src/tests.rs", b"changed test"),
+                    ("rust/psiv-testkit/src/lib.rs", b"changed dev dep"),
+                    ("rust/psiv-godot/src/lib.rs", b"changed unlinked crate"),
+                    ("Phantasy Star IV (USA).md", b"\x80\xffprivate rom bytes"),
+                    ("runtime-pack/manifest.json", b"\x80\xffprivate pack"),
+                    ("reference/ps4disasm/ps4.asm", b"private disasm"),
+                    ("saves/slot_1.sram", b"\x80\xffprivate save"),
+                    ("oracle/frames/frame_1.png", b"\x89PNG\x00\xff"),
+                    ("oracle/fixtures/battle_animation_art/enemy.png", b"\x89PNG\x00\xff"),
+                ):
+                    path = root / ignored
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(payload)
+                self.assertEqual(rust_helper.resolve(native_verifier.HELPER, root), binary)
+
+    def test_load_inputs_handles_packaged_tree_and_fails_closed_on_malformed_identity(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.assertEqual(native_verifier.load_inputs(root), ())
+            identity = root / native_verifier.IDENTITY_SOURCE
+            identity.parent.mkdir(parents=True)
+            own = native_verifier.IDENTITY_SOURCE.as_posix()
+            for entry in ("", "..", "/absolute", "a//b", "a/../b", "a/./b", "a\\b", "a:b",
+                          "leading space", own):
+                with self.subTest(entry=entry):
+                    identity.write_text("".join(n + "\n" for n in sorted([own, entry])))
+                    with self.assertRaises(ValueError):
+                        native_verifier.load_inputs(root)
+            for names in ([], ["incomplete"], [own, "a"]):
+                identity.write_text("".join(n + "\n" for n in names))
+                with self.assertRaises(ValueError):
+                    native_verifier.load_inputs(root)
+            identity.unlink()
+            identity.with_name("Cargo.toml").touch()
+            with self.assertRaises(FileNotFoundError):
+                native_verifier.load_inputs(root)
+
+    def test_sibling_import_guard_prefers_local_rust_helper_over_foreign_tools_package(self):
+        with tempfile.TemporaryDirectory() as temp:
+            foreign = Path(temp)
+            foreign_tools = foreign / "tools"
+            foreign_tools.mkdir()
+            (foreign_tools / "__init__.py").write_text("", encoding="utf-8")
+            (foreign_tools / "rust_helper.py").write_text(
+                'raise AssertionError("foreign tools.rust_helper imported")\n',
+                encoding="utf-8",
+            )
+            env = dict(os.environ, PYTHONPATH=str(foreign))
+            script = (
+                f"import sys; sys.path.insert(0, {str(native_verifier.ROOT / 'tools')!r})\n"
+                "import native_verifier\n"
+                "print(native_verifier.rust_helper.__file__)\n"
+            )
+            result = subprocess.run([sys.executable, "-c", script], env=env,
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                Path(result.stdout.strip()).resolve(),
+                (native_verifier.ROOT / "tools/rust_helper.py").resolve(),
+            )
+
+    def test_absolute_launchers_do_not_load_another_checkouts_tools(self):
+        with tempfile.TemporaryDirectory() as temp:
+            foreign = Path(temp)
+            foreign_tools = foreign / "tools"
+            foreign_tools.mkdir()
+            (foreign_tools / "__init__.py").write_text(
+                'raise AssertionError("imported tools from the caller checkout")\n')
+            for name in ("godot", "verify_native_tape", "verify_native_route",
+                         "verify_native_flash_attack"):
+                with self.subTest(name=name):
+                    launcher = native_verifier.ROOT / f"tools/{name}.py"
+                    args = ["run", "--help"] if name == "godot" else ["--help"]
+                    result = subprocess.run(
+                        [sys.executable, str(launcher), *args],
+                        cwd=foreign, env=dict(os.environ, PYTHONPATH=temp),
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("usage:", result.stdout)
 
     def test_stale_artifact_cannot_bypass_the_build_reservation(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -10,11 +10,20 @@ license.workspace = true
 [dependencies]
 kit-oracle.workspace = true
 psiv-compare.workspace = true
+psiv-exit-leaks = { path = "../psiv-exit-leaks" }
+psiv-oracle.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["event", "fs", "process"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+psiv-gate.workspace = true
+
+[build-dependencies]
+kit-oracle.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 psiv-pack.workspace = true

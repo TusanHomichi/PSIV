@@ -1095,6 +1095,9 @@ version = "0.1.0"
 dependencies = [
  "kit-oracle",
  "psiv-compare",
+ "psiv-exit-leaks",
+ "psiv-gate",
+ "psiv-oracle",
  "psiv-pack",
  "psiv-testkit",
  "rustix",

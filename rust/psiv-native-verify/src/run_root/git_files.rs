@@ -41,15 +41,14 @@ pub fn repo_godot_files(source: &Path) -> Result<Vec<String>, RunRootError> {
         )));
     }
 
-    let top_output = git_command(source)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .map_err(|error| {
-            RunRootError(format!(
-                "cannot list the project's files: cannot run git in {}: {error}",
-                source.display()
-            ))
-        })?;
+    let top_output =
+        crate::preflight_output(git_command(source).args(["rev-parse", "--show-toplevel"]))
+            .map_err(|error| {
+                RunRootError(format!(
+                    "cannot list the project's files: cannot run git in {}: {error}",
+                    source.display()
+                ))
+            })?;
     if !top_output.status.success() {
         return Err(RunRootError(format!(
             "cannot list the project's files: {}",
@@ -104,23 +103,21 @@ pub fn repo_godot_files(source: &Path) -> Result<Vec<String>, RunRootError> {
         }
     }
 
-    let output = git_command(source)
-        .args([
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "--",
-            "godot/*",
-        ])
-        .output()
-        .map_err(|error| {
-            RunRootError(format!(
-                "cannot list the project's files: cannot run git in {}: {error}",
-                source.display()
-            ))
-        })?;
+    let output = crate::preflight_output(git_command(source).args([
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "--",
+        "godot/*",
+    ]))
+    .map_err(|error| {
+        RunRootError(format!(
+            "cannot list the project's files: cannot run git in {}: {error}",
+            source.display()
+        ))
+    })?;
     if !output.status.success() {
         return Err(RunRootError(format!(
             "cannot list the project's files: {}",

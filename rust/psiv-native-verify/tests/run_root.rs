@@ -419,6 +419,15 @@ fn staged_hardlink_fallback_cleans_stage_and_copies_bytes() {
     let src = checkout.dir.join("pack-src");
     write_file(&src.join("a.txt"), b"alpha");
     write_file(&src.join("sub/b.txt"), b"beta");
+    #[cfg(unix)]
+    {
+        for file in ["a.txt", "sub/b.txt"] {
+            fs::set_permissions(src.join(file), fs::Permissions::from_mode(0o400)).unwrap();
+        }
+        for directory in [src.join("sub"), src.clone()] {
+            fs::set_permissions(directory, fs::Permissions::from_mode(0o500)).unwrap();
+        }
+    }
     let dst = checkout.dir.join("pack-dst");
 
     let mut calls = 0_usize;
@@ -431,19 +440,29 @@ fn staged_hardlink_fallback_cleans_stage_and_copies_bytes() {
             ));
         }
         fs::hard_link(from, to)
-    })
-    .expect("fallback copy succeeds");
+    });
+    #[cfg(unix)]
+    for directory in [src.clone(), src.join("sub")] {
+        assert_eq!(fs::metadata(&directory).unwrap().mode() & 0o777, 0o500);
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let method = method.expect("fallback copy succeeds");
+    assert_eq!(calls, 2);
 
     assert_eq!(method, PackCopy::Copy);
     assert_eq!(fs::read(dst.join("a.txt")).expect("read a"), b"alpha");
     assert_eq!(fs::read(dst.join("sub/b.txt")).expect("read b"), b"beta");
     #[cfg(unix)]
     {
-        assert_ne!(
-            fs::metadata(src.join("a.txt")).expect("src a").ino(),
-            fs::metadata(dst.join("a.txt")).expect("dst a").ino()
-        );
-        assert_eq!(fs::metadata(dst.join("a.txt")).expect("dst a").nlink(), 1);
+        for file in ["a.txt", "sub/b.txt"] {
+            let from = fs::metadata(src.join(file)).unwrap();
+            let to = fs::metadata(dst.join(file)).unwrap();
+            assert_eq!(from.mode() & 0o777, 0o400);
+            assert_eq!(to.mode() & 0o777, 0o400);
+            assert_ne!(from.ino(), to.ino());
+            assert_eq!(from.nlink(), 1);
+            assert_eq!(to.nlink(), 1);
+        }
     }
     let leftover_stages: Vec<String> = sorted_names(&checkout.dir)
         .into_iter()

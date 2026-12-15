@@ -77,7 +77,8 @@ class PairTableCase(unittest.TestCase):
     def test_native_identity_matches_the_inputs_used_by_the_driver(self):
         expected = rust_helper.source_inputs(ROOT, native_verifier.HELPER.inputs)
         actual = native_verifier.verify({"operation": "identity"})
-        self.assertEqual(actual.keys(), expected.keys())
+        self.assertEqual(list(actual), list(expected))
+        self.assertEqual(list(actual), list(native_verifier.INPUTS))
         for path, contents in expected.items():
             self.assertTrue(actual[path] == contents, path)
 
