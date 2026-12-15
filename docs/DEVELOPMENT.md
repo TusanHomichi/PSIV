@@ -84,13 +84,47 @@ convenience launcher with build/launch locking (`rg` and `flock`).
 
 `PSIV_GODOT` names the Godot executable (falling back to `godot` on `PATH`),
 verified against `.godot-version` via `tools/godot.py`
-(`python3 tools/godot.py check`). Campaign tape and whole-route replay use
-`tools/verify_native_tape.py` and `tools/verify_native_route.py` under the
-heavy-run lock ([native tape replay](campaign/CAMPAIGN_RUNNER.md#native-tape-replay),
+(`python3 tools/godot.py check`). For campaign tape replay use
+`tools/verify_native_tape.py`. For a whole route, `tools/verify_native_route.py`
+launches `psiv-native-verify route`. Both reserve the heavy-run lock ([native tape replay](campaign/CAMPAIGN_RUNNER.md#native-tape-replay),
 [native drivers](campaign/NATIVE_DRIVERS.md)). Default bindings live in
 [PLAYING.md](PLAYING.md#controls) (`godot/project.godot` and
 `rust/psiv-data/src/settings.rs`). Set `PSIV_RUNTIME_PACK="$PWD/packs/sandbox"`
 to launch against the MIT starter pack without building `runtime-pack/`.
+
+### Bevy development host
+
+The separate [Bevy workspace](../bevy/) exercises the shared display planes.
+Godot remains the shipped client and runs every certified comparison.
+On Linux, `nix build .#checks.x86_64-linux.bevy-test` runs the zero-ROM
+suite, including software Vulkan readbacks and a window under Xvfb.
+
+On a desktop with the Bevy graphics dependencies, open the MIT sandbox
+from the repository root with a fresh save directory.
+
+```bash
+scratch=$(mktemp -d)
+cargo run --locked --manifest-path bevy/Cargo.toml --bin psiv-bevy-window -- \
+  --pack packs/sandbox --scratch "$scratch/window" --max-steps 600
+```
+
+Omit `--max-steps` for interactive use. The window accepts only the sandbox.
+It keeps saves under the new scratch directory. `--seed-slot-0` copies a
+regular save file before boot. The source stays untouched.
+The [offscreen controls](../bevy/src/controls.rs) use
+`psiv-bevy-preview --scratch "$scratch/checks" verify-all` with a software
+Vulkan adapter. They include a fresh-process CONTINUE and deliberate failures
+for bad readbacks, missing saves and unavailable battle art.
+
+For scheduled checks, `psiv-bevy-capture --receipt PATH` takes the same
+debug selectors and `PSIV_DEBUG_SHOT_SCHEDULE` as the Godot harness.
+Set `PSIV_RUNTIME_PACK` explicitly and leave `PSIV_SETTINGS` unset. Use
+a private directory outside the pack for the schedule, receipt and each
+new PNG or state file, with an empty private child for `PSIV_SAVE_DIR`.
+Each distinct tick reads back one 320×224 viewport. The receipt records
+the adapter and a digest of the decoded RGB pixels in schedule order.
+The title has no gameplay state file. Compare the images against the
+pinned originals separately to establish parity.
 
 ## Working with agents
 

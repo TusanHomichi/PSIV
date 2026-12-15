@@ -1,0 +1,30 @@
+//! Isolated standalone Bevy 0.20.1 development host for PSIV's
+//! `psiv-runtime::Session`, shared live planes (`StagePlane`, `WindowPlane`,
+//! `FieldCanvas`), bound `PresentationState`, and strict
+//! `psiv-frame::software::Renderer::compose_frame`.
+//!
+//! Boundary split:
+//! - `kit-bevy-host`: shared game-agnostic headless Bevy 0.20.1 display target,
+//!   app configuration, keyboard-edge feeder, adapter proof, surface upload, and
+//!   two-pass synchronous RGB24 readback.
+//! - [`bevy_host`] and [`isolation`]: PSIV's 1:1 sprite display setup, RGBA8
+//!   upload / covered-rect comparison helpers, and scratch-directory isolation.
+//! - [`live_planes`]: separate live Bevy camera-sprite display path over
+//!   `psiv_frame`'s shared `StagePlane`, `WindowPlane`, and `FieldCanvas`.
+//! - [`keymap`] and [`session_host`]: thin PSIV wiring over `Session`, `Pad`,
+//!   `PresentationState`, `HostEffects`, `RenderCaches`, and `compose_frame`.
+//! - [`capture`]: reusable scheduled live-planes GPU capture host over shared
+//!   `LaunchSelectors`, `boot_session`, `HarnessStepper`, and `PendingCapture`.
+//! - [`controls`]: launchable zero-ROM MIT sandbox positive and negative controls.
+//! - [`windowed`]: opt-in windowed synthetic-sandbox-only Bevy 0.20.1 host over
+//!   the same `PsivSessionResource`, `LivePlanes`, `HostUpdateSet`, and
+//!   `step_session_system`.
+
+pub mod bevy_host;
+pub mod capture;
+pub mod controls;
+pub mod isolation;
+pub mod keymap;
+pub mod live_planes;
+pub mod session_host;
+pub mod windowed;

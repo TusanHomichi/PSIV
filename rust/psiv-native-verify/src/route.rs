@@ -1,9 +1,8 @@
 //! Native campaign route verifier (`psiv-native-verify route`, `#887`).
 //!
-//! Ports `tools/verify_native_route.py` into safe Rust by directly sharing
-//! [`crate::tape`], [`crate::run_root`], [`crate::godot`],
-//! [`crate::native_rss`], and [`crate::certification`] with zero duplicated
-//! cadence, verdict, snapshot, evidence, file-list, or command logic.
+//! The command and the Python entry point use [`crate::tape`] for each replay.
+//! A continuous run checks chapter boundaries in order. CONTINUE probes
+//! each load a fresh process with the same pinned pack and extension.
 
 pub mod chapters;
 pub mod cli;

@@ -2,7 +2,7 @@
 
 The generic replay driver (`tools/native/native_tape.gd`, entered through
 `tools/verify_native_tape.py` and, for a whole run,
-`tools/verify_native_route.py`) replays the campaign runner's own pad tape and
+`psiv-native-verify route` via `tools/verify_native_route.py`) replays the campaign runner's own pad tape and
 compares every chapter save byte for byte
 ([native tape replay](CAMPAIGN_RUNNER.md#native-tape-replay)). It replaced the
 bespoke per-hop Godot drivers that once covered the campaign. This document

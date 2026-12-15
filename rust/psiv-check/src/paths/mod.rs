@@ -204,6 +204,12 @@ pub const EXEMPT: &[Exempt] = &[
     ("rust/psiv-check/tests/repo_files.rs", None),
     ("rust/psiv-check/tests/size.rs", None),
     ("tests/test_repo_files.py", None),
+    // The standalone host creates private temporary siblings at run time.
+    // Its isolation tests also pass deliberate traversal attempts.
+    ("bevy/src/isolation.rs", Some(&[".psiv-tmp", "../escape"])),
+    ("bevy/src/isolation/boundary.rs", Some(&["../escape"])),
+    ("bevy/src/capture/tests/paths.rs", Some(&[".psiv-tmp"])),
+    ("bevy/tests/capture_cli.rs", Some(&[".psiv-tmp"])),
     ("rust/psiv-gate/tests/worktree.rs", None),
     ("rust/psiv-gate/tests/local_inputs/support.rs", None),
     ("rust/psiv-gate/tests/local_inputs/cache_and_links.rs", None),
@@ -346,7 +352,6 @@ pub const EXEMPT: &[Exempt] = &[
         "rust/psiv-native-verify/tests/route_command/cli_and_replay.rs",
         Some(&["summary.md"]),
     ),
-    ("tools/verify_native_route.py", Some(&["summary.md"])),
     ("docs/campaign/CAMPAIGN_RUNNER.md", Some(&["summary.md"])),
     // The house blocks' source files, in FieldmouseWorks/burrow.
     ("AGENTS.md", Some(&["house/prs.md", "house/rules.md"])),
