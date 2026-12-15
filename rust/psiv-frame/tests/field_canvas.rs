@@ -19,6 +19,9 @@ use psiv_frame::software::Unsupported;
 use psiv_frame::{HEIGHT, WIDTH};
 use psiv_runtime::{Button, Pad, RuntimeEvent};
 
+#[path = "support/sprite_lines.rs"]
+mod sprite_lines;
+
 #[path = "support/png.rs"]
 mod png_support;
 #[path = "support/sandbox.rs"]

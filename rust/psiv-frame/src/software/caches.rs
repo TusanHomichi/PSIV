@@ -345,11 +345,12 @@ impl RenderCaches {
         self.panels.reconcile_visible(state.panels().visible());
         self.picture.reconcile_visible(state.picture().visible());
         self.opening.reconcile_visible(state.opening_visible());
-        let _ = self.text.reconcile(
-            state.text_plane(),
-            state.flight_caption(),
-            Some(state.cram()),
-        );
+        // `compose_frame` renders `RunText2` cells only (exposed in-flight
+        // captions stay refused while lower flight planes are unmodelled), so
+        // drop text-plane residency as soon as `RunText2` cells clear.
+        let _ = self
+            .text
+            .reconcile(state.text_plane(), None, Some(state.cram()));
         if !credits_active {
             self.credits = None;
         }

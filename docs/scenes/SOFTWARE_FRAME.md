@@ -705,6 +705,20 @@ digest too. Flipping one bit at each of three positions must identify the
 exact changed pixel. Source-only runs without `PSIV_REQUIRE_ORACLE` report
 missing inputs separately. The shipped client still runs its own certification.
 
+After landing, the place name from `FieldRoutine_PlaceName`
+(`ps4.asm:136552–136646`) appears over the reloaded field and the scene
+cover at z = 1000. During flight (`loc_64C1E`, `ps4.asm:134644–134714`),
+the compositor can return a frame when the display is off or an opaque
+full-screen cover hides the planet and its caption. A scene cover still
+leaves the upper windows visible, so conflicting windows prevent that
+shortcut. An exposed planet returns `Unsupported::Mode("flight")`. The
+pack lacks the [planet layers and scroll](41_InsideSpaceship.md#not-modelled)
+from `loc_643B8`, `loc_644AE` and `Camera_X_Pos_FG`.
+
+Run `cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test software_compose_flight`
+to check the landing window, caption timing and cover boundaries using
+the sandbox pack.
+
 ### Animation at session ticks
 
 [`FieldAnimation`](../../rust/psiv-frame/src/animation.rs) owns the presentation
