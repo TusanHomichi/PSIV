@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 pub mod alarm;
 pub mod certification;
 mod driver;
+pub mod ending;
 #[cfg(test)]
 mod ending_compose;
 pub mod ending_credits;
@@ -53,39 +54,50 @@ fn preflight_output(command: &mut std::process::Command) -> std::io::Result<std:
 /// What the staff and credits endings share: pinned oracle frames, ordered
 /// observations, exact comparisons and the verdict that records them. Each
 /// ending module holds only its pairs, inputs and per-phase state checks.
-mod ending_shared {
+pub(crate) mod ending_shared {
     use std::path::Path;
 
     use serde_json::{Value, json};
 
+    use crate::certification::types::{Recipe, Region};
     use crate::{Result, array, number, require, sha256};
 
+    /// The two tape-38 RAM patches shared by Ending staff and Ending credits.
+    pub const ENDING_PATCHES: &[&str] = &["7200:FFFFECA8:8021", "7200:FFFFEC20:000C"];
+
     /// One oracle frame an ending compares a native capture against.
-    pub(crate) trait Frame {
-        fn label(&self) -> &'static str;
+    pub trait Frame {
+        fn label(&self) -> &str;
         fn frame(&self) -> u64;
-        fn digest(&self) -> &'static str;
+        fn digest(&self) -> &str;
     }
 
     /// An ending's comparison contract.
-    pub(crate) struct Ending<P: 'static> {
+    pub struct Ending<'a, P> {
         /// How messages name it: `staff`, `credits`.
-        pub kind: &'static str,
+        pub kind: &'a str,
         /// How many pairs it has, in words, as messages give it.
-        pub count: &'static str,
-        pub tape: &'static str,
+        pub count: &'a str,
+        /// Environment variable naming the output directory for the native driver.
+        pub output_env: &'a str,
+        /// Tick Godot quits at, past the scene's last observation.
+        pub quit_after: u64,
+        /// Repository-relative path to the SceneTree driver under `tools/native/`.
+        pub driver: &'a str,
+        pub tape: &'a str,
+        pub patches: &'a [&'a str],
         pub region: [u64; 4],
-        pub pairs: &'static [P],
+        pub pairs: &'a [P],
         /// The native capture the negative control compares against the
         /// oracle frame of another phase.
-        pub control_label: &'static str,
+        pub control_label: &'a str,
         pub control_frame: u64,
         /// The control's name in its error, and the verdict key its report
         /// is recorded under.
-        pub control: &'static str,
-        pub control_key: &'static str,
+        pub control: &'a str,
+        pub control_key: &'a str,
         /// Files under the source root whose SHA-256 the verdict records.
-        pub inputs: [&'static str; 5],
+        pub inputs: &'a [&'a str],
         /// The ending's own checks of one observation, by index and pair.
         pub phase: fn(usize, &Value, &P) -> Result<()>,
     }
@@ -107,15 +119,63 @@ mod ending_shared {
         ))
     }
 
-    impl<P: Frame> Ending<P> {
+    impl<P: Frame> Ending<'_, P> {
         pub fn plan(&self) -> Value {
             json!({
                 "tape": self.tape,
-                "patches": ["7200:FFFFECA8:8021", "7200:FFFFEC20:000C"],
+                "patches": self.patches,
                 "pairs": self.pairs.iter().map(|p| json!({"label":p.label(),"frame":p.frame()})).collect::<Vec<_>>(),
                 "region": self.region,
                 "negative_control": {"native_label":self.control_label,"oracle_frame":self.control_frame}
             })
+        }
+
+        /// Convert this ending's `[x, y, width, height]` array into a validated
+        /// [`Region`].
+        pub fn compare_region(&self) -> Result<Region> {
+            let [x, y, width, height] = self.region;
+            let region = Region::new(
+                u32::try_from(x).map_err(|_| "ending region x out of range")?,
+                u32::try_from(y).map_err(|_| "ending region y out of range")?,
+                u32::try_from(width).map_err(|_| "ending region width out of range")?,
+                u32::try_from(height).map_err(|_| "ending region height out of range")?,
+            );
+            region.validate()?;
+            Ok(region)
+        }
+
+        /// Ordered oracle frame numbers regenerated for this ending.
+        #[must_use]
+        pub fn oracle_frames(&self) -> Vec<u64> {
+            self.pairs.iter().map(Frame::frame).collect()
+        }
+
+        /// Pinned SHA-256 digest for `self.control_frame`, looked up from `self.pairs`.
+        pub fn control_oracle_digest(&self) -> Result<&str> {
+            self.pairs
+                .iter()
+                .find(|pair| pair.frame() == self.control_frame)
+                .map(Frame::digest)
+                .ok_or_else(|| {
+                    format!(
+                        "ending {} negative control frame {} is not in pairs",
+                        self.kind, self.control_frame
+                    )
+                })
+        }
+
+        /// Build a certification [`Recipe`] for regenerating all frames in `frames`.
+        pub fn recipe<'b>(&'b self, frames: &'b [u64]) -> Result<Recipe<'b>> {
+            let region = self.compare_region()?;
+            let recipe = Recipe {
+                name: self.kind,
+                tape: self.tape,
+                patches: self.patches,
+                frames,
+                region: Some(region),
+            };
+            recipe.validate()?;
+            Ok(recipe)
         }
 
         /// Check regenerated oracle bytes before allowing a native run.
@@ -253,7 +313,7 @@ mod ending_shared {
                 results.push(Value::Object(row));
             }
             let mut inputs = serde_json::Map::new();
-            for name in self.inputs {
+            for &name in self.inputs {
                 inputs.insert(name.into(), json!(sha256(&read(&root.join(name))?)));
             }
             let mut verdict = serde_json::Map::new();
@@ -288,7 +348,7 @@ mod ending_shared {
     pub(crate) mod test_contract {
         use super::*;
 
-        pub(crate) fn ok_comparisons<P: Frame>(ending: &Ending<P>) -> Value {
+        pub(crate) fn ok_comparisons<P: Frame>(ending: &Ending<'_, P>) -> Value {
             json!(
                 ending
                     .pairs
@@ -303,7 +363,7 @@ mod ending_shared {
         }
 
         pub(crate) fn assert_observations_contract<P: Frame>(
-            ending: &Ending<P>,
+            ending: &Ending<'_, P>,
             valid: impl Fn() -> Value,
             required_fields: &[&str],
             swap: (usize, usize),
@@ -337,7 +397,7 @@ mod ending_shared {
         }
 
         pub(crate) fn assert_comparisons_contract<P: Frame>(
-            ending: &Ending<P>,
+            ending: &Ending<'_, P>,
             negative: &Value,
             rmse_index: usize,
         ) {
@@ -383,7 +443,7 @@ mod ending_shared {
             );
         }
 
-        pub(crate) fn assert_negative_control_contract<P: Frame>(ending: &Ending<P>) {
+        pub(crate) fn assert_negative_control_contract<P: Frame>(ending: &Ending<'_, P>) {
             let valid = ok_comparisons(ending);
             for metric in [
                 Value::Null,

@@ -127,7 +127,7 @@ pub(super) fn resolve_oracle_dir(
     Ok(None)
 }
 
-fn check_plan<P: OracleFrame>(ending: &Ending<P>, count: usize) {
+fn check_plan<P: OracleFrame>(ending: &Ending<'static, P>, count: usize) {
     let raw = exchange(&json!({"operation": format!("ending-{}-plan", ending.kind)})).unwrap();
     let rows = raw["pairs"].as_array().unwrap();
     assert_eq!(rows.len(), count);
