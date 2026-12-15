@@ -5,8 +5,8 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::os::unix::ffi::OsStringExt;
-use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::symlink;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use psiv_native_verify::certification::GATE_BINARY_ENV;
@@ -17,16 +17,6 @@ use crate::cli::{
     BIN, setup_checkout_with_version, setup_fake_gate, setup_fake_godot, write_executable,
 };
 use crate::run_root_common::Checkout;
-
-fn copy_verifier_isolated(dir: &Path, rel: &str) -> PathBuf {
-    let dest = dir.join(rel);
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent).expect("create isolated bin dir");
-    }
-    fs::copy(BIN, &dest).expect("copy psiv-native-verify binary");
-    fs::set_permissions(&dest, fs::Permissions::from_mode(0o755)).expect("chmod isolated bin");
-    dest
-}
 
 fn host_path() -> OsString {
     std::env::var_os("PATH").unwrap_or_default()
@@ -78,7 +68,8 @@ fn cold_target_in_process_gate_ignores_path_decoy_with_native_verify_binary_set(
     let decoy_log = checkout.dir.join("path-decoy.log");
     let oracle_marker = checkout.dir.join("oracle-lock.marker");
 
-    let verifier = copy_verifier_isolated(&checkout.dir, "isolated-bin/psiv-native-verify");
+    let verifier = checkout.dir.join("isolated-bin/psiv-native-verify");
+    crate::cargo_artifacts::copy_verifier(&verifier);
     assert!(!verifier.parent().unwrap().join("psiv-gate").exists());
     assert!(!root.join("rust/target/debug/psiv-gate").exists());
     assert!(!root.join("rust/target/psiv-gate/debug/psiv-gate").exists());

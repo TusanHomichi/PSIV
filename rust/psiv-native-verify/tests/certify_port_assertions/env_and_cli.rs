@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -694,9 +693,7 @@ fn default_build_relinking_self_binary_still_hands_off_to_locked_capture() {
     // Linux reports the original /proc/self/exe path as deleted.
     let checkout = setup_checkout_with_version("certify-self-relink");
     let copied_bin = checkout.source.join("rust/target/debug/psiv-native-verify");
-    fs::create_dir_all(copied_bin.parent().unwrap()).unwrap();
-    fs::copy(BIN, &copied_bin).expect("copy psiv-native-verify binary");
-    fs::set_permissions(&copied_bin, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::cargo_artifacts::copy_verifier(&copied_bin);
 
     let gate_log = checkout.dir.join("gate.log");
     let lock_file = checkout.dir.join("heavy.lock");
