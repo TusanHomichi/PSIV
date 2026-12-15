@@ -102,6 +102,25 @@ impl MountedPack {
         }
         Ok(())
     }
+
+    /// Validates that `file_path` is an existing regular non-symlink file with
+    /// symlink-free ancestors, disjoint from this mounted pack.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `file_path` fails lexical, symlink, file-type, or
+    /// overlap checks.
+    pub fn validate_existing_regular_file(
+        &self,
+        file_path: &Path,
+        label: &str,
+        pack_label: &str,
+    ) -> Result<PathBuf, String> {
+        let (_, expected) = resolve_real_parent_and_leaf(file_path, label, false)?;
+        let (_, canonical) = inspect_non_symlink_leaf(&expected, file_path, label, false)?;
+        self.reject_overlap(&canonical, label, pack_label)?;
+        Ok(canonical)
+    }
 }
 
 /// Validated fresh non-existent file target directly inside a canonical,
@@ -265,6 +284,53 @@ impl PathBoundary {
         Ok((boundary, target))
     }
 
+    /// Validates and binds a pre-created, empty, private (`0700` on Unix),
+    /// non-symlink directory with symlink-free ancestors, disjoint from `pack`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error before any write if `dir` fails lexical, symlink, root,
+    /// directory, permission, overlap, or emptiness checks.
+    pub fn open_private_empty_dir(
+        pack: MountedPack,
+        dir: &Path,
+        dir_label: &str,
+        pack_label: &'static str,
+    ) -> Result<Self, String> {
+        let _ = validate_lexical_path(dir, dir_label, false)?;
+        let canonical = inspect_real_dir_no_symlinks(dir, dir_label)?;
+        if is_filesystem_root(&canonical) {
+            return Err(format!(
+                "{dir_label} must not be a filesystem root: {}",
+                canonical.display()
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let meta = fs::symlink_metadata(&canonical)
+                .map_err(|e| format!("cannot inspect {dir_label} {}: {e}", canonical.display()))?;
+            let mode = meta.permissions().mode() & 0o777;
+            if mode != 0o700 {
+                return Err(format!(
+                    "{dir_label} {} must be a private 0700 directory, got {mode:04o}",
+                    dir.display()
+                ));
+            }
+        }
+        pack.reject_overlap(&canonical, dir_label, pack_label)?;
+        let mut entries = fs::read_dir(&canonical)
+            .map_err(|e| format!("cannot read {dir_label} {}: {e}", canonical.display()))?;
+        if entries.next().is_some() {
+            return Err(format!("{dir_label} {} must be empty", canonical.display()));
+        }
+        Ok(Self {
+            pack,
+            dir: canonical,
+            pack_label,
+        })
+    }
+
     #[must_use]
     pub fn pack(&self) -> &MountedPack {
         &self.pack
@@ -418,11 +484,8 @@ impl PathBoundary {
         file_path: &Path,
         label: &str,
     ) -> Result<PathBuf, String> {
-        let (_, expected) = resolve_real_parent_and_leaf(file_path, label, false)?;
-        let (_, canonical) = inspect_non_symlink_leaf(&expected, file_path, label, false)?;
         self.pack
-            .reject_overlap(&canonical, label, self.pack_label)?;
-        Ok(canonical)
+            .validate_existing_regular_file(file_path, label, self.pack_label)
     }
 }
 
@@ -961,6 +1024,70 @@ mod tests {
                 .validate_fresh_canonical_child(&root.join("outside.png"), "shot")
                 .is_err()
         );
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn open_private_empty_dir_enforces_empty_private_non_overlapping_dir() {
+        let raw_root = unique_temp("private-empty-dir");
+        fs::create_dir_all(&raw_root).unwrap();
+        let root = fs::canonicalize(&raw_root).unwrap();
+        let pack_dir = root.join("pack");
+        let save_dir = root.join("saves");
+        let file_path = root.join("plain.sram");
+        fs::create_dir_all(&pack_dir).unwrap();
+        fs::create_dir_all(&save_dir).unwrap();
+        set_dir_private_mode(&save_dir).unwrap();
+        fs::write(&file_path, b"sram").unwrap();
+
+        let pack = MountedPack::open(&pack_dir, "pack").unwrap();
+        let canonical_save = fs::canonicalize(&save_dir).unwrap();
+
+        let bound =
+            PathBoundary::open_private_empty_dir(pack.clone(), &save_dir, "save dir", "pack")
+                .unwrap();
+        assert_eq!(bound.dir(), canonical_save.as_path());
+
+        // Overlapping pack, missing dir, plain file, and non-empty dir are refused.
+        assert!(
+            PathBoundary::open_private_empty_dir(pack.clone(), &pack_dir, "save dir", "pack")
+                .is_err()
+        );
+        assert!(
+            PathBoundary::open_private_empty_dir(
+                pack.clone(),
+                &root.join("missing"),
+                "save dir",
+                "pack"
+            )
+            .is_err()
+        );
+        assert!(
+            PathBoundary::open_private_empty_dir(pack.clone(), &file_path, "save dir", "pack")
+                .is_err()
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{PermissionsExt, symlink};
+            fs::set_permissions(&save_dir, fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(
+                PathBoundary::open_private_empty_dir(pack.clone(), &save_dir, "save dir", "pack")
+                    .is_err()
+            );
+            set_dir_private_mode(&save_dir).unwrap();
+
+            let link_dir = root.join("save-link");
+            symlink(&save_dir, &link_dir).unwrap();
+            assert!(
+                PathBoundary::open_private_empty_dir(pack.clone(), &link_dir, "save dir", "pack")
+                    .is_err()
+            );
+        }
+
+        fs::write(save_dir.join("sentinel.sram"), b"keep").unwrap();
+        assert!(PathBoundary::open_private_empty_dir(pack, &save_dir, "save dir", "pack").is_err());
 
         fs::remove_dir_all(&root).unwrap();
     }
