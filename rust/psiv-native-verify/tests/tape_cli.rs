@@ -143,7 +143,7 @@ fn the_cpu_host_requires_an_explicit_backend_and_survives_the_worker_handoff() {
     ] {
         assert!(parse(rejected).is_err(), "{rejected:?}");
     }
-    let base = ["--backend=bevy", "--bevy-host=bin/cpu host"];
+    let base = ["--backend=bevy", "--bevy-host=bin//cpu host"];
     for rejected in [
         "--library=fake",
         "--xvfb-run-bin=x",
@@ -177,6 +177,14 @@ fn the_cpu_host_requires_an_explicit_backend_and_survives_the_worker_handoff() {
     expected.root = Some(root);
     expected.internal_held_replay = true;
     assert_eq!(*worker, expected);
-    let absolute = std::env::current_dir().unwrap().join("bin/cpu host");
-    assert!(argv.iter().any(|arg| arg == absolute.as_os_str()));
+    // Absolute paths normalize repeated and platform-specific separators.
+    let host = argv
+        .windows(2)
+        .find(|pair| pair[0] == "--bevy-host")
+        .expect("worker host flag");
+    let absolute = std::env::current_dir()
+        .unwrap()
+        .join("bin")
+        .join("cpu host");
+    assert_eq!(std::path::Path::new(&host[1]), absolute);
 }
