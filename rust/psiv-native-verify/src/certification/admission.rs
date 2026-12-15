@@ -258,6 +258,27 @@ pub fn query_heavy_lock_path(gate: &GateAdmission, root: &Path) -> Result<PathBu
     }
 }
 
+/// Verify the real reservation before either internal replay creates files.
+#[cfg(target_os = "linux")]
+pub(crate) fn verify_godot_handoff(
+    gate_bin: Option<&Path>,
+    root: &Path,
+    env: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    use psiv_gate::reservation::{Request, Reservation};
+
+    let gate = resolve_gate_admission(gate_bin, env)?;
+    let path = query_heavy_lock_path(&gate, root)?;
+    Reservation::verify_inherited(
+        &path,
+        Request {
+            class: "godot",
+            slots: 1,
+            priority: false,
+        },
+    )
+}
+
 pub(crate) fn is_heavy_lock_already_held(
     gate: &GateAdmission,
     root: &Path,

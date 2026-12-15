@@ -6,7 +6,7 @@
 //! and summary output matching `tools/verify_native_tape.py`.
 
 use std::fs;
-use std::io::{self, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::certification::admission::{
@@ -31,10 +31,10 @@ const EXIT_REFUSED: u8 = 2;
 const EXIT_INTERRUPTED: u8 = 130;
 
 fn refuse(message: &str) -> u8 {
-    let mut err = io::stderr().lock();
+    let mut err = crate::output::stderr();
     let _ = writeln!(err, "psiv-native-verify tape: {message}");
     let _ = err.flush();
-    EXIT_REFUSED
+    stopped_signal().map_or(EXIT_REFUSED, signal_exit_code)
 }
 
 struct ResolvedTapeBackends {
@@ -151,26 +151,6 @@ fn run_outer(args: &TapeArgs, handoff: HandoffMode) -> u8 {
     }
 }
 
-#[cfg(target_os = "linux")]
-fn verify_handoff(
-    args: &TapeArgs,
-    root: &Path,
-    env: &std::collections::BTreeMap<String, String>,
-) -> Result<(), String> {
-    use psiv_gate::reservation::{Request, Reservation};
-
-    let gate = resolve_gate_admission(args.gate_bin.as_deref(), env)?;
-    let path = crate::certification::admission::query_heavy_lock_path(&gate, root)?;
-    Reservation::verify_inherited(
-        &path,
-        Request {
-            class: "godot",
-            slots: 1,
-            priority: false,
-        },
-    )
-}
-
 fn run_locked_replay(args: &TapeArgs) -> u8 {
     let cancel = match install_supervision() {
         Ok(flag) => flag,
@@ -197,7 +177,9 @@ fn run_locked_replay(args: &TapeArgs) -> u8 {
         Err(error) => return refuse(&error),
     };
     #[cfg(target_os = "linux")]
-    if let Err(error) = verify_handoff(args, &root, &env) {
+    if let Err(error) =
+        crate::certification::admission::verify_godot_handoff(args.gate_bin.as_deref(), &root, &env)
+    {
         return stopped_signal().map_or_else(|| refuse(&error), signal_exit_code);
     }
     let godot_env = GodotEnv::from_process();
@@ -247,7 +229,10 @@ fn run_locked_replay(args: &TapeArgs) -> u8 {
             if let Some(sig) = stop_sig.or_else(stopped_signal) {
                 outcome.receipt.interrupt(format_stop_signal(sig));
                 if let Err(error) = super::evidence::write_receipt(&args.out, &outcome.receipt) {
-                    let _ = writeln!(io::stderr(), "cannot record tape interruption: {error}");
+                    let _ = writeln!(
+                        crate::output::stderr(),
+                        "cannot record tape interruption: {error}"
+                    );
                 }
                 let _ = writeln!(
                     out,
@@ -273,7 +258,7 @@ fn run_locked_replay(args: &TapeArgs) -> u8 {
         }
         Err(TapeError::Runtime(message)) => {
             if let Some(sig) = stop_sig {
-                let mut err = io::stderr().lock();
+                let mut err = crate::output::stderr();
                 let _ = writeln!(
                     err,
                     "psiv-native-verify tape: {} ({message})",
@@ -285,13 +270,13 @@ fn run_locked_replay(args: &TapeArgs) -> u8 {
             let mut out = crate::output::stdout();
             let _ = writeln!(out, "native tape: {message}");
             let _ = out.flush();
-            EXIT_FAIL
+            stopped_signal().map_or(EXIT_FAIL, signal_exit_code)
         }
         Err(TapeError::Interrupted(message)) => {
             let mut out = crate::output::stdout();
             let _ = writeln!(out, "native tape: {message}");
             let _ = out.flush();
-            match stop_sig {
+            match stop_sig.or_else(stopped_signal) {
                 Some(sig) => signal_exit_code(sig),
                 None => EXIT_INTERRUPTED,
             }
@@ -304,7 +289,7 @@ pub fn run_tape(args: &[String], handoff: HandoffMode) -> u8 {
     let action = match parse_tape_args(args) {
         Ok(action) => action,
         Err(error) => {
-            let mut err = io::stderr().lock();
+            let mut err = crate::output::stderr();
             let _ = writeln!(err, "psiv-native-verify tape: {error}");
             let _ = writeln!(err, "{TAPE_USAGE}");
             let _ = err.flush();

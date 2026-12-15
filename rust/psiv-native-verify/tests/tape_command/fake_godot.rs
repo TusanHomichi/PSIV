@@ -16,51 +16,25 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
 use psiv_native_verify::sha256;
 use serde_json::{Map, Value, json};
 
-use crate::{LAUNCH_TIMEOUT, TEST_GODOT_VERSION, wait_for_file_ready, write_executable};
+use crate::replay::godot::{
+    self, flag_value, map_library, non_empty_env, signal_godot_ready, spawn_orphan_if_requested,
+};
+use crate::replay::readiness::signal_ready_fifo;
 
 const HELPER_ENV: &str = "FAKE_GODOT_HELPER";
 const ARGV_ENV: &str = "FAKE_GODOT_ARGV";
 
-pub(crate) fn sh_single_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\"'\"'"))
-}
-
 pub(crate) fn write_fake_godot_stub(path: &Path, version_suffix: &str, preamble: &str) -> PathBuf {
-    let self_exe = std::env::current_exe().expect("current test executable");
-    let self_exe_q = sh_single_quote(&self_exe.to_string_lossy());
-    let version_line = format!("{TEST_GODOT_VERSION}.stable.official.{version_suffix}");
-    let version_q = sh_single_quote(&version_line);
-    let script = format!(
-        "#!/bin/sh\n\
-         set -eu\n\
-         if [ \"$#\" -eq 1 ] && [ \"$1\" = '--version' ]; then\n\
-           printf '%s\\n' {version_q}\n\
-           exit 0\n\
-         fi\n\
-         {preamble}\n\
-         sep=\"$(printf '\\037')\"\n\
-         joined=\"$0\"\n\
-         for arg in \"$@\"; do\n\
-           joined=\"${{joined}}${{sep}}${{arg}}\"\n\
-         done\n\
-         if [ \"${{FAKE_STUBBORN:-0}}\" = '1' ]; then\n\
-           trap '' TERM INT HUP\n\
-         fi\n\
-         export {HELPER_ENV}='1'\n\
-         export {ARGV_ENV}=\"$joined\"\n\
-         exec {self_exe_q} --exact fake_godot_helper --nocapture >/dev/null\n"
-    );
-    write_executable(path, &script);
-    path.to_path_buf()
+    godot::write_fake_godot_stub(path, version_suffix, preamble, HELPER_ENV, ARGV_ENV)
 }
 
 /// Inert synthetic Godot executable backed by the compiled test binary.
@@ -75,13 +49,7 @@ pub(crate) fn run_fake_godot_helper_if_requested() {
     }
 
     let argv = decode_argv();
-    let holder = resolve_map_target(&argv).map(|target| MappedLibraryHolder::spawn(&target));
-
-    if let Some(holder_pid_file) = non_empty_env("FAKE_HOLDER_PID_FILE")
-        && let Some(active) = holder.as_ref()
-    {
-        write_atomic(Path::new(&holder_pid_file), &format!("{}\n", active.pid()));
-    }
+    let holder = map_library(&argv);
 
     if let Some(godot_log) = flag_value(&argv, "--log-file") {
         let log_text = std::env::var("FAKE_GODOT_LOG_TEXT").unwrap_or_default();
@@ -170,24 +138,7 @@ pub(crate) fn run_fake_godot_helper_if_requested() {
         write_report(obs_results, cp_results, snap_bytes.len());
     }
 
-    if let Some(orphan_cmd) = non_empty_env("FAKE_ORPHAN_CMD") {
-        let status = Command::new("/bin/sh")
-            .args(["-c", &orphan_cmd])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .expect("spawn detached orphan snippet");
-        assert!(status.success(), "orphan spawn snippet failed: {status}");
-        if let Some(orphan_pid_file) = non_empty_env("FAKE_ORPHAN_PID_FILE") {
-            let path = PathBuf::from(orphan_pid_file);
-            assert!(
-                wait_for_file_ready(&path, LAUNCH_TIMEOUT),
-                "detached orphan pid file never appeared: {}",
-                path.display()
-            );
-        }
-    }
+    spawn_orphan_if_requested();
 
     let grandchild = non_empty_env("FAKE_GRAND_PID_FILE").map(|grand_pid_file| {
         let path = PathBuf::from(grand_pid_file);
@@ -200,13 +151,7 @@ pub(crate) fn run_fake_godot_helper_if_requested() {
         child
     });
 
-    let self_pid_line = format!("{}\n", std::process::id());
-    if let Some(ready_file) = non_empty_env("FAKE_READY_FILE") {
-        write_atomic(Path::new(&ready_file), &self_pid_line);
-    }
-    if let Some(ready_fifo) = non_empty_env("FAKE_READY_FIFO") {
-        signal_ready_fifo(Path::new(&ready_fifo), &self_pid_line);
-    }
+    signal_godot_ready();
 
     if let Some(mut child) = grandchild {
         child.wait().expect("wait for grandchild");
@@ -237,116 +182,6 @@ pub(crate) fn run_fake_godot_helper_if_requested() {
     std::process::exit(exit_code);
 }
 
-struct MappedLibraryHolder {
-    child: Option<Child>,
-    keepalive: Option<ChildStdin>,
-}
-
-impl MappedLibraryHolder {
-    fn spawn(target: &Path) -> Self {
-        use std::os::unix::process::CommandExt;
-
-        let mut cmd = Command::new(target);
-        // Nix supplies /bin/sh as BusyBox. Select the shell applet while
-        // keeping the actual mapped filename under the private run root.
-        cmd.arg0("sh");
-        cmd.args(["-c", "printf 'mapped\\n'; IFS= read -r _ || true"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        let mut child = spawn_retrying_etxtbsy(&mut cmd)
-            .unwrap_or_else(|err| panic!("spawn synthetic extension {}: {err}", target.display()));
-        let keepalive = child.stdin.take().expect("piped holder stdin");
-        let stdout = child.stdout.take().expect("piped holder stdout");
-        let mut line = String::new();
-        BufReader::new(stdout)
-            .read_line(&mut line)
-            .unwrap_or_else(|err| panic!("read holder readiness from {}: {err}", target.display()));
-        assert_eq!(
-            line,
-            "mapped\n",
-            "synthetic extension {} exited before signaling mapped readiness",
-            target.display()
-        );
-        Self {
-            child: Some(child),
-            keepalive: Some(keepalive),
-        }
-    }
-
-    fn pid(&self) -> u32 {
-        self.child.as_ref().expect("active holder child").id()
-    }
-
-    fn close(&mut self) {
-        drop(self.keepalive.take());
-        if let Some(mut child) = self.child.take() {
-            let _ = child.wait();
-        }
-    }
-}
-
-impl Drop for MappedLibraryHolder {
-    fn drop(&mut self) {
-        self.close();
-    }
-}
-
-fn spawn_retrying_etxtbsy(cmd: &mut Command) -> io::Result<Child> {
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        match cmd.spawn() {
-            Ok(child) => return Ok(child),
-            Err(error)
-                if error.kind() == io::ErrorKind::ExecutableFileBusy
-                    && Instant::now() < deadline =>
-            {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(error) => return Err(error),
-        }
-    }
-}
-
-fn flag_value<'a>(argv: &'a [String], flag: &str) -> Option<&'a str> {
-    argv.get(1..)
-        .unwrap_or_default()
-        .windows(2)
-        .find(|pair| pair[0] == flag)
-        .map(|pair| pair[1].as_str())
-}
-
-fn resolve_map_target(argv: &[String]) -> Option<PathBuf> {
-    let mode = std::env::var("FAKE_MAP_MODE").unwrap_or_else(|_| "run_root".to_owned());
-    match mode.as_str() {
-        "run_root" => {
-            let project = flag_value(argv, "--path")?;
-            let root = Path::new(project).parent()?;
-            Some(root.join("rust/target/debug/libpsiv_godot.so"))
-        }
-        "checkout" => {
-            let lib = std::env::var_os("FAKE_CHECKOUT_LIB")
-                .expect("FAKE_CHECKOUT_LIB required when FAKE_MAP_MODE=checkout");
-            Some(PathBuf::from(lib))
-        }
-        "none" => None,
-        other => panic!("unknown FAKE_MAP_MODE: {other}"),
-    }
-}
-
-fn signal_ready_fifo(path: &Path, payload: &str) {
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .open(path)
-        .unwrap_or_else(|err| panic!("open ready fifo {}: {err}", path.display()));
-    file.write_all(payload.as_bytes())
-        .unwrap_or_else(|err| panic!("write ready fifo {}: {err}", path.display()));
-}
-
-fn non_empty_env(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty())
-}
-
 fn decode_argv() -> Vec<String> {
     let Some(raw) = std::env::var_os(ARGV_ENV) else {
         return Vec::new();
@@ -355,14 +190,6 @@ fn decode_argv() -> Vec<String> {
         .split(|&b| b == 0x1f)
         .map(|slice| String::from_utf8_lossy(slice).into_owned())
         .collect()
-}
-
-fn write_atomic(path: &Path, text: &str) {
-    let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(".tmp");
-    let tmp_path = PathBuf::from(tmp);
-    fs::write(&tmp_path, text).expect("write atomic temp file");
-    fs::rename(&tmp_path, path).expect("rename atomic temp file");
 }
 
 fn spawn_sh_sleeper(pid_file: &Path, trap_prefix: &str) -> (Child, u32) {

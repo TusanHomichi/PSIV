@@ -313,8 +313,21 @@ pub const EXEMPT: &[Exempt] = &[
     ),
     // Scripts and test modules the test writes and names in captured output.
     ("tests/test_certify.py", Some(&["fake_xvfb.py"])),
+    // The test rejects this chapter ID before resolving any save path.
+    (
+        "rust/psiv-native-verify/tests/route_command/unit_and_receipts.rs",
+        Some(&["../escape"]),
+    ),
     // Scratch files a test or tool writes into its own output directory.
     ("tests/test_player_abilities.py", Some(&["ledger.md"])),
+    (
+        "rust/psiv-native-verify/src/route/runner.rs",
+        Some(&["summary.md"]),
+    ),
+    (
+        "rust/psiv-native-verify/tests/route_command/cli_and_replay.rs",
+        Some(&["summary.md"]),
+    ),
     ("tools/verify_native_route.py", Some(&["summary.md"])),
     ("docs/campaign/CAMPAIGN_RUNNER.md", Some(&["summary.md"])),
     // The house blocks' source files, in FieldmouseWorks/burrow.

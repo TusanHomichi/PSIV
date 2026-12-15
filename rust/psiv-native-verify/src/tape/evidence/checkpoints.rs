@@ -2,7 +2,6 @@
 //! `psiv-native-verify`'s frame-addressed observation contract.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -261,23 +260,7 @@ pub fn observations_passed(
         && crate::receipt(&wanted, report, observation_dir).is_ok()
 }
 
-// Never wait for a pipe while the capture reservation is held.
 fn read_declarations(path: &Path, kind: &str) -> Result<String, EvidenceError> {
-    let meta = fs::symlink_metadata(path).map_err(|error| {
-        EvidenceError::new(format!("cannot inspect {}: {error}", path.display()))
-    })?;
-    if meta.file_type().is_symlink() {
-        return Err(EvidenceError::new(format!(
-            "refusing symbolic link {kind} file {}",
-            path.display()
-        )));
-    }
-    if !meta.is_file() {
-        return Err(EvidenceError::new(format!(
-            "{kind} file {} is not a regular file",
-            path.display()
-        )));
-    }
-    fs::read_to_string(path)
+    String::from_utf8(super::read_input(path, kind)?)
         .map_err(|error| EvidenceError::new(format!("cannot read {}: {error}", path.display())))
 }

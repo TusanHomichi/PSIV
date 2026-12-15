@@ -385,6 +385,15 @@ extension-build paragraph below measures the plain debug build at 90 frames/s;
 the release build replayed the full 84-chapter route at 730 frames/s, 8,575.7 s
 for 6,260,544 frames). The flag reaches `--continue-probes` too.
 
+On Linux, `psiv-native-verify route` also accepts these replay commands.
+Give it a fresh `--out` directory for each comparison. It checks the entire
+tape length against the report even for a prefix, then compares each selected
+chapter's snapshot hash with the save verified before launch. A missing
+postflight tape hash is recorded as `null` and fails the run. The separate
+`--continue-probes` mode verifies that each probe starts from its selected
+save and consumes zero frames. It refuses input drops, observations and
+memory sampling, which require the continuous replay.
+
 ```bash
 # Once, in the worktree that will replay: an extension that replays at about
 # 1,000 frames/s. Its peak (5.6 GB) makes it exclusive. The variable sets the

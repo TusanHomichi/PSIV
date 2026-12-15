@@ -167,11 +167,18 @@ impl TapeReceipt {
         (before.sha256 == *digest && after.sha256 == *digest).then_some(digest.as_str())
     }
 
+    /// Only attest to the pack when the launch snapshot and both input
+    /// observations identify the same manifest.
+    pub(crate) fn verified_pack_digest(&self) -> Option<&str> {
+        let digest = self.run_root.pack_sha256.as_deref()?;
+        (!self.launch_pack_unverified
+            && self.pack_manifest_sha256_before == digest
+            && self.pack_manifest_sha256.as_deref() == Some(digest))
+        .then_some(digest)
+    }
+
     fn identities_match(&self) -> bool {
-        if self.verified_library_digest().is_none()
-            || self.launch_pack_unverified
-            || self.run_root.pack_sha256.as_ref() != Some(&self.pack_manifest_sha256_before)
-        {
+        if self.verified_library_digest().is_none() || self.verified_pack_digest().is_none() {
             return false;
         }
         let (Some(source), Some(pack_manifest_sha256), Some(tape_sha256)) = (

@@ -8,6 +8,9 @@
 //! synthetic `libpsiv_godot.so` and having the direct Rust fake-Godot helper
 //! own a process executing that snapshotted binary while blocked on a pipe.
 
+#[path = "../support/replay/mod.rs"]
+mod replay;
+
 #[expect(dead_code, reason = "shared hermetic run-root test fixture")]
 #[path = "../run_root_common/mod.rs"]
 mod run_root_common;
@@ -23,75 +26,21 @@ mod signal_helpers;
 mod signals;
 
 use std::fs;
-use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
-use std::process::Child;
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
-use psiv_native_verify::godot::VERSION_FILE;
 use psiv_native_verify::native_rss;
 use psiv_native_verify::run_root::sha256_file;
 use serde_json::{Value, json};
 
 use crate::fake_godot::setup_fake_godot;
+use crate::replay::readiness::ReadyFifo;
+use crate::replay::{LAUNCH_TIMEOUT, recording_gate, setup_fake_xvfb_run};
 use crate::run_root_common::Checkout;
+use crate::signal_helpers::{BIN, write_executable};
 
-pub(crate) const BIN: &str = env!("CARGO_BIN_EXE_psiv-native-verify");
-pub(crate) const TEST_GODOT_VERSION: &str = "4.7.1";
 pub(crate) const EVERY: i64 = 2500;
-pub(crate) const LAUNCH_TIMEOUT: Duration = Duration::from_secs(30);
-
-pub(crate) fn write_executable(path: &Path, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).expect("create executable parent dir");
-    }
-    fs::write(path, body).expect("write executable script");
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod +x");
-}
-
-/// Log the admission request but exercise real locks and ancestor evidence,
-/// including in tests that use an explicit helper binary.
-fn recording_gate(dir: &Path, log: &Path, lock: &Path) -> PathBuf {
-    let gate = signal_helpers::setup_real_gate_wrapper(dir);
-    let bin = dir.join("bin/record-gate");
-    write_executable(
-        &bin,
-        &format!(
-            "#!/bin/sh\nset -eu\n\
-             printf '%s\\n' \"$*\" >> '{log}'\n\
-             if [ \"${{PSIV_HEAVY_LOCK_HELD:-}}\" = '{lock}' ]; then\n\
-               printf 'NESTED %s\\n' \"${{PSIV_HEAVY_LOCK_CLASS:-}}\" >> '{log}'\n\
-             fi\n\
-             export PSIV_HEAVY_LOCK='{lock}'\n\
-             exec '{gate}' \"$@\"\n",
-            log = log.display(),
-            lock = lock.display(),
-            gate = gate.display(),
-        ),
-    );
-    bin
-}
-
-pub(crate) fn setup_fake_xvfb_run(dir: &Path, log_file: &Path) -> PathBuf {
-    let bin = dir.join("bin/fake-xvfb-run");
-    write_executable(
-        &bin,
-        &format!(
-            "#!/bin/sh\n\
-             set -eu\n\
-             printf '%s\\n' \"$*\" >> '{log}'\n\
-             if [ \"${{1:-}}\" = '-a' ]; then\n\
-               shift\n\
-             fi\n\
-             export DISPLAY=':99'\n\
-             \"$@\"\n",
-            log = log_file.display()
-        ),
-    );
-    bin
-}
 
 pub(crate) struct TapeFixture {
     pub checkout: Checkout,
@@ -120,38 +69,9 @@ impl TapeFixture {
 
     pub fn new(label: &str) -> Self {
         let checkout = Checkout::new(label);
-        fs::copy("/bin/sh", &checkout.library).expect("stage synthetic extension executable");
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&checkout.library, fs::Permissions::from_mode(0o755))
-                .expect("chmod +x synthetic extension");
-        }
+        replay::stage_extension(&checkout);
         let library_sha256 = sha256_file(&checkout.library).expect("hash synthetic extension");
-        fs::write(
-            checkout.source.join(VERSION_FILE),
-            format!("{TEST_GODOT_VERSION}\n"),
-        )
-        .expect("write .godot-version");
-        fs::create_dir_all(checkout.source.join("rust")).expect("create rust dir");
-        fs::write(checkout.source.join("rust/Cargo.toml"), "[workspace]\n")
-            .expect("write Cargo.toml");
-        fs::create_dir_all(checkout.source.join("tools/native")).expect("create tools/native");
-        fs::write(
-            checkout.source.join("tools/native/native_tape.gd"),
-            "# synthetic driver\n",
-        )
-        .expect("write native_tape.gd");
-        checkout.git(&["config", "user.name", "Test User"]);
-        checkout.git(&["config", "user.email", "test@example.invalid"]);
-        checkout.git(&[
-            "add",
-            ".godot-version",
-            "godot/project.godot",
-            "godot/psiv.gdextension",
-            "rust/Cargo.toml",
-            "tools/native/native_tape.gd",
-        ]);
-        checkout.git(&["commit", "-qm", "base"]);
+        replay::commit_replay_files(&checkout, "base");
 
         let gate_log = checkout.dir.join("gate.log");
         let lock_file = checkout.dir.join("heavy.lock");
@@ -191,19 +111,7 @@ impl TapeFixture {
 
     /// The test itself is the supervisor for a direct worker invocation.
     pub fn hold(&self, class: &str) -> psiv_gate::reservation::Reservation {
-        use psiv_gate::reservation::{Request, Reservation};
-        let grant = Reservation::obtain_for_grant(
-            &self.lock_file,
-            Request {
-                class,
-                slots: 1,
-                priority: false,
-            },
-            false,
-        )
-        .expect("obtain real isolated test reservation");
-        assert!(!grant.is_nested());
-        grant
+        replay::hold(&self.lock_file, class)
     }
 
     pub fn base_command(&self) -> Command {
@@ -317,205 +225,6 @@ pub(crate) fn synthetic_bracket(start_static: f64, end_static: f64) -> Value {
         "start": synthetic_probe(start_static, 2800, 150.0),
         "end": synthetic_probe(end_static, 2800, 150.0),
     })
-}
-
-/// Pre-opened `O_RDWR | O_NONBLOCK` named pipe for event-based readiness
-/// signaling between test harnesses and child processes without polling loops.
-pub(crate) struct ReadyFifo {
-    path: PathBuf,
-    fd: OwnedFd,
-}
-
-impl ReadyFifo {
-    pub fn create(path: PathBuf) -> Self {
-        use rustix::fs::{CWD, Mode, OFlags, mkfifoat, open};
-        mkfifoat(CWD, &path, Mode::RUSR | Mode::WUSR)
-            .unwrap_or_else(|err| panic!("mkfifoat {}: {err}", path.display()));
-        let fd = open(
-            &path,
-            OFlags::RDWR | OFlags::NONBLOCK | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .unwrap_or_else(|err| panic!("open ready fifo {}: {err}", path.display()));
-        Self { path, fd }
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    pub fn write_line(&self, line: &str) {
-        use rustix::io::{Errno, write};
-        let payload = format!("{line}\n");
-        let bytes = payload.as_bytes();
-        let mut written = 0;
-        while written < bytes.len() {
-            match write(&self.fd, &bytes[written..]) {
-                Ok(n) => written += n,
-                Err(err) if err == Errno::INTR => continue,
-                Err(err) => panic!("write ready fifo {}: {err}", self.path.display()),
-            }
-        }
-    }
-
-    pub fn wait_line_until_wake(
-        &self,
-        wake_fd: BorrowedFd<'_>,
-        timeout: Duration,
-    ) -> Result<String, String> {
-        use rustix::event::{PollFd, PollFlags, Timespec, poll};
-        use rustix::io::{Errno, read};
-
-        let deadline = Instant::now() + timeout;
-        let mut buf = Vec::new();
-        let mut chunk = [0u8; 256];
-        loop {
-            if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
-                return Ok(String::from_utf8_lossy(&buf[..pos]).trim().to_owned());
-            }
-            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                return Err(format!(
-                    "timed out after {timeout:?} waiting for {}",
-                    self.path.display()
-                ));
-            };
-            let wait = Timespec::try_from(remaining)
-                .map_err(|err| format!("invalid poll timeout: {err}"))?;
-            let mut fds = [
-                PollFd::from_borrowed_fd(self.fd.as_fd(), PollFlags::IN),
-                PollFd::from_borrowed_fd(wake_fd, PollFlags::empty()),
-            ];
-            match poll(&mut fds, Some(&wait)) {
-                Err(err) if err == Errno::INTR => continue,
-                Err(err) => {
-                    return Err(format!(
-                        "poll failed waiting for {}: {err}",
-                        self.path.display()
-                    ));
-                }
-                Ok(0) => continue,
-                Ok(_) => {}
-            }
-            if fds[0].revents().contains(PollFlags::IN) {
-                loop {
-                    match read(&self.fd, &mut chunk[..]) {
-                        Ok(0) => break,
-                        Ok(n) => {
-                            buf.extend_from_slice(&chunk[..n]);
-                            if buf.contains(&b'\n') {
-                                break;
-                            }
-                        }
-                        Err(err)
-                            if err == Errno::INTR
-                                || err == Errno::AGAIN
-                                || err == Errno::WOULDBLOCK =>
-                        {
-                            break;
-                        }
-                        Err(err) => {
-                            return Err(format!("read failed on {}: {err}", self.path.display()));
-                        }
-                    }
-                }
-                if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
-                    return Ok(String::from_utf8_lossy(&buf[..pos]).trim().to_owned());
-                }
-            }
-            if !fds[1].revents().is_empty() {
-                return Err(format!(
-                    "stopped waiting for {} before readiness arrived",
-                    self.path.display()
-                ));
-            }
-        }
-    }
-
-    pub fn wait_line_or_child_exit(
-        &self,
-        child: &mut Child,
-        timeout: Duration,
-    ) -> Result<String, String> {
-        // Poll for a hangup without consuming the child's diagnostics. Reading
-        // either stream to EOF here could block on a grandchild holding it open.
-        let stderr = child.stderr.as_ref().expect("piped stderr for readiness");
-        self.wait_line_until_wake(stderr.as_fd(), timeout)
-            .map_err(|why| format!("{why} (child status {:?})", child.try_wait()))
-    }
-}
-
-pub(crate) fn wait_exited_briefly(
-    child: &mut Child,
-    limit: Duration,
-) -> Option<std::process::ExitStatus> {
-    let deadline = Instant::now() + limit;
-    loop {
-        if let Ok(Some(status)) = child.try_wait() {
-            return Some(status);
-        }
-        if Instant::now() >= deadline {
-            return None;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
-
-pub(crate) fn wait_for_file_ready(path: &Path, limit: Duration) -> bool {
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
-    use rustix::io::{Errno, read};
-
-    if path.is_file() {
-        return true;
-    }
-    let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) else {
-        return false;
-    };
-    let inotify_fd = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC)
-        .expect("inotify_init1 for file readiness");
-    inotify::add_watch(
-        &inotify_fd,
-        parent,
-        WatchFlags::CREATE | WatchFlags::MOVED_TO,
-    )
-    .unwrap_or_else(|err| panic!("inotify_add_watch {}: {err}", parent.display()));
-    if path.is_file() {
-        return true;
-    }
-
-    let deadline = Instant::now() + limit;
-    let mut buf = [0u8; 4096];
-    loop {
-        if path.is_file() {
-            return true;
-        }
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            return path.is_file();
-        };
-        let Ok(wait) = Timespec::try_from(remaining) else {
-            return path.is_file();
-        };
-        let mut fds = [PollFd::from_borrowed_fd(inotify_fd.as_fd(), PollFlags::IN)];
-        match poll(&mut fds, Some(&wait)) {
-            Err(err) if err == Errno::INTR => continue,
-            Err(err) => panic!("poll inotify {}: {err}", path.display()),
-            Ok(0) => continue,
-            Ok(_) => loop {
-                match read(&inotify_fd, &mut buf[..]) {
-                    Ok(0) => break,
-                    Ok(_) => continue,
-                    Err(err)
-                        if err == Errno::INTR
-                            || err == Errno::AGAIN
-                            || err == Errno::WOULDBLOCK =>
-                    {
-                        break;
-                    }
-                    Err(err) => panic!("read inotify {}: {err}", path.display()),
-                }
-            },
-        }
-    }
 }
 
 pub(crate) fn wait_for_pid_gone(pid: u32, limit: Duration) -> bool {

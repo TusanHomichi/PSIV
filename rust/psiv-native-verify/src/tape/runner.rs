@@ -699,17 +699,12 @@ fn publish(
     receipt: &mut TapeReceipt,
     stopped: impl Fn() -> Option<String>,
 ) -> Result<PathBuf, TapeError> {
-    if let Some(reason) = stopped() {
-        receipt.interrupt(reason);
-    }
-    let path = write_receipt(out, receipt).map_err(|e| TapeError::Runtime(e.to_string()))?;
-    if receipt.interrupted.is_none()
-        && let Some(reason) = stopped()
-    {
-        receipt.interrupt(reason);
-        write_receipt(out, receipt).map_err(|e| TapeError::Runtime(e.to_string()))?;
-    }
-    Ok(path)
+    crate::certification::provenance::publish_cancellable(
+        receipt,
+        stopped,
+        TapeReceipt::interrupt,
+        |current| write_receipt(out, current).map_err(|e| TapeError::Runtime(e.to_string())),
+    )
 }
 
 pub(crate) fn resolve_regular_input(path: &Path, label: &str) -> Result<PathBuf, TapeError> {

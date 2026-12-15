@@ -318,3 +318,44 @@ pub fn write_receipt(receipt_dir: &Path, receipt: &CertifyReceipt) -> Result<Pat
     let payload = receipt.to_pretty_json_line()?;
     write_json_atomic(receipt_dir, "certify.json", &payload)
 }
+
+/// Preserve a stop that lands while an otherwise successful receipt is being
+/// serialized or flushed. The writer must replace the first file atomically.
+pub(crate) fn publish_cancellable<T, R, E>(
+    report: &mut T,
+    stopped: impl Fn() -> Option<String>,
+    interrupt: fn(&mut T, String),
+    write: impl Fn(&T) -> Result<R, E>,
+) -> Result<R, E> {
+    if let Some(reason) = stopped() {
+        interrupt(report, reason);
+        return write(report);
+    }
+    let published = write(report)?;
+    if let Some(reason) = stopped() {
+        interrupt(report, reason);
+        return write(report);
+    }
+    Ok(published)
+}
+
+#[test]
+fn cancellation_during_publication_replaces_the_successful_verdict() {
+    use std::cell::Cell;
+    let saving = Cell::new(false);
+    let writes = Cell::new(0);
+    let mut passing = true;
+    let published = publish_cancellable(
+        &mut passing,
+        || saving.get().then(|| "cancelled".to_owned()),
+        |pass, _| *pass = false,
+        |pass| {
+            writes.set(writes.get() + 1);
+            saving.set(true);
+            Ok::<_, ()>(*pass)
+        },
+    )
+    .unwrap();
+    assert_eq!(writes.get(), 2);
+    assert!(!passing && !published);
+}
