@@ -466,12 +466,27 @@ fn continue_resave_controls_under_lavapipe() {
 
     // Populate all 40 rows of a separate synthetic save before boot. Confirm
     // the last item is visible, then leave the menu and save into slot 3.
-    let mut save = RetailSlot::from_bytes(&src0.bytes, 0)
-        .unwrap()
-        .decode()
-        .unwrap();
+    let source = RetailSlot::from_bytes(&src0.bytes, 0).unwrap();
+    let mut save = source.decode().unwrap();
+    let with_inventory = |save: &RetailSave| {
+        RetailSlot::encode(save, 0)
+            .unwrap()
+            .with_dungeon_exit(
+                source
+                    .dungeon_exit()
+                    .expect("native writer records an exit"),
+            )
+            .with_saved_party_slots(source.saved_party_slots())
+            .as_bytes()
+            .to_vec()
+    };
+    assert_eq!(
+        with_inventory(&save),
+        src0.bytes,
+        "preserve writer metadata"
+    );
     save.snapshot.inventory.fill(1);
-    let bytes = RetailSlot::encode(&save, 0).unwrap().as_bytes().to_vec();
+    let bytes = with_inventory(&save);
     let path = root.join("full.sram");
     fs::write(&path, &bytes).unwrap();
     let full = WrittenSource {
@@ -497,7 +512,7 @@ fn continue_resave_controls_under_lavapipe() {
     // A one-item list wraps before reaching index 1. No save is allowed.
     save.snapshot.inventory[1..].fill(0);
     let single = root.join("one.sram");
-    fs::write(&single, RetailSlot::encode(&save, 0).unwrap().as_bytes()).unwrap();
+    fs::write(&single, with_inventory(&save)).unwrap();
     let bad_dir = root.join("missing-item");
     let mut missing = resave_cmd(&pack, &bad_dir, &single);
     missing.args(["--item-slot", "1"]);
