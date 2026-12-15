@@ -331,11 +331,12 @@ fn is_git_init(tokens: &[crate::lex::python::Token], at: usize) -> bool {
         .rev()
         .take_while(|(_, t)| !is_op(t, ";"))
         .find(|(i, t)| {
-            literal(t) == Some("git")
-                || (matches!(&t.kind, Kind::Name(name) if name == "git")
+            literal(t).is_some_and(|s| s.rsplit(['/', '\\']).next() == Some("git"))
+                || (matches!(&t.kind, Kind::Name(name) if name == "git" || name.ends_with("_git"))
                     && is_op(&tokens[i + 1], "("))
         })
     {
+        let wrapper = matches!(tokens[git].kind, Kind::Name(_));
         let mut option_value = false;
         let mut expression = None;
         for (index, token) in tokens.iter().enumerate().take(at + 1).skip(git + 1) {
@@ -347,7 +348,9 @@ fn is_git_init(tokens: &[crate::lex::python::Token], at: usize) -> bool {
                     Kind::Op(op) if matches!(op.as_str(), ")" | "]" | "}") && *depth > 0 => {
                         *depth -= 1
                     }
-                    Kind::Op(op) if op == "," && *depth == 0 => expression = None,
+                    Kind::Op(op) if *depth == 0 && matches!(op.as_str(), "," | "+" | "]") => {
+                        expression = None;
+                    }
                     _ => {}
                 }
                 continue;
@@ -362,6 +365,12 @@ fn is_git_init(tokens: &[crate::lex::python::Token], at: usize) -> bool {
                 continue;
             };
             if std::mem::take(&mut option_value) {
+                continue;
+            }
+            if wrapper
+                && index == git + 2
+                && (word.contains(['/', '\\']) || matches!(word, "." | ".."))
+            {
                 continue;
             }
             if !word.starts_with('-') {

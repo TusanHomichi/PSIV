@@ -196,6 +196,11 @@ fn python_git_owners_and_scratch_maintenance_control_are_allowed() {
             concat!(
                 "git('commit', '-am', 'init')\n",
                 "git('branch', 'init')\n",
+                "run_git('branch', 'init', '-q')\n",
+                "self.git('repo/root', 'commit', '-am', 'init')\n",
+                "cmd = ['git'] + flags + ['branch', 'init']\n",
+                "run_git('-C', 'init', 'status')\n",
+                "run_git(path.join('nested', 'init'), 'log')\n",
                 "run(['git', 'add', 'init', 'readme'])\n",
                 "git('-C', 'init', 'status')\n",
                 "git('-C', root, 'checkout', 'init', '-q')\n",
@@ -260,6 +265,11 @@ fn python_tests_reject_direct_git_init_and_separate_argument_lists() {
         "    git(path.join('nested', 'repo'), 'init', '-q')",
         "    run(['git', '--git-dir', path, 'init'])",
         "    cmd = ['git'] + ['init', 'repo']",
+        "    cmd = ['git'] + flags + ['init', '-q']",
+        "    cmd = ['git'] + common_flags(repo) + ['init', '-q']",
+        "    self.git('repo/root', 'init', '-q')",
+        "    run_git('init', 'repo')",
+        "    run(['/usr/bin/git', 'init', 'repo'])",
         "    ['init',]",
     ];
     let name = "tests/sub/test_git.py";
