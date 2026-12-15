@@ -45,14 +45,15 @@ fn empty_projects_run_root(root: PathBuf) -> RunRoot {
 #[test]
 fn godot_command_binds_real_run_root_default_or_worker_project_with_optional_prefix() {
     let fixture = FakeGodotFixture::new("godot-cmd-ok");
-    let fake = fixture.make_executable_placeholder("bin/godot", "#!/bin/sh\n");
+    let input = fixture.make_executable_placeholder("bin/godot", "#!/bin/sh\n");
+    let fake = fixture.dir.join("bin").join("godot");
     let checkout = Checkout::new("godot-cmd-rr");
     let run_root = create_run_root(
         &checkout.dir.join("run"),
         &checkout.options().with_projects(2),
     )
     .expect("create 2-project run root");
-    let env = GodotEnv::new().with_godot(fake.to_string_lossy().as_ref());
+    let env = GodotEnv::new().with_godot(input);
 
     // Default project (`projects[0]`), no prefix.
     let options = GodotCommandOptions::new()

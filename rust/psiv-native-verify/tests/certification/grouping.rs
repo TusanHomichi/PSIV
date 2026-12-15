@@ -313,7 +313,7 @@ fn all_62_pairs_and_24_launches_build_isolated_envs_schedules_and_parity_args() 
     .expect("create 3-worker run root");
     let version_file = checkout.dir.join(VERSION_FILE);
     std::fs::write(&version_file, "4.7.1\n").expect("write pinned version");
-    let fake_godot = checkout.dir.join("bin/godot");
+    let fake_godot = checkout.dir.join("bin").join("godot");
     std::fs::create_dir_all(fake_godot.parent().unwrap()).expect("create fake bin dir");
     std::fs::write(&fake_godot, "#!/bin/sh\n").expect("write fake godot");
     #[cfg(unix)]
@@ -322,7 +322,9 @@ fn all_62_pairs_and_24_launches_build_isolated_envs_schedules_and_parity_args() 
         std::fs::set_permissions(&fake_godot, std::fs::Permissions::from_mode(0o755))
             .expect("chmod fake godot");
     }
-    let godot_env = GodotEnv::new().with_godot(fake_godot.to_string_lossy().as_ref());
+    // Keep a slash in the input. Windows resolves it to the native separator
+    // before probing the editor and building the exact command below.
+    let godot_env = GodotEnv::new().with_godot(checkout.dir.join("bin/godot"));
     let receipt = checkout.dir.join("receipt");
 
     let mut caller = env_of(&[
