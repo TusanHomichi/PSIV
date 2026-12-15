@@ -58,7 +58,7 @@ pub struct EndingProbe {
     sequence: Sequence,
     next: usize,
     tick: u64,
-    previous: Option<SessionStamp>,
+    previous: Option<(u64, SessionStamp)>,
 }
 
 impl EndingProbe {
@@ -114,9 +114,13 @@ impl EndingProbe {
         }
         let tick = state.tick();
         let stamp = session.state_stamp();
+        let presenter = state.presenter_id();
         if tick != self.tick + 1
-            || !state.is_synced_with(session)
-            || !stamp.can_observe_after(self.previous)
+            || !state
+                .observed_snapshot(session)
+                .is_some_and(|snapshot| snapshot.emitted_frame)
+            || self.previous.is_some_and(|(owner, _)| owner != presenter)
+            || !stamp.can_observe_after(self.previous.map(|(_, stamp)| stamp))
         {
             return Err(format!(
                 "expected the next completed ending tick after {}",
@@ -155,7 +159,7 @@ impl EndingProbe {
                 .map(Sample::Credits)
             }
         };
-        self.previous = Some(stamp);
+        self.previous = Some((presenter, stamp));
         self.tick = tick;
         Ok(sample.map(|sample| {
             self.next += 1;

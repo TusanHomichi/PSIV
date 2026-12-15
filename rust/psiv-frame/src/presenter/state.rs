@@ -192,6 +192,9 @@ impl HostEffects {
 #[derive(Clone, Debug)]
 pub(crate) struct ObservedSnapshot {
     pub(super) session_stamp: SessionStamp,
+    /// Set only after consuming an actual emitted frame, never on a reset
+    /// or a synthetic observation of the same session state.
+    pub(crate) emitted_frame: bool,
     pub(super) tick: u64,
     pub(super) mode: FrameMode,
     pub(super) field_sampled: bool,
@@ -213,6 +216,7 @@ impl ObservedSnapshot {
     ) -> Self {
         Self {
             session_stamp: session.state_stamp(),
+            emitted_frame: false,
             tick,
             mode,
             field_sampled,
