@@ -54,7 +54,8 @@ fn env_lookup_from(env: &BTreeMap<String, OsString>) -> impl FnMut(&str) -> Opti
 }
 
 fn build_non_gpu_capture_app(plan: &CapturePlan, stepper: &HarnessStepper) -> App {
-    let resource = boot_capture_resource(plan, stepper).expect("boot capture session resource");
+    let resource = boot_capture_resource(&plan.pack_dir, &plan.save_dir, stepper)
+        .expect("boot capture session resource");
     let live = LivePlanesResource::load(
         resource.session().runtime().dialogue_pack(),
         resource.pack(),

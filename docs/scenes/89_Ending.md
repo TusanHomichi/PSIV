@@ -361,6 +361,30 @@ the expected palette and plane state. The [ending probe](../../rust/psiv-frame/s
 reads them after each completed presentation tick in a single session. It
 waits for four visible staff transfers and samples the first clear. The
 final credits sample requires live white CRAM with no transition cover.
+Every tick must observe an emitted frame on the same presenter. A fresh
+presenter, field reset or pack reload cannot fill a gap.
+
+The [Bevy capture host](../../bevy/src/capture/ending.rs) samples these
+completed ticks and reads back the live 320×224 planes once per phase. It
+writes the labelled PNGs, then the observations in `captures.json` and
+finally a receipt with adapter details and RGB hashes. The ordinary shot
+schedule still captures before the input tick. To capture the staff roll
+locally with a software Vulkan adapter, run from the repository root with
+the private runtime pack and a clean environment. For credits, use a fresh
+directory and substitute `credits` for `staff`.
+
+```bash
+out=$(mktemp -d)
+mkdir -m 700 "$out/saves"
+env -u PSIV_SETTINGS -u PSIV_DEBUG_SHOT_SCHEDULE \
+  PSIV_RUNTIME_PACK="$PWD/runtime-pack" PSIV_SAVE_DIR="$out/saves" \
+  PSIV_DEBUG_EVENT=0x8021 \
+  cargo run --locked --manifest-path bevy/Cargo.toml --bin psiv-bevy-capture -- \
+    --ending staff --receipt "$out/bevy.json"
+```
+
+The host reports its readbacks. Use the same state and pixel checks below
+to verify them against the original.
 
 The [software comparison](../../rust/psiv-native-verify/src/ending_compose.rs)
 starts event `$8021` on tick 30 and runs both probes through the sequence.

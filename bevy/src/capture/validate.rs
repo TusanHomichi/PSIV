@@ -20,13 +20,23 @@ const RUNTIME_PACK_ENV: &str = "PSIV_RUNTIME_PACK";
 const SAVE_DIR_ENV: &str = "PSIV_SAVE_DIR";
 const SCHEDULE_ENV: &str = "PSIV_DEBUG_SHOT_SCHEDULE";
 
-pub(super) fn prepare_plan<F>(receipt_path: &Path, mut env_lookup: F) -> Result<CapturePlan, String>
+pub(super) struct CaptureInputs {
+    pub boundary: PathBoundary,
+    pub receipt_target: FreshFileTarget,
+    pub save_dir: PathBuf,
+    pub selectors: LaunchSelectors,
+}
+
+pub(super) fn prepare_inputs<F>(
+    receipt_path: &Path,
+    mut env_lookup: F,
+) -> Result<CaptureInputs, String>
 where
     F: FnMut(&str) -> Option<OsString>,
 {
     if env_lookup(SETTINGS_ENV).is_some() {
         return Err(format!(
-            "{SETTINGS_ENV} must be absent for neutral scheduled captures"
+            "{SETTINGS_ENV} must be absent for neutral captures"
         ));
     }
 
@@ -61,6 +71,24 @@ where
         ));
     }
 
+    Ok(CaptureInputs {
+        boundary,
+        receipt_target,
+        save_dir,
+        selectors,
+    })
+}
+
+pub(super) fn prepare_plan<F>(receipt_path: &Path, env_lookup: F) -> Result<CapturePlan, String>
+where
+    F: FnMut(&str) -> Option<OsString>,
+{
+    let CaptureInputs {
+        boundary,
+        receipt_target,
+        save_dir,
+        selectors,
+    } = prepare_inputs(receipt_path, env_lookup)?;
     let raw_schedule = selectors
         .shot_schedule_path()
         .ok_or_else(|| format!("{SCHEDULE_ENV} is required"))?;

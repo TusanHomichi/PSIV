@@ -68,16 +68,17 @@ where
 /// [`boot_session`] precedence with neutral settings, isolated [`SaveStore`],
 /// mounted battle files/stage, and strict `Renderer` disabled.
 pub(super) fn boot_capture_resource(
-    plan: &CapturePlan,
+    pack_dir: &Path,
+    save_dir: &Path,
     stepper: &HarnessStepper,
 ) -> Result<PsivSessionResource, String> {
-    let pack = PackOverlay::base(&plan.pack_dir);
-    let data = GameData::load(&plan.pack_dir).map_err(|e| format!("GameData::load failed: {e}"))?;
+    let pack = PackOverlay::base(pack_dir);
+    let data = GameData::load(pack_dir).map_err(|e| format!("GameData::load failed: {e}"))?;
     let battle_files = BattleFiles::load_overlay(&pack)
         .map_err(|e| format!("BattleFiles::load_overlay failed: {e}"))?;
     let command_art = CommandUiArt::load_overlay(&pack)
         .map_err(|e| format!("CommandUiArt::load_overlay failed: {e}"))?;
-    let store = SaveStore::new(&plan.save_dir);
+    let store = SaveStore::new(save_dir);
     let options = BootOptions {
         store: Some(&store),
         mod_scenes: None,
@@ -89,7 +90,7 @@ pub(super) fn boot_capture_resource(
         mut session,
         slot_issue,
         ..
-    } = boot_session(data, &plan.selectors, &options).map_err(|e| e.to_string())?;
+    } = boot_session(data, stepper.selectors(), &options).map_err(|e| e.to_string())?;
     if let Some(issue) = slot_issue {
         return Err(format!("save slot boot failed: {issue:?}"));
     }
@@ -126,7 +127,22 @@ pub(super) fn boot_capture_resource(
 
 fn execute_gpu_capture(plan: &CapturePlan) -> Result<CaptureReceipt, String> {
     let mut stepper = HarnessStepper::new(plan.selectors.clone(), plan.schedule.clone());
-    let resource = boot_capture_resource(plan, &stepper)?;
+    let resource = boot_capture_resource(&plan.pack_dir, &plan.save_dir, &stepper)?;
+    let receipt = with_live_planes(resource, |app, adapter, readback| {
+        run_plan_loop(plan, &mut stepper, app, adapter, readback, false)
+    })?;
+    publish_receipt(plan, &receipt)?;
+    Ok(receipt)
+}
+
+pub(super) type Readback<'a> = dyn FnMut(&mut App) -> Result<Vec<u8>, String> + 'a;
+
+/// Both capture modes use the same warmed GPU, flat-telemetry check and
+/// clock-guarded readback. Only the decision to draw differs.
+pub(super) fn with_live_planes(
+    resource: PsivSessionResource,
+    run: impl FnOnce(&mut App, AdapterReceipt, &mut Readback<'_>) -> Result<CaptureReceipt, String>,
+) -> Result<CaptureReceipt, String> {
     let mut app = display_app(resource, DisplayPath::LivePlanes)?;
     let mut driver = OffscreenDriver::finish_app(&mut app).map_err(|e| e.to_string())?;
     // Startup spawns the view entities. Warm up and settle the live-plane
@@ -136,23 +152,28 @@ fn execute_gpu_capture(plan: &CapturePlan) -> Result<CaptureReceipt, String> {
     let adapter = driver.adapter_receipt().clone();
     let base_telemetry = collect_telemetry(&app);
 
-    let receipt = run_plan_loop(
-        plan,
-        &mut stepper,
-        &mut app,
-        adapter,
-        |app| {
-            sync_live_planes_in_world(app.world_mut())?;
-            driver
-                .rerender_and_read_rgb24(app, live_plane_textures_ready, read_sim_clock)
-                .map_err(|e| e.to_string())
-        },
-        false,
-    )?;
-
+    let mut readback = |app: &mut App| {
+        sync_live_planes_in_world(app.world_mut())?;
+        driver
+            .rerender_and_read_rgb24(app, live_plane_textures_ready, read_sim_clock)
+            .map_err(|e| e.to_string())
+    };
+    let receipt = run(&mut app, adapter, &mut readback)?;
     crate::controls::assert_flat_telemetry(base_telemetry, collect_telemetry(&app))?;
-    publish_receipt(plan, &receipt)?;
     Ok(receipt)
+}
+
+pub(super) fn encode_readback(rgb24: &[u8]) -> Result<(String, Vec<u8>), String> {
+    let expected_len = WIDTH * HEIGHT * 3;
+    if rgb24.len() != expected_len {
+        return Err(format!(
+            "unexpected RGB24 readback length {}, expected {expected_len}",
+            rgb24.len()
+        ));
+    }
+    let png = psiv_pack::png::encode_rgb(WIDTH as u32, HEIGHT as u32, rgb24)
+        .map_err(|e| format!("lossless RGB PNG encode failed: {e}"))?;
+    Ok((sha256_hex(rgb24), png))
 }
 
 /// Core pre-step capture + fast CPU stepping loop shared by GPU execution and
@@ -214,16 +235,7 @@ where
             capture.emit_shots(
                 || {
                     let rgb24 = readback_rgb24(app)?;
-                    let expected_len = WIDTH * HEIGHT * 3;
-                    if rgb24.len() != expected_len {
-                        return Err(format!(
-                            "unexpected RGB24 readback length {}, expected {expected_len}",
-                            rgb24.len()
-                        ));
-                    }
-                    let rgb_sha256 = sha256_hex(&rgb24);
-                    let png_bytes = psiv_pack::png::encode_rgb(WIDTH as u32, HEIGHT as u32, &rgb24)
-                        .map_err(|e| format!("lossless RGB PNG encode failed: {e}"))?;
+                    let (rgb_sha256, png_bytes) = encode_readback(&rgb24)?;
                     readbacks = readbacks.saturating_add(1);
                     tick_rgb_sha256 = Some(rgb_sha256);
                     Ok::<Vec<u8>, String>(png_bytes)
@@ -261,32 +273,7 @@ where
             break;
         }
 
-        // Fast CPU-only simulation/presentation step via HarnessStepper:
-        // avoids full Bevy RenderApp / GPU renders across non-capture ticks.
-        let outcome = app
-            .world_mut()
-            .resource_mut::<PsivSessionResource>()
-            .step_harness(stepper, Pad::NEUTRAL);
-        if !outcome.hooks.errors.is_empty() {
-            return Err(format!(
-                "harness hook error at tick {}: {}",
-                outcome.tick,
-                outcome.hooks.errors.join("; ")
-            ));
-        }
-        if let Some(BattleFixtureOutcome::Failed { error }) = outcome.hooks.battle_fixture {
-            return Err(format!(
-                "battle fixture failed at tick {}: {error}",
-                outcome.tick
-            ));
-        }
-        if let Some(err) = app
-            .world()
-            .resource::<PsivSessionResource>()
-            .latched_step_error()
-        {
-            return Err(format!("step error at tick {}: {err}", outcome.tick));
-        }
+        step_neutral(app, stepper)?;
     }
 
     if captured_shots.len() != plan.entries.len() {
@@ -320,7 +307,37 @@ where
     Ok(receipt)
 }
 
-fn serialize_receipt(path: &Path, receipt: &CaptureReceipt) -> Result<Vec<u8>, String> {
+pub(super) fn step_neutral(app: &mut App, stepper: &mut HarnessStepper) -> Result<(), String> {
+    // Fast CPU-only simulation/presentation step via HarnessStepper:
+    // avoids full Bevy RenderApp / GPU renders across non-capture ticks.
+    let outcome = app
+        .world_mut()
+        .resource_mut::<PsivSessionResource>()
+        .step_harness(stepper, Pad::NEUTRAL);
+    if !outcome.hooks.errors.is_empty() {
+        return Err(format!(
+            "harness hook error at tick {}: {}",
+            outcome.tick,
+            outcome.hooks.errors.join("; ")
+        ));
+    }
+    if let Some(BattleFixtureOutcome::Failed { error }) = outcome.hooks.battle_fixture {
+        return Err(format!(
+            "battle fixture failed at tick {}: {error}",
+            outcome.tick
+        ));
+    }
+    if let Some(err) = app
+        .world()
+        .resource::<PsivSessionResource>()
+        .latched_step_error()
+    {
+        return Err(format!("step error at tick {}: {err}", outcome.tick));
+    }
+    Ok(())
+}
+
+pub(super) fn serialize_receipt(path: &Path, receipt: &CaptureReceipt) -> Result<Vec<u8>, String> {
     let mut json = serde_json::to_vec_pretty(receipt)
         .map_err(|e| format!("cannot serialize capture receipt {}: {e}", path.display()))?;
     json.push(b'\n');

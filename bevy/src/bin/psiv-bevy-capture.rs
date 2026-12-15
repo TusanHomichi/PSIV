@@ -1,7 +1,7 @@
 //! Standalone scheduled live-planes GPU capture host binary for PSIV
 //! certification.
 //!
-//! CLI contract: ONLY `--receipt PATH`. All runtime/schedule/save/debug
+//! CLI contract: `--receipt PATH [--ending staff|credits]`. Runtime and save
 //! configuration is consumed from the sanitized environment (`PSIV_RUNTIME_PACK`,
 //! `PSIV_SAVE_DIR`, `PSIV_DEBUG_SHOT_SCHEDULE`, and `PSIV_DEBUG_*` selectors),
 //! refusing `PSIV_SETTINGS`, symlinks, overlaps, duplicate outputs, or writes
@@ -10,24 +10,39 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::Parser;
-use psiv_bevy_preview::capture::run_scheduled_capture_from_env;
+use clap::{Parser, ValueEnum};
+use psiv_bevy_preview::capture::{run_ending_capture_from_env, run_scheduled_capture_from_env};
+use psiv_frame::harness::EndingProbe;
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Ending {
+    Staff,
+    Credits,
+}
 
 #[derive(Parser)]
 #[command(
     name = "psiv-bevy-capture",
-    about = "Scheduled live-planes GPU capture host for PSIV certification"
+    about = "Live-planes GPU capture host for PSIV certification"
 )]
 struct Cli {
     /// Fresh non-existent receipt JSON path; all scheduled outputs and
     /// PSIV_SAVE_DIR must be direct children of this file's parent directory.
     #[arg(long, value_name = "PATH")]
     receipt: PathBuf,
+    /// Capture completed ending phases instead of a pre-step shot schedule.
+    #[arg(long, value_enum)]
+    ending: Option<Ending>,
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match run_scheduled_capture_from_env(&cli.receipt) {
+    let result = match cli.ending {
+        None => run_scheduled_capture_from_env(&cli.receipt),
+        Some(Ending::Staff) => run_ending_capture_from_env(&cli.receipt, EndingProbe::staff()),
+        Some(Ending::Credits) => run_ending_capture_from_env(&cli.receipt, EndingProbe::credits()),
+    };
+    match result {
         Ok(_) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("error: {err}");
