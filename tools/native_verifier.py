@@ -48,9 +48,7 @@ HELPER = rust_helper.Helper("psiv-native-verify", "PSIV_NATIVE_VERIFY_BINARY",
 def utc_stamp(when):
     """`YYYYmmddTHHMMSSZ`, the UTC stamp a receipt directory is named with.
 
-    Retained here only for the Python native verifiers (`tools/certify.py`,
-    `tools/ending_verify.py`, `tools/verify_native_flash_attack.py`) until
-    those callers move to Rust.
+    Used by the Python certification and ending drivers.
     """
     return when.strftime("%Y%m%dT%H%M%SZ")
 

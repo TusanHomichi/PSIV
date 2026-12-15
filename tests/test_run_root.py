@@ -449,9 +449,10 @@ class Census(unittest.TestCase):
         self.assertEqual(problems, [])
 
     def test_the_launchers_use_the_builder(self):
-        """Not vacuous: the three launchers go through tools/godot.py."""
+        """Check the active command builders in each language."""
         for name, needle in (("tools/certify.py", "godot_command("),
                              ("tools/verify_native_tape.py", "godot_command("),
+                             ("rust/psiv-native-verify/src/flash_attack/runner.rs", "godot_command_for("),
                              ("godot/run.sh", "tools/godot.py run")):
             with self.subTest(name=name):
                 self.assertIn(needle, (ROOT / name).read_text())
