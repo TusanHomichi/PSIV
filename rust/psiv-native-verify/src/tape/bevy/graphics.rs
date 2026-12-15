@@ -83,7 +83,9 @@ pub(super) fn verify(
         let entry = captures.next().ok_or("missing capture entry")?;
         let name = format!("{}.png", row.label);
         let path = dir.path.join(&name);
-        if path.to_str() != Some(entry.shot.as_str()) || !names.insert(name.clone()) {
+        // The host canonicalizes the output root. Compare path components
+        // so redundant separators in the CLI path do not change its identity.
+        if path != Path::new(&entry.shot) || !names.insert(name.clone()) {
             return Err(format!("wrong path or repeated observation {}", row.label));
         }
         let bytes = read(

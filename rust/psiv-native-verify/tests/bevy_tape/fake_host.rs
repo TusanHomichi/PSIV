@@ -358,10 +358,12 @@ pub(crate) fn run_if_requested() {
         .iter()
         .any(|obs| obs.capture == Some(true));
 
+    // The real host publishes paths below a canonical output root.
+    let physical = out_dir.canonicalize().expect("resolve the host output");
     let graphics_root = behavior
         .redirect_observations_root
         .as_deref()
-        .unwrap_or(&out_dir);
+        .unwrap_or(&physical);
     let observations_dir = graphics_root.join("observations");
     if let Some(redirect) = &behavior.redirect_observations_root
         && (has_captures || behavior.symlink_observations_dir.is_some())
@@ -725,7 +727,7 @@ fn default_bevy_adapter() -> BevyAdapterReceipt {
     }
 }
 
-fn render_frame_rgb(frame: u64, variant: usize) -> Vec<u8> {
+pub(crate) fn render_frame_rgb(frame: u64, variant: usize) -> Vec<u8> {
     let seed = frame.wrapping_add((variant as u64).wrapping_mul(17));
     let color = [
         ((seed.wrapping_mul(37).wrapping_add(19)) & 0xff) as u8,

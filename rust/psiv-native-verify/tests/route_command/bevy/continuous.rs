@@ -423,9 +423,9 @@ fn rendered_observations_reuse_one_readback_at_the_first_checkpoint_and_cover_th
         "captures.json",
         &harness.fixture.run_dir.join("run.tape"),
         &[
-            (6, "first", Some(true)),
-            (6, "state", None),
-            (6, "second", Some(true)),
+            (10, "first", Some(true)),
+            (10, "state", None),
+            (10, "second", Some(true)),
             (22, "end", Some(true)),
         ],
     );
@@ -446,10 +446,15 @@ fn rendered_observations_reuse_one_readback_at_the_first_checkpoint_and_cover_th
     let receipt = read_json(&tape.join("receipt.json"));
     let evidence = &receipt["evidence"];
     let recorded = read_json(&tape.join("native/native.json"));
+    assert_eq!(recorded["checkpoints"][0]["frame"], 10);
+    assert_eq!(
+        recorded["observations"][0]["frame"],
+        recorded["checkpoints"][0]["frame"]
+    );
     assert_eq!(evidence["graphics"], recorded["graphics"]);
     assert_eq!(evidence["graphics"]["readbacks"], 2);
     assert!(!tape.join("native/observations/state.png").exists());
-    for (index, label, frame) in [(0, "first", 6), (1, "second", 6), (2, "end", 22)] {
+    for (index, label, frame) in [(0, "first", 10), (1, "second", 10), (2, "end", 22)] {
         let rel = format!("native/observations/{label}.png");
         let shot = tape.join(&rel);
         let pixels = fs::read(&shot).unwrap();

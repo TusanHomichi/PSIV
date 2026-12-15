@@ -460,7 +460,29 @@ fn substituted_truncated_malformed_and_wrong_rgb_digest_pngs_fail_despite_host_p
     // Valid RGB24 PNG with wrong dimensions (160x112) and matching hashes.
     let (wrong_dim_png, wrong_dim_rgb_sha) = solid_rgb_png(160, 112, [90, 120, 150]);
 
+    let actual_rgb = crate::fake_host::render_frame_rgb(OBS0_FRAME, 0);
+    let png = encode_rgb(RETAIL_W, RETAIL_H, &actual_rgb).unwrap();
+    let same_pixels = insert_text_chunk(&png, b"probe\0different container");
+    assert_ne!(sha256(&png), sha256(&same_pixels));
+    assert_eq!(decode_png(&same_pixels).unwrap().pixels, actual_rgb);
+    // Duplicate the complete, CRC-correct header and report the new file hash.
+    let duplicate_header = [&png[..33], &png[8..]].concat();
+
     let cases: Vec<(&str, HostBehavior)> = vec![
+        (
+            "same-pixels-different-file",
+            HostBehavior {
+                substitute_observation_png: Some((0, same_pixels)),
+                ..HostBehavior::default()
+            },
+        ),
+        (
+            "two-headers",
+            HostBehavior {
+                replace_observation_pngs: vec![(0, duplicate_header, None)],
+                ..HostBehavior::default()
+            },
+        ),
         (
             "substituted-png-bytes",
             HostBehavior {
@@ -813,4 +835,26 @@ fn redirected_paths_and_wrong_same_frame_evidence_fail_despite_host_pass() {
         assert_lock_released(&fixture.lock_file);
     }
     fixture.assert_no_decoys_invoked();
+}
+
+#[test]
+fn the_host_can_normalize_two_leading_slashes_in_an_absolute_output() {
+    let fixture = BevyTapeFixture::new("bevy-tape-double-root");
+    let file = write_observations_file(
+        &fixture.checkout.dir,
+        "requests.json",
+        &json!([{"frame": OBS0_FRAME, "label": "shot", "capture": true}]),
+    );
+    let (host, _) = fixture.write_host("normalize", &HostBehavior::default());
+    let root = format!("/{}/replay", fixture.checkout.dir.display());
+    assert!(root.starts_with("//"));
+    let (output, out) = fixture.run_bevy(
+        &root,
+        &host,
+        &["--observations", file.to_str().unwrap()],
+        &[],
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(out.join("native/observations/shot.png").is_file());
+    assert_lock_released(&fixture.lock_file);
 }

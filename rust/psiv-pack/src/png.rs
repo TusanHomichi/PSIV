@@ -445,7 +445,9 @@ fn parse_chunks(data: &[u8]) -> Result<ParsedChunks<'_>, PngError> {
         }
         pos = end;
         match kind {
+            b"IHDR" if header.is_some() => return Err(PngError("duplicate IHDR".into())),
             b"IHDR" => header = Some(payload),
+            _ if header.is_none() => return Err(PngError("IHDR must be the first chunk".into())),
             b"IDAT" => idat_slices.push((payload_start, payload_end)),
             b"PLTE" => plte = payload,
             b"tRNS" => trns = payload,
@@ -827,6 +829,19 @@ mod tests {
         );
         assert!(recolor_indexed(&encode_rgb(1, 1, &[1, 2, 3]).unwrap(), &second).is_err());
         assert!(recolor_indexed(b"not a png", &second).is_err());
+    }
+
+    #[test]
+    fn png_requires_one_header_before_every_other_chunk() {
+        let png = encode_rgb(1, 1, &[1, 2, 3]).unwrap();
+        let twice = [&png[..33], &png[8..]].concat();
+        let mut late = png[..8].to_vec();
+        chunk(&mut late, b"tEXt", b"key\0value");
+        late.extend_from_slice(&png[8..]);
+        for bad in [twice, late] {
+            assert!(parse_header(&bad).is_err());
+            assert!(decode(&bad).is_err());
+        }
     }
 
     #[test]
