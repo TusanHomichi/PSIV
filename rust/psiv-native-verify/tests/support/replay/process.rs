@@ -85,3 +85,23 @@ pub(crate) fn read_pid_file(path: &Path) -> u32 {
         .parse()
         .unwrap_or_else(|err| panic!("parse pid file {}: {err}", path.display()))
 }
+
+/// Keep the reader connected without making space for the child to write.
+pub(crate) fn full_pipe() -> (std::io::PipeReader, std::io::PipeWriter) {
+    use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+    use rustix::io::{Errno, write};
+
+    let (reader, writer) = std::io::pipe().expect("stdout pipe");
+    let flags = fcntl_getfl(&writer).unwrap();
+    fcntl_setfl(&writer, flags | OFlags::NONBLOCK).unwrap();
+    loop {
+        match write(&writer, &[0; 4096]) {
+            Ok(0) => panic!("zero length write"),
+            Ok(_) | Err(Errno::INTR) => {}
+            Err(Errno::AGAIN) => break,
+            Err(error) => panic!("fill stdout: {error}"),
+        }
+    }
+    fcntl_setfl(&writer, flags).unwrap();
+    (reader, writer)
+}

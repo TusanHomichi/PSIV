@@ -121,3 +121,28 @@ fn unsupported_hosts_refuse_before_launch_without_mapping_evidence() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("/proc"));
     assert!(!out.exists());
 }
+
+#[test]
+fn help_spelling_in_an_option_value_stays_data_during_handoff() {
+    for name in ["--help", "-h"] {
+        let RouteAction::Run(parsed) = parse_route_args(&[
+            "--run-dir=run".into(),
+            "--out=out".into(),
+            format!("--until-chapter={name}"),
+        ])
+        .unwrap() else {
+            panic!("value selected help before handoff")
+        };
+        let handoff = parsed.to_internal_route_args(std::path::Path::new("root"));
+        let args: Vec<_> = handoff
+            .into_iter()
+            .skip(1)
+            .map(|a| a.into_string().unwrap())
+            .collect();
+        let RouteAction::Run(inner) = parse_route_args(&args).unwrap() else {
+            panic!("chapter {name} selected help instead of running the admitted replay")
+        };
+        assert!(inner.internal_held_route);
+        assert_eq!(inner.until_chapter.as_deref(), Some(name));
+    }
+}

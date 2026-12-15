@@ -18,7 +18,7 @@ pub use chapters::{
 pub use cli::{DEFAULT_ROUTE_TIMEOUT_SECS, ROUTE_USAGE, RouteAction, RouteArgs, parse_route_args};
 pub use orchestrate::run_route;
 pub use runner::{
-    ContinueProbesOutcome, ProbeCutter, ProbeReplayOutcome, RouteReplayOutcome, RouteRunConfig,
+    ContinueProbesOutcome, ProbeCutter, RouteReplayOutcome, RouteRunConfig,
     continue_probe_with_hooks, run_continue_probes, run_continue_probes_with_hooks,
     verify_route_replay, verify_route_replay_with_runner,
 };

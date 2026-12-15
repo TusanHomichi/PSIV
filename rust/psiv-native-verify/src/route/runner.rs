@@ -64,15 +64,6 @@ pub struct ContinueProbesOutcome {
     pub summary_path: PathBuf,
 }
 
-/// Result of running a single probe's tape replay.
-#[derive(Debug, Clone)]
-pub struct ProbeReplayOutcome {
-    pub receipt_path: PathBuf,
-    pub receipt: Option<TapeReceipt>,
-    pub exit_ok: bool,
-    pub interrupted: Option<String>,
-}
-
 /// How `--continue-probes` cuts a zero-pad CONTINUE probe tape for one save.
 pub enum ProbeCutter<'a> {
     /// Execute `<campaign_bin> save-probe-tape <save> <probe_tape> 0`.
@@ -424,21 +415,21 @@ where
     tape_args.exit_leaks_bin = args.exit_leaks_bin.clone();
 
     let started = Instant::now();
-    let outcome = match run_tape_fn(&tape_args, &config.tape) {
-        Ok(done) => ProbeReplayOutcome {
-            receipt_path: done.receipt_path,
-            exit_ok: done.receipt.pass,
-            receipt: Some(done.receipt),
-            interrupted: None,
-        },
+    let (receipt_path, receipt, interrupted) = match run_tape_fn(&tape_args, &config.tape) {
+        Ok(done) => (done.receipt_path, done.receipt, None),
         Err(TapeError::Interrupted(reason)) => {
             let stop = interruption_reason(config.tape.cancel.as_deref()).unwrap_or(reason);
-            ProbeReplayOutcome {
-                receipt: read_tape_receipt(&receipt_path),
-                receipt_path,
-                exit_ok: false,
-                interrupted: Some(stop),
-            }
+            let Some(receipt) = read_tape_receipt(&receipt_path) else {
+                return Ok((
+                    ContinueProbeResult::StartError {
+                        chapter: label,
+                        pass: false,
+                        error: stop.clone(),
+                    },
+                    Some(stop),
+                ));
+            };
+            (receipt_path, receipt, Some(stop))
         }
         Err(TapeError::Validation(error) | TapeError::Runtime(error)) => {
             return Ok((
@@ -452,34 +443,21 @@ where
         }
     };
     let wall_s = round_elapsed_s(started.elapsed().as_secs_f64()).unwrap_or(0.0);
-
-    let (save_sha256, snapshot_sha256, library_sha256, pack_sha256, source_unchanged, receipt_pass) =
-        match &outcome.receipt {
-            Some(r) => (
-                r.source_sha256_before.clone(),
-                r.snapshot_sha256.clone(),
-                r.verified_library_digest().map(str::to_owned),
-                r.verified_pack_digest().map(str::to_owned),
-                r.source_sha256_before.is_some() && r.source_sha256_before == r.source_sha256_after,
-                r.pass,
-            ),
-            None => (None, None, None, None, false, false),
-        };
-
-    let passed = outcome.interrupted.is_none()
-        && outcome.exit_ok
-        && receipt_pass
+    let library_sha256 = receipt.verified_library_digest().map(str::to_owned);
+    let pack_sha256 = receipt.verified_pack_digest().map(str::to_owned);
+    let save_sha256 = receipt.source_sha256_before;
+    let snapshot_sha256 = receipt.snapshot_sha256;
+    let source_unchanged = save_sha256.is_some() && save_sha256 == receipt.source_sha256_after;
+    let passed = interrupted.is_none()
+        && receipt.pass
         && library_sha256.is_some()
         && pack_sha256.is_some()
         && source_unchanged
         && save_sha256.as_ref() == Some(&chapter.save_sha256)
         && snapshot_sha256 == save_sha256
-        && outcome.receipt.as_ref().is_some_and(|receipt| {
-            receipt.tape_sha256_before == input.tape_sha256
-                && receipt.tape_sha256.as_ref() == Some(&input.tape_sha256)
-        });
-    let receipt_str =
-        path_utf8(&outcome.receipt_path).map_err(|e| RouteError::new(e.to_string()))?;
+        && receipt.tape_sha256_before == input.tape_sha256
+        && receipt.tape_sha256.as_ref() == Some(&input.tape_sha256);
+    let receipt_str = path_utf8(&receipt_path).map_err(|e| RouteError::new(e.to_string()))?;
 
     Ok((
         ContinueProbeResult::Probed {
@@ -493,7 +471,7 @@ where
             source_unchanged,
             receipt: receipt_str,
         },
-        outcome.interrupted,
+        interrupted,
     ))
 }
 

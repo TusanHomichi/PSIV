@@ -794,7 +794,7 @@ fn probe_verifies_the_pack_and_library_in_the_inner_run_root_and_keeps_startup_e
     let library = psiv_native_verify::run_root::sha256_file(&fx.checkout.library).unwrap();
     let pack = psiv_native_verify::tape::evidence::pack_manifest_sha256(&fx.pack).unwrap();
     let slot = sha256(b"save-0");
-    for variant in ["clean", "swapped", "swapped-lib", "refused"] {
+    for variant in ["clean", "swapped", "swapped-lib", "refused", "interrupted"] {
         let out = fx.checkout.dir.join(variant);
         fs::create_dir(&out).unwrap();
         let args = RouteArgs::new(&fx.run_dir, &out);
@@ -807,6 +807,11 @@ fn probe_verifies_the_pack_and_library_in_the_inner_run_root_and_keeps_startup_e
             &args,
             &config,
             |input, _| {
+                if variant == "interrupted" {
+                    return Err(psiv_native_verify::tape::TapeError::Interrupted(
+                        "cancelled before launch".into(),
+                    ));
+                }
                 if variant == "refused" {
                     return Err(psiv_native_verify::tape::TapeError::Validation(
                         "output directory already exists".into(),
@@ -841,7 +846,11 @@ fn probe_verifies_the_pack_and_library_in_the_inner_run_root_and_keeps_startup_e
         let summary = read_json(&result.summary_path);
         assert_eq!(summary["pass"], variant == "clean", "{variant}");
         let row = &summary["chapters"][0];
-        if variant == "refused" {
+        if variant == "interrupted" {
+            assert_eq!(summary["interrupted"], "cancelled before launch");
+            assert_eq!(row["error"], "cancelled before launch");
+            assert!(row.get("receipt").is_none());
+        } else if variant == "refused" {
             assert_eq!(row["error"], "output directory already exists");
             assert!(row.get("receipt").is_none());
         } else {

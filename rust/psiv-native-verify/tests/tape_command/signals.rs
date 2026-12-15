@@ -596,24 +596,10 @@ fn tape_cli_cancelled_at_heavy_lock_waiting_point_handles_sigint_sigterm_sighup(
 
 #[test]
 fn sigterm_with_a_full_stdout_pipe_revokes_a_passing_receipt_without_a_reader() {
-    use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-    use rustix::io::{Errno, write};
-
     let fixture = TapeFixture::new("tape-full-stdout");
     let ready = ReadyFifo::create(fixture.checkout.dir.join("driver-ready.fifo"));
     let out = fixture.checkout.dir.join("replay");
-    let (reader, writer) = std::io::pipe().expect("stdout pipe");
-    let flags = fcntl_getfl(&writer).unwrap();
-    fcntl_setfl(&writer, flags | OFlags::NONBLOCK).unwrap();
-    loop {
-        match write(&writer, &[0; 4096]) {
-            Ok(0) => panic!("zero length write"),
-            Ok(_) | Err(Errno::INTR) => {}
-            Err(Errno::AGAIN) => break,
-            Err(error) => panic!("fill stdout: {error}"),
-        }
-    }
-    fcntl_setfl(&writer, flags).unwrap();
+    let (reader, writer) = crate::replay::process::full_pipe();
     let mut child = ChildCleanupGuard::new(
         // Use linked admission. The external test gate writes its test-runner
         // banner to stdout before it has launched the verifier.

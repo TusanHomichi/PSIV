@@ -326,10 +326,6 @@ pub fn validate_expect_cell(value: &str) -> Result<(), String> {
 ///
 /// Handling `-h` / `--help` never invokes `godot`, `psiv-gate`, or `cargo`.
 pub fn parse_tape_args(args: &[String]) -> Result<TapeAction, String> {
-    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
-        return Ok(TapeAction::Help);
-    }
-
     let mut tape: Option<PathBuf> = None;
     let mut from_save: Option<PathBuf> = None;
     let mut expect_save: Option<PathBuf> = None;
@@ -359,6 +355,9 @@ pub fn parse_tape_args(args: &[String]) -> Result<TapeAction, String> {
     let mut index = 0;
     while index < args.len() {
         let arg = &args[index];
+        if arg == "-h" || arg == "--help" {
+            return Ok(TapeAction::Help);
+        }
         if !arg.starts_with('-') {
             return Err(format!("unexpected positional argument {arg:?}"));
         }

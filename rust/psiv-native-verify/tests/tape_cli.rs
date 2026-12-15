@@ -103,3 +103,15 @@ fn unsupported_hosts_refuse_before_launch_without_mapping_evidence() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("/proc"));
     assert!(!out.exists());
 }
+
+#[test]
+fn help_spelling_in_a_path_does_not_select_help() {
+    for name in ["--help", "-h"] {
+        let TapeAction::Run(parsed) =
+            parse_tape_args(&["--tape".into(), name.into(), "--out=out".into()]).unwrap()
+        else {
+            panic!("tape name {name} selected help")
+        };
+        assert_eq!(parsed.tape, PathBuf::from(name));
+    }
+}

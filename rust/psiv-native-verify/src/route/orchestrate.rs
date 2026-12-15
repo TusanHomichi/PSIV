@@ -7,7 +7,7 @@
 //! matching `tools/verify_native_route.py`.
 
 use std::fs;
-use std::io::{self, ErrorKind, Write};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use crate::certification::admission::{
@@ -34,17 +34,17 @@ const EXIT_REFUSED: u8 = 2;
 const EXIT_INTERRUPTED: u8 = 130;
 
 fn refuse_cli(message: &str) -> u8 {
-    let mut err = io::stderr().lock();
+    let mut err = crate::output::stderr();
     let _ = writeln!(err, "psiv-native-verify route: {message}");
     let _ = err.flush();
-    EXIT_REFUSED
+    stopped_signal().map_or(EXIT_REFUSED, signal_exit_code)
 }
 
 fn refuse_route(message: &str) -> u8 {
     let mut out = crate::output::stdout();
     let _ = writeln!(out, "native route: REFUSED: {message}");
     let _ = out.flush();
-    EXIT_FAIL
+    stopped_signal().map_or(EXIT_FAIL, signal_exit_code)
 }
 
 struct ResolvedRouteBackends {
@@ -430,7 +430,10 @@ impl RouteReport {
             {
                 stop = Some(sig);
                 if let Err(error) = record(format_stop_signal(sig)) {
-                    let _ = writeln!(io::stderr(), "cannot record route interruption: {error}");
+                    let _ = writeln!(
+                        crate::output::stderr(),
+                        "cannot record route interruption: {error}"
+                    );
                 }
             }
             stop
@@ -455,7 +458,7 @@ pub fn run_route(args: &[String], handoff: HandoffMode) -> u8 {
     let action = match parse_route_args(args) {
         Ok(action) => action,
         Err(error) => {
-            let mut err = io::stderr().lock();
+            let mut err = crate::output::stderr();
             let _ = writeln!(err, "psiv-native-verify route: {error}");
             let _ = writeln!(err, "{ROUTE_USAGE}");
             let _ = err.flush();
@@ -489,6 +492,7 @@ pub fn run_route(args: &[String], handoff: HandoffMode) -> u8 {
 mod tests {
     use super::*;
     use std::cell::Cell;
+    use std::io;
 
     struct StopOnFlush<'a> {
         remaining: usize,

@@ -519,3 +519,36 @@ fn waiting_route_sigint_exits_promptly_without_creating_out_or_disturbing_holder
     );
     assert_lock_released(&fixture.lock_file);
 }
+
+#[test]
+fn sigterm_interrupts_a_refusal_on_a_full_stderr_pipe() {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+
+    let fx = RouteFixture::new("route-full-stderr");
+    let (reader, writer) = crate::replay::process::full_pipe();
+    // Opening the chapter report proves supervision is installed. The existing
+    // output directory then forces a diagnostic before any lock or launch.
+    let ready = inotify::init(CreateFlags::CLOEXEC).unwrap();
+    inotify::add_watch(&ready, fx.run_dir.join("report.json"), WatchFlags::OPEN).unwrap();
+    let mut child = ChildCleanupGuard::new(
+        fx.base_command()
+            .arg("--run-dir")
+            .arg(&fx.run_dir)
+            .arg("--out")
+            .arg(&fx.run_dir)
+            .stdout(Stdio::from(writer.try_clone().unwrap()))
+            .stderr(Stdio::from(writer))
+            .spawn()
+            .unwrap(),
+    );
+    let mut events = [PollFd::new(&ready, PollFlags::IN)];
+    let wait = Timespec::try_from(LAUNCH_TIMEOUT).unwrap();
+    assert_eq!(poll(&mut events, Some(&wait)).unwrap(), 1);
+    send_signal(child.child_mut().id(), Signal::TERM);
+    let output = wait_child_output(child.take());
+    drop(reader);
+    assert_eq!(output.status.code(), Some(143), "{output:?}");
+    assert!(!fx.run_dir.join("summary.json").exists());
+    assert!(!fx.gate_log.exists());
+}

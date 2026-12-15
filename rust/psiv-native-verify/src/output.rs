@@ -2,15 +2,24 @@
 
 use std::io::{self, Write};
 
-#[cfg(not(target_os = "linux"))]
 pub(crate) fn stdout() -> impl Write {
-    io::stdout().lock()
+    writer(io::stdout().lock())
+}
+
+pub(crate) fn stderr() -> impl Write {
+    writer(io::stderr().lock())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn writer(out: impl Write) -> impl Write {
+    out
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn stdout() -> impl Write {
+fn writer<W: Write + std::os::fd::AsFd>(out: W) -> ReportWriter<W> {
     use rustix::fs::{FileType, Mode, OFlags, fstat, open};
-    let out = io::stdout().lock();
+    use std::os::fd::AsRawFd;
+
     // A dup shares O_NONBLOCK with the caller. Reopen only a pipe and keep
     // its original writer alive while waiting for either space or a signal.
     let pipe = fstat(&out)
@@ -18,7 +27,7 @@ pub(crate) fn stdout() -> impl Write {
         .filter(|s| FileType::from_raw_mode(s.st_mode) == FileType::Fifo)
         .and_then(|_| {
             open(
-                "/proc/self/fd/1",
+                format!("/proc/self/fd/{}", out.as_fd().as_raw_fd()),
                 OFlags::WRONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
                 Mode::empty(),
             )
@@ -28,13 +37,13 @@ pub(crate) fn stdout() -> impl Write {
 }
 
 #[cfg(target_os = "linux")]
-struct ReportWriter {
-    out: io::StdoutLock<'static>,
+struct ReportWriter<W> {
+    out: W,
     pipe: Option<std::os::fd::OwnedFd>,
 }
 
 #[cfg(target_os = "linux")]
-impl Write for ReportWriter {
+impl<W: Write + std::os::fd::AsFd> Write for ReportWriter<W> {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         use rustix::event::{PollFd, PollFlags, poll};
         use rustix::io::{Errno, write};

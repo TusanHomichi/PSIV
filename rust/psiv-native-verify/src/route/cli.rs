@@ -221,10 +221,6 @@ pub enum RouteAction {
 ///
 /// Handling `-h` / `--help` never invokes `godot`, `psiv-gate`, or `cargo`.
 pub fn parse_route_args(args: &[String]) -> Result<RouteAction, String> {
-    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
-        return Ok(RouteAction::Help);
-    }
-
     let mut run_dir: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
     let mut observations: Option<PathBuf> = None;
@@ -247,6 +243,9 @@ pub fn parse_route_args(args: &[String]) -> Result<RouteAction, String> {
     let mut index = 0;
     while index < args.len() {
         let arg = &args[index];
+        if arg == "-h" || arg == "--help" {
+            return Ok(RouteAction::Help);
+        }
         if !arg.starts_with('-') {
             return Err(format!("unexpected positional argument {arg:?}"));
         }
