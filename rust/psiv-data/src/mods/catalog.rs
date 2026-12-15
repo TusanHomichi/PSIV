@@ -7,18 +7,16 @@
 //! fails never loads and never blocks the others; it is reported with its
 //! typed error (and the migration hint for a pre-kit `mod.json`).
 //!
-//! A pack the system could not read at all (the mods folder, or a
-//! `mod.json`, unreadable) has no known id, so the resolver cannot keep its
-//! entry: [`has_unreadable_packs`] then keeps the saved entries as they are
-//! ([`effective_entries`]) and refuses to save a new list
-//! ([`entries_to_save`]) until it can be read.
+//! While discovery is incomplete, the kit keeps unmatched entries and
+//! their flags for the next scan. The Mods screen also keeps the exact
+//! saved draft ([`effective_entries`]) and refuses list changes
+//! ([`entries_to_save`]) until it can show every available choice.
 
 use super::ext::PsivExt;
 use super::{ModError, PsivManifest};
 use kit_diag::SourceMap;
-use kit_pack::discovery::DiscoveryEntry;
+use kit_pack::discovery::{DiscoveryEntry, is_unreadable};
 use kit_pack::resolver::{Candidate, ResolvedPlan};
-use kit_pack::source::SourceErrorKind;
 use kit_pack::{
     DirectorySource, KitPackErrorKind, ModInfo, OpenPack, PackId, ResolveInput, ScanPath, Strategy,
     discover, open_pack, resolve,
@@ -348,32 +346,14 @@ impl ModCatalog {
     }
 }
 
-/// Whether a candidate could not be read at all: no id, and an I/O error
-/// stopped the read (an unreadable mods folder, pack folder or `mod.json`,
-/// or a link whose target is gone: a pack in the mods folder, the mods
-/// folder itself, or a folder on its path). A mods folder that does not
-/// exist is empty, not unreadable. A malformed
-/// `mod.json`, or a `mod.json` that is a symlink, dangling or not, is an
-/// invalid pack, not an unreadable one.
-fn is_unreadable(id: Option<&PackId>, error: &kit_pack::KitPackError) -> bool {
-    id.is_none()
-        && matches!(
-            &*error.kind,
-            KitPackErrorKind::Source(source) if matches!(source.kind, SourceErrorKind::Io(_))
-        )
-}
-
-/// Whether `plan` was resolved without some pack it could not read, whose
-/// saved entry the resolver therefore could not recognise.
+/// Whether discovery failed before it could identify every candidate.
 #[must_use]
 pub fn has_unreadable_packs(plan: &ResolvedPlan) -> bool {
     first_unreadable(plan).is_some()
 }
 
 fn first_unreadable(plan: &ResolvedPlan) -> Option<&kit_pack::resolver::InvalidPack> {
-    plan.invalid
-        .iter()
-        .find(|pack| is_unreadable(pack.id.as_ref(), &pack.error))
+    plan.invalid.iter().find(|pack| pack.is_unreadable())
 }
 
 /// The entries a Mods screen starts from: the resolver's (new packs added,
@@ -394,7 +374,7 @@ pub fn effective_entries(saved: &ModSettings, plan: &ResolvedPlan) -> ModSetting
 ///
 /// # Errors
 ///
-/// A pack could not be read: its entry is unknown, so saving would drop it.
+/// Discovery is incomplete. Keep the saved list until the next complete scan.
 pub fn entries_to_save(plan: &ResolvedPlan, draft: &ModSettings) -> Result<ModSettings, ModError> {
     if let Some(pack) = first_unreadable(plan) {
         return Err(ModError::new(

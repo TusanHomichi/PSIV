@@ -12,9 +12,9 @@ description = "Isolated Bevy 0.20.1 development host for PSIV's psiv-runtime::Se
 [dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["2d", "ui"] }
 clap = { version = "4", features = ["derive"] }
-kit-bevy-host = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "ad478029e7272277b3424f7019c7202d7c3dfc01" }
-kit-oracle = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "ad478029e7272277b3424f7019c7202d7c3dfc01" }
-kit-viewport = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "ad478029e7272277b3424f7019c7202d7c3dfc01" }
+kit-bevy-host = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "09ca26b98198fd6e2fa1bf58c8fc831981eb5cf9" }
+kit-oracle = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "09ca26b98198fd6e2fa1bf58c8fc831981eb5cf9" }
+kit-viewport = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "09ca26b98198fd6e2fa1bf58c8fc831981eb5cf9" }
 psiv-core = { path = "../rust/psiv-core" }
 psiv-data = { path = "../rust/psiv-data" }
 psiv-frame = { path = "../rust/psiv-frame" }
