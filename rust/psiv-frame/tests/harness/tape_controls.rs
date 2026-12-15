@@ -65,6 +65,9 @@ fn wrong_missing_doubled_steps_and_fixture_non_counting() {
                     assert!(dropped);
                     assert_eq!(pad, Pad::NEUTRAL);
                     assert_eq!(consumed, 2);
+                    // An earlier checkpoint can still refuse the replay before
+                    // the host applies this input.
+                    assert_eq!(seq.summary().dropped_pad_at, None);
                 }
                 let _ = stepper.step(&mut session, &mut presenter, &assets, pad);
             }
@@ -238,6 +241,7 @@ fn wrong_missing_doubled_steps_and_fixture_non_counting() {
     let mut seq_pre = TapeSequencer::new(tape.clone(), TapeReplayConfig::default()).unwrap();
     assert_eq!(
         seq_pre.observe(TapeObservation {
+            session_stamp: Some(session.state_stamp()),
             gameplay_frames: 1,
             last_pad: Some(Pad::NEUTRAL),
             camp_save_writes: [0; 3],
@@ -250,6 +254,7 @@ fn wrong_missing_doubled_steps_and_fixture_non_counting() {
     let mut seq_gap = TapeSequencer::new(tape.clone(), TapeReplayConfig::default()).unwrap();
     assert!(matches!(
         seq_gap.observe(TapeObservation {
+            session_stamp: Some(session.state_stamp()),
             gameplay_frames: 0,
             last_pad: None,
             camp_save_writes: [0; 3],
@@ -260,6 +265,7 @@ fn wrong_missing_doubled_steps_and_fixture_non_counting() {
     ));
     assert_eq!(
         seq_gap.observe(TapeObservation {
+            session_stamp: Some(session.state_stamp()),
             gameplay_frames: 1,
             last_pad: Some(Pad::new(Button::Right)),
             camp_save_writes: [0; 3],
@@ -274,6 +280,7 @@ fn wrong_missing_doubled_steps_and_fixture_non_counting() {
 
     let mut seq_mid = TapeSequencer::new(tape, TapeReplayConfig::default()).unwrap();
     let _ = seq_mid.observe(TapeObservation {
+        session_stamp: Some(session.state_stamp()),
         gameplay_frames: 0,
         last_pad: None,
         camp_save_writes: [0; 3],
@@ -282,6 +289,7 @@ fn wrong_missing_doubled_steps_and_fixture_non_counting() {
     });
     let _ = seq_mid
         .observe(TapeObservation {
+            session_stamp: Some(session.state_stamp()),
             gameplay_frames: 1,
             last_pad: Some(Pad::new(Button::Right)),
             camp_save_writes: [0; 3],
@@ -291,6 +299,7 @@ fn wrong_missing_doubled_steps_and_fixture_non_counting() {
         .unwrap();
     assert_eq!(
         seq_mid.observe(TapeObservation {
+            session_stamp: Some(session.state_stamp()),
             gameplay_frames: 2,
             last_pad: Some(Pad::new(Button::Down)),
             camp_save_writes: [0; 3],
@@ -592,6 +601,7 @@ fn stop_at_zero_frame_freeze_leakage_and_paused_observation() {
         TapeSequencer::new(Tape::new(TapeStart::NewGame), TapeReplayConfig::default()).unwrap();
     assert_eq!(
         seq_shell.observe(TapeObservation {
+            session_stamp: Some(session.state_stamp()),
             gameplay_frames: 0,
             last_pad: None,
             camp_save_writes: [0; 3],
@@ -605,6 +615,7 @@ fn stop_at_zero_frame_freeze_leakage_and_paused_observation() {
     );
     assert_eq!(
         seq_shell.observe(TapeObservation {
+            session_stamp: Some(session.state_stamp()),
             gameplay_frames: 0,
             last_pad: None,
             camp_save_writes: [0; 3],
@@ -744,4 +755,98 @@ fn tape_input_owns_the_front_door_and_debug_commands_cannot_drive_it() {
         assert!(session.title().is_some());
         assert_eq!(stepper.tape_counters(), TapeBoundaryCounters::new());
     }
+}
+
+#[test]
+fn frozen_replay_cannot_borrow_a_matching_hosts_save_acknowledgement() {
+    let save_dir = psiv_testkit::scratch_dir("tape-foreign-ack");
+    let (b_assets, mut b, mut b_presenter, mut b_stepper) =
+        sandbox_title_host(Some(save_dir.path()));
+    let pads = ordinary_camp_save_slot0_pads();
+    let config = TapeReplayConfig {
+        require_save_slot: Some(0),
+        ..TapeReplayConfig::default()
+    };
+    run_replay(
+        Tape {
+            start: TapeStart::NewGame,
+            pads: pads.clone(),
+        },
+        config,
+        &b_assets,
+        &mut b,
+        &mut b_presenter,
+        &mut b_stepper,
+        &mut ActionLatchSource::default(),
+    )
+    .expect("independent ordinary SAVE");
+    let b_obs = b_stepper.tape_observation(Some(&b), &b_presenter);
+    assert_eq!(b_obs.camp_save_writes, [1, 0, 0]);
+
+    for paused in [false, true] {
+        let (assets, mut a, mut presenter, mut stepper) = sandbox_title_host(None);
+        let mut seq = TapeSequencer::new(
+            Tape {
+                start: TapeStart::NewGame,
+                pads: vec![0; pads.len()],
+            },
+            config,
+        )
+        .unwrap();
+        for _ in 0..500 {
+            let obs = stepper.tape_observation(Some(&a), &presenter);
+            match seq.observe(obs).unwrap() {
+                TapeAction::ApplyTitlePad(pad)
+                | TapeAction::Handoff {
+                    next: TapeNext::ApplyPad { pad, .. },
+                    ..
+                }
+                | TapeAction::FrameConsumed {
+                    next: TapeNext::ApplyPad { pad, .. },
+                    ..
+                } => {
+                    let _ = stepper.step(&mut a, &mut presenter, &assets, pad);
+                }
+                TapeAction::FrameConsumed {
+                    next: TapeNext::Freeze,
+                    ..
+                } => break,
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        let a_obs = stepper.tape_observation(Some(&a), &presenter);
+        assert!(seq.is_frozen_or_terminal());
+        assert_eq!(a_obs.shell_tick, b_obs.shell_tick);
+        assert_eq!(a_obs.gameplay_frames, b_obs.gameplay_frames);
+        assert_eq!(a_obs.last_pad, b_obs.last_pad);
+        assert_eq!(a_obs.camp_save_writes, [0; 3]);
+        seq.verify_paused(a_obs).unwrap();
+        if paused {
+            assert!(seq.verify_paused(b_obs).is_err());
+        } else {
+            assert!(seq.observe(b_obs).is_err());
+        }
+        assert_eq!(seq.observe(b_obs), Err(TapeSequenceError::AlreadyFailed));
+        assert_eq!(seq.summary().camp_save_acks, None);
+        let mixed = b_stepper.tape_observation(Some(&a), &presenter);
+        assert_eq!(mixed.session, TapeSessionState::Unobserved);
+    }
+}
+
+#[test]
+fn identical_synchronized_title_hosts_cannot_take_over_one_anothers_replay() {
+    let (_, a, a_presenter, a_stepper) = sandbox_title_host(None);
+    let (_, b, b_presenter, b_stepper) = sandbox_title_host(None);
+    let mut seq =
+        TapeSequencer::new(Tape::new(TapeStart::NewGame), TapeReplayConfig::default()).unwrap();
+    let first = a_stepper.tape_observation(Some(&a), &a_presenter);
+    let other = b_stepper.tape_observation(Some(&b), &b_presenter);
+    assert_eq!(first.session, other.session);
+    assert_eq!(first.shell_tick, other.shell_tick);
+    assert!(matches!(
+        seq.observe(first),
+        Ok(TapeAction::ApplyTitlePad(_))
+    ));
+    assert!(seq.observe(other).is_err());
+    assert_eq!(seq.observe(first), Err(TapeSequenceError::AlreadyFailed));
 }

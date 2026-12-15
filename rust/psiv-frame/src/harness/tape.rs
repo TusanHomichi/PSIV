@@ -22,7 +22,7 @@ mod sequencer;
 
 use psiv_core::RETAIL_SLOT_COUNT;
 use psiv_runtime::tape::TapeStart;
-use psiv_runtime::{Button, Pad, Session, TitlePhase, TitleView, TitleWindow};
+use psiv_runtime::{Button, Pad, Session, SessionStamp, TitlePhase, TitleView, TitleWindow};
 
 use crate::presenter::PresentationState;
 
@@ -35,8 +35,7 @@ pub use sequencer::{
 
 /// Real session-boundary counters for tape replay.
 ///
-/// Updated automatically by [`super::HarnessStepper::step_with`] and also
-/// usable directly via [`Self::record_step`]. Title ticks and sessionless
+/// Updated by [`super::HarnessStepper::step_with`]. Title ticks and sessionless
 /// battle fixtures never increment these counters; completing a title `START`
 /// or `CONTINUE` entry resets them to zero so the next gameplay tick is
 /// frame 1.
@@ -67,7 +66,7 @@ impl TapeBoundaryCounters {
 
     /// Records one completed [`super::HarnessStepper`] tick at the session
     /// boundary.
-    pub fn record_step(&mut self, outcome: &StepOutcome) {
+    pub(super) fn record_step(&mut self, outcome: &StepOutcome) {
         if outcome.effects.title_entered.is_some() {
             self.reset();
         }
@@ -105,7 +104,7 @@ impl TapeBoundaryCounters {
     /// Builds an immutable [`TapeObservation`] from these counters plus live
     /// read-only session and presentation state.
     #[must_use]
-    pub fn observe(
+    pub(super) fn observe(
         &self,
         session: Option<&Session>,
         presenter: &PresentationState,
@@ -122,6 +121,7 @@ impl TapeBoundaryCounters {
             gameplay_frames: self.gameplay_frames,
             last_pad: self.last_pad,
             camp_save_writes: self.camp_save_writes,
+            session_stamp: session.map(Session::state_stamp),
             session: session_state,
             shell_tick: presenter.tick(),
         }
@@ -171,6 +171,8 @@ pub struct TapeObservation {
     pub last_pad: Option<Pad>,
     /// Successful ordinary camp `SAVE` counts per zero-based retail slot.
     pub camp_save_writes: [u64; RETAIL_SLOT_COUNT],
+    /// Opaque identity of the observed session, absent only before installation.
+    pub session_stamp: Option<SessionStamp>,
     /// Session/title state at this boundary.
     pub session: TapeSessionState,
     /// Presentation tick counter (`PresentationState::tick`, including title).

@@ -14,7 +14,8 @@
 //!   [`DebugCampReceiptPin::tape_22`] derivation.
 
 use psiv_runtime::{
-    BattleStart, BattleTimeline, Button, Frame, FrameMode, Pad, RetailPace, Session, TelepipeMode,
+    BattleStart, BattleTimeline, Button, Frame, FrameMode, Pad, RetailPace, Session, SessionStamp,
+    TelepipeMode,
 };
 
 use crate::animation::DebugCampReceiptPin;
@@ -28,7 +29,7 @@ use super::schedule::ShotSchedule;
 use super::selectors::{
     CampFixture, DEFAULT_EVENT_FRAME, DebugVar, LaunchSelectors, parse_hex_u16,
 };
-use super::tape::{TapeBoundaryCounters, TapeObservation};
+use super::tape::{TapeBoundaryCounters, TapeObservation, TapeSessionState};
 
 /// Capture work due immediately **before** [`PresentationState::begin_tick`]
 /// for upcoming tick `tick` (`presenter.tick() + 1`), while `presenter` is
@@ -185,6 +186,7 @@ pub struct HarnessStepper {
     schedule: ShotSchedule,
     retail_pace: RetailPace,
     tape: TapeBoundaryCounters,
+    tape_stamp: Option<SessionStamp>,
     last_capture_tick: Option<u64>,
     tick30_hooks_ran: bool,
     event_hook_ran: bool,
@@ -200,6 +202,7 @@ impl HarnessStepper {
             schedule,
             retail_pace: RetailPace::default(),
             tape: TapeBoundaryCounters::new(),
+            tape_stamp: None,
             last_capture_tick: None,
             tick30_hooks_ran: false,
             event_hook_ran: false,
@@ -220,7 +223,15 @@ impl HarnessStepper {
         session: Option<&Session>,
         presenter: &PresentationState,
     ) -> TapeObservation {
-        self.tape.observe(session, presenter)
+        let mut observation = self.tape.observe(session, presenter);
+        // A newly synchronized presenter does not acquire another stepper's
+        // counters. A direct return to title can change the revision in place.
+        if let (Some(last), Some(current)) = (self.tape_stamp, observation.session_stamp)
+            && !last.same_frame(current)
+        {
+            observation.session = TapeSessionState::Unobserved;
+        }
+        observation
     }
 
     /// The selector snapshot governing this run.
@@ -403,6 +414,12 @@ impl HarnessStepper {
             hooks,
             effects,
         };
+        let current = session.state_stamp();
+        if let Some(last) = self.tape_stamp.replace(current)
+            && !last.same_session(current)
+        {
+            self.tape.reset();
+        }
         self.tape.record_step(&outcome);
         outcome
     }

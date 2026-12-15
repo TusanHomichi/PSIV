@@ -208,6 +208,8 @@ pub enum TapeSequenceError {
     SessionUnavailable,
     /// The presented session did not own this completed tick.
     UnobservedSession,
+    /// A replay changed owners or an observed boundary changed without a tick.
+    ReplacedBoundary,
     /// Title screen reappeared after gameplay started.
     TitleReappeared {
         /// Observed title state.
@@ -315,6 +317,12 @@ impl fmt::Display for TapeSequenceError {
             Self::UnobservedSession => {
                 write!(f, "session frame has no matching presentation observation")
             }
+            Self::ReplacedBoundary => {
+                write!(
+                    f,
+                    "a different session or frozen state replaced the replay boundary"
+                )
+            }
             Self::SessionUnavailable => {
                 write!(f, "session became unavailable during tape replay")
             }
@@ -411,6 +419,7 @@ pub struct TapeSequencer {
     config: TapeReplayConfig,
     title: TitleDriver,
     phase: SequencerPhase,
+    last: Option<TapeObservation>,
     summary: TapeSummary,
 }
 
@@ -421,6 +430,7 @@ impl TapeSequencer {
     /// # Errors
     ///
     /// Returns [`TapeConfigError`] if `stop_at` is `0` or exceeds `tape.pads.len()`,
+    /// the dropped pad is outside the consumed prefix,
     /// `require_save_slot` is outside `0..RETAIL_SLOT_COUNT`, or
     /// `post_stop_checks == 0`.
     pub fn new(tape: Tape, config: TapeReplayConfig) -> Result<Self, TapeConfigError> {
@@ -441,6 +451,7 @@ impl TapeSequencer {
             config,
             title: TitleDriver::new(goal),
             phase: SequencerPhase::Title,
+            last: None,
             summary: TapeSummary {
                 frames_declared: declared_frames,
                 frames_limit: config.stop_at,
@@ -531,7 +542,8 @@ impl TapeSequencer {
     /// required save-acknowledgement violation and latches the sequencer into
     /// a terminal failed state.
     pub fn observe(&mut self, obs: TapeObservation) -> Result<TapeAction, TapeSequenceError> {
-        match self.phase {
+        self.check_boundary(obs)?;
+        let action = match self.phase {
             SequencerPhase::Failed => Err(TapeSequenceError::AlreadyFailed),
             SequencerPhase::Finished => Err(TapeSequenceError::AlreadyFinished),
             SequencerPhase::Title => self.observe_title(obs),
@@ -542,7 +554,39 @@ impl TapeSequencer {
                 checks_completed,
                 freeze_shell_tick,
             } => self.observe_frozen(obs, checks_completed, freeze_shell_tick),
+        }?;
+        self.last = Some(obs);
+        Ok(action)
+    }
+
+    fn check_boundary(&mut self, obs: TapeObservation) -> Result<(), TapeSequenceError> {
+        if matches!(
+            self.phase,
+            SequencerPhase::Failed | SequencerPhase::Finished
+        ) {
+            return Ok(());
         }
+        let prior = self.last.and_then(|previous| previous.session_stamp);
+        match (prior, obs.session_stamp) {
+            (Some(last), Some(current)) if !last.same_session(current) => {
+                return self.fail(TapeSequenceError::ReplacedBoundary);
+            }
+            (Some(_), None) => return self.fail(TapeSequenceError::SessionUnavailable),
+            (None, None) if obs.session != TapeSessionState::NotReady => {
+                return self.fail(TapeSequenceError::UnobservedSession);
+            }
+            _ => {}
+        }
+        if let Some(last) = self.last
+            && obs.session == TapeSessionState::Gameplay
+            && last.session == TapeSessionState::Gameplay
+            && obs.shell_tick == last.shell_tick
+            && obs.gameplay_frames == last.gameplay_frames
+            && obs != last
+        {
+            return self.fail(TapeSequenceError::ReplacedBoundary);
+        }
+        Ok(())
     }
 
     /// Verifies that neither gameplay frames nor presentation ticks advanced
@@ -554,6 +598,7 @@ impl TapeSequencer {
     /// Latches failure and returns [`TapeSequenceError`] if the session left
     /// gameplay or advanced its gameplay frame or presentation tick counter.
     pub fn verify_paused(&mut self, obs: TapeObservation) -> Result<(), TapeSequenceError> {
+        self.check_boundary(obs)?;
         let expected_shell_tick = match self.phase {
             SequencerPhase::Gameplay { last_shell_tick } => last_shell_tick,
             SequencerPhase::Frozen {
@@ -657,6 +702,18 @@ impl TapeSequencer {
                 expected_frames: self.summary.expected_frames,
             });
         }
+        // Offering the next pad is speculative. A checkpoint or paused
+        // capture can fail before the host ever applies that input.
+        if self.config.drop_pad_at == Some(consumed) {
+            if obs.last_pad != Some(Pad::NEUTRAL) {
+                return self.fail(TapeSequenceError::PadMismatch {
+                    index: consumed,
+                    expected: Pad::NEUTRAL,
+                    actual: obs.last_pad,
+                });
+            }
+            self.summary.dropped_pad_at = Some(consumed);
+        }
         let wanted = self.tape_pad(consumed);
         if obs.last_pad != Some(wanted) {
             return self.fail(TapeSequenceError::PadMismatch {
@@ -755,10 +812,9 @@ impl TapeSequencer {
         Pad::from_bits(self.tape.pads[idx])
     }
 
-    fn next_gameplay_pad(&mut self, index: u64) -> TapeNext {
+    fn next_gameplay_pad(&self, index: u64) -> TapeNext {
         let dropped = self.config.drop_pad_at == Some(index);
         let pad = if dropped {
-            self.summary.dropped_pad_at = Some(index);
             Pad::NEUTRAL
         } else {
             self.tape_pad(index)

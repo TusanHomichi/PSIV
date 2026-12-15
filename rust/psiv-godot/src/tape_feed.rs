@@ -714,6 +714,7 @@ mod tests {
         assert_eq!(
             guarded_tape_observation(true, &harness, None, &presenter),
             Some(TapeObservation {
+                session_stamp: None,
                 gameplay_frames: 0,
                 last_pad: None,
                 camp_save_writes: [0, 0, 0],
@@ -741,6 +742,14 @@ mod tests {
         assert_eq!(feed.last_error(), BOUNDARY_UNAVAILABLE_ERROR);
     }
 
+    fn sandbox_stamp() -> psiv_runtime::SessionStamp {
+        let data = psiv_data::GameData::load(&psiv_testkit::sandbox_pack()).unwrap();
+        psiv_runtime::Session::start(data)
+            .field()
+            .unwrap()
+            .state_stamp()
+    }
+
     #[test]
     fn typed_feed_controls_cover_handoff_consumed_pause_freeze_and_rejections() {
         let mut feed = TapeFeedState::default();
@@ -762,8 +771,10 @@ mod tests {
         assert_eq!(feed.start_kind(), "new-game");
         assert_eq!(feed.frame_count_decimal(), "2");
 
+        let stamp = sandbox_stamp();
         let obs = |gameplay_frames, last_pad, session, shell_tick| {
             Ok(TapeObservation {
+                session_stamp: (session != TapeSessionState::NotReady).then_some(stamp),
                 gameplay_frames,
                 last_pad,
                 camp_save_writes: [0, 0, 0],
@@ -888,8 +899,10 @@ mod tests {
             PROBE_TITLE_FAIL
         );
 
+        let stamp = sandbox_stamp();
         let obs = |session| {
             Ok(TapeObservation {
+                session_stamp: (session != TapeSessionState::NotReady).then_some(stamp),
                 gameplay_frames: 0,
                 last_pad: None,
                 camp_save_writes: [0, 0, 0],
