@@ -62,6 +62,9 @@ pub(crate) fn commit_replay_files(checkout: &Checkout, message: &str) {
 
 /// Log admission requests while exercising real psiv-gate locks and ancestor evidence.
 pub(crate) fn recording_gate(dir: &Path, log: &Path, lock: &Path) -> PathBuf {
+    // The test runner writes a banner to stdout before entering the real
+    // lock helper. Give Cargo the original stdout on fd 3 so only its JSON
+    // reaches the artifact reader. The test runner can log to stderr.
     let gate = setup_real_gate_wrapper(dir);
     let bin = dir.join("bin/record-gate");
     write_executable(
@@ -73,6 +76,10 @@ pub(crate) fn recording_gate(dir: &Path, log: &Path, lock: &Path) -> PathBuf {
                printf 'NESTED %s\\n' \"${{PSIV_HEAVY_LOCK_CLASS:-}}\" >> '{log}'\n\
              fi\n\
              export PSIV_HEAVY_LOCK='{lock}'\n\
+             if [ \"${{3:-}}:${{4:-}}\" = '--class:extension' ]; then\n\
+               shift 5\n\
+               exec '{gate}' lock run --class extension -- /bin/sh -c 'exec \"$@\" >&3 3>&-' sh \"$@\" 3>&1 1>&2\n\
+             fi\n\
              exec '{gate}' \"$@\"\n",
             log = log.display(),
             lock = lock.display(),

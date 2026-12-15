@@ -233,7 +233,7 @@ fn run_locked_flash_attack(args: &FlashAttackArgs) -> u8 {
     }
 
     let result = run_flash_attack_cases(&cases, &receipt_dir, provenance, &config, |verdict| {
-        let mut out = io::stdout().lock();
+        let mut out = crate::output::stdout();
         let _ = writeln!(out, "{}", format_case_line(verdict));
         let _ = out.flush();
     });
@@ -243,17 +243,33 @@ fn run_locked_flash_attack(args: &FlashAttackArgs) -> u8 {
 
     let stop_sig = stopped_signal();
     match result {
-        Ok(outcome) => {
-            let interrupted = stop_sig
-                .map(format_stop_signal)
-                .or_else(|| outcome.interrupted.clone());
-            if let Some(reason) = interrupted {
-                let mut out = io::stdout().lock();
+        Ok(mut outcome) => {
+            let mut out = crate::output::stdout();
+            if stop_sig.is_none() && outcome.interrupted.is_none() {
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    format_summary_line(&outcome.receipt, &receipt_dir, &root)
+                );
+                let _ = out.flush();
+            }
+            // A stop may arrive while reaping or waiting for the output reader.
+            // Revoke any previously published success before the lock is released.
+            let stop = stop_sig.or_else(stopped_signal);
+            if let Some(sig) = stop
+                && outcome.receipt.interrupted.is_none()
+            {
+                outcome.receipt.interrupt(format_stop_signal(sig));
+                if let Err(error) = super::verdict::write_receipt(&receipt_dir, &outcome.receipt) {
+                    let _ = writeln!(io::stderr(), "cannot record flash interruption: {error}");
+                }
+            }
+            if let Some(reason) = outcome.receipt.interrupted.as_deref() {
                 let _ = writeln!(
                     out,
                     "{}",
                     format_interrupted_line(
-                        &reason,
+                        reason,
                         outcome.receipt.cases.len(),
                         cases.len(),
                         &receipt_dir,
@@ -261,15 +277,8 @@ fn run_locked_flash_attack(args: &FlashAttackArgs) -> u8 {
                     )
                 );
                 let _ = out.flush();
-                return stop_sig.map_or(EXIT_INTERRUPTED, signal_exit_code);
+                return stop.map_or(EXIT_INTERRUPTED, signal_exit_code);
             }
-            let mut out = io::stdout().lock();
-            let _ = writeln!(
-                out,
-                "{}",
-                format_summary_line(&outcome.receipt, &receipt_dir, &root)
-            );
-            let _ = out.flush();
             if outcome.all_passed() {
                 EXIT_OK
             } else {
@@ -295,7 +304,7 @@ fn run_locked_flash_attack(args: &FlashAttackArgs) -> u8 {
             EXIT_FAIL
         }
         Err(FlashAttackError::Interrupted(message)) => {
-            let mut out = io::stdout().lock();
+            let mut out = crate::output::stdout();
             let _ = writeln!(out, "flash attack: {message}");
             let _ = out.flush();
             stop_sig.map_or(EXIT_INTERRUPTED, signal_exit_code)
@@ -317,7 +326,7 @@ pub fn run_flash_attack(args: &[String], handoff: HandoffMode) -> u8 {
     };
     match action {
         FlashAttackAction::Help => {
-            let mut out = io::stdout().lock();
+            let mut out = crate::output::stdout();
             let _ = writeln!(out, "{FLASH_ATTACK_USAGE}");
             let _ = out.flush();
             EXIT_OK
