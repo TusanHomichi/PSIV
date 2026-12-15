@@ -980,8 +980,23 @@ pub(crate) fn display_app(
     resource: PsivSessionResource,
     display_path: DisplayPath,
 ) -> Result<App, String> {
+    display_app_with_adapter(
+        resource,
+        display_path,
+        kit_bevy_host::AdapterPolicy::SoftwareVulkan,
+    )
+}
+
+fn display_app_with_adapter(
+    resource: PsivSessionResource,
+    display_path: DisplayPath,
+    adapter: kit_bevy_host::AdapterPolicy,
+) -> Result<App, String> {
     build_display_app(resource, display_path, |app, width, height| {
-        configure_headless_app(app, HeadlessConfig::software_vulkan(width, height))
-            .map_err(|e| e.to_string())
+        let config = HeadlessConfig {
+            adapter,
+            ..HeadlessConfig::software_vulkan(width, height)
+        };
+        configure_headless_app(app, config).map_err(|e| e.to_string())
     })
 }

@@ -7,7 +7,7 @@ use crate::live_planes::{
     LivePlanesSnapshot, live_plane_textures_are_clear, prepare_live_planes_driver,
     snapshot_live_planes, sync_live_planes_in_world,
 };
-use kit_bevy_host::{AdapterReceipt, OffscreenDriver};
+use kit_bevy_host::{AdapterPolicy, AdapterReceipt, OffscreenDriver};
 
 /// Standalone headless Bevy 0.20.1 host driving one isolated PSIV `Session`.
 pub struct PsivPreviewHost {
@@ -27,6 +27,17 @@ impl PsivPreviewHost {
     /// Returns an error if path isolation, pack loading, session boot, adapter
     /// verification, or offscreen pipeline preparation fails.
     pub fn new(config: BootConfig) -> Result<Self, String> {
+        Self::with_adapter(config, AdapterPolicy::SoftwareVulkan)
+    }
+
+    /// Boots the same isolated host under an explicit adapter policy.
+    /// Deterministic capture and certification keep their software Vulkan policy.
+    ///
+    /// # Errors
+    ///
+    /// Fails if boot or pipeline preparation fails, or the adapter fails the
+    /// requested policy.
+    pub fn with_adapter(config: BootConfig, adapter: AdapterPolicy) -> Result<Self, String> {
         let paths = IsolatedPaths::create_seeded(
             &config.pack_dir,
             &config.scratch_dir,
@@ -35,7 +46,7 @@ impl PsivPreviewHost {
 
         let resource = PsivSessionResource::load(&config, &paths)?;
 
-        let mut app = display_app(resource, config.display_path)?;
+        let mut app = display_app_with_adapter(resource, config.display_path, adapter)?;
         install_session_schedules(&mut app, config.display_path);
 
         let driver = OffscreenDriver::finish_app(&mut app).map_err(|e| e.to_string())?;

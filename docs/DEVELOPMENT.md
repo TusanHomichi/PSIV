@@ -130,6 +130,24 @@ cargo run --locked --manifest-path bevy/Cargo.toml --bin psiv-bevy-window -- \
 Omit `--max-steps` for interactive use. The window accepts only the sandbox.
 It keeps saves under the new scratch directory. `--seed-slot-0` copies a
 regular save file before boot. The source stays untouched.
+
+The window chooses an available native adapter by default. On macOS the
+platform tests use the default Metal adapter. Windows and Linux also offer
+`--platform-fallback` for DX12 WARP and CPU Vulkan respectively. This flag
+conflicts with `--software-vulkan`, which requires CPU Vulkan. The finite
+window test checks the backend, frame and step counts, and that the pack stays unchanged. The offscreen test also
+compares the 320×224 sandbox at boot and again after 24 neutral ticks,
+once the opening wipe reveals the field. Both use Metal on macOS, DX12 WARP on
+Windows and software Vulkan on Linux. Run them in a desktop session with the
+corresponding driver available.
+
+```bash
+cargo test --locked --manifest-path bevy/Cargo.toml --test gpu_suite -- \
+  platform_sandbox_field --ignored --nocapture
+cargo test --locked --manifest-path bevy/Cargo.toml --test windowed_cli -- \
+  finite_window_on_platform_adapter --ignored --nocapture
+```
+
 The [offscreen controls](../bevy/src/controls.rs) use
 `psiv-bevy-preview --scratch "$scratch/checks" verify-all` with a software
 Vulkan adapter. They include a fresh-process CONTINUE and deliberate failures

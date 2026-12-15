@@ -82,7 +82,8 @@ pub struct WindowedConfig {
     /// Initial integer window scale (`1..=8` multiple of `320x224`).
     pub window_scale: u8,
     /// GPU adapter selection and verification policy (`Auto` for desktop,
-    /// `SoftwareVulkan` for deterministic Xvfb/lavapipe verification).
+    /// `SoftwareVulkan` for deterministic Xvfb/lavapipe verification,
+    /// or `PlatformFallback` for the platform software adapter).
     pub adapter: AdapterPolicy,
     /// Optional finite cap on presented `Update` frames before clean exit.
     pub max_frames: Option<NonZeroU64>,
