@@ -24,14 +24,16 @@ use super::runner::{boot_capture_resource, run_plan_loop};
 use super::{CAPTURE_BACKEND, CAPTURE_PATH, CapturePlan, CaptureReceipt};
 
 fn unique_temp(label: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "psiv-bevy-capture-test-{label}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("system clock")
-            .as_nanos()
-    ))
+    fs::canonicalize(std::env::temp_dir())
+        .expect("resolve the test machine temporary directory")
+        .join(format!(
+            "psiv-bevy-capture-test-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("system clock")
+                .as_nanos()
+        ))
 }
 
 fn make_private_dir(path: &Path) {
