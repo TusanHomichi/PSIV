@@ -12,12 +12,12 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::certification::orchestrate::{RunRootGuard, format_stop_signal, stopped_signal};
+use crate::certification::orchestrate::RunRootGuard;
 use crate::certification::runner::{ExitLeakBackend, scan_exit_leaks_cancellable};
 use crate::godot::GodotExecutable;
 use crate::native_rss;
@@ -33,11 +33,8 @@ use super::evidence::{
 };
 use super::process::run_godot_supervised;
 
-/// Default grace period after `SIGTERM` before `SIGKILL` on replay timeout.
-pub const DEFAULT_TIMEOUT_GRACE: Duration = Duration::from_secs(2);
-
-/// Default grace period after `SIGTERM` before `SIGKILL` on cancellation/interrupt.
-pub const DEFAULT_CANCEL_GRACE: Duration = Duration::from_millis(500);
+use crate::driver::interruption_reason;
+pub use crate::driver::{DEFAULT_CANCEL_GRACE, DEFAULT_TIMEOUT_GRACE};
 
 /// Typed failure surfaced by [`replay_tape`] and [`replay_tape_with_probe`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,20 +167,6 @@ impl TapeRunConfig {
         self.cancel = Some(cancel);
         self
     }
-}
-
-pub(crate) fn interruption_reason(cancel: Option<&AtomicBool>) -> Option<String> {
-    if let Some(sig) = stopped_signal() {
-        return Some(format_stop_signal(sig));
-    }
-    if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-        return Some("interrupted".to_owned());
-    }
-    None
-}
-
-pub(crate) fn interrupted_exit_code() -> i32 {
-    stopped_signal().map_or(-1, |sig| -i32::from(sig))
 }
 
 /// Completed replay outcome with its persisted receipt and wall-clock duration.

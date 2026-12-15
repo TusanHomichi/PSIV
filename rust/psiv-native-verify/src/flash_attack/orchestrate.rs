@@ -24,15 +24,13 @@ use crate::certification::runner::ExitLeakBackend;
 use crate::godot::{GodotEnv, VERSION_FILE, resolve};
 
 use super::cli::{FLASH_ATTACK_USAGE, FlashAttackAction, FlashAttackArgs, parse_flash_attack_args};
-use super::runner::{
-    FlashAttackError, FlashAttackRunConfig, read_regular_driver, run_flash_attack_cases,
-    validate_receipt_dir_available,
-};
+use super::runner::{FlashAttackError, FlashAttackRunConfig, run_flash_attack_cases};
 use super::verdict::{
     default_receipt_dir, format_case_line, format_interrupted_line, format_summary_line,
     load_receipt_enemy_ids,
 };
 use super::{DRIVER_RELATIVE_PATH, RECEIPTS_RELATIVE_PATH};
+use crate::driver::{read_regular_driver, validate_receipt_dir_available};
 
 const EXIT_OK: u8 = 0;
 const EXIT_FAIL: u8 = 1;

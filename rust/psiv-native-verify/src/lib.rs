@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 pub mod alarm;
 pub mod certification;
+mod driver;
 #[cfg(test)]
 mod ending_compose;
 pub mod ending_credits;
