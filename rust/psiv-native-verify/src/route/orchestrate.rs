@@ -3,8 +3,7 @@
 //! Coordinates preflight validation, outer heavy-lock admission through
 //! `psiv-gate lock run --class godot --slots 1`, supervision via
 //! [`crate::certification::orchestrate`], in-process execution over
-//! [`super::runner`] and [`crate::tape::replay_tape`], and summary output
-//! matching `tools/verify_native_route.py`.
+//! [`super::runner`] and [`crate::tape::replay_tape`], and summary output.
 
 use std::fs;
 use std::io::{ErrorKind, Write};

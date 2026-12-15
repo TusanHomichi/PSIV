@@ -10,6 +10,23 @@ use serde_json::json;
 use crate::run_root_common::sorted_names;
 use crate::{TapeFixture, read_receipt};
 
+/// A fork in another test thread copies our open file descriptions until
+/// exec closes the CLOEXEC descriptors. Keep a duplicate across teardown to
+/// exercise that interval without depending on the scheduler.
+#[test]
+fn the_fixture_owner_releases_its_lock_even_while_a_fork_holds_a_copy() {
+    let dir = psiv_testkit::scratch_dir("replay-lock-copy");
+    let path = dir.join("heavy.lock");
+    for class in ["exclusive", "godot", "extension"] {
+        let owner = crate::replay::hold(&path, class);
+        let before_exec = owner.primary_file().try_clone().unwrap();
+        assert!(crate::signal_helpers::is_lock_held(&path));
+        drop(owner);
+        crate::signal_helpers::assert_lock_released(&path);
+        drop(before_exec);
+    }
+}
+
 /// Maps `NativeTapeReceiptRss::test_the_replay_runs_from_a_run_root_and_records_its_library`
 /// and `TakesItsGodotSlot::test_the_replay_holds_a_godot_slot_of_the_heavy_lock`.
 #[test]
@@ -169,14 +186,8 @@ fn negative_controls_checkout_library_or_unobserved_mapping_fail_receipt() {
     assert_eq!(r1["pass"], json!(false));
 
     // 2. Godot exits before mapping any library.
-    let (out_none, dir_none) = fixture.run_tape(
-        "out-no-map",
-        &[],
-        &[
-            ("FAKE_MAP_MODE", "none".to_owned()),
-            ("FAKE_HOLD_MS", "0".to_owned()),
-        ],
-    );
+    let (out_none, dir_none) =
+        fixture.run_tape("out-no-map", &[], &[("FAKE_MAP_MODE", "none".to_owned())]);
     assert_eq!(out_none.status.code(), Some(1));
     let r2 = read_receipt(&dir_none);
     assert!(r2["mapped_extension"].is_null());

@@ -11,8 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::native_rss;
 
-/// Default whole-route replay wall-clock timeout in seconds (6 hours,
-/// matching `tools/verify_native_route.py`).
+/// Default whole-route replay wall-clock timeout in seconds (6 hours).
 pub const DEFAULT_ROUTE_TIMEOUT_SECS: i64 = 21_600;
 
 /// Help text printed for `psiv-native-verify route -h` / `--help`.
@@ -99,8 +98,7 @@ impl RouteArgs {
         }
     }
 
-    /// Validate pure numeric and cross-option invariants matching
-    /// `tools/verify_native_route.py::verify_route`.
+    /// Validate numeric limits and cross-option invariants before admission.
     pub fn validate_options(&self) -> Result<(), String> {
         if self.continue_probes && self.observations.is_some() {
             return Err(

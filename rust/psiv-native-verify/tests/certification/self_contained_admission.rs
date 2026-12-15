@@ -57,6 +57,7 @@ fn isolated_command(
 fn assert_lock_released(path: &Path) {
     let file = File::options().read(true).write(true).open(path).unwrap();
     file.try_lock().expect("lock must be free on process exit");
+    file.unlock().expect("release independent lock probe");
 }
 
 #[test]

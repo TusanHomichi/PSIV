@@ -368,15 +368,18 @@ the Field physics callback and every input/Session boundary still run. Selected
 1280×800 captures use a separate rendered run and are separate
 presentation evidence, not proof of input or persistent state.
 
-**The whole route.** `tools/verify_native_route.py` replays a
-completed run's tape once, from New Game, through the same driver and checks
+**The whole route.** On Linux, `tools/verify_native_route.py` runs
+`psiv-native-verify route`. The launcher resolves a current verifier before
+admission and uses its own checkout for default tools and pack paths. Relative
+arguments still resolve from the caller's working directory. The verifier
+reserves one Godot slot, replays a completed tape once from New Game and checks
 every chapter save at the frame its chapter ended on. `native_tape.gd` takes
 a checkpoint list (`PSIV_TAPE_CHECKPOINTS`: frame, label, expected save) and
 compares `Runtime::slot_bytes` with each saved chapter the moment the Field has
 consumed that many Session frames; the first mismatch fails the run naming the
 chapter, its frame and the first differing byte, and keeps the native bytes next
 to the receipt. `--until-chapter ID` replays the prefix that ends with a chapter
-(`PSIV_TAPE_STOP_AT`). The script writes one receipt per chapter
+(`PSIV_TAPE_STOP_AT`). The verifier writes one receipt per chapter
 (`chapters/NN-id.json`: frames, wall time, native snapshot SHA-256, match) and a
 `summary.json`/`summary.md`, and refuses a run directory whose chapter saves no
 longer hash to the report's `save_fnv`. Pass `--library` with an
@@ -385,8 +388,7 @@ extension-build paragraph below measures the plain debug build at 90 frames/s;
 the release build replayed the full 84-chapter route at 730 frames/s, 8,575.7 s
 for 6,260,544 frames). The flag reaches `--continue-probes` too.
 
-On Linux, `psiv-native-verify route` also accepts these replay commands.
-Give it a fresh `--out` directory for each comparison. It checks the entire
+Give each run a fresh `--out` directory. The verifier checks the entire
 tape length against the report even for a prefix, then compares each selected
 chapter's snapshot hash with the save verified before launch. A missing
 postflight tape hash is recorded as `null` and fails the run. The separate
@@ -449,10 +451,11 @@ The tape replay runs headless with the render loop off: it exercises input,
 state and the save writer, not the picture, and takes no mid-run capture. The
 fresh-process CONTINUE probes, rendered captures and the remaining fixture
 drivers ([native drivers](NATIVE_DRIVERS.md)) cover what it does not.
-`tests/test_verify_native_route.py` covers the verifier's refusals (stale run
-directory, foreign report, missing save), the per-chapter receipts, a
-divergence's first byte, a driver pass that hides a differing chapter, and the
-probe summaries.
+`cargo test --manifest-path rust/Cargo.toml -p psiv-native-verify --test route_command`
+checks stale inputs, admission, per-chapter receipts, the first divergent byte,
+failure despite a passing driver, and the CONTINUE summaries.
+`tests/test_verify_native_route.py` exercises argument forwarding, checkout
+selection and process exit status.
 
 **Tests.** `cargo test --manifest-path rust/Cargo.toml -p psiv-campaign` runs the planner and validator suites and
 `rust/psiv-campaign/tests/runner.rs`: chapter one twice gives identical tapes, digests and saves;

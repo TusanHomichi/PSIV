@@ -110,7 +110,7 @@ impl TapeFixture {
     }
 
     /// The test itself is the supervisor for a direct worker invocation.
-    pub fn hold(&self, class: &str) -> psiv_gate::reservation::Reservation {
+    pub fn hold(&self, class: &str) -> replay::FixtureReservation {
         replay::hold(&self.lock_file, class)
     }
 
