@@ -13,7 +13,7 @@ use super::runner::{
     Readback, boot_capture_resource, encode_readback, serialize_receipt, step_neutral,
     with_live_planes,
 };
-use super::validate::{CaptureInputs, prepare_inputs};
+use super::validate::{CaptureInputs, output_key, prepare_inputs};
 use super::{CAPTURE_BACKEND, CAPTURE_PATH, CaptureEntryReceipt, CaptureReceipt};
 use crate::isolation::{FreshFileTarget, path_utf8};
 use crate::session_host::{PsivSessionResource, read_sim_clock};
@@ -48,9 +48,10 @@ impl EndingPlan {
                 return Err(format!("{} conflicts with ending capture", var.name()));
             }
         }
+        let receipt_key = output_key(inputs.receipt_target.path());
         let target = |name: &str| {
             let path = inputs.boundary.dir().join(name);
-            if path == inputs.receipt_target.path() {
+            if output_key(&path) == receipt_key {
                 return Err(format!("ending output {name} collides with --receipt"));
             }
             inputs

@@ -383,8 +383,10 @@ env -u PSIV_SETTINGS -u PSIV_DEBUG_SHOT_SCHEDULE \
     --ending staff --receipt "$out/bevy.json"
 ```
 
-The host reports its readbacks. Use the same state and pixel checks below
-to verify them against the original.
+The host receipt records readbacks only. For a direct check, match the
+labels, completed ticks and observed values against the Godot run. Compare
+the PNGs with the corresponding pinned originals in the regions below.
+The software test draws its own frames independently of these PNGs.
 
 The [software comparison](../../rust/psiv-native-verify/src/ending_compose.rs)
 starts event `$8021` on tick 30 and runs both probes through the sequence.

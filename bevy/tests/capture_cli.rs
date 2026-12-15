@@ -169,6 +169,16 @@ fn cli_refuses_unsorted_schedule_symlink_ancestors_root_and_pack_aliasing_before
     let shot_b = canonical_dir.join("b-t25.png");
     let receipt = canonical_dir.join("group-receipt.json");
 
+    // A schedule cannot overwrite its receipt through a case alias.
+    let alias = canonical_dir.join("GROUP-RECEIPT.JSON");
+    fs::write(&schedule, json!([{"tick": 1, "shot": alias}]).to_string()).unwrap();
+    let conflict = base_cmd(&pack, &canonical_saves, &schedule, &receipt)
+        .output()
+        .unwrap();
+    assert!(!conflict.status.success());
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("duplicate output"));
+    assert!(!receipt.exists() && !alias.exists());
+
     // 1. Unsorted schedule refused before any write.
     fs::write(
         &schedule,
@@ -538,8 +548,13 @@ fn ending_requires_an_isolated_event_and_all_fresh_targets_before_boot() {
                 .env("PSIV_DEBUG_SCENE_TICKS", "1"),
             "GameData::load failed",
         );
+        refuse(&mut command(scene, ".PSIV-TMP-424242-0.tmp"), "reserved");
         for conflict in ["captures.json", last] {
             refuse(&mut command(scene, conflict), "collides");
+            refuse(
+                &mut command(scene, &conflict.to_ascii_uppercase()),
+                "collides",
+            );
             let path = output.join(conflict);
             fs::write(&path, b"preserve").unwrap();
             refuse(&mut command(scene, "receipt.json"), conflict);

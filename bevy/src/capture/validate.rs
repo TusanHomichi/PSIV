@@ -118,8 +118,7 @@ where
         }
     };
 
-    let mut claimed_outputs: BTreeSet<PathBuf> = BTreeSet::new();
-    claimed_outputs.insert(receipt_target.path().to_path_buf());
+    let mut claimed_outputs = BTreeSet::from([output_key(receipt_target.path())]);
 
     let mut shot_lookup: BTreeMap<String, FreshFileTarget> = BTreeMap::new();
     let mut state_lookup: BTreeMap<String, FreshFileTarget> = BTreeMap::new();
@@ -211,13 +210,19 @@ where
     }
 }
 
+// Receipts and all art destinations are siblings. Reserve the portable
+// spelling before boot even on a case-sensitive development filesystem.
+pub(super) fn output_key(path: &Path) -> OsString {
+    path.as_os_str().to_ascii_lowercase()
+}
+
 fn validate_scheduled_output(
     raw: &str,
     label: &str,
     boundary: &PathBoundary,
     save_dir: &Path,
     schedule_path: &Path,
-    claimed_outputs: &mut BTreeSet<PathBuf>,
+    claimed_outputs: &mut BTreeSet<OsString>,
 ) -> Result<FreshFileTarget, String> {
     let output_label = format!("scheduled {label} path");
     let target = boundary.validate_fresh_canonical_child(Path::new(raw), &output_label)?;
@@ -234,7 +239,7 @@ fn validate_scheduled_output(
             target.path().display()
         ));
     }
-    if !claimed_outputs.insert(target.path().to_path_buf()) {
+    if !claimed_outputs.insert(output_key(target.path())) {
         return Err(format!(
             "duplicate output path across receipt/schedule: {}",
             target.path().display()
