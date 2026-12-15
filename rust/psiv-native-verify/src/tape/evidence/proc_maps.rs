@@ -1,7 +1,7 @@
 //! Linux `/proc/<pid>/maps` extension-mapping probe and preflight join.
 //!
-//! Ports `mapped_extension`, `mapped_extension_in_process_tree`, and the
-//! `mapped_library_matches_preflight` check from `tools/verify_native_tape.py`.
+//! Compare the actual mapping in the launched process tree to the library
+//! fingerprint recorded before launch.
 //! All probes accept an explicit `proc_root` for hermetic testing.
 
 use std::collections::{BTreeSet, HashSet};

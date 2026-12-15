@@ -1,6 +1,6 @@
 //! Host power, CPU clock cap, and load-average observation for RSS receipts.
 //!
-//! Ports `tools/verify_native_tape.py::host_power`.
+//! These diagnostics describe the environment during replay.
 
 use std::collections::BTreeMap;
 use std::fs;

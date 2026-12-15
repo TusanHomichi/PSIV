@@ -68,11 +68,7 @@ fn every_tool_that_runs_godot_checks_its_exit() {
 fn the_census_sees_the_verifiers() {
     // Every remaining Python driver still needs the binary check.
     let names = tools();
-    for name in [
-        "tools/certify.py",
-        "tools/verify_native_tape.py",
-        "tools/ending_verify.py",
-    ] {
+    for name in ["tools/certify.py", "tools/ending_verify.py"] {
         assert!(names.iter().any(|n| n == name), "{name} not found");
         let text = fs::read_to_string(root().join(name)).unwrap();
         assert!(calls(&text, "godot_command("), "{name}");

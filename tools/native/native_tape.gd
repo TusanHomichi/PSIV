@@ -1,5 +1,5 @@
 # Generic campaign tape through the shipped Field node and ordinary actions.
-# tools/verify_native_tape.py owns the isolated directories and this process.
+# The Rust tape verifier owns the isolated directories and this process.
 extends SceneTree
 
 const ACTIONS := [

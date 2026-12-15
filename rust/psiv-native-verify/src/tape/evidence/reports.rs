@@ -23,9 +23,7 @@ use super::source::SourceIdentity;
 /// file was written.
 ///
 /// A truncated or malformed JSON file returns an error naming `path` and `log`
-/// (`<path> is not valid JSON (<err>); the run's log is <log>`), matching
-/// `tools/verify_native_tape.py::read_json_report`. Symlinks and non-regular
-/// files fail closed.
+/// so the user can inspect the run. Reject symlinks and non-regular files.
 pub fn read_json_report(path: &Path, log: Option<&Path>) -> Result<Option<Value>, EvidenceError> {
     match fs::symlink_metadata(path) {
         Ok(meta) => {
@@ -69,7 +67,7 @@ pub fn read_json_report(path: &Path, log: Option<&Path>) -> Result<Option<Value>
 
 /// Whether the native report acknowledged an ordinary camp SAVE into slot 1
 /// (`camp_save_acks` is a 3-element array whose slot-0 count is a positive
-/// integer), matching `tools/verify_native_tape.py`.
+/// integer).
 #[must_use]
 pub fn ordinary_save_acknowledged(result: Option<&Value>) -> bool {
     let Some(acks) = result
@@ -93,8 +91,7 @@ pub fn round_elapsed_s(elapsed_s: f64) -> Result<f64, EvidenceError> {
     Ok((elapsed_s * 1000.0).round() / 1000.0)
 }
 
-/// Complete typed projection of `receipt.json` preserving every key name, type,
-/// and semantic contract emitted by `tools/verify_native_tape.py`.
+/// The replay receipt shared by standalone tape and chapter verification.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TapeReceipt {
     pub command: Vec<String>,
@@ -150,7 +147,7 @@ pub struct TapeReceipt {
     pub rss: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interrupted: Option<String>,
-    /// Absent on the normal Python-compatible path. A failure keeps the
+    /// Absent on a successful run. A failure keeps the
     /// driver's original report together with the independent diagnostics.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence_errors: Vec<String>,
@@ -210,9 +207,7 @@ impl TapeReceipt {
         self.pass = false;
     }
 
-    /// Fail-closed pass verdict matching `tools/verify_native_tape.py` while
-    /// also re-verifying derived identity/mapping/save invariants so stale
-    /// boolean fields cannot mask drift.
+    /// Recompute identity, mapping and save checks so stale flags cannot mask drift.
     #[must_use]
     pub fn compute_pass(&self) -> bool {
         let report_obj = self.native_report.as_ref().and_then(Value::as_object);

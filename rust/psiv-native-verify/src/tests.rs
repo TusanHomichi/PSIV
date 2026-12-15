@@ -39,6 +39,9 @@ fn schema_and_pinned_identity_reject_ambiguous_addresses() {
     ] {
         assert!(requests(&bad, None).is_err(), "{bad}");
     }
+    let null_pin = json!({"tape_sha256": null, "requests": good});
+    assert!(requests(&null_pin, None).is_err());
+    assert!(requests(&null_pin, Some(&"a".repeat(64))).is_err());
     let manifest = json!({"tape_sha256":"a".repeat(64),"requests":good});
     assert!(requests(&manifest, Some(&"a".repeat(64))).is_ok());
     assert!(requests(&manifest, Some(&"b".repeat(64))).is_err());

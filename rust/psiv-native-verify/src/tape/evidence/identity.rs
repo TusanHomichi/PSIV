@@ -10,8 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{EvidenceError, path_to_utf8};
 
-/// Canonical on-disk identity of a regular file, matching
-/// `tools/verify_native_tape.py::file_identity`.
+/// Canonical on-disk identity of a regular file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileIdentity {
     pub path: String,
@@ -239,7 +238,7 @@ impl<C, G> Clone for IdentitySnapshot<'_, C, G> {
 impl<C, G> Copy for IdentitySnapshot<'_, C, G> {}
 
 /// Whether all four preflight/postflight identity axes remained identical across
-/// a native tape replay, matching `tools/verify_native_tape.py::identities_stable`.
+/// a native tape replay.
 #[must_use]
 pub fn identities_stable<C: PartialEq, G: PartialEq>(
     before: &IdentitySnapshot<'_, C, G>,

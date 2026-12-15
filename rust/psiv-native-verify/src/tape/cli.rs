@@ -1,15 +1,14 @@
 //! Typed CLI parser and validation contract for `psiv-native-verify tape` (`#887`).
 //!
-//! Preserves every flag, default, and validation rule of
-//! `tools/verify_native_tape.py` plus non-conflicting tool/root overrides for
-//! hermetic testing and `psiv-gate` outer heavy-lock admission.
+//! The same parser handles direct calls, the compatibility launcher and
+//! the handoff to a worker under a Godot reservation.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::native_rss;
 
-/// Default replay wall-clock timeout in seconds (`tools/verify_native_tape.py`).
+/// Default replay wall-clock timeout in seconds.
 pub const DEFAULT_TIMEOUT_SECS: i64 = 600;
 
 /// Help text printed for `psiv-native-verify tape -h` / `--help`.
@@ -110,8 +109,7 @@ impl TapeArgs {
         }
     }
 
-    /// Validate pure numeric and cross-option invariants matching
-    /// `tools/verify_native_tape.py::replay`.
+    /// Check numeric bounds and option combinations before taking a slot.
     pub fn validate_options(&self) -> Result<(), String> {
         if self.timeout <= 0 {
             return Err("--timeout must be positive".to_owned());

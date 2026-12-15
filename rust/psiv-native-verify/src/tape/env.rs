@@ -229,7 +229,7 @@ pub(crate) fn build_tape_godot_command(
         .map_err(|error| TapeError::Runtime(error.to_string()))
 }
 
-/// Format stdout summary lines matching `tools/verify_native_tape.py` lines 572-605.
+/// Format the replay summary for stdout.
 #[must_use]
 pub fn format_tape_summary(outcome: &TapeOutcome) -> Vec<String> {
     let mut lines = Vec::new();
