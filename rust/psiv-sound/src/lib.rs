@@ -2,9 +2,9 @@
 //!
 //! The public input is deliberately close to the cartridge: a sequence owns
 //! raw track bytes and local voices, and [`SoundMachine`] interprets those
-//! bytes on the PSIV tick clock.  The extraction lane can deserialize its
-//! `runtime-pack/sound/` records into these types without teaching this crate
-//! about JSON or the ROM.
+//! bytes on the PSIV tick clock. Convert the data layer's
+//! [`psiv_data::SoundFiles`] with [`SoundBank::try_from`]. The driver uses
+//! the decoded records without reading files or parsing the ROM.
 //!
 //! Every chip write passes through [`RegisterLog`] before it reaches a core.
 //! That is the fixture seam: a machine built with
@@ -12,6 +12,7 @@
 //! stream for tests and future oracle captures. The live machine
 //! ([`SoundMachine::new`]) records nothing.
 
+mod bank;
 mod dac;
 mod driver;
 mod fm;

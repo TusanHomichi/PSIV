@@ -366,7 +366,8 @@ impl Field {
             None => psiv_data::BattleFiles::load_overlay(&mod_boot.overlay)
                 .map_err(|err| err.to_string())?,
         };
-        let sound_bank = crate::audio::sound_bank_from_data(startup.data.sound())?;
+        let sound_bank = psiv_sound::SoundBank::try_from(startup.data.sound())
+            .map_err(|error| error.to_string())?;
 
         let resolved_save = crate::save_dir::session_store(&mod_boot.overlay);
         let store = resolved_save.store;

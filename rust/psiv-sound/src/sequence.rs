@@ -200,8 +200,7 @@ impl SoundTrack {
     }
 }
 
-/// A sequence is intentionally an extraction-neutral Rust value. The future
-/// `runtime-pack/sound/` loader should map raw/resolved JSON directly into it.
+/// One sequence in a bank, with its resolved voices, envelopes and tracks.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SoundSequence {
     pub id: u8,

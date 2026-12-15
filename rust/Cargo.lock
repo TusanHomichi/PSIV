@@ -1164,6 +1164,8 @@ name = "psiv-sound"
 version = "0.1.0"
 dependencies = [
  "opn2",
+ "psiv-data",
+ "psiv-testkit",
 ]
 
 [[package]]
