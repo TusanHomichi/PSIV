@@ -2,21 +2,20 @@
 //! reusable [`RenderCaches`], matching `psiv-godot`'s exact retail z-order
 //! stack (#886):
 //!
-//! 1. VDP backdrop clear (`CRAM[0]` when live, else black) when map is blanked
-//! 2. `z = 1`: `ScenePictureLayer` (plane-A scene picture under field sprites)
+//! 1. VDP backdrop clear (`CRAM[0]` when live, else black; Sega blue ramp on title)
+//! 2. `z = 1`: `PicturePlane` (`ScenePictureLayer`, plane-A scene picture under field sprites)
 //! 3. `z = 5`: `FieldCanvas` (map base, belts, sprites, priority overlay)
 //! 4. `z = 25`: `CoverPlane::Field` (`Doorway`, `SceneStart`)
-//! 5. `z = 89/92`: `TitleArt` (when on title)
-//! 6. `z = 100`: `Stage` battle / loading / defeat-hold plane (when battle active)
-//! 7. `z = 550`: `CutsceneLayer` (`OpeningPlane` -> `CreditsCompositor` ->
-//!    `ScenePanels` -> `SceneWindow` -> `RedFlash`)
-//! 8. `z = 560`: `TextPlaneRenderer` (`RunText2` cells; in-flight captions stay
-//!    refused while lower flight planes are unmodelled)
-//! 9. `z = 600`: `CoverPlane::Scene` (`GameStart`, `SceneFadeIn`, `SceneFadeOut`)
-//! 10. `z = 1000`: `WindowPlane` (dialogue, shop, destination, world map,
-//!     guild board and camp), then poison flash
-//! 11. `z = 1001`: `display_off` (`CRAM[0]` when `cram.live && !cram.display`)
-//! 12. `z = 1100`: `CoverPlane::AboveWindows` (`Band`, `Screen`)
+//! 5. `z = 550`: shared `StagePlane` — `TitleArt` (when on title), `Stage`
+//!    battle / loading / defeat-hold plane (when battle active), or the
+//!    cutscene + text stack (`OpeningPlane` -> `CreditsCompositor` ->
+//!    `ScenePanels` -> `SceneWindow` -> `RedFlash` -> `TextPlaneRenderer`;
+//!    in-flight captions stay refused while lower flight planes are unmodelled)
+//! 6. `z = 600`: `CoverPlane::Scene` (`GameStart`, `SceneFadeIn`, `SceneFadeOut`)
+//! 7. `z = 1000`: shared `WindowPlane` (`Dialogue`/`Choice` -> `Shop` ->
+//!    `Destination` -> `WorldMap` -> `JobBoard` -> `Camp`) followed by poison flash
+//! 8. `z = 1001`: `display_off` (`CRAM[0]` when `cram.live && !cram.display`)
+//! 9. `z = 1100`: `CoverPlane::AboveWindows` (`Band`, `Screen`)
 //!
 //! All draws borrow `&PresentationState` immutably, guaranteeing zero clock
 //! mutation and repeatable/skippable bit-identical frames while preserving
@@ -26,16 +25,14 @@ use psiv_data::PackOverlay;
 use psiv_runtime::Session;
 
 use crate::camp::{DestinationState, job_board_visible};
-use crate::display::{
-    CoverPlane, display_off_colour, poison_flash_color, red_flash_color, rgba_f32_to_u8,
-};
+use crate::display::{CoverPlane, display_off_colour, poison_flash_color, rgba_f32_to_u8};
 use crate::field::FieldViewport;
 use crate::frame::{Frame, HEIGHT, Rect, WIDTH};
 use crate::presenter::PresentationState;
 use crate::scene::planes::{PlaneStatus, stage_colour};
+use crate::stage_plane::{ComposePolicy, CutsceneTarget, compose_cutscene_and_text};
 use crate::surface::Surface;
 use crate::transitions::Transition;
-use crate::window::rasterize;
 
 use super::caches::{RenderCaches, RenderOptions};
 use super::{Renderer, Unsupported, above_windows, overlays};
@@ -248,20 +245,19 @@ pub(super) fn compose_frame(
             }
         }
 
-        // z = 550: `CutsceneLayer` internal order:
-        // OpeningPlane -> CreditsCompositor -> ScenePanels -> SceneWindow -> RedFlash.
-        compose_cutscene_layer(
+        // z = 550..560: shared stage cutscene + text compositor
+        // (OpeningPlane -> CreditsCompositor -> ScenePanels -> SceneWindow ->
+        // RedFlash -> TextPlaneRenderer).
+        let mut pack_source = pack;
+        compose_cutscene_and_text(
             state,
-            caches,
+            &mut caches.scene,
             session,
-            credits_view,
-            pack,
-            options,
+            options.style,
+            &mut pack_source,
+            ComposePolicy::Strict,
             &mut frame,
         )?;
-
-        // z = 560: `TextPlaneRenderer` (`RunText2` cells).
-        compose_text_layer(state, caches, pack, &mut frame)?;
 
         // z = 600: `CoverPlane::Scene` (`GameStart`, `SceneFadeIn`, `SceneFadeOut`).
         if let Some(visual) = scene_cover_visual {
@@ -309,11 +305,12 @@ fn compose_lower_field_and_picture(
     // z = 1: `ScenePictureLayer`.
     if let Some(source_id) = state.picture().visible() {
         match caches
+            .scene
             .picture
             .sync(Some(state.cram()), pack)
             .map_err(|error| Unsupported::Art(error.0))?
         {
-            PlaneStatus::Ready { surface, .. } => composite_surface(frame, surface),
+            PlaneStatus::Ready { surface, .. } => frame.composite_surface(surface),
             PlaneStatus::Hidden => {
                 return Err(Unsupported::Art(format!(
                     "scene picture {source_id:#08x} is not registered in render caches"
@@ -340,137 +337,22 @@ fn compose_lower_field_and_picture(
     Ok(())
 }
 
-fn compose_cutscene_layer(
-    state: &PresentationState,
-    caches: &mut RenderCaches,
-    session: &Session,
-    credits_view: Option<&psiv_runtime::EndingCreditsView>,
-    pack: &PackOverlay,
-    options: RenderOptions,
-    frame: &mut Frame,
-) -> Result<(), Unsupported> {
-    if let Some(&missing_id) = state.missing_visible_panels().first() {
-        return Err(Unsupported::Art(format!(
-            "scene panel {missing_id:#05x} is not decoded in the runtime pack"
-        )));
+impl CutsceneTarget for Frame {
+    fn replace_opaque_rgba(&mut self, rgba: &[u8], label: &'static str) -> Result<(), Unsupported> {
+        *self = overlays::frame_from_opaque_rgba(rgba, label)?;
+        Ok(())
     }
 
-    // 1. `OpeningPlane` (opaque 320×224).
-    if state.opening_visible() {
-        if !caches.opening_has_background {
-            return Err(Unsupported::Art(
-                "opening background art missing from pack".into(),
-            ));
-        }
-        match caches
-            .opening
-            .sync(Some(state.cram()), pack)
-            .map_err(|error| Unsupported::Art(error.0))?
-        {
-            PlaneStatus::Ready { surface, .. } => {
-                *frame = overlays::frame_from_opaque_rgba(surface.rgba(), "opening stage")?;
+    fn composite_surface(&mut self, surface: &Surface) {
+        for (at, &rgba) in surface.rgba().as_chunks::<4>().0.iter().enumerate() {
+            if rgba[3] == 0 {
+                continue;
             }
-            PlaneStatus::Hidden => {
-                return Err(Unsupported::Art("opening stage produced no pixels".into()));
-            }
+            self.blend_over((at % WIDTH) as i32, (at / WIDTH) as i32, rgba);
         }
     }
 
-    // 2. `CreditsCompositor` (opaque 320×224).
-    if let Some(view) = credits_view {
-        let runtime = session.runtime();
-        let rgba = caches.sync_credits(
-            view,
-            runtime.data(),
-            runtime.dialogue_pack(),
-            state.cram(),
-            pack,
-        )?;
-        *frame = overlays::frame_from_opaque_rgba(rgba, "ending credits")?;
-    }
-
-    // 3. `ScenePanels` (transparent 320×224, DMA stack order).
-    let visible_panels = state.panels().visible();
-    if !visible_panels.is_empty() {
-        for &id in visible_panels {
-            if !caches.panels.contains(id) {
-                return Err(Unsupported::Art(format!(
-                    "scene panel {id:#05x} is not registered in render caches"
-                )));
-            }
-        }
-        match caches
-            .panels
-            .sync(Some(state.cram()), pack)
-            .map_err(|error| Unsupported::Art(error.0))?
-        {
-            PlaneStatus::Ready { surface, .. } => composite_surface(frame, surface),
-            PlaneStatus::Hidden => {
-                return Err(Unsupported::Art(
-                    "visible scene panel stack produced no pixels".into(),
-                ));
-            }
-        }
-    }
-
-    // 4. `SceneWindow` (frame then tiled portrait; drawn when `CutsceneLayer`
-    // is visible, matching `CutsceneLayer::shows_anything_for`).
-    if state.draws_scene_window(credits_view.is_some()) {
-        let quads = caches.scene_window_quads(state.scene_window(), pack)?;
-        if !quads.is_empty() {
-            let mut surface = Surface::default();
-            rasterize(&quads, &mut surface).map_err(|(src, dest)| {
-                Unsupported::Art(format!(
-                    "scene window blit {src} at {dest} leaves its sheet"
-                ))
-            })?;
-            composite_surface(frame, &surface);
-        }
-    }
-
-    // 5. `RedFlash` (translucent full-screen tint).
-    if state.red_flash().active() {
-        frame.blend_rect(FULL_RECT, rgba_f32_to_u8(red_flash_color(options.style)));
-    }
-    Ok(())
-}
-
-fn compose_text_layer(
-    state: &PresentationState,
-    caches: &mut RenderCaches,
-    pack: &PackOverlay,
-    frame: &mut Frame,
-) -> Result<(), Unsupported> {
-    if state.flight_caption().is_some() {
-        return Err(Unsupported::Mode("flight"));
-    }
-    if state.missing_visible_text() {
-        return Err(Unsupported::Art(
-            "visible plane text entry failed to resolve".into(),
-        ));
-    }
-    if !state.text_plane().is_visible() {
-        return Ok(());
-    }
-    match caches
-        .text
-        .sync(state.text_plane(), None, Some(state.cram()), pack)
-        .map_err(|error| Unsupported::Art(error.0))?
-    {
-        PlaneStatus::Ready { surface, .. } => composite_surface(frame, surface),
-        PlaneStatus::Hidden => {}
-    }
-    Ok(())
-}
-
-/// Straight-alpha composites a 320×224 [`Surface`] onto `frame`: transparent
-/// preserves underlying pixels and coverage, opaque writes and covers, and
-/// partial alpha blends over covered pixels while preserving uncovered gaps.
-fn composite_surface(frame: &mut Frame, surface: &Surface) {
-    for (at, &rgba) in surface.rgba().as_chunks::<4>().0.iter().enumerate() {
-        if rgba[3] == 0 {
-            continue;
-        }
-        frame.blend_over((at % WIDTH) as i32, (at / WIDTH) as i32, rgba);
+    fn blend_full_rgba(&mut self, rgba: [u8; 4]) {
+        self.blend_rect(FULL_RECT, rgba);
     }
 }

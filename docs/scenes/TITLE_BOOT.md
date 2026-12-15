@@ -130,9 +130,11 @@ row then leaves the title's slot list. The exact retail flow and byte boundary
 are recorded in [`SAVE_FORMAT.md`](../camp/SAVE_FORMAT.md).
 
 [`psiv-frame`](SOFTWARE_FRAME.md#the-title) turns each `TitleView` into
-one transparent plane, a backdrop colour and a foreground opacity.
-`rust/psiv-godot/src/title.rs` positions the plane over a wide backdrop,
-applies both levels and reuses the texture until the picture changes.
+one transparent plane, a backdrop colour and a foreground opacity;
+`rust/psiv-frame/src/stage_plane.rs` composites the software fade into the
+320×224 stage surface and `rust/psiv-godot/src/stage_plane.rs` positions
+`StagePlane` over the wide backdrop, reusing the texture until the sample
+changes.
 `boot.rs` preserves the fast paths for `PSIV_LOAD_SLOT`,
 `PSIV_DEBUG_BATTLE`, `PSIV_DEBUG_CAMP`, `PSIV_DEBUG_SHOP`, and `PSIV_DEBUG_SHOT`;
 those selectors never wait behind the retail front door. For visual QA only,
@@ -175,7 +177,7 @@ fade outside the cartridge comparison.
 
 `rust/psiv-core/src/scenes/game_start.rs` already transcribes the opening
 event's movement/dialogue/map sequence. Its renderer-specific surface is now
-consumed by the Godot cutscene layer: `InitVramAndCram`, the prologue title
+composed onto `StagePlane`: `InitVramAndCram`, the prologue title
 image, `DrawTextToPlane`, the 20-frame colour ramps, and the two long text-page
 holds. The ordered event seam, decoded assets, oracle tape, and current
 coverage limits are recorded in [`SCENE_PRESENTATION.md`](SCENE_PRESENTATION.md).

@@ -185,6 +185,30 @@ impl ScenePanels {
         self.stack.visible()
     }
 
+    /// The stage shares this panel stack's palette dependencies. Its
+    /// generation counters belong to a single bound presenter.
+    pub(crate) fn palette_generations(&self, cram: &CramState) -> [u64; 4] {
+        let mut used = [0; 4];
+        for id in self.visible() {
+            let Some(meta) = self.panels.get(id) else {
+                continue;
+            };
+            let mut include = |line: u8| {
+                let index = usize::from(line & 3);
+                used[index] = cram.line_generation(index);
+            };
+            match meta.layout {
+                IndexLayout::Line(line) => include(line),
+                IndexLayout::Panel { a, b } => {
+                    include(a);
+                    include(b);
+                }
+                IndexLayout::Plane => return std::array::from_fn(|i| cram.line_generation(i)),
+            }
+        }
+        used
+    }
+
     /// Staged panel IDs awaiting the next DMA.
     #[must_use]
     pub fn staged(&self) -> &[u16] {

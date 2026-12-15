@@ -172,6 +172,7 @@ pub struct Stage {
     commands: Option<CommandTiles>,
     encounter: Option<Encounter>,
     next_fixture_id: u64,
+    draw_revision: u64,
 }
 
 fn load_pictures(
@@ -248,6 +249,7 @@ impl Stage {
                     commands,
                     encounter: None,
                     next_fixture_id: 0,
+                    draw_revision: 0,
                 });
             }
         };
@@ -283,6 +285,7 @@ impl Stage {
             commands,
             encounter: None,
             next_fixture_id: 0,
+            draw_revision: 0,
         })
     }
 
@@ -303,6 +306,7 @@ impl Stage {
             owner: None,
             binding: EncounterBinding::Runtime,
         });
+        self.draw_revision = self.draw_revision.wrapping_add(1);
         Ok(())
     }
 
@@ -327,6 +331,7 @@ impl Stage {
             .load
             .get_or_insert_with(|| (encounter.canvas.loading(), view));
         *current = view;
+        self.draw_revision = self.draw_revision.wrapping_add(1);
         Ok(started)
     }
 
@@ -377,6 +382,7 @@ impl Stage {
         }
         let view = encounter.canvas.observe(assets, art, chrome, frame)?;
         encounter.view = Some(view.clone());
+        self.draw_revision = self.draw_revision.wrapping_add(1);
         Ok(view)
     }
 
@@ -424,6 +430,7 @@ impl Stage {
             if let Some(encounter) = self.encounter.as_mut() {
                 encounter.view = None;
                 encounter.canvas.invalidate();
+                self.draw_revision = self.draw_revision.wrapping_add(1);
             }
             return Err(error);
         }
@@ -433,7 +440,18 @@ impl Stage {
     /// Drop the active encounter's poses, attack sheets, overlay clocks,
     /// loader snapshot and view while retaining the reusable pack resources.
     pub fn reset(&mut self) {
-        self.encounter = None;
+        if self.encounter.is_some() {
+            self.encounter = None;
+            self.draw_revision = self.draw_revision.wrapping_add(1);
+        }
+    }
+
+    /// Monotonic counter incremented whenever this stage's drawable loading or
+    /// battle snapshot changes. Stationary frames and defeat-hold ticks keep
+    /// the same revision so compositors can reuse their last surface.
+    #[must_use]
+    pub fn draw_revision(&self) -> u64 {
+        self.draw_revision
     }
 
     #[must_use]

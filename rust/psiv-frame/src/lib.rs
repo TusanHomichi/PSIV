@@ -15,6 +15,9 @@
 //! - [`window_plane`]: unified 320×224 `z = 1000` retail window plane
 //!   composing Dialogue/Choice, Shop, Destination, WorldMap, JobBoard and Camp
 //!   with shared CRAM line recolouring;
+//! - [`stage_plane`]: unified 320×224 `z = 550` retail stage plane (Title,
+//!   Battle, and Cutscene+Text) plus lazy `z = 1` plane-A picture plane,
+//!   sharing scene/text/credits caches and composition order with [`software`];
 //! - [`text_plane`]: opening and staff text, glyph placement, crawl fades,
 //!   redraw state and reusable software rasterizer;
 //! - [`dialogue`]: the message box as a draw list (frame, glyphs, portrait,
@@ -73,6 +76,7 @@ pub mod presenter;
 pub mod scene;
 pub mod software;
 pub mod sprites;
+pub mod stage_plane;
 pub mod surface;
 pub mod text_plane;
 pub mod title;

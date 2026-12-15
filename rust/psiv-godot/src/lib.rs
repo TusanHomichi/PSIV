@@ -53,17 +53,16 @@ mod shell_ui;
 mod smooth_camera;
 #[path = "sound_hooks.rs"]
 mod sound_hooks;
+mod stage_plane;
 mod tape_feed;
 #[cfg(test)]
 pub(crate) mod test_support;
-mod title;
 mod title_bridge;
 mod transitions;
 mod viewport;
 mod window_plane;
-use battle::BattleScreen;
 use boot::title_bypassed;
-use cutscene::{CutsceneLayer, DebugMusicCue};
+use cutscene::DebugMusicCue;
 use debug_config::DebugVar;
 use input::requested_save_slot;
 use save_dir::session_store;
@@ -76,7 +75,7 @@ use psiv_runtime::{Pad, SaveStore, Session};
 use psiv_sound::SAMPLE_RATE;
 
 /// Single shared [`PresentationState`] owned by [`Field`] and borrowed
-/// read-only by [`BattleScreen`], [`CutsceneLayer`] and `TextPlaneLayer`.
+/// read-only across `FieldPlane`, `StagePlane`, `WindowPlane` and probes.
 pub(crate) type SharedPresentation = Rc<RefCell<PresentationState>>;
 
 struct PsivExtension;
@@ -250,21 +249,20 @@ struct Field {
     /// Single reusable nearest-filter `z = 1000` window plane driven by
     /// `psiv_frame::window_plane::WindowPlane`.
     window_plane: window_plane::WindowPlaneHost,
+    /// Single reusable nearest-filter `z = 550` stage plane (Title, Battle,
+    /// Cutscene+Text) and lazy `z = 1` plane-A picture plane driven by
+    /// `psiv_frame::stage_plane::StagePlane`.
+    stage_plane: stage_plane::StagePlaneHost,
+    /// Defers intermediate GPU uploads on `StagePlane` during multi-step turbo
+    /// loops until the final step (unless a step-0 capture is armed).
+    defer_stage_upload: bool,
     camera: Option<Gd<Camera2D>>,
     status_presentation: field_status::StatusPresentation,
-    title: Option<title::TitleScreen>,
-    /// The title's art failed to build once; a pack does not change while the
-    /// game runs, so it is not rebuilt every title frame.
-    title_build_failed: bool,
     mod_title_state: Option<mod_ui::ModTitleState>,
     title_mods: Option<Gd<mod_ui::TitleModsOverlay>>,
     mod_error_screen: Option<Gd<mod_ui::ModErrorScreen>>,
     title_slot_details: Option<title_bridge::TitleSlotDetailPanel>,
     smooth_camera: smooth_camera::SmoothCamera,
-    battle_screen: Option<Gd<BattleScreen>>,
-    battle_field_visibility: Option<battle::FieldVisibility>,
-    /// Staged scene planes and the opening cinematic surface.
-    cutscene_layer: Option<Gd<CutsceneLayer>>,
     /// Cinema-mode bars, shown while a scene or battle owns the authentic
     /// 320x224 frame. Four bars are needed in the wide field viewport: the
     /// extra horizontal margins are just as real as the top and bottom ones.
@@ -382,18 +380,15 @@ impl INode2D for Field {
             presenter: Rc::new(RefCell::new(PresentationState::default())),
             debug_music: DebugMusicCue::default(),
             window_plane: window_plane::WindowPlaneHost::default(),
+            stage_plane: stage_plane::StagePlaneHost::default(),
+            defer_stage_upload: false,
             camera: None,
             status_presentation: field_status::StatusPresentation::default(),
-            title: None,
-            title_build_failed: false,
             mod_title_state: None,
             title_mods: None,
             mod_error_screen: None,
             title_slot_details: None,
             smooth_camera: smooth_camera::SmoothCamera::default(),
-            battle_screen: None,
-            battle_field_visibility: None,
-            cutscene_layer: None,
             retail_pace: psiv_runtime::RetailPace::default(),
             retail_pace_logged: false,
             dialogue_pad: Pad::NEUTRAL,
@@ -553,41 +548,15 @@ impl INode2D for Field {
         camera.make_current();
         self.camera = Some(camera);
 
-        // The title is additive presentation over the existing runtime, and
-        // the session owns its flow (`Session::power_on` put it at the front
-        // door above); this builds the nodes. All explicit save/debug
-        // selectors keep their fast paths and never pay the front-door delay.
         let set = session.runtime().dialogue_pack().clone();
-        if starts_at_title {
-            self.title = title::TitleScreen::load(&self.pack_assets, session.runtime())
-                .and_then(|art| title::TitleScreen::build(art, self.base_mut()));
-            self.title_build_failed = self.title.is_none();
-        }
 
         let window_sprite = self.window_plane.alloc_sprite();
         self.base_mut().add_child(&window_sprite);
         self.window_plane.configure(&self.pack_assets, &set);
 
-        // Scene presentation has its own plane stack. It is intentionally
-        // separate from WindowPlane: Panel_Create writes the VDP planes
-        // directly and only exposes a new stack on DmaPlanes.
-        let mut cutscene_layer = CutsceneLayer::new_alloc();
-        {
-            let mut state = self.presenter.borrow_mut();
-            cutscene_layer
-                .bind_mut()
-                .configure(&self.pack_assets, &set, state.scene_window_mut());
-        }
-        if let Some(assets) = session.runtime().data().ending_credits() {
-            cutscene_layer
-                .bind_mut()
-                .configure_credits(assets, &self.pack_assets, &set.font);
-        }
-        cutscene_layer
-            .bind_mut()
-            .set_presenter(Rc::clone(&self.presenter));
-        self.base_mut().add_child(&cutscene_layer);
-        self.cutscene_layer = Some(cutscene_layer);
+        let stage_sprite = self.stage_plane.alloc_stage_sprite();
+        self.base_mut().add_child(&stage_sprite);
+        self.stage_plane.configure(&set, self.pack_assets.overlay());
 
         let ready_map = session.runtime().map_id().0;
         let ready_cell = session.runtime().state().cell();
@@ -610,15 +579,8 @@ impl INode2D for Field {
             audio.start();
         }
         self.audio = Some(audio);
-        let boot_effects = self.presenter.borrow_mut().enter_field(&session);
+        let _ = self.presenter.borrow_mut().enter_field(&session);
         self.session = Some(session);
-        self.sync_cram_gpu(boot_effects.cram_changed);
-        self.sync_window_plane();
-        self.sync_cutscene_layer(
-            boot_effects.cram_changed,
-            false,
-            boot_effects.cutscene_changed,
-        );
 
         let pb = pillarbox::PillarboxLayer::create();
         self.base_mut().add_child(&pb);
@@ -703,7 +665,11 @@ impl INode2D for Field {
             return;
         }
         let steps = self.turbo_steps();
+        let step0_shot_armed =
+            debug_config::present(DebugVar::Shot) || debug_config::shot_schedule().is_some();
         for step in 0..steps {
+            self.defer_stage_upload =
+                steps > 1 && step + 1 < steps && !(step == 0 && step0_shot_armed);
             let token = self.begin_presentation_tick();
             if step == 0 {
                 self.debug_hooks_tick();
@@ -759,6 +725,7 @@ impl INode2D for Field {
                 }
             }
         }
+        self.defer_stage_upload = false;
         self.record_smooth_camera_tick();
         self.sync_viewport();
     }
@@ -781,10 +748,6 @@ impl Field {
         let token = self.presenter.borrow_mut().begin_tick(activity);
         self.clear_poison_flash();
         self.sync_transition();
-        self.sync_cutscene_layer(false, false, token.red_flash_ticked());
-        if let Some(layer) = self.cutscene_layer.as_mut() {
-            layer.bind_mut().place();
-        }
         token
     }
 

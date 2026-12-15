@@ -356,12 +356,13 @@ The dialogue window occupies scanlines **160..223**; the H-int/VDP receipt
 covers all 224 scanlines. H-int split is false, so both planes use the live VDP
 VSRAM words for this frame. No screen-space term remains: panels, the window
 and its portrait sit at their retail coordinates in the surface.
-- **The surface origin.** Every screen-space layer (panels, the opening text,
-  the dialogue window) is placed at the top-left of the centred 320x224
-  surface, read back through the inverse canvas transform and rounded to a
-  whole pixel (`retail_surface.rs`). The shared plane-text child inherits
-  `CutsceneLayer`'s origin; applying it again would move text off-screen on
-  a nonzero field camera. A 1280-wide viewport is 426.67 world
+- **The surface origin.** Every screen-space plane (`PicturePlane` at `z = 1`,
+  `StagePlane` at `z = 550`, `WindowPlane` at `z = 1000`) is placed once at the
+  top-left of the centred 320x224 retail surface (`surface_top_left`, falling
+  back to `retail_surface::surface_origin` when no camera is bound), with
+  opening text, panels, credits, battle and title composited onto `StagePlane`
+  at `(0, 0)` so no child layer can double-apply the origin on a nonzero field
+  camera. A 1280-wide viewport is 426.67 world
   pixels at 3x, so the read-back carries f32 error; flooring it lost a pixel at
   camera (0,0), which this document once recorded as a measured `(1,1)`
   plane/window residue, and the compensation drew every other camera position
@@ -488,16 +489,16 @@ border at `(37,2)`.
 | `FadeIn`, `FadeOut` | Implemented | `Pal_FadeIn` and `PalFadeOut_ClrSpriteTbl` on the runtime's CRAM model, one pass a frame, the scene waiting for them ([CRAM state](#cram-state)). Off a palette that is not live the shell's cover stands in: seven levels, two-frame stepping, 14 renderer ticks, above cutscene planes and below dialogue. |
 | `Panel_Create`, `Panel_Destroy`, `Panel_DestroyAll` | Implemented for scene ops and dialogue `$F2` actions | Retail panel records are decoded from all non-empty banked `PanelPtrs` ranges. Scene ids remain compatible with the typed scene stream; dialogue word ids include `$30` and the other 162 action-referenced records. Retail destroy is the operand-free typed `PanelDestroyLast` stack pop; loop counters are not panel-art IDs. Only an empty staged stack produces a destroy warning. |
 | `DmaPlanes` | Implemented | Staged panels, plane text and a staged plane-A picture become visible only at the DMA event. The scene spends the helper's `VInt_Prepare` frame there (`rust/psiv-core/src/scenes/dma_census.rs` ties each op to a retail call). |
-| `LoadSceneAsset` | Implemented for the decoded plane-A pictures; other assets logged | A source the pack decoded as a scene picture (`panels.json`, `scene_pictures`) stages it once its `LoadArt` ran; the next `DmaPlanes` shows it in place of the field map, under the sprites, drawn from the live CRAM with index 0 the backdrop (`cutscene/picture.rs`). `ReloadMapChunks` and `InitVramAndCram` clear it, and so does every teardown that replaces the planes outside the scene's ops (the scene's end, a field reload, a map change, the return to title), staged or shown, through one `clear_planes`. The one picture is Le Roof's galaxy ([51](51_MeetingLeRoof.md), [52](52_LeRoofAgain.md)). |
+| `LoadSceneAsset` | Implemented for the decoded plane-A pictures; other assets logged | A source the pack decoded as a scene picture (`panels.json`, `scene_pictures`) stages it once its `LoadArt` ran; the next `DmaPlanes` shows it in place of the field map, under the sprites, drawn from the live CRAM with index 0 the backdrop (`psiv-frame/src/stage_plane.rs`, lazy `PicturePlane` at `z = 1` in `psiv-godot/src/stage_plane.rs`). `ReloadMapChunks` and `InitVramAndCram` clear it, and so does every teardown that replaces the planes outside the scene's ops (the scene's end, a field reload, a map change, the return to title), staged or shown, through one `clear_planes`. The one picture is Le Roof's galaxy ([51](51_MeetingLeRoof.md), [52](52_LeRoofAgain.md)). |
 | `LoadPalette` | Implemented | Decoded word records are loaded and length-checked from `presentation/panels.json`. Pixel assets bake their retail palette for Godot's texture path. |
 | `LoadArt` | Implemented for all 7 decoded scene writes | `presentation/load_art/` carries each Nemesis payload, source address, destination tile, map context, consumed/decompressed size, and hash. The four object-consuming writes also feed the temporary-object sheets. |
 | `LoadTitleImage` | Implemented | Retail opening art/mapping/palette decode is emitted as a 320x128 background. |
-| `DrawTextToPlane` | Implemented for opening tree 17 | Four rows at the retail `$840A/$858A/$870A/$888A` positions; ordinary scene dialogue remains `DialogueWindow`-owned. |
+| `DrawTextToPlane` | Implemented for opening tree 17 | Four rows at the retail `$840A/$858A/$870A/$888A` positions; ordinary scene dialogue remains on `WindowPlane`. |
 | `IntroTextFadeUp/Down` | Implemented | Text-only 20-frame ramp, sampled every four ticks by the retail `0x222` channel step. |
 | `SetRenderSpritesInCutscene` | Implemented | Gates party, follower, and map NPC visibility while a scene is active. |
 | `ObjectAnimation`, `SetObjectDestination` | Implemented for map sprites and the 6 standalone object keys | MeetingRika's two Rika keys (`$18/$26A`, `$18/$55C`) use the raw field-art source at `$292D00`; Holt, RuneFlaeli, Igglanova, and the chest splinter use their decoded `LoadArt` payloads. Sheets are gated until the matching art upload is consumed and are rendered at the scene destination. |
 | `PlaySound` | Implemented | Routes through the live `AudioOutput`/`SoundMachine` path, separate from battle SFX dispatch. |
-| dialogue `Ctrl::Action` | Implemented | `TextFlow` stops at the retail byte position; `DialogueWindow` releases the action after the preceding glyphs, and `Field` routes panels, sounds, palette effects, and flags through the existing seams. See [`DIALOGUE_ACTIONS.md`](DIALOGUE_ACTIONS.md). |
+| dialogue `Ctrl::Action` | Implemented | `TextFlow` stops at the retail byte position; `DialogueRunner` releases the action after the preceding glyphs, and `PresentationState` routes panels, sounds, palette effects, and flags through the existing seams. See [`DIALOGUE_ACTIONS.md`](DIALOGUE_ACTIONS.md). |
 | `SetSavedMusic` | Implemented for scene writes | Runtime stores the persistent retail `Saved_Sound_Index` byte, including zero, and decides conditional writes before emitting audio ops. Real-session Godot restores read that word without consuming it; the one-shot cue is confined to runtime-less debug fixtures. Boarding retains the chosen sound at scene end without a synthetic restart. Exact map-transition replay timing still lacks the runtime's `$ECED` music-change edge; a still-zero word uses the shell's existing map fallback, not a certified cartridge zero/stop rule. |
 | `WaitFrames` | Implemented | Runtime owns the blocking count; Godot records the op and does not create a second timer. |
 | `PresentationOp::RebuildSprites` / `ReloadMapChunks` | Implemented | Rebuilds map visuals at the ordered event. |
@@ -770,10 +771,10 @@ Corrections this model brought, each checked against the US image:
   which also had not faded its palette back in after its scene.
 ### Drawing the CRAM
 
-The field shell copies `Runtime::cram()` into one shared palette at the top
-of every drawn frame (`Field::sync_cram`) for cutscene layers and native
-windows, while `psiv_frame::field::FieldCanvas` reads `Runtime::cram()`
-directly for the composited field surface:
+`PresentationState` tracks `Runtime::cram()` in one shared `CramState`
+(`PresentationState::cram`), which `StagePlane`, `PicturePlane` and
+`WindowPlane` read directly while `psiv_frame::field::FieldCanvas` reads
+`Runtime::cram()` directly for the composited field surface:
 
 - field maps, conveyor belts and priority overlays, lines 0 and 1, composited
   into `FieldCanvas` (`field_canvas.rs`);
@@ -798,8 +799,8 @@ directly for the composited field surface:
   `ShipMenu::render`, or the overworld map overview);
 - the opening's image (`presentation/opening_background.png`, each index its
   CRAM slot, as a scene picture's) and its stage, the backdrop word
-  (`cutscene/opening.rs`), and the flight's caption in word 47
-  (`cutscene/text_layer.rs`). The ending's staff text uses its tile word's
+  (`psiv-frame/src/stage_plane.rs`), and the flight's caption in word 47
+  (`psiv-frame/src/text_plane.rs`). The ending's staff text uses its tile word's
   palette select and font index 15, so the staff loops reach word 47 through
   this same plane-text path ([ending](89_Ending.md#palette-state-and-the-remaining-drawing-gaps)). The prologue crawl keeps its own 20-frame ramp
   (`IntroTextFadeUp`/`Down` are not CRAM records); it is black before the

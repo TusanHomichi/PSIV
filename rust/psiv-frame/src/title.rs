@@ -62,6 +62,29 @@ impl TitleSample {
         self.fade_tick as f32 / 75.0
     }
 
+    /// Solid backdrop RGB matching the Sega logo blue overshoot ramp (or pure
+    /// black once settled), shared by the 320×224 title surface and wide
+    /// viewport margins.
+    #[must_use]
+    pub fn backdrop_rgb(self) -> [u8; 3] {
+        [0, 0, (self.blue() * 255.0).round() as u8]
+    }
+
+    /// Paints the full opaque 320×224 title frame (foreground blended over the
+    /// solid blue backdrop with exact [`Self::frame`] rounding) into `out`.
+    pub fn paint_surface(self, plane: &Surface, out: &mut Surface) {
+        let blue = self.blue() * 255.0;
+        let opacity = self.opacity();
+        for (dst, &rgba) in out
+            .pixels_mut()
+            .iter_mut()
+            .zip(plane.rgba().as_chunks::<4>().0)
+        {
+            let [r, g, b] = blend_title_pixel(rgba, blue, opacity);
+            *dst = [r, g, b, 255];
+        }
+    }
+
     /// The full retail surface, including the solid backdrop. The software
     /// output rounds to RGB24 once per pixel. The client's viewport may
     /// dither intermediate fade levels.
@@ -70,18 +93,23 @@ impl TitleSample {
         let blue = self.blue() * 255.0;
         let opacity = self.opacity();
         let mut frame = Frame::new();
-        for (i, &[r, g, b, a]) in plane.rgba().as_chunks::<4>().0.iter().enumerate() {
-            let alpha = opacity * f32::from(a) / 255.0;
-            let scale = |c: u8| (f32::from(c) * alpha).round() as u8;
-            let b = f32::from(b) * alpha + blue * (1.0 - alpha);
+        for (i, &rgba) in plane.rgba().as_chunks::<4>().0.iter().enumerate() {
             frame.put(
                 (i % WIDTH) as i32,
                 (i / WIDTH) as i32,
-                [scale(r), scale(g), b.round() as u8],
+                blend_title_pixel(rgba, blue, opacity),
             );
         }
         frame
     }
+}
+
+#[inline]
+fn blend_title_pixel([r, g, b, a]: [u8; 4], blue: f32, opacity: f32) -> [u8; 3] {
+    let alpha = opacity * f32::from(a) / 255.0;
+    let scale = |c: u8| (f32::from(c) * alpha).round() as u8;
+    let b = f32::from(b) * alpha + blue * (1.0 - alpha);
+    [scale(r), scale(g), b.round() as u8]
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -3,7 +3,6 @@
 use godot::classes::{Image, ImageTexture, image::Format};
 use godot::prelude::*;
 use psiv_frame::surface::{Sheet, Surface};
-use psiv_frame::window::{Quad, rasterize};
 use psiv_frame::{HEIGHT, WIDTH};
 
 /// Keep Godot's file-format support for mod images. Only the decode and
@@ -83,28 +82,6 @@ impl PlaneTexture {
                 texture
             }
         }
-    }
-}
-
-/// Each window layer keeps its own texture and therefore its own CRAM
-/// material. Only redraws allocate the temporary CPU buffer.
-#[derive(Default)]
-pub(crate) struct MenuTexture(Option<Gd<ImageTexture>>);
-impl MenuTexture {
-    pub(crate) fn compose(&mut self, quads: &[Quad]) -> Option<Gd<ImageTexture>> {
-        if quads.is_empty() {
-            return None;
-        }
-        let mut plane = Surface::default();
-        if let Err((src, dest)) = rasterize(quads, &mut plane) {
-            godot_error!("menu: cannot draw {src} at {dest}");
-            return None;
-        }
-        let texture = upload(&plane, &mut self.0);
-        if texture.is_none() {
-            godot_error!("menu: cannot upload its window plane");
-        }
-        texture
     }
 }
 

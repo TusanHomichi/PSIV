@@ -13,7 +13,7 @@ use super::state::{
 };
 
 impl PresentationState {
-    fn accepts_session(&mut self, session: &Session) -> bool {
+    pub(super) fn accepts_session(&mut self, session: &Session) -> bool {
         let stamp = session.state_stamp();
         if self
             .stage
@@ -641,6 +641,8 @@ impl PresentationState {
 
     /// Applies standalone runtime events produced by a debug hook (e.g.
     /// `Session::debug_encounter_entry`) through the same ordered event rules.
+    /// Non-empty events or CRAM changes clear `last_observed` until the next
+    /// observed frame tick.
     pub fn observe_events(&mut self, session: &Session, events: &[RuntimeEvent]) -> HostEffects {
         if !self.accepts_session(session) {
             return self.reject_observation(session, FrameMode::Field);
@@ -661,6 +663,7 @@ impl PresentationState {
     }
 
     /// Observes a standalone [`BattleFrame`] produced by `Session::debug_battle`.
+    /// Clears `last_observed` until the next observed frame tick.
     pub fn observe_battle_frame(
         &mut self,
         battle_assets: &impl BattlePictures,
@@ -675,10 +678,15 @@ impl PresentationState {
         let step = self
             .stage
             .observe_battle_frame(battle_assets, session, battle);
+        let mode = if self.stage.active() {
+            FrameMode::Battle
+        } else {
+            FrameMode::Field
+        };
         let mut effects = HostEffects::new(
-            FrameMode::Battle,
+            mode,
             self.letterbox,
-            self.logical_camera_target(session, FrameMode::Battle, false),
+            self.logical_camera_target(session, mode, false),
         );
         push_battle_sounds(&step, &mut effects);
         if step.closed {
@@ -699,7 +707,7 @@ impl PresentationState {
         effects.battle = step;
         self.bind_failed_battle(session, &mut effects);
         effects.letterbox = self.letterbox;
-        effects.camera_target = self.logical_camera_target(session, FrameMode::Battle, false);
+        effects.camera_target = self.logical_camera_target(session, mode, false);
         effects
     }
 
@@ -796,6 +804,7 @@ impl PresentationState {
 
     /// Starts a debug scene event (`PSIV_DEBUG_EVENT`), matching
     /// `Field::debug_hooks_tick`'s reset + scene-start display sequence.
+    /// Clears `last_observed` until the next observed frame tick.
     pub fn start_debug_scene(&mut self, session: &Session, event: u16) -> HostEffects {
         if !self.accepts_session(session) {
             return self.reject_observation(session, FrameMode::Field);
@@ -811,6 +820,7 @@ impl PresentationState {
             self.letterbox,
             self.logical_camera_target(session, FrameMode::Field, false),
         );
+        self.sync_cram(session, &mut effects);
         effects.cutscene_changed = true;
         effects.text_changed = true;
         effects.transition_changed = self.animation.display.transition() != prev;

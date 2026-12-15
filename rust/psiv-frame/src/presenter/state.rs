@@ -267,6 +267,7 @@ pub struct PresentationState {
     pub(super) letterbox: bool,
     pub(super) scene_music_retained: bool,
     pub(super) stage: Stage,
+    pub(super) stage_epoch: u64,
     pub(super) temporary_sheets: TemporarySheets,
     pub(super) registered_panels: BTreeSet<u16>,
     pub(super) picture_art: BTreeMap<u32, (u32, u16)>,
@@ -305,6 +306,7 @@ impl Default for PresentationState {
             letterbox: false,
             scene_music_retained: false,
             stage: Stage::default(),
+            stage_epoch: 0,
             temporary_sheets: TemporarySheets::default(),
             registered_panels: BTreeSet::default(),
             picture_art: BTreeMap::default(),
@@ -397,9 +399,47 @@ impl PresentationState {
         &self.stage
     }
 
+    /// Revisions of the stage, text and scene planes are local to this
+    /// presenter. Resetting a presenter for a new run assigns a fresh id.
+    pub(crate) fn presenter_id(&self) -> u64 {
+        self.presenter_id
+    }
+
+    /// Monotonic counter incremented whenever the owned battle [`Stage`] is
+    /// replaced (startup or pack hot-reload).
+    #[must_use]
+    pub fn stage_epoch(&self) -> u64 {
+        self.stage_epoch
+    }
+
     #[must_use]
     pub fn battle_active(&self) -> bool {
         self.stage.active()
+    }
+
+    /// True when the `z = 1000` field window plane (`WindowPlane`) must be
+    /// hidden and its transient caches cleared: title, game-over, live battle,
+    /// battle entry sweep, defeat-hold, or static/session battle fixture.
+    #[must_use]
+    pub fn hides_window_plane(&self, session: &Session) -> bool {
+        self.battle_active()
+            || session.title().is_some()
+            || session.game_over_active()
+            || session.battle_active()
+    }
+
+    /// True when lower field/picture planes (`FieldCanvas` at `z = 5` and
+    /// `PicturePlane` at `z = 1`) must be hidden because a non-field screen
+    /// mode owns the viewport (`Title`, `GameOver`, battle/entry/fixture/hold,
+    /// `Destination`, `WorldMap`, or in-flight space travel).
+    #[must_use]
+    pub fn hides_field_plane(&self, session: &Session) -> bool {
+        self.hides_window_plane(session)
+            || session.destination_view().is_some()
+            || session.world_map_view().is_some()
+            || session
+                .flight_view()
+                .is_some_and(|flight| flight.caption.is_some() || flight.arrival.is_none())
     }
 
     #[must_use]
@@ -452,8 +492,8 @@ impl PresentationState {
         self.visible_missing_text
     }
 
-    /// Single source of truth for whether the `z = 550` cutscene layer has
-    /// anything to show (shared with `psiv-godot`'s `CutsceneLayer`).
+    /// Single source of truth for whether the `z = 550` cutscene stage has
+    /// anything to show (shared with [`crate::stage_plane::StagePlane`]).
     #[must_use]
     pub fn shows_cutscene_layer(&self, credits_visible: bool, text_visible: bool) -> bool {
         self.picture.visible().is_some() || self.has_front_planes(credits_visible, text_visible)
@@ -533,6 +573,7 @@ impl PresentationState {
     /// Replaces the owned battle [`Stage`] (startup or pack hot-reload).
     pub fn set_stage(&mut self, stage: Stage) {
         self.stage = stage;
+        self.stage_epoch = self.stage_epoch.wrapping_add(1);
         self.last_observed = None;
     }
 
@@ -720,6 +761,7 @@ impl PresentationState {
         self.owner = Some(session.state_stamp());
         self.pending_tick = None;
         self.stage = stage;
+        self.stage_epoch = self.stage_epoch.wrapping_add(1);
         self.visuals.reload_field_objects();
         self.reset_scene_state();
         self.scene_window = SceneWindow::default();
@@ -765,6 +807,27 @@ impl PresentationState {
     pub fn take_down_for_title(&mut self) -> HostEffects {
         let mut effects = HostEffects::new(FrameMode::Title, false, CameraTarget::Title);
         self.take_down_for_title_inner(&mut effects);
+        effects
+    }
+
+    /// Observe an explicit return to title between runtime frames. A direct
+    /// mutation can change the session revision, but cannot supply an output
+    /// frame that the presenter missed or transfer a foreign encounter.
+    pub fn take_down_for_title_for_session(&mut self, session: &Session) -> HostEffects {
+        if session.title().is_none() || !self.accepts_session(session) {
+            return self.reject_observation(session, FrameMode::Title);
+        }
+        let mut effects = self.take_down_for_title();
+        self.sync_cram(session, &mut effects);
+        self.last_observed = Some(ObservedSnapshot::capture(
+            session,
+            self.animation.tick(),
+            FrameMode::Title,
+            false,
+            BattleStep::default(),
+            None,
+            false,
+        ));
         effects
     }
 

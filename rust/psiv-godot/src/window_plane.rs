@@ -11,7 +11,7 @@ use godot::classes::canvas_item::TextureFilter;
 use godot::prelude::*;
 
 use psiv_data::DialogueSet;
-use psiv_frame::palette::CramState;
+use psiv_frame::presenter::PresentationState;
 use psiv_frame::window_plane::{
     WindowLineFault, WindowLineOverrides, WindowPlane, WindowPlaneDiagnostics, is_window_line,
 };
@@ -66,20 +66,14 @@ impl WindowPlaneHost {
         }
     }
 
-    /// Hides the window sprite while battle owns the viewport, keeping loaded
-    /// pack art warm for return to the field.
-    pub(crate) fn hide(&mut self) {
-        if let Some(sprite) = self.sprite.as_mut() {
-            sprite.set_visible(false);
-        }
-    }
-
     /// Hides the window sprite and drops transient modal caches (for title
     /// return or session teardown).
     pub(crate) fn hide_and_clear_transient(&mut self) {
         self.plane.clear_transient();
         self.texture.invalidate();
-        self.hide();
+        if let Some(sprite) = self.sprite.as_mut() {
+            sprite.set_visible(false);
+        }
     }
 
     /// Repositions the visible window sprite to `origin` (`surface_top_left`).
@@ -92,18 +86,20 @@ impl WindowPlaneHost {
         }
     }
 
-    /// Synchronizes the composed 320×224 plane against `&Session` and
-    /// `&CramState`, uploading only when pixels changed.
+    /// Synchronizes the composed 320×224 plane against `&PresentationState`
+    /// and `&Session`, uploading only when pixels changed.
     pub(crate) fn sync(
         &mut self,
+        state: &PresentationState,
         session: &Session,
-        cram: &CramState,
         assets: &PackAssets,
-        origin: Option<Vector2>,
+        origin: Vector2,
     ) {
-        let result = self.plane.sync(session, cram, &self.overrides, |path| {
-            sheet(assets.load_image(path)?)
-        });
+        let result = self
+            .plane
+            .sync_for_state(state, session, &self.overrides, |path| {
+                sheet(assets.load_image(path)?)
+            });
         log_diagnostics(&result.diagnostics);
         let texture = self.texture.sync(result.status, "window_plane");
         match texture {
@@ -113,9 +109,7 @@ impl WindowPlaneHost {
                         sprite.set_texture(&texture);
                         self.sprite_bound = true;
                     }
-                    if let Some(origin) = origin
-                        && (sprite.get_position() - origin).length_squared() > 1e-6
-                    {
+                    if (sprite.get_position() - origin).length_squared() > 1e-6 {
                         sprite.set_position(origin);
                     }
                     if !sprite.is_visible() {
@@ -284,27 +278,22 @@ impl Field {
 }
 
 impl Field {
-    /// Synchronizes the single `z = 1000` window plane from `&Session` and
-    /// `&PresentationState::cram()` without advancing any simulation clock.
+    /// Synchronizes the single `z = 1000` window plane from `&PresentationState`
+    /// and `&Session` without advancing any simulation clock.
     pub(crate) fn sync_window_plane(&mut self) {
-        if self.battle_field_visibility.is_some() || self.battle_presentation_active() {
-            self.window_plane.hide();
-            return;
-        }
         let Some(session) = self.session.as_ref() else {
             self.window_plane.hide_and_clear_transient();
             return;
         };
-        let origin = self.surface_top_left();
+        let origin = self.retail_surface_origin();
         let state = self.presenter.borrow();
         self.window_plane
-            .sync(session, state.cram(), &self.pack_assets, origin);
+            .sync(&state, session, &self.pack_assets, origin);
     }
 
     /// Repositions the visible window plane to match the current camera origin.
     pub(crate) fn place_window_plane(&mut self) {
-        if let Some(origin) = self.surface_top_left() {
-            self.window_plane.place(origin);
-        }
+        let origin = self.retail_surface_origin();
+        self.window_plane.place(origin);
     }
 }

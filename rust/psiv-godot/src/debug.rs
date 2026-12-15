@@ -185,10 +185,16 @@ impl Field {
             return false;
         }
         session.start_title();
-        let effects = self.presenter.borrow_mut().take_down_for_title();
+        let effects = self
+            .presenter
+            .borrow_mut()
+            .take_down_for_title_for_session(session);
+        let restored = effects.title_restored;
         self.apply_host_effects(effects);
-        godot_print!("native tape: title restored for a memory probe");
-        true
+        if restored {
+            godot_print!("native tape: title restored for a memory probe");
+        }
+        restored
     }
 
     /// The extension's counted heap (`rust_heap.rs`): live bytes, live
@@ -211,9 +217,7 @@ impl Field {
             return GString::new();
         }
         let mut reports = Vec::new();
-        if let Some(screen) = self.battle_screen.as_ref() {
-            reports.extend(screen.bind().cache_reports());
-        }
+        reports.extend(self.stage_plane.cache_reports());
         reports.extend(self.window_plane.cache_reports());
         use crate::named_caches::CacheReport;
         reports.push(CacheReport::textures(
@@ -312,7 +316,10 @@ impl Field {
             "chests": rt.map().chests().iter().map(|chest| serde_json::json!({"flag":chest.flag,"claimed":rt.game().chest_is_open(chest),"cell":[chest.cell.x,chest.cell.y],"open":rt.map().chest_is_open_at_slot(chest.object_slot(rt.map().chest_slot_base()))})).collect::<Vec<_>>(),
             "flags": rt.game().set_flags().filter(|f| f.bank == psiv_core::FlagBank::Event).map(|f| f.id).collect::<Vec<_>>(),
             "temp_flags": rt.game().set_flags().filter(|f| f.bank == psiv_core::FlagBank::Temp).map(|f| f.id).collect::<Vec<_>>(),
-            "battle": self.battle_screen.as_ref().filter(|_| presenter.battle_active()).map(|screen| screen.bind().debug_menu(presenter.stage())),
+            "battle": presenter.battle_active().then(|| {
+                battle::battle_debug_menu(presenter.stage(), self.stage_plane.stage_child_count())
+            }),
+            "text_plane_visible": self.stage_plane.text_visible(),
         });
         state["credits"] = rt.ending_credits().map_or(serde_json::Value::Null, |c| {
             serde_json::json!({

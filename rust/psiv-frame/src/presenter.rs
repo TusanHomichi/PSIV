@@ -27,3 +27,6 @@ pub use state::{
     CameraTarget, HostAudio, HostEffects, PresentationState, SABOTAGE_ALARM_RED_FRAMES, TickToken,
     ZIO_EYES_RED_FRAMES,
 };
+
+#[cfg(test)]
+mod tests;

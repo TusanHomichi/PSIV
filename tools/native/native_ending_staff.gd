@@ -4,7 +4,8 @@
 extends SceneTree
 
 var game
-var text
+var stage: Sprite2D
+var camera: Camera2D
 var output := ""
 var observing := false
 var failed := false
@@ -26,11 +27,19 @@ func start_game():
     game = load("res://field.tscn").instantiate()
     root.add_child(game)
     current_scene = game
-    var layers = game.find_children("*", "TextPlaneLayer", true, false)
-    if layers.size() != 1:
-        fail("expected one shared TextPlaneLayer")
+    var stages := []
+    for child in game.get_children():
+        if child is Sprite2D and child.name == "StagePlane":
+            stages.append(child)
+        elif child is Camera2D:
+            camera = child
+    if stages.size() != 1 or camera == null:
+        fail("expected one shared StagePlane and Camera2D")
         return
-    text = layers[0]
+    stage = stages[0]
+    if stage.get_child_count() != 0 or stage.centered:
+        fail("unexpected StagePlane placement or child attachments")
+        return
     RenderingServer.set_render_loop_enabled(false)
 
 func fail(message: String):
@@ -40,7 +49,7 @@ func fail(message: String):
     quit(1)
 
 func _physics_process(_delta):
-    if game == null or text == null or observing or failed: return false
+    if game == null or stage == null or observing or failed: return false
     var raw := str(game.debug_play_state())
     if raw.is_empty():
         fail("PSIV_DEBUG_ROUTE=1 is required")
@@ -49,7 +58,7 @@ func _physics_process(_delta):
     if int(state.tick) > 45000:
         fail("staff palette sequence did not finish")
         return false
-    if text.is_visible_in_tree():
+    if game.call("debug_text_plane_visible"):
         seen = true
         visible_frames += 1
         # Four DmaPlanes frames expose the four staff entries in order.
@@ -71,8 +80,8 @@ func freeze_and_observe(state: Dictionary):
 func observe(state: Dictionary):
     game.set_physics_process(false)
     game.set_process(false)
-    if text.position != Vector2.ZERO:
-        fail("text applied a second retail surface origin")
+    if stage.visible and not stage.position.is_equal_approx(camera.position - Vector2(160, 112)):
+        fail("stage plane origin disagrees with retail surface origin")
         return
     state = JSON.parse_string(str(game.debug_play_state()))
     if next < WORDS.size() and int(state.cram.words[47]) != WORDS[next]:
@@ -88,7 +97,7 @@ func observe(state: Dictionary):
         fail("cannot save " + path)
         return
     receipts.append({"label": label, "tick": state.tick, "word47": state.cram.words[47],
-        "visible": text.is_visible_in_tree(), "viewport": [viewport.get_width(), viewport.get_height()]})
+        "visible": bool(game.call("debug_text_plane_visible")), "viewport": [viewport.get_width(), viewport.get_height()]})
     print("STAFF_CAPTURE ", JSON.stringify(receipts.back()))
     next += 1
     if next == LABELS.size():

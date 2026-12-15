@@ -1,20 +1,15 @@
 //! Shared pack asset-resolution helper for the Godot shell (#791).
 //!
-//! Every pack read in `psiv-godot` — images, indexed CRAM PNGs, raw bytes, and
-//! presentation/art JSON tables — routes through [`PackAssets`], which wraps
-//! `psiv_data::PackOverlay`. Active mods' `assets/` directories are checked in
-//! reverse load order (latest mod wins) before falling back to `base_pack`, and
-//! patched JSON tables are read straight from memory without any on-disk
-//! staging mirror.
+//! Godot loads image resources through [`PackAssets`], a cheap handle to the
+//! active [`PackOverlay`]. The shared presenters read the same overlay directly,
+//! including patched in-memory JSON and the last matching mod asset.
 
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use godot::classes::Image;
 use godot::prelude::*;
 use psiv_data::PackOverlay;
-use serde::de::DeserializeOwned;
 
 /// Cheaply cloneable handle to the active [`PackOverlay`].
 #[derive(Clone, Debug)]
@@ -62,20 +57,6 @@ impl PackAssets {
     /// Returns `None` for unsafe paths or in-memory patched JSON files.
     pub(crate) fn resolve_path(&self, rel_path: &str) -> Option<PathBuf> {
         self.overlay.resolve_asset(rel_path)
-    }
-
-    /// Reads UTF-8 text for `rel_path` from the overlay.
-    pub(crate) fn read_text(&self, rel_path: &str) -> io::Result<String> {
-        self.overlay.read_text(rel_path)
-    }
-
-    /// Reads and deserializes a JSON file from the overlay, picking up both
-    /// in-memory `patches/` merges and `assets/` replacements.
-    pub(crate) fn read_json<T: DeserializeOwned>(&self, rel_path: &str) -> Result<T, String> {
-        let text = self
-            .read_text(rel_path)
-            .map_err(|error| format!("{rel_path}: {error}"))?;
-        serde_json::from_str(&text).map_err(|error| format!("{rel_path}: {error}"))
     }
 
     /// Loads a pack-relative image through Godot's `Image::load_from_file`,

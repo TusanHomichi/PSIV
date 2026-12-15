@@ -17,6 +17,7 @@ pub struct SceneWindow {
     visible: bool,
     portrait: Option<Arc<Sheet>>,
     portrait_rect: Option<Rect>,
+    mounted_revision: u64,
 }
 
 impl SceneWindow {
@@ -24,12 +25,13 @@ impl SceneWindow {
     /// offset. As in the bridge, a failed cut keeps any previous tiles.
     #[must_use]
     pub fn load_window(&mut self, strip: &Sheet, set: &DialogueSet) -> bool {
-        let r = set.window.text_window.rect;
-        self.bounds = Some(Rect::new(r.x, r.y, r.width, r.height));
         let Some(tiles) = WindowTiles::cut(strip, set) else {
             return false;
         };
+        let r = set.window.text_window.rect;
+        self.bounds = Some(Rect::new(r.x, r.y, r.width, r.height));
         self.frame = Some(tiles);
+        self.mounted_revision = self.mounted_revision.wrapping_add(1);
         true
     }
 
@@ -37,6 +39,14 @@ impl SceneWindow {
     /// to load. A manifest without the record leaves the old art in place.
     pub fn load_portrait(&mut self, sheet: Option<Sheet>) {
         self.portrait = sheet.map(Arc::new);
+        self.mounted_revision = self.mounted_revision.wrapping_add(1);
+    }
+
+    /// Monotonic counter incremented whenever mounted window tiles or portrait
+    /// sheets are replaced on this state directly.
+    #[must_use]
+    pub fn mounted_revision(&self) -> u64 {
+        self.mounted_revision
     }
 
     #[must_use]
@@ -230,14 +240,22 @@ mod tests {
     #[test]
     fn a_bad_strip_reports_the_failed_cut_and_does_not_replace_loaded_tiles() {
         let mut w = SceneWindow::default();
-        let data = set();
+        let mut data = set();
         w.create();
         assert!(!w.load_window(&portrait(), &data));
         assert!(w.quads().is_empty());
         assert!(w.load_window(&strip(), &data));
         let shown = draw(&w);
         assert_eq!(pixel(&shown, 5, 11), INK);
+        let before = w.mounted_revision();
+        data.window.text_window.rect.x += 8;
         assert!(!w.load_window(&portrait(), &data));
+        assert_eq!(w.mounted_revision(), before);
+        assert_eq!(
+            pixel(&draw(&w), 5, 11),
+            INK,
+            "failed replacement moved the mounted window"
+        );
         assert_eq!(shown.rgba(), draw(&w).rgba());
     }
 }
