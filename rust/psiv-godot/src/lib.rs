@@ -303,6 +303,14 @@ impl INode2D for Field {
     }
 
     fn ready(&mut self) {
+        if let Err(error) = save_dir::check_opening_directory(
+            debug_config::selectors(),
+            std::env::var_os(save_dir::SAVE_DIR_ENV).as_deref(),
+        ) {
+            godot_error!("opening input refused: {error}");
+            self.base().get_tree().quit_ex().exit_code(2).done();
+            return;
+        }
         if self_check::is_requested_from_os() {
             let code = self_check::run_and_report();
             self.base().get_tree().quit_ex().exit_code(code).done();

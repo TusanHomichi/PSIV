@@ -115,6 +115,8 @@ Leave `PSIV_SETTINGS` unset for isolated, verification-neutral captures.
 Start a new directory for each run. Omit `PSIV_DEBUG_OPENING_INPUT` for the
 idle control. The probe requires title autostart and automatic scene
 acknowledgement. It refuses retail pacing and save or fixture starts.
+The opening input probe requires an explicit, nonempty `PSIV_SAVE_DIR`
+before Godot inspects slots. Use a fresh private directory for each run.
 
 ```bash
 cargo build --locked --manifest-path rust/Cargo.toml -p psiv-gate

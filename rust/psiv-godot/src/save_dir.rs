@@ -6,7 +6,7 @@
 //! folder; any pack that changes game data isolates its saves into
 //! `<user_data>/saves/mods/<profile>/` (keyed by the save-affecting pack ids
 //! in load order, not versions) so modded runs can never overwrite vanilla
-//! saves. A scripted run must explicitly name a separate directory with
+//! saves. Scripted runs and opening input probes must name a separate directory with
 //! `PSIV_SAVE_DIR` before any save access; an explicit `PSIV_SAVE_DIR` also
 //! overrides both vanilla and modded interactive paths.
 
@@ -19,20 +19,18 @@ use psiv_runtime::SaveStore;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
+use crate::debug_config::{DebugVar, LaunchSelectors};
 use godot::classes::Os;
 use godot::obj::Singleton;
 
 /// The environment variable that names a run's save directory.
-const SAVE_DIR_ENV: &str = "PSIV_SAVE_DIR";
+pub(crate) const SAVE_DIR_ENV: &str = "PSIV_SAVE_DIR";
 
 /// Godot's "run this script instead of the project's main scene" switch; the
 /// command line of every `tools/native/native_*.gd` run carries it.
 const SCRIPT_ARGUMENT: &str = "--script";
 
 /// A run asked for a save directory that must not be guessed.
-///
-/// The only case today is a scripted run with no `PSIV_SAVE_DIR`; the type is
-/// the seam's error so the rule can grow without call sites changing shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SaveDirError;
 
@@ -40,13 +38,29 @@ impl std::fmt::Display for SaveDirError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
-            "{SAVE_DIR_ENV} is unset: an automated run ({SCRIPT_ARGUMENT}) must copy the \
-             source save to a run directory and point {SAVE_DIR_ENV} at it"
+            "{SAVE_DIR_ENV} is unset: use a private run directory for automation \
+             and copy the source save there if one is needed"
         )
     }
 }
 
 impl std::error::Error for SaveDirError {}
+
+/// Check the opening probe before even loading settings or scanning slots.
+/// Unlike a native script, the probe enters through the playable main scene.
+pub(crate) fn check_opening_directory(
+    selectors: &LaunchSelectors,
+    save_dir: Option<&OsStr>,
+) -> Result<(), SaveDirError> {
+    require_run_directory(selectors.present(DebugVar::OpeningInput), save_dir)
+}
+
+fn require_run_directory(automated: bool, save_dir: Option<&OsStr>) -> Result<(), SaveDirError> {
+    if automated && save_dir.is_none_or(OsStr::is_empty) {
+        return Err(SaveDirError);
+    }
+    Ok(())
+}
 
 /// The save directory a run with `arguments` and `save_dir` uses; `placed`
 /// is where the active packs' [`SavePlacement`] puts saves under the default
@@ -60,16 +74,13 @@ pub(crate) fn resolve_save_directory<Argument: AsRef<OsStr>>(
     save_dir: Option<&OsStr>,
     placed: &Path,
 ) -> Result<PathBuf, SaveDirError> {
-    if let Some(directory) = save_dir.filter(|value| !value.is_empty()) {
-        return Ok(PathBuf::from(directory));
-    }
     let scripted = arguments
         .iter()
         .any(|argument| argument.as_ref() == OsStr::new(SCRIPT_ARGUMENT));
-    if scripted {
-        return Err(SaveDirError);
-    }
-    Ok(placed.to_path_buf())
+    require_run_directory(scripted, save_dir)?;
+    Ok(save_dir
+        .filter(|value| !value.is_empty())
+        .map_or_else(|| placed.to_path_buf(), PathBuf::from))
 }
 
 /// In-game notice about where this run's saves are and what wrote them.
@@ -314,6 +325,33 @@ mod tests {
 
     fn scripted() -> [&'static str; 2] {
         ["--script", "/repo/tools/native/native_continue.gd"]
+    }
+
+    #[test]
+    fn opening_input_cannot_fall_back_to_the_players_saves() {
+        let selectors = LaunchSelectors::from_lookup(
+            |name| match name {
+                "PSIV_DEBUG_OPENING_INPUT" => Some("up".into()),
+                "PSIV_DEBUG_TITLE_AUTOSTART" | "PSIV_DEBUG_AUTOCLOSE_SCENE" => Some("1".into()),
+                _ => None,
+            },
+            [],
+        );
+        assert!(selectors.opening_input_probe().unwrap().is_some());
+        for omitted in [None, Some(OsStr::new(""))] {
+            assert_eq!(
+                check_opening_directory(&selectors, omitted),
+                Err(SaveDirError)
+            );
+            assert_eq!(
+                check_opening_directory(&LaunchSelectors::default(), omitted),
+                Ok(())
+            );
+        }
+        assert_eq!(
+            check_opening_directory(&selectors, Some(OsStr::new(RUN_DIR))),
+            Ok(())
+        );
     }
 
     #[test]
