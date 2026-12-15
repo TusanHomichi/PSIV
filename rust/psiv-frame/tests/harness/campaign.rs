@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use psiv_core::{CharId, GameState, PresentationOp, RetailLocation, RetailSave, SceneOp};
 use psiv_data::{DataSceneProgram, GameData};
 use psiv_frame::harness::{
-    HarnessStepper, LaunchSelectors, ShotSchedule, observed_campaign_details, observed_debug_state,
+    HarnessStepper, LaunchSelectors, ShotSchedule, campaign_observation, observed_campaign_details,
+    observed_debug_state,
 };
 use psiv_frame::presenter::PresentationState;
 use psiv_runtime::{Button, Pad, RuntimeEvent, Session, SessionStamp};
@@ -100,6 +101,29 @@ impl Host {
             self.presenter.tick(),
         )
     }
+}
+
+#[test]
+fn both_hosts_refuse_overlapping_or_unsynced_campaign_observations() {
+    let host = Host::field(LaunchSelectors::default(), None);
+    let details = host.details();
+    assert!(!details.is_empty());
+    let mut field = Map::new();
+    field.insert("tick".into(), json!(host.presenter.tick()));
+    let merged = campaign_observation(&host.session, &host.presenter, field.clone()).unwrap();
+    assert_eq!(merged.len(), details.len() + 1);
+    assert_eq!(merged["tick"], host.presenter.tick());
+    for (key, value) in details {
+        for supplied in [value, json!("host replacement")] {
+            let mut collision = field.clone();
+            collision.insert(key.clone(), supplied);
+            let error =
+                campaign_observation(&host.session, &host.presenter, collision).unwrap_err();
+            assert_eq!(error, format!("overlapping campaign field {key}"));
+        }
+    }
+    let foreign = Host::field(LaunchSelectors::default(), None);
+    assert!(campaign_observation(&host.session, &foreign.presenter, field).is_err());
 }
 
 #[test]

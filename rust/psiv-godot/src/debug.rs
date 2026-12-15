@@ -1,7 +1,7 @@
 use super::*;
 use crate::debug_config::{self, DebugVar};
 use psiv_frame::harness::{
-    PendingCapture, TapeObservation, format_debug_state, observed_campaign_details,
+    PendingCapture, TapeObservation, campaign_observation, format_debug_state,
     visible_follower_count,
 };
 
@@ -185,11 +185,8 @@ impl Field {
         };
         let rt = session.runtime();
         let presenter = self.presenter.borrow();
-        let Some(details) = observed_campaign_details(session, &presenter) else {
-            return GString::new();
-        };
         let cram = presenter.cram();
-        let serde_json::Value::Object(mut state) = serde_json::json!({
+        let serde_json::Value::Object(host) = serde_json::json!({
             "tick": presenter.tick(), "map": rt.map_id().0,
             "cell": [rt.state().cell().x, rt.state().cell().y],
             "scene": rt.scene_active(), "money": rt.game().money(),
@@ -205,7 +202,9 @@ impl Field {
         }) else {
             unreachable!("play probe state is an object")
         };
-        state.extend(details);
+        let Ok(state) = campaign_observation(session, &presenter, host) else {
+            return GString::new();
+        };
         GString::from(serde_json::Value::Object(state).to_string().as_str())
     }
 

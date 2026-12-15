@@ -18,7 +18,7 @@ mod stepper;
 mod tape;
 
 pub use boot::{BootError, BootOptions, BootOutcome, BootSource, SlotBootIssue, boot_session};
-pub use campaign::observed_campaign_details;
+pub use campaign::{campaign_observation, observed_campaign_details};
 pub use ending::{ENDING_EVENT, EndingCapture, EndingProbe};
 pub use schedule::{
     ShotSchedule, ShotScheduleEntry, ShotScheduleError, parse_shot_schedule, scheduled_at,

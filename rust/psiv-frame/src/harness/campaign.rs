@@ -6,6 +6,23 @@ use crate::presenter::PresentationState;
 use psiv_runtime::Session;
 use serde_json::{Map, Value, json};
 
+/// Attach campaign fields to a host observation at the same completed tick.
+/// Refuse an incomplete session or an ambiguous field owner before returning
+/// any merged state, even when both producers supplied an identical value.
+pub fn campaign_observation(
+    session: &Session,
+    presenter: &PresentationState,
+    mut host: Map<String, Value>,
+) -> Result<Map<String, Value>, String> {
+    let details = observed_campaign_details(session, presenter)
+        .ok_or_else(|| "no observed campaign details".to_owned())?;
+    if let Some(field) = details.keys().find(|field| host.contains_key(*field)) {
+        return Err(format!("overlapping campaign field {field}"));
+    }
+    host.extend(details);
+    Ok(host)
+}
+
 /// Describe a single observed session boundary without progressing it.
 ///
 /// Each host adds these fields to its state report. The host owns its clock
