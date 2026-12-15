@@ -244,7 +244,12 @@ struct MappedLibraryHolder {
 
 impl MappedLibraryHolder {
     fn spawn(target: &Path) -> Self {
+        use std::os::unix::process::CommandExt;
+
         let mut cmd = Command::new(target);
+        // Nix supplies /bin/sh as BusyBox. Select the shell applet while
+        // keeping the actual mapped filename under the private run root.
+        cmd.arg0("sh");
         cmd.args(["-c", "printf 'mapped\\n'; IFS= read -r _ || true"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
