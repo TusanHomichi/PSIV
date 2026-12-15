@@ -2,7 +2,7 @@
 //! preflight/postflight identity stability checks.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -120,7 +120,7 @@ pub fn file_identity(path: &Path) -> Result<FileIdentity, EvidenceError> {
         EvidenceError::new(format!("cannot resolve {}: {error}", path.display()))
     })?;
     let canonical_utf8 = path_to_utf8(&canonical)?.to_owned();
-    let file = File::open(&canonical).map_err(|error| {
+    let file = crate::run_root::open_input(&canonical).map_err(|error| {
         EvidenceError::new(format!("cannot open {}: {error}", canonical.display()))
     })?;
     let meta = file.metadata().map_err(|error| {

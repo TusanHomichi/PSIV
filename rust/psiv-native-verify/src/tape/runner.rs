@@ -252,7 +252,7 @@ where
             pack_input.display()
         ))
     })?;
-    let _ =
+    let expected_manifest =
         pack_manifest_sha256(&pack).map_err(|error| TapeError::Validation(error.to_string()))?;
 
     if let Some(reason) = interruption_reason(config.cancel.as_deref()) {
@@ -276,6 +276,11 @@ where
     let run_root = create_run_root(&out.join("run-root"), &rr_opts)
         .map_err(|error| TapeError::Runtime(error.to_string()))?;
     let guard = RunRootGuard::new(&run_root);
+    if run_root.record.pack_sha256.as_ref() != Some(&expected_manifest) {
+        return Err(TapeError::Runtime(
+            "launch pack differs from the selected input".into(),
+        ));
+    }
 
     replay_from(
         args,
@@ -427,6 +432,15 @@ where
         .map_err(|error| TapeError::Runtime(error.to_string()))?;
     let pack_manifest_before =
         pack_manifest_sha256(pack).map_err(|error| TapeError::Runtime(error.to_string()))?;
+    if run_root.record.pack_sha256.as_ref() != Some(&pack_manifest_before)
+        || pack_manifest_sha256(&run_root_pack)
+            .map_err(|error| TapeError::Runtime(error.to_string()))?
+            != pack_manifest_before
+    {
+        return Err(TapeError::Runtime(
+            "launch pack changed before replay".into(),
+        ));
+    }
     let canonical_library = fs::canonicalize(&run_root.library).map_err(|error| {
         TapeError::Runtime(format!(
             "cannot canonicalize {}: {error}",
@@ -475,6 +489,15 @@ where
         .unwrap_or_default();
     let git_after = after.measure(|| source_identity(&config.repo_root));
     let pack_manifest_after = after.measure(|| pack_manifest_sha256(pack));
+    let launch_pack_unverified = after
+        .measure(|| pack_manifest_sha256(&run_root_pack))
+        .as_ref()
+        != Some(&pack_manifest_before);
+    if launch_pack_unverified && !after.stopped() {
+        after
+            .errors
+            .push("launch pack manifest changed or is unreadable".into());
+    }
     let tape_sha_after = after.measure(|| sha256_file(tape));
 
     // Reap the workers and hash the private extension before releasing it.
@@ -585,6 +608,7 @@ where
         snapshot_sha256,
         pack: path_utf8(pack)?,
         pack_manifest_sha256: pack_manifest_after,
+        launch_pack_unverified,
         native_report: result,
         godot_log: path_utf8(&godot_log)?,
         run_log: path_utf8(&run_log)?,

@@ -158,6 +158,13 @@ pub(crate) fn run_fake_godot_helper_if_requested() {
     if let Some(mutate_path) = non_empty_env("FAKE_MUTATE_PATH") {
         fs::write(mutate_path, b"mutated during replay").expect("mutate provenance file");
     }
+    if non_empty_env("FAKE_REPLACE_LAUNCH_MANIFEST").is_some() {
+        // Break a possible hard link without altering the input manifest.
+        let pack = PathBuf::from(std::env::var_os("PSIV_RUNTIME_PACK").unwrap());
+        let replacement = pack.join("replacement.json");
+        fs::write(&replacement, b"{}").unwrap();
+        fs::rename(&replacement, pack.join("manifest.json")).unwrap();
+    }
 
     if std::env::var("FAKE_SKIP_REPORT").as_deref() != Ok("1") {
         write_report(obs_results, cp_results, snap_bytes.len());

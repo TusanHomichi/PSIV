@@ -316,6 +316,7 @@ mod posix {
             mapped_extension: Some(mapped),
             mapped_library_matches_preflight: true,
             pack_manifest_sha256_before: pack_sha.clone(),
+            launch_pack_unverified: false,
             tape_sha256_before: tape_sha.clone(),
             effective_psiv_env: env,
             removed_inherited_psiv_keys: vec!["PSIV_OLD".to_owned()],
@@ -562,6 +563,17 @@ mod posix {
         let (base, _) = build_passing_receipt(&checkout);
         assert!(base.compute_pass());
 
+        assert_eq!(
+            base.run_root.pack_sha256.as_ref(),
+            Some(&base.pack_manifest_sha256_before)
+        );
+        for digest in [None, Some(sha256(b"foreign launch pack"))] {
+            let mut other_pack = base.clone();
+            other_pack.run_root.pack_sha256 = digest;
+            assert!(!other_pack.compute_pass());
+            assert!(!other_pack.finalize().identity_stable);
+        }
+
         let mut unobserved = base.clone();
         unobserved.source_identity_after = None;
         assert!(!unobserved.compute_pass());
@@ -681,5 +693,40 @@ fn observation_map_and_cell_must_be_numeric_positions() {
 #[test]
 fn observation_reader_rejects_special_files_before_reading_them() {
     let error = load_observation_requests(Some(Path::new("/dev/null")), None).unwrap_err();
+    assert!(error.to_string().contains("regular file"), "{error}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn checkpoint_hash_refuses_a_fifo_without_waiting_for_a_writer() {
+    use rustix::fs::{CWD, Mode, mkfifoat};
+    use std::{sync::mpsc, time::Duration};
+
+    let root = psiv_testkit::scratch_dir("checkpoint-fifo");
+    let fifo = root.join("slot");
+    mkfifoat(CWD, &fifo, Mode::RUSR | Mode::WUSR).unwrap();
+    let plan = root.join("points.json");
+    let points = json!([{"label":"first", "frame":1, "expect_save":fifo}]);
+    std::fs::write(&plan, points.to_string()).unwrap();
+
+    let (send, receive) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        send.send(checkpoint_save_hashes(Some(&plan))).unwrap();
+    });
+    let result = receive.recv_timeout(Duration::from_secs(5));
+    if result.is_err() {
+        // Release a regressed blocking open so even a failed test can join.
+        drop(
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&fifo)
+                .unwrap(),
+        );
+    }
+    reader.join().unwrap();
+    let error = result
+        .expect("checkpoint hashing waited for a writer")
+        .unwrap_err();
     assert!(error.to_string().contains("regular file"), "{error}");
 }

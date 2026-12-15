@@ -129,6 +129,9 @@ pub struct TapeReceipt {
     pub snapshot_sha256: Option<String>,
     pub pack: String,
     pub pack_manifest_sha256: Option<String>,
+    /// The private copy disappeared or no longer matched its recorded manifest.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub launch_pack_unverified: bool,
     pub native_report: Option<Value>,
     pub godot_log: String,
     pub run_log: String,
@@ -156,6 +159,11 @@ pub struct TapeReceipt {
 
 impl TapeReceipt {
     fn identities_match(&self) -> bool {
+        if self.launch_pack_unverified
+            || self.run_root.pack_sha256.as_ref() != Some(&self.pack_manifest_sha256_before)
+        {
+            return false;
+        }
         let (Some(source), Some(pack_manifest_sha256), Some(tape_sha256)) = (
             &self.source_identity_after,
             &self.pack_manifest_sha256,

@@ -11,9 +11,21 @@ use super::{LibraryCopy, PackCopy, RunRootError};
 
 static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// Open without waiting for a FIFO writer. Callers must inspect the open
+/// handle before reading so a file swap cannot bypass the regular-file check.
+pub(crate) fn open_input(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
+    }
+    options.read(true).open(path)
+}
+
 /// Streaming SHA-256 hex digest of a regular file.
 pub fn sha256_file(path: &Path) -> Result<String, RunRootError> {
-    let file = File::open(path)
+    let file = open_input(path)
         .map_err(|error| RunRootError(format!("cannot open {}: {error}", path.display())))?;
     let meta = file
         .metadata()
@@ -31,7 +43,7 @@ pub fn sha256_file(path: &Path) -> Result<String, RunRootError> {
 /// Copy `source` to the new file `target`: never a hard link, never overwrites
 /// an existing file or follows a symlink at `target`.
 pub fn snapshot_file(source: &Path, target: &Path) -> Result<LibraryCopy, RunRootError> {
-    let mut reader = File::open(source)
+    let mut reader = open_input(source)
         .map_err(|error| RunRootError(format!("cannot open {}: {error}", source.display())))?;
     let meta = reader
         .metadata()
@@ -90,7 +102,7 @@ pub(crate) fn copy_regular_file(source: &Path, target: &Path) -> Result<(), RunR
             source.display()
         )));
     }
-    let mut reader = File::open(source)
+    let mut reader = open_input(source)
         .map_err(|error| RunRootError(format!("cannot open {}: {error}", source.display())))?;
     let mut writer = OpenOptions::new()
         .write(true)

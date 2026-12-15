@@ -9,6 +9,31 @@ use crate::{BIN, TapeFixture, read_receipt, write_executable};
 use serde_json::{Value, json};
 
 #[test]
+fn change_to_private_launch_manifest_invalidates_an_unchanged_input() {
+    let fixture = TapeFixture::new("tape-launch-manifest");
+    let (result, out) = fixture.run_tape(
+        "swapped",
+        &[],
+        &[("FAKE_REPLACE_LAUNCH_MANIFEST", "1".to_owned())],
+    );
+    let receipt = read_receipt(&out);
+    assert_eq!(receipt["native_report"]["result"], "pass");
+    assert_eq!(
+        receipt["pack_manifest_sha256_before"],
+        receipt["pack_manifest_sha256"]
+    );
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    assert_eq!(receipt["pass"], false);
+    assert_eq!(receipt["identity_stable"], false);
+    assert_eq!(receipt["launch_pack_unverified"], true);
+    assert!(
+        receipt["evidence_errors"]
+            .to_string()
+            .contains("launch pack")
+    );
+}
+
+#[test]
 fn command_uses_linked_gate_and_rejects_bad_explicit_overrides() {
     let fixture = TapeFixture::new("tape-linked-admission");
     let dir = &fixture.checkout.dir;
