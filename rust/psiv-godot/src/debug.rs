@@ -1,7 +1,8 @@
 use super::*;
 use crate::debug_config::{self, DebugVar};
 use psiv_frame::harness::{
-    PendingCapture, TapeObservation, format_debug_state, visible_follower_count,
+    PendingCapture, TapeObservation, format_debug_state, observed_campaign_details,
+    visible_follower_count,
 };
 
 /// The picture `node`'s viewport shows, read back once; `None` while the
@@ -179,89 +180,33 @@ impl Field {
         if !debug_config::is_one(DebugVar::Route) {
             return GString::new();
         }
-        let Some(rt) = self.runtime() else {
+        let Some(session) = self.session.as_ref() else {
             return GString::new();
         };
-        let title = self.session.as_ref().and_then(Session::title);
-        let dialogue = rt.dialogue_open();
-        let dialogue_view = rt.dialogue_view();
+        let rt = session.runtime();
         let presenter = self.presenter.borrow();
+        let Some(details) = observed_campaign_details(session, &presenter) else {
+            return GString::new();
+        };
         let cram = presenter.cram();
-        let mut state = serde_json::json!({
+        let serde_json::Value::Object(mut state) = serde_json::json!({
             "tick": presenter.tick(), "map": rt.map_id().0,
-            "previous_map": rt.previous_map_id(), "world": rt.world_index(),
-            "dungeon_exit": rt.dungeon_exit_index(),
             "cell": [rt.state().cell().x, rt.state().cell().y],
-            "stepping": rt.state().is_stepping(), "scene": rt.scene_active(),
-            "dialogue": dialogue, "title": title.is_some(),
-            "title_menu": title.map(|view| serde_json::json!({"phase": format!("{:?}", view.phase), "cursor": view.cursor})),
-            "dialogue_choice": dialogue_view.as_ref().filter(|view| view.choice.is_some()).map(|view| serde_json::json!({
-                "ready": view.choice.is_some_and(|choice| choice.ready),
-                "cursor": view.choice.map(|choice| choice.cursor),
-                "lines": view.lines,
-            })),
-            "dialogue_page": dialogue_view.as_ref().map(|view| serde_json::json!({
-                "tree": view.tree,
-                "lines": view.lines,
-                "end": format!("{:?}", view.page_end),
-                "ready": view.dismissable,
-            })),
-            "game_over": rt.game_over(),
+            "scene": rt.scene_active(), "money": rt.game().money(),
             "poison_flash": self.poison_flash_visible(),
-            "field_notice": rt.field_notice().map(|notice| format!("{notice:?}")),
-            "party_resources": rt.game().party_members().into_iter().filter_map(|who| rt.game().roster().get(who).map(|stats| serde_json::json!({"id":who.0,"level":stats.level,"tp":stats.curr_tp,"max_tp":stats.max_tp,"techniques":stats.techniques,"skills":stats.skills,"skill_uses":stats.curr_skill_uses,"max_skill_uses":stats.max_skill_uses}))).collect::<Vec<_>>(),
-            "party_status": rt.game().party_members().into_iter().filter_map(|who| rt.game().roster().get(who).map(|stats| serde_json::json!({"id":who.0,"hp":stats.curr_hp,"max_hp":stats.max_hp,"status":stats.status}))).collect::<Vec<_>>(),
-            "transition": presenter.display().transition().is_some(), "money": rt.game().money(),
-            "camp": self.session.as_ref().and_then(Session::camp_view).map(camp_debug_menu),
-            "shop": self.session.as_ref().and_then(Session::shop_view).map(shop_debug_menu),
-            "job_board": self.session.as_ref().and_then(Session::job_board_view).map(|view| serde_json::json!({
-                "columns": view.columns,
-                "rows": view.rows.iter().map(|row| format!("{:?}", row.colour)).collect::<Vec<_>>(),
-            })),
-            "destination": self.session.as_ref().and_then(Session::destination_view).map(|view| serde_json::json!({
-                "phase": format!("{:?}", view.phase),
-                "prompt_ready": view.prompt_ready,
-                "list_columns": view.list_columns,
-                "rows": view.rows,
-            })),
-            "temporary_objects": presenter.visuals().temporary_draws().iter().filter(|(_, o)| o.frames_left > 0).map(|(slot, o)| serde_json::json!({"slot": slot, "id": o.object_id, "elapsed": o.elapsed, "position":o.destination})).collect::<Vec<_>>(),
-            "eclipse_torch_objects": rt.eclipse_torch_objects().map(|object| {
-                let spawn = object.spawn();
-                serde_json::json!({"slot": spawn.slot, "id": 0x338, "sequence": spawn.sequence as u16,
-                    "delay": object.duration(), "mapping": object.mapping(), "position": [spawn.x, spawn.y]})
-            }).collect::<Vec<_>>(),
-            "map_patches": rt.map_effects().patch_blits.len(),
-            "chunk_patches": rt.map_effects().chunk_patches,
             "cram": {"live": cram.live(), "revision": cram.revision(), "words": cram.words().to_vec()},
             "leader": presenter.animation().leader_sheet(),
-            "active_npcs": rt.map().npcs().iter().enumerate().filter_map(|(i, npc)| npc.active.then_some(i)).collect::<Vec<_>>(),
-            "npc_sheets": presenter.animation().objects().map(|npc| serde_json::json!({"index":npc.index,"sheet":npc.sheet})).collect::<Vec<_>>(),
             "followers": visible_follower_count(rt, &presenter),
             "inventory": rt.game().inventory().slots().as_slice(),
-            "loot": rt.loot_state().map(|loot| format!("{:?}", loot.outcome)),
-            "chests": rt.map().chests().iter().map(|chest| serde_json::json!({"flag":chest.flag,"claimed":rt.game().chest_is_open(chest),"cell":[chest.cell.x,chest.cell.y],"open":rt.map().chest_is_open_at_slot(chest.object_slot(rt.map().chest_slot_base()))})).collect::<Vec<_>>(),
-            "flags": rt.game().set_flags().filter(|f| f.bank == psiv_core::FlagBank::Event).map(|f| f.id).collect::<Vec<_>>(),
-            "temp_flags": rt.game().set_flags().filter(|f| f.bank == psiv_core::FlagBank::Temp).map(|f| f.id).collect::<Vec<_>>(),
             "battle": presenter.battle_active().then(|| {
                 battle::battle_debug_menu(presenter.stage(), self.stage_plane.stage_child_count())
             }),
             "text_plane_visible": self.stage_plane.text_visible(),
-        });
-        state["credits"] = rt.ending_credits().map_or(serde_json::Value::Null, |c| {
-            serde_json::json!({
-                "stage": c.stage,
-                "text_counter": c.text_counter,
-                "row_counter": c.row_counter,
-                "fade_control": c.fade_control,
-                "cred_text_a": c.cred_text_a,
-                "cred_text_b": c.cred_text_b,
-                "fg_y": c.fg_y_scroll,
-                "bg_y": c.bg_y_scroll,
-                "column_scroll": c.column_scroll,
-                "revision": c.revision,
-            })
-        });
-        GString::from(state.to_string().as_str())
+        }) else {
+            unreachable!("play probe state is an object")
+        };
+        state.extend(details);
+        GString::from(serde_json::Value::Object(state).to_string().as_str())
     }
 
     /// Current patched collision and doorway areas; never moves the party.
@@ -442,41 +387,4 @@ impl Field {
             },
         );
     }
-}
-
-fn camp_debug_menu(view: &psiv_runtime::CampView) -> serde_json::Value {
-    serde_json::json!({
-        "mode": format!("{:?}", view.page), "root": view.root_selection,
-        "state": view.state_selection, "save": view.save_selection,
-        "item": view.item_selection, "target": view.target_selection,
-        "caster": view.ability_character_selection, "ability": view.ability_selection,
-        "town": view.travel_selection,
-        "status_selection": view.status_selection,
-        "order_cursor": view.order_draft.cursor,
-        "order_remaining": view.order_draft.remaining,
-        "order_chosen": view.order_draft.chosen,
-        "equipment_character": view.equipment_character_selection,
-        "equipment_slot": view.equipment_slot_selection,
-        "equipment_item": view.equipment_item_selection,
-        "equipment_hand": view.equipment_hand_selection,
-        "equipment_options": view.equipment_options.iter().map(|item| serde_json::json!({"id": item.id, "slot": item.slot, "name": item.name})).collect::<Vec<_>>(),
-        "towns": view.travel_towns.iter().map(|town| serde_json::json!({"index": town.index, "name": town.name})).collect::<Vec<_>>(),
-        "abilities": view.ability_options.iter().map(|a| serde_json::json!({"id": a.id, "name": a.name, "cost": a.cost, "remaining": a.remaining})).collect::<Vec<_>>(),
-        "party": view.snapshot.party.iter().map(|c| serde_json::json!({"id": c.id, "name": c.name, "profession": c.profession, "age": c.age, "hp": c.current_hp, "max_hp": c.max_hp, "tp": c.current_tp, "status": c.status, "equipment": c.equipment, "attack": c.attack_power, "defense": c.defense_power})).collect::<Vec<_>>(),
-        "message": view.message,
-    })
-}
-
-fn shop_debug_menu(view: &psiv_runtime::ShopView) -> serde_json::Value {
-    serde_json::json!({
-        "mode": format!("{:?}", view.page),
-        "root": view.root_selection,
-        "item": view.item_selection,
-        "confirm": view.confirm_selection,
-        "stock": view.stock.iter().map(|item| serde_json::json!({
-            "id": item.item_id, "name": item.name, "price": item.price,
-        })).collect::<Vec<_>>(),
-        "message": view.message,
-        "money": view.money,
-    })
 }
