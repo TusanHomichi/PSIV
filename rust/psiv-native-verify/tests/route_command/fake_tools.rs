@@ -560,16 +560,8 @@ pub(crate) fn run_fake_godot_helper_if_requested() {
         }
     }
 
-    let hold_ms: u64 = std::env::var("FAKE_HOLD_MS")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(250);
-    if hold_ms > 0 {
-        std::thread::sleep(Duration::from_millis(hold_ms));
-    }
-
-    if let Some(mut active) = holder {
-        active.close();
+    if let Some(active) = holder {
+        active.finish();
     }
     let code: i32 = std::env::var("FAKE_EXIT_CODE")
         .ok()

@@ -132,7 +132,7 @@ impl RouteFixture {
 
     /// Acquire a real isolated reservation in the test process when exercising
     /// nested-holder or admitted-worker paths.
-    pub fn hold(&self, class: &str) -> psiv_gate::reservation::Reservation {
+    pub fn hold(&self, class: &str) -> replay::FixtureReservation {
         replay::hold(&self.lock_file, class)
     }
 
