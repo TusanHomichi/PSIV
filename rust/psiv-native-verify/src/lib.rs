@@ -12,10 +12,12 @@ use serde_json::{Value, json};
 
 pub mod alarm;
 pub mod certification;
+mod driver;
 #[cfg(test)]
 mod ending_compose;
 pub mod ending_credits;
 pub mod ending_staff;
+pub mod flash_attack;
 pub mod godot;
 pub mod identity;
 pub mod memory_verdict;
@@ -40,6 +42,10 @@ fn preflight_output(command: &mut std::process::Command) -> std::io::Result<std:
                 Path::new(command.get_program()).display()
             ))
         });
+    }
+    #[cfg(all(unix, any(test, not(target_os = "linux"))))]
+    if certification::portable::installed() {
+        return certification::portable::query(command);
     }
     command.stdin(std::process::Stdio::null()).output()
 }

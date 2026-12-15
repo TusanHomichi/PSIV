@@ -23,11 +23,11 @@ use crate::run_root::{BuildProfile, RunRoot, RunRootOptions, create_run_root};
 use super::CertificationPlan;
 use super::admission::{
     AdmissionOutcome, EXTENSION_BUILD_PACKAGES, HEAVY_LOCK_CLASS_ENV, HEAVY_LOCK_HELD_ENV,
-    HEAVY_LOCK_SLOTS_ENV, ORACLE_HOST_ENV, build_certify_frame_dump,
-    build_xvfb_config_with_trampoline, ensure_oracle_host_lazy, is_heavy_lock_already_held,
-    query_godot_slots, require_executable_path, resolve_explicit_oracle_host,
-    resolve_gate_admission, resolve_repo_root, resolve_tool, run_admitted_extension_build,
-    run_admitted_godot_handoff, verifier_path,
+    HEAVY_LOCK_SLOTS_ENV, ORACLE_HOST_ENV, ReceiptDirectory, WorkerReceipt,
+    build_certify_frame_dump, build_xvfb_config_with_trampoline, ensure_oracle_host_lazy,
+    is_heavy_lock_already_held, query_godot_slots, require_executable_path,
+    resolve_explicit_oracle_host, resolve_gate_admission, resolve_repo_root, resolve_tool,
+    run_admitted_extension_build, run_admitted_godot_handoff, verifier_path,
 };
 use super::cli::{
     CERTIFY_USAGE, CertifyAction, CertifyArgs, OracleOption, ProgressMode, parse_certify_args,
@@ -52,7 +52,7 @@ const EXIT_FAIL: u8 = 1;
 const EXIT_REFUSED: u8 = 2;
 // Exceed `psiv-gate lock run`'s forward + reap grace (5s + 2s) so the inner
 // lock holder finishes escalating and reaping before dropping its lock.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 const OUTER_FORWARD_GRACE: Duration = Duration::from_secs(8);
 
 pub(crate) fn signal_exit_code(signal: u8) -> u8 {
@@ -66,7 +66,11 @@ pub(crate) fn install_supervision() -> Result<Option<Arc<AtomicBool>>, String> {
             .map_err(|error| format!("cannot install signal supervision: {error}"))?;
         Ok(psiv_gate::supervise::cancel_flag())
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        super::portable::install().map(Some)
+    }
+    #[cfg(not(unix))]
     {
         Ok(None)
     }
@@ -77,7 +81,11 @@ pub(crate) fn stopped_signal() -> Option<u8> {
     {
         psiv_gate::supervise::stopped().ok().flatten()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        super::portable::stopped_signal()
+    }
+    #[cfg(not(unix))]
     {
         None
     }
@@ -115,6 +123,12 @@ pub(super) fn run_supervised_child(
     if let Some(sig) = stopped_signal() {
         return Ok(ChildOutcome::Stopped(sig));
     }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        super::portable::run(cmd, OUTER_FORWARD_GRACE)
+            .map_err(|error| format!("cannot supervise {}: {error}", label.display()))
+    }
+    #[cfg(any(not(unix), target_os = "linux"))]
     let mut child = cmd
         .spawn()
         .map_err(|error| format!("cannot execute {}: {error}", label.display()))?;
@@ -128,7 +142,7 @@ pub(super) fn run_supervised_child(
         }
         Ok(ChildOutcome::Exited(exit.status))
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         let status = child
             .wait()
@@ -137,13 +151,12 @@ pub(super) fn run_supervised_child(
     }
 }
 
-/// How the outer `certify` command hands off to `psiv-gate lock run --class godot`.
+/// The CLI owns signal handling. Library callers can retain their handlers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HandoffMode {
-    /// Replace the outer process with `psiv-gate lock run` on Unix (falls back
-    /// to spawning on non-Unix).
-    Exec,
-    /// Spawn `psiv-gate lock run` as a child and wait (for library callers/tests).
+    /// Install process-wide signal handling and descendant cleanup.
+    Cli,
+    /// Use the caller’s existing supervision.
     Spawn,
 }
 
@@ -307,6 +320,9 @@ pub(crate) fn capture_environment() -> Result<BTreeMap<String, String>, String> 
         let Ok(name) = name.into_string() else {
             continue;
         };
+        if name == super::admission::WORKER_REQUEST {
+            continue;
+        }
         match value.into_string() {
             Ok(value) => {
                 env.insert(name, value);
@@ -321,7 +337,7 @@ pub(crate) fn capture_environment() -> Result<BTreeMap<String, String>, String> 
 }
 
 fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
-    if handoff == HandoffMode::Exec
+    if handoff == HandoffMode::Cli
         && let Err(error) = install_supervision()
     {
         return refuse(&error);
@@ -453,6 +469,19 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
         return signal_exit_code(sig);
     }
 
+    let mut args = (*args).clone();
+    let destination = match ReceiptDirectory::select(&mut args.receipt_dir, || {
+        receipt_dir(&root, &collect_git_provenance(&root), SystemTime::now())
+    }) {
+        Ok(destination) => destination,
+        Err(error) => return refuse(&error),
+    };
+    let receipt_path = destination.file("certify.json");
+    let worker_receipt = WorkerReceipt::new(receipt_path, |report| {
+        report["pairs"].as_array().is_some_and(|pairs| {
+            pairs.len() == plan.pairs.len() && pairs.iter().all(|pair| pair["pass"] == true)
+        })
+    });
     let inner_args = args.to_internal_capture_args(&root, jobs, already_held);
     // The pinned probe resolved this path relative to the original caller.
     // The inner capture runs from the project root and must launch the same editor.
@@ -476,7 +505,7 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
         &inner_args,
         &root,
         &extra_env,
-        handoff,
+        worker_receipt,
     ) {
         AdmissionOutcome::Exit(code) => code,
         AdmissionOutcome::Refused(error) => refuse(&error),
@@ -859,7 +888,12 @@ pub fn run_certify(args: &[String], handoff: HandoffMode) -> u8 {
         CertifyAction::List { only } => run_list(&only),
         CertifyAction::Run(parsed) => {
             let code = if parsed.internal_held_capture {
-                run_locked_capture(&parsed)
+                super::admission::worker_exit(run_locked_capture(&parsed), || {
+                    parsed
+                        .receipt_dir
+                        .as_ref()
+                        .map(|dir| dir.join("certify.json"))
+                })
             } else {
                 run_outer(&parsed, handoff)
             };

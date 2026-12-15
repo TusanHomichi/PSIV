@@ -15,12 +15,12 @@ use crate::certification::admission::build_pdeathsig_command;
 use crate::certification::display::{spawn_retrying_etxtbsy, status_exit_code};
 use crate::certification::orchestrate::{RunRootGuard, reap_descendants};
 use crate::certification::provenance::publish_cancellable;
+use crate::driver::{ProcessGroupGuard, interruption_reason};
 use crate::run_root::{BuildProfile, RunRootOptions, create_run_root};
 use crate::tape::evidence::{
     ReplayInput, TapeReceipt, optional_sha256_file, read_json_report, round_elapsed_s,
 };
-use crate::tape::process::ProcessGroupGuard;
-use crate::tape::runner::{interruption_reason, path_utf8};
+use crate::tape::runner::path_utf8;
 use crate::tape::terminate_process_group;
 use crate::tape::{TapeArgs, TapeError, TapeOutcome, TapeRunConfig, replay_tape};
 

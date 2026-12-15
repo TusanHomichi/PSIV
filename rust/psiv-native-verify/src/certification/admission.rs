@@ -2,8 +2,11 @@
 //! oracle host lookup, and the `PR_SET_PDEATHSIG` exec trampoline (`#887`).
 
 mod artifacts;
+mod completion;
 
-pub(super) use artifacts::verifier_path;
+pub(crate) use completion::{WORKER_REQUEST, WorkerReceipt, worker_exit};
+
+pub(crate) use artifacts::verifier_path;
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -24,8 +27,7 @@ use super::cli::OracleOption;
 use super::display::XvfbConfig;
 use super::flags::CertifyFlags;
 use super::orchestrate::{
-    ChildOutcome, HandoffMode, exit_status_u8, run_supervised_child, signal_exit_code,
-    stopped_signal,
+    ChildOutcome, exit_status_u8, run_supervised_child, signal_exit_code, stopped_signal,
 };
 use super::types::Recipe;
 
@@ -258,7 +260,7 @@ pub fn query_heavy_lock_path(gate: &GateAdmission, root: &Path) -> Result<PathBu
     }
 }
 
-/// Verify the real reservation before either internal replay creates files.
+/// Verify the real reservation before an internal worker creates files.
 #[cfg(target_os = "linux")]
 pub(crate) fn verify_godot_handoff(
     gate_bin: Option<&Path>,
@@ -277,6 +279,31 @@ pub(crate) fn verify_godot_handoff(
             priority: false,
         },
     )
+}
+
+/// The portable helper reports its lock path and the compatible class it
+/// granted. Only Linux has the additional ancestor descriptor checks.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn verify_godot_handoff(
+    gate_bin: Option<&Path>,
+    root: &Path,
+    env: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    let gate = resolve_gate_admission(gate_bin, env)?;
+    let held = is_heavy_lock_already_held(&gate, root, env)?;
+    let compatible = match env.get(HEAVY_LOCK_CLASS_ENV).map(String::as_str) {
+        Some("exclusive") => true,
+        Some("godot") => env
+            .get(HEAVY_LOCK_SLOTS_ENV)
+            .and_then(|n| n.parse::<usize>().ok())
+            .is_some_and(|n| n > 0),
+        _ => false,
+    };
+    if held && compatible {
+        Ok(())
+    } else {
+        Err("worker requires a matching Godot reservation from the lock helper".into())
+    }
 }
 
 pub(crate) fn is_heavy_lock_already_held(
@@ -509,6 +536,64 @@ pub(crate) fn run_admitted_extension_build(
     result
 }
 
+/// Keep the same destination on both sides of the lock handoff.
+pub(crate) struct ReceiptDirectory {
+    path: PathBuf,
+    reserved: bool,
+}
+
+impl ReceiptDirectory {
+    pub(crate) fn select(
+        requested: &mut Option<PathBuf>,
+        default: impl FnOnce() -> PathBuf,
+    ) -> Result<Self, String> {
+        if let Some(path) = requested.as_ref() {
+            return Ok(Self {
+                path: path.clone(),
+                reserved: false,
+            });
+        }
+        // Several launches can be queued in the same second. Claim an
+        // empty directory atomically before handing its name to the gate.
+        let base = default();
+        let parent = base.parent().ok_or("missing receipt directory parent")?;
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        for suffix in 0..=u32::MAX {
+            let mut path = base.clone().into_os_string();
+            if suffix != 0 {
+                path.push(format!("-{suffix}"));
+            }
+            let path = PathBuf::from(path);
+            match fs::create_dir(&path) {
+                Ok(()) => {
+                    *requested = Some(path.clone());
+                    return Ok(Self {
+                        path,
+                        reserved: true,
+                    });
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("cannot reserve {}: {e}", path.display())),
+            }
+        }
+        Err(format!("no free receipt directory for {}", base.display()))
+    }
+
+    pub(crate) fn file(&self, name: &str) -> PathBuf {
+        self.path.join(name)
+    }
+}
+
+impl Drop for ReceiptDirectory {
+    fn drop(&mut self) {
+        if self.reserved {
+            // Cancellation before admission may leave an empty reservation.
+            let _ = fs::remove_dir(&self.path);
+        }
+    }
+}
+
 /// Hand off `self_exe <inner_args...>` under a `godot`-class heavy-lock
 /// reservation with `jobs` slots (either explicit external helper or
 /// self-contained linked `psiv-gate` reservation).
@@ -519,7 +604,7 @@ pub(crate) fn run_admitted_godot_handoff(
     inner_args: &[OsString],
     root: &Path,
     extra_env: &[(String, OsString)],
-    handoff: HandoffMode,
+    receipt: WorkerReceipt<impl FnOnce(&serde_json::Value) -> bool>,
 ) -> AdmissionOutcome {
     let _ = io::stdout().flush();
     let _ = io::stderr().flush();
@@ -534,26 +619,32 @@ pub(crate) fn run_admitted_godot_handoff(
             for (key, value) in extra_env {
                 lock_cmd.env(key, value);
             }
-            #[cfg(unix)]
-            if handoff == HandoffMode::Exec {
-                use std::os::unix::process::CommandExt;
-                let error = lock_cmd.exec();
-                return AdmissionOutcome::Refused(format!(
-                    "cannot exec {}: {error}",
-                    gate_bin.display()
-                ));
-            }
-            let _ = handoff;
+            let receipt = match receipt.prepare(&mut lock_cmd) {
+                Ok(pending) => pending,
+                Err(error) => return AdmissionOutcome::Refused(error),
+            };
             match run_supervised_child(&mut lock_cmd, gate_bin) {
                 Ok(ChildOutcome::Stopped(sig)) => AdmissionOutcome::Exit(signal_exit_code(sig)),
+                Ok(ChildOutcome::Exited(status)) if status.success() => {
+                    let result = receipt.verify();
+                    if let Some(sig) = stopped_signal() {
+                        return AdmissionOutcome::Exit(signal_exit_code(sig));
+                    }
+                    match result {
+                        Ok(()) => AdmissionOutcome::Exit(0),
+                        Err(error) => AdmissionOutcome::Refused(error),
+                    }
+                }
                 Ok(ChildOutcome::Exited(status)) => AdmissionOutcome::Exit(exit_status_u8(status)),
                 Err(error) => AdmissionOutcome::Refused(error),
             }
         }
         GateAdmission::InProcess => {
-            let _ = handoff;
             let mut inner_cmd = Command::new(self_exe);
-            inner_cmd.args(inner_args).current_dir(root);
+            inner_cmd
+                .args(inner_args)
+                .current_dir(root)
+                .env_remove(WORKER_REQUEST);
             for (key, value) in extra_env {
                 inner_cmd.env(key, value);
             }
@@ -705,5 +796,39 @@ pub fn run_pdeathsig_trampoline(args: &[OsString]) -> u8 {
             "psiv-native-verify {PDEATHSIG_SUBCOMMAND}: PR_SET_PDEATHSIG requires Linux"
         );
         EXIT_REFUSED
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn queued_default_receipts_are_distinct_even_with_an_identical_timestamp() {
+        let root = psiv_testkit::scratch_dir("receipt-collision");
+        let default = || root.path().join("build/check/20260101T120000Z-8abd0123");
+        let (mut first, mut other) = (None, None);
+        let a = ReceiptDirectory::select(&mut first, default).unwrap();
+        let b = ReceiptDirectory::select(&mut other, default).unwrap();
+        assert_ne!(first, other);
+        assert_eq!(a.path, default());
+        assert_eq!(first.as_ref(), Some(&a.path));
+        assert_eq!(other.as_ref(), Some(&b.path));
+        assert!(a.path.is_dir() && b.path.is_dir());
+        fs::write(a.file("receipt.json"), b"kept").unwrap();
+        drop(a);
+        drop(b);
+        assert!(first.as_ref().unwrap().join("receipt.json").is_file());
+        assert!(!other.unwrap().exists());
+        let next = ReceiptDirectory::select(&mut None, default).unwrap();
+        assert_ne!(next.path, default());
+
+        // Caller-supplied paths are neither renamed nor removed.
+        let mut explicit = Some(root.path().join("empty"));
+        fs::create_dir(explicit.as_ref().unwrap()).unwrap();
+        let selected = ReceiptDirectory::select(&mut explicit, || unreachable!()).unwrap();
+        assert_eq!(selected.path, explicit.clone().unwrap());
+        drop(selected);
+        assert!(explicit.unwrap().is_dir());
     }
 }

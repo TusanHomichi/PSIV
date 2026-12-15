@@ -318,6 +318,20 @@ pub const EXEMPT: &[Exempt] = &[
         "rust/psiv-native-verify/tests/route_command/unit_and_receipts.rs",
         Some(&["../escape"]),
     ),
+    // Both the parser and the command reject traversal in flash case names.
+    (
+        "rust/psiv-native-verify/tests/flash_attack_verdict.rs",
+        Some(&["../escape"]),
+    ),
+    (
+        "rust/psiv-native-verify/tests/flash_attack/command_and_controls.rs",
+        Some(&["../escape"]),
+    ),
+    // The test starts in a sibling of the checkout in its temporary directory.
+    (
+        "rust/psiv-native-verify/tests/flash_attack/signals.rs",
+        Some(&["../checkout"]),
+    ),
     // Scratch files a test or tool writes into its own output directory.
     ("tests/test_player_abilities.py", Some(&["ledger.md"])),
     (
