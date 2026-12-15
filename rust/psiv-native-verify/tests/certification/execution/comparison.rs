@@ -5,7 +5,7 @@ use super::*;
 fn launch_refuses_previous_outputs_before_writing_any_schedule() {
     let checkout = Checkout::new("certify-old-shots");
     let root = setup_run_root(&checkout, 1);
-    let godot = setup_fake_godot(&checkout.dir, FAKE_GODOT_SCRIPT);
+    let godot = setup_fake_godot(&checkout.dir, &fake_godot_script());
     let plan = CertificationPlan::for_selection(&["title"]).unwrap();
     let group = &plan.groups[0];
     let receipt = checkout.dir.join("existing");
