@@ -3,9 +3,9 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use super::{
-    CREDITS, Ending, HEIGHT, OracleFrame, PRESENTATION_FILE, Plan, Region, STAFF, WIDTH, json,
-};
+use serde_json::json;
+
+use super::{CREDITS, Ending, HEIGHT, OracleFrame, PRESENTATION_FILE, Plan, Region, STAFF, WIDTH};
 use crate::exchange;
 
 pub(super) const STAFF_ORACLE_ENV: &str = "PSIV_ENDING_STAFF_ORACLE_DIR";

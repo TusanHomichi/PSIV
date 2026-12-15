@@ -46,6 +46,7 @@ pub mod color;
 mod data_scene;
 pub mod diagnostics;
 mod dialogue;
+pub mod ending;
 mod error;
 mod field_objects;
 mod fifth;

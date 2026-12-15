@@ -12,18 +12,18 @@ fn captures() -> Value {
             .iter()
             .enumerate()
             .map(|(index, pair)| json!({
-                "label": pair.label,
+                "label": pair.phase.label,
                 "tick": (index as f64) + 1.0,
-                "stage": pair.stage as f64,
-                "text_counter": pair.text_counter as f64,
-                "fg_y": pair.fg_y as f64,
-                "bg_y": pair.bg_y as f64,
-                "column_scroll": pair.column_scroll,
-                "word0": pair.word0 as f64,
-                "word18": pair.word18 as f64,
-                "word30": pair.word30 as f64,
-                "word47": pair.word47 as f64,
-                "word50": pair.word50 as f64,
+                "stage": pair.phase.state.stage as f64,
+                "text_counter": pair.phase.state.text_counter as f64,
+                "fg_y": pair.phase.state.fg_y as f64,
+                "bg_y": pair.phase.state.bg_y as f64,
+                "column_scroll": pair.phase.state.column_scroll,
+                "word0": pair.phase.state.word0 as f64,
+                "word18": pair.phase.state.word18 as f64,
+                "word30": pair.phase.state.word30 as f64,
+                "word47": pair.phase.state.word47 as f64,
+                "word50": pair.phase.state.word50 as f64,
                 "viewport": [1280, 800]
             }))
             .collect::<Vec<_>>()

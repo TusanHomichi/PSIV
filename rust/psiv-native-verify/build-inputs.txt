@@ -187,6 +187,7 @@ rust/psiv-data/src/diagnostics.rs
 rust/psiv-data/src/dialogue.rs
 rust/psiv-data/src/dialogue/chrome.rs
 rust/psiv-data/src/dialogue/trees.rs
+rust/psiv-data/src/ending.rs
 rust/psiv-data/src/error.rs
 rust/psiv-data/src/field_objects.rs
 rust/psiv-data/src/fifth.rs

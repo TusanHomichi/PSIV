@@ -356,9 +356,15 @@ keeps its receipts under `build/ending-<scene>/<UTC>/`. Use `--receipt-dir`
 to compare runs in separate empty directories. The Python launchers remain
 available while the two paths are compared.
 
+The [phase targets](../../rust/psiv-data/src/ending.rs) pair each label with
+the expected palette and plane state. The [ending probe](../../rust/psiv-frame/src/harness/ending.rs)
+reads them after each completed presentation tick in a single session. It
+waits for four visible staff transfers and samples the first clear. The
+final credits sample requires live white CRAM with no transition cover.
+
 The [software comparison](../../rust/psiv-native-verify/src/ending_compose.rs)
-uses the same phase checks, PNG hashes and regions as the two native runs.
-It starts event `$8021` on tick 30 and observes every session frame. It
+starts event `$8021` on tick 30 and runs both probes through the sequence.
+It uses the same phase checks, PNG hashes and regions as the native runs. It
 checks the six staff samples only inside the 256×88 rectangle at (24,64)
 and all eight credits samples across the full 320×224 frame. Each comparison
 requires complete coverage, zero error and no differing pixels. A second

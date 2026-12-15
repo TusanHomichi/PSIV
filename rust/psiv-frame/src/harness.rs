@@ -9,6 +9,7 @@
 //! timing, and GPU presentation.
 
 mod boot;
+mod ending;
 mod schedule;
 mod selectors;
 mod state;
@@ -16,6 +17,7 @@ mod stepper;
 mod tape;
 
 pub use boot::{BootError, BootOptions, BootOutcome, BootSource, SlotBootIssue, boot_session};
+pub use ending::{ENDING_EVENT, EndingCapture, EndingProbe};
 pub use schedule::{
     ShotSchedule, ShotScheduleEntry, ShotScheduleError, parse_shot_schedule, scheduled_at,
     single_shot_path,

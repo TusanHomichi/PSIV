@@ -1,5 +1,6 @@
 //! Exercise both sides of the host boundary on the same sandbox session.
 mod harness {
+    mod ending;
     mod launch;
     mod state;
     mod stepper;
