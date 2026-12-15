@@ -154,3 +154,40 @@ mod fixed {
         })
     }
 }
+
+/// Backend and display path recorded by the multi-plane capture host.
+pub const BEVY_BACKEND_NAME: &str = "bevy";
+/// The host rendered the live game planes into a viewport.
+pub const BEVY_LIVE_PLANES_PATH: &str = "live_planes";
+
+/// One result in schedule order. A title has an explicit null state path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureEntryReceipt {
+    /// Tick as requested in the schedule.
+    pub tick: u64,
+    /// Path to the published PNG.
+    pub shot: String,
+    /// Path to the matching gameplay observation, if present.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub state: Option<String>,
+    /// SHA-256 of the decoded, tightly packed RGB24 pixels.
+    pub rgb_sha256: String,
+}
+
+/// Completed capture group. The adapter type stays local to the host or
+/// verifier so reading an observation requires no graphics dependency.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureReceipt<A> {
+    /// Renderer used for the entire group.
+    pub backend: String,
+    /// Display path used to build the viewport.
+    pub path: String,
+    /// Adapter reported by the graphics driver.
+    pub adapter: A,
+    /// A record for each scheduled destination.
+    pub captures: Vec<CaptureEntryReceipt>,
+    /// One viewport readback per distinct requested tick.
+    pub readbacks: u64,
+}

@@ -1,0 +1,34 @@
+[workspace]
+
+[package]
+name = "psiv-bevy-preview"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "MIT"
+publish = false
+description = "Isolated Bevy 0.20.1 development host for PSIV's psiv-runtime::Session and psiv-frame::software::Renderer::compose_frame"
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = ["2d", "ui"] }
+clap = { version = "4", features = ["derive"] }
+kit-bevy-host = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "ad478029e7272277b3424f7019c7202d7c3dfc01" }
+kit-oracle = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "ad478029e7272277b3424f7019c7202d7c3dfc01" }
+kit-viewport = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "ad478029e7272277b3424f7019c7202d7c3dfc01" }
+psiv-core = { path = "../rust/psiv-core" }
+psiv-data = { path = "../rust/psiv-data" }
+psiv-frame = { path = "../rust/psiv-frame" }
+psiv-pack = { path = "../rust/psiv-pack" }
+psiv-runtime = { path = "../rust/psiv-runtime" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"

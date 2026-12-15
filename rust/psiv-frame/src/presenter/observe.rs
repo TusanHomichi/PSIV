@@ -93,14 +93,27 @@ impl PresentationState {
         pad: Pad,
         battle_assets: &impl BattlePictures,
     ) -> HostEffects {
+        let mut effects = self.step_before_recovery(session, pad, battle_assets);
+        self.recover_failed_battle(session, &mut effects);
+        effects
+    }
+
+    /// Advance and observe one input, leaving a failed battle start available
+    /// for inspection. A host that continues normal play should use
+    /// [`Self::step`] or call [`Self::recover_failed_battle`] before advancing.
+    #[must_use]
+    pub fn step_before_recovery(
+        &mut self,
+        session: &mut Session,
+        pad: Pad,
+        battle_assets: &impl BattlePictures,
+    ) -> HostEffects {
         if !self.accepts_session(session) {
             return self.reject_observation(session, FrameMode::Field);
         }
         let token = self.begin_tick(Some(session.activity()));
         let frame = session.frame(pad);
-        let mut effects = self.observe_frame(token, session, frame, battle_assets);
-        self.recover_failed_battle(session, &mut effects);
-        effects
+        self.observe_frame(token, session, frame, battle_assets)
     }
 
     fn bind_failed_battle(&self, session: &Session, effects: &mut HostEffects) {
