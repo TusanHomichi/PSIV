@@ -23,7 +23,7 @@ impl ReplayInput {
             |path: &Path| fs::read(path).map_err(|error| format!("{}: {error}", path.display()));
         let bytes = read(tape)?;
         let text = std::str::from_utf8(&bytes).map_err(|error| format!("invalid tape: {error}"))?;
-        let decoded = Tape::parse(text).map_err(|error| error.to_string())?;
+        let decoded = Tape::metadata(text).map_err(|error| error.to_string())?;
         let saved = source.map(read).transpose()?;
         match (&decoded.start, saved.as_deref()) {
             (TapeStart::NewGame, None) => {}
@@ -36,7 +36,7 @@ impl ReplayInput {
         Ok(Self {
             tape_sha256: crate::sha256(&bytes),
             source_sha256: saved.as_deref().map(crate::sha256),
-            frames: decoded.pads.len() as u64,
+            frames: decoded.frames as u64,
             start: decoded.start,
         })
     }
