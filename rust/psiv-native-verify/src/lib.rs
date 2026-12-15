@@ -534,12 +534,15 @@ fn viewport_png(path: &Path) -> Result<Vec<u8>> {
         "not a regular capture file",
     )?;
     let bytes = std::fs::read(path).map_err(read)?;
-    let image =
-        psiv_compare::read_rgb(&bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+    // Validate the declared size before allocating the decoded pixel buffer.
+    // The full decode must still reject short streams and invalid palette indices.
+    let header = psiv_pack::png::parse_header(&bytes)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
     require(
-        (image.width, image.height) == (1280, 800),
+        (header.width, header.height) == (1280, 800),
         "expected a 1280x800 capture",
     )?;
+    psiv_compare::read_rgb(&bytes).map_err(|error| format!("{}: {error}", path.display()))?;
     Ok(bytes)
 }
 

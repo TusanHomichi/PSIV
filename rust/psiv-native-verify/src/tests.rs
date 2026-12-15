@@ -53,6 +53,30 @@ fn schema_and_pinned_identity_reject_ambiguous_addresses() {
 }
 
 #[test]
+fn capture_dimensions_are_checked_before_allocating_pixels() {
+    let root = psiv_testkit::scratch_dir("viewport-header");
+    let path = root.join("shot.png");
+    let mut image = psiv_pack::png::encode_rgb(1, 1, &[0; 3]).unwrap();
+    // Two valid IHDRs with a one-pixel IDAT. The first would reserve more
+    // than isize::MAX bytes on a 64-bit machine. The second requires decode.
+    for (width, height, crc) in [
+        (i32::MAX as u32, i32::MAX as u32, 0x9bab_9c31_u32),
+        (1280, 800, 0xf3fa_58ac),
+    ] {
+        image[16..20].copy_from_slice(&width.to_be_bytes());
+        image[20..24].copy_from_slice(&height.to_be_bytes());
+        image[29..33].copy_from_slice(&crc.to_be_bytes());
+        std::fs::write(&path, &image).unwrap();
+        let error = viewport_png(&path).unwrap_err();
+        if width == 1280 {
+            assert!(error.contains("IDAT"), "{error}");
+        } else if usize::BITS == 64 {
+            assert!(error.contains("1280x800"), "{error}");
+        }
+    }
+}
+
+#[test]
 fn receipts_require_exact_frames_complete_state_and_unchanged_capture_bytes() {
     let root = psiv_testkit::scratch_dir("native-verify");
     let path = root.join("shot.png");
