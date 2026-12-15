@@ -26,7 +26,11 @@ kit-oracle.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+psiv-core.workspace = true
+psiv-data.workspace = true
+psiv-frame.workspace = true
 psiv-pack.workspace = true
+psiv-runtime.workspace = true
 psiv-testkit.workspace = true
 
 [lints]
