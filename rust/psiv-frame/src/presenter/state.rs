@@ -636,9 +636,13 @@ impl PresentationState {
     pub fn enter_field(&mut self, session: &Session) -> HostEffects {
         if self
             .owner
-            .is_some_and(|owner| !owner.same_session(session.state_stamp()))
+            .is_some_and(|owner| !owner.same_frame(session.state_stamp()))
+            || self
+                .stage
+                .owner()
+                .is_some_and(|owner| !owner.same_session(session.state_stamp()))
         {
-            // A new run can reuse immutable pack metadata and prepared art.
+            // A new run or a restart after missing a frame can reuse pack metadata.
             // Its clocks, active encounter and retained planes start clean.
             self.stage.reset();
             *self = Self {

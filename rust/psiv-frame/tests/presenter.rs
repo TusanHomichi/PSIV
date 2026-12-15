@@ -487,16 +487,11 @@ fn battle_load_closing_in_field_frame_samples_field_exactly_once() {
     }
     assert!(entered_load && state.stage().loading());
 
-    // Let this same session finish the load while the observer is paused.
-    // The host aborts before any battle frame reaches the presenter.
-    for _ in 0..240 {
-        if session.battle_active() {
-            break;
-        }
-        let _ = session.frame(Pad::NEUTRAL);
-    }
-    assert!(session.battle_active());
-    session.abort_battle();
+    // A new entry starts its field sweep before the first load finished.
+    // The previous load is gone without skipping any observation.
+    let event = session.debug_encounter_entry(0x0000);
+    let _ = state.observe_events(&session, &[event]);
+    assert!(!session.battle_active());
     assert!(session.runtime().battle_load_view().is_none());
     assert!(state.stage().loading());
     let before_tick = state.tick();

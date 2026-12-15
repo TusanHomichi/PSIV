@@ -246,6 +246,45 @@ fn static_battle_fixture_binds_tick_stage_and_rejects_stale_or_tampered_observat
 }
 
 #[test]
+fn transferred_stage_cannot_carry_another_sessions_override_into_an_identical_battle() {
+    let (overlay, assets, files, mut source, _, _, _) = sandbox_host();
+    let (_, _, _, mut target, renderer, mut caches, mut state) = sandbox_host();
+    let mut setup =
+        BattleSetup::from_start(&files, source.runtime(), BattleStart::Encounter(0)).unwrap();
+    setup.map_id = source.runtime().map_id().0.wrapping_add(7);
+    let start = source.debug_battle(0);
+    assert_eq!(target.debug_battle(0).fault, None);
+    assert_eq!(source.battle_identity(), target.battle_identity());
+    let mut stage = Stage::load_with(
+        &overlay,
+        &assets,
+        source.runtime().dialogue_pack(),
+        &CommandUiArt::load_overlay(&overlay).unwrap(),
+    )
+    .unwrap();
+    stage
+        .begin_session_fixture(&assets, &source, &setup, start)
+        .unwrap();
+    assert!(!stage.advance_fixture(&assets).updated);
+    let rejected = stage.observe_session(&assets, &target, None, None);
+    assert!(rejected.error.is_some());
+    assert!(!rejected.abort_battle);
+    let before = target.state_stamp();
+    state.set_stage(stage);
+    let effects = state.step(&mut target, Pad::NEUTRAL, &assets);
+    assert!(matches!(
+        compose(&renderer, &state, &mut caches, &target, &overlay),
+        Err(Unsupported::Stage(_))
+    ));
+    assert!(!effects.errors.is_empty());
+    assert_eq!(before, target.state_stamp());
+    assert!(
+        target.battle_active(),
+        "a foreign stage cannot abort the target"
+    );
+}
+
+#[test]
 fn session_battle_fixture_binds_identity_setup_override_and_rejects_spoofed_observations() {
     let (overlay, assets, files, mut session, renderer, mut caches, mut state) = sandbox_host();
     let (_, skip_assets, _, mut skip_session, _, mut skip_caches, mut skip_state) = sandbox_host();
@@ -479,8 +518,15 @@ fn session_battle_fixture_binds_identity_setup_override_and_rejects_spoofed_obse
         Err(Unsupported::Stage(_))
     ));
 
-    // Clean recovery: observing the rematch via ordinary observe_battle_frame resets
-    // binding back to Runtime (no leaked SessionFixture override) and composes normally.
+    // A rematch alone cannot restore the missed session frame. Restart the
+    // presenter before installing the new runtime battle without its override.
+    assert!(
+        !skip_state
+            .observe_battle_frame(&skip_assets, &skip_session, clone_battle_frame(&rematch))
+            .errors
+            .is_empty()
+    );
+    let _ = skip_state.enter_field(&skip_session);
     let _ = skip_state.observe_battle_frame(&skip_assets, &skip_session, rematch);
     let token = skip_state.begin_tick(Some(skip_session.activity()));
     let next = skip_session.frame(Pad::NEUTRAL);

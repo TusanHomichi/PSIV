@@ -15,7 +15,11 @@ use super::state::{
 impl PresentationState {
     fn accepts_session(&mut self, session: &Session) -> bool {
         let stamp = session.state_stamp();
-        self.owner.get_or_insert(stamp).same_session(stamp)
+        self.owner.get_or_insert(stamp).same_frame(stamp)
+            && self
+                .stage
+                .owner()
+                .is_none_or(|owner| owner.same_session(stamp))
     }
 
     fn reject_observation(&mut self, session: &Session, mode: FrameMode) -> HostEffects {
@@ -25,9 +29,9 @@ impl PresentationState {
             self.letterbox,
             self.logical_camera_target(session, mode, false),
         );
-        effects
-            .errors
-            .push("presentation frame does not match the current session".into());
+        effects.errors.push(
+            "presentation frame does not match the session or its observed frame history".into(),
+        );
         effects
     }
 
@@ -136,9 +140,17 @@ impl PresentationState {
         battle_assets: &impl BattlePictures,
     ) -> HostEffects {
         let (red_flash_ticked, text_plane_ticked) = self.consume_token(token);
-        if frame.session_stamp != Some(session.state_stamp()) || !self.accepts_session(session) {
+        let stamp = session.state_stamp();
+        if frame.session_stamp != Some(stamp)
+            || !stamp.can_observe_after(self.owner)
+            || self
+                .stage
+                .owner()
+                .is_some_and(|owner| !owner.same_session(stamp))
+        {
             return self.reject_observation(session, frame.mode);
         }
+        self.owner = Some(stamp);
         let battle_was_active = self.stage.active();
         let was_holding_game_over = self.stage.holding_game_over();
         let was_battle_session =

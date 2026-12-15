@@ -718,36 +718,28 @@ impl Field {
     /// the TELEPIPE, USE): the session's own pad path, pressed in one tick.
     /// Debug receipt only; the frames it spends are the fixture's lead-in.
     fn debug_open_telepipe_towns(&mut self) {
-        use psiv_runtime::{Button, CampPage, Pad};
+        use psiv_runtime::TelepipeMode;
         let Some(session) = self.session.as_mut() else {
             return;
         };
-        for _ in 0..6 {
-            if session
-                .camp_view()
-                .is_some_and(|view| view.page == CampPage::TravelTowns)
-            {
-                godot_print!("debug: TELEPIPE town list open");
-                if crate::boot::debug_camp_telepipe_message() {
-                    // Tape 36: Down to MILE, Speak.
-                    for button in [Button::Down, Button::Speak] {
-                        session.frame(Pad::new(button));
-                        session.frame(Pad::NEUTRAL);
-                    }
-                    godot_print!("debug: teleport message open");
-                    if crate::boot::debug_camp_telepipe_close() {
-                        // Tape 36's acknowledgement; the shell's own frame
-                        // after this hook is the teardown's first step.
-                        session.frame(Pad::new(Button::Speak));
-                        godot_print!("debug: teleport message acknowledged");
-                    }
-                }
-                return;
-            }
-            session.frame(Pad::new(Button::Speak));
-            session.frame(Pad::NEUTRAL);
+        let mode = if !crate::boot::debug_camp_telepipe_message() {
+            TelepipeMode::Towns
+        } else if crate::boot::debug_camp_telepipe_close() {
+            TelepipeMode::Close
+        } else {
+            TelepipeMode::Message
+        };
+        if let Err(message) = session.debug_open_telepipe(mode) {
+            godot_error!("debug: {message}");
+            return;
         }
-        godot_error!("debug: the TELEPIPE town list never opened");
+        godot_print!("debug: TELEPIPE town list open");
+        if mode != TelepipeMode::Towns {
+            godot_print!("debug: teleport message open");
+        }
+        if mode == TelepipeMode::Close {
+            godot_print!("debug: teleport message acknowledged");
+        }
     }
 }
 

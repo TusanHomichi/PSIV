@@ -214,7 +214,7 @@ impl Stage {
         if session.is_some_and(Session::battle_active) {
             return BattleDriver::Session;
         }
-        if self.view().is_some() && !self.is_session_fixture() {
+        if self.view().is_some() && self.owner().is_none() {
             return BattleDriver::Fixture;
         }
         BattleDriver::Field
@@ -300,6 +300,7 @@ impl Stage {
         }
         let encounter = self.encounter.as_mut().expect("prepared encounter");
         encounter.battle_identity = Some(identity);
+        encounter.owner = Some(session.state_stamp());
         encounter.binding = EncounterBinding::SessionFixture {
             sequence: identity.sequence,
             map_id: setup.map_id,
@@ -331,6 +332,9 @@ impl Stage {
         let Some(encounter) = self.encounter.as_mut() else {
             return;
         };
+        if !matches!(encounter.binding, EncounterBinding::StaticFixture(_)) {
+            encounter.owner = Some(session.state_stamp());
+        }
         if encounter.load.is_some() {
             encounter.battle_identity = None;
             return;
@@ -386,6 +390,15 @@ impl Stage {
         encounter.battle_identity = (view_matches && setup_matches && continuous).then_some(now);
     }
 
+    fn foreign_encounter(&self, session: &Session) -> Option<BattleStep> {
+        self.owner()
+            .filter(|owner| !owner.same_session(session.state_stamp()))
+            .map(|_| BattleStep {
+                error: Some("battle stage belongs to another session".into()),
+                ..BattleStep::default()
+            })
+    }
+
     /// Observe one completed [`Session::frame`] step, reconciling title
     /// restore, battle frames, entry loads, abandoned loads and game-over
     /// holds. Calling [`Self::draw`] afterwards paints the current frame
@@ -397,6 +410,9 @@ impl Stage {
         battle: Option<BattleFrame>,
         game_over: Option<GameOverFrame>,
     ) -> BattleStep {
+        if let Some(rejected) = self.foreign_encounter(session) {
+            return rejected;
+        }
         let runtime = session.runtime();
         let files = session.battle_files();
         let load_view = runtime.battle_load_view();
@@ -484,6 +500,12 @@ impl Stage {
         if step.error.is_some() || step.closed || !self.drawable() {
             return Err("a closed or undrawable battle stage");
         }
+        if self
+            .owner()
+            .is_some_and(|owner| !owner.same_session(session.state_stamp()))
+        {
+            return Err("a battle stage belonging to another session");
+        }
         let runtime = session.runtime();
         let load = runtime.battle_load_view();
         if let Some(expected) = static_fixture {
@@ -564,6 +586,9 @@ impl Stage {
         session: &Session,
         battle: BattleFrame,
     ) -> BattleStep {
+        if let Some(rejected) = self.foreign_encounter(session) {
+            return rejected;
+        }
         let runtime = session.runtime();
         let files = session.battle_files();
         let prior_identity = self.battle_identity();
@@ -589,23 +614,28 @@ impl Stage {
         session: &Session,
         view: BattleLoadView,
     ) -> BattleStep {
+        if let Some(rejected) = self.foreign_encounter(session) {
+            return rejected;
+        }
         let runtime = session.runtime();
         let files = session.battle_files();
         if self.loading() && !self.matches_runtime_setup(runtime, view.start) {
             self.reset();
         }
-        self.observe_load_with(assets, view, || {
+        let step = self.observe_load_with(assets, view, || {
             let files =
                 files.ok_or_else(|| "battle load started with no battle pack".to_owned())?;
             BattleSetup::from_load(files, runtime, view)
-        })
+        });
+        self.reconcile_session_identity(session, None, None, &step);
+        step
     }
 
     /// Advance a sessionless static battle fixture (such as the command-idle
     /// receipt) by one enemy-overlay tick without mutating any runtime.
     pub fn advance_fixture(&mut self, assets: &impl Source) -> BattleStep {
         let mut step = BattleStep::default();
-        if self.holding_game_over() || self.loading() || self.is_session_fixture() {
+        if self.holding_game_over() || self.loading() || self.owner().is_some() {
             return step;
         }
         let Some(view) = self.view().cloned() else {

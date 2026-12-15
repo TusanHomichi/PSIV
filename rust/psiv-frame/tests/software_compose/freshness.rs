@@ -204,7 +204,16 @@ end\n";
         Err(Unsupported::Stage(_))
     ));
 
-    // Recover cleanly via an observed step.
+    // Missing a session output invalidates the retained presentation history.
+    // Require a fresh field entry before accepting more observations.
+    assert!(
+        !state
+            .step(&mut session, Pad::NEUTRAL, &assets)
+            .errors
+            .is_empty()
+    );
+    assert!(!state.is_synced_with(&session));
+    let _ = state.enter_field(&session);
     let _ = state.step(&mut session, Pad::NEUTRAL, &assets);
     assert!(state.is_synced_with(&session));
     renderer
@@ -313,6 +322,11 @@ end\n";
 
     // The first complete field observation after an external abort must
     // close the old stage and expose the recovered field.
+    assert_eq!(
+        state.driver(Some(&session)),
+        psiv_frame::battle::stage::BattleDriver::Field,
+        "the shell must advance the field instead of a static fixture"
+    );
     let effects = state.step(&mut session, Pad::NEUTRAL, &assets);
     assert!(effects.battle.closed);
     assert!(!state.stage().active());
@@ -758,6 +772,7 @@ fn battle_fixture_freshness_rejects_swaps_and_mutations_and_allows_moves() {
 
     // 2. Session-backed battle fixture (`begin_session_battle_fixture`):
     let _ = moved_session.frame(Pad::new(Button::Cancel));
+    let _ = state.enter_field(&moved_session);
     let mut override_setup = setup;
     override_setup.map_id = moved_session.runtime().map_id().0.wrapping_add(7);
     let start_frame = moved_session.debug_battle(0);

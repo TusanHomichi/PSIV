@@ -44,6 +44,7 @@ fn next_session_id() -> NonZeroU64 {
 pub struct SessionStamp {
     id: NonZeroU64,
     revision: u64,
+    emitted: u64,
 }
 
 impl SessionStamp {
@@ -53,10 +54,32 @@ impl SessionStamp {
         self.id == other.id
     }
 
+    /// True if no output frame was emitted between the two observations.
+    /// Debug hooks and other direct mutations can still change the revision.
+    #[must_use]
+    pub fn same_frame(self, other: Self) -> bool {
+        self.same_session(other) && self.emitted == other.emitted
+    }
+
+    /// An observer may consume the next output, or apply synthetic events
+    /// to the current one. It may never omit an intervening frame's events.
+    #[must_use]
+    pub fn can_observe_after(self, previous: Option<Self>) -> bool {
+        match previous {
+            None => self.emitted <= 1,
+            Some(prior) => {
+                self.same_frame(prior)
+                    || (self.same_session(prior)
+                        && prior.emitted.checked_add(1) == Some(self.emitted))
+            }
+        }
+    }
+
     fn fresh() -> Self {
         Self {
             id: next_session_id(),
             revision: 0,
+            emitted: 0,
         }
     }
 
@@ -85,6 +108,15 @@ impl Session {
     /// Opaque identity and monotonic mutation stamp for presentation sync.
     #[must_use]
     pub const fn state_stamp(&self) -> SessionStamp {
+        self.stamp
+    }
+
+    pub(super) fn record_emission(&mut self) -> SessionStamp {
+        self.stamp.emitted = self
+            .stamp
+            .emitted
+            .checked_add(1)
+            .expect("session frame counter overflow");
         self.stamp
     }
 

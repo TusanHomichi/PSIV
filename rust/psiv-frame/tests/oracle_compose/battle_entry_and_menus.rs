@@ -8,7 +8,7 @@ use psiv_frame::Rect;
 use psiv_frame::software::{RenderOptions, Renderer};
 use psiv_frame::transitions::{Transition, TransitionKind};
 use psiv_runtime::{
-    BattleStart, Button, CampPage, Pad, Session, camp_travel_fixture, encounter_entry_fixture,
+    BattleStart, CampPage, Pad, Session, TelepipeMode, camp_travel_fixture, encounter_entry_fixture,
 };
 
 use crate::camp_root_fixture::CAMP_TICK;
@@ -499,40 +499,21 @@ fn encounter_8a_entry_pairs_compose_through_presentation_state() {
     report.finish(ENCOUNTER_8A_PAIRS.len());
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TelepipeMode {
-    Towns,
-    Message,
-    Close,
-}
-
-impl TelepipeMode {
-    /// Match Field::debug_open_telepipe_towns in psiv-godot/src/debug.rs.
-    /// The shell's own neutral frame after acknowledgement starts teardown.
-    fn navigate(self, session: &mut Session) {
-        let press = |session: &mut Session, button| {
-            session.frame(Pad::new(button));
-            session.frame(Pad::NEUTRAL);
-        };
-        for _ in 0..6 {
-            if session.camp_view().unwrap().page != CampPage::TravelTowns {
-                press(session, Button::Speak);
-                continue;
-            }
-            if self == Self::Towns {
-                return;
-            }
-            press(session, Button::Down);
-            press(session, Button::Speak);
-            assert_eq!(session.camp_view().unwrap().page, CampPage::TravelReady);
-            if self == Self::Close {
-                session.frame(Pad::new(Button::Speak));
-                let teardown = session.camp_view().unwrap().teardown.as_ref().unwrap();
-                assert!(teardown.view().closing.is_none(), "acknowledgement frame");
-            }
-            return;
+fn navigate(session: &mut Session, mode: TelepipeMode) {
+    let before = session.state_stamp();
+    session.debug_open_telepipe(mode).unwrap();
+    assert!(
+        session.state_stamp().same_frame(before),
+        "hook emits no shell frames"
+    );
+    let view = session.camp_view().unwrap();
+    match mode {
+        TelepipeMode::Towns => assert_eq!(view.page, CampPage::TravelTowns),
+        TelepipeMode::Message => assert_eq!(view.page, CampPage::TravelReady),
+        TelepipeMode::Close => {
+            let teardown = view.teardown.as_ref().unwrap();
+            assert!(teardown.view().closing.is_none(), "acknowledgement frame");
         }
-        panic!("the TELEPIPE town list never opened");
     }
 }
 
@@ -580,8 +561,8 @@ fn ship_menu_and_teleport_pairs_compose_through_presentation_state() {
         let mut sub_report = VerifyReport::new("telepipe");
         let max_tick = pairs.iter().map(|p| p.tick).max().unwrap();
         for step in 1..max_tick {
-            host.step_debug_camp(&overlay, |session| mode.navigate(session));
-            skip.step_debug_camp(&overlay, |session| mode.navigate(session));
+            host.step_debug_camp(&overlay, |session| navigate(session, mode));
+            skip.step_debug_camp(&overlay, |session| navigate(session, mode));
 
             if step == CAMP_TICK {
                 if mode == TelepipeMode::Close {

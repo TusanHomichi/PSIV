@@ -144,7 +144,9 @@ pub use battle::{
     MenuView, MessageKind, PartyStatus, SkillEntry, SkillSlotView, StripView, TargetKind,
     TechniqueEntry, battle_dwell_frames,
 };
-pub use debug::{camp_fixture, camp_travel_fixture, encounter_entry_fixture, scene_fixture};
+pub use debug::{
+    TelepipeMode, camp_fixture, camp_travel_fixture, encounter_entry_fixture, scene_fixture,
+};
 pub use destination::{DestinationPhase, DestinationView};
 pub use flight::FlightView;
 pub use game_over::{GAME_OVER_FADE_FRAMES, GameOverFrame};
@@ -737,7 +739,7 @@ impl Session {
     /// Advances one frame with this frame's joypad byte.
     pub fn frame(&mut self, pad: Pad) -> Frame {
         let mut frame = self.core_mut().frame(pad);
-        frame.session_stamp = Some(self.state_stamp());
+        frame.session_stamp = Some(self.record_emission());
         frame
     }
 

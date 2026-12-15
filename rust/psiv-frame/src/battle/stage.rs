@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use psiv_core::battle::{FighterId, Side};
 use psiv_data::{CommandUiArt, DamageDigitArt, DialogueSet, PackOverlay};
 use psiv_runtime::{
-    AttackView, BattleFrame, BattleIdentity, BattleLoadView, BattleStart, BattleView,
+    AttackView, BattleFrame, BattleIdentity, BattleLoadView, BattleStart, BattleView, SessionStamp,
 };
 
 use super::art::{BattleArt, Pictures as Source};
@@ -151,6 +151,9 @@ struct Encounter {
     /// Last continuously observed live [`psiv_runtime::Session`] battle
     /// identity accepted for this encounter.
     battle_identity: Option<BattleIdentity>,
+    /// Battle counters and seeds can repeat across independent sessions.
+    /// A session-bound stage never becomes a static fixture on abort.
+    owner: Option<SessionStamp>,
     /// Setup and observation binding for this encounter.
     binding: EncounterBinding,
 }
@@ -297,6 +300,7 @@ impl Stage {
             view: None,
             holding_game_over: false,
             battle_identity: None,
+            owner: None,
             binding: EncounterBinding::Runtime,
         });
         Ok(())
@@ -479,11 +483,8 @@ impl Stage {
     }
 
     #[must_use]
-    pub(crate) fn is_session_fixture(&self) -> bool {
-        matches!(
-            self.encounter.as_ref().map(|encounter| encounter.binding),
-            Some(EncounterBinding::SessionFixture { .. })
-        )
+    pub(crate) fn owner(&self) -> Option<SessionStamp> {
+        self.encounter.as_ref()?.owner
     }
 
     /// Whether [`Self::draw`] currently has a valid loading snapshot or

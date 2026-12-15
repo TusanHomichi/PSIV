@@ -672,11 +672,19 @@ Translucent pixels retain any underlying gaps in `Frame::covered`.
 Hidden planes release their pixel buffers during reconciliation. Call
 `RenderCaches::invalidate` on an in-place pack reload.
 
-The runtime stamps each emitted frame with the session identity and
-presentation revision. The presenter checks that stamp on observation and
-again before drawing. Entering a new session or explicitly reloading the pack
-clears retained planes. Moving the session in memory, repeating a draw or
-adjusting a setting that affects only future ticks preserves the observation.
+The runtime stamps each emitted frame with its session, revision and position
+in the output sequence. The presenter checks continuity on observation and
+freshness again before drawing. Skipping a draw is safe. Missing an output
+can lose a plane transfer, so further observations fail until field entry
+or a pack reload clears the retained history. A live battle stage belongs to
+one session even when another encounter has identical counters and seeds.
+Moving the session in memory or adjusting a setting that affects only future
+ticks preserves the observation.
+
+The capture hook for tape 36 runs its camp inputs within presentation tick
+30. The session advances by four, eight or nine extra frames to reach the
+town list, message or acknowledgement. The shell's neutral frame starts
+teardown. As in the shipped client, a shot reads the preceding render.
 
 Run the synthetic suite and the independent software comparison from the
 repository root.

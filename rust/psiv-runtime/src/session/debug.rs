@@ -22,6 +22,17 @@ use crate::{Runtime, Session};
 use super::battle::BattleMode;
 use super::{BattleFrame, BattleStart};
 
+/// Tape 36's three debug capture points within the camp travel menu.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TelepipeMode {
+    /// Leave the town list open.
+    Towns,
+    /// Select the destination and leave the confirmation visible.
+    Message,
+    /// Acknowledge the message just before the shell's teardown tick.
+    Close,
+}
+
 /// The `PSIV_DEBUG_EVENT=0x8007` MeetingRika fixture: the BioPlant B4 entry
 /// with a full party, an in-memory retail save and no file behind it.
 ///
@@ -345,6 +356,57 @@ fn post_opening_game(data: &GameData, step_frames: StepFrames) -> Result<GameSta
 /// reads the variable, and the state it asks for is built here so no shell
 /// needs a mutable runtime for it.
 impl Session {
+    /// Run tape 36's navigation inside the camp-open debug hook. These inputs
+    /// advance the simulation, but the shell receives only its next ordinary
+    /// frame. That neutral frame begins teardown after acknowledgement.
+    pub fn debug_open_telepipe(&mut self, mode: TelepipeMode) -> Result<(), &'static str> {
+        use crate::{Button, CampPage, FrameMode, Pad};
+
+        if self
+            .camp_view()
+            .is_none_or(|view| view.page != CampPage::Root)
+        {
+            return Err("the TELEPIPE fixture needs the camp root");
+        }
+        let advance = |session: &mut Self, pad| {
+            let frame = session.core_mut().frame(pad);
+            if frame.mode != FrameMode::Camp
+                || !frame.events.is_empty()
+                || !frame.menu_events.is_empty()
+            {
+                return Err("unexpected event during TELEPIPE navigation");
+            }
+            Ok(())
+        };
+        let press = |session: &mut Self, button| {
+            advance(session, Pad::new(button))?;
+            advance(session, Pad::NEUTRAL)
+        };
+        for _ in 0..6 {
+            if self
+                .camp_view()
+                .is_some_and(|view| view.page == CampPage::TravelTowns)
+            {
+                if mode != TelepipeMode::Towns {
+                    press(self, Button::Down)?;
+                    press(self, Button::Speak)?;
+                    if self
+                        .camp_view()
+                        .is_none_or(|view| view.page != CampPage::TravelReady)
+                    {
+                        return Err("the teleport message never opened");
+                    }
+                    if mode == TelepipeMode::Close {
+                        advance(self, Pad::new(Button::Speak))?;
+                    }
+                }
+                return Ok(());
+            }
+            press(self, Button::Speak)?;
+        }
+        Err("the TELEPIPE town list never opened")
+    }
+
     /// Certification selector: fire the ordinary encounter entry, without
     /// walking until a random encounter. All its timing is the product path.
     pub fn debug_encounter_entry(&mut self, formation: u16) -> crate::RuntimeEvent {

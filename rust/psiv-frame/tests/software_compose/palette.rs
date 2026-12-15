@@ -130,9 +130,80 @@ end\n";
 }
 
 #[test]
-fn live_cram_recolors_backdrop_panels_and_picture_and_honors_palette_perturbations() {
+fn missed_dma_frame_cannot_be_hidden_by_a_later_wait_frame() {
     let scratch = build_synthetic_pack(true);
-    let script = "\
+    let mods = BTreeMap::from([(0x9020, parse_scene_script(PANEL_SCENE).unwrap())]);
+    let (overlay, assets, mut session, renderer, mut caches, mut state) =
+        load_host(scratch.path(), false, mods);
+    let _ = state.enter_field(&session);
+    for _ in 0..80 {
+        let _ = state.step(&mut session, Pad::NEUTRAL, &assets);
+    }
+    assert!(session.debug_start_event(0x9020));
+    let _ = state.start_debug_scene(&session, 0x9020);
+    let mut discarded_dma = false;
+    for _ in 0..120 {
+        let token = state.begin_tick(Some(session.activity()));
+        let frame = session.frame(Pad::NEUTRAL);
+        if state.panels().visible() == [1, 2]
+            && frame.events.iter().any(|e| {
+                matches!(
+                    e,
+                    RuntimeEvent::ScenePresentation {
+                        op: SceneOp::DmaPlanes,
+                        ..
+                    }
+                )
+            })
+        {
+            token.finish_without_frame();
+            discarded_dma = true;
+            break;
+        }
+        let effects = state.observe_frame(token, &session, frame, &assets);
+        assert!(effects.errors.is_empty(), "{:?}", effects.errors);
+    }
+    assert!(discarded_dma, "the second panel transfer must run");
+    let token = state.begin_tick(Some(session.activity()));
+    let wait = session.frame(Pad::NEUTRAL);
+    assert!(wait.events.is_empty());
+    let rejected = state.observe_frame(token, &session, wait, &assets);
+    assert!(!rejected.errors.is_empty());
+    assert!(!state.is_synced_with(&session));
+    let before = session.state_stamp();
+    assert!(
+        !state
+            .step(&mut session, Pad::NEUTRAL, &assets)
+            .errors
+            .is_empty()
+    );
+    assert_eq!(before, session.state_stamp());
+    assert!(matches!(
+        renderer.compose_frame(
+            &state,
+            &mut caches,
+            &session,
+            &overlay,
+            RenderOptions::default()
+        ),
+        Err(Unsupported::Stage(_))
+    ));
+    // Re-enter from a settled field with no retained panel history.
+    for _ in 0..80 {
+        let _ = session.frame(Pad::NEUTRAL);
+    }
+    let _ = state.enter_field(&session);
+    assert!(state.panels().visible().is_empty());
+    assert!(
+        state
+            .step(&mut session, Pad::NEUTRAL, &assets)
+            .errors
+            .is_empty()
+    );
+    assert!(state.is_synced_with(&session));
+}
+
+const PANEL_SCENE: &str = "\
 scene 0x9020\n\
 init_vram\n\
 panel_create 0x0001\n\
@@ -144,7 +215,11 @@ panel_create 0x0004\n\
 dma_planes\n\
 wait 4\n\
 end\n";
-    let program = parse_scene_script(script).expect("live CRAM scene compiles");
+
+#[test]
+fn live_cram_recolors_backdrop_panels_and_picture_and_honors_palette_perturbations() {
+    let scratch = build_synthetic_pack(true);
+    let program = parse_scene_script(PANEL_SCENE).expect("live CRAM scene compiles");
     let mut mods = BTreeMap::new();
     mods.insert(0x9020, program);
 
