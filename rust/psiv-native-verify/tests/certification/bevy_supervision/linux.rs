@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use crate::replay::godot::sh_single_quote;
 use psiv_gate::lock_reporting::RUNNER_WAIT_ENV;
 use psiv_gate::supervise;
 use psiv_native_verify::certification::{
@@ -19,7 +20,8 @@ use psiv_native_verify::certification::{
 use psiv_native_verify::sha256;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fd::OwnedFd;
-use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+use rustix::fs::{Mode, OFlags, open};
+use rustix::process::Signal;
 
 use super::{
     ADAPTER_JSON, bevy_certify_cmd, publish_bevy_receipt, read_json, setup_minimal_bevy_root,
@@ -42,23 +44,26 @@ const PDEATHSIG_PACK_ENV: &str = "PSIV_BEVY_SUP_TEST_PDEATHSIG_PACK";
 const PDEATHSIG_RECEIPT_ENV: &str = "PSIV_BEVY_SUP_TEST_PDEATHSIG_RECEIPT";
 const MULTI_HELPER_ENV: &str = "PSIV_BEVY_SUP_TEST_MULTI_HELPER";
 
-// A parent killed with SIGKILL cannot reap its orphan. The gate may keep
-// that orphan as a zombie until the whole suite exits. A pidfd distinguishes
-// termination from reaping, and remains bound to this exact child.
-struct HostProcess(OwnedFd);
+// The host keeps the sole writer until it exits. Its parent is killed,
+// so reaping may be delayed until the enclosing test gate shuts down.
+// Waiting on the pipe also works on kernels without pidfd_open.
+struct HostProcess {
+    lifetime: OwnedFd,
+    release: ReadyFifo,
+}
 
 impl HostProcess {
     fn exited_within(&self, duration: Duration) -> bool {
         let timeout = Timespec::try_from(duration).unwrap();
-        let mut fds = [PollFd::new(&self.0, PollFlags::IN)];
+        let mut fds = [PollFd::new(&self.lifetime, PollFlags::empty())];
         poll(&mut fds, Some(&timeout)).expect("poll host exit");
-        fds[0].revents().intersects(PollFlags::IN | PollFlags::HUP)
+        fds[0].revents().contains(PollFlags::HUP)
     }
 }
 
 impl Drop for HostProcess {
     fn drop(&mut self) {
-        let _ = pidfd_send_signal(&self.0, Signal::KILL);
+        self.release.write_line("finish");
     }
 }
 
@@ -168,12 +173,22 @@ fn bevy_pdeathsig_trampoline_terminates_armed_host_and_orphans_unarmed_control()
     let run_owner = |mode: &str| -> HostProcess {
         let (scratch, _root, pack) = setup_minimal_bevy_root(&format!("bevy-pdeath-{mode}"));
         let ready_fifo = ReadyFifo::create(scratch.path().join("host-ready.fifo"));
-        let fake_host = scratch.path().join("bin/sleep-bevy-host");
+        let host = HostProcess {
+            lifetime: open(
+                ready_fifo.path(),
+                OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .unwrap(),
+            release: ReadyFifo::create(scratch.path().join("host-release.fifo")),
+        };
+        let fake_host = scratch.path().join("bin/wait-bevy-host");
         write_executable(
             &fake_host,
             &format!(
-                "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$$\" > '{}'\nexec sleep 120\n",
-                ready_fifo.path().display()
+                "#!/bin/sh\nset -eu\nexec 3>{} 4<{}\necho ready >&3\nIFS= read -r line <&4\n",
+                sh_single_quote(ready_fifo.path().to_str().unwrap()),
+                sh_single_quote(host.release.path().to_str().unwrap()),
             ),
         );
         let mut owner = ChildCleanupGuard::new(
@@ -189,13 +204,11 @@ fn bevy_pdeathsig_trampoline_terminates_armed_host_and_orphans_unarmed_control()
                 .spawn()
                 .expect("spawn owner"),
         );
-        let host_pid: u32 = ready_fifo
+        let ready = ready_fifo
             .wait_line_or_child_exit(owner.child_mut(), LAUNCH_TIMEOUT)
-            .unwrap_or_else(|err| panic!("{mode}: host never signaled ready: {err}"))
-            .parse()
-            .expect("parse host pid");
-        let pid = Pid::from_raw(i32::try_from(host_pid).unwrap()).unwrap();
-        let host = HostProcess(pidfd_open(pid, PidfdFlags::empty()).expect("open host pidfd"));
+            .unwrap_or_else(|err| panic!("{mode}: host never signaled ready: {err}"));
+        assert_eq!(ready, "ready");
+        drop(ready_fifo);
         assert!(!host.exited_within(Duration::ZERO));
         let mut raw_owner = owner.take();
         raw_owner.kill().expect("kill host parent");
@@ -212,6 +225,11 @@ fn bevy_pdeathsig_trampoline_terminates_armed_host_and_orphans_unarmed_control()
     assert!(
         !unarmed.exited_within(Duration::from_millis(150)),
         "unarmed negative control exited unexpectedly"
+    );
+    unarmed.release.write_line("finish");
+    assert!(
+        unarmed.exited_within(Duration::from_secs(3)),
+        "unarmed control did not exit on release"
     );
 }
 
