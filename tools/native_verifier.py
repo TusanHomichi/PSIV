@@ -2,14 +2,13 @@
 
 Local executables are explicit build prerequisites, like the campaign runner;
 prepare() provisions one, and the Python suite provisions it with the other
-Rust helpers before its workers start (tools/rust_helper.py).
+Rust helpers before its workers start (psiv-gate helpers).
 The build-digest handshake rejects stale local builds; packaged overrides are
 explicit dependencies and need neither Cargo nor a build inside a Godot lock.
 """
 from __future__ import annotations
 
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -21,27 +20,8 @@ else:
     import rust_helper
 
 ROOT = Path(__file__).resolve().parents[1]
-IDENTITY_SOURCE = Path("rust/psiv-native-verify/build-inputs.txt")
-
-
-def load_inputs(root: Path = ROOT) -> tuple[str, ...]:
-    """Read the same build manifest as Cargo, without invoking Cargo."""
-    source = root / IDENTITY_SOURCE
-    if not source.exists() and not source.with_name("Cargo.toml").exists():
-        return ()  # A packaged executable may be distributed without sources.
-    names = tuple(source.read_text(encoding="utf-8").splitlines())
-    if IDENTITY_SOURCE.as_posix() not in names or names != tuple(sorted(set(names))):
-        raise ValueError(f"incomplete, duplicate or unordered build inputs in {source}")
-    for name in names:
-        if (not re.fullmatch(r"[a-zA-Z0-9._/-]+", name)
-                or any(part in ("", ".", "..") for part in name.split("/"))):
-            raise ValueError(f"invalid build input {name!r} in {source}")
-    return names
-
-
-INPUTS = load_inputs(ROOT)
 HELPER = rust_helper.Helper("psiv-native-verify", "PSIV_NATIVE_VERIFY_BINARY",
-                            "Rust native verifier", INPUTS)
+                            "Rust native verifier")
 
 
 def prepare():
@@ -64,13 +44,7 @@ def launch(command: str, *subcommands: str, argv=None) -> int:
     if not scan_logs and not any(arg == "--root" or arg.startswith("--root=") for arg in options):
         args[:0] = ["--root", os.fspath(ROOT)]
     try:
-        override = os.environ.get(HELPER.override)
-        if override is not None and not override.strip():
-            raise ValueError(f"{HELPER.override} must name an executable file")
-        binary = prepare().absolute()
-        if not binary.is_file() or not os.access(binary, os.X_OK):
-            origin = HELPER.override if override is not None else HELPER.what
-            raise ValueError(f"{origin} is not an executable file: {binary}")
+        binary = prepare()
         sys.stdout.flush()
         sys.stderr.flush()
         os.execv(os.fspath(binary), [os.fspath(binary), command, *subcommands, *args])
@@ -81,10 +55,7 @@ def launch(command: str, *subcommands: str, argv=None) -> int:
 
 
 def verify(request: dict):
-    binary = rust_helper.resolve(HELPER, ROOT)
-    if binary is None:
-        raise ValueError("Rust native verifier missing or stale: build psiv-native-verify "
-                         "under the build lock before entering a Godot or Python holder")
+    binary = rust_helper.provision(ROOT, [HELPER], check=True)[HELPER.override]
     return rust_helper.exchange(binary, request, HELPER.what)
 
 

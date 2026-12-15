@@ -1,8 +1,8 @@
 """Resolve a current native verifier before handing off to a narrower reservation."""
-import contextlib
 import hashlib
 import json
 import os
+import signal
 from pathlib import Path
 import subprocess
 import sys
@@ -10,20 +10,12 @@ import tempfile
 import unittest
 from unittest import mock
 
-from tools import native_verifier, rust_helper, verify_native_route, verify_native_tape
+from tests.native_launcher import verifier_inputs
+from tools import native_verifier, verify_native_route, verify_native_tape
 from tools.gate_binary import GATE_BINARY_ENV, gate_binary
 from tools.heavy_lock import GODOT, PYTHON, hold_heavy_lock
 
 
-def write_inputs(root, text):
-    """Each verifier build input under `root`, holding `text`: what a build there reports."""
-    for name in native_verifier.INPUTS:
-        (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text(text)
-    return {name: hashlib.sha256(text.encode()).hexdigest() for name in native_verifier.INPUTS}
-
-
-@unittest.skipIf(os.name == "nt", "fixture executables use POSIX shebangs")
 class ExistingArtifactTests(unittest.TestCase):
     def test_fresh_process_reuses_current_binary_under_each_narrow_holder(self):
         self.check_artifact()
@@ -52,7 +44,7 @@ class ExistingArtifactTests(unittest.TestCase):
                 target = root / "target"
                 binary = target / "debug/psiv-native-verify"
                 binary.parent.mkdir(parents=True)
-                expected = rust_helper.source_inputs(native_verifier.ROOT, native_verifier.INPUTS)
+                expected = verifier_inputs()
                 if stale:
                     key = stale if stale in expected else f"rust/psiv-native-verify/src/{stale}"
                     self.assertIn(key, expected)
@@ -137,10 +129,8 @@ class ExistingArtifactTests(unittest.TestCase):
                 "    raise AssertionError(op)\n")
             binary.chmod(0o755)
             with mock.patch.dict(os.environ, {"PSIV_NATIVE_VERIFY_BINARY": str(binary)}, clear=True), \
-                    mock.patch.object(rust_helper, "source_inputs",
-                                      side_effect=AssertionError("source lookup")), \
-                    mock.patch.object(rust_helper, "target_dir",
-                                      side_effect=AssertionError("cargo metadata")):
+                    mock.patch.object(native_verifier, "ROOT", root / "no sources"), \
+                    mock.patch("tools.gate_binary.gate_binary", side_effect=AssertionError("gate bootstrap")):
                 self.assertEqual(native_verifier.prepare(), binary)
                 self.assertEqual(native_verifier.verify({"operation": "rss-config"})["default_object_bound"], 64)
                 for cadence, expected in ((2500, None), (25000, "too coarse")):
@@ -151,102 +141,6 @@ class ExistingArtifactTests(unittest.TestCase):
 
 
 class StartupTests(unittest.TestCase):
-    def test_launcher_uses_the_verified_build_manifest(self):
-        # psiv-gate's production_embeds suite follows the actual Rust module
-        # graph, including cfg(test), include! and #[path] overrides.
-        self.assertEqual(native_verifier.INPUTS,
-                         native_verifier.load_inputs(native_verifier.ROOT))
-        self.assertEqual(native_verifier.INPUTS, native_verifier.HELPER.inputs)
-
-    def test_linked_dependency_changes_invalidate_cached_helper_and_irrelevant_files_do_not(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            expected = write_inputs(root, "v1")
-            binary = root / "rust/target/rust-helpers/debug/psiv-native-verify"
-            binary.parent.mkdir(parents=True)
-            binary.touch()
-
-            with mock.patch.dict(os.environ, {}, clear=True), \
-                    mock.patch.object(rust_helper, "exchange", return_value=expected):
-                self.assertEqual(rust_helper.resolve(native_verifier.HELPER, root), binary)
-
-                # Every linked workspace crate's source, manifest, and production embed invalidates.
-                for mutated in (
-                    "rust/psiv-gate/src/supervise.rs",
-                    "rust/psiv-gate/Cargo.toml",
-                    "rust/psiv-compare/src/lib.rs",
-                    "rust/psiv-compare/Cargo.toml",
-                    "rust/psiv-exit-leaks/src/lib.rs",
-                    "rust/psiv-exit-leaks/Cargo.toml",
-                    "rust/psiv-oracle/src/host_binary/launch.rs",
-                    "rust/psiv-oracle/Cargo.toml",
-                    "rust/psiv-pack/src/png.rs",
-                    "rust/psiv-pack/Cargo.toml",
-                    "rust/psiv-core/src/replay/mod.rs",
-                    "rust/psiv-core/Cargo.toml",
-                    "rust/psiv-data/src/lib.rs",
-                    "rust/psiv-data/Cargo.toml",
-                    "rust/psiv-runtime/src/lib.rs",
-                    "rust/psiv-runtime/Cargo.toml",
-                    "tools/certify_flags.json",
-                    "oracle/fixtures/battle_animation_remainder.json",
-                ):
-                    with self.subTest(mutated=mutated):
-                        target = root / mutated
-                        target.write_text("v2", encoding="utf-8")
-                        self.assertIsNone(rust_helper.resolve(native_verifier.HELPER, root))
-                        target.write_text("v1", encoding="utf-8")
-                        self.assertEqual(rust_helper.resolve(native_verifier.HELPER, root), binary)
-
-                # Irrelevant sources and private/cartridge data (including non-UTF-8 bytes) do not invalidate.
-                for ignored, payload in (
-                    ("rust/psiv-gate/src/main.rs", b"changed bin"),
-                    ("rust/psiv-gate/src/gate.rs", b"changed gate"),
-                    ("rust/psiv-gate/src/lock_cli/mod.rs", b"changed lock cli"),
-                    ("rust/psiv-gate/commands.json", b"{}"),
-                    ("rust/psiv-compare/src/main.rs", b"changed bin"),
-                    ("rust/psiv-compare/src/bin/psiv-scene-loads.rs", b"changed bin"),
-                    ("rust/psiv-compare/src/tests.rs", b"changed test"),
-                    ("rust/psiv-exit-leaks/src/main.rs", b"changed bin"),
-                    ("rust/psiv-oracle/src/main.rs", b"changed bin"),
-                    ("rust/psiv-pack/src/main.rs", b"changed bin"),
-                    ("rust/psiv-native-verify/src/tests.rs", b"changed test"),
-                    ("rust/psiv-testkit/src/lib.rs", b"changed dev dep"),
-                    ("rust/psiv-godot/src/lib.rs", b"changed unlinked crate"),
-                    ("Phantasy Star IV (USA).md", b"\x80\xffprivate rom bytes"),
-                    ("runtime-pack/manifest.json", b"\x80\xffprivate pack"),
-                    ("reference/ps4disasm/ps4.asm", b"private disasm"),
-                    ("saves/slot_1.sram", b"\x80\xffprivate save"),
-                    ("oracle/frames/frame_1.png", b"\x89PNG\x00\xff"),
-                    ("oracle/fixtures/battle_animation_art/enemy.png", b"\x89PNG\x00\xff"),
-                ):
-                    path = root / ignored
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(payload)
-                self.assertEqual(rust_helper.resolve(native_verifier.HELPER, root), binary)
-
-    def test_load_inputs_handles_packaged_tree_and_fails_closed_on_malformed_identity(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            self.assertEqual(native_verifier.load_inputs(root), ())
-            identity = root / native_verifier.IDENTITY_SOURCE
-            identity.parent.mkdir(parents=True)
-            own = native_verifier.IDENTITY_SOURCE.as_posix()
-            for entry in ("", "..", "/absolute", "a//b", "a/../b", "a/./b", "a\\b", "a:b",
-                          "leading space", own):
-                with self.subTest(entry=entry):
-                    identity.write_text("".join(n + "\n" for n in sorted([own, entry])))
-                    with self.assertRaises(ValueError):
-                        native_verifier.load_inputs(root)
-            for names in ([], ["incomplete"], [own, "a"]):
-                identity.write_text("".join(n + "\n" for n in names))
-                with self.assertRaises(ValueError):
-                    native_verifier.load_inputs(root)
-            identity.unlink()
-            identity.with_name("Cargo.toml").touch()
-            with self.assertRaises(FileNotFoundError):
-                native_verifier.load_inputs(root)
-
     def test_sibling_import_guard_prefers_local_rust_helper_over_foreign_tools_package(self):
         with tempfile.TemporaryDirectory() as temp:
             foreign = Path(temp)
@@ -291,54 +185,6 @@ class StartupTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn("usage:", result.stdout)
 
-    def test_stale_artifact_cannot_bypass_the_build_reservation(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            write_inputs(root, "new")
-            binary = root / "rust/target/debug/psiv-native-verify"
-            binary.parent.mkdir(parents=True)
-            binary.touch()
-            with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(native_verifier, "ROOT", root), \
-                    mock.patch.object(rust_helper, "exchange", return_value={}) as identity, \
-                    mock.patch("tools.heavy_lock.heavy_lock_path", return_value=root / "lock"), \
-                    mock.patch("tools.heavy_lock.hold_heavy_lock", side_effect=SystemExit(2)) as hold:
-                with self.assertRaisesRegex(ValueError, "missing or stale"):
-                    native_verifier.prepare()
-                self.assertIn(binary, identity.call_args.args)
-                self.assertEqual(hold.call_args.kwargs["lock_class"], "build")
-
-    def test_a_local_build_goes_to_the_helpers_target_and_is_reused(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            expected = write_inputs(root, "current")
-            workspace = root / "rust/target"
-            commands = []
-
-            def cargo(command, **kwargs):
-                commands.append(command)
-                if command[0] != "cargo":  # the built verifier's identity
-                    return subprocess.CompletedProcess(command, 0, json.dumps(expected), "")
-                self.assertEqual(command[1], "build")
-                binary = Path(command[command.index("--target-dir") + 1]) / "debug/psiv-native-verify"
-                binary.parent.mkdir(parents=True)
-                binary.touch()
-                return subprocess.CompletedProcess(command, 0, json.dumps({
-                    "reason": "compiler-artifact", "target": {"name": "psiv-native-verify"},
-                    "executable": str(binary)}), "")
-
-            with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(native_verifier, "ROOT", root), \
-                    mock.patch("subprocess.run", side_effect=cargo), \
-                    mock.patch("tools.heavy_lock.heavy_lock_path", return_value=root / "lock"), \
-                    mock.patch("tools.heavy_lock.hold_heavy_lock", return_value=contextlib.nullcontext()):
-                built = workspace / "rust-helpers/debug/psiv-native-verify"
-                self.assertEqual(native_verifier.prepare(), built)
-                builds = [command for command in commands if command[:2] == ["cargo", "build"]]
-                self.assertEqual(len(builds), 1, commands)
-                self.assertEqual(Path(builds[0][builds[0].index("--target-dir") + 1]),
-                                 workspace / "rust-helpers")
-                self.assertEqual(native_verifier.prepare(), built)
-                self.assertEqual(len([c for c in commands if c[:2] == ["cargo", "build"]]), 1)
-
     def test_launchers_provision_the_verifier_before_handing_off_admission(self):
         for command, module, required, options in (
             ("route", verify_native_route, "--run-dir", []),
@@ -365,3 +211,105 @@ class StartupTests(unittest.TestCase):
                     mock.patch("os.execv", side_effect=handoff), self.assertRaises(SystemExit):
                 module.main(arguments)
             self.assertEqual(events, ["prepare", "exec"])
+
+
+_CANCEL_OUTER = r"""
+import fcntl, json, os, subprocess, sys, time
+from pathlib import Path
+spec = json.loads(sys.argv[1])
+sys.path.insert(0, spec["root"])
+from tools.gate_binary import become_subreaper, stop_descendants
+
+# A failure may orphan the gate or its detached compiler. Adopt them only
+# in this process and clean up *after* verifying they exited on their own.
+become_subreaper()
+code = ("import sys\n" f"sys.path.insert(0, {spec['root']!r})\n"
+        "from tools import native_verifier\n"
+        "try: print(native_verifier.prepare())\n"
+        "except KeyboardInterrupt: sys.exit(130)\n")
+proc = subprocess.Popen([sys.executable, "-I", "-c", code], cwd=spec["root"],
+                        env=dict(os.environ), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+try:
+    pids_file, deadline = Path(spec["pids_file"]), time.monotonic() + 20
+    while not pids_file.exists():
+        assert proc.poll() is None, f"python exited before Cargo: {proc.communicate()}"
+        assert time.monotonic() < deadline, "fake Cargo did not start"
+        time.sleep(0.02)
+    pids = json.loads(pids_file.read_text())
+    with open(spec["lock"], "r+") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            pass
+        else:
+            raise AssertionError("build started without a reservation")
+    proc.send_signal(spec["signum"])
+    out, err = proc.communicate(timeout=20)
+    assert proc.returncode == spec["expected_rc"], (proc.returncode, err)
+    assert not out.strip(), f"prepare published {out!r}"
+    deadline = time.monotonic() + 2
+    while any(Path(f"/proc/{pid}").exists() for pid in pids) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert not any(Path(f"/proc/{pid}").exists() for pid in pids), pids
+    with open(spec["lock"], "r+") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    assert not Path(spec["verifier"]).exists(), "verifier was published"
+finally:
+    if proc.poll() is None:
+        proc.kill()
+        proc.wait(timeout=5)
+    stop_descendants()
+"""
+
+
+
+class PrepareCancellationTests(unittest.TestCase):
+    def test_cancelled_prepare_reaps_gate_cargo_and_stubborn_child_cleanly(self):
+        gate = os.fspath(gate_binary())
+        for signum, expected_rc in ((signal.SIGTERM, -signal.SIGTERM), (signal.SIGINT, 130)):
+            with self.subTest(signum=signum), tempfile.TemporaryDirectory() as temp:
+                base = Path(temp).resolve()
+                target, saves = base / "target", base / "saves"
+                target.mkdir()
+                saves.mkdir()
+                pids, ready = base / "pids.json", base / "ready"
+                stubborn = base / "stubborn-child"
+                stubborn.write_text(
+                    "import os, signal, time\nfrom pathlib import Path\nos.setsid()\n"
+                    "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                    "signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+                    f"Path({str(ready)!r}).write_text('ready')\n"
+                    "time.sleep(60)\n", encoding="utf-8")
+                bin_dir = base / "bin"
+                bin_dir.mkdir()
+                cargo = bin_dir / "cargo"
+                cargo.write_text(
+                    f"#!{sys.executable}\nimport json, os, subprocess, sys, time\n"
+                    "from pathlib import Path\n"
+                    f"pids, ready = Path({str(pids)!r}), Path({str(ready)!r})\n"
+                    f"child = subprocess.Popen([sys.executable, '-I', {str(stubborn)!r}])\n"
+                    "deadline = time.monotonic() + 10\n"
+                    "while not ready.exists():\n"
+                    "    assert time.monotonic() < deadline and child.poll() is None\n"
+                    "    time.sleep(0.01)\n"
+                    "tmp = pids.with_suffix('.tmp')\n"
+                    "tmp.write_text(json.dumps([os.getppid(), os.getpid(), child.pid]))\n"
+                    "tmp.replace(pids)\n"
+                    "child.wait()\n", encoding="utf-8")
+                cargo.chmod(0o755)
+                env = {k: v for k, v in os.environ.items() if not k.startswith("PSIV_")}
+                env.update(
+                    PATH=os.fspath(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
+                    **{GATE_BINARY_ENV: gate, "PSIV_HEAVY_LOCK": str(base / "heavy.lock"),
+                       "CARGO_TARGET_DIR": str(target), "PSIV_SAVE_DIR": str(saves),
+                       "PSIV_SETTINGS": str(base / "settings.json")})
+                spec = {
+                    "signum": int(signum), "expected_rc": expected_rc, "pids_file": str(pids),
+                    "lock": str(base / "heavy.lock"),
+                    "verifier": str(target / "rust-helpers/debug/psiv-native-verify"),
+                    "root": str(native_verifier.ROOT),
+                }
+                result = subprocess.run(
+                    [sys.executable, "-I", "-c", _CANCEL_OUTER, json.dumps(spec)],
+                    cwd=str(base), env=env, capture_output=True, text=True, check=False, timeout=40)
+                self.assertEqual(result.returncode, 0, result.stderr or result.stdout)

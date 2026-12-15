@@ -222,7 +222,7 @@ PYTHONPATH=. python3 tools/py_suite.py --fast
 cargo test --manifest-path rust/Cargo.toml --workspace --no-fail-fast
 ```
 
-For Rust helper provisioning (`tools/rust_helper.py`), the Linux `strace` pack
+For Rust helper provisioning (`psiv-gate helpers`), the Linux `strace` pack
 input audit (`rust/psiv-pack/tests/inputs.rs`), `py_suite.py` workers,
 `CARGO_BUILD_JOBS`/`RUST_TEST_THREADS` caps, `psiv_testkit::scratch_dir`, and
 test/dev build profiles, see

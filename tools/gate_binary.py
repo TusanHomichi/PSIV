@@ -79,6 +79,50 @@ def _cancel_on_default_signals():
             signal.signal(signum, handler)
 
 
+def run_gate_command(command: list[str]) -> subprocess.CompletedProcess[str]:
+    """Let the Rust supervisor reap its build before propagating a stop.
+
+    subprocess.run kills its direct child on KeyboardInterrupt. Killing the
+    gate would drop the reservation while its Cargo descendants are alive.
+    Remember a signal received during spawn and forward only the first one.
+    """
+    child = None
+    stop = None
+    previous = {}
+
+    def forward(signum, _frame):
+        nonlocal stop
+        if stop is None:
+            stop = signum
+            if child is not None:
+                child.send_signal(signum)
+
+    try:
+        if threading.current_thread() is threading.main_thread():
+            for signum in STOPS:
+                if signal.getsignal(signum) in (signal.SIG_DFL, signal.default_int_handler):
+                    previous[signum] = signal.signal(signum, forward)
+        child = subprocess.Popen(
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, start_new_session=True,
+        )
+        try:
+            if stop is not None:
+                child.send_signal(stop)
+            stdout, stderr = child.communicate()
+        except BaseException:
+            # A caller's own signal handler may raise instead.
+            child.terminate()
+            child.communicate()
+            raise
+        return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+        if stop is not None:
+            os.kill(os.getpid(), stop)
+
+
 def _stat_identity(path: Path) -> tuple[int, int, int, int]:
     info = path.stat()
     return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size)
@@ -371,8 +415,12 @@ def _cached_binary(key: tuple[object, ...]) -> Path | None:
     return None
 
 
-def gate_binary(environ: Mapping[str, str] | None = None) -> Path:
-    """Return the executable `psiv-gate` path for this worktree or packaged override."""
+def gate_binary(environ: Mapping[str, str] | None = None, *, allow_build: bool = True) -> Path:
+    """Resolve the override or current worktree gate.
+
+    Read-only requests need an explicit override or a current gate already
+    bootstrapped by this process. Never trust a previous checkout's output.
+    """
     env = os.environ if environ is None else environ
     if GATE_BINARY_ENV in env:
         return _resolve_override(env[GATE_BINARY_ENV])
@@ -400,6 +448,9 @@ def gate_binary(environ: Mapping[str, str] | None = None) -> Path:
             cached = _cached_binary(key)
             if cached is not None:
                 return cached
+            if not allow_build:
+                raise ValueError(f"{PACKAGE} is not prepared; prepare the verifier first "
+                                 f"or set {GATE_BINARY_ENV} to a prebuilt executable")
             with _bootstrap_lock(target_dir / ".bootstrap.lock"):
                 binary = _run_cargo(root, manifest, target_dir, cargo, env)
             if _source_fingerprint(root) == fingerprint:

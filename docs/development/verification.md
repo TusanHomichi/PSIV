@@ -9,28 +9,33 @@ and native comparison rules referenced from
 
 ## Rust helper provisioning
 
-Both gate tiers start the Python suite by provisioning its three Rust helpers
-together (`psiv-native-verify`, `psiv-compare`'s
-`psiv-scene-loads`, and `psiv-oracle`, through `tools/rust_helper.py`) under a
-build-class reservation (nested under the gate's exclusive hold), before any
-worker starts, and handing every worker the same three binaries. Cold or stale
-Cargo targets need no manual warm-up. For `psiv-native-verify`, the handshake
-checks the SHA-256 of every production input in
-[`build-inputs.txt`](../../rust/psiv-native-verify/build-inputs.txt), including
-linked workspace modules and embedded files. The gate's production input
-audit checks that manifest against the Cargo dependency and Rust module graphs.
-The other helpers go to one Cargo run, which is their freshness check.
+Before either gate tier starts Python workers, the suite resolves
+`psiv-gate` and asks its [helpers command](../../rust/psiv-gate/src/helpers.rs)
+for `psiv-native-verify`, `psiv-scene-loads` and `psiv-oracle` together.
+Every worker receives the same three paths. An explicit executable in
+`PSIV_NATIVE_VERIFY_BINARY`, `PSIV_SCENE_LOADS_BINARY` or `PSIV_ORACLE_BINARY`
+supplies that product. An empty or unusable override is an error. When all
+requested helpers are supplied, the [Python client](../../tools/rust_helper.py)
+validates them directly, so a packaged launcher needs no checkout or Cargo.
+The suite still needs the gate itself for its other commands.
 
-Preparation publishes binaries under `rust-helpers/` in the Cargo target
-directory. When a handshake helper needs building, the run starts with empty
-intermediate directories. This prevents a retained dependency with a newer
-timestamp from being linked into a binary that reports the new source hashes.
-The workspace target's lock and test executables remain available to the
-gate's Rust lane. A prebuilt helper named by its `PSIV_*_BINARY` variable
-(`PSIV_NATIVE_VERIFY_BINARY`,
-`PSIV_SCENE_LOADS_BINARY`, `PSIV_ORACLE_BINARY`) is used as given and skips its
-build; direct native verification still requires a current artifact
-([native replay](../campaign/CAMPAIGN_RUNNER.md#native-tape-replay)).
+The verifier reports SHA-256 digests of the production files in
+[its manifest](../../rust/psiv-native-verify/build-inputs.txt), including linked
+workspace modules and embedded inputs. The gate audits that list against the
+Cargo dependency and Rust module graphs. A matching local verifier can be
+used inside a Python or Godot reservation. Read-only validation uses
+`helpers --check` and requires an explicit `PSIV_GATE_BINARY` or the current
+gate prepared in the same process. It never bootstraps Cargo or takes a
+build reservation.
+
+If a build is needed, the gate acquires or inherits a build reservation,
+checks for a peer's newly published verifier, and asks Cargo once for all
+remaining products. Cargo checks freshness for the two other helpers. Products
+go under `rust-helpers/` in the Cargo target directory, leaving the workspace
+test binaries and lock available to the Rust lane. A verifier build starts
+with empty intermediate directories so a retained dependency with a newer
+timestamp cannot supply stale code under the current digests. The built
+verifier must pass the same identity check before the gate returns its path.
 
 ## Python suite inputs and Linux pack input audit
 

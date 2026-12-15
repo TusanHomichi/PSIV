@@ -12,13 +12,16 @@ message when the ROM, the emulation core or the pack is absent.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -89,6 +92,154 @@ class TableCase(unittest.TestCase):
         self.assertTrue(proxy_maps().isdisjoint(ANCHORS), "an anchor is organic, not a proxy")
 
 
+class ProvisioningCase(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        (self.root / "oracle").mkdir()
+        (self.root / "oracle/ram_map.tsv").write_text("ram_map\n")
+        for name in ("rom", "core", "source.tape"):
+            (self.root / name).write_text(name + "\n")
+        self.pack = self.root / "runtime-pack"
+        self.pack.mkdir()
+        (self.pack / "manifest.json").write_text(json.dumps(
+            {"maps": [{"id": 0x14, "json": "map20.json"}]}) + "\n")
+        (self.pack / "map20.json").write_text(json.dumps({
+            "music": {"id": 1},
+            "collision": {"grid": [[1]]},
+        }) + "\n")
+        (self.root / "unused").mkdir()
+        self.host = self.root / "prepared-host"
+        self.host.write_text("host\n")
+        self.out = self.root / "out"
+
+    def patch_script(self):
+        return (
+            patch.object(reload_frames, "ROOT", self.root),
+            patch.object(reload_frames, "PACK", self.pack),
+            patch.object(reload_frames, "CORE", "core"),
+            patch.object(reload_frames, "ship_inputs", return_value=("rom", "source.tape")),
+        )
+
+    def test_main_provisions_once_on_main_thread_and_shares_absolute_host(self):
+        ensure_calls = []
+
+        def ensure():
+            ensure_calls.append(threading.current_thread() is threading.main_thread())
+            return reload_frames.oracle_host.ResolvedHost(
+                self.root / "unused" / ".." / self.host.name, "a" * 64)
+
+        runs = []
+
+        def run(command, **kwargs):
+            runs.append((list(command), threading.current_thread() is threading.main_thread()))
+            log = Path(command[command.index("--out") + 1])
+            log.write_text("frame,game_mode\n7000,0008\n7001,000C\n"
+                           "7200,0008\n7201,0008\n7202,000C\n")
+            return subprocess.CompletedProcess(command, 0, b"host output")
+
+        with contextlib.ExitStack() as stack:
+            for context in self.patch_script():
+                stack.enter_context(context)
+            stack.enter_context(patch.object(
+                reload_frames.oracle_host, "ensure", side_effect=ensure))
+            stack.enter_context(patch.object(
+                reload_frames.subprocess, "run", side_effect=run))
+            with contextlib.redirect_stdout(io.StringIO()):
+                status = reload_frames.main(["--maps", "0x14", "--out", str(self.out)])
+
+        self.assertEqual(status, 0)
+        self.assertEqual(ensure_calls, [True])
+        self.assertEqual(len(runs), 2)
+        self.assertTrue(all(not main_thread for _, main_thread in runs))
+        expected = str(self.host.resolve())
+        for command, _ in runs:
+            self.assertEqual(command[0], expected)
+            self.assertTrue(Path(command[0]).is_absolute())
+        receipt = json.loads((self.out / "table.json").read_text())
+        self.assertEqual(receipt["host_build_id"], "a" * 64)
+        self.assertEqual(receipt["failures"], [])
+        self.assertEqual(receipt["maps"], [
+            {"map": 0x14, "music": 1, "rows": 2, "rows_music_written": 2}])
+
+    def test_main_provisioning_failure_propagates_before_workers(self):
+        ensure_calls = []
+
+        def ensure():
+            ensure_calls.append(threading.current_thread() is threading.main_thread())
+            raise reload_frames.oracle_host.OracleHostError("psiv-gate helpers failed")
+
+        with contextlib.ExitStack() as stack:
+            for context in self.patch_script():
+                stack.enter_context(context)
+            stack.enter_context(patch.object(
+                reload_frames.oracle_host, "ensure", side_effect=ensure))
+            stack.enter_context(patch.object(
+                reload_frames, "measure_map",
+                side_effect=AssertionError("worker started before provisioning")))
+            stack.enter_context(patch.object(
+                reload_frames.subprocess, "run",
+                side_effect=AssertionError("worker subprocess started")))
+            with self.assertRaisesRegex(
+                    reload_frames.oracle_host.OracleHostError,
+                    "psiv-gate helpers failed"):
+                reload_frames.main(["--maps", "0x14", "--out", str(self.out)])
+
+        self.assertEqual(ensure_calls, [True])
+        self.assertFalse(self.out.exists())
+
+    def test_main_records_worker_failure_without_reprovisioning(self):
+        ensure_calls = []
+
+        def ensure():
+            ensure_calls.append(threading.current_thread() is threading.main_thread())
+            return reload_frames.oracle_host.ResolvedHost(self.host, "b" * 64)
+
+        def run(command, **kwargs):
+            return subprocess.CompletedProcess(command, 7, b"host failed")
+
+        with contextlib.ExitStack() as stack:
+            for context in self.patch_script():
+                stack.enter_context(context)
+            stack.enter_context(patch.object(
+                reload_frames.oracle_host, "ensure", side_effect=ensure))
+            stack.enter_context(patch.object(
+                reload_frames.subprocess, "run", side_effect=run))
+            with contextlib.redirect_stdout(io.StringIO()):
+                status = reload_frames.main(["--maps", "0x14", "--out", str(self.out)])
+
+        self.assertEqual(status, 1)
+        self.assertEqual(ensure_calls, [True])
+        receipt = json.loads((self.out / "table.json").read_text())
+        self.assertEqual(receipt["host_build_id"], "b" * 64)
+        self.assertEqual(len(receipt["failures"]), 1)
+        self.assertEqual(receipt["failures"][0]["map"], 0x14)
+        self.assertIn("oracle exited 7", receipt["failures"][0]["error"])
+
+    def test_output_only_modes_do_not_provision(self):
+        table = {"maps": [{"map": 0x14, "rows": 54, "rows_music_written": 55}]}
+        result = self.root / "result.json"
+        result.write_text(json.dumps(table) + "\n")
+        self.out.mkdir()
+        (self.out / "table.json").write_text(json.dumps(table) + "\n")
+        target = self.root / "field_reload.rs"
+        target.write_text(
+            "// BEGIN GENERATED: python3 -m oracle.reload_frames --write-table <this file>\n"
+            "// END GENERATED\n"
+            "// BEGIN GENERATED PROXY\n"
+            "// END GENERATED PROXY\n")
+
+        with patch.object(reload_frames.oracle_host, "ensure",
+                          side_effect=AssertionError("output mode provisioned the host")):
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(reload_frames.main(["--emit-rust", str(result)]), 0)
+            self.assertIn("(0x014, 54, 55),", output.getvalue())
+            self.assertEqual(reload_frames.main([
+                "--out", str(self.out), "--write-table", str(target)]), 0)
+            self.assertIn("(0x014, 54, 55),", target.read_text())
+
+
 class MethodCase(unittest.TestCase):
     @staticmethod
     def log(modes):
@@ -124,29 +275,25 @@ class MethodCase(unittest.TestCase):
                                "7200,0008\n7201,0008\n7202,000C\n")
                 return subprocess.CompletedProcess(command, 0, b"host output")
 
+            host = root / "host"
             with (patch.object(reload_frames, "ROOT", root),
                   patch.object(reload_frames, "ship_inputs", return_value=("rom", "source.tape")),
                   patch.object(reload_frames, "CORE", "core"),
                   patch.object(reload_frames, "PACK", root),
-                  patch.object(
-                      reload_frames.oracle_host,
-                      "ensure",
-                      return_value=reload_frames.oracle_host.ResolvedHost(root / "host", "0" * 64),
-                  ),
                   patch.object(reload_frames.subprocess, "run", side_effect=run) as runner):
                 for at in (None, (1, 2), (3, 4), None):
                     self.assertEqual(reload_frames.run_one(0x14, 1, root / "source.tape", out,
-                                                         at=at), 2)
+                                                         at=at, host=host), 2)
                 self.assertEqual(reload_frames.run_one(0x14, 1, root / "source.tape", out,
-                                                     first_load=True), 1)
+                                                     first_load=True, host=host), 1)
                 runner.side_effect = None
                 runner.return_value = subprocess.CompletedProcess([], 7, b"failed host")
                 with self.assertRaisesRegex(RuntimeError, "oracle exited 7"):
-                    reload_frames.run_one(0x14, 1, root / "source.tape", out)
+                    reload_frames.run_one(0x14, 1, root / "source.tape", out, host=host)
                 runner.side_effect = lambda command, **kwargs: subprocess.CompletedProcess(
                     command, 0, b"no log produced")
                 with self.assertRaises(FileNotFoundError):
-                    reload_frames.run_one(0x14, 1, root / "source.tape", out)
+                    reload_frames.run_one(0x14, 1, root / "source.tape", out, host=host)
 
             attempts = list(out.iterdir())
             self.assertEqual(len(attempts), 7)
@@ -269,22 +416,23 @@ class OracleCase(unittest.TestCase):
         out.mkdir(parents=True)
         print(f"reload fixture evidence: {out}", flush=True)
         tape = reload_frames.reload_tape(out)
-        # Build or check the host once, before the captures share it.
-        reload_frames.oracle_host.ensure()
+        # Build or check the host once on the main thread; every worker shares it.
+        host = reload_frames.oracle_host.ensure().path.resolve()
         music = {map_id: reload_frames.raw_music(map_id) for map_id in ANCHORS}
         # The captures are independent host runs, each in its own attempt
         # directory: run them side by side.
         with ThreadPoolExecutor(max_workers=4) as pool:
-            counts = {(map_id, saved): pool.submit(reload_frames.run_one, map_id, saved, tape, out)
+            counts = {(map_id, saved): pool.submit(reload_frames.run_one, map_id, saved, tape, out,
+                                                   host=host)
                       for map_id in ANCHORS
                       for saved in (music[map_id], (music[map_id] + 1) & 0xFF)}
             # Bit 7 of Map_Load_Flags skips Pal_FadeIn's 16 frames; bit 0 keeps
             # the music branch from running at all.
             flagged = 0x14
             skipped = pool.submit(reload_frames.run_one, flagged, music[flagged], tape, out,
-                                  bits=0x80)
+                                  bits=0x80, host=host)
             bit0 = pool.submit(reload_frames.run_one, flagged, (music[flagged] + 1) & 0xFF,
-                               tape, out, bits=0x01)
+                               tape, out, bits=0x01, host=host)
         for map_id in ANCHORS:
             same = counts[map_id, music[map_id]].result()
             other = counts[map_id, (music[map_id] + 1) & 0xFF].result()

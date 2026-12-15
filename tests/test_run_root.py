@@ -28,8 +28,8 @@ class LauncherBoundary(unittest.TestCase):
         for args in (["prepare"], ["run", "--dir", "existing", "--replace", "--", "--headless"]):
             with self.subTest(args=args), mock.patch.dict(
                     os.environ, {"PSIV_NATIVE_VERIFY_BINARY": sys.executable}, clear=True), \
-                    mock.patch("tools.rust_helper._cargo_build", side_effect=AssertionError("unexpected cargo")), \
-                    mock.patch("tools.heavy_lock.hold_heavy_lock", side_effect=AssertionError("unexpected lock")), \
+                    mock.patch("tools.gate_binary.run_gate_command", side_effect=AssertionError("unexpected provisioning")), \
+                    mock.patch("tools.gate_binary.gate_binary", side_effect=AssertionError("unexpected bootstrap")), \
                     mock.patch("os.execv", side_effect=SystemExit(0)) as handoff:
                 with self.assertRaises(SystemExit) as exit_code:
                     godot.main(args)
@@ -37,15 +37,16 @@ class LauncherBoundary(unittest.TestCase):
                 handoff.assert_called_once_with(
                     sys.executable, [sys.executable, "godot", "--root", str(ROOT), *args])
 
+            failure = subprocess.CompletedProcess([], 2, "", "missing or stale: cannot reserve build")
             with self.subTest(blocked=args), mock.patch.dict(os.environ, {}, clear=True), \
-                    mock.patch.object(native_verifier.rust_helper, "resolve", return_value=None), \
-                    mock.patch("tools.heavy_lock.heavy_lock_path", return_value=ROOT / "unused.lock"), \
-                    mock.patch("tools.heavy_lock.hold_heavy_lock", side_effect=SystemExit(2)) as hold, \
-                    mock.patch("tools.rust_helper._cargo_build", side_effect=AssertionError("unreserved cargo")), \
+                    mock.patch("tools.gate_binary.gate_binary", return_value=Path(sys.executable)), \
+                    mock.patch("tools.gate_binary.run_gate_command", return_value=failure) as resolve, \
                     mock.patch("os.execv") as launch, contextlib.redirect_stderr(io.StringIO()) as err:
                 self.assertEqual(godot.main(args), 2)
                 self.assertIn("missing or stale", err.getvalue())
-                self.assertEqual(hold.call_args.kwargs["lock_class"], "build")
+                self.assertEqual(resolve.call_count, 1)
+                self.assertEqual(resolve.call_args.args[0],
+                                 [sys.executable, "helpers", "--root", str(ROOT), "psiv-native-verify"])
                 launch.assert_not_called()
 
     def test_godot_module_retires_python_snapshot_and_untrusted_deletion_paths(self):
