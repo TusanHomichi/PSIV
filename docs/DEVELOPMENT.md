@@ -145,6 +145,35 @@ the adapter and a digest of the decoded RGB pixels in schedule order.
 The title has no gameplay state file. Compare the images against the
 pinned originals separately to establish parity.
 
+#### Replay a tape without a display
+
+`psiv-bevy-tape` feeds the shared input sequencer through a fresh Bevy
+app. This example boots the sandbox through the title screen, consumes
+24 neutral inputs and records the last gameplay state.
+
+```bash
+scratch=$(mktemp -d)
+scratch=$(cd "$scratch" && pwd -P)
+mkdir -m 700 "$scratch/out" "$scratch/saves"
+printf 'psiv-tape 1\nstart new-game\nframes 24\npads\n00 24\n' > "$scratch/idle.tape"
+cat > "$scratch/request.json" <<EOF
+{"tape":"$scratch/idle.tape","checkpoints":[],
+ "observations":[{"label":"settled","frame":24}]}
+EOF
+env -u PSIV_SETTINGS PSIV_RUNTIME_PACK="$PWD/packs/sandbox" PSIV_SAVE_DIR="$scratch/saves" \
+  cargo run --locked --manifest-path bevy/Cargo.toml --bin psiv-bevy-tape -- \
+  --request "$scratch/request.json" --out "$scratch/out"
+```
+
+Use absolute paths and separate empty private directories for each run.
+The [request and report fields](../rust/psiv-data/src/tape_replay.rs) cover
+CONTINUE from a copied save, ordinary camp SAVE, chapter checkpoints and
+state observations. Frame 1 consumes pad byte 0. The output directory holds
+`native.json`, one `checkpoint-N.sram` per reached checkpoint (starting at 0)
+and the final `slot_1.snapshot.sram` when available. A mismatch fails the
+command and preserves the actual checkpoint bytes. For viewport captures
+or memory measurements, use the [native replay driver](campaign/CAMPAIGN_RUNNER.md).
+
 ## Working with agents
 
 Agent-assisted contributions read [AGENTS.md](../AGENTS.md) and the

@@ -451,7 +451,7 @@ impl SaveStore {
 
 impl Runtime {
     /// Returns the deterministic disk path for a visible save slot.
-    pub(crate) fn slot_path(directory: &Path, slot: usize) -> Result<PathBuf, RuntimeSaveError> {
+    pub fn slot_path(directory: &Path, slot: usize) -> Result<PathBuf, RuntimeSaveError> {
         validate_slot(slot)?;
         Ok(directory.join(format!("slot_{}.sram", slot + 1)))
     }
@@ -663,24 +663,36 @@ fn saved_cell(location: RetailLocation) -> Result<Cell, RuntimeSaveError> {
 /// and atomically renames over `path`, so a crash or power loss mid-save
 /// never truncates or corrupts an existing slot file.
 fn write_save_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp = path.with_extension(format!("sram.tmp.{}.{seq}", std::process::id()));
-    let write_result = (|| -> std::io::Result<()> {
-        let mut file = std::fs::File::create(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        Ok(())
-    })();
+    loop {
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_extension(format!("sram.tmp.{}.{seq}", std::process::id()));
+        match write_save_via(path, &tmp, bytes) {
+            // A previous process may have left its staging file behind.
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && tmp.exists() => {
+                continue;
+            }
+            result => return result,
+        }
+    }
+}
+
+fn write_save_via(path: &Path, tmp: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+
+    // Only clean up a file we created. A pre-existing name may even be a
+    // link to an unrelated slot in a different directory.
+    let mut file = std::fs::File::create_new(tmp)?;
+    let write_result = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
     if let Err(error) = write_result {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(tmp);
         return Err(error);
     }
-    if let Err(error) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
+    if let Err(error) = std::fs::rename(tmp, path) {
+        let _ = std::fs::remove_file(tmp);
         return Err(error);
     }
     Ok(())
@@ -689,6 +701,26 @@ fn write_save_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod atomic_write_tests {
     use super::write_save_atomic;
+
+    #[test]
+    fn preexisting_temp_link_cannot_truncate_another_save() {
+        let dir = psiv_testkit::scratch_dir("atomic-save-link");
+        let slot = dir.join("slot_1.sram");
+        let other = dir.join("slot_2.sram");
+        let tmp = dir.join("slot_1.sram.tmp");
+        std::fs::write(&slot, b"existing save").unwrap();
+        std::fs::write(&other, b"another save").unwrap();
+        std::fs::hard_link(&other, &tmp).unwrap();
+
+        let result = super::write_save_via(&slot, &tmp, b"new save");
+        assert_eq!(std::fs::read(&other).unwrap(), b"another save");
+        assert_eq!(std::fs::read(&slot).unwrap(), b"existing save");
+        assert_eq!(std::fs::read(&tmp).unwrap(), b"another save");
+        assert_eq!(
+            result.unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+    }
 
     #[test]
     fn atomic_save_overwrites_cleanly_without_leaving_temp_files() {

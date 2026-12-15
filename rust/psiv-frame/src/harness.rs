@@ -25,7 +25,7 @@ pub use selectors::{
     DEFAULT_SINGLE_SHOT_FRAME, DebugVar, LOAD_SLOT_ARGUMENT, LaunchSelectors, RequestedSaveSlot,
     parse_event_frame, parse_hex_u16,
 };
-pub use state::{format_debug_state, visible_follower_count};
+pub use state::{format_debug_state, observed_debug_state, visible_follower_count};
 pub use stepper::{
     BattleFixtureOutcome, HarnessStepper, HookOutcome, PendingCapture, StepDriver, StepOutcome,
 };

@@ -66,6 +66,7 @@ mod shops;
 pub mod sound;
 mod sound_test;
 mod sprites;
+pub mod tape_replay;
 pub mod tiled;
 mod title;
 mod travel;

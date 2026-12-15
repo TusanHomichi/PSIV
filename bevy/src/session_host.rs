@@ -329,9 +329,34 @@ impl PsivSessionResource {
         render_options: RenderOptions,
         boot_effects: HostEffects,
     ) -> Self {
+        Self::from_headless_parts(
+            session,
+            pack,
+            battle_assets,
+            presenter,
+            render_options,
+            boot_effects,
+            true,
+        )
+    }
+
+    /// Wraps an already-booted headless session with strict [`Renderer`] and
+    /// [`RenderCaches`] disabled. When `latch_art_diagnostics` is `false`
+    /// (tape replay), non-fatal battle art diagnostics stay in
+    /// [`Self::battle_art_diagnostics`] while real `sheet_errors` and
+    /// `HostEffects` / battle / title errors still fail closed.
+    pub(crate) fn from_headless_parts(
+        session: Session,
+        pack: PackOverlay,
+        battle_assets: HostBattleAssets,
+        presenter: PresentationState,
+        render_options: RenderOptions,
+        boot_effects: HostEffects,
+        latch_art_diagnostics: bool,
+    ) -> Self {
         let last_camera_target = boot_effects.camera_target;
         let mut boot_errors = battle_assets.take_sheet_errors();
-        if boot_errors.is_empty() {
+        if latch_art_diagnostics && boot_errors.is_empty() {
             boot_errors.extend(battle_assets.diagnostics());
         }
         if let Some(err) = collect_effects_error(&boot_effects, true) {
@@ -763,12 +788,55 @@ impl PsivSessionResource {
     }
 }
 
+/// Optional ECS resource installing PSIV's shared [`HarnessStepper`] and an
+/// explicit stepping pause gate into [`step_session_system`].
+///
+/// When absent, [`step_session_system`] continues to call
+/// [`PsivSessionResource::step_with_pad`] directly so existing sandbox and
+/// windowed display paths stay unchanged. When present, [`step_session_system`]
+/// routes each unpaused `FixedUpdate` tick through
+/// [`PsivSessionResource::step_harness`] (updating `HarnessStepper`'s
+/// `TapeBoundaryCounters`) and holds simulation stationary while paused.
+#[derive(Resource)]
+pub(crate) struct HarnessStepperResource {
+    stepper: HarnessStepper,
+    paused: bool,
+}
+
+impl HarnessStepperResource {
+    #[must_use]
+    pub(crate) fn new(stepper: HarnessStepper) -> Self {
+        Self {
+            stepper,
+            paused: false,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn stepper(&self) -> &HarnessStepper {
+        &self.stepper
+    }
+
+    pub(crate) fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+}
+
 pub(crate) fn step_session_system(
     keys: Res<ButtonInput<KeyCode>>,
     mut state: ResMut<PsivSessionResource>,
+    stepper: Option<ResMut<HarnessStepperResource>>,
 ) {
     let pad = keymap::pad_from_keys(&keys);
-    state.step_with_pad(pad);
+    match stepper {
+        Some(mut stepper) => {
+            if stepper.paused {
+                return;
+            }
+            let _ = state.step_harness(&mut stepper.stepper, pad);
+        }
+        None => state.step_with_pad(pad),
+    }
 }
 
 fn clear_texture_after_error(

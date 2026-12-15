@@ -890,3 +890,28 @@ fn identical_synchronized_title_hosts_cannot_take_over_one_anothers_replay() {
     assert!(seq.observe(other).is_err());
     assert_eq!(seq.observe(first), Err(TapeSequenceError::AlreadyFailed));
 }
+
+#[test]
+fn a_drop_must_actually_change_the_selected_input_and_preserve_the_tape_on_refusal() {
+    let tape = Tape {
+        start: TapeStart::NewGame,
+        pads: vec![1, 0],
+    };
+    let config = TapeReplayConfig {
+        drop_pad_at: Some(1),
+        ..TapeReplayConfig::default()
+    };
+    let Err((retained, error)) = TapeSequencer::try_new(tape.clone(), config) else {
+        panic!("dropping an already neutral pad leaves the control unchanged");
+    };
+    assert_eq!(retained, tape);
+    assert!(error.to_string().contains("neutral"));
+    TapeSequencer::new(
+        retained,
+        TapeReplayConfig {
+            drop_pad_at: Some(0),
+            ..config
+        },
+    )
+    .unwrap();
+}

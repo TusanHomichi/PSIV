@@ -43,16 +43,31 @@ pub fn format_debug_state(
     presenter: &PresentationState,
     tick: u64,
 ) -> Option<String> {
-    if session.title().is_some()
-        || presenter.tick().checked_add(1) != Some(tick)
-        || presenter.validate_capture(session).is_err()
-    {
+    if presenter.tick().checked_add(1) != Some(tick) {
+        return None;
+    }
+    let mut report = observed_debug_state(session, presenter)?;
+    report.tick = tick;
+    let mut json = serde_json::to_string_pretty(&report).expect("fixed-key state is serializable");
+    json.push('\n');
+    Some(json)
+}
+
+/// State after the last observed simulation step. A controller checkpoint
+/// records this tick directly. A scheduled screenshot labels the same state
+/// with the following tick, before its input is applied.
+#[must_use]
+pub fn observed_debug_state(
+    session: &Session,
+    presenter: &PresentationState,
+) -> Option<DebugState> {
+    if session.title().is_some() || presenter.validate_capture(session).is_err() {
         return None;
     }
     let runtime = session.runtime();
     let state = runtime.game().snapshot();
-    let report = DebugState {
-        tick,
+    Some(DebugState {
+        tick: presenter.tick(),
         main_frame_count: session.main_frame_count(),
         map: runtime.map_id().0,
         cell: [runtime.state().cell().x, runtime.state().cell().y],
@@ -114,8 +129,5 @@ pub fn format_debug_state(
         party: state.party,
         event_flags: state.event_flags,
         town_flags: state.town_flags,
-    };
-    let mut json = serde_json::to_string_pretty(&report).expect("fixed-key state is serializable");
-    json.push('\n');
-    Some(json)
+    })
 }

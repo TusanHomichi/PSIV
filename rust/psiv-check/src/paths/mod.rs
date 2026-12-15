@@ -207,7 +207,7 @@ pub const EXEMPT: &[Exempt] = &[
     // The standalone host creates private temporary siblings at run time.
     // Its isolation tests also pass deliberate traversal attempts.
     ("bevy/src/isolation.rs", Some(&[".psiv-tmp", "../escape"])),
-    ("bevy/src/isolation/boundary.rs", Some(&["../escape"])),
+    ("bevy/src/isolation/boundary/tests.rs", Some(&["../escape"])),
     ("bevy/src/capture/tests/paths.rs", Some(&[".psiv-tmp"])),
     ("bevy/tests/capture_cli.rs", Some(&[".psiv-tmp"])),
     ("rust/psiv-gate/tests/worktree.rs", None),
