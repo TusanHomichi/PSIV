@@ -11,7 +11,7 @@ use godot::prelude::*;
 use psiv_data::{GraphicsSettings, ShaderPreset};
 
 use crate::pillarbox::PillarboxMargins;
-use crate::viewport::{BASE_HEIGHT, BASE_WIDTH};
+use psiv_frame::viewport::{BASE_HEIGHT, BASE_WIDTH};
 
 const SHADER_SHARP_BILINEAR: &str = r#"shader_type canvas_item;
 uniform sampler2D screen_tex : hint_screen_texture, filter_nearest;
@@ -326,8 +326,8 @@ impl ICanvasLayer for PostProcessLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::viewport::{ViewportInput, compute_viewport};
     use psiv_data::{AspectMode, ScalingMode};
+    use psiv_frame::viewport::{ViewportInput, compute_viewport};
 
     fn approx(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-4

@@ -8,8 +8,8 @@ use godot::prelude::*;
 use psiv_frame::transitions::{TransitionColor, TransitionGeometry};
 
 use super::battle::{BATTLE_FRAME_HEIGHT, BATTLE_FRAME_WIDTH};
-use super::viewport::MIN_ZOOM;
 use super::{Field, LETTERBOX_BARS};
+use psiv_frame::viewport::MIN_ZOOM;
 
 /// The transition overlay: four rects, made on the first transition.
 pub(crate) const TRANSITION_RECTS: usize = psiv_frame::transitions::WIPE_RECTS;

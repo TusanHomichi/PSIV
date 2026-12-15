@@ -107,6 +107,33 @@ fn sandbox_setup(
 }
 
 #[test]
+fn camp_keeps_the_field_aperture_but_stops_interpolation() {
+    let (_, assets, mut session, _, mut state) = sandbox_setup(true, BTreeMap::new());
+    let _ = state.enter_field(&session);
+    // The entry fade also disables interpolation. Finish it before isolating Camp.
+    for _ in 0..240 {
+        if state.display().transition().is_none() {
+            break;
+        }
+        let _ = state.step(&mut session, Pad::NEUTRAL, &assets);
+    }
+    assert!(state.display().transition().is_none());
+    assert!(state.can_expand_field(&session));
+    assert!(state.can_interpolate_camera(&session));
+    assert!(session.open_camp_menu());
+    let _ = state.step(&mut session, Pad::NEUTRAL, &assets);
+    assert!(session.camp_view().is_some());
+    assert!(state.can_expand_field(&session));
+    assert!(!state.can_interpolate_camera(&session));
+
+    let _ = session.start_title();
+    let _ = state.step(&mut session, Pad::NEUTRAL, &assets);
+    assert!(session.title().is_some());
+    assert!(!state.can_expand_field(&session));
+    assert!(!state.can_interpolate_camera(&session));
+}
+
+#[test]
 fn rejected_battle_start_exposes_the_recovered_field_in_the_same_tick() {
     let (_, assets, mut session, _, mut state) = sandbox_setup(true, BTreeMap::new());
     state.set_stage(Stage::default());

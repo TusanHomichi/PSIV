@@ -39,6 +39,7 @@
 //!   between draws;
 //! - [`sprites`]: which field object the shell draws, with which sheet,
 //!   sequence, frame and screen position;
+//! - [`viewport`] plans field framing, camera interpolation and canvas coverage.
 //! - [`field`]: the field layer, the map's base picture, the field sprites
 //!   whose frame the session or its observed history determines, then the
 //!   priority overlay;
@@ -88,6 +89,7 @@ pub mod surface;
 pub mod text_plane;
 pub mod title;
 pub mod transitions;
+pub mod viewport;
 pub mod window;
 pub mod window_plane;
 

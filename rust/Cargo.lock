@@ -1043,6 +1043,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "kit-oracle",
+ "kit-viewport",
  "psiv-compare",
  "psiv-core",
  "psiv-data",
@@ -1074,7 +1075,6 @@ dependencies = [
  "godot",
  "kit-pack",
  "kit-settings",
- "kit-viewport",
  "kit-watch",
  "memory-stats",
  "notify",
