@@ -65,9 +65,12 @@ input before it saves.
 
 The `dialogue_resume` fixture can write both the isolated post-Igglanova
 save and the seven requests once made by the scene observer. It records
-the viewport and field state at shell ticks 210, 450, 620, 1000, 1500,
-2500 and 3600. The host's retail-pace selector dismisses fully drawn
-pages. The schedule supplies no acknowledgement.
+the viewport and field state just before shell ticks 210, 450, 620,
+1000, 1500, 2500 and 3600. The state labelled T follows completed tick
+T−1. The original observer counted physics callbacks from before field
+startup and took its screenshots after drawing. At 60 fixed frames per
+second these seven labels reproduce its images. The host's retail-pace
+selector dismisses fully drawn pages. The schedule supplies no acknowledgement.
 
 In a fresh development shell with the local pack and the chosen host built,
 define this function. Each invocation generates a new save and a schedule
@@ -79,7 +82,7 @@ umask 077
 mkdir -p build
 export PSIV_RUNTIME_PACK="$(realpath runtime-pack)"
 prepare_dialogue_shots() {
-  work=$(mktemp -d "$PWD/build/dialogue.XXXXXXXX")
+  work=$(mktemp -d "$(realpath build)/dialogue.XXXXXXXX")
   mkdir "$work/input" "$work/shots"
   PSIV_DIALOGUE_SMOKE_SAVE_DIR="$work/input" PSIV_DIALOGUE_SHOTS="$work/shots" \
     python3 tools/heavy_lock.py run --class build -- \
