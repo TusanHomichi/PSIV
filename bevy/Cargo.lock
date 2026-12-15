@@ -4602,6 +4602,7 @@ dependencies = [
 name = "psiv-frame"
 version = "0.1.0"
 dependencies = [
+ "kit-viewport",
  "psiv-core",
  "psiv-data",
  "psiv-pack",

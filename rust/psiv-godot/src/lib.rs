@@ -68,6 +68,7 @@ use psiv_core::StepFrames;
 use psiv_data::GameData;
 use psiv_frame::harness::{BootOptions, BootOutcome, BootSource, HarnessStepper, SlotBootIssue};
 use psiv_frame::presenter::PresentationState;
+use psiv_frame::viewport::SmoothCamera;
 use psiv_runtime::{Pad, Session};
 use psiv_sound::SAMPLE_RATE;
 
@@ -162,7 +163,7 @@ pub(crate) struct Field {
     title_mods: Option<Gd<mod_ui::TitleModsOverlay>>,
     mod_error_screen: Option<Gd<mod_ui::ModErrorScreen>>,
     title_slot_details: Option<title_bridge::TitleSlotDetailPanel>,
-    smooth_camera: smooth_camera::SmoothCamera,
+    smooth_camera: SmoothCamera,
     /// Cinema-mode bars, shown while a scene or battle owns the authentic
     /// 320x224 frame. Four bars are needed in the wide field viewport: the
     /// extra horizontal margins are just as real as the top and bottom ones.
@@ -272,7 +273,7 @@ impl INode2D for Field {
             title_mods: None,
             mod_error_screen: None,
             title_slot_details: None,
-            smooth_camera: smooth_camera::SmoothCamera::default(),
+            smooth_camera: SmoothCamera::default(),
             harness: HarnessStepper::default(),
             retail_pace_logged: false,
             dialogue_pad: Pad::NEUTRAL,

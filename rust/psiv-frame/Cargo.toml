@@ -8,6 +8,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+kit-viewport.workspace = true
 psiv-core.workspace = true
 psiv-data.workspace = true
 psiv-pack.workspace = true
