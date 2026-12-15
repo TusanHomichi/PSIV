@@ -424,7 +424,7 @@ fn parse_chunks(data: &[u8]) -> Result<ParsedChunks<'_>, PngError> {
     let mut plte: &[u8] = b"";
     let mut trns: &[u8] = b"";
     let mut idat_slices = Vec::new();
-    while pos < data.len() {
+    loop {
         if pos + 12 > data.len() {
             return Err(PngError(format!("truncated chunk at byte {pos}")));
         }
@@ -449,7 +449,8 @@ fn parse_chunks(data: &[u8]) -> Result<ParsedChunks<'_>, PngError> {
             b"IDAT" => idat_slices.push((payload_start, payload_end)),
             b"PLTE" => plte = payload,
             b"tRNS" => trns = payload,
-            b"IEND" => break,
+            b"IEND" if payload.is_empty() && pos == data.len() => break,
+            b"IEND" => return Err(PngError("malformed or non-final IEND".into())),
             _ => {}
         }
     }
@@ -826,6 +827,16 @@ mod tests {
         );
         assert!(recolor_indexed(&encode_rgb(1, 1, &[1, 2, 3]).unwrap(), &second).is_err());
         assert!(recolor_indexed(b"not a png", &second).is_err());
+    }
+
+    #[test]
+    fn png_requires_the_empty_end_chunk_after_the_pixels() {
+        let mut png = encode_rgb(1, 1, &[1, 2, 3]).unwrap();
+        assert!(decode(&png).is_ok());
+        png.truncate(png.len() - 12);
+        assert!(decode(&png).is_err());
+        chunk(&mut png, b"IEND", &[0]);
+        assert!(decode(&png).is_err());
     }
 
     #[test]

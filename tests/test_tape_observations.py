@@ -5,6 +5,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from PIL import Image
+
 from tools.tape_observations import load_requests, passed
 
 
@@ -44,10 +46,10 @@ class Observations(unittest.TestCase):
             root = Path(tmp)
             requests = [{"frame": 2, "label": "shot", "capture": True}]
             shot = root / "shot.png"
+            Image.new("RGB", (1280, 800)).save(shot)
             result = {"label": "shot", "frame": 2, "capture": str(shot),
-                      "capture_file_sha256": hashlib.sha256(b"png").hexdigest(),
+                      "capture_file_sha256": hashlib.sha256(shot.read_bytes()).hexdigest(),
                       "state": {"map": 0, "cell": [0, 0]}}
-            shot.write_bytes(b'png')
             self.assertTrue(passed(requests, {"observations": [result]}, root))
             for bad in (None, {}, {"observations": []},
                         {"observations": [dict(result, frame=3)]},
@@ -57,6 +59,8 @@ class Observations(unittest.TestCase):
                         {"observations": [dict(result, label="other")]}):
                 self.assertFalse(passed(requests, bad, root))
             shot.write_bytes(b"corrupt")
+            self.assertFalse(passed(requests, {"observations": [result]}, root))
+            result["capture_file_sha256"] = hashlib.sha256(shot.read_bytes()).hexdigest()
             self.assertFalse(passed(requests, {"observations": [result]}, root))
             shot.unlink()
             self.assertFalse(passed(requests, {"observations": [result]}, root))

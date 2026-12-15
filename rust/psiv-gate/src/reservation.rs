@@ -59,6 +59,7 @@ pub struct Reservation {
 
 enum Client {
     Command,
+    Inherited,
     Grant { gate: bool },
     Gate { full: bool },
     LocalBuild,
@@ -267,6 +268,23 @@ impl Reservation {
         self.files.first()
     }
 
+    /// Verify a worker handoff against the parent's real lock and slot files.
+    /// Never queue for, create or acquire a replacement reservation here.
+    pub fn verify_inherited(path: &Path, request: Request<'_>) -> Result<(), String> {
+        Self::obtain_with_env(
+            path,
+            request,
+            Client::Inherited,
+            &EnvView::PROCESS,
+            Box::new(|| false),
+        )
+        .map(|_| ())
+        .map_err(|error| match error {
+            ObtainError::Refused(message) => message,
+            ObtainError::Cancelled => "cancelled".into(),
+        })
+    }
+
     pub fn obtain_for_grant(path: &Path, request: Request<'_>, gate: bool) -> Result<Self, String> {
         Self::obtain_with_env(
             path,
@@ -352,11 +370,16 @@ impl Reservation {
         let dir = absolute
             .parent()
             .ok_or_else(|| ObtainError::Refused("missing lock directory".into()))?;
-        let verify_nested = matches!(client, Client::Gate { .. } | Client::LocalBuild);
+        let verify_nested = matches!(
+            client,
+            Client::Gate { .. } | Client::LocalBuild | Client::Inherited
+        );
         let path = match resolved(&absolute) {
             Ok(path) => path,
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                if verify_nested && marked_in(&absolute, env) {
+                if matches!(client, Client::Inherited)
+                    || (verify_nested && marked_in(&absolute, env))
+                {
                     absolute
                 } else {
                     fs::create_dir_all(dir)
@@ -451,6 +474,12 @@ impl Reservation {
             Client::Gate { .. } => NativeChannel::GateWaitStdout,
             Client::Grant { gate } => wait::channel_for(gate),
             Client::Command | Client::LocalBuild => wait::channel_for(false),
+            Client::Inherited => {
+                return Err(ObtainError::Refused(format!(
+                    "heavy lock {}: expected a matching {HELD} from an ancestor",
+                    path.display(),
+                )));
+            }
         };
         let runner_wait_dir = env
             .var_os(RUNNER_WAIT_ENV)

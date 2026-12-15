@@ -315,6 +315,21 @@ python3 tools/verify_native_tape.py --tape /path/to/run.tape \
   --out build/native-tape-academy
 ```
 
+For the parallel Rust verifier on Linux, run `psiv-native-verify tape` with
+the same options and a different, fresh `--out` directory. Both commands
+use the same Godot driver. The existing Python launcher remains the entry
+point for route verification. The Rust worker checks its parent's lock
+and uses Linux `/proc` to identify the extension mapped by the replay.
+
+Compare the two receipts by input hashes, gameplay frames, checkpoint
+labels and snapshot hashes, observation states, image hashes and verdict.
+Output paths, elapsed times and the verifier executable differ. The Rust
+worker freezes the checkpoint list in its run directory and verifies each
+reported snapshot against the save it hashed before launch. A passing run
+must account for each requested memory sample through the stop frame and
+produce decodable 1280×800 PNGs for requested captures. An interrupted
+receipt leaves unmeasured hashes null and cannot pass.
+
 The verifier takes one godot-class slot of the repository's heavy-run lock
 itself, so it needs no wrapper; a raw `flock(1)` around it makes it exit 2
 ([heavy-run lock](../DEVELOPMENT.md#heavy-run-lock)).

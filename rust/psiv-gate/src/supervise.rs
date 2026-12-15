@@ -102,6 +102,14 @@ pub fn is_installed() -> bool {
     STOPS.get().is_some()
 }
 
+/// A level-triggered readiness descriptor for callers that need to wait
+/// on I/O and a stop signal together. Read the actual signal with `stopped()`.
+#[must_use]
+pub fn stop_events() -> Option<std::os::fd::BorrowedFd<'static>> {
+    use std::os::fd::AsFd;
+    STOPS.get().map(|stops| stops.ready.0.as_fd())
+}
+
 /// Return the shared cooperative cancellation flag armed by [`install`].
 #[must_use]
 pub fn cancel_flag() -> Option<Arc<AtomicBool>> {

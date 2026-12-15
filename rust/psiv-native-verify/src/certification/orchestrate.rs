@@ -55,11 +55,11 @@ const EXIT_REFUSED: u8 = 2;
 #[cfg(target_os = "linux")]
 const OUTER_FORWARD_GRACE: Duration = Duration::from_secs(8);
 
-pub(super) fn signal_exit_code(signal: u8) -> u8 {
+pub(crate) fn signal_exit_code(signal: u8) -> u8 {
     128u8.saturating_add(signal)
 }
 
-fn install_supervision() -> Result<Option<Arc<AtomicBool>>, String> {
+pub(crate) fn install_supervision() -> Result<Option<Arc<AtomicBool>>, String> {
     #[cfg(target_os = "linux")]
     {
         psiv_gate::supervise::install()
@@ -72,7 +72,7 @@ fn install_supervision() -> Result<Option<Arc<AtomicBool>>, String> {
     }
 }
 
-pub(super) fn stopped_signal() -> Option<u8> {
+pub(crate) fn stopped_signal() -> Option<u8> {
     #[cfg(target_os = "linux")]
     {
         psiv_gate::supervise::stopped().ok().flatten()
@@ -83,7 +83,7 @@ pub(super) fn stopped_signal() -> Option<u8> {
     }
 }
 
-fn format_stop_signal(signal: u8) -> String {
+pub(crate) fn format_stop_signal(signal: u8) -> String {
     #[cfg(target_os = "linux")]
     {
         psiv_gate::supervise::format_stop_reason(signal)
@@ -94,7 +94,7 @@ fn format_stop_signal(signal: u8) -> String {
     }
 }
 
-fn reap_descendants() {
+pub(crate) fn reap_descendants() {
     #[cfg(target_os = "linux")]
     {
         if psiv_gate::supervise::is_installed() {
@@ -147,18 +147,18 @@ pub enum HandoffMode {
     Spawn,
 }
 
-struct RunRootGuard<'a> {
+pub(crate) struct RunRootGuard<'a> {
     run_root: Option<&'a RunRoot>,
 }
 
 impl<'a> RunRootGuard<'a> {
-    fn new(run_root: &'a RunRoot) -> Self {
+    pub(crate) fn new(run_root: &'a RunRoot) -> Self {
         Self {
             run_root: Some(run_root),
         }
     }
 
-    fn release_now(mut self) -> Result<(), String> {
+    pub(crate) fn release_now(mut self) -> Result<(), String> {
         if let Some(run_root) = self.run_root.take() {
             run_root.release().map_err(String::from)?;
         }
@@ -301,7 +301,7 @@ fn absolutize_args(args: &CertifyArgs) -> Result<CertifyArgs, String> {
 // Keep OS-native executable discovery separate from the string launch
 // manifest. An unrelated non-UTF-8 environment entry must not panic the CLI.
 // Refuse unrepresentable overrides instead of silently bypassing their policy.
-fn capture_environment() -> Result<BTreeMap<String, String>, String> {
+pub(crate) fn capture_environment() -> Result<BTreeMap<String, String>, String> {
     let mut env = BTreeMap::new();
     for (name, value) in std::env::vars_os() {
         let Ok(name) = name.into_string() else {

@@ -21,7 +21,9 @@ pub mod identity;
 pub mod memory_verdict;
 pub mod native_rss;
 pub mod order;
+mod output;
 pub mod run_root;
+pub mod tape;
 pub mod zema;
 
 /// Run a serial Git or lock query before starting any capture workers. The
@@ -523,6 +525,37 @@ pub fn requests(input: &Value, tape_sha256: Option<&str>) -> Result<Value> {
     Ok(entries.clone())
 }
 
+/// Validate the same bytes whose digest is recorded by the native driver.
+/// Symlinks and partial or resized viewport images are not captured evidence.
+fn viewport_png(path: &Path) -> Result<Vec<u8>> {
+    let read = |error: std::io::Error| format!("{}: {error}", path.display());
+    require(
+        std::fs::symlink_metadata(path).map_err(read)?.is_file(),
+        "not a regular capture file",
+    )?;
+    let bytes = std::fs::read(path).map_err(read)?;
+    // Validate the declared size before allocating the decoded pixel buffer.
+    // The full decode must still reject short streams and invalid palette indices.
+    let header = psiv_pack::png::parse_header(&bytes)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    require(
+        (header.width, header.height) == (1280, 800),
+        "expected a 1280x800 capture",
+    )?;
+    psiv_compare::read_rgb(&bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok(bytes)
+}
+
+/// Godot serializes the playback state through JSON twice. A whole
+/// floating-point value can therefore name a cell as well as an integer.
+fn position(state: &Value) -> Option<(u16, [u16; 2])> {
+    let coordinate = |n: &Value| u16::try_from(native_rss::json_int_or_whole_float(n)?).ok();
+    let [x, y] = state["cell"].as_array()?.as_slice() else {
+        return None;
+    };
+    Some((coordinate(&state["map"])?, [coordinate(x)?, coordinate(y)?]))
+}
+
 /// A successful process cannot hide an omitted, misaddressed or changed product.
 pub fn receipt(wanted: &Value, report: &Value, directory: &Path) -> Result<()> {
     let rows = array(wanted)?;
@@ -539,12 +572,9 @@ pub fn receipt(wanted: &Value, report: &Value, directory: &Path) -> Result<()> {
                 && got["frame"] == want["frame"],
             "observation result label/frame mismatch",
         )?;
-        let state = got["state"]
-            .as_object()
-            .ok_or("missing observation state")?;
         require(
-            state.contains_key("map") && state.contains_key("cell"),
-            "missing observation map/cell",
+            position(&got["state"]).is_some(),
+            "missing or invalid observation map/cell",
         )?;
         if want["capture"].as_bool() == Some(true) {
             let path = directory.join(format!("{}.png", want["label"].as_str().unwrap()));
@@ -554,10 +584,9 @@ pub fn receipt(wanted: &Value, report: &Value, directory: &Path) -> Result<()> {
                 got["capture"].as_str() == Some(expected),
                 "capture path mismatch",
             )?;
-            let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let bytes = viewport_png(&path)?;
             require(
-                !bytes.is_empty()
-                    && got["capture_file_sha256"].as_str() == Some(sha256(&bytes).as_str()),
+                got["capture_file_sha256"].as_str() == Some(sha256(&bytes).as_str()),
                 "capture file SHA-256 mismatch",
             )?;
         }

@@ -53,12 +53,38 @@ fn schema_and_pinned_identity_reject_ambiguous_addresses() {
 }
 
 #[test]
+fn capture_dimensions_are_checked_before_allocating_pixels() {
+    let root = psiv_testkit::scratch_dir("viewport-header");
+    let path = root.join("shot.png");
+    let mut image = psiv_pack::png::encode_rgb(1, 1, &[0; 3]).unwrap();
+    // Two valid IHDRs with a one-pixel IDAT. The first would reserve more
+    // than isize::MAX bytes on a 64-bit machine. The second requires decode.
+    for (width, height, crc) in [
+        (i32::MAX as u32, i32::MAX as u32, 0x9bab_9c31_u32),
+        (1280, 800, 0xf3fa_58ac),
+    ] {
+        image[16..20].copy_from_slice(&width.to_be_bytes());
+        image[20..24].copy_from_slice(&height.to_be_bytes());
+        image[29..33].copy_from_slice(&crc.to_be_bytes());
+        std::fs::write(&path, &image).unwrap();
+        let error = viewport_png(&path).unwrap_err();
+        if width == 1280 {
+            assert!(error.contains("IDAT"), "{error}");
+        } else if usize::BITS == 64 {
+            assert!(error.contains("1280x800"), "{error}");
+        }
+    }
+}
+
+#[test]
 fn receipts_require_exact_frames_complete_state_and_unchanged_capture_bytes() {
     let root = psiv_testkit::scratch_dir("native-verify");
     let path = root.join("shot.png");
-    std::fs::write(&path, b"png").unwrap();
+    let mut pixels = vec![0; 1280 * 800 * 3];
+    let png = psiv_pack::png::encode_rgb(1280, 800, &pixels).unwrap();
+    std::fs::write(&path, &png).unwrap();
     let wants = json!([{"label":"shot","frame":2,"capture":true}]);
-    let row = json!({"label":"shot","frame":2,"state":{"map":0,"cell":[0,0]},"capture":path,"capture_file_sha256":sha256(b"png")});
+    let row = json!({"label":"shot","frame":2,"state":{"map":0,"cell":[0,0]},"capture":path,"capture_file_sha256":sha256(&png)});
     let report = json!({"observations":[row]});
     assert!(receipt(&wants, &report, &root).is_ok());
     for bad in [Value::Null, json!({}), json!({"observations":[]})] {
@@ -76,7 +102,16 @@ fn receipts_require_exact_frames_complete_state_and_unchanged_capture_bytes() {
         bad["observations"][0][key] = value;
         assert!(receipt(&wants, &bad, &root).is_err());
     }
-    std::fs::write(&path, b"changed").unwrap();
+    // A decodable image that no longer matches the original hash must fail.
+    pixels[0] ^= 1;
+    let changed = psiv_pack::png::encode_rgb(1280, 800, &pixels).unwrap();
+    std::fs::write(&path, changed).unwrap();
+    assert!(receipt(&wants, &report, &root).is_err());
+    // Matching the supplied digest is insufficient for invalid image data.
+    std::fs::write(&path, b"png").unwrap();
+    let mut malformed = report.clone();
+    malformed["observations"][0]["capture_file_sha256"] = json!(sha256(b"png"));
+    assert!(receipt(&wants, &malformed, &root).is_err());
     assert!(receipt(&wants, &report, &root).is_err());
     std::fs::remove_file(&path).unwrap();
     assert!(receipt(&wants, &report, &root).is_err());

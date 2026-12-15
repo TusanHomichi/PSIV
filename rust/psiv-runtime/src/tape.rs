@@ -43,6 +43,15 @@ pub enum TapeStart {
     },
 }
 
+/// The start and exact length of a tape after validating all pad runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TapeMetadata {
+    /// Where frame 0 starts.
+    pub start: TapeStart,
+    /// Sum of all recorded pad counts.
+    pub frames: usize,
+}
+
 /// A recorded run's pads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tape {
@@ -111,15 +120,42 @@ impl Tape {
     /// [`TapeError`] for a wrong magic, a bad header line, a malformed run or
     /// a frame count that does not match the runs.
     pub fn parse(text: &str) -> Result<Tape, TapeError> {
+        let mut pads = Vec::new();
+        let metadata = Self::visit_runs(text, |byte, count| {
+            pads.try_reserve(count)
+                .map_err(|error| TapeError(format!("cannot allocate pads: {error}")))?;
+            pads.extend(std::iter::repeat_n(byte, count));
+            Ok(())
+        })?;
+        Ok(Tape {
+            start: metadata.start,
+            pads,
+        })
+    }
+
+    /// Check the full tape in constant space, without expanding repeated pads.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same format errors as [`Self::parse`].
+    pub fn metadata(text: &str) -> Result<TapeMetadata, TapeError> {
+        Self::visit_runs(text, |_, _| Ok(()))
+    }
+
+    fn visit_runs(
+        text: &str,
+        mut visit: impl FnMut(u8, usize) -> Result<(), TapeError>,
+    ) -> Result<TapeMetadata, TapeError> {
         let mut lines = text.lines();
         let bad = |what: &str| TapeError(what.to_owned());
         if lines.next() != Some("psiv-tape 1") {
             return Err(bad("first line is not `psiv-tape 1`"));
         }
         let start_line = lines.next().ok_or_else(|| bad("missing start line"))?;
-        let start = match start_line.split_whitespace().collect::<Vec<_>>().as_slice() {
-            ["start", "new-game"] => TapeStart::NewGame,
-            ["start", "save", hash] => TapeStart::Save {
+        let mut fields = start_line.split_whitespace();
+        let start = match (fields.next(), fields.next(), fields.next(), fields.next()) {
+            (Some("start"), Some("new-game"), None, None) => TapeStart::NewGame,
+            (Some("start"), Some("save"), Some(hash), None) => TapeStart::Save {
                 hash: u64::from_str_radix(hash, 16).map_err(|_| bad("bad save hash"))?,
             },
             _ => return Err(bad("bad start line")),
@@ -132,26 +168,29 @@ impl Tape {
         if lines.next() != Some("pads") {
             return Err(bad("missing `pads` line"));
         }
-        // Do not reserve an untrusted header's count before checking its runs.
-        let mut pads = Vec::new();
+        // The player addresses a single contiguous slice of pad bytes.
+        if frames > isize::MAX as usize {
+            return Err(bad("frame count exceeds an addressable pad slice"));
+        }
+        let mut held = 0;
         for line in lines {
             let (byte, count) = line
                 .split_once(' ')
                 .ok_or_else(|| bad("run line is not `<hex> <count>`"))?;
             let byte = u8::from_str_radix(byte, 16).map_err(|_| bad("bad pad byte"))?;
             let count: usize = count.parse().map_err(|_| bad("bad run count"))?;
-            if count == 0 || count > frames.saturating_sub(pads.len()) {
+            if count == 0 || count > frames - held {
                 return Err(bad("run count exceeds frames or is zero"));
             }
-            pads.extend(std::iter::repeat_n(byte, count));
+            held += count;
+            visit(byte, count)?;
         }
-        if pads.len() != frames {
+        if held != frames {
             return Err(TapeError(format!(
-                "header says {frames} frames, the runs hold {}",
-                pads.len()
+                "header says {frames} frames, the runs hold {held}"
             )));
         }
-        Ok(Tape { start, pads })
+        Ok(TapeMetadata { start, frames })
     }
 }
 
@@ -185,6 +224,39 @@ mod tests {
         assert!(Tape::parse(&text.replace("01 2", "01 0")).is_err());
         assert!(Tape::parse(&text.replace("frames 3", "frames 18446744073709551615")).is_err());
         assert!(Tape::parse("").is_err());
+    }
+
+    #[test]
+    fn metadata_validates_every_run_without_expanding_pads() {
+        let max = isize::MAX as usize;
+        let tape = |frames, count| {
+            format!("psiv-tape 1\nstart save 2a\nframes {frames}\npads\n80 {count}\n")
+        };
+        assert_eq!(
+            Tape::metadata(&tape(max, max)),
+            Ok(TapeMetadata {
+                start: TapeStart::Save { hash: 42 },
+                frames: max
+            }),
+        );
+        let impossible = tape(usize::MAX, usize::MAX);
+        for malformed in [
+            impossible,
+            tape(20, 19),
+            tape(19, 20),
+            tape(20, 0),
+            tape(1, 1) + "00 1\n",
+            tape(1, 1).replace("80", "zz"),
+        ] {
+            assert!(Tape::metadata(&malformed).is_err());
+            assert!(Tape::parse(&malformed).is_err());
+        }
+        assert_eq!(
+            Tape::metadata(&Tape::new(TapeStart::NewGame).render())
+                .unwrap()
+                .frames,
+            0
+        );
     }
 
     #[test]
