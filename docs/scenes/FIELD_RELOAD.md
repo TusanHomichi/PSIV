@@ -55,7 +55,7 @@ so they differ per map: **34 to 92 rows** across the pack's 361 maps. They are m
 modelled.
 
 **Method.** `oracle/reload_frames.py` runs the oracle host over tape 35's field
-prefix (the fixture `tools/certify.py` `TAPE_35` pins). Frame 7000 loads the map
+prefix (`TAPE_35` in the [certification recipes](../../rust/psiv-native-verify/src/certification/recipes.rs)). Frame 7000 loads the map
 (mode 8); frame 7200 puts the field in Events with `Event_Index = $8000`, whose
 `Event_NoEvent` is an immediate return with zero in `d0` (`CutscenePtrs[0]`,
 `:120764`; `:144598`). The rows the log spends in game mode 8 from frame 7200

@@ -68,7 +68,10 @@ fn setup_fake_godot(dir: &Path, script_body: &str) -> GodotExecutable {
     let version_file = dir.join(VERSION_FILE);
     fs::write(&version_file, "4.7.1\n").expect("write .godot-version");
     let godot_bin = dir.join("bin/fake-godot");
-    write_executable(&godot_bin, script_body);
+    let body = script_body
+        .replace("@INDEX@", psiv_native_verify::run_root::EXTENSION_INDEX)
+        .replace("@ENTRY@", psiv_native_verify::run_root::EXTENSION_ENTRY);
+    write_executable(&godot_bin, &body);
     let env = GodotEnv::new().with_godot(godot_bin.to_string_lossy().as_ref());
     resolve(&env, &version_file).expect("resolve synthetic Godot via real version probe")
 }
@@ -92,6 +95,9 @@ if [ "${1:-}" = "--version" ]; then
   echo "4.7.1.stable.official.synthetic"
   exit 0
 fi
+
+# The shipped client discovers its extension in this project, not the checkout.
+[ -f "@INDEX@" ] && grep -Fxq "@ENTRY@" "@INDEX@" || exit 47
 
 godot_log=""
 prev=""
@@ -346,6 +352,40 @@ fn end_to_end_execution_groups_shared_envs_checks_regions_and_neutralizes_env() 
     assert_eq!(entries[0]["tick"], 50);
     assert_eq!(entries[1]["tick"], 120);
 
+    run_root.release().unwrap();
+}
+
+#[test]
+fn each_capture_needs_a_prepared_project_at_launch() {
+    let checkout = Checkout::new("certify-project");
+    let run_root = setup_run_root(&checkout, 1);
+    let godot = setup_fake_godot(&checkout.dir, FAKE_GODOT_SCRIPT);
+    let flags = CertifyFlags::bundled().unwrap();
+    let plan = CertificationPlan::for_selection(&["title"]).unwrap();
+    let env = env_of(&[("FAKE_GODOT_MODE", "skip-shots")]);
+    let launch = |name| {
+        capture_launch_group(&LaunchRequest {
+            group: &plan.groups[0],
+            run_root: &run_root,
+            godot: &godot,
+            flags: &flags,
+            receipt: &checkout.dir.join(name),
+            display: ":9",
+            project: run_root.project(),
+            inherited_env: &env,
+            timeout: LaunchTimeout::ScaledInProcess,
+        })
+        .unwrap()
+        .godot_exit
+    };
+    assert_eq!(launch("prepared"), 0);
+    fs::remove_file(
+        run_root
+            .project()
+            .join(psiv_native_verify::run_root::EXTENSION_INDEX),
+    )
+    .unwrap();
+    assert_eq!(launch("unprepared"), 47);
     run_root.release().unwrap();
 }
 

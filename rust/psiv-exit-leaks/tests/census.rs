@@ -65,21 +65,11 @@ fn every_tool_that_runs_godot_checks_its_exit() {
 }
 
 #[test]
-fn the_census_sees_the_verifiers() {
-    // The remaining Python driver still needs the binary check.
-    let names = tools();
-    let name = "tools/certify.py";
-    assert!(names.iter().any(|n| n == name), "{name} not found");
-    let text = fs::read_to_string(root().join(name)).unwrap();
-    assert!(calls(&text, "godot_command("), "{name}");
-    assert!(calls(&text, "logged_exit_leaks("), "{name}");
-}
-
-#[test]
 fn rust_drivers_build_the_godot_command_and_scan_its_logs() {
     // The Rust command tests also inject leaks through real subprocess logs.
     let verifier = root().join("rust/psiv-native-verify/src");
     for (builder, runner) in [
+        ("certification/runner.rs", "certification/execute.rs"),
         ("ending/runner.rs", "ending/runner.rs"),
         ("flash_attack/runner.rs", "flash_attack/runner.rs"),
         ("tape/env.rs", "tape/runner.rs"),

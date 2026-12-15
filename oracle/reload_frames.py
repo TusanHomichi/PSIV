@@ -8,7 +8,7 @@
 `bset #2, Map_Load_Flags` and `GameMode_LoadFieldMap` (mode 8). The frames that
 mode spends - object-less map load, `Pal_FadeIn` - are CPU/decompression work,
 so they differ per map. This runs the oracle host over tape 35's field prefix
-(the same fixture `tools/certify.py` TAPE_35 pins): frame 7000 loads the map
+(the same tape as the ship-menu certification pair): frame 7000 loads the map
 (mode 8), frame 7200 puts the field in Events with `Event_Index = $8000`
 (`Event_NoEvent`, an immediate zero return), and the rows the log spends in
 mode 8 are the reload. Two states are measured per map:
@@ -40,8 +40,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
-from tools import oracle_host
-from tools.certify import ROM, TAPE_35
+from tools import native_verifier, oracle_host
 
 ROOT = Path(__file__).resolve().parent.parent
 PACK = ROOT / "runtime-pack"
@@ -63,9 +62,17 @@ ORGANIC_MUSIC_TAKEN = {0x14: 55, 0x18D: 52, 0xBF: 42}
 MODE_LOAD_FIELD_MAP = 8
 
 
+@lru_cache(maxsize=1)
+def ship_inputs() -> tuple[str, str]:
+    """Share one plan lookup across the reload measurement workers."""
+    rom, recipes = native_verifier.certification_recipes("ship-menu")
+    return rom, recipes["ship-menu"]["tape"]
+
+
 def reload_tape(directory: Path) -> Path:
     """Tape 35 without its closing Speak and flight, plus idle frames."""
-    lines = (ROOT / TAPE_35["tape"]).read_text().splitlines()
+    _, source_tape = ship_inputs()
+    lines = (ROOT / source_tape).read_text().splitlines()
     kept = [line for line in lines if line.strip() and not line.startswith("#")]
     kept = kept[:-TAPE_TAIL_LINES]
     kept.append(f"{EXTRA_FRAMES} . after")
@@ -136,14 +143,15 @@ def run_one(map_id: int, saved: int, tape: Path, out: Path, bits: int = 0,
         patches += [f"{LOAD_FRAME}:FFFFF406:{at[0] * 16:04X}", f"{LOAD_FRAME}:FFFFF408:{at[1] * 16:04X}"]
     if bits:
         patches.append(f"{CUTSCENE_FRAME - 1}:FFFFEC4E:{bits:02X}")
+    rom, _ = ship_inputs()
     command = [
         str(oracle_host.ensure().path),
-        "--core", CORE, "--rom", ROM, "--map", "oracle/ram_map.tsv",
+        "--core", CORE, "--rom", rom, "--map", "oracle/ram_map.tsv",
         "--tape", str(retained_tape), "--groups", "core", "--out", str(log),
     ]
     for patch in patches:
         command += ["--ram-patch", patch]
-    inputs = {"rom": ROOT / ROM, "core": ROOT / CORE,
+    inputs = {"rom": ROOT / rom, "core": ROOT / CORE,
               "pack_manifest": PACK / "manifest.json", "tape": retained_tape,
               "ram_map": ROOT / "oracle/ram_map.tsv", "host": Path(command[0])}
     hashes = {name: input_sha256(path) for name, path in inputs.items()}
@@ -278,6 +286,7 @@ def main(argv=None) -> int:
         maps = [int(m, 0) for m in args.maps]
     else:
         maps = pack_maps()
+    _, source_tape = ship_inputs()
     args.out.mkdir(parents=True, exist_ok=True)
     tape = reload_tape(args.out)
     results, failures = [], []
@@ -299,7 +308,7 @@ def main(argv=None) -> int:
     }
     receipt = {
         "host_build_id": oracle_host.ensure().build_id,
-        "tape": TAPE_35["tape"],
+        "tape": source_tape,
         **merged,
     }
     table_path.write_text(json.dumps(receipt, indent=2) + "\n")

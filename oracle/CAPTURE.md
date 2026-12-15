@@ -33,8 +33,10 @@ timing model these observations support, see
 the panel loads in certify's tape-46 Eclipse Torch and tape-43 Rykros
 fixtures, plus the Torch's standalone `$1D712C` art load. Add `--scenes 46 43
 38` to include the ending's inline dialogue panels. The output directory must
-be new. The fixtures and their RAM patches come from `tools/certify.py`; these
-are explicit scene fixtures, not connected campaign-route evidence.
+be new. The `certification-plan` request to `psiv-native-verify` provides the
+scene fixtures and their RAM patches from the
+[certification recipes](../rust/psiv-native-verify/src/certification/recipes.rs).
+These fixtures measure scene loads independently of the campaign route.
 
 The Rust `psiv-scene-loads` tool checks the full US ROM identity and the nine
 routine windows by SHA-256; no instruction bytes are stored in source. The

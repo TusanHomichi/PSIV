@@ -239,10 +239,11 @@ leave the native eight frames early. The
 [instruction trace](../../oracle/CAPTURE.md#scene-load-measurements) separates
 those routine boundaries rather than charging all eight to Nemesis.
 
-Run every pair with `python3 tools/certify.py` (it rebuilds the debug extension
-first); it pins each pair's clone tick and oracle-frame hash and writes a receipt
-under `build/certify/`. The oracle frames regenerate from their tapes and are
-hash-checked: `oracle/frames/opening/frame_4000.png` and `frame_5200.png` come
+Run every pair with `python3 tools/certify.py`. The launcher runs
+`psiv-native-verify certify`, which rebuilds the debug extension and writes
+a receipt under `build/certify/`. The [certification plan](../../rust/psiv-native-verify/src/certification/plan.rs)
+pins each pair's clone tick and oracle-frame hash. The [certification recipes](../../rust/psiv-native-verify/src/certification/recipes.rs)
+specify the tapes and patches for missing oracle frames. For example, `oracle/frames/opening/frame_4000.png` and `frame_5200.png` come
 from `oracle/tapes/27_opening_scene_presentation.tape` (`--dump-frames
 4000,5200`; tape 01 yields byte-identical frames), and certify's `TAPE_27`
 recipe rebuilds both.
@@ -284,7 +285,7 @@ recipe rebuilds both.
 
 ### Capture doctrine
 
-`tools/certify.py` starts one X server per worker, `Xvfb -displayfd <fd> -screen
+`psiv-native-verify certify` starts one X server per Godot worker, `Xvfb -displayfd <fd> -screen
 0 640x480x24 -nolisten tcp`, and runs each launch as `DISPLAY=:<n>
 LIBGL_ALWAYS_SOFTWARE=1 … --display-driver x11 --rendering-method
 gl_compatibility --rendering-driver opengl3 --audio-driver Dummy --fixed-fps

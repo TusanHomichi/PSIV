@@ -125,7 +125,7 @@ class MethodCase(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, b"host output")
 
             with (patch.object(reload_frames, "ROOT", root),
-                  patch.object(reload_frames, "ROM", "rom"),
+                  patch.object(reload_frames, "ship_inputs", return_value=("rom", "source.tape")),
                   patch.object(reload_frames, "CORE", "core"),
                   patch.object(reload_frames, "PACK", root),
                   patch.object(

@@ -361,11 +361,9 @@
           python3 -m unittest "''${modules[@]}"
           touch $out
         '';
-        # The certify pair table's tests (every tests/test_certify*.py),
-        # which read the tracked recipes and tapes and need no local inputs.
-        # They run here so a PR that adds or changes a certified pair can
-        # show its test edit fails on its base (burrow's negative), which a
-        # suite no check runs can't. Found by name, like gate-tests.
+        # Exercise the public launcher, compiled input identity and the plan
+        # consumed by the oracle tools. The Rust suite checks the pair table,
+        # regeneration recipes and scheduling rules without local inputs.
         certify-tests = pkgs.runCommand "psiv-certify-tests" {
           passthru.testFiles = [ "tests/test_certify*.py" ];
           nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];

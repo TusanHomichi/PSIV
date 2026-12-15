@@ -3,7 +3,7 @@
 Decoded 2026-10-02 against the retail cartridge for issues #51, #52 and #64.
 Every value cites a routine in `reference/ps4disasm/ps4.asm` (retail `loc_`
 addresses, per [BATTLE_GEOMETRY.md](BATTLE_GEOMETRY.md)) and the oracle frame it
-was read from. Five new pairs in `tools/certify.py` hold the result at
+was read from. Five pairs in the [certification plan](../../rust/psiv-native-verify/src/certification/plan.rs) hold the result at
 `rmse=0.000000`; the mid-round attack (#52) is described separately, see
 [Mid-round attack](#mid-round-attack-52).
 
@@ -383,7 +383,7 @@ carries the position and the battle view's `EnemyStatus` the enemy id and
 position; the shell rebuilds slot 1 with the MetaSlug art, palette, overlay
 clock and damage column exactly as a formation builds them. Receipt: tape 33
 (`oracle/tapes/33_zol_fusion_metaslug.tape`, formation `$D2` forced with the
-three patches in `tools/certify.py`'s `TAPE_33`), frame 25560, options back
+three patches in `TAPE_33` from the [certification recipes](../../rust/psiv-native-verify/src/certification/recipes.rs)), frame 25560, options back
 over the MetaSlug. The party defends in the clone's round; the slugs' turn is
 Fusion whatever it rolls. The two pieces sliding together and growing
 (`BattleObj_Fusion`, `ps4.asm:35675`) are drawn frame for frame

@@ -333,9 +333,11 @@ class OnePlace(unittest.TestCase):
         for name in self.QUICK_STARTS:
             with self.subTest(name=name):
                 self.assertTrue(markdown_prepares((ROOT / name).read_text()), name)
-        for name in self.PYTHON_LAUNCHERS:
+        for name in self.VERIFIER_LAUNCHERS:
             with self.subTest(name=name):
-                self.assertTrue(python_prepares((ROOT / name).read_text()), name)
+                # Project creation belongs to the Rust commands. A return
+                # to building a separate Python run root is a regression.
+                self.assertFalse(python_prepares((ROOT / name).read_text()), name)
 
     def test_negative_control_a_prepare_that_never_runs(self):
         """A commented-out, quoted or here-document prepare is text, not a
@@ -352,18 +354,12 @@ class OnePlace(unittest.TestCase):
             with self.subTest(name=name):
                 text = re.sub(r"(?m)^python3 tools/godot\.py prepare\n", "", (ROOT / name).read_text())
                 self.assertFalse(markdown_prepares(text + "\nRun `python3 tools/godot.py prepare` first.\n"))
-        for name in self.PYTHON_LAUNCHERS:
-            with self.subTest(name=name):
-                tree = ast.parse((ROOT / name).read_text())
-                # Keep the unrelated helpers and the real import. Replace
-                # only the direct builder call in each launcher.
-                calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
-                         and isinstance(node.func, ast.Name) and node.func.id == "create_run_root"]
-                self.assertTrue(calls)
-                for call in calls:
-                    call.func.id = "unprepared_copy"
-                changed = ast.unparse(tree)
-                self.assertFalse(python_prepares(changed + "\n# create_run_root(receipt)\n"))
+        # This is the original Python call site. A name in a comment or
+        # a call to another helper must not count as project preparation.
+        source = "from tools.godot import create_run_root\ncreate_run_root(receipt)\n"
+        self.assertTrue(python_prepares(source))
+        changed = source.replace("create_run_root(receipt)", "unprepared_copy(receipt)")
+        self.assertFalse(python_prepares(changed + "# create_run_root(receipt)\n"))
 
     def test_only_the_project_builder_prepares_godot(self):
         for source in ("from tools.godot import prepare as prepare_godot\nprepare_godot(root)",
@@ -381,7 +377,11 @@ class OnePlace(unittest.TestCase):
 
     SHELL_LAUNCHERS = ("godot/run.sh",)
     QUICK_STARTS = ("README.md", "docs/DEVELOPMENT.md", "docs/MODDING.md")
-    PYTHON_LAUNCHERS = ("tools/certify.py",)
+    VERIFIER_LAUNCHERS = (
+        "tools/certify.py", "tools/verify_native_tape.py", "tools/verify_native_route.py",
+        "tools/verify_native_flash_attack.py", "tools/verify_ending_staff.py",
+        "tools/verify_ending_credits.py",
+    )
 
     def test_the_shell_launchers_pass_shellcheck(self):
         if shutil.which("shellcheck") is None:

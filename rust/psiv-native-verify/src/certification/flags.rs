@@ -1,8 +1,7 @@
 //! Static capture flags and timing/environment constants for certification.
 //!
 //! `xvfb_args` and `godot_flags` come straight from `tools/certify_flags.json`
-//! so the Rust certification plan, `tools/certify.py`, and `flake.nix` share a
-//! single source of truth with no duplicated flag lists.
+//! so the certification plan and `flake.nix` use the same flags.
 
 use serde_json::{Value, json};
 

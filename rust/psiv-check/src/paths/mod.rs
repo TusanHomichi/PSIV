@@ -318,7 +318,6 @@ pub const EXEMPT: &[Exempt] = &[
         Some(&["res://stub_field.gd", "stub_field.gd"]),
     ),
     // Scripts and test modules the test writes and names in captured output.
-    ("tests/test_certify.py", Some(&["fake_xvfb.py"])),
     // The test rejects this chapter ID before resolving any save path.
     (
         "rust/psiv-native-verify/tests/route_command/unit_and_receipts.rs",

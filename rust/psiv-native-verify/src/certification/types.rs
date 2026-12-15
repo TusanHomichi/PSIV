@@ -321,7 +321,7 @@ impl Recipe<'_> {
         Ok(args)
     }
 
-    /// Serialize to the canonical JSON recipe shape matching `tools/certify.py`.
+    /// Serialize a recipe for the `certification-plan` request.
     #[must_use]
     pub fn to_json(&self) -> Value {
         let mut object = Map::new();

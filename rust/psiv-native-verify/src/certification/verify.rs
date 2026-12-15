@@ -212,7 +212,7 @@ impl PairVerdict {
     }
 }
 
-/// Evaluate a pair's certification verdict according to `tools/certify.py` rules:
+/// Evaluate a pair's certification verdict.
 ///
 /// - Any oracle preparation error fails the pair.
 /// - A missing capture entry after preparation means interruption before capture finished.

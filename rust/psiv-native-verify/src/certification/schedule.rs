@@ -160,7 +160,7 @@ impl LaunchGroup {
         Ok(args)
     }
 
-    /// Timeout prefix arguments (`["timeout", "<N>s"]`) matching `tools/certify.py`.
+    /// Timeout prefix arguments (`["timeout", "<N>s"]`).
     #[must_use]
     pub fn timeout_prefix(&self) -> [String; 2] {
         ["timeout".to_owned(), format!("{}s", self.timeout_s())]
@@ -321,7 +321,7 @@ pub fn worker_count(
 }
 
 /// Effective worker count once heavy-lock slots are held and per-worker Godot
-/// projects have been prepared (`tools/certify.py` & `tools/certify_workers.py`).
+/// projects have been prepared.
 pub fn resolve_held_workers(
     planned_jobs: usize,
     launches: usize,

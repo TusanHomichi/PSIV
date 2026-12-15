@@ -5,8 +5,7 @@
 //! This module owns the checked static data, deterministic scheduling/verdict
 //! rules, composable execution layer (oracle preparation, Xvfb/configured
 //! displays, isolated Godot launches, worker pool, PNG comparison, and
-//! exit-leak scanning), and `psiv-native-verify certify` CLI orchestration
-//! ported from `tools/certify.py` and `tools/certify_workers.py`.
+//! exit-leak scanning), and the `psiv-native-verify certify` command.
 
 pub mod admission;
 pub mod bevy;

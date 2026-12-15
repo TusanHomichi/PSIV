@@ -1,9 +1,7 @@
 //! Git provenance, UTC receipt stamping, and atomic `certify.json` receipt
 //! publication (`#887`).
 //!
-//! Mirrors the exact JSON schema and path-formatting semantics of
-//! `tools/certify.py` and `tools/native_verifier.py` (`git_info`, `utc_stamp`,
-//! `display_path`, `receipt_dir`).
+//! The verifier commands share this receipt layout and path formatting.
 
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
@@ -200,7 +198,7 @@ pub struct CertifyReceipt {
 }
 
 impl CertifyReceipt {
-    /// Encode to the canonical JSON object shape written to `certify.json`.
+    /// Encode the public certification receipt.
     pub fn to_json(&self) -> Result<Value, String> {
         if !self.oracle_s.is_finite() || self.oracle_s < 0.0 {
             return Err(format!("non-finite oracle_s: {}", self.oracle_s));
