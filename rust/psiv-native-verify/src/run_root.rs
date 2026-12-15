@@ -24,7 +24,7 @@ pub use cleanup::remove_run_root;
 pub use create::{create_run_root, create_run_root_with_hooks};
 pub use git_files::repo_godot_files;
 pub use prepare::{prepare, prepared};
-pub(crate) use snapshot::open_input;
+pub(crate) use snapshot::{open_input, read_regular_input};
 pub use snapshot::{sha256_file, snapshot_file, snapshot_tree, snapshot_tree_with_linker};
 
 /// Relative path of Godot's GDExtension index inside a project directory.

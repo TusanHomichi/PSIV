@@ -332,3 +332,52 @@ esac
     }
     run_root.release().unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_comparison_replacing_an_image_with_a_pipe_cannot_block_revalidation() {
+    const CHILD: &str = "PSIV_COMPARE_FIFO_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .env(CHILD,"1")
+            .args(["--exact","execution::comparison::a_comparison_replacing_an_image_with_a_pipe_cannot_block_revalidation"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn().unwrap();
+        let output = crate::signal_helpers::wait_child_output(child);
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+        return;
+    }
+    use std::os::unix::fs::FileTypeExt;
+    let checkout = Checkout::new("certify-fifo-compare");
+    let shot = checkout.dir.join("shot.png");
+    let oracle = checkout.dir.join("frame.png");
+    let image = solid_retail_png([24, 58, 12]);
+    let helper = checkout.dir.join("bin/compare");
+    for (argument, path) in [(1, &shot), (2, &oracle)] {
+        fs::write(&shot, &image).unwrap();
+        fs::write(&oracle, &image).unwrap();
+        write_executable(
+            &helper,
+            &format!(
+                "#!/bin/sh\nset -eu\nrm \"${argument}\"\nmkfifo \"${argument}\"\necho 'rmse=0.000000'\n"
+            ),
+        );
+        let result = compare_capture(
+            &CompareBackend::Command(helper.clone()),
+            &shot,
+            &oracle,
+            &sha256(&image),
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.rmse, None);
+        assert!(result.report.contains("image changed"), "{result:?}");
+        assert!(path.symlink_metadata().unwrap().file_type().is_fifo());
+        fs::remove_file(path).unwrap();
+    }
+}

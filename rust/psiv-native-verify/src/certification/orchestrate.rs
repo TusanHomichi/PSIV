@@ -48,7 +48,9 @@ use super::schedule::resolve_held_workers;
 use super::types::Recipe;
 
 mod finish;
-pub(super) use finish::{CertifyFinishContext, finish_certify_run, interrupted_outcome};
+pub(super) use finish::{
+    CertifyFinishContext, ReceiptTarget, finish_certify_run, interrupted_outcome,
+};
 
 const EXIT_OK: u8 = 0;
 const EXIT_FAIL: u8 = 1;
@@ -787,7 +789,7 @@ fn run_locked_capture(args: &CertifyArgs) -> u8 {
         CertifyFinishContext {
             progress: args.progress,
             root: &root,
-            receipt: &receipt,
+            receipt: ReceiptTarget::Godot(&receipt),
             plan: &plan,
             jobs,
             provenance,

@@ -67,7 +67,7 @@ fn retail_png_from_pixels(pixels: &[u8]) -> (Vec<u8>, String) {
     (png, rgb_hash)
 }
 
-fn solid_retail_png(rgb: [u8; 3]) -> (Vec<u8>, String) {
+pub(super) fn solid_retail_png(rgb: [u8; 3]) -> (Vec<u8>, String) {
     let pixels = retail_pixels(rgb);
     retail_png_from_pixels(&pixels)
 }
@@ -87,8 +87,25 @@ fn valid_adapter_json() -> Value {
     })
 }
 
-fn setup_minimal_bevy_root(label: &str) -> (psiv_testkit::TempDir, PathBuf, PathBuf) {
-    let scratch = psiv_testkit::scratch_dir(label);
+// The host refuses aliased destinations. macOS commonly supplies a TMPDIR
+// under /var, which is a symlink, so pass the physical scratch directory.
+pub(super) struct BevyScratch {
+    _guard: psiv_testkit::TempDir,
+    physical: PathBuf,
+}
+
+impl BevyScratch {
+    pub(super) fn path(&self) -> &Path {
+        &self.physical
+    }
+}
+
+pub(super) fn setup_minimal_bevy_root(label: &str) -> (BevyScratch, PathBuf, PathBuf) {
+    let guard = psiv_testkit::scratch_dir(label);
+    let scratch = BevyScratch {
+        physical: guard.path().canonicalize().unwrap(),
+        _guard: guard,
+    };
     let root = scratch.path().join("repo");
     // Deliberately NO godot/, NO .godot-version, NO libpsiv_godot.so, NO Xvfb, NO psiv-gate.
     let pack = scratch.path().join("pack-target");
@@ -97,6 +114,45 @@ fn setup_minimal_bevy_root(label: &str) -> (psiv_testkit::TempDir, PathBuf, Path
     fs::write(pack.join("manifest.json"), b"{}\n").unwrap();
     symlink(&pack, root.join("runtime-pack")).unwrap();
     (scratch, root, fs::canonicalize(&pack).unwrap())
+}
+
+#[cfg(target_os = "linux")]
+fn wait_for_marker(path: &Path, limit: Duration) -> bool {
+    crate::replay::readiness::wait_for_file_ready(path, limit)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn wait_for_marker(path: &Path, limit: Duration) -> bool {
+    let deadline = std::time::Instant::now() + limit;
+    while std::time::Instant::now() < deadline {
+        if path.is_file() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    path.is_file()
+}
+
+// Measure cancellation from its delivery, not while the preceding
+// worker is still writing its fixtures or comparing a different pair.
+pub(super) fn cancel_at_marker(
+    path: &Path,
+) -> (Arc<AtomicBool>, std::thread::JoinHandle<std::time::Instant>) {
+    let signal = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&signal);
+    let marker = path.to_owned();
+    let worker = std::thread::spawn(move || {
+        #[cfg(target_os = "linux")]
+        let startup = crate::replay::LAUNCH_TIMEOUT;
+        #[cfg(not(target_os = "linux"))]
+        let startup = Duration::from_secs(30);
+        let ready = wait_for_marker(&marker, startup);
+        let sent = std::time::Instant::now();
+        flag.store(true, Ordering::Release);
+        assert!(ready, "worker never became ready at {}", marker.display());
+        sent
+    });
+    (signal, worker)
 }
 
 #[test]

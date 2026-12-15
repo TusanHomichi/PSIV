@@ -31,7 +31,8 @@ pub fn verify_oracle_file(path: &Path, expected_digest: &str) -> Result<String, 
     if !path.exists() {
         return Err(format!("missing oracle frame {}", path.display()));
     }
-    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let bytes = crate::run_root::read_regular_input(path)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
     verify_oracle_bytes(&bytes, expected_digest)
 }
 

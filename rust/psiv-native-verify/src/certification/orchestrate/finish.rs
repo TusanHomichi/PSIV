@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::run_root::RunRootRecord;
 
-use super::super::bevy::BevyReceiptProvenance;
+use super::super::bevy::{BevyReceiptProvenance, ReceiptClaim};
 use super::super::provenance::{CertifyReceipt, display_path, publish_cancellable, write_receipt};
 use super::super::verify::{PairCaptureReport, evaluate_pair};
 use super::{
@@ -45,10 +45,16 @@ pub(crate) fn interrupted_outcome(
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ReceiptTarget<'a> {
+    Godot(&'a Path),
+    Bevy(&'a ReceiptClaim),
+}
+
 pub(crate) struct CertifyFinishContext<'a> {
     pub progress: ProgressMode,
     pub root: &'a Path,
-    pub receipt: &'a Path,
+    pub receipt: ReceiptTarget<'a>,
     pub plan: &'a CertificationPlan<'a>,
     pub jobs: usize,
     pub provenance: GitProvenance,
@@ -123,7 +129,13 @@ pub(crate) fn finish_certify_run(ctx: CertifyFinishContext<'_>, outcome: &Execut
         bevy,
         pairs: outcome.verdicts.clone(),
     };
-    let write = |record: &CertifyReceipt| write_receipt(receipt, record);
+    let write = |record: &CertifyReceipt| match receipt {
+        ReceiptTarget::Godot(path) => write_receipt(path, record),
+        ReceiptTarget::Bevy(claim) => {
+            claim.check()?;
+            write_receipt(claim.path(), record)
+        }
+    };
     let cancel = || stopped_signal().map(format_stop_signal);
     if let Err(error) = publish_cancellable(
         &mut receipt_record,
@@ -138,7 +150,11 @@ pub(crate) fn finish_certify_run(ctx: CertifyFinishContext<'_>, outcome: &Execut
         };
     }
 
-    let receipt_disp = display_path(receipt, root);
+    let dir = match receipt {
+        ReceiptTarget::Godot(path) => path,
+        ReceiptTarget::Bevy(claim) => claim.path(),
+    };
+    let receipt_disp = display_path(dir, root);
     if let Some(stopped) = &receipt_record.interrupted {
         emit_line(
             progress,
@@ -178,5 +194,57 @@ pub(crate) fn finish_certify_run(ctx: CertifyFinishContext<'_>, outcome: &Execut
         EXIT_OK
     } else {
         EXIT_FAIL
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_redirected_failed_capture_cannot_publish_or_remove_another_runs_files() {
+    use std::{fs, os::unix::fs::symlink};
+    for linked in [true, false] {
+        let scratch = psiv_testkit::scratch_dir("redirected-receipt");
+        let root = scratch.path().canonicalize().unwrap();
+        let receipt = root.join("evidence");
+        let other = root.join("unrelated");
+        fs::create_dir(&receipt).unwrap();
+        fs::create_dir(&other).unwrap();
+        let claim = ReceiptClaim::acquire(&receipt).unwrap();
+        let marker = other.join(ReceiptClaim::MARKER);
+        fs::create_dir(&marker).unwrap();
+        fs::write(other.join("certify.json"), b"original").unwrap();
+        // A failed worker can leave a different directory at the original path.
+        fs::rename(&receipt, root.join("moved")).unwrap();
+        if linked {
+            symlink(&other, &receipt).unwrap();
+        } else {
+            fs::rename(&other, &receipt).unwrap();
+        }
+        let plan = CertificationPlan::for_selection(&["title"]).unwrap();
+        let outcome = interrupted_outcome(&plan, 1, 15);
+        let status = finish_certify_run(
+            CertifyFinishContext {
+                progress: ProgressMode::Quiet,
+                root: &root,
+                receipt: ReceiptTarget::Bevy(&claim),
+                plan: &plan,
+                jobs: 1,
+                provenance: GitProvenance {
+                    candidate_sha: None,
+                    short_sha: String::new(),
+                    dirty: None,
+                    dirty_paths: Vec::new(),
+                    git_error: None,
+                },
+                backend: CaptureBackendKind::Bevy,
+                run_root: None,
+                bevy: None,
+                stop_sig: Some(15),
+            },
+            &outcome,
+        );
+        drop(claim);
+        assert_ne!(status, 0);
+        assert_eq!(fs::read(receipt.join("certify.json")).unwrap(), b"original");
+        assert!(receipt.join(ReceiptClaim::MARKER).exists());
     }
 }

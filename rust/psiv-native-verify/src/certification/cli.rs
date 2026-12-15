@@ -34,8 +34,8 @@ Options:
   --xvfb-bin PATH           override the Xvfb executable (default: Xvfb)
   --gate-bin PATH           override the psiv-gate lock helper (default: PSIV_GATE_BINARY / linked reservation)
   --cargo-bin PATH          override the cargo executable used for the default build
-  --compare-bin PATH        use an external presentation-rmse binary instead of in-process compare
-  --exit-leaks-bin PATH     use an external psiv-exit-leaks binary instead of in-process scan
+  --compare-bin PATH        also check the in-process result with a presentation-rmse binary
+  --exit-leaks-bin PATH     also check Godot logs with a psiv-exit-leaks binary
   --root DIR                repository root directory (default: discover from working directory)
   --receipt-dir DIR         write receipt artifacts to DIR instead of build/certify/<UTC>-<sha>
   -h, --help                show this help message and exit";

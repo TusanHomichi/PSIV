@@ -29,8 +29,9 @@ use super::execute::{
     run_group_pool,
 };
 use super::orchestrate::{
-    CertifyFinishContext, LockedCaptureContext, emit_line, finish_certify_run, interrupted_outcome,
-    make_oracle_regenerator, reap_descendants, refuse, stopped_signal, validate_common_backends,
+    CertifyFinishContext, LockedCaptureContext, ReceiptTarget, emit_line, finish_certify_run,
+    interrupted_outcome, make_oracle_regenerator, reap_descendants, refuse, stopped_signal,
+    validate_common_backends,
 };
 use super::runner::{
     CancelFlags, CompareBackend, ExecutionError, LaunchTimeout, OracleBackend,
@@ -580,7 +581,7 @@ pub(crate) fn run_locked_bevy_capture(ctx: LockedCaptureContext<'_>) -> u8 {
         Err(error) => return refuse(&error.to_string()),
     };
 
-    let _claim = match ReceiptClaim::acquire(&receipt) {
+    let claim = match ReceiptClaim::acquire(&receipt) {
         Ok(claim) => claim,
         Err(error) => return refuse(&error),
     };
@@ -612,7 +613,7 @@ pub(crate) fn run_locked_bevy_capture(ctx: LockedCaptureContext<'_>) -> u8 {
             CertifyFinishContext {
                 progress: args.progress,
                 root,
-                receipt: &receipt,
+                receipt: ReceiptTarget::Bevy(&claim),
                 plan,
                 jobs,
                 provenance,
@@ -693,7 +694,7 @@ pub(crate) fn run_locked_bevy_capture(ctx: LockedCaptureContext<'_>) -> u8 {
         CertifyFinishContext {
             progress: args.progress,
             root,
-            receipt: &receipt,
+            receipt: ReceiptTarget::Bevy(&claim),
             plan,
             jobs,
             provenance,

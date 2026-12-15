@@ -69,14 +69,39 @@ pub(crate) fn receipt_directory(dir: &Path, pack: &Path) -> Result<PathBuf, Exec
 /// A submitted directory may already exist, but must be empty. Claim it
 /// before checking for prior evidence so two simultaneous submissions cannot
 /// both pass an empty-directory check and publish different verdicts.
-pub(crate) struct ReceiptClaim(PathBuf);
+pub(crate) struct ReceiptClaim {
+    dir: PathBuf,
+    owner: same_file::Handle,
+    marker: PathBuf,
+    marker_handle: same_file::Handle,
+}
 
 impl ReceiptClaim {
+    pub(crate) const MARKER: &'static str = "bevy-capture-in-progress";
+
+    fn handle(path: &Path) -> Result<same_file::Handle, String> {
+        check_directory(path).map_err(|e| e.to_string())?;
+        same_file::Handle::from_path(path).map_err(|e| {
+            format!(
+                "cannot identify Bevy receipt directory {}: {e}",
+                path.display()
+            )
+        })
+    }
+
     pub(crate) fn acquire(dir: &Path) -> Result<Self, String> {
-        let marker = dir.join(".bevy-capture-in-progress");
+        let owner = Self::handle(dir)?;
+        let marker = dir.join(Self::MARKER);
         fs::create_dir(&marker)
             .map_err(|e| format!("cannot claim Bevy receipt directory {}: {e}", dir.display()))?;
-        let claim = Self(marker);
+        let marker_handle = Self::handle(&marker)?;
+        let claim = Self {
+            dir: dir.to_owned(),
+            owner,
+            marker,
+            marker_handle,
+        };
+        claim.check()?;
         let inspect = |e| {
             format!(
                 "cannot inspect Bevy receipt directory {}: {e}",
@@ -84,7 +109,7 @@ impl ReceiptClaim {
             )
         };
         for entry in fs::read_dir(dir).map_err(inspect)? {
-            if entry.map_err(inspect)?.path() != claim.0 {
+            if entry.map_err(inspect)?.path() != claim.marker {
                 return Err(format!(
                     "receipt directory {} already exists and is not empty",
                     dir.display()
@@ -93,11 +118,31 @@ impl ReceiptClaim {
         }
         Ok(claim)
     }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Keep both directories open throughout the launch. A replacement
+    /// can have the same name and contents, including a copied marker.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        if Self::handle(&self.dir)? != self.owner
+            || Self::handle(&self.marker)? != self.marker_handle
+        {
+            return Err(format!(
+                "Bevy receipt directory changed during capture: {}",
+                self.dir.display()
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl Drop for ReceiptClaim {
     fn drop(&mut self) {
-        let _ = fs::remove_dir(&self.0);
+        if self.check().is_ok() {
+            let _ = fs::remove_dir(&self.marker);
+        }
     }
 }
 

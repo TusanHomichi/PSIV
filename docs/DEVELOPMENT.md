@@ -123,8 +123,8 @@ a private directory outside the pack for the schedule, receipt and each
 new PNG or state file, with an empty private child for `PSIV_SAVE_DIR`.
 Each distinct tick reads back one 320×224 viewport. The receipt records
 the adapter and a digest of the decoded RGB pixels in schedule order.
-The title has no gameplay state file. Compare the images against the
-pinned originals separately to establish parity.
+The title has no gameplay state file. To run the full comparison plan,
+use the [Bevy capture backend](development/verification.md#compare-bevy-captures).
 
 ## Working with agents
 

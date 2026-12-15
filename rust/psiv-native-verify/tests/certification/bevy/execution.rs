@@ -2,23 +2,6 @@
 
 use super::*;
 
-#[cfg(target_os = "linux")]
-fn wait_for_marker(path: &Path, limit: Duration) -> bool {
-    crate::replay::readiness::wait_for_file_ready(path, limit)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn wait_for_marker(path: &Path, limit: Duration) -> bool {
-    let deadline = std::time::Instant::now() + limit;
-    while std::time::Instant::now() < deadline {
-        if path.is_file() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    path.is_file()
-}
-
 #[test]
 fn bevy_end_to_end_cli_and_plan_preserve_regions_env_isolation_and_receipt() {
     let state_514 = crate::bevy::game_state(514);
@@ -59,10 +42,8 @@ fn bevy_end_to_end_cli_and_plan_preserve_regions_env_isolation_and_receipt() {
              fi\n\
              receipt_out=\"$2\"\n\
              save_count=\"$(find \"$PSIV_SAVE_DIR\" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')\"\n\
-             save_mode=\"$(stat -c '%a' \"$PSIV_SAVE_DIR\")\"\n\
              {{\n\
                printf 'SAVE_COUNT=%s\\n' \"$save_count\"\n\
-               printf 'SAVE_MODE=%s\\n' \"$save_mode\"\n\
                printf 'PSIV_SAVE_DIR=%s\\n' \"${{PSIV_SAVE_DIR:-}}\"\n\
                printf 'PSIV_DEBUG_SHOT_SCHEDULE=%s\\n' \"${{PSIV_DEBUG_SHOT_SCHEDULE:-}}\"\n\
                printf 'PSIV_RUNTIME_PACK=%s\\n' \"${{PSIV_RUNTIME_PACK:-}}\"\n\
@@ -190,7 +171,14 @@ fn bevy_end_to_end_cli_and_plan_preserve_regions_env_isolation_and_receipt() {
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect();
     assert_eq!(probe["SAVE_COUNT"], "0");
-    assert_eq!(probe["SAVE_MODE"], "700");
+    assert_eq!(
+        fs::metadata(canonical_receipt.join("win-a-saves"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
     assert_eq!(
         probe["PSIV_SAVE_DIR"],
         canonical_receipt.join("win-a-saves").to_string_lossy()
@@ -570,14 +558,7 @@ fn bevy_launch_refuses_preexisting_artifacts_symlink_receipt_dir_and_enforces_ti
 
     // 5. Cooperative cancel terminates a running Bevy host promptly with Interrupted.
     let _ = fs::remove_file(&started_marker);
-    let cancel = Arc::new(AtomicBool::new(false));
-    let cancel_bg = Arc::clone(&cancel);
-    let marker_bg = started_marker.clone();
-    let watcher = std::thread::spawn(move || {
-        if wait_for_marker(&marker_bg, Duration::from_secs(5)) {
-            cancel_bg.store(true, Ordering::Release);
-        }
-    });
+    let (cancel, watcher) = cancel_at_marker(&started_marker);
     let cancel_receipt = scratch.path().join("cancel-receipt");
     let cancel_err = capture_bevy_launch_group_cancellable(
         &BevyLaunchRequest {
@@ -591,7 +572,7 @@ fn bevy_launch_refuses_preexisting_artifacts_symlink_receipt_dir_and_enforces_ti
         Some(&cancel),
     )
     .unwrap_err();
-    watcher.join().unwrap();
+    assert!(watcher.join().unwrap().elapsed() < Duration::from_secs(5));
     assert!(
         matches!(cancel_err, ExecutionError::Interrupted(_)),
         "{cancel_err}"
@@ -752,14 +733,7 @@ fn bevy_env_host_only_applies_when_opt_in_and_multi_group_cancel_preserves_compl
     ];
     let plan = CertificationPlan::from_pairs(pairs, CertifyFlags::bundled().unwrap()).unwrap();
 
-    let cancel = Arc::new(AtomicBool::new(false));
-    let cancel_bg = Arc::clone(&cancel);
-    let marker_bg = second_started.clone();
-    let watcher = std::thread::spawn(move || {
-        if wait_for_marker(&marker_bg, Duration::from_secs(5)) {
-            cancel_bg.store(true, Ordering::Release);
-        }
-    });
+    let (cancel, watcher) = cancel_at_marker(&second_started);
 
     let multi_receipt = scratch.path().join("receipt-multi-cancel");
     let cfg = BevyExecutionConfig::new(&root, &multi_receipt, &multi_host, &canonical_pack, 1)
@@ -769,7 +743,7 @@ fn bevy_env_host_only_applies_when_opt_in_and_multi_group_cancel_preserves_compl
         )]))
         .with_cancel(cancel);
     let result = execute_bevy_plan(&plan, &cfg).unwrap();
-    watcher.join().unwrap();
+    assert!(watcher.join().unwrap().elapsed() < Duration::from_secs(5));
 
     assert!(result.outcome.interrupted.is_some());
     assert!(result.outcome.verdicts[0].pass, "first group must pass");

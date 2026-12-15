@@ -611,11 +611,12 @@ pub(crate) fn compare_capture_cancellable(
     if let Some(crop) = region {
         crop.validate().map_err(ExecutionError::Validation)?;
     }
-    let shot_bytes = fs::read(shot).map_err(|error| ExecutionError::Io {
-        path: Some(shot.to_path_buf()),
-        message: format!("cannot read capture PNG: {error}"),
-    })?;
-    let oracle_bytes = fs::read(oracle_frame)
+    let shot_bytes =
+        crate::run_root::read_regular_input(shot).map_err(|error| ExecutionError::Io {
+            path: Some(shot.to_path_buf()),
+            message: format!("cannot read capture PNG: {error}"),
+        })?;
+    let oracle_bytes = crate::run_root::read_regular_input(oracle_frame)
         .map_err(|error| ExecutionError::Oracle(format!("{}: {error}", oracle_frame.display())))?;
     verify_oracle_bytes(&oracle_bytes, oracle_sha256).map_err(ExecutionError::Oracle)?;
     let capture_sha256 = crate::sha256(&shot_bytes);
@@ -647,8 +648,10 @@ pub(crate) fn compare_capture_cancellable(
             let combined = format!("{stdout}\n{stderr}").trim().to_owned();
             if code != 0 {
                 (None, format!("presentation-rmse exited {code}: {combined}"))
-            } else if !fs::read(shot).is_ok_and(|bytes| bytes == shot_bytes)
-                || !fs::read(oracle_frame).is_ok_and(|bytes| bytes == oracle_bytes)
+            } else if !crate::run_root::read_regular_input(shot)
+                .is_ok_and(|bytes| bytes == shot_bytes)
+                || !crate::run_root::read_regular_input(oracle_frame)
+                    .is_ok_and(|bytes| bytes == oracle_bytes)
             {
                 (None, "image changed during comparison".into())
             } else if let Some(metric) = parse_rmse(&stdout)

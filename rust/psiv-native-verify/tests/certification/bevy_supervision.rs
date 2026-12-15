@@ -10,11 +10,8 @@
 mod linux;
 
 use std::fs;
-use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use psiv_native_verify::certification::{
@@ -26,9 +23,9 @@ use psiv_native_verify::certification::{
     execute_bevy_plan, group_tasks, parse_certify_args, write_receipt,
 };
 use psiv_native_verify::sha256;
-use psiv_pack::png::encode_rgb;
 use serde_json::Value;
 
+use crate::bevy::{cancel_at_marker, setup_minimal_bevy_root, solid_retail_png};
 #[cfg(not(target_os = "linux"))]
 use crate::cli::setup_fake_gate;
 use crate::cli::{BIN, write_executable};
@@ -39,29 +36,7 @@ pub(crate) use linux::{
     run_bevy_multi_capture_helper_if_requested, run_bevy_pdeathsig_owner_helper_if_requested,
 };
 
-const RETAIL_W: usize = 320;
-const RETAIL_H: usize = 224;
 const ADAPTER_JSON: &str = r#"{"name":"llvmpipe","backend":"Vulkan","device_type":"Cpu","driver":"llvmpipe","driver_info":"Mesa 25.0"}"#;
-
-fn solid_retail_png(rgb: [u8; 3]) -> (Vec<u8>, String) {
-    let mut pixels = Vec::with_capacity(RETAIL_W * RETAIL_H * 3);
-    for _ in 0..(RETAIL_W * RETAIL_H) {
-        pixels.extend_from_slice(&rgb);
-    }
-    let png = encode_rgb(RETAIL_W as u32, RETAIL_H as u32, &pixels).expect("encode 320x224 PNG");
-    (png, sha256(&pixels))
-}
-
-fn setup_minimal_bevy_root(label: &str) -> (psiv_testkit::TempDir, PathBuf, PathBuf) {
-    let scratch = psiv_testkit::scratch_dir(label);
-    let root = scratch.path().join("repo");
-    let pack = scratch.path().join("pack-target");
-    fs::create_dir_all(&root).unwrap();
-    fs::create_dir_all(&pack).unwrap();
-    fs::write(pack.join("manifest.json"), b"{}\n").unwrap();
-    symlink(&pack, root.join("runtime-pack")).unwrap();
-    (scratch, root, fs::canonicalize(&pack).unwrap())
-}
 
 fn write_oracle_frame(root: &Path, rel: &str, bytes: &[u8]) -> PathBuf {
     let path = root.join(rel);
@@ -146,23 +121,6 @@ fn wait_until_dead(pid: u32, label: &str) {
     crate::signal_helpers::assert_dead_soon(pid, label);
     #[cfg(not(target_os = "linux"))]
     let _ = (pid, label);
-}
-
-#[cfg(target_os = "linux")]
-fn wait_for_marker(path: &Path, limit: Duration) -> bool {
-    crate::replay::readiness::wait_for_file_ready(path, limit)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn wait_for_marker(path: &Path, limit: Duration) -> bool {
-    let deadline = Instant::now() + limit;
-    while Instant::now() < deadline {
-        if path.is_file() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    path.is_file()
 }
 
 #[test]
@@ -614,14 +572,7 @@ fn bevy_compare_command_cancellation_terminates_helper_and_preserves_partial_rec
     )
     .unwrap();
 
-    let cancel = Arc::new(AtomicBool::new(false));
-    let (cancel_bg, pid_bg) = (Arc::clone(&cancel), cmp_pid_file.clone());
-    let watcher = std::thread::spawn(move || {
-        if wait_for_marker(&pid_bg, Duration::from_secs(5)) {
-            cancel_bg.store(true, Ordering::Release);
-        }
-    });
-
+    let (cancel, watcher) = cancel_at_marker(&cmp_pid_file);
     let receipt_dir = scratch.path().join("receipt-cmp-cancel");
     let cfg = BevyExecutionConfig::new(&root, &receipt_dir, &fast_host, &pack, 1)
         .with_compare(CompareBackend::Command(fake_compare))
@@ -631,12 +582,9 @@ fn bevy_compare_command_cancellation_terminates_helper_and_preserves_partial_rec
         )]))
         .with_cancel(cancel);
 
-    let started = Instant::now();
     let result =
         execute_bevy_plan(&plan, &cfg).expect("interrupted compare preserves partial outcome");
-    watcher.join().unwrap();
-
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(watcher.join().unwrap().elapsed() < Duration::from_secs(5));
     let cmp_pid: u32 = fs::read_to_string(&cmp_pid_file)
         .unwrap()
         .trim()
