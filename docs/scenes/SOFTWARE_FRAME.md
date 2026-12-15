@@ -25,12 +25,14 @@ result unchanged. The prompt uses the mounted cycle, including the
 client's full-range expansion of the three-bit channels.
 
 The software frame includes the solid background behind the title.
-Godot extends that background to the viewport and applies the same
-two fade levels when presenting the plane. Device rounding during a
-fade can differ from a single RGB24 rounding. The slot detail card and
-mod picker belong to the optional shell UI. Replacement images use the
-same screen clip as the retail plane. A malformed mounted replay picture
-fails to decode. An absent sample holds the preceding picture.
+`psiv_frame::stage_plane::StagePlane` uses the same `TitleSample::paint_surface`
+software fade into its 320×224 RGBA8 `StagePlane` (`z = 550`) and reports
+`TitleSample::backdrop_rgb()` for `RenderingServer.default_clear_color` so
+wide-viewport margins match the Sega logo blue ramp without per-device GPU
+modulate drift. The slot detail card and mod picker belong to the optional
+shell UI. Replacement images use the same screen clip as the retail plane. A
+malformed mounted replay picture fails to decode. An absent sample holds the
+preceding picture.
 
 Run `cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test oracle_title -- --nocapture`
 with the [title capture](TITLE_BOOT.md#exact-frame-certification).
@@ -200,8 +202,8 @@ residency across many scenes, zero steady-state I/O/decoding and surface reuse).
 `psiv_frame::text_plane::TextPlaneRenderer` rasterizes `TextPlane` (`RunText2`
 opening crawl and ending staff cells, row-major) followed by flight captions
 (`GetPlaneAOffset d3=4,d4=$17`, drawn last) onto a reusable transparent
-320×224 `Surface` shared with Godot's `TextPlaneLayer` (`z = 560`, single
-`PlaneTexture` upload):
+320×224 `Surface` composed onto the shared `StagePlane` (`z = 550`,
+`psiv_frame::stage_plane::StagePlane`):
 
 - `Ink::Crawl` modulates baked `dialogue/font.png` pixels by the opening crawl
   colour (`$073E86`/`$073EA4`).
@@ -223,9 +225,9 @@ for the `opening-p1`/`opening-p2` oracle checks (skips without local inputs).
 ## The generic scene window
 
 The scene window and the field menus share the frame tiles and the ordered
-blits in `psiv_frame::window`. The client uploads one transparent plane
-for the scene window, after its pictures and before the red flash.
-`SceneWindow` places the frame at the pack's text-window origin. The
+blits in `psiv_frame::window`. `StagePlane` composites the scene window
+onto the `z = 550` stage surface, after scene panels and before the red
+flash. `SceneWindow` places the frame at the pack's text-window origin. The
 portrait has a separate rectangle in screen cells. A short replacement
 sheet tiles across that rectangle, with incomplete copies cropped at
 its edges. Destroying the window clears the rectangle and keeps the art.
@@ -670,6 +672,13 @@ covers, retained windows and the final display-off and battle entry planes.
 A missing visible asset or conflicting plane returns `Unsupported`.
 Translucent pixels retain any underlying gaps in `Frame::covered`.
 
+At `z = 550`, Godot uploads the shared
+[`StagePlane`](../../rust/psiv-frame/src/stage_plane.rs) (title, battle or
+the cutscene-and-text stack) alongside the lazy `z = 1` plane-A picture
+plane. It shares the same scene, text, credits and scene-window caches with
+`compose_frame`, drops title and scene residency when hidden or reloaded,
+and is checked by `cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test stage_plane`.
+
 At z = 1000, Godot uploads the shared
 [`WindowPlane`](../../rust/psiv-frame/src/window_plane.rs) for dialogue and
 choices, shops, destinations and arrival labels, the world map, job board
@@ -687,7 +696,9 @@ observation. It cannot replace a missed output. Field entry and pack reload
 can reset history at boot or on a settled field. They refuse a running
 scene whose earlier plane transfers cannot be reconstructed.
 A live battle stage belongs to
-one session even when another encounter has identical counters and seeds.
+one session even when another encounter has identical counters and seeds,
+and an externally aborted battle stage still reconciles before a menu takes
+the next input.
 Moving the session in memory or adjusting a setting that affects only future
 ticks preserves the observation.
 

@@ -216,6 +216,7 @@ fn synthetic_stage() -> Stage {
         commands: Some(CommandTiles::test_icons()),
         encounter: None,
         next_fixture_id: 0,
+        draw_revision: 0,
     }
 }
 

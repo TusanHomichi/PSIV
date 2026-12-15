@@ -267,9 +267,10 @@ frame, `RunText2` VRAM slots and `CreditsFadeInOut`).
 into a 320×224 RGBA8 buffer with Mega Drive priority and VDP `$8B04` 2-cell
 column scroll. Plane A reads the two 8×8 halves of each `RunText2` glyph
 from its assigned slots. Plane B reads the packed art at the same indices.
-`rust/psiv-godot/src/cutscene/credits.rs` decodes the font PNG, refreshes the
-texture on first display or a change in view revision or CRAM generation,
-and draws it on the cutscene layer.
+`rust/psiv-frame/src/stage_plane.rs` decodes the font PNG through `HostArtSource`,
+refreshes the shared stage surface on first display or a change in view revision
+or CRAM words, and `rust/psiv-godot/src/stage_plane.rs` uploads that single
+`StagePlane` (`z = 550`) texture.
 
 The shortcut and the normal path meet here. The routine is a real tile/plane
 renderer, not a bitmap placeholder:
@@ -319,8 +320,8 @@ The four staff entries now use the shared `RunText2` plane-text consumer and
 software rasterizer in [psiv-frame](../../rust/psiv-frame/src/text_plane.rs).
 It selects the glyph halves, destinations and palette lines, advances the
 opening crawl's fade, tracks redraw state and rasterizes the 320×224 plane.
-The [Godot layer](../../rust/psiv-godot/src/cutscene/text_layer.rs) uploads
-that single surface through `PlaneTexture`. The staff entries' buffer
+The [Godot stage bridge](../../rust/psiv-godot/src/stage_plane.rs) uploads
+that composed `StagePlane` surface through `PlaneTexture`. The staff entries' buffer
 origins are tile column 3, rows 8/11/14/17: pixels `(24,64)`, `(24,88)`,
 `(24,112)` and `(24,136)` in the 320×224 surface. The `vram` field is
 `RunText2`’s d3 tile/attribute word, not a screen address: `$C100/$C180/$C200/

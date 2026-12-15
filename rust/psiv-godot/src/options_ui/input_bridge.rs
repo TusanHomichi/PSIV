@@ -400,11 +400,10 @@ impl Field {
         if let Some(pp) = self.post_process.as_mut() {
             pp.bind_mut().apply(&settings.graphics, neutral);
         }
-        if let Some(layer) = self.cutscene_layer.as_mut() {
-            layer
-                .bind_mut()
-                .set_reduce_flashes(!neutral && settings.graphics.reduce_flashes);
-        }
+        // Live-preview `reduce_flashes` immediately on StagePlane (RedFlash)
+        // and active transitions without advancing any simulation clock.
+        self.sync_stage_plane_now();
+        self.sync_transition();
         if let Some(audio) = self.audio.as_mut() {
             audio.apply_settings(&settings.audio);
             audio.set_unfocus_muted(effective_audio_muted(

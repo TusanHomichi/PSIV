@@ -17,6 +17,7 @@ pub struct SceneWindow {
     visible: bool,
     portrait: Option<Arc<Sheet>>,
     portrait_rect: Option<Rect>,
+    mounted_revision: u64,
 }
 
 impl SceneWindow {
@@ -30,6 +31,7 @@ impl SceneWindow {
             return false;
         };
         self.frame = Some(tiles);
+        self.mounted_revision = self.mounted_revision.wrapping_add(1);
         true
     }
 
@@ -37,6 +39,14 @@ impl SceneWindow {
     /// to load. A manifest without the record leaves the old art in place.
     pub fn load_portrait(&mut self, sheet: Option<Sheet>) {
         self.portrait = sheet.map(Arc::new);
+        self.mounted_revision = self.mounted_revision.wrapping_add(1);
+    }
+
+    /// Monotonic counter incremented whenever mounted window tiles or portrait
+    /// sheets are replaced on this state directly.
+    #[must_use]
+    pub fn mounted_revision(&self) -> u64 {
+        self.mounted_revision
     }
 
     #[must_use]

@@ -138,6 +138,37 @@ impl Surface {
         self.bytes.as_chunks_mut::<4>().0
     }
 
+    /// Replaces the entire 320×224 RGBA8 buffer with `rgba`.
+    pub(crate) fn copy_rgba(&mut self, rgba: &[u8]) {
+        debug_assert_eq!(rgba.len(), self.bytes.len());
+        self.bytes.copy_from_slice(rgba);
+    }
+
+    /// Straight-alpha composites `top` over `self` in place.
+    pub(crate) fn composite_over(&mut self, top: &Self) {
+        for (dst, &src) in self
+            .bytes
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(top.bytes.as_chunks::<4>().0)
+        {
+            if src[3] != 0 {
+                over(dst, src);
+            }
+        }
+    }
+
+    /// Straight-alpha blends one solid RGBA tint over every pixel in `self`.
+    pub(crate) fn blend_fill(&mut self, rgba: [u8; 4]) {
+        if rgba[3] == 0 {
+            return;
+        }
+        for dst in self.bytes.as_chunks_mut::<4>().0 {
+            over(dst, rgba);
+        }
+    }
+
     /// Only fully opaque results establish the visible pixel independent
     /// of the layers behind this one.
     #[must_use]

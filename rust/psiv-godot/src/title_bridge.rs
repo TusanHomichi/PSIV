@@ -10,11 +10,12 @@ use godot::prelude::*;
 
 use psiv_runtime::{SaveSlotSummary, TitleEntry, TitleFrame, TitleView, TitleWindow};
 
+use crate::debug_config::{self, DebugVar};
 use crate::shell_ui::{
     BORDER_GLASS, TEXT_CYAN, TEXT_GOLD, TEXT_MUTED, TEXT_WHITE, compact_card, styled_label_aligned,
 };
 
-use super::{Field, title};
+use super::Field;
 
 /// CanvasLayer z-order for the opt-in title save-slot detail card (above HUD,
 /// below Mods overlay / Pause / Options / Toasts).
@@ -185,26 +186,16 @@ impl TitleSlotDetailPanel {
 }
 
 impl Field {
-    /// Presents one observed title frame onto Godot's title nodes and shell
-    /// overlays. Audio and entry state transitions already ran in
-    /// [`psiv_frame::presenter::PresentationState`].
+    /// Presents one observed title frame's shell overlays, debug shots and
+    /// slot/erasure logs. The 320×224 title pixels and wide blue backdrop are
+    /// drawn by `Field::stage_plane` (`psiv_frame::stage_plane::StagePlane`).
     pub(crate) fn present_title_view(&mut self, frame: TitleFrame) {
-        if self.title.is_none() && !self.title_build_failed {
-            self.build_title();
-        }
         if let Some(view) = frame.view {
-            let camera = self.camera.as_ref().map(|node| node.get_position());
-            if let Some(screen) = self.title.as_mut() {
-                if let Some(center) = camera {
-                    screen.reposition(center);
-                }
-                screen.present(&view);
-            }
             self.sync_title_mods(&view);
             self.sync_title_slot_details(&view);
             let ticks = view.ticks;
             let anim_tick = self.presenter.borrow().tick();
-            title::title_debug_shot(self, anim_tick, ticks);
+            title_debug_shot(self, anim_tick, ticks);
         }
         if let Some(erased) = frame.erased {
             match erased {
@@ -229,18 +220,6 @@ impl Field {
                 }
             }
         }
-    }
-
-    /// Builds the front door's nodes from the session's pack. A pack that
-    /// lacks the title's art is reported once and never rebuilt: the session
-    /// still runs the title's frames, with nothing drawn for them.
-    pub(crate) fn build_title(&mut self) {
-        let Some(session) = self.session.as_ref() else {
-            return;
-        };
-        self.title = title::TitleScreen::load(&self.pack_assets, session.runtime())
-            .and_then(|art| title::TitleScreen::build(art, self.base_mut()));
-        self.title_build_failed = self.title.is_none();
     }
 
     /// START or CONTINUE entered the game: [`PresentationState`] already
@@ -282,12 +261,6 @@ impl Field {
             }
         }
         self.snap_smooth_camera();
-        self.sync_transition();
-        // A later game over builds a new title. Release the old nodes instead
-        // of accumulating hidden copies.
-        if let Some(screen) = self.title.take() {
-            screen.dispose();
-        }
         self.dispose_title_slot_details();
         self.dispose_title_mods();
     }
@@ -332,21 +305,33 @@ impl Field {
         }
     }
 
-    /// Takes Godot's battle, menu, field-plane, credits and slot-detail nodes
-    /// down after [`psiv_frame::presenter::PresentationState::take_down_for_title`]
+    /// Takes Godot's battle, menu, field-plane, stage-plane and slot-detail
+    /// state down after [`psiv_frame::presenter::PresentationState::take_down_for_title`]
     /// cleared the shared observed presentation state.
     pub(crate) fn take_down_host_for_title(&mut self) {
-        if let Some(screen) = self.battle_screen.as_mut() {
-            screen.bind_mut().hide_display();
-        }
-        self.battle_field_visibility = None;
         self.field_plane.invalidate();
         self.window_plane.hide_and_clear_transient();
-        if let Some(layer) = self.cutscene_layer.as_mut() {
-            layer.bind_mut().sync_credits(None);
-        }
+        self.stage_plane.hide_and_invalidate();
         self.dispose_title_slot_details();
     }
+}
+
+/// `PSIV_DEBUG_TITLE_SHOT=1` with `PSIV_DEBUG_SHOT` (or a
+/// `PSIV_DEBUG_SHOT_SCHEDULE` entry): the deterministic title capture at its
+/// pinned clone tick.
+fn title_debug_shot(field: &Field, anim_tick: u64, title_ticks: u32) {
+    if !debug_config::is_one(DebugVar::TitleShot) {
+        return;
+    }
+    let paths = crate::debug::shot_paths(anim_tick, || {
+        let path = debug_config::value(DebugVar::Shot)?;
+        (anim_tick == crate::debug::single_shot_frame()).then(|| path.to_owned())
+    });
+    crate::debug::save_viewport_pngs(&field.to_gd(), &paths, |path, error| {
+        godot_print!(
+            "debug: title screenshot -> {path} ({error:?}, anim_tick={anim_tick}, title_ticks={title_ticks})"
+        );
+    });
 }
 
 #[cfg(test)]

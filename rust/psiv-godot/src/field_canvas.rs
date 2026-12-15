@@ -26,24 +26,10 @@ use crate::smooth_camera::SMOOTH_CAMERA_MAX_STEP_PX;
 /// Node name for the single field canvas `Sprite2D` child under `Field`.
 pub(crate) const FIELD_CANVAS_NODE_NAME: &str = "FieldCanvas";
 
-/// Field canvas `z_index`: above scene plane-A pictures (`PICTURE_Z = 1`),
+/// Field canvas `z_index`: above scene plane-A pictures (`PICTURE_PLANE_Z = 1`),
 /// below field transition covers (`CoverPlane::Field = 25`), masks
-/// (`499..=500`), cutscenes (`550`), and windows (`OVERLAY_Z_INDEX = 1000`).
+/// (`499..=500`), stage (`550`), and windows (`OVERLAY_Z_INDEX = 1000`).
 pub(crate) const FIELD_CANVAS_Z: i32 = 5;
-
-/// True when `session` is in a non-field screen mode that owns the viewport
-/// (`Title`, `GameOver`, `Battle`, `Destination`, `WorldMap`, or in-flight
-/// space travel), matching `psiv_frame`'s field-layer refusal contract.
-pub(crate) fn is_non_field_mode(session: &Session) -> bool {
-    session.title().is_some()
-        || session.game_over_active()
-        || session.battle_active()
-        || session.destination_view().is_some()
-        || session.world_map_view().is_some()
-        || session
-            .flight_view()
-            .is_some_and(|flight| flight.caption.is_some() || flight.arrival.is_none())
-}
 
 /// Smooth-camera guard policy for planning an integer [`FieldViewport`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -240,10 +226,6 @@ impl FieldPlane {
         self.sprite = Some(sprite);
         self.sprite_bound = false;
         handle
-    }
-
-    pub(crate) fn sprite_mut(&mut self) -> &mut Option<Gd<Sprite2D>> {
-        &mut self.sprite
     }
 
     pub(crate) fn sprite(&self) -> Option<&Gd<Sprite2D>> {
@@ -452,7 +434,7 @@ impl FieldPlane {
         true
     }
 
-    /// Verification probe matching `BattleScreen::debug_upload_matches`.
+    /// Verification probe matching `StagePlaneHost::upload_matches`.
     pub(crate) fn upload_matches(&self) -> bool {
         self.sprite
             .as_ref()
@@ -532,13 +514,16 @@ impl Field {
         self.render_field_canvas_inner();
     }
 
+    fn field_plane_hidden(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_none_or(|session| self.presenter.borrow().hides_field_plane(session))
+    }
+
     /// Refreshes the uploaded canvas during wall-clock smooth camera gliding
     /// only when the interpolated aperture steps outside the uploaded guard.
     pub(crate) fn ensure_field_canvas_covers(&mut self, center: Vector2, aperture: (f32, f32)) {
-        if self.battle_field_visibility.is_some() || self.battle_presentation_active() {
-            return;
-        }
-        if self.session.as_ref().is_none_or(is_non_field_mode) {
+        if self.field_plane_hidden() {
             return;
         }
         if !self.field_plane.covers((center.x, center.y), aperture) {
@@ -557,16 +542,13 @@ impl Field {
     /// the desired `FieldViewport` changed (e.g. aspect toggle, resize, or
     /// widescreen camera clamp) without advancing simulation observation.
     pub(crate) fn sync_field_canvas_viewport(&mut self) {
-        if self.battle_field_visibility.is_some() || self.battle_presentation_active() {
+        if self.field_plane_hidden() {
+            self.field_plane.hide_for_non_field_mode();
             return;
         }
         let Some(session) = self.session.as_ref() else {
             return;
         };
-        if is_non_field_mode(session) {
-            self.field_plane.hide_for_non_field_mode();
-            return;
-        }
         let desired = self.desired_field_viewport(session);
         if desired != self.field_plane.uploaded_viewport() {
             if self.field_plane.should_skip_retry(desired) {
@@ -577,16 +559,13 @@ impl Field {
     }
 
     fn render_field_canvas_inner(&mut self) {
-        if self.battle_field_visibility.is_some() || self.battle_presentation_active() {
+        if self.field_plane_hidden() {
+            self.field_plane.hide_for_non_field_mode();
             return;
         }
         let Some(session) = self.session.as_ref() else {
             return;
         };
-        if is_non_field_mode(session) {
-            self.field_plane.hide_for_non_field_mode();
-            return;
-        }
         let map_id = session.runtime().map_id().0;
         let Some(viewport) = self.desired_field_viewport(session) else {
             self.field_plane.record_error(

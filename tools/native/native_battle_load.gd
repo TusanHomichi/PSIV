@@ -46,40 +46,36 @@ func _physics_process(_delta):
     if game == null:
         return false
     var camera: Camera2D
-    var stage: Node2D
+    var plane: Sprite2D
     var bars := []
     for child in game.get_children():
         if child is Camera2D:
             camera = child
-        if child.get_class() == "BattleScreen":
-            stage = child
+        if child is Sprite2D and child.name == "StagePlane":
+            plane = child
         if child is ColorRect and child.z_index == 500 and child.visible:
             bars.append(child)
-    if camera == null or stage == null or not stage.visible:
+    if camera == null or plane == null or not game.call("debug_battle_active"):
         if camera != null:
             field_camera = camera.position
             saw_field_camera = not field_camera.is_equal_approx(Vector2(160, 112))
         return false
-    if stage.get_child_count() != 1 or not stage.get_child(0) is Sprite2D:
-        stop("battle stage must have exactly one display sprite")
-        return false
-    var plane: Sprite2D = stage.get_child(0)
     if not plane.visible or plane.centered or not plane.position.is_zero_approx() or plane.get_child_count() != 0:
         stop("unexpected display placement, visibility or attachments")
         return false
     if plane.texture == null or plane.texture.get_size() != Vector2(320, 224):
         stop("missing or wrong-sized battle texture")
         return false
-    var loading: bool = stage.call("debug_loading")
+    var loading: bool = game.call("debug_battle_loading")
     if DisplayServer.get_name() != "headless":
-        if not stage.call("debug_upload_matches"):
+        if not game.call("debug_stage_upload_matches"):
             stop("visible battle texture differs from the prepared frame")
             return false
         checked_uploads += 1
     elif OS.get_environment("PSIV_LOAD_REQUIRE_UPLOADS") == "1":
         stop("texture verification requires a live renderer")
         return false
-    var enemies: int = stage.call("debug_enabled_bodies")
+    var enemies: int = game.call("debug_battle_enabled_bodies")
     var expected := int(OS.get_environment("PSIV_LOAD_ENEMIES"))
     if enemies < 0 or enemies != expected:
         stop("enabled enemies: expected %d, got %d" % [expected, enemies])

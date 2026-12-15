@@ -1,97 +1,20 @@
-//! The presentation pack: `presentation/panels.json` and on-demand scene art
-//! loading.
+//! On-demand scene/stage art decoding (`HostArtSource`) over [`PackAssets`].
 //!
-//! Startup registers compact manifest metadata only (panel IDs, paths, palette
-//! layouts, picture offsets and opening band path). Pixels are decoded lazily
-//! through [`SceneArtSource`] when a plane becomes visible and dropped once
-//! no longer shown. It decides no scene semantics: what is on screen is the
-//! runtime's op order.
+//! Compact manifest registration lives in `psiv_frame::stage_plane::StagePlane`
+//! and `PresentationState::configure_manifest`. This module supplies Godot's
+//! native `Image::load_from_file` fallback for non-PNG, interlaced, or WebP
+//! mod images while preserving live CRAM-indexed PNG decoding for retail art.
 
 use godot::prelude::*;
 use psiv_data::color::IndexLayout;
-use psiv_data::panel_manifest::{PanelManifest, PanelRecord, ScenePictureRecord};
-use psiv_frame::scene::planes::{OPENING_BACKGROUND_PATH, SceneArt, SceneArtSource, parse_hex};
+use psiv_frame::scene::planes::{SceneArt, SceneArtSource};
 use psiv_frame::software::ArtError;
+use psiv_frame::stage_plane::HostArtSource;
+use psiv_frame::surface::Sheet;
 use psiv_frame::text_plane::{TextFont, TextFontSource};
 
 use crate::pack_assets::PackAssets;
 use crate::plane::sheet;
-
-/// Compact manifest metadata read from `presentation/panels.json` without
-/// decoding any panel, picture or opening pixels up front.
-pub(super) struct SceneAssets {
-    /// Oracle-measured top of the narration image band, when the manifest
-    /// carries an opening background at all.
-    pub(super) opening_screen_y: Option<i32>,
-    /// Panel records whose PNG resolves in the active pack overlay.
-    pub(super) panels: Vec<PanelRecord>,
-    pub(super) opening_background_path: Option<String>,
-    pub(super) portrait_path: Option<String>,
-    /// Plane-A scene picture records (retained even if their image is missing
-    /// so staging and map hiding keep retail behaviour).
-    pub(super) pictures: Vec<ScenePictureRecord>,
-}
-
-impl SceneAssets {
-    /// Reads the manifest and collects compact metadata without decoding any
-    /// panel, picture or opening image bytes.
-    pub(super) fn load(pack: &PackAssets) -> SceneAssets {
-        let mut assets = SceneAssets {
-            opening_screen_y: None,
-            panels: Vec::new(),
-            opening_background_path: None,
-            portrait_path: None,
-            pictures: Vec::new(),
-        };
-        match pack.read_json::<PanelManifest>("presentation/panels.json") {
-            Ok(manifest) => {
-                if let Some(opening) = &manifest.opening_background {
-                    assets.opening_screen_y = Some(opening.screen_y);
-                }
-                for panel in manifest.panels {
-                    if pack.overlay().is_file(&panel.png) {
-                        assets.panels.push(panel);
-                    } else {
-                        godot_error!("scene panel {} failed to load: {}", panel.id, panel.png);
-                    }
-                }
-                for picture in manifest.scene_pictures {
-                    let Some(source) = parse_hex(&picture.source_rom_addr) else {
-                        godot_error!("scene picture record unreadable: {picture:?}");
-                        continue;
-                    };
-                    if parse_hex(&picture.art).is_none() {
-                        godot_error!("scene picture record unreadable: {picture:?}");
-                        continue;
-                    }
-                    if !pack.overlay().is_file(&picture.png) {
-                        godot_error!(
-                            "scene picture {source:#08x} failed to load: {}",
-                            picture.png
-                        );
-                    }
-                    assets.pictures.push(picture);
-                }
-                for portrait in manifest.portraits {
-                    if portrait.id == "shopkeeper_2" {
-                        assets.portrait_path = Some(portrait.png);
-                    }
-                }
-            }
-            Err(error) => {
-                godot_warn!("scene panel manifest missing or invalid: {error}");
-            }
-        }
-
-        if pack.overlay().is_file(OPENING_BACKGROUND_PATH) {
-            assets.opening_background_path = Some(OPENING_BACKGROUND_PATH.to_owned());
-        } else {
-            godot_error!("opening background failed to load: {OPENING_BACKGROUND_PATH}");
-        }
-
-        assets
-    }
-}
 
 impl SceneArtSource for &PackAssets {
     fn load_scene_art(
@@ -130,6 +53,22 @@ impl TextFontSource for &PackAssets {
                 }
                 godot_error!("text font {path}: {png_error}");
                 Ok(None)
+            }
+        }
+    }
+}
+
+impl HostArtSource for &PackAssets {
+    fn load_sheet(&mut self, path: &str) -> Result<Sheet, ArtError> {
+        match Sheet::read_rgba(self.overlay(), path) {
+            Ok(decoded) => Ok(decoded),
+            Err(png_error) => {
+                if self.resolve_path(path).is_some()
+                    && let Some(baked) = self.load_image(path).and_then(sheet)
+                {
+                    return Ok(baked);
+                }
+                Err(png_error)
             }
         }
     }

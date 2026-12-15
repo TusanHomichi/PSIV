@@ -34,6 +34,7 @@ use crate::camp::{
 };
 use crate::dialogue::{DialoguePlane, MENU_FONT_PNG};
 use crate::palette::CramState;
+use crate::presenter::PresentationState;
 use crate::scene::planes::PlaneStatus;
 use crate::software::Unsupported;
 use crate::surface::{Sheet, Surface, over};
@@ -432,6 +433,28 @@ impl WindowPlane {
     #[must_use]
     pub fn rgba(&self) -> &[u8] {
         self.surface.rgba()
+    }
+
+    /// Synchronizes the 320×224 window plane against observed
+    /// `&PresentationState` and `&Session`, hiding and clearing transient
+    /// caches whenever [`PresentationState::hides_window_plane`] is true
+    /// (including battle entry sweeps, static/session battle fixtures, and
+    /// defeat holds). Never mutates `state` or `session`.
+    pub fn sync_for_state(
+        &mut self,
+        state: &PresentationState,
+        session: &Session,
+        overrides: &WindowLineOverrides,
+        decode: impl FnMut(&str) -> Option<Sheet>,
+    ) -> WindowSyncResult<'_> {
+        if state.hides_window_plane(session) {
+            self.clear_transient();
+            return WindowSyncResult {
+                status: PlaneStatus::Hidden,
+                diagnostics: WindowPlaneDiagnostics::default(),
+            };
+        }
+        self.sync(session, state.cram(), overrides, decode)
     }
 
     /// Synchronizes the 320×224 window plane against `&Session` and `&CramState`.

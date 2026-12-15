@@ -2,31 +2,27 @@
 //!
 //! `psiv_frame::presenter::PresentationState` owns the battle [`Stage`],
 //! loading-to-battle handoff, enemy overlay clocks and close/game-over
-//! decisions. This module configures pack battle art, manages Godot field
-//! visibility / camera viewport switches around battle entry and close, and
-//! hooks debug battle fixtures.
+//! decisions. `psiv_frame::stage_plane::StagePlane` composes the 320×224
+//! battle surface onto `Field::stage_plane` (`z = 550`). This module
+//! configures pack battle art, switches Godot's camera/field visibility around
+//! battle entry and close, hooks debug battle fixtures, and formats the
+//! read-only `debug_play_state` battle menu snapshot.
 
 mod art;
 mod fixtures;
-mod ui;
-
-pub(crate) use ui::{BATTLE_FRAME_HEIGHT, BATTLE_FRAME_WIDTH, BattleScreen};
-
-use std::rc::Rc;
 
 use godot::prelude::*;
 
 use psiv_data::{BattleFiles, CommandUiArt, DialogueSet};
 use psiv_frame::battle::setup::BattleSetup;
-use psiv_frame::battle::stage::{BattleDriver, Stage};
+use psiv_frame::battle::stage::{BattleDriver, Effect, Stage};
 use psiv_frame::presenter::HostEffects;
-use psiv_runtime::{BattleFrame, BattleView, Session};
+use psiv_runtime::{BattleFrame, BattleView, CommandMenuView, MenuView, PartyStatus, Session};
 
 use super::Field;
 
-pub(super) struct FieldVisibility {
-    canvas: bool,
-}
+pub(crate) const BATTLE_FRAME_WIDTH: f32 = psiv_frame::WIDTH as f32;
+pub(crate) const BATTLE_FRAME_HEIGHT: f32 = psiv_frame::HEIGHT as f32;
 
 impl Field {
     /// Builds a reusable battle [`Stage`] from the active pack assets.
@@ -44,8 +40,8 @@ impl Field {
         .unwrap_or_default()
     }
 
-    /// Enables the session's battle seam, installs the shared [`Stage`] on
-    /// [`Field::presenter`], and creates the [`BattleScreen`] upload node.
+    /// Enables the session's battle seam and installs the shared [`Stage`] on
+    /// [`Field::presenter`].
     pub(crate) fn configure_battles(
         &mut self,
         session: &mut Session,
@@ -72,12 +68,6 @@ impl Field {
         let dialogue = session.runtime().dialogue_pack();
         let stage = self.load_battle_stage(dialogue, &command_art);
         self.presenter.borrow_mut().set_stage(stage);
-
-        let mut screen = BattleScreen::new_alloc();
-        screen.set_z_index(100);
-        screen.bind_mut().set_presenter(Rc::clone(&self.presenter));
-        self.base_mut().add_child(&screen);
-        self.battle_screen = Some(screen);
     }
 
     /// The debug selectors' entry: starts `formation` as an ordinary encounter
@@ -109,10 +99,6 @@ impl Field {
         view: BattleView,
         label: &str,
     ) {
-        if self.battle_screen.is_none() {
-            godot_error!("battle started without a BattleScreen node");
-            return;
-        }
         let result = self.presenter.borrow_mut().begin_battle_fixture(
             &self.pack_assets,
             self.session.as_ref(),
@@ -131,10 +117,6 @@ impl Field {
         start_frame: BattleFrame,
         label: &str,
     ) {
-        if self.battle_screen.is_none() {
-            godot_error!("battle started without a BattleScreen node");
-            return;
-        }
         let Some(session) = self.session.as_ref() else {
             godot_error!("session battle fixture started without a session");
             return;
@@ -154,21 +136,20 @@ impl Field {
         label: &str,
     ) {
         match result {
-            Ok(effects) => {
+            Ok(_effects) => {
                 self.enter_battle_viewport(label);
-                self.sync_battle_screen(effects.battle.updated);
+                self.sync_stage_plane_now();
             }
             Err(error) => {
-                if let Some(screen) = self.battle_screen.as_mut() {
-                    screen.bind_mut().hide_display();
-                }
+                self.sync_stage_plane_now();
                 godot_error!("battle: {error}");
             }
         }
     }
 
     pub(crate) fn enter_battle_viewport(&mut self, label: &str) {
-        self.hide_field_for_battle();
+        self.field_plane.hide_for_non_field_mode();
+        self.sync_window_plane();
         // Stage coordinates start at the battle frame's origin. Scene bars
         // must follow this camera change on the first loading frame too.
         if let Some(camera) = self.camera.as_mut() {
@@ -177,21 +158,9 @@ impl Field {
                 BATTLE_FRAME_HEIGHT / 2.0,
             ));
         }
+        self.place_stage_plane();
         self.place_letterbox();
         godot_print!("battle started: {label}");
-    }
-
-    pub(crate) fn sync_battle_screen(&mut self, updated: bool) {
-        let state = self.presenter.borrow();
-        let stage = state.stage();
-        let error = self
-            .battle_screen
-            .as_mut()
-            .and_then(|screen| screen.bind_mut().sync_from_stage(stage, updated));
-        drop(state);
-        if let Some(error) = error {
-            godot_error!("battle: {error}");
-        }
     }
 
     pub(crate) fn battle_driver(&self) -> BattleDriver {
@@ -202,63 +171,85 @@ impl Field {
         self.presenter.borrow().battle_active()
     }
 
-    fn hide_field_for_battle(&mut self) {
-        if self.battle_field_visibility.is_some() {
-            return;
-        }
-        let visibility = FieldVisibility {
-            canvas: hide_opt(self.field_plane.sprite_mut()),
-        };
-        self.window_plane.hide();
-        self.battle_field_visibility = Some(visibility);
-    }
-
-    /// Restores hidden field nodes and clears the battle display node after
-    /// [`psiv_frame::presenter::PresentationState`] closed the battle stage.
+    /// Logs battle presentation teardown after [`PresentationState`] closed
+    /// the battle stage; the caller's single plane sync restores field, stage,
+    /// and window planes at the updated camera.
     pub(crate) fn restore_field_after_battle_close(&mut self) {
-        if let Some(screen) = self.battle_screen.as_mut() {
-            screen.bind_mut().hide_display();
-        }
-        if let Some(visibility) = self.battle_field_visibility.take() {
-            restore_opt(self.field_plane.sprite_mut(), visibility.canvas);
-        }
         godot_print!("battle presentation ended");
     }
 }
 
-trait VisibilityNode {
-    fn is_node_visible(&self) -> bool;
-    fn set_node_visible(&mut self, visible: bool);
-}
-
-macro_rules! impl_visibility_node {
-    ($($ty:ty),* $(,)?) => {
-        $(
-            impl VisibilityNode for $ty {
-                fn is_node_visible(&self) -> bool {
-                    self.is_visible()
-                }
-
-                fn set_node_visible(&mut self, visible: bool) {
-                    self.set_visible(visible);
-                }
-            }
-        )*
-    };
-}
-
-impl_visibility_node!(Gd<godot::classes::Sprite2D>);
-
-fn hide_opt<T: VisibilityNode>(slot: &mut Option<T>) -> bool {
-    slot.as_mut().is_some_and(|node| {
-        let was = node.is_node_visible();
-        node.set_node_visible(false);
-        was
+/// Machine-readable summary of the battle command surface, for the native
+/// input drivers (`PSIV_DEBUG_ROUTE=1`, `Field::debug_play_state`).
+pub(crate) fn battle_debug_menu(stage: &Stage, stage_children: Option<i32>) -> serde_json::Value {
+    let view = stage.view();
+    let message = view.map(|view| view.message.as_str()).unwrap_or("");
+    let finishing = view.is_some_and(|view| view.finishing);
+    let ready = view.is_some_and(|view| view.ready);
+    let cursor = view.map_or(0, |view| view.cursor);
+    let menu = view.and_then(|view| view.menu.as_ref()).and_then(menu_json);
+    serde_json::json!({
+        "ready": ready,
+        "finishing": finishing,
+        "message": message,
+        "cursor": cursor,
+        "menu": menu,
+        "enemies": stage.enemies()
+            .map(|enemy| {
+                let (attack, tint) = match enemy.effect {
+                    Some(Effect::Sheet) => (Some("sheet"), [255; 4]),
+                    Some(Effect::Flash(tint)) => (Some("flash"), tint),
+                    None => (None, [255; 4]),
+                };
+                serde_json::json!({
+                    "fighter": enemy.fighter.get(),
+                    "enemy_id": enemy.enemy_id,
+                    "attack": attack,
+                    "attack_elapsed": enemy.elapsed,
+                    "tint": tint,
+                    "children": stage_children,
+                })
+            }).collect::<Vec<_>>(),
     })
 }
 
-fn restore_opt<T: VisibilityNode>(slot: &mut Option<T>, was: bool) {
-    if let Some(node) = slot.as_mut() {
-        node.set_node_visible(was);
+fn menu_json(menu: &MenuView) -> Option<serde_json::Value> {
+    match menu {
+        MenuView::Top { .. } | MenuView::Macros { .. } | MenuView::VehicleSkills { .. } => None,
+        MenuView::Commands(commands) => Some(commands_json(commands)),
     }
+}
+
+fn commands_json(view: &CommandMenuView) -> serde_json::Value {
+    serde_json::json!({
+        "title": view.title,
+        "rows": view.rows.iter().map(|row| serde_json::json!([row.label, row.enabled])).collect::<Vec<_>>(),
+        "cursor": view.cursor,
+        "page": format!("{:?}", view.page),
+        "actor": view.actor,
+        "character": view.character,
+        "party": part_json(&view.party),
+        "enemies": view.enemies,
+        "techniques": view.techniques.iter().map(|technique| serde_json::json!({
+            "id": technique.id, "name": technique.name, "cost": technique.cost,
+            "available": technique.available,
+        })).collect::<Vec<_>>(),
+        "skills": view.skills.iter().map(|skill| serde_json::json!({
+            "id": skill.id, "name": skill.name, "remaining": skill.remaining,
+            "available": skill.available,
+        })).collect::<Vec<_>>(),
+        "targets": view.targets,
+    })
+}
+
+fn part_json(party: &[PartyStatus]) -> Vec<serde_json::Value> {
+    party
+        .iter()
+        .map(|member| {
+            serde_json::json!({
+                "id": member.fighter, "name": member.name.as_ref(), "hp": member.hp,
+                "max_hp": member.max_hp, "tp": member.tp, "status": member.status,
+            })
+        })
+        .collect()
 }

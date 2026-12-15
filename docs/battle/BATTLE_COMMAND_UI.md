@@ -21,9 +21,11 @@ and number glyphs. Its geometry and layout tests read the decoded files
 when present and check rectangles, text origins, tile runs and sprite
 coordinates. The frame crate builds the sheets in
 `rust/psiv-frame/src/battle/chrome.rs` and paints the windows over the
-assembled stage in `rust/psiv-frame/src/battle/stage.rs`. The bridge loads
-the pictures and uploads one 320×224 texture in
-`rust/psiv-godot/src/battle/ui/mod.rs`.
+assembled stage in `rust/psiv-frame/src/battle/stage.rs`. `psiv-frame`'s
+`StagePlane` (`rust/psiv-frame/src/stage_plane.rs`) composes the 320×224
+surface and `rust/psiv-godot/src/stage_plane.rs` uploads that single texture
+while `rust/psiv-godot/src/battle/mod.rs` configures battle art and viewport
+state.
 
 `PSIV_DEBUG_BATTLE=0x88` is the command-idle fixture: Chaz, Alys and Hahn with
 25/10, 53/40 and 21/25 HP/TP against two Zoran Bults at the decoded body

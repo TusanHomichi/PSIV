@@ -28,7 +28,7 @@ var attacks_seen := 0
 var settle := -1
 var in_battle := false
 var stopped := false
-var stage: Node
+var stage: Sprite2D
 
 func _initialize():
     wanted = int(OS.get_environment("PSIV_FLASH_ATTACKS"))
@@ -81,17 +81,13 @@ func _physics_process(_delta):
         return false
     if stage == null:
         for child in game.get_children():
-            if child.get_class() == "BattleScreen":
+            if child is Sprite2D and child.name == "StagePlane":
                 stage = child
                 break
-    if stage == null or stage.get_child_count() != 1 or not stage.get_child(0) is Sprite2D:
-        stop("expected a single battle display")
-        return false
-    var display: Sprite2D = stage.get_child(0)
-    if not display.is_visible_in_tree() or display.texture == null or display.get_child_count() != 0:
+    if stage == null or not stage.is_visible_in_tree() or stage.texture == null or stage.get_child_count() != 0:
         stop("unexpected display visibility, texture or child count")
         return false
-    if DisplayServer.get_name() != "headless" and not stage.call("debug_upload_matches"):
+    if DisplayServer.get_name() != "headless" and not game.call("debug_stage_upload_matches"):
         stop("attack texture differs from the prepared frame")
         return false
     if not in_battle:

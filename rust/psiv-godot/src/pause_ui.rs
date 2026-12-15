@@ -844,17 +844,24 @@ impl Field {
                 PauseCommand::OpenMods => self.open_mods_manager(),
                 PauseCommand::TakeScreenshot => self.schedule_screenshot(2),
                 PauseCommand::ReturnToTitle => {
-                    if let Some(session) = self.session.as_mut() {
+                    let effects = if let Some(session) = self.session.as_mut() {
                         session.start_title();
-                    }
-                    let effects = self.presenter.borrow_mut().take_down_for_title();
+                        self.presenter
+                            .borrow_mut()
+                            .take_down_for_title_for_session(session)
+                    } else {
+                        self.presenter.borrow_mut().take_down_for_title()
+                    };
+                    let restored = effects.title_restored;
                     self.apply_host_effects(effects);
-                    self.play_sound(0xFB);
-                    self.show_toast(
-                        ToastTone::Info,
-                        "Returned to Title",
-                        "Title screen restored.",
-                    );
+                    if restored {
+                        self.play_sound(0xFB);
+                        self.show_toast(
+                            ToastTone::Info,
+                            "Returned to Title",
+                            "Title screen restored.",
+                        );
+                    }
                 }
                 PauseCommand::QuitGame => {
                     if let Some(audio) = self.audio.as_mut() {

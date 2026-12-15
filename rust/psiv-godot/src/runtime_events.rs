@@ -102,25 +102,15 @@ impl Field {
             self.take_down_host_for_title();
         }
 
-        self.sync_battle_screen(effects.battle.updated);
         self.set_letterbox(effects.letterbox);
         if effects.poison_flashed {
             self.flash_field_poison();
         }
-        self.sync_cram_gpu(effects.cram_changed);
-        self.sync_cutscene_layer(
-            effects.cram_changed,
-            effects.palette_refresh,
-            effects.cutscene_changed,
-        );
-        if effects.transition_changed {
-            self.sync_transition();
-        }
 
-        if let Some(title) = effects.title {
-            self.present_title_view(title);
-        }
         if let Some(entry) = effects.title_entered {
+            if let Some(title) = effects.title {
+                self.present_title_view(title);
+            }
             self.finish_title_entry_host(entry);
             return;
         }
@@ -131,14 +121,24 @@ impl Field {
             self.sync_leader_char();
         }
 
-        if !effects.title_restored {
-            self.sync_window_plane();
-        }
-
         if effects.field_sampled {
             self.sync_visuals();
-        } else if self.battle_presentation_active() {
-            self.place_letterbox();
+        } else {
+            self.sync_stage_plane();
+            if !effects.title_restored {
+                self.sync_window_plane();
+            }
+            if effects.transition_changed {
+                self.sync_transition();
+            }
+            if self.battle_presentation_active() {
+                self.place_stage_plane();
+                self.place_letterbox();
+            }
+        }
+
+        if let Some(title) = effects.title {
+            self.present_title_view(title);
         }
     }
 

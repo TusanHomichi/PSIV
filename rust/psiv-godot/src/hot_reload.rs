@@ -8,7 +8,6 @@
 
 use std::ffi::OsStr;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -21,7 +20,6 @@ use notify::event::ModifyKind;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher, recommended_watcher};
 
 use crate::Field;
-use crate::cutscene::CutsceneLayer;
 use crate::install::{self, Install, ModSourceMode, PackPaths, StartupPack};
 use crate::mod_ui::ModTitleState;
 use crate::pack_assets::PackAssets;
@@ -416,7 +414,6 @@ impl Field {
             resolved_save.notice,
         );
         let set = new_session.runtime().dialogue_pack().clone();
-        let credits_assets = new_session.runtime().data().ending_credits().cloned();
 
         self.pack_assets = PackAssets::new(mod_boot.overlay);
         self.field_plane.invalidate();
@@ -429,9 +426,7 @@ impl Field {
         }
 
         self.window_plane.configure(&self.pack_assets, &set);
-        if let Some(battle_screen) = self.battle_screen.as_mut() {
-            battle_screen.bind_mut().hide_display();
-        }
+        self.stage_plane.configure(&set, self.pack_assets.overlay());
 
         let stage = self.load_battle_stage(&set, &startup.command_art);
         let reload_effects = self.presenter.borrow_mut().reload_pack(
@@ -444,27 +439,6 @@ impl Field {
             godot_error!("{error}");
         }
 
-        if let Some(mut old_cutscene) = self.cutscene_layer.take() {
-            old_cutscene.queue_free();
-        }
-        let mut cutscene_layer = CutsceneLayer::new_alloc();
-        {
-            let mut state = self.presenter.borrow_mut();
-            cutscene_layer
-                .bind_mut()
-                .configure(&self.pack_assets, &set, state.scene_window_mut());
-        }
-        if let Some(assets) = credits_assets.as_ref() {
-            cutscene_layer
-                .bind_mut()
-                .configure_credits(assets, &self.pack_assets, &set.font);
-        }
-        cutscene_layer
-            .bind_mut()
-            .set_presenter(Rc::clone(&self.presenter));
-        self.base_mut().add_child(&cutscene_layer);
-        self.cutscene_layer = Some(cutscene_layer);
-
         self.set_letterbox(reload_effects.letterbox);
 
         let watch_roots = watch_roots_for_source(&mod_boot.source);
@@ -472,18 +446,11 @@ impl Field {
         self.session = Some(new_session);
         let _ = self.hot_reload.sync_watch_roots(&watch_roots);
 
-        self.sync_cram_gpu(true);
-        self.sync_window_plane();
-        self.sync_cutscene_layer(true, false, true);
-        self.sync_transition();
-
         if on_title {
-            if let Some(screen) = self.title.take() {
-                screen.dispose();
-            }
-            self.title_build_failed = false;
+            self.sync_window_plane();
+            self.sync_stage_plane_now();
+            self.sync_transition();
             self.dispose_title_mods();
-            self.build_title();
         } else {
             self.prepare_field_map();
             self.play_map_music();
