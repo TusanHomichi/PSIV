@@ -348,6 +348,28 @@ owns oracle identities, observation ordering, state/CRAM/viewport checks and
 the comparison verdict. As with `verify_ending_staff.py`, the fixture starts
 the ending by explicit RAM patches and is not a campaign completion claim.
 
+The [software comparison](../../rust/psiv-native-verify/src/ending_compose.rs)
+uses the same phase checks, PNG hashes and regions as the two native runs.
+It starts event `$8021` on tick 30 and observes every session frame. It
+checks the six staff samples only inside the 256×88 rectangle at (24,64)
+and all eight credits samples across the full 320×224 frame. Each comparison
+requires complete coverage, zero error and no differing pixels. A second
+presenter skips intermediate draws and must produce the same frame.
+
+After generating both capture sets, run the strict check from the repository root.
+
+```sh
+PSIV_REQUIRE_ORACLE=1 cargo test --locked --manifest-path rust/Cargo.toml \
+  -p psiv-native-verify --lib ending_compose -- --nocapture
+```
+
+By default the test reads the latest `oracle` directory under each of
+`build/ending-staff` and `build/ending-credits`. Set
+`PSIV_ENDING_STAFF_ORACLE_DIR` and `PSIV_ENDING_CREDITS_ORACLE_DIR` to
+choose specific directories. Strict mode requires the local runtime pack
+and both sets. Without it, the workspace suite can run with absent inputs.
+An invalid explicit path or a digest mismatch always fails.
+
 Remaining boundary notes:
 
 - The held-Menu entry shortcut (`$078F4A..$078F50`) remains documented rather
