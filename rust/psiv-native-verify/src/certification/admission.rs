@@ -533,6 +533,64 @@ pub(crate) fn run_admitted_extension_build(
     result
 }
 
+/// Keep the same destination on both sides of the lock handoff.
+pub(crate) struct ReceiptDirectory {
+    path: PathBuf,
+    reserved: bool,
+}
+
+impl ReceiptDirectory {
+    pub(crate) fn select(
+        requested: &mut Option<PathBuf>,
+        default: impl FnOnce() -> PathBuf,
+    ) -> Result<Self, String> {
+        if let Some(path) = requested.as_ref() {
+            return Ok(Self {
+                path: path.clone(),
+                reserved: false,
+            });
+        }
+        // Several launches can be queued in the same second. Claim an
+        // empty directory atomically before handing its name to the gate.
+        let base = default();
+        let parent = base.parent().ok_or("missing receipt directory parent")?;
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        for suffix in 0..=u32::MAX {
+            let mut path = base.clone().into_os_string();
+            if suffix != 0 {
+                path.push(format!("-{suffix}"));
+            }
+            let path = PathBuf::from(path);
+            match fs::create_dir(&path) {
+                Ok(()) => {
+                    *requested = Some(path.clone());
+                    return Ok(Self {
+                        path,
+                        reserved: true,
+                    });
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("cannot reserve {}: {e}", path.display())),
+            }
+        }
+        Err(format!("no free receipt directory for {}", base.display()))
+    }
+
+    pub(crate) fn file(&self, name: &str) -> PathBuf {
+        self.path.join(name)
+    }
+}
+
+impl Drop for ReceiptDirectory {
+    fn drop(&mut self) {
+        if self.reserved {
+            // Cancellation before admission may leave an empty reservation.
+            let _ = fs::remove_dir(&self.path);
+        }
+    }
+}
+
 /// The admitting process needs evidence that the worker actually ran. A
 /// successful exit from an external lock helper alone cannot establish that.
 pub(crate) struct WorkerReceipt<F> {
@@ -772,5 +830,39 @@ pub fn run_pdeathsig_trampoline(args: &[OsString]) -> u8 {
             "psiv-native-verify {PDEATHSIG_SUBCOMMAND}: PR_SET_PDEATHSIG requires Linux"
         );
         EXIT_REFUSED
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn queued_default_receipts_are_distinct_even_with_an_identical_timestamp() {
+        let root = psiv_testkit::scratch_dir("receipt-collision");
+        let default = || root.path().join("build/check/20260101T120000Z-8abd0123");
+        let (mut first, mut other) = (None, None);
+        let a = ReceiptDirectory::select(&mut first, default).unwrap();
+        let b = ReceiptDirectory::select(&mut other, default).unwrap();
+        assert_ne!(first, other);
+        assert_eq!(a.path, default());
+        assert_eq!(first.as_ref(), Some(&a.path));
+        assert_eq!(other.as_ref(), Some(&b.path));
+        assert!(a.path.is_dir() && b.path.is_dir());
+        fs::write(a.file("receipt.json"), b"kept").unwrap();
+        drop(a);
+        drop(b);
+        assert!(first.as_ref().unwrap().join("receipt.json").is_file());
+        assert!(!other.unwrap().exists());
+        let next = ReceiptDirectory::select(&mut None, default).unwrap();
+        assert_ne!(next.path, default());
+
+        // Caller-supplied paths are neither renamed nor removed.
+        let mut explicit = Some(root.path().join("empty"));
+        fs::create_dir(explicit.as_ref().unwrap()).unwrap();
+        let selected = ReceiptDirectory::select(&mut explicit, || unreachable!()).unwrap();
+        assert_eq!(selected.path, explicit.clone().unwrap());
+        drop(selected);
+        assert!(explicit.unwrap().is_dir());
     }
 }

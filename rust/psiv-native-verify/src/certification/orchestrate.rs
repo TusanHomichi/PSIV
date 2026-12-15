@@ -23,11 +23,11 @@ use crate::run_root::{BuildProfile, RunRoot, RunRootOptions, create_run_root};
 use super::CertificationPlan;
 use super::admission::{
     AdmissionOutcome, EXTENSION_BUILD_PACKAGES, HEAVY_LOCK_CLASS_ENV, HEAVY_LOCK_HELD_ENV,
-    HEAVY_LOCK_SLOTS_ENV, ORACLE_HOST_ENV, WorkerReceipt, build_certify_frame_dump,
-    build_xvfb_config_with_trampoline, ensure_oracle_host_lazy, is_heavy_lock_already_held,
-    query_godot_slots, require_executable_path, resolve_explicit_oracle_host,
-    resolve_gate_admission, resolve_repo_root, resolve_tool, run_admitted_extension_build,
-    run_admitted_godot_handoff, verifier_path,
+    HEAVY_LOCK_SLOTS_ENV, ORACLE_HOST_ENV, ReceiptDirectory, WorkerReceipt,
+    build_certify_frame_dump, build_xvfb_config_with_trampoline, ensure_oracle_host_lazy,
+    is_heavy_lock_already_held, query_godot_slots, require_executable_path,
+    resolve_explicit_oracle_host, resolve_gate_admission, resolve_repo_root, resolve_tool,
+    run_admitted_extension_build, run_admitted_godot_handoff, verifier_path,
 };
 use super::cli::{
     CERTIFY_USAGE, CertifyAction, CertifyArgs, OracleOption, ProgressMode, parse_certify_args,
@@ -52,7 +52,7 @@ const EXIT_FAIL: u8 = 1;
 const EXIT_REFUSED: u8 = 2;
 // Exceed `psiv-gate lock run`'s forward + reap grace (5s + 2s) so the inner
 // lock holder finishes escalating and reaping before dropping its lock.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 const OUTER_FORWARD_GRACE: Duration = Duration::from_secs(8);
 
 pub(crate) fn signal_exit_code(signal: u8) -> u8 {
@@ -66,7 +66,11 @@ pub(crate) fn install_supervision() -> Result<Option<Arc<AtomicBool>>, String> {
             .map_err(|error| format!("cannot install signal supervision: {error}"))?;
         Ok(psiv_gate::supervise::cancel_flag())
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        super::portable::install().map(Some)
+    }
+    #[cfg(not(unix))]
     {
         Ok(None)
     }
@@ -77,7 +81,11 @@ pub(crate) fn stopped_signal() -> Option<u8> {
     {
         psiv_gate::supervise::stopped().ok().flatten()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        super::portable::stopped_signal()
+    }
+    #[cfg(not(unix))]
     {
         None
     }
@@ -115,6 +123,12 @@ pub(super) fn run_supervised_child(
     if let Some(sig) = stopped_signal() {
         return Ok(ChildOutcome::Stopped(sig));
     }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        super::portable::run(cmd, OUTER_FORWARD_GRACE)
+            .map_err(|error| format!("cannot supervise {}: {error}", label.display()))
+    }
+    #[cfg(any(not(unix), target_os = "linux"))]
     let mut child = cmd
         .spawn()
         .map_err(|error| format!("cannot execute {}: {error}", label.display()))?;
@@ -128,7 +142,7 @@ pub(super) fn run_supervised_child(
         }
         Ok(ChildOutcome::Exited(exit.status))
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         let status = child
             .wait()
@@ -453,12 +467,13 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
     }
 
     let mut args = (*args).clone();
-    let receipt_path = args
-        .receipt_dir
-        .get_or_insert_with(|| {
-            receipt_dir(&root, &collect_git_provenance(&root), SystemTime::now())
-        })
-        .join("certify.json");
+    let destination = match ReceiptDirectory::select(&mut args.receipt_dir, || {
+        receipt_dir(&root, &collect_git_provenance(&root), SystemTime::now())
+    }) {
+        Ok(destination) => destination,
+        Err(error) => return refuse(&error),
+    };
+    let receipt_path = destination.file("certify.json");
     let worker_receipt = WorkerReceipt::new(receipt_path, |report| {
         report["pairs"].as_array().is_some_and(|pairs| {
             pairs.len() == plan.pairs.len() && pairs.iter().all(|pair| pair["pass"] == true)

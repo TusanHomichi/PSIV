@@ -30,19 +30,28 @@ pub fn terminate_process_group(child: &mut Child, grace: Duration) -> io::Result
     }
     #[cfg(unix)]
     {
-        use rustix::process::{Pid, Signal, kill_process_group};
-        let pgid = Pid::from_child(child);
-        let _ = kill_process_group(pgid, Signal::TERM);
-        // Keep the group leader unreaped until after SIGKILL, so its PGID
-        // cannot be reused while an uncooperative child remains in the group.
-        std::thread::sleep(grace);
-        let _ = kill_process_group(pgid, Signal::KILL);
-        child.wait()
+        stop_unreaped_group(child, rustix::process::Signal::TERM, grace)
     }
     #[cfg(not(unix))]
     {
         crate::certification::display::terminate_and_wait(child, grace)
     }
+}
+
+#[cfg(unix)]
+pub(crate) fn stop_unreaped_group(
+    child: &mut Child,
+    signal: rustix::process::Signal,
+    grace: Duration,
+) -> io::Result<ExitStatus> {
+    use rustix::process::{Pid, Signal, kill_process_group};
+    let pgid = Pid::from_child(child);
+    let _ = kill_process_group(pgid, signal);
+    // Keep the group leader unreaped until after SIGKILL, so its PGID
+    // cannot be reused while an uncooperative child remains in the group.
+    std::thread::sleep(grace);
+    let _ = kill_process_group(pgid, Signal::KILL);
+    child.wait()
 }
 
 pub(crate) struct ProcessGroupGuard {

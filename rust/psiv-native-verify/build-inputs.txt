@@ -303,6 +303,7 @@ rust/psiv-native-verify/src/certification/flags.rs
 rust/psiv-native-verify/src/certification/mod.rs
 rust/psiv-native-verify/src/certification/orchestrate.rs
 rust/psiv-native-verify/src/certification/plan.rs
+rust/psiv-native-verify/src/certification/portable.rs
 rust/psiv-native-verify/src/certification/provenance.rs
 rust/psiv-native-verify/src/certification/recipes.rs
 rust/psiv-native-verify/src/certification/runner.rs

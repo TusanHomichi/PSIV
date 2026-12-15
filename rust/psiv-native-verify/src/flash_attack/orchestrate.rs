@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use crate::certification::admission::{
-    AdmissionOutcome, GateAdmission, HEAVY_LOCK_HELD_ENV, WorkerReceipt, require_executable_path,
-    resolve_gate_admission, resolve_repo_root, resolve_tool, run_admitted_extension_build,
-    run_admitted_godot_handoff, verifier_path,
+    AdmissionOutcome, GateAdmission, HEAVY_LOCK_HELD_ENV, ReceiptDirectory, WorkerReceipt,
+    require_executable_path, resolve_gate_admission, resolve_repo_root, resolve_tool,
+    run_admitted_extension_build, run_admitted_godot_handoff, verifier_path,
 };
 use crate::certification::orchestrate::{
     HandoffMode, capture_environment, format_stop_signal, install_supervision, reap_descendants,
@@ -151,12 +151,13 @@ fn run_outer(args: &FlashAttackArgs, handoff: HandoffMode) -> u8 {
         return signal_exit_code(sig);
     }
 
-    let path = args
-        .receipt_dir
-        .get_or_insert_with(|| {
-            default_receipt_dir(&root, &collect_git_provenance(&root), SystemTime::now())
-        })
-        .join("receipt.json");
+    let destination = match ReceiptDirectory::select(&mut args.receipt_dir, || {
+        default_receipt_dir(&root, &collect_git_provenance(&root), SystemTime::now())
+    }) {
+        Ok(destination) => destination,
+        Err(error) => return refuse(&error),
+    };
+    let path = destination.file("receipt.json");
     let cases = args.effective_cases();
     let worker_receipt = WorkerReceipt::new(path, |report| {
         report["cases"].as_array().is_some_and(|rows| {
