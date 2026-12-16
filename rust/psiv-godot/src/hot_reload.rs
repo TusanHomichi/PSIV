@@ -452,7 +452,6 @@ impl Field {
         if on_title {
             self.sync_window_plane();
             self.sync_stage_plane_now();
-            self.sync_transition();
             self.dispose_title_mods();
         } else {
             self.prepare_field_map();
@@ -460,6 +459,7 @@ impl Field {
             self.sync_visuals();
             self.snap_smooth_camera();
         }
+        self.sync_viewport();
         Ok((active_count, on_title))
     }
 }

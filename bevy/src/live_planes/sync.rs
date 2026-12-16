@@ -488,15 +488,7 @@ fn sync_transitions(
     for entity in entities {
         hide_entity(world, entity);
     }
-    if state.session().title().is_some() {
-        return None;
-    }
-    let transition = state.presenter().display().transition()?;
-    let visual = transition.visual()?;
-    if visual.level == 0 {
-        return None;
-    }
-    let plane = transition.kind().plane();
+    let (plane, visual) = state.presenter().visible_transition(state.session())?;
     // Alpha blending in linear light does not implement the palette's
     // nearest-byte ramp. Map the covered planes from their source bytes.
     if let Some(channels) = visual.black_ramp() {

@@ -1,8 +1,9 @@
 //! The two surface fills between windows and battle entry. Hosts attach
 //! their own colour primitives to these layers. Neither advances the clock.
 
-use super::{FieldDisplay, PresentationStyle, display_off_colour, poison_flash_color};
+use super::{CoverPlane, FieldDisplay, PresentationStyle, display_off_colour, poison_flash_color};
 use crate::presenter::PresentationState;
+use crate::transitions::TransitionVisual;
 use psiv_runtime::{CramView, Session};
 
 /// A frame's field flash and the VDP register 1 blanking colour. An opaque
@@ -50,6 +51,19 @@ impl DisplayOverlays {
 }
 
 impl PresentationState {
+    /// The cover to present after the current step. Title owns its entire
+    /// surface, including during a return from a field with a pending fade.
+    /// The diagnostic clock stays available through `FieldDisplay`.
+    #[must_use]
+    pub fn visible_transition(&self, session: &Session) -> Option<(CoverPlane, TransitionVisual)> {
+        if session.title().is_some() {
+            return None;
+        }
+        let transition = self.display().transition()?;
+        let visual = transition.visual()?;
+        (visual.level != 0).then(|| (transition.kind().plane(), visual))
+    }
+
     /// Read the observed frame, including the battle-to-defeat boundary.
     /// The stage driver by itself describes the *next* tick at that edge.
     #[must_use]

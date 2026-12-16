@@ -206,8 +206,10 @@ has its own comparison before the handoff.
   field animation clock before events. It handles the doorway, teleport,
   palette takeover, battle entry, defeat and one-step poison flash. A
   reload replaces the doorway cover in the same event batch.
-- [`field_overlay.rs`](../../rust/psiv-godot/src/field_overlay.rs) places
-  covers in camera space. The wipe opens across the visible game field.
+- [The presenter](../../rust/psiv-frame/src/display/overlays.rs) selects
+  visible covers for both hosts. [Godot](../../rust/psiv-godot/src/display.rs)
+  places the cover, flash and blanking rectangles together after applying
+  camera zoom and framing. The wipe opens across the visible game field.
   Only the widescreen option can extend it. Rounding the outer half-size
   up before placing the rectangles keeps fractional margins off the
   aperture at 3× zoom. The overlay uses the shared `CoverPlane::z_index`

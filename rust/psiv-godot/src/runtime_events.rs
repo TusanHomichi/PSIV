@@ -52,8 +52,6 @@ impl Field {
             )
         };
 
-        self.sync_transition();
-
         self.apply_hook_outcome(outcome.hooks);
         self.apply_host_effects(outcome.effects);
         Some(outcome.driver)
@@ -166,9 +164,6 @@ impl Field {
             self.sync_stage_plane();
             if !effects.title_restored {
                 self.sync_window_plane();
-            }
-            if effects.transition_changed {
-                self.sync_transition();
             }
             if self.battle_presentation_active() {
                 self.place_stage_plane();

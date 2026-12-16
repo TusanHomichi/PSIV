@@ -42,9 +42,6 @@ impl PresentationState {
                     .push(format!("party leader is now sheet {leader}"));
             }
             let display = self.animation.display;
-            if display.transition() != previous.transition() {
-                effects.transition_changed = true;
-            }
             if display.poison_flash() && !previous.poison_flash() {
                 effects.poison_flashed = true;
             }

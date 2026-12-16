@@ -93,7 +93,7 @@ pub enum CoverPlane {
 
 impl CoverPlane {
     /// Position among the picture (1), field (5), stage (550), window
-    /// (1000) and display-off (1001) planes in either live host.
+    /// (1000) poison (1001) and display-off (1002) planes in either live host.
     #[must_use]
     pub const fn z_index(self) -> i32 {
         match self {

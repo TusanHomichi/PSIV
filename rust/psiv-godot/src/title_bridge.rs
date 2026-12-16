@@ -296,6 +296,8 @@ impl Field {
         self.field_plane.invalidate();
         self.window_plane.hide_and_clear_transient();
         self.stage_plane.hide_and_invalidate();
+        // Tape probes can read the title immediately, before the next tick.
+        self.sync_game_overlays();
         self.dispose_title_slot_details();
     }
 }

@@ -144,7 +144,6 @@ pub struct HostEffects {
     pub field_map_prepared: bool,
     pub field_sampled: bool,
     pub cram_changed: bool,
-    pub transition_changed: bool,
     pub poison_flashed: bool,
     pub cutscene_changed: bool,
     pub text_changed: bool,
@@ -175,7 +174,6 @@ impl HostEffects {
             field_map_prepared: false,
             field_sampled: false,
             cram_changed: false,
-            transition_changed: false,
             poison_flashed: false,
             cutscene_changed: false,
             text_changed: false,
@@ -728,7 +726,6 @@ impl PresentationState {
         // Initial boot requests the field track even on the title screen.
         // A pack reload on that same screen leaves title playback alone.
         effects.request_map_music(session.runtime());
-        effects.transition_changed = !on_title;
         let mode_matches = on_title == session.title().is_some()
             && (on_title || (!session.battle_active() && !session.game_over_active()));
         self.last_observed = mode_matches.then(|| {
@@ -794,7 +791,6 @@ impl PresentationState {
         effects.field_sampled = !on_title;
         effects.cutscene_changed = true;
         effects.text_changed = true;
-        effects.transition_changed = true;
         let mode_matches = on_title == session.title().is_some()
             && (on_title || (!session.battle_active() && !session.game_over_active()));
         self.last_observed = mode_matches.then(|| {
@@ -856,7 +852,6 @@ impl PresentationState {
         effects.title_restored = true;
         effects.cutscene_changed = true;
         effects.text_changed = true;
-        effects.transition_changed = true;
     }
 
     pub(super) fn sync_cram(&mut self, session: &Session, effects: &mut HostEffects) {
