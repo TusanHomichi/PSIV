@@ -134,11 +134,21 @@ fn build_supervised_command(
 }
 
 pub(crate) fn interruption_reason(cancel: Option<&AtomicBool>) -> Option<String> {
-    if let Some(sig) = stopped_signal() {
+    read_interruption(cancel, stopped_signal)
+}
+
+fn read_interruption(
+    cancel: Option<&AtomicBool>,
+    mut signal: impl FnMut() -> Option<u8>,
+) -> Option<String> {
+    if let Some(sig) = signal() {
         return Some(format_stop_signal(sig));
     }
     if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-        return Some("interrupted".to_owned());
+        // A stop can arrive between the first probe and this load. Signal
+        // handlers record the signal before publishing the flag. Recheck
+        // after observing it so only a caller-only stop is anonymous.
+        return Some(signal().map_or_else(|| "interrupted".to_owned(), format_stop_signal));
     }
     None
 }
@@ -363,5 +373,40 @@ impl Drop for FrozenDriverGuard {
         if let Some(dir) = self.dir.take() {
             let _ = fs::remove_dir_all(&dir);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signal_between_the_stop_probe_and_flag_read_keeps_its_name() {
+        let cancel = AtomicBool::new(false);
+        // Model delivery just after the first empty probe. The supervisor
+        // records the signal before setting its cancellation flag.
+        let mut recorded = None;
+        let reason = read_interruption(Some(&cancel), || {
+            let previous = recorded;
+            recorded = Some(15);
+            cancel.store(true, Ordering::Release);
+            previous
+        });
+        assert_eq!(reason, Some(format_stop_signal(15)));
+    }
+
+    #[test]
+    fn caller_cancellation_does_not_invent_a_signal() {
+        let cancel = AtomicBool::new(false);
+        assert_eq!(read_interruption(Some(&cancel), || None), None);
+        cancel.store(true, Ordering::Release);
+        assert_eq!(
+            read_interruption(Some(&cancel), || None).as_deref(),
+            Some("interrupted")
+        );
+        assert_eq!(
+            read_interruption(None, || Some(2)),
+            Some(format_stop_signal(2))
+        );
     }
 }
