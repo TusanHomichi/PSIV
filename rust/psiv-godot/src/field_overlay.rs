@@ -7,7 +7,7 @@ use godot::classes::ColorRect;
 use godot::prelude::*;
 use psiv_frame::transitions::{TransitionColor, TransitionGeometry};
 
-use super::battle::{BATTLE_FRAME_HEIGHT, BATTLE_FRAME_WIDTH};
+use super::retail_surface::SURFACE;
 use super::{Field, LETTERBOX_BARS};
 use psiv_frame::viewport::MIN_ZOOM;
 
@@ -107,7 +107,7 @@ impl Field {
     /// the authentic 320x224 frame. At the existing 3x camera zoom this is a
     /// lossless 960x672 presentation inside the 1280x800 wide viewport.
     pub(super) fn place_letterbox(&mut self) {
-        if self.letterbox.is_empty() || !self.letterbox[0].is_visible() {
+        if self.letterbox.is_empty() || !self.presenter.borrow().letterbox() {
             return;
         }
         let Some(camera) = self.camera.as_ref() else {
@@ -116,8 +116,7 @@ impl Field {
         let viewport = self.base().get_viewport_rect().size;
         let view = world_view_size(viewport, camera.get_zoom());
         let center = camera.get_position();
-        let aperture = Vector2::new(BATTLE_FRAME_WIDTH, BATTLE_FRAME_HEIGHT);
-        place_frame_bars(&mut self.letterbox, center, view, aperture);
+        place_frame_bars(&mut self.letterbox, center, view, SURFACE);
     }
 
     fn ensure_transition_nodes(&mut self) {

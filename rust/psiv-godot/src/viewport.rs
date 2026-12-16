@@ -151,12 +151,12 @@ impl Field {
 
     fn resolve_presentation_viewport(&self) -> PresentationViewport {
         let viewport_size = self.base().get_viewport_rect().size;
-        let letterbox_on = self.letterbox.first().is_some_and(|bar| bar.is_visible());
-        let is_full_field = !letterbox_on
-            && self
-                .session
-                .as_ref()
-                .is_some_and(|session| self.presenter.borrow().can_expand_field(session));
+        let presenter = self.presenter.borrow();
+        let letterbox_on = presenter.letterbox();
+        let is_full_field = self
+            .session
+            .as_ref()
+            .is_some_and(|session| presenter.can_expand_field(session));
         let map_pixel_size = self.runtime().and_then(|rt| rt.map_record()).map(|r| {
             (
                 r.dimensions.width_pixels as f32,
@@ -278,11 +278,7 @@ impl Field {
         let ctx = self.resolve_presentation_viewport();
         let runtime_center_x = ctx
             .is_full_field
-            .then(|| {
-                self.runtime()
-                    .map(|rt| rt.camera().position().0 as f32 + BASE_WIDTH * 0.5)
-            })
-            .flatten();
+            .then(|| self.smooth_camera.surface_origin().0 as f32 + BASE_WIDTH * 0.5);
 
         let target_zoom = Vector2::new(ctx.plan.zoom_x, ctx.plan.zoom_y);
         let Some(camera) = self.camera.as_mut() else {

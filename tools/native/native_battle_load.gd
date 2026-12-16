@@ -60,6 +60,9 @@ func _physics_process(_delta):
             field_camera = camera.position
             saw_field_camera = not field_camera.is_equal_approx(Vector2(160, 112))
         return false
+    if not camera.position.is_equal_approx(Vector2(160, 112)):
+        stop("battle camera moved away from the stage center")
+        return false
     if not plane.visible or plane.centered or not plane.position.is_zero_approx() or plane.get_child_count() != 0:
         stop("unexpected display placement, visibility or attachments")
         return false

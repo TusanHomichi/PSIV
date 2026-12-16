@@ -1,5 +1,18 @@
 //! Interpolation between integer runtime camera samples.
+use crate::presenter::CameraTarget;
 use psiv_core::{SCREEN_HEIGHT, SCREEN_WIDTH};
+
+impl CameraTarget {
+    /// Logical top left of the retail surface. The field scrolls in map
+    /// coordinates. Battle and title use their own fixed plane.
+    #[must_use]
+    pub const fn surface_origin(self) -> (i32, i32) {
+        match self {
+            Self::Field(x, y) => (x, y),
+            Self::BattleOrigin | Self::Title => (0, 0),
+        }
+    }
+}
 
 /// Maximum single-tick integer camera delta (in cartridge pixels) eligible for
 /// sub-frame interpolation; larger jumps (warps, camera snaps) snap immediately.
@@ -8,6 +21,7 @@ pub const SMOOTH_CAMERA_MAX_STEP_PX: i32 = 16;
 /// Tracks integer camera coordinates across simulation ticks for interpolation between draws.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SmoothCamera {
+    target: CameraTarget,
     last_map_id: Option<u16>,
     prev: Option<(i32, i32)>,
     curr: Option<(i32, i32)>,
@@ -15,8 +29,35 @@ pub struct SmoothCamera {
 }
 
 impl SmoothCamera {
+    /// Apply a presenter observation, even on a tick that returns directly
+    /// to the title without recording another field sample.
+    pub fn select_target(&mut self, target: CameraTarget) {
+        if matches!(target, CameraTarget::BattleOrigin | CameraTarget::Title) {
+            // A fixed plane cannot inherit the last field interpolation.
+            // Retire both endpoints even when the map will not change.
+            *self = Self::default();
+        }
+        self.target = target;
+    }
+
+    /// Logical top left of the selected plane before viewport clamping.
+    #[must_use]
+    pub const fn surface_origin(&self) -> (i32, i32) {
+        self.target.surface_origin()
+    }
+
+    /// Sample the selected field target once at the end of a physics tick.
+    pub fn record_target(&mut self, map_id: u16, interpolate: bool) {
+        match self.target {
+            CameraTarget::Field(x, y) if interpolate => self.record_tick(map_id, (x, y)),
+            CameraTarget::Field(x, y) => self.snap(map_id, (x, y)),
+            CameraTarget::BattleOrigin | CameraTarget::Title => {}
+        }
+    }
+
     /// Immediately snaps both previous and current coordinates to `pos`.
     pub fn snap(&mut self, map_id: u16, pos: (i32, i32)) {
+        self.target = CameraTarget::Field(pos.0, pos.1);
         self.last_map_id = Some(map_id);
         self.prev = Some(pos);
         self.curr = Some(pos);
@@ -38,6 +79,7 @@ impl SmoothCamera {
             self.snap(map_id, pos);
             return;
         }
+        self.target = CameraTarget::Field(pos.0, pos.1);
         self.prev = Some(prev_curr);
         self.curr = Some(pos);
     }
@@ -118,6 +160,49 @@ fn camera_center(x: f32, y: f32) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_planes_retire_fractional_field_motion_even_on_the_same_map() {
+        for fixed in [CameraTarget::BattleOrigin, CameraTarget::Title] {
+            let mut camera = SmoothCamera::default();
+            let start = CameraTarget::Field(100, 54);
+            assert_eq!(start.surface_origin(), (100, 54));
+            camera.select_target(start);
+            camera.record_target(1, true);
+            camera.select_target(CameraTarget::Field(104, 56));
+            camera.record_target(1, true);
+            assert_eq!(camera.interpolated_center(true, 0.5), Some((262.0, 167.0)));
+            camera.set_applied_fractional(true);
+
+            // The title path returns before the end-of-tick sample. A render
+            // can run immediately and must not restore the old field camera.
+            camera.select_target(fixed);
+            assert_eq!(camera.surface_origin(), (0, 0));
+            assert!(!camera.had_fractional());
+            assert_eq!(camera.snapped_center(), None);
+            assert_eq!(camera.interpolated_center(true, 0.5), None);
+
+            camera.select_target(CameraTarget::Field(108, 58));
+            camera.record_target(1, true);
+            assert_eq!(camera.interpolated_center(true, 0.25), Some((268.0, 170.0)));
+        }
+    }
+
+    #[test]
+    fn stopping_interpolation_while_still_on_the_field_restores_the_latest_integer_sample() {
+        let mut camera = SmoothCamera::default();
+        camera.select_target(CameraTarget::Field(100, 54));
+        camera.record_target(1, true);
+        camera.set_applied_fractional(true);
+        camera.select_target(CameraTarget::Field(104, 56));
+        camera.record_target(1, false);
+        assert!(camera.had_fractional());
+        assert_eq!(camera.snapped_center(), Some((264.0, 168.0)));
+        assert_eq!(
+            camera.interpolated_center(true, 0.5),
+            camera.snapped_center()
+        );
+    }
 
     #[test]
     fn smooth_camera_interpolates_small_steps_and_snaps_on_map_change_or_large_jump() {

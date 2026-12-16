@@ -40,16 +40,17 @@ impl Field {
         }
     }
 
-    /// Syncs camera, `FieldCanvas` upload, `StagePlane`, `WindowPlane`,
-    /// letterbox and transitions once for the current observed simulation step.
-    pub(super) fn sync_visuals(&mut self) {
-        let Some(camera_position) = self.runtime().map(|rt| rt.camera().position()) else {
-            return;
-        };
-        let center = self.presentation_camera_center_for(camera_position);
+    pub(super) fn align_camera(&mut self) {
+        let center = self.presentation_camera_center_for(self.smooth_camera.surface_origin());
         if let Some(camera) = self.camera.as_mut() {
             camera.set_position(center);
         }
+    }
+
+    /// Syncs camera, `FieldCanvas` upload, `StagePlane`, `WindowPlane`,
+    /// letterbox and transitions once for the current observed simulation step.
+    pub(super) fn sync_visuals(&mut self) {
+        self.align_camera();
         self.render_field_canvas_step();
         self.sync_stage_plane();
         if self.defer_stage_upload {

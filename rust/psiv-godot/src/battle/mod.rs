@@ -19,9 +19,6 @@ use psiv_runtime::{CommandMenuView, MenuView, PartyStatus, Session};
 
 use super::Field;
 
-pub(crate) const BATTLE_FRAME_WIDTH: f32 = psiv_frame::WIDTH as f32;
-pub(crate) const BATTLE_FRAME_HEIGHT: f32 = psiv_frame::HEIGHT as f32;
-
 impl Field {
     /// Builds a reusable battle [`Stage`] from the active pack assets.
     pub(crate) fn load_battle_stage(
@@ -73,12 +70,7 @@ impl Field {
         self.sync_window_plane();
         // Stage coordinates start at the battle frame's origin. Scene bars
         // must follow this camera change on the first loading frame too.
-        if let Some(camera) = self.camera.as_mut() {
-            camera.set_position(Vector2::new(
-                BATTLE_FRAME_WIDTH / 2.0,
-                BATTLE_FRAME_HEIGHT / 2.0,
-            ));
-        }
+        self.align_camera();
         self.place_stage_plane();
         self.place_letterbox();
         godot_print!("battle started: {label}");

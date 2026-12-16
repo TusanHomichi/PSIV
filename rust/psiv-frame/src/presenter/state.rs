@@ -75,13 +75,14 @@ impl TickToken {
 }
 
 /// Logical retail camera target produced by observing a frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CameraTarget {
     /// Field camera top-left in map pixels (retail 320×224 viewport origin).
     Field(i32, i32),
     /// Battle stage origin (320×224 plane centered at `(160, 112)`).
     BattleOrigin,
     /// Title screen owns the viewport.
+    #[default]
     Title,
 }
 

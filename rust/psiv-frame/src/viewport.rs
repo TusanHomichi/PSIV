@@ -124,13 +124,15 @@ fn clamp_widescreen_camera_x(center_x: f32, mask_world_w: f32, map_w: f32) -> f3
 }
 
 impl PresentationState {
-    /// Menus can leave the wider map visible behind a fixed window. The host
-    /// also checks its letterbox and user settings before expanding the field.
+    /// Menus can leave the wider map visible behind a fixed window. Scene
+    /// bars keep the retail aperture until the presenter releases them,
+    /// even if the runtime has already returned to the field.
     #[must_use]
     pub fn can_expand_field(&self, session: &Session) -> bool {
         session.title().is_none()
             && !self.battle_active()
             && !session.game_over_active()
+            && !self.letterbox()
             && !session.runtime().scene_active()
     }
 
@@ -139,14 +141,14 @@ impl PresentationState {
     #[must_use]
     pub fn can_interpolate_camera(&self, session: &Session) -> bool {
         let rt = session.runtime();
-        !self.hides_window_plane(session)
+        self.can_expand_field(session)
+            && !session.battle_active()
             && session.camp_view().is_none()
             && session.shop_view().is_none()
             && self.display().transition().is_none()
             && !crate::camp::DestinationState::from_session(session).is_visible()
             && session.world_map_view().is_none()
             && !crate::camp::job_board_visible(session.job_board_view())
-            && !rt.scene_active()
             && !rt.dialogue_open()
             && !rt.teleporting()
     }

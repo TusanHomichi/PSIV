@@ -449,6 +449,7 @@ impl INode2D for Field {
         }
         self.audio = Some(audio);
         let initial = self.presenter.borrow_mut().enter_field(&session);
+        self.smooth_camera.select_target(initial.camera_target);
         self.session = Some(session);
 
         let pb = pillarbox::PillarboxLayer::create();

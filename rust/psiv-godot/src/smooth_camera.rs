@@ -55,8 +55,7 @@ impl Field {
     pub(crate) fn snap_smooth_camera(&mut self) {
         if let Some(rt) = self.runtime() {
             let map_id = rt.map_id().0;
-            let pos = rt.camera().position();
-            self.smooth_camera.snap(map_id, pos);
+            self.smooth_camera.record_target(map_id, false);
         }
     }
 
@@ -66,14 +65,10 @@ impl Field {
             return;
         };
         let map_id = rt.map_id().0;
-        let pos = rt.camera().position();
-        if self.smooth_camera_allowed() {
-            self.smooth_camera.record_tick(map_id, pos);
-        } else {
-            self.smooth_camera.snap(map_id, pos);
-            if self.smooth_camera.had_fractional() {
-                self.restore_snapped_camera();
-            }
+        let interpolate = self.smooth_camera_allowed();
+        self.smooth_camera.record_target(map_id, interpolate);
+        if !interpolate && self.smooth_camera.had_fractional() {
+            self.restore_snapped_camera();
         }
     }
 
