@@ -4311,6 +4311,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
+name = "opn2"
+version = "0.1.0"
+source = "git+https://github.com/TusanHomichi/opn2?rev=7049696430e0f26a0db5adc6fb00cd7450212724#7049696430e0f26a0db5adc6fb00cd7450212724"
+
+[[package]]
 name = "orbclient"
 version = "0.3.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4575,6 +4580,7 @@ dependencies = [
  "psiv-frame",
  "psiv-pack",
  "psiv-runtime",
+ "psiv-sound",
  "same-file",
  "serde",
  "serde_json",
@@ -4629,6 +4635,14 @@ name = "psiv-runtime"
 version = "0.1.0"
 dependencies = [
  "psiv-core",
+ "psiv-data",
+]
+
+[[package]]
+name = "psiv-sound"
+version = "0.1.0"
+dependencies = [
+ "opn2",
  "psiv-data",
 ]
 
