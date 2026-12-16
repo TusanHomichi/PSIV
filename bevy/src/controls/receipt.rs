@@ -123,6 +123,8 @@ impl SavedStateReceipt {
 #[serde(rename_all = "kebab-case")]
 pub enum ContinueExpectation {
     LoadAndWalk,
+    /// Compare slot 1 with the loaded session before any step can change it.
+    LoadExact,
     RefuseAtTitle,
 }
 

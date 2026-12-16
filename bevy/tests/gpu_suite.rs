@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use psiv_bevy_preview::controls::{
-    MUTATIONS_RECEIPT_FILE, ROUNDTRIP_RECEIPT_FILE, SaveContinueRoundtripReceipt,
-    SaveMutationsReceipt, SuiteReceipt, default_sandbox_pack, read_json_receipt,
-    run_verify_all_with_exe, verify_continue_invariants, verify_post_walk_invariants,
+    ContinueExpectation, ContinueReaderReceipt, MUTATIONS_RECEIPT_FILE, READER_RECEIPT_FILE,
+    ROUNDTRIP_RECEIPT_FILE, SaveContinueRoundtripReceipt, SaveMutationsReceipt, SuiteReceipt,
+    default_sandbox_pack, read_json_receipt, run_verify_all_with_exe, verify_continue_invariants,
+    verify_post_walk_invariants,
 };
 
 fn bin() -> &'static Path {
@@ -30,6 +31,124 @@ fn unique_temp(label: &str) -> PathBuf {
                 .expect("system clock")
                 .as_nanos()
         ))
+}
+
+fn exact_reader(out: &Path) -> Command {
+    let mut cmd = Command::new(bin());
+    cmd.arg("--pack")
+        .arg(default_sandbox_pack())
+        .arg("--scratch")
+        .arg(out)
+        .args(["continue-reader", "--expect", "load-exact"]);
+    cmd
+}
+
+#[test]
+fn exact_reader_requires_a_source_before_creating_scratch() {
+    let out = unique_temp("missing-exact-source");
+    let result = exact_reader(&out).output().unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("requires --seed-slot-0"));
+    assert!(!out.exists());
+}
+
+#[test]
+#[ignore = "requires software Vulkan (lavapipe) ICD on warm host"]
+fn exact_reader_checks_every_map_pixel_in_a_small_room() {
+    // The sandbox hall occupies only 192x160 of the 320x224 viewport.
+    let pack = default_sandbox_pack();
+    let data = psiv_data::GameData::load(&pack).unwrap();
+    let battles = psiv_data::BattleFiles::load(&pack).unwrap();
+    let field = psiv_runtime::Session::start(data.clone())
+        .with_battles(battles.clone())
+        .field()
+        .unwrap();
+    let mut save = psiv_core::RetailSlot::from_bytes(&field.snapshot_sram_bytes().unwrap(), 0)
+        .unwrap()
+        .decode()
+        .unwrap();
+    save.location.map_index = 0x011;
+    save.location.char_x = 6 * 16;
+    save.location.char_y = 5 * 16;
+    let hall = psiv_runtime::Session::start(data)
+        .with_battles(battles)
+        .from_save(save)
+        .unwrap();
+    let original = hall.snapshot_sram_bytes().unwrap();
+    let root = unique_temp("exact-hall");
+    fs::create_dir(&root).unwrap();
+    psiv_bevy_preview::isolation::set_dir_private_mode(&root).unwrap();
+    let source = root.join("hall.sram");
+    fs::write(&source, &original).unwrap();
+    let out = root.join("read");
+    let result = exact_reader(&out)
+        .arg("--seed-slot-0")
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let reader: ContinueReaderReceipt = read_json_receipt(&out.join(READER_RECEIPT_FILE)).unwrap();
+    assert_eq!(reader.expectation, ContinueExpectation::LoadExact);
+    let loaded = reader.loaded_state.unwrap();
+    assert_eq!(loaded.map_id, 0x011);
+    assert_eq!(loaded.cell, [6, 5]);
+    assert_eq!(Some(loaded.slot_bytes_sha256), reader.seeded_sha256);
+    assert!(reader.loaded_rgb_sha256.is_some() && reader.walked_state.is_none());
+    assert_eq!(fs::read(&source).unwrap(), original);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+fn check_exact_reader(root: &Path, roundtrip: &SaveContinueRoundtripReceipt) {
+    let original = fs::read(&roundtrip.writer.slot_file).unwrap();
+    let out = root.join("continued-exact");
+    let result = exact_reader(&out)
+        .arg("--seed-slot-0")
+        .arg(&roundtrip.writer.slot_file)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let reader: ContinueReaderReceipt = read_json_receipt(&out.join(READER_RECEIPT_FILE)).unwrap();
+    assert_ne!(reader.pid, roundtrip.writer.pid);
+    assert_eq!(reader.expectation, ContinueExpectation::LoadExact);
+    assert_eq!(reader.pack_sha256, roundtrip.writer.pack_sha256);
+    assert_eq!(reader.loaded_rgb_sha256, roundtrip.reader.loaded_rgb_sha256);
+    assert_eq!(reader.loaded_state, roundtrip.reader.loaded_state);
+    assert_eq!(
+        reader.loaded_state.unwrap().slot_bytes_sha256,
+        roundtrip.writer.disk_sha256
+    );
+    assert!(reader.walked_state.is_none() && reader.walked_rgb_sha256.is_none());
+    assert_eq!(fs::read(&roundtrip.writer.slot_file).unwrap(), original);
+
+    // Re-encoding the decoded payload alone omits the native dungeon-exit
+    // metadata. The title still loads it, but a byte-exact check must fail.
+    let slot = psiv_core::RetailSlot::from_bytes(&original, 0).unwrap();
+    let input = psiv_core::RetailSlot::encode(&slot.decode().unwrap(), 0).unwrap();
+    assert!(slot.dungeon_exit().is_some() && input.dungeon_exit().is_none());
+    let source = root.join("payload-only.sram");
+    fs::write(&source, input.as_bytes()).unwrap();
+    let out = root.join("reject-normalized");
+    let result = exact_reader(&out)
+        .arg("--seed-slot-0")
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        error.contains("did not reproduce slot 1 byte for byte"),
+        "{error}"
+    );
+    assert!(!out.join(READER_RECEIPT_FILE).exists());
+    assert_eq!(fs::read(source).unwrap(), input.as_bytes());
 }
 
 #[test]
@@ -96,6 +215,7 @@ fn verify_all_controls_under_lavapipe() {
     assert_ne!(roundtrip.writer.pid, roundtrip.orchestrator_pid);
     assert_ne!(roundtrip.reader.pid, roundtrip.orchestrator_pid);
     assert_ne!(roundtrip.writer.pid, roundtrip.reader.pid);
+    check_exact_reader(&out, &roundtrip);
     let loaded = roundtrip
         .reader
         .loaded_state

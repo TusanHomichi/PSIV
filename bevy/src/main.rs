@@ -35,6 +35,8 @@ struct Cli {
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum CliContinueExpectation {
     LoadAndWalk,
+    /// Require every byte of a native slot 1 save to round-trip before walking.
+    LoadExact,
     RefuseAtTitle,
 }
 
@@ -42,6 +44,7 @@ impl From<CliContinueExpectation> for ContinueExpectation {
     fn from(value: CliContinueExpectation) -> Self {
         match value {
             CliContinueExpectation::LoadAndWalk => Self::LoadAndWalk,
+            CliContinueExpectation::LoadExact => Self::LoadExact,
             CliContinueExpectation::RefuseAtTitle => Self::RefuseAtTitle,
         }
     }

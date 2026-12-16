@@ -420,10 +420,8 @@ pub fn run_cache_lifecycle(pack_dir: &Path, scratch_dir: &Path) -> Result<Contro
     if host.state().render_uploads() != uploads_before_skip {
         return Err("skipped-draw warp unexpectedly uploaded intermediate frames".into());
     }
-    let hall_rgb = assert_idempotent_exact_readback(&mut host, "cache-hall-after-skip", false)?;
-    host.software_frame()?
-        .covered(SANDBOX_HALL_RECT)
-        .map_err(|e| format!("SandboxHall 192x160 coverage gap: {e}"))?;
+    let hall_rgb =
+        assert_readback_region(&mut host, "cache-hall-after-skip", Some(SANDBOX_HALL_RECT))?;
     if hall_rgb == town_rgb {
         return Err("SandboxHall pixels matched stale SandboxTown pixels".into());
     }
@@ -663,11 +661,21 @@ pub(crate) fn assert_idempotent_exact_readback(
     label: &str,
     require_full_coverage: bool,
 ) -> Result<Vec<u8>, String> {
+    assert_readback_region(host, label, require_full_coverage.then_some(FULL_RECT))
+}
+
+// Coverage describes the software renderer's claim. Both GPU reads and the
+// RGB comparison always include the entire 320x224 output, including margins.
+fn assert_readback_region(
+    host: &mut PsivPreviewHost,
+    label: &str,
+    required: Option<Rect>,
+) -> Result<Vec<u8>, String> {
     let before: SimClock = host.clock();
     let expected = host.software_frame()?;
-    if require_full_coverage {
+    if let Some(region) = required {
         expected
-            .covered(FULL_RECT)
+            .covered(region)
             .map_err(|e| format!("{label}: software frame coverage gap: {e}"))?;
     }
     let first = host.rgb24()?;
