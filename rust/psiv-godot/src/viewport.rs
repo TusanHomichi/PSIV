@@ -190,22 +190,23 @@ impl Field {
         }
     }
 
-    fn sync_viewport_mask_at(
-        &mut self,
-        center: Vector2,
-        viewport_size: Vector2,
-        plan: ViewportPlan,
-    ) {
+    fn sync_viewport_mask(&mut self, viewport_size: Vector2, plan: ViewportPlan) {
         if !plan.mask_enabled {
             self.hide_viewport_mask();
             return;
         }
         if self.viewport_mask.is_empty() {
+            let Some(camera) = self.camera.as_mut() else {
+                return;
+            };
             for _ in 0..crate::LETTERBOX_BARS {
                 let mut bar = ColorRect::new_alloc();
                 bar.set_color(Color::from_rgb(0.0, 0.0, 0.0));
                 bar.set_z_index(MASK_Z_INDEX);
-                self.base_mut().add_child(&bar);
+                // The camera carries the fractional offset. Snapping a Control
+                // in world coordinates first would shift the frame by a device
+                // pixel as the camera interpolates between field ticks.
+                camera.add_child(&bar);
                 self.viewport_mask.push(bar);
             }
         }
@@ -215,7 +216,12 @@ impl Field {
             Vector2::new(plan.zoom_x, plan.zoom_y),
         );
         let aperture = Vector2::new(plan.mask_world_w, plan.mask_world_h);
-        crate::field_overlay::place_frame_bars(&mut self.viewport_mask, center, view, aperture);
+        crate::field_overlay::place_frame_bars(
+            &mut self.viewport_mask,
+            Vector2::ZERO,
+            view,
+            aperture,
+        );
     }
 
     /// Updates presentation camera position (preserving widescreen horizontal
@@ -241,7 +247,7 @@ impl Field {
             }
         }
         if ctx.plan.mask_enabled && !ctx.letterbox_on {
-            self.sync_viewport_mask_at(center, ctx.viewport_size, ctx.plan);
+            self.sync_viewport_mask(ctx.viewport_size, ctx.plan);
         }
         let aperture = if ctx.letterbox_on {
             (BASE_WIDTH, BASE_HEIGHT)
@@ -345,7 +351,7 @@ impl Field {
             self.place_surface_layers();
             return;
         }
-        self.sync_viewport_mask_at(center, ctx.viewport_size, ctx.plan);
+        self.sync_viewport_mask(ctx.viewport_size, ctx.plan);
         self.sync_field_canvas_viewport();
         self.place_surface_layers();
     }

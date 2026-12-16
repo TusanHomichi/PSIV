@@ -25,7 +25,7 @@ impl Field {
             self.camera.as_ref().map(|camera| {
                 let (width, height) = self.presentation_aperture();
                 let view = world_view_size(self.base().get_viewport_rect().size, camera.get_zoom());
-                framed_surface(camera.get_position(), view, Vector2::new(width, height))
+                framed_surface(Vector2::ZERO, view, Vector2::new(width, height))
             })
         } else {
             None
@@ -40,7 +40,11 @@ impl Field {
             let mut node = self.display_layers[index].take().unwrap_or_else(|| {
                 let mut node = ColorRect::new_alloc();
                 node.set_z_index(z);
-                self.base_mut().add_child(&node);
+                // Use the same camera-local space as the frame bars.
+                self.camera
+                    .as_mut()
+                    .expect("display surface needs a camera")
+                    .add_child(&node);
                 node
             });
             node.set_color(Color::from_rgba(r, g, b, a));
