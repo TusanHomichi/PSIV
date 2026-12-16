@@ -33,7 +33,7 @@ pub(super) fn open_host(
     let host = match fixture {
         None => PsivPreviewHost::from_paths(&config, paths, AdapterPolicy::SoftwareVulkan)?,
         Some((slot, stepper)) => {
-            PsivPreviewHost::from_battle_fixture(&config, paths, slot, stepper)?
+            PsivPreviewHost::from_seeded_fixture(&config, paths, slot, stepper)?
         }
     };
     host.adapter_receipt()

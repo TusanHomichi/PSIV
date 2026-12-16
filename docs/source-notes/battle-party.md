@@ -287,8 +287,8 @@ Both group recovery loops calculate before checking the first `$FF` party
 slot, then return immediately. Skills read their selected modified stat;
 RECOVER uses strength, MEDICE/MIRACLE mental, MEDIC PW strength. The latter
 heals and revives humans, including living targets, while skipping androids.
-All 17 field-usable records were compared to local retail ROM bytes; the
-two teleport techniques still await implementation.
+All 17 field-usable records were compared to local retail ROM bytes.
+[Field travel](../field/TRAVEL.md) covers the two teleport techniques.
 
 ## The second hit pass of Alys's and Kyra's attack (2026-09-24)
 

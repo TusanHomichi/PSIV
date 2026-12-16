@@ -1,4 +1,6 @@
 //! Real table coverage for entry state, costs, destinations and save words.
+mod recording;
+
 use super::*;
 use crate::travel::TravelRefusal;
 use psiv_core::MapId;

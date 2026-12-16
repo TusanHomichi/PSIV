@@ -78,9 +78,9 @@ impl PsivPreviewHost {
         Self::boot_display(config, paths, adapter, None)
     }
 
-    // Only the explicit battle fixture bypasses the initial Title menu.
+    // Only an explicit seeded fixture bypasses the initial Title menu.
     // The title after defeat still reads the isolated store via normal input.
-    pub(crate) fn from_battle_fixture(
+    pub(crate) fn from_seeded_fixture(
         config: &BootConfig,
         paths: IsolatedPaths,
         slot: usize,
