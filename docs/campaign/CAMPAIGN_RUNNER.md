@@ -533,6 +533,13 @@ read-only `debug_play_state` state in `native-tape/native.json` under
 the Compatibility renderer when any request needs pixels. State-only requests
 work headlessly. Requests outside a replay prefix fail rather than disappear.
 
+Godot and the [Bevy tape host](../DEVELOPMENT.md#replay-a-tape-without-a-display)
+read [campaign state](../../rust/psiv-frame/src/harness/campaign.rs) from the
+same completed session frame. This includes dialogue pages, menu selections,
+event and temporary flags, moving objects, active NPC slots and their sprite
+sheets. A mismatched session or an unfinished tick cannot supply these fields.
+Godot reports its own texture visibility and battle nodes separately.
+
 The Field physics callback stops at the requested boundary while the renderer
 finishes drawing. The capture is read after `frame_post_draw`, the consumed
 frame is checked again, and replay resumes with the next tape pad; no neutral

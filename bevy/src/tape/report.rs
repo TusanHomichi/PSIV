@@ -31,7 +31,8 @@ use psiv_data::tape_replay::{
     validate_observation_requests,
 };
 use psiv_frame::harness::{
-    DEFAULT_POST_STOP_CHECKS, TapeReplayConfig, TapeSequencer, TapeSummary, observed_debug_state,
+    DEFAULT_POST_STOP_CHECKS, TapeReplayConfig, TapeSequencer, TapeSummary, campaign_observation,
+    observed_debug_state,
 };
 use psiv_frame::presenter::PresentationState;
 use psiv_runtime::tape::{Tape, TapeStart};
@@ -583,12 +584,13 @@ fn capture_observation_state(
             observed.tick
         ));
     }
-    let Value::Object(state) = serde_json::to_value(observed)
+    let Value::Object(host) = serde_json::to_value(observed)
         .map_err(|e| format!("cannot serialize observation at frame {frame}: {e}"))?
     else {
         return Err(format!("state at frame {frame} is not a JSON object"));
     };
-    Ok(state)
+    campaign_observation(session, presenter, host)
+        .map_err(|error| format!("{error} at frame {frame}"))
 }
 
 fn build_report(

@@ -240,6 +240,10 @@ fn replay_persists_observation_checkpoint_and_save_backed_continuation() {
             .and_then(Value::as_bool),
         Some(false)
     );
+    for key in ["temporary_objects", "flags", "active_npcs", "npc_sheets"] {
+        assert!(writer_obs.state[key].is_array(), "missing {key}");
+    }
+    assert_eq!(writer_obs.state.get("dialogue_page"), Some(&Value::Null));
     assert!(writer_obs.capture.is_none());
     assert!(writer_obs.capture_file_sha256.is_none());
 
