@@ -16,6 +16,7 @@ mod bank;
 mod dac;
 mod driver;
 mod fm;
+pub mod playback;
 mod psg;
 mod sequence;
 #[cfg(test)]

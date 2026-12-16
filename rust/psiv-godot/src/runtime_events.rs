@@ -11,7 +11,7 @@ use crate::debug_config::{self, DebugVar};
 use crate::input::{self, debug_trace};
 use godot::prelude::*;
 use psiv_frame::harness::{BattleFixtureOutcome, HookOutcome, StepDriver};
-use psiv_frame::presenter::{HostAudio, HostEffects};
+use psiv_frame::presenter::HostEffects;
 use psiv_runtime::{NpcDialogueOpen, Routed, RuntimeEvent, SceneDialogueOpen};
 
 impl Field {
@@ -178,50 +178,6 @@ impl Field {
 
         if let Some(title) = effects.title {
             self.present_title_view(title);
-        }
-    }
-
-    pub(crate) fn dispatch_host_audio(&mut self, commands: &[HostAudio]) {
-        for &cmd in commands {
-            match cmd {
-                HostAudio::Play(id) => self.play_sound(id),
-                HostAudio::TitleSound(id) => {
-                    if let Some(audio) = self.audio.as_mut() {
-                        audio.start();
-                        audio.play(id);
-                    }
-                }
-                HostAudio::UiSfx(id) => {
-                    godot_print!("UI SFX dispatch: {id:#04x}");
-                    self.play_sound(id);
-                }
-                HostAudio::CampSfx(id) => {
-                    godot_print!("camp SFX dispatch: {id:#04x}");
-                    self.play_sound(id);
-                }
-                HostAudio::SceneSound(id) => self.play_scene_sound(id),
-                HostAudio::BattleSfx(id) => {
-                    godot_print!("battle SFX dispatch: {id:#04x}");
-                    self.play_sound(id);
-                }
-                HostAudio::PauseMusic => {
-                    if let Some(audio) = self.audio.as_mut() {
-                        audio.pause_music();
-                    }
-                }
-                HostAudio::ResumeMusic => {
-                    if let Some(audio) = self.audio.as_mut() {
-                        audio.resume_music();
-                    }
-                }
-                HostAudio::SaveSceneMusic(id) => self.save_scene_music(id),
-                HostAudio::SceneMusicRetained => {}
-                HostAudio::RestoreSceneMusic(action)
-                | HostAudio::RestorePostBattleMusic(action) => {
-                    self.restore_saved_music(action);
-                }
-                HostAudio::PlayMapMusic(id) => self.play_map_music(id),
-            }
         }
     }
 

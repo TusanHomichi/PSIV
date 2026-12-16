@@ -12,7 +12,6 @@ use godot::classes::{Camera2D, ColorRect, INode2D, Node2D, notify::CanvasItemNot
 use godot::prelude::*;
 
 mod audio;
-mod audio_router;
 mod audio_shutdown;
 mod battle;
 mod boot;

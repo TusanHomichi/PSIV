@@ -32,11 +32,17 @@ events.
 `psiv-sound` applies `AudioMix` (`rust/psiv-sound/src/lib.rs`) to master gain,
 FM/PSG balance, mute, and mono fold without changing the driver's tick schedule,
 taking the bit-identical `AudioMix::UNITY` fast path at unity defaults. Above
-the driver, [`audio_router.rs`](../../rust/psiv-godot/src/audio_router.rs) routes
+the driver, [`CueRouter`](../../rust/psiv-sound/src/playback.rs) routes
 playback between external `.ogg`/`.wav` tracks placed in active mods under
 `assets/audio/{bgm,sfx}/` (`<symbol>` or `0x<ID>`, highest-priority mod wins)
 and the synthesized chip driver (`ModThenChip` vs. `ChipOnly` in **Options →
-Audio**).
+Audio**). The host supplies a decoder and two players. A failed decode sends
+the cue to the chip driver. The router retires overrides on the same
+stop commands in either path and clears both players on a bank change.
+[`HostAudio::action`](../../rust/psiv-frame/src/presenter/music.rs) translates
+each presentation event to a device command in order. Auditioning a sound
+suppresses map-entry requests. Saving a music ID, retaining a track and
+restoring the zero word leave playback alone.
 
 ## Binding provenance
 
