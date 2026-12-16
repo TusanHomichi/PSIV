@@ -322,7 +322,8 @@ fn cli_refuses_unsorted_schedule_symlink_ancestors_root_and_pack_aliasing_before
         .unwrap()
         .filter_map(|entry| {
             let name = entry.ok()?.file_name().to_string_lossy().into_owned();
-            name.starts_with(".psiv-tmp-").then_some(name)
+            (name.starts_with(".psiv-tmp-") || kit_io::is_staging_name(name.as_ref()))
+                .then_some(name)
         })
         .collect();
     assert!(
@@ -549,6 +550,11 @@ fn ending_requires_an_isolated_event_and_all_fresh_targets_before_boot() {
             "GameData::load failed",
         );
         refuse(&mut command(scene, ".PSIV-TMP-424242-0.tmp"), "reserved");
+        let reserved = format!(
+            "{}424242-0.tmp",
+            kit_io::STAGING_PREFIX.to_ascii_uppercase()
+        );
+        refuse(&mut command(scene, &reserved), "reserved");
         for conflict in ["captures.json", last] {
             refuse(&mut command(scene, conflict), "collides");
             refuse(

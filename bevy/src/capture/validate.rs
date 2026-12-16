@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 
 use psiv_frame::harness::{LaunchSelectors, RequestedSaveSlot, ShotSchedule};
 
+#[cfg(test)]
+pub(super) use crate::isolation::write_new_file;
 use crate::isolation::{
     FreshFileTarget, MountedPack, PathBoundary, paths_overlap, read_regular_non_symlink_string,
 };
-#[cfg(test)]
-pub(super) use crate::isolation::{publish_staged_bytes, write_new_file};
 
 use super::seed::{CaptureSeed, SOURCE_ENV};
 use super::{CapturePlan, PlannedCaptureEntry};

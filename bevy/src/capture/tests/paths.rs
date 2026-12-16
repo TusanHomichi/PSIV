@@ -1,13 +1,15 @@
 use super::*;
 use crate::capture::runner::publish_receipt;
-use crate::capture::validate::{publish_staged_bytes, write_new_file};
+use crate::capture::validate::write_new_file;
+use kit_io::{STAGING_PREFIX, publish_new};
 
 fn list_temp_files(dir: &Path) -> Vec<String> {
     fs::read_dir(dir)
         .unwrap()
         .filter_map(|entry| {
             let name = entry.ok()?.file_name().to_string_lossy().into_owned();
-            name.starts_with(".psiv-tmp-").then_some(name)
+            (name.starts_with(".psiv-tmp-") || kit_io::is_staging_name(name.as_ref()))
+                .then_some(name)
         })
         .collect()
 }
@@ -505,10 +507,12 @@ fn atomic_publication_refuses_replacing_existing_files_and_leaves_no_temp_files(
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        assert_eq!(fs::symlink_metadata(&fresh_file).unwrap().nlink(), 1);
+        let meta = fs::symlink_metadata(&fresh_file).unwrap();
+        assert_eq!(meta.nlink(), 1);
+        assert_eq!(meta.mode() & 0o777, 0o600);
     }
 
-    // 2. Direct write_new_file AND publish_staged_bytes (bypassing pre-check to simulate
+    // 2. Direct write_new_file and publish_new (bypassing pre-check to simulate
     //    publication-time collision) refuse replacing an existing regular file or directory
     //    without altering the sentinel or leaving temp files behind.
     let existing_file = canonical_dir.join("sentinel.bin");
@@ -517,14 +521,14 @@ fn atomic_publication_refuses_replacing_existing_files_and_leaves_no_temp_files(
     assert_eq!(fs::read(&existing_file).unwrap(), b"keep-sentinel");
     assert!(list_temp_files(&canonical_dir).is_empty());
 
-    assert!(publish_staged_bytes(&canonical_dir, &existing_file, b"overwrite").is_err());
+    assert!(publish_new(&existing_file, b"overwrite").is_err());
     assert_eq!(fs::read(&existing_file).unwrap(), b"keep-sentinel");
     assert!(list_temp_files(&canonical_dir).is_empty());
 
     let existing_dir = canonical_dir.join("existing-dir");
     make_private_dir(&existing_dir);
     assert!(write_new_file(&existing_dir, b"overwrite").is_err());
-    assert!(publish_staged_bytes(&canonical_dir, &existing_dir, b"overwrite").is_err());
+    assert!(publish_new(&existing_dir, b"overwrite").is_err());
     assert!(existing_dir.is_dir());
     assert!(list_temp_files(&canonical_dir).is_empty());
 
@@ -543,7 +547,7 @@ fn atomic_publication_refuses_replacing_existing_files_and_leaves_no_temp_files(
         let live_link = canonical_dir.join("live-link.bin");
         symlink(&outside_target, &live_link).unwrap();
         assert!(write_new_file(&live_link, b"clobber").is_err());
-        assert!(publish_staged_bytes(&canonical_dir, &live_link, b"clobber").is_err());
+        assert!(publish_new(&live_link, b"clobber").is_err());
         assert!(
             fs::symlink_metadata(&live_link)
                 .unwrap()
@@ -557,7 +561,7 @@ fn atomic_publication_refuses_replacing_existing_files_and_leaves_no_temp_files(
         let dangling_link = canonical_dir.join("dangling-link.bin");
         symlink(&dangling_target, &dangling_link).unwrap();
         assert!(write_new_file(&dangling_link, b"clobber").is_err());
-        assert!(publish_staged_bytes(&canonical_dir, &dangling_link, b"clobber").is_err());
+        assert!(publish_new(&dangling_link, b"clobber").is_err());
         assert!(
             fs::symlink_metadata(&dangling_link)
                 .unwrap()
@@ -756,15 +760,17 @@ fn scheduled_outputs_and_receipts_cannot_use_temporary_names() {
             "pack",
         )
     };
-    let disguised = out.join(format!(".psiv-tmp-{}-0.tmp", std::process::id()));
-    assert!(open(&disguised).is_err());
-    let (boundary, _) = open(&out.join("receipt.json")).unwrap();
-    assert!(
-        boundary
-            .validate_fresh_canonical_child(&disguised, "shot")
-            .is_err()
-    );
-    assert!(!disguised.exists());
+    for prefix in [".psiv-tmp-", STAGING_PREFIX] {
+        let disguised = out.join(format!("{prefix}{}-0.tmp", std::process::id()));
+        assert!(open(&disguised).is_err());
+        let (boundary, _) = open(&out.join("receipt.json")).unwrap();
+        assert!(
+            boundary
+                .validate_fresh_canonical_child(&disguised, "shot")
+                .is_err()
+        );
+        assert!(!disguised.exists());
+    }
     fs::remove_dir_all(root).unwrap();
 }
 

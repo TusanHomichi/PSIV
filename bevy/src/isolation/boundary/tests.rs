@@ -1,4 +1,5 @@
 use super::*;
+use crate::isolation::set_dir_private_mode;
 
 fn unique_temp(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
