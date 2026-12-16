@@ -266,9 +266,14 @@ The legacy Python `psiv_tools/` package, Python extractor facades, emitters,
 installer, and duplicate Python extractor test suites are retired;
 `rust/psiv-pack/` owns all runtime extraction, contract tests, and retail
 checks, and the event census (`psiv-check event-census`) reads its map and
-dialogue inputs through `psiv_pack::event_inputs`. Live run-root selection remains covered by
-`tests/test_godot.py`, and pack version/staging ignore checks live in
-`rust/psiv-gate/tests/local_inputs/gitignore_inputs.rs`.
+dialogue inputs through `psiv_pack::event_inputs`. Pack version and staging
+ignore checks live in `rust/psiv-gate/tests/local_inputs/gitignore_inputs.rs`.
+On Linux, `rust/psiv-native-verify/tests/godot/live.rs` checks that the real
+engine needs the prepared class index and maps only the run-root extension.
+With the pinned engine and the checkout's debug extension built, run
+`cargo test --manifest-path rust/Cargo.toml -p psiv-native-verify --test godot live:: -- --nocapture`.
+Each case reports completion or a missing prerequisite and reserves one Godot
+slot when run outside the gate.
 
 ### Gate and coverage
 
@@ -395,7 +400,7 @@ python3 tools/heavy_lock.py run --class python -- python3 -m unittest tests.test
 The verifier checks an existing binary's embedded source identity before
 reusing it; a stale binary needs the prerequisite again. The same
 `psiv-native-verify` binary serves run-root snapshots and `prepare`, so this
-prerequisite also covers `tests.test_run_root`, `tests.test_godot`, and
+prerequisite also covers `tests.test_run_root` and
 `tools/godot.py` calls under a narrow holder. The tape and route commands
 reserve a Godot slot after provisioning. For a direct `godot run` under a
 narrow lock, provision the verifier before taking the slot.

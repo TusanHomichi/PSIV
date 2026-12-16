@@ -5,6 +5,8 @@
 mod cli;
 mod command;
 mod helpers;
+#[cfg(target_os = "linux")]
+mod live;
 mod pins;
 mod resolution;
 #[cfg(unix)]
@@ -19,6 +21,12 @@ mod signal_helpers;
 #[cfg(target_os = "linux")]
 mod signals;
 mod version;
+
+#[cfg(target_os = "linux")]
+#[test]
+fn psiv_gate_lock_helper() {
+    signal_helpers::run_gate_lock_helper_if_requested();
+}
 
 #[cfg(target_os = "linux")]
 #[test]
