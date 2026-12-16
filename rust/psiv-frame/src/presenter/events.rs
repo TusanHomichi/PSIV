@@ -143,6 +143,7 @@ impl PresentationState {
                     effects.logs.push(format!("scene battle {index} started"));
                 }
                 RuntimeEvent::SceneFaulted { fault } => {
+                    self.letterbox &= runtime.scene_active();
                     effects.errors.push(format!("scene fault: {fault:?}"));
                 }
                 RuntimeEvent::SceneBattleFailed { index, error } => {

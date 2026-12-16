@@ -54,7 +54,8 @@ func _physics_process(_delta):
         if child is Sprite2D and child.name == "StagePlane":
             plane = child
         if child is ColorRect and child.z_index == 500 and child.visible:
-            bars.append(child)
+            stop("unexpected world-space cinema bar")
+            return false
     if camera == null or plane == null or not game.call("debug_battle_active"):
         if camera != null:
             field_camera = camera.position
@@ -83,13 +84,19 @@ func _physics_process(_delta):
     if enemies < 0 or enemies != expected:
         stop("enabled enemies: expected %d, got %d" % [expected, enemies])
         return false
+    for child in camera.get_children():
+        if child is ColorRect and child.z_index == 499 and child.visible:
+            bars.append(child)
+    if bars.size() not in [0, 4]:
+        stop("incomplete or duplicated camera mask")
+        return false
     if OS.get_environment("PSIV_LOAD_REQUIRE_BARS") == "1" and bars.size() != 4:
         stop("scene's four letterbox bars are missing")
         return false
     if bars.size() == 4:
-        var center := camera.position
-        var edges = [bars[0].position.y + bars[0].size.y, bars[1].position.y,
-            bars[2].position.x + bars[2].size.x, bars[3].position.x]
+        var center := camera.global_position
+        var edges = [bars[0].global_position.y + bars[0].size.y, bars[1].global_position.y,
+            bars[2].global_position.x + bars[2].size.x, bars[3].global_position.x]
         var wanted = [center.y - 112, center.y + 112, center.x - 160, center.x + 160]
         for index in range(4):
             if not is_equal_approx(edges[index], wanted[index]):

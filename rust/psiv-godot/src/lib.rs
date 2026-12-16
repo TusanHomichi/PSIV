@@ -78,7 +78,7 @@ struct PsivExtension;
 #[gdextension]
 unsafe impl ExtensionLibrary for PsivExtension {}
 
-/// The cinema letterbox: four bars, made the first time a scene needs them.
+/// Four reusable framing bars for the field, scenes and battles.
 pub(crate) const LETTERBOX_BARS: usize = 4;
 
 /// Runs the shared launch/fixture boot precedence (`psiv_frame::harness::boot_session`)
@@ -158,10 +158,6 @@ pub(crate) struct Field {
     mod_error_screen: Option<Gd<mod_ui::ModErrorScreen>>,
     title_slot_details: Option<title_bridge::TitleSlotDetailPanel>,
     smooth_camera: SmoothCamera,
-    /// Cinema-mode bars, shown while a scene or battle owns the authentic
-    /// 320x224 frame. Four bars are needed in the wide field viewport: the
-    /// extra horizontal margins are just as real as the top and bottom ones.
-    letterbox: Vec<Gd<godot::classes::ColorRect>>,
     /// Reused transition, poison and blanking rectangles.
     game_overlays: display::GameOverlays,
     /// Shared post-boot capture clock, fixture hooks and retail-pace stepper.
@@ -266,7 +262,6 @@ impl INode2D for Field {
             harness: HarnessStepper::default(),
             retail_pace_logged: false,
             dialogue_pad: Pad::NEUTRAL,
-            letterbox: Vec::new(),
             game_overlays: Default::default(),
             audio: None,
             settings_store: settings_store::SettingsStore::default(),

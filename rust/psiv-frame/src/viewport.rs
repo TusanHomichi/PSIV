@@ -13,7 +13,7 @@ pub use canvas::{
 };
 
 use kit_viewport::{AxisClamp, Scaling, Size, fit_scale};
-use psiv_data::{AspectMode, ScalingMode};
+use psiv_data::{AspectMode, GraphicsSettings, ScalingMode};
 use psiv_runtime::Session;
 
 use crate::presenter::PresentationState;
@@ -44,10 +44,18 @@ pub struct ViewportPlan {
     pub mask_world_w: f32,
     pub mask_world_h: f32,
     pub mask_enabled: bool,
+    /// Whether this frame can show the field beyond the retail aperture.
+    pub is_full_field: bool,
     wide_map_width: Option<f32>,
 }
 
 impl ViewportPlan {
+    /// World pixels shared by the canvas, clip bars and game overlays.
+    #[must_use]
+    pub fn aperture(self) -> (f32, f32) {
+        (self.mask_world_w, self.mask_world_h)
+    }
+
     /// A wider view can move the displayed center away from the runtime center.
     /// No map clamp is applied to the native aperture or an unknown map.
     #[must_use]
@@ -108,6 +116,7 @@ pub fn compute_viewport(input: ViewportInput) -> ViewportPlan {
         mask_world_w,
         mask_world_h: BASE_HEIGHT,
         mask_enabled: input.aspect != AspectMode::Stretch,
+        is_full_field: input.is_full_field,
         wide_map_width: map_width.filter(|_| mask_world_w > BASE_WIDTH),
     }
 }
@@ -124,6 +133,39 @@ fn clamp_widescreen_camera_x(center_x: f32, mask_world_w: f32, map_w: f32) -> f3
 }
 
 impl PresentationState {
+    /// Resolve a live client's viewport from the observed frame. A scene
+    /// can claim the retail aperture before the runtime enters scene mode.
+    /// The caller can also have a camera before a session is mounted.
+    #[must_use]
+    pub fn viewport_plan(
+        &self,
+        session: Option<&Session>,
+        graphics: &GraphicsSettings,
+        window: (f32, f32),
+    ) -> ViewportPlan {
+        let map_pixel_size = session
+            .and_then(|session| session.runtime().map_record())
+            .map(|r| {
+                (
+                    r.dimensions.width_pixels as f32,
+                    r.dimensions.height_pixels as f32,
+                )
+            });
+        let mut plan = compute_viewport(ViewportInput {
+            window_w: window.0,
+            window_h: window.1,
+            aspect: graphics.aspect_mode,
+            scaling: graphics.scaling_mode,
+            smart_room_pillarbox: graphics.smart_room_pillarbox,
+            is_full_field: session.is_some_and(|session| self.can_expand_field(session)),
+            map_pixel_size,
+        });
+        // The cinema mask also runs under Stretch. Its aperture remains
+        // the native surface even when the window covers that whole area.
+        plan.mask_enabled |= self.letterbox();
+        plan
+    }
+
     /// Menus can leave the wider map visible behind a fixed window. Scene
     /// bars keep the retail aperture until the presenter releases them,
     /// even if the runtime has already returned to the field.
