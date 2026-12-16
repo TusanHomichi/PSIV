@@ -163,6 +163,31 @@ These fixture runs check recovery in the same process. The
 [separate save check](../camp/SAVE_FORMAT.md#fresh-process-continue-and-resave) uses
 a new reader process.
 
+### Replay battle inputs at scheduled ticks
+
+Use `psiv-bevy-capture --receipt "$out/receipt.json" --battle-tape "$tape"`
+with a [save-based schedule](../DEVELOPMENT.md#bevy-development-host)
+and `PSIV_DEBUG_BATTLE` set to the hexadecimal formation. The tape and
+source save must be canonical absolute regular files outside both the pack
+and the output folder. Leave `PSIV_SETTINGS`, `PSIV_NATIVE_TAPE` and other
+debug selectors unset. The harness reserves `88` for its static battle and
+`89` for its special probe. The tape command refuses both selectors.
+
+Record an ordinary `psiv-tape 1` with the starting save's FNV-1a hash.
+Keep the first 30 ticks neutral for battle entry and include at least one
+button press afterward. Every shot needs a state path. A shot labelled
+`T` sees the completed step `T-1` before input `T` is applied. For example,
+to see both sides of a cursor move at tick 130, schedule ticks 130 and
+131. The tape ends exactly one step before the final label. Limits are
+30,000 steps and 1 MiB of encoded input.
+
+The state file names the requested tick, completed step and last pad.
+It includes the ordinary gameplay state and the shared battle menu and
+enemy observations. Bevy reports `null` for the Godot child count. The
+receipt wraps the scheduled capture in `capture` alongside the formation,
+frame count, tape digest and pack digest. It describes a debug battle.
+The ordinary presentation certifier rejects this receipt format.
+
 ### Running the opening capture
 
 The shared opening probe replaces the `native_opening` driver. The `academy`

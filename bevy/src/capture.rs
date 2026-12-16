@@ -19,6 +19,7 @@
 //!   without replacing existing files, and the receipt is published only after
 //!   every scheduled capture succeeds.
 
+mod battle;
 mod ending;
 mod event;
 mod meeting;
@@ -37,6 +38,7 @@ use psiv_frame::harness::{LaunchSelectors, ShotSchedule};
 
 use crate::isolation::FreshFileTarget;
 
+pub use battle::run_battle_capture_from_env;
 pub use ending::run_ending_capture_from_env;
 pub use meeting::run_meeting_rika_from_env;
 pub use runner::{run_scheduled_capture, run_scheduled_capture_from_env};
@@ -74,6 +76,7 @@ pub struct CapturePlan {
     pub entries: Vec<PlannedCaptureEntry>,
     pub max_tick: u64,
     seed: Option<seed::CaptureSeed>,
+    battle: Option<battle::BattleTape>,
     mounted: crate::isolation::MountedPack,
     receipt_target: FreshFileTarget,
     shot_lookup: BTreeMap<String, FreshFileTarget>,

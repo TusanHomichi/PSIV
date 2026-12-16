@@ -94,6 +94,10 @@ impl CaptureSeed {
         }))
     }
 
+    pub fn verify_tape_start(&self, start: &psiv_runtime::tape::TapeStart) -> Result<(), String> {
+        crate::tape::verify_save_start(start, &self.input).map_err(|e| e.to_string())
+    }
+
     fn verify_source(&self) -> Result<(), String> {
         self.saves.verify_private_dir(DIRECTORY)?;
         if identity(self.saves.dir())? != *self.original_dir {

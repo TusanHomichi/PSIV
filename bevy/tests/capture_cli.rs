@@ -72,6 +72,35 @@ fn cli_refuses_missing_receipt_extra_flags_psiv_settings_and_isolation_violation
     )
     .unwrap();
 
+    for (mode, expected) in [
+        (
+            vec!["--battle-tape", "missing.tape", "--ending", "staff"],
+            ["--battle-tape", "--ending"],
+        ),
+        (
+            vec!["--ending", "credits", "--battle-tape", "missing.tape"],
+            ["--ending", "--battle-tape"],
+        ),
+        (
+            vec!["--scene", "meeting-rika", "--battle-tape", "missing.tape"],
+            ["--scene", "--battle-tape"],
+        ),
+        (
+            vec!["--battle-tape", "missing.tape", "--scene", "meeting-rika"],
+            ["--battle-tape", "--scene"],
+        ),
+    ] {
+        let reply = base_cmd(&pack, &saves, &schedule, &receipt)
+            .args(mode)
+            .output()
+            .unwrap();
+        assert_eq!(reply.status.code(), Some(2));
+        let error = String::from_utf8_lossy(&reply.stderr);
+        assert!(expected.iter().all(|flag| error.contains(flag)), "{error}");
+        assert!(!receipt.exists());
+        assert_eq!(fs::read_dir(&saves).unwrap().count(), 0);
+    }
+
     // 1. Missing --receipt refused.
     let no_args = Command::new(bin()).output().expect("spawn capture bin");
     assert!(!no_args.status.success());

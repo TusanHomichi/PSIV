@@ -135,7 +135,10 @@ pub(super) fn boot_capture_resource(
     ))
 }
 
-fn execute_gpu_capture(plan: &CapturePlan) -> Result<CaptureReceipt, String> {
+pub(super) fn execute_gpu_capture(plan: &CapturePlan) -> Result<CaptureReceipt, String> {
+    if let Some(battle) = &plan.battle {
+        battle.verify(&plan.mounted)?;
+    }
     let mut stepper = HarnessStepper::new(plan.selectors.clone(), plan.schedule.clone());
     let resource =
         boot_capture_resource(&plan.pack_dir, &plan.save_dir, &stepper, plan.seed.as_ref())?;
@@ -234,6 +237,9 @@ where
             capture.emit_states(
                 |tick| {
                     let state = app.world().resource::<PsivSessionResource>();
+                    if let Some(battle) = &plan.battle {
+                        return battle.state(state, tick);
+                    }
                     format_debug_state(state.session(), state.presenter(), tick).ok_or_else(|| {
                         format!("state scheduled on the title screen at tick {tick}")
                     })
@@ -299,7 +305,24 @@ where
                 keys.release(key);
             }
         }
-        step_capture(app, stepper, crate::keymap::pad_from_keys(&keys))?;
+        let expected = plan
+            .battle
+            .as_ref()
+            .map(|tape| tape.feed(next_tick, &mut keys));
+        let result = step_capture(app, stepper, crate::keymap::pad_from_keys(&keys))?;
+        if let Some(pad) = expected {
+            if result.tick != next_tick || result.pad != Some(pad) {
+                return Err(format!("battle input mismatch at tick {next_tick}"));
+            }
+            if next_tick == psiv_frame::harness::DEFAULT_EVENT_FRAME {
+                let state = app.world().resource::<PsivSessionResource>();
+                if !state.presenter().battle_active()
+                    || state.session().runtime().battle_roster().is_none()
+                {
+                    return Err("the requested live battle did not start".into());
+                }
+            }
+        }
     }
 
     if captured_shots.len() != plan.entries.len() {
@@ -338,7 +361,7 @@ pub(super) fn step_capture(
     app: &mut App,
     stepper: &mut HarnessStepper,
     pad: Pad,
-) -> Result<(), String> {
+) -> Result<psiv_frame::harness::StepOutcome, String> {
     // Fast CPU-only simulation/presentation step via HarnessStepper:
     // avoids full Bevy RenderApp / GPU renders across non-capture ticks.
     let outcome = app
@@ -365,10 +388,13 @@ pub(super) fn step_capture(
     {
         return Err(format!("step error at tick {}: {err}", outcome.tick));
     }
-    Ok(())
+    Ok(outcome)
 }
 
-pub(super) fn serialize_receipt(path: &Path, receipt: &CaptureReceipt) -> Result<Vec<u8>, String> {
+pub(super) fn serialize_receipt(
+    path: &Path,
+    receipt: &impl serde::Serialize,
+) -> Result<Vec<u8>, String> {
     let mut json = serde_json::to_vec_pretty(receipt)
         .map_err(|e| format!("cannot serialize capture receipt {}: {e}", path.display()))?;
     json.push(b'\n');
@@ -381,6 +407,9 @@ pub(super) fn publish_receipt(plan: &CapturePlan, receipt: &CaptureReceipt) -> R
         seed.verify_untouched()?;
     }
     let target = plan.receipt_target();
-    let json = serialize_receipt(target.path(), receipt)?;
+    let json = match &plan.battle {
+        Some(tape) => tape.receipt(plan, receipt)?,
+        None => serialize_receipt(target.path(), receipt)?,
+    };
     target.write_atomic_new(&json)
 }

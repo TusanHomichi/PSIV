@@ -343,6 +343,14 @@ fn publish(target: &Path, bytes: &[u8]) -> Result<(), String> {
 /// Reads an existing regular non-symlink file, re-verifying file type and Unix
 /// `(dev, ino)` identity on the opened descriptor before reading.
 pub(crate) fn read_regular_non_symlink_bytes(path: &Path, label: &str) -> Result<Vec<u8>, String> {
+    read_bounded_input(path, label, u64::MAX)
+}
+
+pub(crate) fn read_bounded_input(
+    path: &Path,
+    label: &str,
+    max_bytes: u64,
+) -> Result<Vec<u8>, String> {
     let pre_meta = fs::symlink_metadata(path)
         .map_err(|e| format!("cannot inspect {label} ({}): {e}", path.display()))?;
     if pre_meta.file_type().is_symlink() || !pre_meta.file_type().is_file() {
@@ -351,7 +359,7 @@ pub(crate) fn read_regular_non_symlink_bytes(path: &Path, label: &str) -> Result
             path.display()
         ));
     }
-    let mut file =
+    let file =
         File::open(path).map_err(|e| format!("cannot open {label} ({}): {e}", path.display()))?;
     let open_meta = file
         .metadata()
@@ -373,8 +381,12 @@ pub(crate) fn read_regular_non_symlink_bytes(path: &Path, label: &str) -> Result
         }
     }
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
         .map_err(|e| format!("cannot read {label} ({}): {e}", path.display()))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(format!("{label} exceeds {max_bytes} bytes"));
+    }
     Ok(bytes)
 }
 
