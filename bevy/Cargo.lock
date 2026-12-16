@@ -4575,6 +4575,7 @@ dependencies = [
  "kit-bevy-host",
  "kit-oracle",
  "kit-viewport",
+ "psiv-campaign",
  "psiv-core",
  "psiv-data",
  "psiv-frame",
@@ -4582,6 +4583,19 @@ dependencies = [
  "psiv-runtime",
  "psiv-sound",
  "same-file",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "psiv-campaign"
+version = "0.1.0"
+dependencies = [
+ "psiv-core",
+ "psiv-data",
+ "psiv-runtime",
+ "psiv-testkit",
  "serde",
  "serde_json",
  "sha2",
@@ -4645,6 +4659,10 @@ dependencies = [
  "opn2",
  "psiv-data",
 ]
+
+[[package]]
+name = "psiv-testkit"
+version = "0.1.0"
 
 [[package]]
 name = "pxfm"
