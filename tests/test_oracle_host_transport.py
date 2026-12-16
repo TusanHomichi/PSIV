@@ -312,9 +312,13 @@ def _find_prebuilt_manager() -> Path | None:
     on_path = shutil.which(oracle_host.HELPER.bin_name)
     if on_path:
         return Path(on_path)
-    for candidate in rust_helper.candidates(oracle_host.HELPER, ROOT):
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return candidate
+    # Direct, standalone test runs may have only a plain workspace build.
+    workspace = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "rust/target")).resolve()
+    for base in (workspace / "rust-helpers", workspace):
+        for profile in ("debug", "release"):
+            candidate = base / profile / oracle_host.HELPER.bin_name
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return candidate
     return None
 
 

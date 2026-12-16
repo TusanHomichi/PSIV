@@ -6,8 +6,8 @@ import sys
 from pathlib import Path
 import unittest
 
-from tests.native_launcher import LauncherChecks
-from tools import certify, native_verifier, rust_helper
+from tests.native_launcher import LauncherChecks, verifier_inputs
+from tools import certify, native_verifier
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,11 +28,16 @@ class CertifyLauncher(LauncherChecks, unittest.TestCase):
 
 
 class PairTableCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # The suite prepares once for its workers. Standalone runs also
+        # provision before issuing any check-only protocol requests.
+        native_verifier.prepare()
+
     def test_native_identity_matches_the_inputs_used_by_the_driver(self):
-        expected = rust_helper.source_inputs(ROOT, native_verifier.HELPER.inputs)
+        expected = verifier_inputs()
         actual = native_verifier.verify({"operation": "identity"})
         self.assertEqual(list(actual), list(expected))
-        self.assertEqual(list(actual), list(native_verifier.INPUTS))
         for path, contents in expected.items():
             self.assertTrue(actual[path] == contents, path)
 

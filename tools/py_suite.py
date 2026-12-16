@@ -12,8 +12,8 @@ once per module. `--fast` leaves out SLOW_PYTHON_MODULES: the per-commit
 tier. The full gate runs every module.
 
 Before any worker starts, the Rust helpers the modules run are provisioned
-once (`prepare_helpers`): one Cargo run builds every helper that has no
-override or current build into the helpers' own target (tools/rust_helper.py),
+once by prepare_helpers. The gate builds missing products together in
+the helpers' own target (psiv-gate helpers),
 and each worker gets their paths in the helpers' `PSIV_*_BINARY` variables. So
 no module builds one in its worker, waiting on the gate's Rust lane for
 Cargo's lock on the workspace target.
@@ -357,7 +357,7 @@ def prepare_helpers():
         import rust_helper
     gate = gate_binary.gate_binary()
     helpers = rust_helper.provision(Path(TOOLS_DIR).parent, (
-        native_verifier.HELPER, rust_helper.SCENE_LOADS, oracle_host.HELPER))
+        native_verifier.HELPER, rust_helper.SCENE_LOADS, oracle_host.HELPER), gate=gate)
     return {gate_binary.GATE_BINARY_ENV: str(gate), **helpers}
 
 

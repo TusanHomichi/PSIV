@@ -11,3 +11,4 @@ mod lock;
 mod nested;
 mod resolution;
 mod support;
+mod workspace;

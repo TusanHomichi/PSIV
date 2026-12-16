@@ -2,6 +2,7 @@
 
 import ast
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -16,6 +17,15 @@ from tools import native_verifier
 
 ROOT = native_verifier.ROOT
 OVERRIDE = native_verifier.HELPER.override
+
+
+def verifier_inputs():
+    """Independent expected bytes for the verifier identity protocol."""
+    manifest = ROOT / "rust/psiv-native-verify/build-inputs.txt"
+    names = manifest.read_text(encoding="utf-8").splitlines()
+    if names != sorted(set(names)) or manifest.relative_to(ROOT).as_posix() not in names:
+        raise AssertionError("verifier input manifest must be sorted, unique and include itself")
+    return {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest() for name in names}
 
 
 def godot_slot(test):

@@ -103,7 +103,8 @@ def reload_rows(log_rows: list[dict[str, str]], since: int = CUTSCENE_FRAME) -> 
 
 
 def run_one(map_id: int, saved: int, tape: Path, out: Path, bits: int = 0,
-            at: tuple[int, int] | None = None, first_load: bool = False) -> int:
+            at: tuple[int, int] | None = None, first_load: bool = False,
+            *, host: Path) -> int:
     """Rows of one reload, with `Saved_Sound_Index = saved` going in.
 
     `bits` is written to `Map_Load_Flags` just before the cutscene, to measure
@@ -115,9 +116,13 @@ def run_one(map_id: int, saved: int, tape: Path, out: Path, bits: int = 0,
     for the maps whose entry event owns the field before frame 7200. This is
     a proxy, not an organic cutscene return (see `FIELD_RELOAD.md`).
 
+    `host` is the absolute oracle host executable prepared on the main thread
+    before workers start; a worker never provisions it.
+
     Keep each attempt's CSV, stdout and command receipt, including unsuccessful
     cells. Different cells and first-load attempts must not overwrite evidence.
     """
+    host = Path(host).resolve()
     cell = "default" if at is None else f"x{at[0]}_y{at[1]}"
     kind = "first" if first_load else "reload"
     stem = f"m{map_id:03X}_s{saved:02X}_b{bits:02X}_{cell}_{kind}"
@@ -145,7 +150,7 @@ def run_one(map_id: int, saved: int, tape: Path, out: Path, bits: int = 0,
         patches.append(f"{CUTSCENE_FRAME - 1}:FFFFEC4E:{bits:02X}")
     rom, _ = ship_inputs()
     command = [
-        str(oracle_host.ensure().path),
+        str(host),
         "--core", CORE, "--rom", rom, "--map", "oracle/ram_map.tsv",
         "--tape", str(retained_tape), "--groups", "core", "--out", str(log),
     ]
@@ -153,7 +158,7 @@ def run_one(map_id: int, saved: int, tape: Path, out: Path, bits: int = 0,
         command += ["--ram-patch", patch]
     inputs = {"rom": ROOT / rom, "core": ROOT / CORE,
               "pack_manifest": PACK / "manifest.json", "tape": retained_tape,
-              "ram_map": ROOT / "oracle/ram_map.tsv", "host": Path(command[0])}
+              "ram_map": ROOT / "oracle/ram_map.tsv", "host": host}
     hashes = {name: input_sha256(path) for name, path in inputs.items()}
     started = time.monotonic()
     done = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -192,13 +197,13 @@ def candidate_cells(map_id: int, count: int = 12) -> list[tuple[int, int]]:
     return cells[::step][:count]
 
 
-def measure_map(map_id: int, tape: Path, out: Path) -> dict:
+def measure_map(map_id: int, tape: Path, out: Path, host: Path) -> dict:
     music = raw_music(map_id)
     tried = [None, *candidate_cells(map_id)]
     for at in tried:
         try:
-            a = run_one(map_id, music, tape, out, at=at)
-            b = run_one(map_id, (music + 1) & 0xFF, tape, out, at=at)
+            a = run_one(map_id, music, tape, out, at=at, host=host)
+            b = run_one(map_id, (music + 1) & 0xFF, tape, out, at=at, host=host)
         except ValueError:
             continue
         row = {"map": map_id, "music": music, "rows": a, "rows_music_written": b}
@@ -208,8 +213,8 @@ def measure_map(map_id: int, tape: Path, out: Path) -> dict:
     # An entry event owns the field before the cutscene can fire, at every cell:
     # measure the fixture's own first load, the same routine.
     try:
-        a = run_one(map_id, music, tape, out, first_load=True)
-        b = run_one(map_id, (music + 1) & 0xFF, tape, out, first_load=True)
+        a = run_one(map_id, music, tape, out, first_load=True, host=host)
+        b = run_one(map_id, (music + 1) & 0xFF, tape, out, first_load=True, host=host)
     except ValueError:
         raise ValueError(f"map {map_id:#x}: no load reached the reload") from None
     return {"map": map_id, "music": music, "rows": a, "rows_music_written": b,
@@ -287,13 +292,17 @@ def main(argv=None) -> int:
     else:
         maps = pack_maps()
     _, source_tape = ship_inputs()
+    # Provision the host once on the main thread, where the gate can forward
+    # cancellation signals, and share its absolute executable with workers.
+    resolved = oracle_host.ensure()
+    host = resolved.path.resolve()
     args.out.mkdir(parents=True, exist_ok=True)
     tape = reload_tape(args.out)
     results, failures = [], []
 
     def job(map_id):
         try:
-            return measure_map(map_id, tape, args.out)
+            return measure_map(map_id, tape, args.out, host=host)
         except (RuntimeError, ValueError, KeyError) as error:
             return {"map": map_id, "error": str(error)}
 
@@ -307,7 +316,7 @@ def main(argv=None) -> int:
         "failures": failures,
     }
     receipt = {
-        "host_build_id": oracle_host.ensure().build_id,
+        "host_build_id": resolved.build_id,
         "tape": source_tape,
         **merged,
     }
