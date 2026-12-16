@@ -1,5 +1,6 @@
-//! Focused zero-ROM integration tests for [`psiv_frame::harness::format_debug_state`]
-//! and [`psiv_frame::harness::visible_follower_count`] over the committed MIT
+//! Focused zero-ROM integration tests for [`psiv_frame::harness::format_debug_state`],
+//! [`psiv_frame::harness::observed_battle_menu`], and
+//! [`psiv_frame::harness::visible_follower_count`] over the committed MIT
 //! sandbox pack (`packs/sandbox/`).
 //!
 //! Covers the exact scheduled state-dump JSON schema and pretty formatting,
@@ -17,12 +18,15 @@ use psiv_core::{CharId, Flag, GameState, PresentationOp, RetailLocation, RetailS
 use psiv_data::capture::DebugState;
 use psiv_data::{FIELD_OBJECT_SYMBOLS, GameData};
 use psiv_frame::battle::setup::BattleSetup;
+use psiv_frame::battle::stage::Effect;
 use psiv_frame::harness::{
     HarnessStepper, ShotSchedule, format_debug_state, observed_battle_menu, visible_follower_count,
 };
 use psiv_frame::presenter::PresentationState;
 
-use psiv_runtime::{BattleStart, BattleView, EnemyStatus, Pad, PartyStatus, RuntimeEvent, Session};
+use psiv_runtime::{
+    BattleStart, BattleView, Button, EnemyStatus, MenuView, Pad, PartyStatus, RuntimeEvent, Session,
+};
 use serde_json::{Value, json};
 
 const TOWN_JSON: &str = "maps/010_SandboxTown.json";
@@ -685,4 +689,290 @@ fn state_dump_requires_the_next_capture_tick_of_this_observed_session() {
 
     let _ = session.frame(Pad::NEUTRAL);
     assert!(format_debug_state(&session, &presenter, 2).is_none());
+}
+
+fn assert_battle_observation_matches_stage(
+    session: &Session,
+    presenter: &PresentationState,
+    stage_children: Option<i32>,
+) -> Value {
+    let observed =
+        observed_battle_menu(session, presenter, stage_children).expect("active battle menu");
+    let view = presenter
+        .stage()
+        .view()
+        .expect("live stage carries BattleView");
+    assert_eq!(
+        object_keys(&observed),
+        BTreeSet::from(["cursor", "enemies", "finishing", "menu", "message", "ready"])
+    );
+    assert_eq!(observed["ready"], json!(view.ready));
+    assert_eq!(observed["finishing"], json!(view.finishing));
+    assert_eq!(observed["message"], json!(view.message));
+    assert_eq!(observed["cursor"], json!(view.cursor));
+
+    match view.menu.as_ref() {
+        Some(MenuView::Commands(commands)) => {
+            assert_eq!(
+                object_keys(&observed["menu"]),
+                BTreeSet::from([
+                    "actor",
+                    "character",
+                    "cursor",
+                    "enemies",
+                    "page",
+                    "party",
+                    "rows",
+                    "skills",
+                    "targets",
+                    "techniques",
+                    "title",
+                ])
+            );
+            assert_eq!(observed["menu"]["title"], json!(commands.title));
+            assert_eq!(
+                observed["menu"]["rows"],
+                json!(
+                    commands
+                        .rows
+                        .iter()
+                        .map(|row| json!([row.label, row.enabled]))
+                        .collect::<Vec<_>>()
+                )
+            );
+            assert_eq!(observed["menu"]["cursor"], json!(commands.cursor));
+            assert_eq!(
+                observed["menu"]["page"],
+                json!(format!("{:?}", commands.page))
+            );
+            assert_eq!(observed["menu"]["actor"], json!(commands.actor));
+            assert_eq!(observed["menu"]["character"], json!(commands.character));
+            assert_eq!(
+                observed["menu"]["party"],
+                json!(
+                    commands
+                        .party
+                        .iter()
+                        .map(|member| json!({
+                            "id": member.fighter,
+                            "name": member.name.as_ref(),
+                            "hp": member.hp,
+                            "max_hp": member.max_hp,
+                            "tp": member.tp,
+                            "status": member.status,
+                        }))
+                        .collect::<Vec<_>>()
+                )
+            );
+            assert_eq!(observed["menu"]["enemies"], json!(commands.enemies));
+            assert_eq!(
+                observed["menu"]["techniques"],
+                json!(
+                    commands
+                        .techniques
+                        .iter()
+                        .map(|tech| json!({
+                            "id": tech.id,
+                            "name": tech.name,
+                            "cost": tech.cost,
+                            "available": tech.available,
+                        }))
+                        .collect::<Vec<_>>()
+                )
+            );
+            assert_eq!(
+                observed["menu"]["skills"],
+                json!(
+                    commands
+                        .skills
+                        .iter()
+                        .map(|skill| json!({
+                            "id": skill.id,
+                            "name": skill.name,
+                            "remaining": skill.remaining,
+                            "available": skill.available,
+                        }))
+                        .collect::<Vec<_>>()
+                )
+            );
+            assert_eq!(observed["menu"]["targets"], json!(commands.targets));
+        }
+        None
+        | Some(MenuView::Top { .. } | MenuView::Macros { .. } | MenuView::VehicleSkills { .. }) => {
+            assert!(observed["menu"].is_null());
+        }
+    }
+
+    let expected_enemies: Vec<Value> = presenter
+        .stage()
+        .enemies()
+        .map(|enemy| {
+            let (attack, tint) = match enemy.effect {
+                Some(Effect::Sheet) => (Some("sheet"), [255u8; 4]),
+                Some(Effect::Flash(tint)) => (Some("flash"), tint),
+                None => (None, [255u8; 4]),
+            };
+            json!({
+                "fighter": enemy.fighter.get(),
+                "enemy_id": enemy.enemy_id,
+                "attack": attack,
+                "attack_elapsed": enemy.elapsed,
+                "tint": tint,
+                "children": stage_children,
+            })
+        })
+        .collect();
+    assert_eq!(observed["enemies"], json!(expected_enemies));
+
+    observed
+}
+
+#[test]
+fn observed_battle_menu_tracks_live_ready_cursor_command_menu_message_and_finishing() {
+    let selectors = selectors_from(&[("PSIV_DEBUG_BATTLE", "0x0000")], &[]);
+    let (assets, mut session, mut presenter) =
+        sandbox_host_at(&psiv_testkit::sandbox_pack(), &selectors, None);
+    let mut stepper = HarnessStepper::new(selectors, ShotSchedule::Unset);
+
+    assert!(observed_battle_menu(&session, &presenter, None).is_none());
+
+    for _ in 1..=30 {
+        let outcome = stepper.step(&mut session, &mut presenter, &assets, Pad::NEUTRAL);
+        assert!(outcome.hooks.errors.is_empty() && outcome.effects.errors.is_empty());
+    }
+    assert!(presenter.battle_active());
+
+    let mut step_and_verify =
+        |session: &mut Session, presenter: &mut PresentationState, pad: Pad| -> Value {
+            let outcome = stepper.step(session, presenter, &assets, pad);
+            assert!(outcome.hooks.errors.is_empty() && outcome.effects.errors.is_empty());
+            assert_battle_observation_matches_stage(session, presenter, None)
+        };
+
+    // Immediately after tick 30 the opening sequence is active: not ready, menu null.
+    let opening = assert_battle_observation_matches_stage(&session, &presenter, None);
+    assert_eq!(opening["ready"], json!(false));
+    assert_eq!(opening["finishing"], json!(false));
+    assert_eq!(opening["cursor"], json!(0));
+    assert!(opening["menu"].is_null());
+
+    // Step neutral until the top command surface opens whole (`ready == true`, `width == None`).
+    let mut ready_top = None;
+    for _ in 0..80 {
+        let obs = step_and_verify(&mut session, &mut presenter, Pad::NEUTRAL);
+        if matches!(
+            presenter.stage().view().and_then(|v| v.menu.as_ref()),
+            Some(MenuView::Top { width: None, .. })
+        ) {
+            ready_top = Some(obs);
+            break;
+        }
+    }
+    let ready_top = ready_top.expect("battle opening reaches ready top menu");
+    assert_eq!(ready_top["ready"], json!(true));
+    assert_eq!(ready_top["finishing"], json!(false));
+    assert_eq!(ready_top["cursor"], json!(0));
+    assert!(ready_top["menu"].is_null());
+
+    // Ordinary Down/Up presses move the top-level cursor while menu stays null.
+    let moved_down = step_and_verify(&mut session, &mut presenter, Pad::new(Button::Down));
+    assert_eq!(moved_down["ready"], json!(true));
+    assert_eq!(moved_down["cursor"], json!(1));
+    assert!(moved_down["menu"].is_null());
+    let _ = step_and_verify(&mut session, &mut presenter, Pad::NEUTRAL);
+
+    let moved_up = step_and_verify(&mut session, &mut presenter, Pad::new(Button::Up));
+    assert_eq!(moved_up["ready"], json!(true));
+    assert_eq!(moved_up["cursor"], json!(0));
+    assert!(moved_up["menu"].is_null());
+    let _ = step_and_verify(&mut session, &mut presenter, Pad::NEUTRAL);
+
+    // Open COMD and wait until the per-character Actions menu finishes growing.
+    let _ = step_and_verify(&mut session, &mut presenter, Pad::new(Button::Speak));
+    let mut actions_menu = None;
+    for _ in 0..32 {
+        let obs = step_and_verify(&mut session, &mut presenter, Pad::NEUTRAL);
+        if matches!(
+            presenter.stage().view().and_then(|v| v.menu.as_ref()),
+            Some(MenuView::Commands(cmd)) if !cmd.settling
+        ) {
+            actions_menu = Some(obs);
+            break;
+        }
+    }
+    let actions_menu = actions_menu.expect("COMD opens settled per-character command menu");
+    let _ = assert_battle_observation_matches_stage(&session, &presenter, Some(2));
+    assert_eq!(actions_menu["ready"], json!(true));
+    assert_eq!(actions_menu["finishing"], json!(false));
+    assert_eq!(actions_menu["menu"]["page"], json!("Actions"));
+    assert_eq!(actions_menu["menu"]["cursor"], json!(0));
+    assert_eq!(actions_menu["menu"]["actor"], json!(1));
+    assert_eq!(actions_menu["menu"]["character"], json!(0));
+    for key in ["rows", "party", "enemies"] {
+        assert!(
+            !actions_menu["menu"][key].as_array().unwrap().is_empty(),
+            "command menu must expose populated {key}"
+        );
+    }
+
+    // Step the Actions strip cursor right/left, then open Targets(Attack).
+    let strip_right = step_and_verify(&mut session, &mut presenter, Pad::new(Button::Right));
+    assert_eq!(strip_right["menu"]["cursor"], json!(1));
+    let _ = step_and_verify(&mut session, &mut presenter, Pad::NEUTRAL);
+
+    let strip_left = step_and_verify(&mut session, &mut presenter, Pad::new(Button::Left));
+    assert_eq!(strip_left["menu"]["cursor"], json!(0));
+    let _ = step_and_verify(&mut session, &mut presenter, Pad::NEUTRAL);
+
+    let targets_menu = step_and_verify(&mut session, &mut presenter, Pad::new(Button::Speak));
+    assert_eq!(targets_menu["ready"], json!(true));
+    assert_eq!(targets_menu["menu"]["page"], json!("Targets(Attack)"));
+    assert!(
+        !targets_menu["menu"]["targets"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "target picker must expose living enemy targets"
+    );
+    let _ = step_and_verify(&mut session, &mut presenter, Pad::NEUTRAL);
+
+    // Confirm the target and run ordinary attack rounds until the finishing page.
+    let mut saw_nonempty_message = false;
+    let mut saw_finishing = false;
+    let mut pad = Pad::new(Button::Speak);
+    for _ in 0..2_000 {
+        let obs = step_and_verify(&mut session, &mut presenter, pad);
+        let prev_pressed = pad.any();
+        if !obs["message"].as_str().expect("message string").is_empty() {
+            saw_nonempty_message = true;
+        }
+        if obs["finishing"].as_bool() == Some(true) {
+            assert_eq!(obs["ready"], json!(false));
+            assert!(obs["menu"].is_null());
+            saw_finishing = true;
+            break;
+        }
+        let view = presenter.stage().view().expect("battle remains active");
+        pad = if prev_pressed {
+            Pad::NEUTRAL
+        } else if view.current.is_some_and(|beat| beat.waits_for_confirm) {
+            Pad::new(Button::Speak)
+        } else {
+            match view.menu.as_ref() {
+                Some(MenuView::Top { width: None, .. }) => Pad::new(Button::Speak),
+                Some(MenuView::Commands(cmd)) if !cmd.settling => Pad::new(Button::Speak),
+                _ => Pad::NEUTRAL,
+            }
+        };
+    }
+    assert!(
+        saw_nonempty_message,
+        "expected nonempty battle narration message"
+    );
+    assert!(saw_finishing, "expected battle finishing state");
+
+    // Negative control: an unobserved session step invalidates observed_battle_menu.
+    assert!(observed_battle_menu(&session, &presenter, None).is_some());
+    let _ = session.frame(Pad::NEUTRAL);
+    assert!(observed_battle_menu(&session, &presenter, None).is_none());
 }
