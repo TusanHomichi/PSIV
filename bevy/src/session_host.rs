@@ -221,13 +221,13 @@ pub struct SimClock {
 /// `RenderCaches`, `PackOverlay`, and shared `PresentationState` observer.
 #[derive(Resource)]
 pub struct PsivSessionResource {
-    session: Session,
-    renderer: Option<Renderer>,
-    caches: Option<RenderCaches>,
+    session: Box<Session>,
+    renderer: Option<Box<Renderer>>,
+    caches: Option<Box<RenderCaches>>,
     pack: PackOverlay,
     battle_assets: HostBattleAssets,
     battle_stage_mounted: bool,
-    presenter: PresentationState,
+    presenter: Box<PresentationState>,
     render_options: RenderOptions,
     last_effects: Option<HostEffects>,
     last_camera_target: CameraTarget,
@@ -255,10 +255,13 @@ impl PsivSessionResource {
         let pack = PackOverlay::base(paths.pack_dir());
         let data =
             GameData::load(paths.pack_dir()).map_err(|e| format!("GameData::load failed: {e}"))?;
-        let renderer =
-            Renderer::load(&data, &pack).map_err(|e| format!("Renderer::load failed: {e}"))?;
-        let caches = RenderCaches::load(&data, &pack)
-            .map_err(|e| format!("RenderCaches::load failed: {e}"))?;
+        let renderer = Box::new(
+            Renderer::load(&data, &pack).map_err(|e| format!("Renderer::load failed: {e}"))?,
+        );
+        let caches = Box::new(
+            RenderCaches::load(&data, &pack)
+                .map_err(|e| format!("RenderCaches::load failed: {e}"))?,
+        );
         let mut start = Session::start(data);
         if config.enable_battles {
             let battles = BattleFiles::load(paths.pack_dir())
@@ -268,12 +271,12 @@ impl PsivSessionResource {
         if config.attach_save_store {
             start = start.with_saves(SaveStore::new(paths.save_dir()));
         }
-        let session = if config.start_at_title {
+        let session = Box::new(if config.start_at_title {
             start.power_on()?
         } else {
             start.field()?
-        };
-        let mut presenter = PresentationState::default();
+        });
+        let mut presenter = Box::new(PresentationState::default());
         let manifest_errors = presenter.configure_manifest(&pack);
         if !manifest_errors.is_empty() {
             return Err(format!(
@@ -361,13 +364,13 @@ impl PsivSessionResource {
         }
         let latched_step_error = (!boot_errors.is_empty()).then(|| boot_errors.join("; "));
         Self {
-            session,
+            session: Box::new(session),
             renderer: None,
             caches: None,
             pack,
             battle_assets,
             battle_stage_mounted: true,
-            presenter,
+            presenter: Box::new(presenter),
             render_options,
             last_effects: Some(boot_effects),
             last_camera_target,
@@ -396,13 +399,13 @@ impl PsivSessionResource {
 
     #[must_use]
     pub fn caches(&self) -> Option<&RenderCaches> {
-        self.caches.as_ref()
+        self.caches.as_deref()
     }
 
     #[must_use]
     pub fn render_residency(&self) -> RenderResidency {
         self.caches
-            .as_ref()
+            .as_deref()
             .map_or_else(RenderResidency::default, RenderCaches::residency)
     }
 
@@ -534,7 +537,7 @@ impl PsivSessionResource {
     }
 
     fn invalidate_caches_only(&mut self) {
-        if let Some(caches) = self.caches.as_mut() {
+        if let Some(caches) = self.caches.as_deref_mut() {
             caches.invalidate();
         }
         self.caches_warm = false;
@@ -673,7 +676,7 @@ impl PsivSessionResource {
     /// Returns [`Unsupported`] messages verbatim for modes or stale
     /// observations refused by `Renderer::compose_frame`.
     pub fn compose_expected_frame(&self) -> Result<PixelFrame, String> {
-        let Some(renderer) = self.renderer.as_ref() else {
+        let Some(renderer) = self.renderer.as_deref() else {
             return Err("strict software Renderer is disabled on live-planes capture host".into());
         };
         let mut cold_caches = RenderCaches::new();
@@ -700,7 +703,8 @@ impl PsivSessionResource {
     /// Returns [`Unsupported`] messages verbatim for modes or stale
     /// observations refused by `Renderer::compose_frame`.
     pub fn compose_warm_frame(&mut self) -> Result<PixelFrame, String> {
-        let (Some(renderer), Some(caches)) = (&self.renderer, &mut self.caches) else {
+        let (Some(renderer), Some(caches)) = (self.renderer.as_deref(), self.caches.as_deref_mut())
+        else {
             return Err("strict software Renderer is disabled on live-planes capture host".into());
         };
         let result = compose_frame_entry(

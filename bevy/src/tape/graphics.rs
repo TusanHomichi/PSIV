@@ -33,21 +33,30 @@ pub(super) struct Display {
 
 impl Display {
     pub(super) fn prepare(
-        session: PsivSessionResource,
+        input: &mut App,
         observations: &[ObservationRequest],
-    ) -> Result<(PsivSessionResource, Option<Self>), String> {
+    ) -> Result<Option<Box<Self>>, String> {
         let frames: BTreeSet<_> = observations
             .iter()
             .filter(|o| o.capture == Some(true))
             .map(|o| o.frame)
             .collect();
         if frames.is_empty() {
-            return Ok((session, None));
+            return Ok(None);
         }
-        let diagnostics = session.battle_art_diagnostics();
+        Self::prepare_live_planes(input, frames).map(Some)
+    }
+
+    #[inline(never)]
+    fn prepare_live_planes(input: &mut App, frames: BTreeSet<u64>) -> Result<Box<Self>, String> {
+        let diagnostics = input
+            .world()
+            .resource::<PsivSessionResource>()
+            .battle_art_diagnostics();
         if !diagnostics.is_empty() {
             return Err(diagnostics.join("; "));
         }
+        let session = take_session(input)?;
         // Warm up the live planes at title boot, with no simulation systems
         // installed. Later renders run only for distinct requested frames.
         let mut app = display_app(session, DisplayPath::LivePlanes)?;
@@ -66,17 +75,14 @@ impl Display {
             .map_err(|e| format!("invalid software adapter receipt: {e}"))?;
         adapter.validate_software_vulkan()?;
         let base = collect_telemetry(&app);
-        let session = take_session(&mut app)?;
-        Ok((
-            session,
-            Some(Self {
-                app,
-                driver,
-                adapter,
-                base,
-                frames,
-            }),
-        ))
+        input.insert_resource(take_session(&mut app)?);
+        Ok(Box::new(Self {
+            app,
+            driver,
+            adapter,
+            base,
+            frames,
+        }))
     }
 
     pub(super) fn read_at(

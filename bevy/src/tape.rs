@@ -440,9 +440,9 @@ where
     }
     check_session_errors(&resource)?;
 
-    let (resource, mut display) =
-        graphics::Display::prepare(resource, watches.observations).map_err(TapeHostError::Boot)?;
     let mut app = build_tape_app(resource, stepper);
+    let mut display =
+        graphics::Display::prepare(&mut app, watches.observations).map_err(TapeHostError::Boot)?;
     let checkpoints_visited = drive_tape_app(&mut app, sequencer, watches.frames, |point| {
         prepared.inspect_saves(|| {
             let frame = point.obs.gameplay_frames;

@@ -846,3 +846,56 @@ fn dropping_a_neutral_pad_is_refused_before_saves_or_reports() {
     assert!(result.unwrap_err().contains("neutral"));
     assert!(clean);
 }
+
+#[test]
+fn cpu_observation_replay_fits_inside_one_mib_stack() {
+    use std::mem::size_of;
+
+    assert!(
+        size_of::<crate::session_host::PsivSessionResource>() <= 4096,
+        "PsivSessionResource grew to {} bytes",
+        size_of::<crate::session_host::PsivSessionResource>()
+    );
+
+    let pack = default_sandbox_pack();
+    let root = create_temp_root("one-mib-stack");
+    let synth = build_synthetic_sandbox_tape();
+    let tape_path = root.join("sandbox.tape");
+    fs::write(&tape_path, synth.tape.render()).unwrap();
+    let req_path = root.join("request.json");
+    write_request(
+        &req_path,
+        &TapeReplayRequest {
+            tape: tape_path,
+            from_save: None,
+            expect_save: None,
+            stop_at: Some(synth.cp_walk),
+            drop_pad_at: None,
+            require_save_slot: None,
+            checkpoints: Vec::new(),
+            observations: vec![ObservationRequest {
+                frame: synth.cp_walk,
+                label: "at_walk".to_owned(),
+                capture: Some(false),
+            }],
+        },
+    );
+    let out_dir = create_private_dir(&root.join("out"));
+    let save_dir = create_private_dir(&root.join("saves"));
+
+    let req_clone = req_path.clone();
+    let out_clone = out_dir.clone();
+    let handle = std::thread::Builder::new()
+        .name("one-mib-tape-replay".to_owned())
+        .stack_size(1024 * 1024)
+        .spawn(move || {
+            run_tape_replay_request(&req_clone, &out_clone, make_env(&pack, &save_dir, None))
+        })
+        .expect("spawn 1 MiB stack thread");
+    let report = handle
+        .join()
+        .expect("1 MiB replay thread must not overflow its stack")
+        .expect("CPU observation replay succeeds on 1 MiB stack");
+    assert_eq!(report.observations.as_ref().map(Vec::len), Some(1));
+    fs::remove_dir_all(&root).unwrap();
+}
