@@ -857,6 +857,7 @@ fn cpu_observation_replay_fits_inside_one_mib_stack() {
         size_of::<crate::session_host::PsivSessionResource>()
     );
 
+    // Guard the CPU observation replay path (matching Windows's 1 MiB main stack).
     let pack = default_sandbox_pack();
     let root = create_temp_root("one-mib-stack");
     let synth = build_synthetic_sandbox_tape();
@@ -892,10 +893,10 @@ fn cpu_observation_replay_fits_inside_one_mib_stack() {
             run_tape_replay_request(&req_clone, &out_clone, make_env(&pack, &save_dir, None))
         })
         .expect("spawn 1 MiB stack thread");
-    let report = handle
-        .join()
+    let joined = handle.join();
+    let _ = fs::remove_dir_all(&root);
+    let report = joined
         .expect("1 MiB replay thread must not overflow its stack")
         .expect("CPU observation replay succeeds on 1 MiB stack");
     assert_eq!(report.observations.as_ref().map(Vec::len), Some(1));
-    fs::remove_dir_all(&root).unwrap();
 }

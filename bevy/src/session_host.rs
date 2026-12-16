@@ -679,7 +679,7 @@ impl PsivSessionResource {
         let Some(renderer) = self.renderer.as_deref() else {
             return Err("strict software Renderer is disabled on live-planes capture host".into());
         };
-        let mut cold_caches = RenderCaches::new();
+        let mut cold_caches = Box::new(RenderCaches::new());
         compose_frame_entry(
             renderer,
             &self.presenter,

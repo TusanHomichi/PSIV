@@ -51,7 +51,8 @@ impl Display {
     fn prepare_live_planes(input: &mut App, frames: BTreeSet<u64>) -> Result<Box<Self>, String> {
         let diagnostics = input
             .world()
-            .resource::<PsivSessionResource>()
+            .get_resource::<PsivSessionResource>()
+            .ok_or_else(|| "tape display lost the replay session".to_owned())?
             .battle_art_diagnostics();
         if !diagnostics.is_empty() {
             return Err(diagnostics.join("; "));
@@ -60,9 +61,32 @@ impl Display {
         // Warm up the live planes at title boot, with no simulation systems
         // installed. Later renders run only for distinct requested frames.
         let mut app = display_app(session, DisplayPath::LivePlanes)?;
+        match Self::finish_live_planes(&mut app) {
+            Ok((driver, adapter, base)) => {
+                input.insert_resource(take_session(&mut app)?);
+                Ok(Box::new(Self {
+                    app,
+                    driver,
+                    adapter,
+                    base,
+                    frames,
+                }))
+            }
+            Err(err) => {
+                if let Ok(session) = take_session(&mut app) {
+                    input.insert_resource(session);
+                }
+                Err(err)
+            }
+        }
+    }
+
+    fn finish_live_planes(
+        app: &mut App,
+    ) -> Result<(OffscreenDriver, BevyAdapterReceipt, HostTelemetry), String> {
         let clock = read_sim_clock(app.world());
-        let mut driver = OffscreenDriver::finish_app(&mut app).map_err(|e| e.to_string())?;
-        prepare_live_planes_driver(&mut app, &mut driver)?;
+        let mut driver = OffscreenDriver::finish_app(app).map_err(|e| e.to_string())?;
+        prepare_live_planes_driver(app, &mut driver)?;
         if clock != read_sim_clock(app.world()) {
             return Err("display preparation advanced the tape clock".into());
         }
@@ -74,15 +98,8 @@ impl Display {
             .and_then(serde_json::from_value)
             .map_err(|e| format!("invalid software adapter receipt: {e}"))?;
         adapter.validate_software_vulkan()?;
-        let base = collect_telemetry(&app);
-        input.insert_resource(take_session(&mut app)?);
-        Ok(Box::new(Self {
-            app,
-            driver,
-            adapter,
-            base,
-            frames,
-        }))
+        let base = collect_telemetry(app);
+        Ok((driver, adapter, base))
     }
 
     pub(super) fn read_at(
