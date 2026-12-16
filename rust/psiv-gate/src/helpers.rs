@@ -4,7 +4,7 @@
 mod build;
 mod manifest;
 
-use crate::local_inputs::sha256_bytes;
+use crate::local_inputs::{WAIT_REPORT_S, lock_file, sha256_bytes};
 use crate::locations::LockPaths;
 use crate::reservation::{ObtainError, Reservation};
 use crate::{output, supervise};
@@ -15,6 +15,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf, absolute};
 use std::process::Command;
+use std::time::Duration;
 
 const USAGE: &str = "usage: psiv-gate helpers --root DIR [--check] NAME...
 Names: psiv-native-verify, psiv-scene-loads, psiv-oracle
@@ -257,6 +258,21 @@ impl Request {
             |e| match e {
                 ObtainError::Refused(msg) => format!("{names} missing or stale: {msg}"),
                 ObtainError::Cancelled => "build cancelled".to_owned(),
+            },
+        )?;
+        // Parallel gate lanes can inherit the same exclusive reservation.
+        // Cargo serializes individual commands, but another lane's clean can
+        // otherwise remove our executable between build and identity check.
+        // Use the shared reservation path so even an initially absent
+        // workspace stays Cargo-owned and cleans cannot remove the lock.
+        let mut publication = hold.path().as_os_str().to_owned();
+        publication.push(".helpers");
+        let _publication = lock_file(
+            Path::new(&publication),
+            "native helpers",
+            Duration::from_secs(WAIT_REPORT_S),
+            &|msg| {
+                let _ = writeln!(output::stderr(), "psiv-gate helpers: {msg}");
             },
         )?;
         // A preceding builder may already have published a current verifier.

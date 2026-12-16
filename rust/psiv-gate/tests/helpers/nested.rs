@@ -20,6 +20,8 @@ use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod parallel;
+
 const TIMEOUT: Duration = Duration::from_secs(10);
 const POLL_STEP: Duration = Duration::from_millis(10);
 
@@ -91,7 +93,10 @@ impl Drop for ChildGuard {
 }
 
 fn lock_run_command(fixture: &Fixture) -> Command {
-    let mut command = Command::new(EXE);
+    with_fixture_env(fixture, Command::new(EXE))
+}
+
+fn with_fixture_env(fixture: &Fixture, mut command: Command) -> Command {
     command.current_dir(&fixture.caller);
     let mut paths = vec![fixture.bin_dir.clone()];
     if let Some(raw) = env::var_os("PATH") {
@@ -273,27 +278,7 @@ fn stale_helper_builds_under_inherited_eligible_reservations() {
         let workspace = fixture.default_workspace();
         let helper_target = fixture.helper_target(&workspace);
         let destination = helper_target.join("debug").join(NATIVE);
-        let stale_log = fixture.logs.join("stale verifier requests.log");
-        write_identity_script(
-            &destination,
-            &stale_log,
-            r#"{"rust/Cargo.toml":"stale"}"#,
-            0,
-        );
-        let built_source = fixture.logs.join("fresh built verifier");
-        let built_log = fixture.logs.join("fresh built verifier requests.log");
-        let response = serde_json::to_string(&fixture.identity).expect("serialize identity");
-        write_identity_script(&built_source, &built_log, &response, 0);
-        fixture.install_cargo(&CargoPlan {
-            clean_removes: vec![destination.clone()],
-            installs: vec![Install::overwrite(built_source, destination.clone())],
-            build_report: vec![
-                fixture.artifact_line("psiv-native-verify", NATIVE, &destination),
-                json!({"reason": "build-finished", "success": true}).to_string(),
-            ],
-            ..CargoPlan::default()
-        });
-
+        let (stale_log, built_log) = install_refresh(&fixture, &destination);
         let output = run_helpers_under_lock(&fixture, class, None, &[], &[NATIVE]);
         assert_mapping(&output, &[(ENV_NATIVE, destination.as_path())]);
         let calls = fixture.cargo_calls();
@@ -309,4 +294,27 @@ fn stale_helper_builds_under_inherited_eligible_reservations() {
         assert_sidecars(&fixture.lock, sidecars);
         assert_queue_empty(&fixture.lock);
     }
+}
+
+fn install_refresh(
+    fixture: &Fixture,
+    destination: &Path,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let stale_log = fixture.logs.join("stale verifier requests.log");
+    write_identity_script(destination, &stale_log, r#"{"rust/Cargo.toml":"stale"}"#, 0);
+    let built_source = fixture.logs.join("fresh built verifier");
+    let built_log = fixture.logs.join("fresh built verifier requests.log");
+    let response = serde_json::to_string(&fixture.identity).expect("serialize identity");
+    write_identity_script(&built_source, &built_log, &response, 0);
+    fixture.install_cargo(&CargoPlan {
+        clean_removes: vec![destination.to_owned()],
+        installs: vec![Install::overwrite(built_source, destination.to_owned())],
+        build_report: vec![
+            fixture.artifact_line("psiv-native-verify", NATIVE, destination),
+            json!({"reason": "build-finished", "success": true}).to_string(),
+        ],
+        ..CargoPlan::default()
+    });
+
+    (stale_log, built_log)
 }
