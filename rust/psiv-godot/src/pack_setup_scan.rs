@@ -5,10 +5,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use psiv_pack::rom::{EXPECTED_SHA256, sha256};
-
-/// Exact byte length of the unheadered US retail Phantasy Star IV ROM (3 MiB).
-pub(crate) const RETAIL_ROM_BYTES: u64 = 3_145_728;
+use psiv_pack::rom::{EXPECTED_SHA256, RETAIL_ROM_BYTES, sha256};
 
 /// Case-insensitive file extensions scanned for Genesis / Mega Drive ROMs.
 pub(crate) const ROM_EXTENSIONS: [&str; 5] = ["bin", "md", "gen", "rom", "smd"];

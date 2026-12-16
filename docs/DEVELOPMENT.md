@@ -127,9 +127,24 @@ cargo run --locked --manifest-path bevy/Cargo.toml --bin psiv-bevy-window -- \
   --pack packs/sandbox --scratch "$scratch/window" --max-steps 600
 ```
 
-Omit `--max-steps` for interactive use. The window accepts only the sandbox.
-It keeps saves under the new scratch directory. `--seed-slot-0` copies a
-regular save file before boot. The source stays untouched.
+Omit `--max-steps` for interactive use. The window defaults to the sandbox.
+The optional `--pack` and direct field boot (`--field`) stay sandbox-only.
+To exercise a locally extracted pack from the title, use a fresh scratch
+path outside the pack.
+
+```sh
+bevy/target/debug/psiv-bevy-window --runtime-pack "$PWD/runtime-pack" \
+  --scratch "$scratch/local-window"
+```
+
+The preview checks the declared extractor, format, US cartridge digest
+and size before creating scratch. It checks the loaded manifest again
+before opening the window. Use a pack you built locally, since these
+metadata checks cannot establish the authenticity of individual files.
+The preview ignores ambient pack, save and settings paths.
+Both modes keep saves in the new scratch directory. `--seed-slot-0`
+copies a regular save for a title-screen CONTINUE. The source stays
+untouched.
 
 The window chooses an available native adapter by default. On macOS the
 platform tests use the default Metal adapter. Windows and Linux also offer

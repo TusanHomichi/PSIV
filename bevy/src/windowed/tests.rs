@@ -1,5 +1,6 @@
 use super::*;
 
+use std::fs;
 use std::time::Duration;
 
 use bevy::input::InputPlugin;
@@ -33,17 +34,12 @@ fn build_non_gpu_windowed_app(
     let pack = default_sandbox_pack();
     validate_sandbox_pack(&pack).expect("committed sandbox pack must validate");
     let paths = IsolatedPaths::create(&pack, scratch).expect("isolated scratch");
-    let boot = BootConfig {
-        pack_dir: paths.pack_dir().to_path_buf(),
-        scratch_dir: paths.scratch_dir().to_path_buf(),
-        start_at_title,
-        enable_battles: true,
-        mount_battle_stage: true,
-        attach_save_store: true,
-        seed_slot_0: None,
-        display_path: DisplayPath::LivePlanes,
+    let start = WindowStart::Sandbox {
+        pack_dir: pack,
+        field: !start_at_title,
     };
-    let resource = PsivSessionResource::load(&boot, &paths).expect("load sandbox session");
+    let resource = start.load(&paths, None).expect("load sandbox session");
+    assert_eq!(resource.session().title().is_some(), start_at_title);
 
     let mut app = build_display_app(resource, DisplayPath::LivePlanes, |app, _, _| {
         app.add_plugins((TimePlugin, InputPlugin))
@@ -148,6 +144,52 @@ fn validate_sandbox_pack_accepts_committed_sandbox_and_rejects_retail_like_manif
     }
 
     fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn runtime_start_accepts_the_extractor_header_and_rechecks_the_loaded_pack() {
+    use psiv_pack::rom::{EXPECTED_SHA256, RETAIL_ROM_BYTES};
+
+    let pack = default_sandbox_pack();
+    let loaded = psiv_data::GameData::load(&pack).unwrap();
+    let runtime = WindowStart::Runtime(pack.clone());
+    let sandbox = WindowStart::Sandbox {
+        pack_dir: pack,
+        field: false,
+    };
+    assert!(runtime.at_title() && sandbox.at_title());
+    let original = PackHeader::from(loaded.manifest());
+    sandbox.validate_header(&original).unwrap();
+    assert!(runtime.validate_header(&original).is_err());
+
+    // Check declaration policy without any extracted files or a real window.
+    let mut declared = loaded.manifest().clone();
+    declared.generator = Some(psiv_pack::RETAIL_GENERATOR.to_owned());
+    declared.rom = serde_json::from_value(json!({
+        "size_bytes": RETAIL_ROM_BYTES,
+        "sha256": EXPECTED_SHA256,
+    }))
+    .unwrap();
+    let extracted = PackHeader::from(&declared);
+    runtime.validate_header(&extracted).unwrap();
+
+    // Simulate mounting a different pack after the first header check.
+    let scratch = unique_temp("post-load");
+    let paths = IsolatedPaths::create(sandbox.pack_dir(), &scratch).unwrap();
+    let Err(reason) = runtime.load(&paths, None) else {
+        panic!("window accepted a sandbox after runtime pack preflight");
+    };
+    assert!(reason.contains("generator"), "{reason}");
+    paths.verify_all_untouched().unwrap();
+    fs::remove_dir_all(scratch).unwrap();
+
+    assert!(sandbox.validate_header(&extracted).is_err());
+    declared.format_version += 1;
+    assert!(
+        runtime
+            .validate_header(&PackHeader::from(&declared))
+            .is_err()
+    );
 }
 
 #[test]

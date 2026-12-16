@@ -1,13 +1,7 @@
-//! Opt-in windowed Bevy 0.20.1 binary for PSIV's zero-ROM MIT synthetic
-//! sandbox pack.
-//!
-//! Never reads `PSIV_RUNTIME_PACK`, `PSIV_SAVE_DIR`, or `PSIV_SETTINGS`:
-//! requires a fresh `--scratch` directory outside `--pack` (creating private
-//! `<scratch>/saves` via `IsolatedPaths`), refuses any non-sandbox or non-zero
-//! ROM pack before window or GPU initialization, runs 60 Hz fixed simulation
-//! over shared `PsivSessionResource`/`LivePlanes`, defaults to nearest integer
-//! scaling, clears on error, and exits cleanly on window close, `Ctrl+Q`,
-//! `Alt+F4`, or finite `--max-frames`/`--max-steps` bounds.
+//! Windowed PSIV preview. Defaults to the synthetic sandbox. The only way
+//! to select an extracted pack is the explicit `--runtime-pack` option.
+//! Neither mode reads ambient pack, save or settings paths. Both require
+//! a fresh scratch directory and run the same 60 Hz session and live planes.
 
 use std::num::NonZeroU64;
 use std::path::PathBuf;
@@ -17,20 +11,24 @@ use clap::Parser;
 use kit_bevy_host::AdapterPolicy;
 use psiv_bevy_preview::controls::default_sandbox_pack;
 use psiv_bevy_preview::windowed::{
-    DEFAULT_WINDOW_SCALE, WindowedConfig, WindowedExitReason, run_windowed,
+    DEFAULT_WINDOW_SCALE, WindowStart, WindowedConfig, WindowedExitReason, run_windowed,
 };
 
 #[derive(Parser)]
 #[command(
     name = "psiv-bevy-window",
-    about = "Opt-in windowed Bevy 0.20.1 synthetic sandbox host for PSIV (zero-ROM MIT sandbox only)"
+    about = "PSIV windowed Bevy preview with isolated saves"
 )]
 struct Cli {
-    /// Explicit path to a zero-ROM MIT synthetic sandbox pack directory.
-    #[arg(long, default_value_os_t = default_sandbox_pack())]
-    pack: PathBuf,
+    /// Zero-ROM sandbox (defaults to the bundled sandbox).
+    #[arg(long)]
+    pack: Option<PathBuf>,
 
-    /// Fresh non-existent scratch directory outside --pack (isolated saves live under <scratch>/saves).
+    /// Boot a local US runtime pack at the title screen.
+    #[arg(long, conflicts_with_all = ["pack", "field"])]
+    runtime_pack: Option<PathBuf>,
+
+    /// Fresh non-existent scratch directory outside the pack (isolated saves live under <scratch>/saves).
     #[arg(long)]
     scratch: PathBuf,
 
@@ -82,10 +80,16 @@ fn main() -> ExitCode {
     } else {
         adapter
     };
+    let start = match cli.runtime_pack {
+        Some(path) => WindowStart::Runtime(path),
+        None => WindowStart::Sandbox {
+            pack_dir: cli.pack.unwrap_or_else(default_sandbox_pack),
+            field: cli.field,
+        },
+    };
     let config = WindowedConfig {
-        pack_dir: cli.pack,
+        start,
         scratch_dir: cli.scratch,
-        start_at_title: !cli.field,
         seed_slot_0: cli.seed_slot_0,
         window_scale: cli.scale,
         adapter,

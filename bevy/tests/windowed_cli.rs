@@ -1,5 +1,5 @@
 //! Non-GPU CLI guard tests (plus an ignored Xvfb/lavapipe finite smoke test)
-//! for the opt-in `psiv-bevy-window` synthetic-sandbox-only binary.
+//! for the opt-in `psiv-bevy-window` window and its two pack modes.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,6 +8,8 @@ use std::process::Command;
 use psiv_bevy_preview::controls::default_sandbox_pack;
 use psiv_bevy_preview::isolation::hash_directory_tree;
 use psiv_bevy_preview::windowed::{SANDBOX_GENERATOR, ZERO_ROM_SHA256};
+use psiv_pack::rom::{EXPECTED_SHA256, RETAIL_ROM_BYTES};
+use psiv_pack::{PACK_FORMAT_VERSION, RETAIL_GENERATOR};
 use serde_json::json;
 
 fn bin() -> &'static str {
@@ -285,6 +287,117 @@ fn check_finite_window(flag: Option<&str>, backend: &str, cpu: bool) {
     assert!(scratch.join("saves").is_dir());
     assert_eq!(hash_directory_tree(&pack).unwrap(), initial_pack_hash);
     fs::remove_dir_all(&scratch).unwrap();
+}
+
+fn write_manifest(pack: &Path, manifest: &serde_json::Value) {
+    fs::create_dir_all(pack).unwrap();
+    fs::write(
+        pack.join("manifest.json"),
+        serde_json::to_vec(manifest).unwrap(),
+    )
+    .unwrap();
+}
+
+fn runtime_manifest() -> serde_json::Value {
+    json!({
+        "format_version": PACK_FORMAT_VERSION,
+        "generator": RETAIL_GENERATOR,
+        "rom": {"size_bytes": RETAIL_ROM_BYTES, "sha256": EXPECTED_SHA256}
+    })
+}
+
+fn refuse_before_window(command: &mut Command, root: &Path, expected: &[&str]) {
+    let scratch = root.join("unused");
+    let out = command
+        .arg("--scratch")
+        .arg(&scratch)
+        .args(["--max-frames", "1"])
+        .output()
+        .expect("spawn psiv-bevy-window");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    for marker in expected {
+        assert!(stderr.contains(marker), "missing {marker:?} in {stderr:?}");
+    }
+    assert!(!scratch.exists(), "refusal wrote scratch for {command:?}");
+}
+
+#[test]
+fn cli_runtime_pack_conflicts_with_pack_and_field_but_accepts_seed_slot_0() {
+    let root = unique_temp("runtime-args");
+    let pack = root.join("runtime");
+    let mut invalid = runtime_manifest();
+    invalid["generator"] = json!("unexpected");
+    write_manifest(&pack, &invalid);
+
+    for conflict in ["--pack", "--field"] {
+        let mut command = Command::new(bin());
+        command.arg("--runtime-pack").arg(&pack).arg(conflict);
+        if conflict == "--pack" {
+            command.arg(default_sandbox_pack());
+        }
+        refuse_before_window(
+            &mut command,
+            &root,
+            &["--runtime-pack", conflict, "cannot be used with"],
+        );
+    }
+    let seed = root.join("seed.sram");
+    fs::write(&seed, b"unused").unwrap();
+    // A seed flag is accepted at parse time. Identity fails before the seed is read.
+    refuse_before_window(
+        Command::new(bin())
+            .arg("--runtime-pack")
+            .arg(&pack)
+            .arg("--seed-slot-0")
+            .arg(seed),
+        &root,
+        &["generator"],
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn cli_refuses_sandbox_runtime_pack_and_runtime_like_sandbox_pack() {
+    let root = unique_temp("mode-checks");
+    let pack = root.join("runtime");
+    write_manifest(&pack, &runtime_manifest());
+    refuse_before_window(
+        Command::new(bin())
+            .arg("--runtime-pack")
+            .arg(default_sandbox_pack()),
+        &root,
+        &["generator"],
+    );
+    refuse_before_window(
+        Command::new(bin()).arg("--pack").arg(&pack),
+        &root,
+        &["generator"],
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn cli_rejects_invalid_runtime_metadata_before_scratch_or_gpu() {
+    let root = unique_temp("runtime-metadata");
+    let pack = root.join("runtime");
+    for (field, bad) in [
+        ("generator", json!("unexpected")),
+        ("format_version", json!(PACK_FORMAT_VERSION + 1)),
+        ("rom.sha256", json!("1".repeat(64))),
+        ("rom.size_bytes", json!(RETAIL_ROM_BYTES + 1)),
+    ] {
+        let mut manifest = runtime_manifest();
+        let pointer = format!("/{}", field.replace('.', "/"));
+        *manifest.pointer_mut(&pointer).unwrap() = bad;
+        write_manifest(&pack, &manifest);
+        refuse_before_window(
+            Command::new(bin()).arg("--runtime-pack").arg(&pack),
+            &root,
+            &[field],
+        );
+    }
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]

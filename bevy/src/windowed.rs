@@ -1,9 +1,8 @@
-//! Opt-in windowed Bevy 0.20.1 host for PSIV's synthetic MIT sandbox pack.
+//! Opt-in Bevy window for the sandbox or an explicit local runtime pack.
 //!
-//! Boundary and invariants:
-//! - **Synthetic sandbox only**: [`validate_sandbox_pack`] refuses any pack
-//!   whose `manifest.json` is not a zero-ROM `psiv_pack.sandbox` pack before
-//!   creating any scratch directory, GPU context, or OS window.
+//! The sandbox stays the default. Only an explicit runtime start accepts
+//! the US extractor metadata. Both modes use fresh, private saves.
+//!
 //! - **Shared simulation and display**: reuses [`PsivSessionResource`],
 //!   [`LivePlanesResource`], [`build_display_app`],
 //!   [`install_session_schedules`], [`HostUpdateSet`], `step_session_system`,
@@ -25,7 +24,6 @@
 mod tests;
 
 use std::fmt;
-use std::fs;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -42,9 +40,8 @@ use bevy::winit::WinitSettings;
 use kit_bevy_host::{AdapterPolicy, AdapterReceipt, DEFAULT_FIXED_HZ};
 use kit_viewport::{Scaling, Size, fit_scale};
 use psiv_frame::{HEIGHT, WIDTH};
-use serde_json::Value;
 
-use crate::isolation::IsolatedPaths;
+use crate::isolation::{IsolatedPaths, read_regular_non_symlink_bytes};
 use crate::live_planes::{LivePlanesCamera, LivePlanesResource, clear_live_planes_on_error};
 use crate::session_host::{
     BootConfig, DisplayPath, HostUpdateSet, PsivSessionResource, build_display_app,
@@ -67,16 +64,137 @@ pub const DEFAULT_WINDOW_SCALE: u8 = 3;
 /// Maximum supported initial integer window scale (`2560x1792`).
 pub const MAX_WINDOW_SCALE: u8 = 8;
 
-/// Explicit configuration for launching one isolated windowed sandbox session.
+/// How the window starts. A local runtime pack always goes through the title
+/// sequence, including the ordinary slot selection for CONTINUE.
+#[derive(Debug, Clone)]
+pub enum WindowStart {
+    /// Zero-ROM preview. The sandbox alone permits direct field boot.
+    Sandbox {
+        /// Directory containing the synthetic pack.
+        pack_dir: PathBuf,
+        /// Skip the title and enter SandboxTown.
+        field: bool,
+    },
+    /// A locally extracted, unmodified US pack.
+    Runtime(PathBuf),
+}
+
+impl WindowStart {
+    fn pack_dir(&self) -> &Path {
+        match self {
+            Self::Sandbox { pack_dir, .. } | Self::Runtime(pack_dir) => pack_dir,
+        }
+    }
+
+    fn validate_header(&self, header: &PackHeader) -> Result<(), String> {
+        match self {
+            Self::Sandbox { .. } => header.require_sandbox(),
+            Self::Runtime(_) => header.require_runtime(),
+        }
+    }
+
+    fn at_title(&self) -> bool {
+        !matches!(self, Self::Sandbox { field: true, .. })
+    }
+
+    fn load(
+        &self,
+        paths: &IsolatedPaths,
+        seed: Option<&Path>,
+    ) -> Result<PsivSessionResource, String> {
+        let boot = BootConfig {
+            pack_dir: paths.pack_dir().to_path_buf(),
+            scratch_dir: paths.scratch_dir().to_path_buf(),
+            start_at_title: self.at_title(),
+            enable_battles: true,
+            mount_battle_stage: true,
+            attach_save_store: true,
+            seed_slot_0: seed.map(Path::to_owned),
+            display_path: DisplayPath::LivePlanes,
+        };
+        let resource = PsivSessionResource::load(&boot, paths)?;
+        let mounted = resource.session().runtime().data().manifest();
+        self.validate_header(&PackHeader::from(mounted))?;
+        Ok(resource)
+    }
+
+    fn window_title(&self) -> &'static str {
+        match self {
+            Self::Sandbox { .. } => "PSIV Sandbox (Bevy Windowed Preview)",
+            Self::Runtime(_) => "PSIV (Bevy Windowed Preview)",
+        }
+    }
+}
+
+/// Read the identity fields before claiming scratch space. After loading,
+/// apply the same check to the manifest the session actually received.
+#[derive(serde::Deserialize)]
+struct PackHeader {
+    generator: Option<String>,
+    format_version: Option<u32>,
+    rom: psiv_data::RomInfo,
+}
+
+impl From<&psiv_data::Manifest> for PackHeader {
+    fn from(manifest: &psiv_data::Manifest) -> Self {
+        Self {
+            generator: manifest.generator.clone(),
+            format_version: Some(manifest.format_version),
+            rom: manifest.rom.clone(),
+        }
+    }
+}
+
+impl PackHeader {
+    fn read(pack: &Path) -> Result<Self, String> {
+        if pack.as_os_str().is_empty() {
+            return Err("an explicit pack directory is required".into());
+        }
+        let path = pack.join(psiv_pack::MANIFEST_NAME);
+        let bytes = read_regular_non_symlink_bytes(&path, "pack manifest")?;
+        serde_json::from_slice(&bytes)
+            .map_err(|e| format!("cannot parse pack manifest {}: {e}", path.display()))
+    }
+
+    fn require_sandbox(&self) -> Result<(), String> {
+        if self.generator.as_deref() != Some(SANDBOX_GENERATOR) {
+            return Err(format!(
+                "--pack requires sandbox generator {SANDBOX_GENERATOR:?}"
+            ));
+        }
+        if self.rom.size_bytes != 0 || self.rom.sha256.as_str() != ZERO_ROM_SHA256 {
+            return Err("--pack requires zero-ROM sandbox metadata".into());
+        }
+        Ok(())
+    }
+
+    fn require_runtime(&self) -> Result<(), String> {
+        use psiv_pack::rom::{EXPECTED_SHA256, RETAIL_ROM_BYTES};
+
+        if self.generator.as_deref() != Some(psiv_pack::RETAIL_GENERATOR) {
+            return Err("--runtime-pack requires the psiv-pack generator".into());
+        }
+        if self.format_version != Some(psiv_data::PACK_FORMAT_VERSION) {
+            return Err("--runtime-pack has an unsupported format_version".into());
+        }
+        if self.rom.sha256.as_str() != EXPECTED_SHA256 {
+            return Err("--runtime-pack rom.sha256 does not match the US cartridge".into());
+        }
+        if self.rom.size_bytes != RETAIL_ROM_BYTES {
+            return Err("--runtime-pack rom.size_bytes does not match the US cartridge".into());
+        }
+        Ok(())
+    }
+}
+
+/// Explicit configuration for launching one isolated windowed session.
 #[derive(Debug, Clone)]
 pub struct WindowedConfig {
-    /// Explicit zero-ROM MIT sandbox pack directory.
-    pub pack_dir: PathBuf,
-    /// Fresh non-existent scratch directory outside `pack_dir` (saves live under
+    /// Pack selection and entry point.
+    pub start: WindowStart,
+    /// Fresh non-existent scratch directory outside the pack (saves live under
     /// `<scratch>/saves`).
     pub scratch_dir: PathBuf,
-    /// Boot at Title (`true`) or directly onto `SandboxTown` field (`false`).
-    pub start_at_title: bool,
     /// Optional read-only source `.sram` file copied into `<scratch>/saves/slot_1.sram`.
     pub seed_slot_0: Option<PathBuf>,
     /// Initial integer window scale (`1..=8` multiple of `320x224`).
@@ -108,7 +226,7 @@ impl WindowedConfig {
     }
 }
 
-/// Reason why a windowed sandbox session exited.
+/// Reason why a windowed session exited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowedExitReason {
     /// Primary window was closed (or interrupted via Ctrl+C).
@@ -143,7 +261,7 @@ impl fmt::Display for WindowedExitReason {
     }
 }
 
-/// Observable summary recorded across a windowed sandbox run.
+/// Observable summary recorded across a windowed run.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WindowedOutcome {
     pub exit_reason: Option<WindowedExitReason>,
@@ -227,56 +345,7 @@ impl WindowedRuntimeState {
 /// Returns an error if `pack_dir` cannot be opened, `manifest.json` is missing,
 /// a symlink, unreadable, or invalid JSON, or any synthetic-sandbox marker fails.
 pub fn validate_sandbox_pack(pack_dir: &Path) -> Result<(), String> {
-    if pack_dir.as_os_str().is_empty() {
-        return Err("an explicit synthetic sandbox pack directory is required".to_owned());
-    }
-    let canonical = fs::canonicalize(pack_dir)
-        .map_err(|e| format!("cannot open pack directory {}: {e}", pack_dir.display()))?;
-    if !canonical.is_dir() {
-        return Err(format!(
-            "pack path is not a directory: {}",
-            canonical.display()
-        ));
-    }
-    let manifest_path = canonical.join("manifest.json");
-    let meta = fs::symlink_metadata(&manifest_path).map_err(|e| {
-        format!(
-            "cannot inspect pack manifest {}: {e}",
-            manifest_path.display()
-        )
-    })?;
-    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
-        return Err(format!(
-            "pack manifest must be a regular non-symlink file: {}",
-            manifest_path.display()
-        ));
-    }
-    let raw = fs::read(&manifest_path)
-        .map_err(|e| format!("cannot read pack manifest {}: {e}", manifest_path.display()))?;
-    let json: Value = serde_json::from_slice(&raw).map_err(|e| {
-        format!(
-            "cannot parse pack manifest {}: {e}",
-            manifest_path.display()
-        )
-    })?;
-
-    let generator = json.get("generator").and_then(Value::as_str);
-    if generator != Some(SANDBOX_GENERATOR) {
-        return Err(format!(
-            "windowed host accepts synthetic sandbox packs only (expected generator {SANDBOX_GENERATOR:?}, got {generator:?})"
-        ));
-    }
-    let rom = json.get("rom").and_then(Value::as_object).ok_or_else(|| {
-        "windowed host requires manifest.json `rom` metadata confirming zero-ROM sandbox".to_owned()
-    })?;
-    let size_bytes = rom.get("size_bytes").and_then(Value::as_u64);
-    let sha256 = rom.get("sha256").and_then(Value::as_str);
-    if size_bytes != Some(0) || sha256 != Some(ZERO_ROM_SHA256) {
-        return Err(format!(
-            "windowed host refuses non-zero-ROM pack (rom.size_bytes={size_bytes:?}, rom.sha256={sha256:?})"
-        ));
-    }
-    Ok(())
+    PackHeader::read(pack_dir)?.require_sandbox()
 }
 
 /// Computes initial windowed physical pixel dimensions `(width, height)` as an
@@ -469,42 +538,30 @@ pub(crate) fn install_windowed_present_systems(app: &mut App, runtime: WindowedR
     );
 }
 
-/// Validates synthetic sandbox & isolation constraints and builds the windowed
+/// Validates pack identity and isolation constraints and builds the windowed
 /// Bevy 0.20.1 [`App`] sharing `PsivSessionResource`, `LivePlanes`,
 /// `HostUpdateSet`, `step_session_system`, and `keymap::pad_from_keys`.
 ///
 /// # Errors
 ///
 /// Returns an error before any filesystem write or window creation if `config`
-/// is invalid, `pack_dir` is not a zero-ROM synthetic sandbox pack, or path
-/// isolation fails; or if session/live-planes loading fails.
+/// is invalid or the manifest does not match the requested start. Subsequent
+/// isolation, session and display failures can leave a private scratch tree.
 pub fn build_windowed_app(
     config: &WindowedConfig,
 ) -> Result<(App, IsolatedPaths, Arc<Mutex<WindowedOutcome>>), String> {
     config.validate()?;
-    validate_sandbox_pack(&config.pack_dir)?;
+    let pack_dir = config.start.pack_dir();
+    config.start.validate_header(&PackHeader::read(pack_dir)?)?;
 
-    let paths = IsolatedPaths::create_seeded(
-        &config.pack_dir,
-        &config.scratch_dir,
-        config.seed_slot_0.as_deref(),
-    )?;
+    let paths =
+        IsolatedPaths::create_seeded(pack_dir, &config.scratch_dir, config.seed_slot_0.as_deref())?;
 
-    let boot = BootConfig {
-        pack_dir: paths.pack_dir().to_path_buf(),
-        scratch_dir: paths.scratch_dir().to_path_buf(),
-        start_at_title: config.start_at_title,
-        enable_battles: true,
-        mount_battle_stage: true,
-        attach_save_store: true,
-        seed_slot_0: config.seed_slot_0.clone(),
-        display_path: DisplayPath::LivePlanes,
-    };
-    let resource = PsivSessionResource::load(&boot, &paths)?;
+    let resource = config.start.load(&paths, config.seed_slot_0.as_deref())?;
 
     let (win_w, win_h) = window_pixel_size(config.window_scale);
     let primary_window = Window {
-        title: "PSIV Sandbox (Bevy Windowed Preview)".to_owned(),
+        title: config.start.window_title().to_owned(),
         resolution: WindowResolution::new(win_w, win_h),
         present_mode: PresentMode::AutoVsync,
         resizable: true,
@@ -554,7 +611,7 @@ pub fn build_windowed_app(
     Ok((app, paths, outcome))
 }
 
-/// Runs one opt-in windowed Bevy 0.20.1 synthetic sandbox session until window
+/// Runs one opt-in windowed session until window
 /// close, `Ctrl+Q`/`Alt+F4`, finite `--max-frames`/`--max-steps` completion, or
 /// a fail-closed error, then verifies pack and seeded-save integrity on exit.
 ///
