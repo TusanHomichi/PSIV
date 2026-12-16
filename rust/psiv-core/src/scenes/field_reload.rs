@@ -422,10 +422,11 @@ mod tests {
 
     #[test]
     fn the_table_is_sorted_and_every_row_includes_the_fade() {
+        assert!(ROWS.len() > 300);
         assert!(ROWS.windows(2).all(|pair| pair[0].0 < pair[1].0));
         assert!(
             ROWS.iter()
-                .all(|&(_, plain, music)| plain >= 16 && music >= plain)
+                .all(|&(_, plain, music)| plain >= 16 && music >= plain && music < 400)
         );
         assert!(PROXY_MAPS.windows(2).all(|pair| pair[0] < pair[1]));
         assert!(
@@ -436,16 +437,55 @@ mod tests {
         assert!(field_reload_is_proxy(0) && !field_reload_is_proxy(0x14));
     }
 
-    /// The two tape-35 landings and the principal's organic end.
+    /// The two tape-35 landings and the principal's organic end (tape 07).
+    /// The landings took the music branch ($9B to $89) but absorbed its frame.
+    const ORGANIC: [(u16, u16, u16); 3] = [(0x18D, 52, 52), (0xBF, 42, 42), (0x14, 54, 55)];
+
+    fn anchor_mismatches(rows: &[(u16, u16, u16)]) -> Vec<u16> {
+        ORGANIC
+            .iter()
+            .filter_map(|row| (!rows.contains(row)).then_some(row.0))
+            .collect()
+    }
+
     #[test]
     fn the_organic_anchors_are_in_the_table() {
-        // The landings took the music branch (`$9B` to `$89`) and still spent
-        // 52 and 42: the frame is absorbed there.
-        assert_eq!(field_reload_rows(0x18D, false), Some(52));
-        assert_eq!(field_reload_rows(0x18D, true), Some(52));
-        assert_eq!(field_reload_rows(0xBF, false), Some(42));
-        assert_eq!(field_reload_rows(0xBF, true), Some(42));
-        assert_eq!(field_reload_rows(0x14, false), Some(54));
-        assert_eq!(field_reload_rows(0x14, true), Some(55));
+        assert_eq!(anchor_mismatches(ROWS), Vec::<u16>::new());
+        for (map, plain, music) in ORGANIC {
+            assert_eq!(field_reload_rows(map, false), Some(plain));
+            assert_eq!(field_reload_rows(map, true), Some(music));
+            assert!(!field_reload_is_proxy(map), "organic map {map:#x}");
+        }
+    }
+
+    #[test]
+    fn changed_and_missing_organic_counts_identify_the_affected_maps() {
+        let mut rows = ROWS.to_vec();
+        rows.iter_mut().find(|row| row.0 == 0x14).unwrap().1 = 53;
+        assert_eq!(anchor_mismatches(&rows), [0x14]);
+        rows.retain(|row| row.0 != 0x18D);
+        assert_eq!(anchor_mismatches(&rows), [0x18D, 0x14]);
+    }
+
+    #[test]
+    fn the_reload_table_names_exactly_the_retail_pack_maps() {
+        #[derive(serde::Deserialize)]
+        struct Manifest {
+            maps: Vec<Map>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Map {
+            id: u16,
+        }
+
+        let Some(pack) = psiv_testkit::runtime_pack("manifest.json") else {
+            return;
+        };
+        let bytes = std::fs::read(pack.join("manifest.json")).unwrap();
+        let manifest: Manifest = serde_json::from_slice(&bytes).unwrap();
+        let mut packed: Vec<_> = manifest.maps.into_iter().map(|map| map.id).collect();
+        packed.sort_unstable();
+        let measured: Vec<_> = ROWS.iter().map(|row| row.0).collect();
+        assert_eq!(measured, packed);
     }
 }

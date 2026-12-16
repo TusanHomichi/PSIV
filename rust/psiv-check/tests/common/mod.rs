@@ -117,6 +117,11 @@ impl Repo {
 
     /// `git args` in the repository; a failure fails the case.
     pub fn git(&self, args: &[&str]) -> String {
+        String::from_utf8_lossy(&self.git_bytes(args)).into_owned()
+    }
+
+    /// Keep the index blob intact when the assertion concerns its bytes.
+    pub fn git_bytes(&self, args: &[&str]) -> Vec<u8> {
         let mut command = Command::new("git");
         command.current_dir(&self.root).args(args);
         self.scratch.hermetic(&mut command);
@@ -128,7 +133,7 @@ impl Repo {
             "git {args:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        String::from_utf8_lossy(&output.stdout).into_owned()
+        output.stdout
     }
 
     pub fn path(&self, name: &str) -> PathBuf {

@@ -253,7 +253,7 @@ pub const EXEMPT: &[Exempt] = &[
         ]),
     ),
     (
-        "tests/test_oracle_battle_fixture_reload.py",
+        "rust/psiv-check/tests/patch_bytes.rs",
         Some(&["oracle/patches/probe.patch"]),
     ),
     (
