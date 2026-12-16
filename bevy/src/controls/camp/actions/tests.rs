@@ -39,8 +39,29 @@ fn a_press_releases_before_cooldown_and_a_capture_does_not_press() {
 }
 
 #[test]
+fn the_command_recording_observes_and_moves_before_releasing() {
+    let mut run = Run::default();
+    let action = Action::RecordAndPress("round-01".into(), Button::Right);
+    assert_eq!(
+        run.next_action(|| Ok(action)).unwrap(),
+        Action::RecordAndPress("round-01".into(), Button::Right)
+    );
+    for _ in 0..9 {
+        assert_eq!(
+            run.next_action(|| panic!("held key outlived its edge"))
+                .unwrap(),
+            Action::Wait
+        );
+    }
+    assert_eq!(
+        run.next_action(|| Ok(Action::Finish)).unwrap(),
+        Action::Finish
+    );
+}
+
+#[test]
 fn each_earned_technique_is_recorded_once_before_confirming() {
-    let mut script = Script::new(CampFixture::Progression);
+    let mut script = Script::start(Objective::Progression(Vec::new()));
     let mut view = BattleView::default();
     assert_eq!(script.battle(&view).unwrap(), Action::Wait);
     for (message, label) in [
@@ -54,7 +75,12 @@ fn each_earned_technique_is_recorded_once_before_confirming() {
         );
         assert_eq!(script.battle(&view).unwrap(), Action::Press(Button::Speak));
     }
-    assert_eq!(script.learned, ["First learned A!", "Second learned B!"]);
+    let mut details = json!({});
+    script.describe(&mut details);
+    assert_eq!(
+        details["learned"],
+        json!(["First learned A!", "Second learned B!"])
+    );
 }
 
 #[test]
@@ -83,8 +109,8 @@ fn normal_attacks_reach_the_reward_check_and_save_requires_the_second_slot() {
     };
     let mut host = PsivSessionResource::load(&boot, &paths).unwrap();
     host.start_mounted_debug_battle_for_test(0);
-    let mut script = Script::new(CampFixture::Progression);
-    let mut status = Script::new(CampFixture::Status);
+    let mut script = Script::new(CampFixture::Progression, host.session().runtime()).unwrap();
+    let mut status = Script::new(CampFixture::Status, host.session().runtime()).unwrap();
     let mut run = Run::default();
     let mut party_refusal = false;
     let mut reached_camp = false;
@@ -131,6 +157,7 @@ fn normal_attacks_reach_the_reward_check_and_save_requires_the_second_slot() {
                 recorded = true;
                 Pad::NEUTRAL
             }
+            Action::RecordAndPress(_, _) => panic!("a save checkpoint cannot press"),
             Action::Finish => {
                 finished = true;
                 break;

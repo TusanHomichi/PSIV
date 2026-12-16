@@ -1,5 +1,5 @@
-//! After a battle driven by ordinary keyboard input, inspect the levels
-//! or all five STATUS pages, then SAVE through Camp. The diagnostics use
+//! After a battle driven by ordinary keyboard input, inspect party resources
+//! and rewards, then SAVE through Camp. The diagnostics use
 //! the original drivers' observation ticks and deferred draws.
 
 mod actions;
@@ -25,13 +25,19 @@ const DESTINATION: usize = 1;
 // The same normal encounter as the post-victory save fixtures in psiv-runtime.
 const FORMATION: u16 = 0x8a;
 
-/// Isolated test scenarios. Both read slot 1 and write slot 2.
+/// Isolated test scenarios. Each reads slot 1 and writes slot 2.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, clap::ValueEnum)]
 pub enum CampFixture {
     /// Chaz and Hahn earn techniques with their first skill already spent.
     Progression,
     /// Walk the STATUS pages of a reordered five-person party.
     Status,
+    /// Put enemies to sleep with Raja's RIMIT.
+    Rimit,
+    /// Have Raja cure and revive his party before victory.
+    BattleRecovery,
+    /// Use Gryz's CRASH and BROSE and check the remaining resources.
+    DeathAbilities,
 }
 
 impl CampFixture {
@@ -39,13 +45,16 @@ impl CampFixture {
         match self {
             Self::Progression => "progression",
             Self::Status => "status",
+            Self::Rimit => "rimit",
+            Self::BattleRecovery => "battle-recovery",
+            Self::DeathAbilities => "death-abilities",
         }
     }
 
     fn limit(self) -> u64 {
         match self {
-            Self::Progression => 18_000,
-            Self::Status => 16_000,
+            Self::Progression | Self::Rimit | Self::BattleRecovery => 18_000,
+            Self::Status | Self::DeathAbilities => 16_000,
         }
     }
 }
@@ -71,14 +80,12 @@ pub fn run_camp_fixture(
     let (mut host, directories) = open_host(paths, Some((SOURCE, stepper)))?;
     check_saved_location(&host, SOURCE)?;
     let baseline = host.telemetry();
-    let mut script = Script::new(fixture);
+    let mut script = Script::new(fixture, host.session().runtime())?;
     let mut run = Run::default();
     let saved = run.drive(&mut host, &mut script, fixture)?;
     assert_flat_telemetry(baseline, host.telemetry())?;
     let mut details = json!({"mode":fixture.name(), "formation":FORMATION});
-    if fixture == CampFixture::Progression {
-        details["learned"] = json!(script.learned);
-    }
+    script.describe(&mut details);
     publish(
         &host,
         &directories,
@@ -112,7 +119,7 @@ impl Run {
         }
         let action = decide()?;
         match &action {
-            Action::Press(_) => {
+            Action::Press(_) | Action::RecordAndPress(_, _) => {
                 self.release = true;
                 self.cooldown = 8;
             }
@@ -139,8 +146,11 @@ impl Run {
                 Action::Wait => {}
                 Action::Press(button) => key = Some(primary_key(button)),
                 Action::Record(label, _) => {
-                    let (state, _) = observe(host)?;
-                    capture = Some((label, state));
+                    capture = Some((label, observe(host)?.0));
+                }
+                Action::RecordAndPress(label, button) => {
+                    capture = Some((label, observe(host)?.0));
+                    key = Some(primary_key(button));
                 }
                 Action::Finish => {
                     return self.saved.take().ok_or_else(|| "missing Camp SAVE".into());

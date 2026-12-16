@@ -72,6 +72,9 @@ fn camp_fixture_refuses_invalid_inputs_selectors_and_psiv_settings_before_creati
     fs::write(&s2, &s2_bytes).unwrap();
 
     for (label, mode, val) in [
+        ("rimit-empty-settings", "rimit", ""),
+        ("battle-recovery-empty-settings", "battle-recovery", ""),
+        ("death-abilities-empty-settings", "death-abilities", ""),
         ("progression-empty-settings", "progression", ""),
         (
             "progression-path-settings",
