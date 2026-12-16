@@ -298,7 +298,9 @@ pub(crate) fn python_git_owners(root: &Path, files: &[String]) -> Vec<String> {
                             if is_git_init(&tokens, index) {
                                 init_lines.insert(token.line);
                             }
-                            if let Kind::Str { spelling, plain } = &token.kind
+                            if let Kind::Str {
+                                spelling, plain, ..
+                            } = &token.kind
                                 && spelling.contains("init")
                             {
                                 let scan_commands = string_in_code_context(&tokens, index);
@@ -419,7 +421,9 @@ fn embedded_git_init_lines(
                 if is_git_init(&tokens, index) {
                     found.insert(token.line);
                 }
-                if let Kind::Str { spelling, plain } = &token.kind
+                if let Kind::Str {
+                    spelling, plain, ..
+                } = &token.kind
                     && spelling.contains("init")
                     && string_in_code_context(&tokens, index)
                 {

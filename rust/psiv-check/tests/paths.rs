@@ -495,9 +495,12 @@ fn a_retired_file_cited_by_commit() {
 
 #[test]
 fn an_exempt_file_is_skipped() {
-    // tests/test_run_root.py is exempt as a whole; the table is not verified
-    // here, since this is not the check's own tree.
-    assert_passes(&[("tests/test_run_root.py", "NAME = 'docs/gone.md'\n")]);
+    // The launcher test corpus embeds deliberate invalid source paths.
+    // The exemption itself is checked in the repository's own tree.
+    assert_passes(&[(
+        "rust/psiv-check/src/godot_launch/tests.rs",
+        "const EXAMPLE: &str = \"docs/gone.md\";\n",
+    )]);
 }
 
 #[test]

@@ -291,8 +291,10 @@ The legacy Python `psiv_tools/` package, Python extractor facades, emitters,
 installer, and duplicate Python extractor test suites are retired;
 `rust/psiv-pack/` owns all runtime extraction, contract tests, and retail
 checks, and the event census (`psiv-check event-census`) reads its map and
-dialogue inputs through `psiv_pack::event_inputs`. Pack version and staging
-ignore checks live in `rust/psiv-gate/tests/local_inputs/gitignore_inputs.rs`.
+dialogue inputs through `psiv_pack::event_inputs`. The Godot launcher census
+runs under `psiv-check docs` in `rust/psiv-check/src/godot_launch.rs`. Pack
+version and staging ignore checks live in
+`rust/psiv-gate/tests/local_inputs/gitignore_inputs.rs`.
 On Linux, `rust/psiv-native-verify/tests/godot/live.rs` checks that the real
 engine needs the prepared class index and maps only the run-root extension.
 With the pinned engine and the checkout's debug extension built, run

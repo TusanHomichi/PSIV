@@ -306,7 +306,7 @@ pub const EXEMPT: &[Exempt] = &[
         ]),
     ),
     // The launcher census's cases: launchers it reads from strings, not files.
-    ("tests/test_run_root.py", None),
+    ("rust/psiv-check/src/godot_launch/tests.rs", None),
     ("tests/test_route_abilities.py", Some(&["scene.md"])),
     // The stub game's script, written into a throwaway project.
     (

@@ -23,6 +23,7 @@ pub(crate) enum Kind {
     /// A string literal; `plain` when it has no `b`, `f` or `t` prefix.
     Str {
         plain: bool,
+        raw: bool,
         spelling: String,
     },
     Number,
@@ -102,12 +103,13 @@ impl Lexer {
         let line = self.line;
         let prefix = prefix.to_lowercase();
         let formatted = prefix.contains(['f', 't']);
+        let raw = prefix.contains('r');
         let quote = self.peek().ok_or(Broken)?;
         let triple = self.peek_at(1) == Some(quote) && self.peek_at(2) == Some(quote);
         let width = if triple { 3 } else { 1 };
         self.at += width;
         let start = self.at;
-        self.string_body(quote, triple, formatted)?;
+        let spelling = self.string_body(quote, triple, formatted, raw)?;
         if self.fields == 0 {
             self.strings.push((line, start, self.at - width));
         }
@@ -115,7 +117,8 @@ impl Lexer {
         Ok(Token {
             kind: Kind::Str {
                 plain,
-                spelling: self.chars[start..self.at - width].iter().collect(),
+                raw,
+                spelling,
             },
             line,
             end_line: self.line,
@@ -137,12 +140,21 @@ impl Lexer {
         Ok(())
     }
 
-    fn string_body(&mut self, quote: char, triple: bool, formatted: bool) -> Result<(), Broken> {
+    fn string_body(
+        &mut self,
+        quote: char,
+        triple: bool,
+        formatted: bool,
+        raw: bool,
+    ) -> Result<String, Broken> {
+        let mut literal = String::new();
+        let mut start = self.at;
         loop {
             let c = self.peek().ok_or(Broken)?;
             if self.closes(quote, triple) {
+                literal.extend(&self.chars[start..self.at]);
                 self.at += if triple { 3 } else { 1 };
-                return Ok(());
+                return Ok(literal);
             }
             match c {
                 '\\' => {
@@ -160,8 +172,13 @@ impl Lexer {
                 '\n' => self.string_newline(triple)?,
                 '{' if formatted && self.peek_at(1) == Some('{') => self.at += 2,
                 '{' if formatted => {
+                    // The expression has its own tokens. Keep a separator so
+                    // literals on either side cannot form a new name.
+                    literal.extend(&self.chars[start..self.at]);
+                    literal.push_str("{}");
                     self.at += 1;
-                    self.replacement_field(quote, triple)?;
+                    self.replacement_field(quote, triple, raw)?;
+                    start = self.at;
                 }
                 _ => self.at += 1,
             }
@@ -170,16 +187,16 @@ impl Lexer {
 
     /// An f-string's `{...}` after its `{`: an expression, then an optional
     /// format spec, up to the `}` that closes it.
-    fn replacement_field(&mut self, quote: char, triple: bool) -> Result<(), Broken> {
+    fn replacement_field(&mut self, quote: char, triple: bool, raw: bool) -> Result<(), Broken> {
         self.fields += 1;
-        let field = self.field_body(quote, triple);
+        let field = self.field_body(quote, triple, raw);
         self.fields -= 1;
         field
     }
 
     /// Keep expressions separate from the surrounding string literal.
     /// Their tokens belong to the launch checks, never the outer docstring.
-    fn field_body(&mut self, quote: char, triple: bool) -> Result<(), Broken> {
+    fn field_body(&mut self, quote: char, triple: bool, raw: bool) -> Result<(), Broken> {
         let mut depth = 0usize;
         let mut expression = Vec::new();
         loop {
@@ -200,7 +217,7 @@ impl Lexer {
                     self.at += 1;
                     self.expressions.push(expression);
                     return if c == ':' {
-                        self.format_spec(quote, triple)
+                        self.format_spec(quote, triple, raw)
                     } else {
                         Ok(())
                     };
@@ -255,7 +272,11 @@ impl Lexer {
         })
     }
 
-    fn format_spec(&mut self, quote: char, triple: bool) -> Result<(), Broken> {
+    /// Format spec literals stay visible to the launch checks as their own
+    /// string tokens; nested replacement fields keep their expression tokens.
+    fn format_spec(&mut self, quote: char, triple: bool, raw: bool) -> Result<(), Broken> {
+        let mut literal = String::new();
+        let mut line = self.line;
         loop {
             let c = self.peek().ok_or(Broken)?;
             if self.closes(quote, triple) {
@@ -263,17 +284,47 @@ impl Lexer {
             }
             match c {
                 '{' => {
+                    self.flush_format_literal(&mut literal, line, raw);
                     self.at += 1;
-                    self.replacement_field(quote, triple)?;
+                    self.replacement_field(quote, triple, raw)?;
+                    line = self.line;
                 }
                 '}' => {
+                    self.flush_format_literal(&mut literal, line, raw);
                     self.at += 1;
                     return Ok(());
                 }
-                '\n' => self.string_newline(triple)?,
-                _ => self.at += 1,
+                '\n' => {
+                    if literal.is_empty() {
+                        line = self.line;
+                    }
+                    literal.push('\n');
+                    self.string_newline(triple)?;
+                }
+                _ => {
+                    if literal.is_empty() {
+                        line = self.line;
+                    }
+                    literal.push(c);
+                    self.at += 1;
+                }
             }
         }
+    }
+
+    fn flush_format_literal(&mut self, literal: &mut String, line: usize, raw: bool) {
+        if literal.is_empty() {
+            return;
+        }
+        self.expressions.push(vec![Token {
+            kind: Kind::Str {
+                plain: false,
+                raw,
+                spelling: std::mem::take(literal),
+            },
+            line,
+            end_line: self.line,
+        }]);
     }
 
     fn indentation(&mut self) -> usize {
@@ -354,7 +405,7 @@ pub(crate) fn is_op(token: &Token, op: &str) -> bool {
 }
 
 /// The statements of a run of tokens, split at `;` outside brackets.
-fn statements(tokens: &[Token]) -> Vec<&[Token]> {
+pub(crate) fn statements(tokens: &[Token]) -> Vec<&[Token]> {
     let mut out = Vec::new();
     let (mut depth, mut start) = (0usize, 0);
     for (index, token) in tokens.iter().enumerate() {
@@ -537,8 +588,8 @@ fn docstrings(lines: &[Logical]) -> Vec<(usize, usize, usize)> {
 }
 
 /// Code tokens grouped by logical line, so a call can span physical
-/// lines and comments. Each formatted replacement expression is a separate
-/// token stream. String spellings exclude the surrounding quotes.
+/// lines and comments. Each formatted replacement expression and format-spec
+/// literal is a separate token stream. String spellings exclude the surrounding quotes.
 pub(crate) fn token_lines(text: &str) -> Result<impl Iterator<Item = Vec<Token>>, String> {
     let mut lexer = lexer(text);
     let lines = lexer
@@ -548,6 +599,32 @@ pub(crate) fn token_lines(text: &str) -> Result<impl Iterator<Item = Vec<Token>>
         .into_iter()
         .map(|logical| logical.tokens)
         .chain(lexer.expressions))
+}
+
+/// As in `token_lines`, plus the first token of an actual docstring in
+/// the first statement. An inline suite can share its line with defaults
+/// or base classes, which are ordinary executable expressions.
+pub(crate) fn tokens_with_docs(
+    text: &str,
+) -> Result<impl Iterator<Item = (Vec<Token>, Option<usize>)>, String> {
+    let mut lexer = lexer(text);
+    let lines = lexer
+        .logical_lines()
+        .map_err(|_| format!("line {}: does not tokenize", lexer.line))?;
+    let docs = docstrings(&lines);
+    Ok(lines
+        .into_iter()
+        .map(move |line| {
+            let doc = docs.iter().any(|&(_, start, end)| {
+                line.tokens.iter().any(|t| (start..=end).contains(&t.line))
+            });
+            let start = doc.then(|| {
+                let first = statements(&line.tokens).into_iter().next().unwrap_or(&[]);
+                header_colon(first).map_or(0, |colon| colon + 1)
+            });
+            (line.tokens, start)
+        })
+        .chain(lexer.expressions.into_iter().map(|tokens| (tokens, None))))
 }
 
 fn lexer(text: &str) -> Lexer {
@@ -628,7 +705,7 @@ pub fn spans(text: &str) -> Result<Vec<Span<'_>>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Class, comments_and_docstrings, spans};
+    use super::{Class, Kind, comments_and_docstrings, spans, token_lines};
 
     fn lines_of(text: &str) -> Vec<usize> {
         comments_and_docstrings(text)
@@ -681,5 +758,19 @@ mod tests {
             lines_of("def f():\n    # c\n    ('a'\n     'b')\n"),
             [2, 3, 4]
         );
+    }
+
+    #[test]
+    fn format_spec_literals_remain_visible_to_launch_checks() {
+        let spellings: Vec<String> = token_lines("msg = f\"git init -q {path:--path}\"\n")
+            .unwrap_or_else(|error| panic!("{error}"))
+            .flat_map(|tokens| tokens.into_iter())
+            .filter_map(|token| match token.kind {
+                Kind::Str { spelling, .. } => Some(spelling),
+                _ => None,
+            })
+            .collect();
+        assert!(spellings.contains(&"git init -q {}".to_owned()));
+        assert!(spellings.contains(&"--path".to_owned()));
     }
 }
