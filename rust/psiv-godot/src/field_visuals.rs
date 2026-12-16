@@ -47,8 +47,7 @@ impl Field {
         }
     }
 
-    /// Syncs camera, `FieldCanvas` upload, `StagePlane`, `WindowPlane`,
-    /// and letterbox for the current observed simulation step.
+    /// Syncs the camera and field, stage and window planes for this step.
     pub(super) fn sync_visuals(&mut self) {
         self.align_camera();
         self.render_field_canvas_step();
@@ -57,6 +56,5 @@ impl Field {
             self.place_stage_plane();
         }
         self.sync_window_plane();
-        self.place_letterbox();
     }
 }

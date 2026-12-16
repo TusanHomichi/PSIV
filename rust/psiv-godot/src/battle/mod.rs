@@ -66,11 +66,9 @@ impl Field {
     pub(crate) fn enter_battle_viewport(&mut self, label: &str) {
         self.field_plane.hide_for_non_field_mode();
         self.sync_window_plane();
-        // Stage coordinates start at the battle frame's origin. Scene bars
-        // must follow this camera change on the first loading frame too.
+        // Stage coordinates start at the battle frame's origin.
         self.align_camera();
         self.place_stage_plane();
-        self.place_letterbox();
         godot_print!("battle started: {label}");
     }
 

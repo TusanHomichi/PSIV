@@ -397,6 +397,12 @@ impl PresentationState {
         }
     }
 
+    // An event battle returns control to its scene. The script can still
+    // have field actions to show before SceneEnded releases the aperture.
+    fn release_battle_aperture(&mut self, session: Option<&Session>) {
+        self.letterbox &= session.is_some_and(|s| s.runtime().scene_active());
+    }
+
     fn observe_battle_loop_frame(
         &mut self,
         session: &Session,
@@ -414,7 +420,7 @@ impl PresentationState {
         effects.battle = battle_step.clone();
 
         if battle_step.closed {
-            self.letterbox = false;
+            self.release_battle_aperture(Some(session));
             self.apply_routed(session, &frame.routed, effects);
             self.apply_events(session, &frame.events, effects);
         }
@@ -534,7 +540,7 @@ impl PresentationState {
                 .observe_session(battle_assets, session, frame.battle, game_over);
         push_battle_sounds(&battle_step, effects);
         if battle_step.closed {
-            self.letterbox = false;
+            self.release_battle_aperture(Some(session));
         }
         effects.battle = battle_step.clone();
 
@@ -611,8 +617,8 @@ impl PresentationState {
         );
         push_battle_sounds(&step, &mut effects);
         if step.closed {
-            self.letterbox = false;
-            effects.letterbox = false;
+            self.release_battle_aperture(session);
+            effects.letterbox = self.letterbox;
             if battle_was_active {
                 effects.audio.push(self.post_battle_music(session));
             }
@@ -692,7 +698,7 @@ impl PresentationState {
         );
         push_battle_sounds(&step, &mut effects);
         if step.closed {
-            self.letterbox = false;
+            self.release_battle_aperture(Some(session));
             if !self.stage.active() && !session.game_over_active() {
                 self.animation.sample_with_scene(
                     session,

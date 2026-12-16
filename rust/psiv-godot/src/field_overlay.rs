@@ -3,7 +3,6 @@
 use godot::classes::ColorRect;
 use godot::prelude::*;
 
-use super::retail_surface::SURFACE;
 use super::{Field, LETTERBOX_BARS};
 use psiv_frame::viewport::MIN_ZOOM;
 
@@ -93,38 +92,6 @@ impl Field {
     pub(crate) fn surface_top_left(&self) -> Option<Vector2> {
         let camera = self.camera.as_ref()?;
         Some(camera.get_position() - super::retail_surface::SURFACE / 2.0)
-    }
-
-    /// Cinema mode: letterbox bars over the world, under the dialogue box.
-    pub(super) fn set_letterbox(&mut self, on: bool) {
-        if on && self.letterbox.is_empty() {
-            for _ in 0..LETTERBOX_BARS {
-                let mut bar = godot::classes::ColorRect::new_alloc();
-                bar.set_color(Color::from_rgb(0.0, 0.0, 0.0));
-                bar.set_z_index(500);
-                self.base_mut().add_child(&bar);
-                self.letterbox.push(bar);
-            }
-        }
-        for bar in &mut self.letterbox {
-            bar.set_visible(on);
-        }
-    }
-
-    /// Keeps the bars glued to the camera view and masks everything outside
-    /// the authentic 320x224 frame. At the existing 3x camera zoom this is a
-    /// lossless 960x672 presentation inside the 1280x800 wide viewport.
-    pub(super) fn place_letterbox(&mut self) {
-        if self.letterbox.is_empty() || !self.presenter.borrow().letterbox() {
-            return;
-        }
-        let Some(camera) = self.camera.as_ref() else {
-            return;
-        };
-        let viewport = self.base().get_viewport_rect().size;
-        let view = world_view_size(viewport, camera.get_zoom());
-        let center = camera.get_position();
-        place_frame_bars(&mut self.letterbox, center, view, SURFACE);
     }
 }
 

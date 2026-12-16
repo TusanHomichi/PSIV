@@ -62,19 +62,28 @@ impl Pictures for SandboxPictures {
     }
 }
 
-fn sandbox_setup(
-    enable_battles: bool,
-    mod_scenes: BTreeMap<u16, psiv_data::DataSceneProgram>,
-) -> (
+type Setup = (
     PackOverlay,
     SandboxPictures,
     Session,
     Renderer,
     PresentationState,
-) {
-    let pack = psiv_testkit::sandbox_pack();
-    let overlay = PackOverlay::base(&pack);
-    let data = GameData::load(&pack).expect("sandbox game data loads");
+);
+
+fn sandbox_setup(
+    enable_battles: bool,
+    mod_scenes: BTreeMap<u16, psiv_data::DataSceneProgram>,
+) -> Setup {
+    sandbox_at(&psiv_testkit::sandbox_pack(), enable_battles, mod_scenes)
+}
+
+fn sandbox_at(
+    pack: &std::path::Path,
+    enable_battles: bool,
+    mod_scenes: BTreeMap<u16, psiv_data::DataSceneProgram>,
+) -> Setup {
+    let overlay = PackOverlay::base(pack);
+    let data = GameData::load(pack).expect("sandbox game data loads");
     let renderer = Renderer::load(&data, &overlay).expect("sandbox renderer loads");
     let mut start = Session::start(data);
     if !mod_scenes.is_empty() {
@@ -925,6 +934,8 @@ fn begin_battle_fixture_resets_stage_when_observe_fails() {
 
 #[path = "presenter/music.rs"]
 mod music;
+#[path = "presenter/scene_battle.rs"]
+mod scene_battle;
 
 #[test]
 fn step_and_observe_frame_propagate_red_flash_and_text_plane_tick_flags() {

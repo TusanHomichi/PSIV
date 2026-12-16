@@ -119,6 +119,7 @@ impl Field {
         let restored = effects.title_restored;
         self.apply_host_effects(effects);
         if restored {
+            self.sync_viewport();
             godot_print!("native tape: title restored for a memory probe");
         }
         restored
@@ -156,7 +157,7 @@ impl Field {
         reports.extend([
             CacheReport::pool(
                 "letterbox_bars",
-                self.letterbox.len(),
+                self.viewport_mask.len(),
                 0,
                 crate::LETTERBOX_BARS,
             ),

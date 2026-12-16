@@ -267,18 +267,21 @@ at tick 30.
 | Scene $7D, tape 45 | 571, 573, 577, 584, 587 | 7857, 7859, 7863, 7870, 7873 |
 | Encounter $8A, tape 07 | 74, 76 | 24822, 24824 |
 
-All seven comparisons have zero error. Only the two early palette levels
-are pinned for the ordinary encounter. The story battle also exercises
-the moving planes, their arrival and the hold before the opening roll.
-Synthetic sheets check overlapping enemies, reserve slots, clipped bodies,
-row limits and palette channels. The native stage checks exercise
-the camera, scene bars, enabled enemies and handoff from the loader to
-the first ordinary battle frame. On every sample, the probe checks the
-position and size of the single display sprite. Enabled bodies can still
-be partly or entirely behind the row mask. With a live renderer the probe
-also reads back the texture and compares all 320×224 pixels against the
-prepared surface. Set `PSIV_LOAD_REQUIRE_UPLOADS=1` to require all 21
-readbacks. A headless geometry run records zero in `checked_uploads`.
+All seven comparisons have zero error. The encounter pins two early
+palette levels. The story battle also covers moving planes, arrival and
+the hold before the opening roll. Synthetic sheets cover overlapping enemies,
+reserve slots, clipping, row limits and palette channels.
+
+Through the first ordinary battle frame, each native sample checks the
+camera, bar edges in world coordinates, enabled enemies and the single
+sprite’s position and size. The row mask can hide all or part of a body.
+Set `PSIV_LOAD_REQUIRE_UPLOADS=1` to require all 21 live readbacks against
+the prepared 320×224 surface. Headless runs record zero in `checked_uploads`.
+
+`PresentationState::viewport_plan` retains 320×224 until `SceneEnded` after
+a scripted battle. Regular encounters let the field expand immediately.
+Godot attaches four bars to the camera and updates their outer edges on
+zoom and resize even while paused.
 
 ## The battle plane
 

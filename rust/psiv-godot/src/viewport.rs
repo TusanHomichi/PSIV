@@ -6,9 +6,7 @@ use godot::classes::{ColorRect, DisplayServer};
 use godot::obj::Singleton;
 use godot::prelude::*;
 use psiv_data::{FramePacing, GraphicsSettings, PillarboxStyle, WindowMode};
-use psiv_frame::viewport::{
-    BASE_HEIGHT, BASE_WIDTH, ViewportInput, ViewportPlan, compute_viewport,
-};
+use psiv_frame::viewport::{BASE_HEIGHT, BASE_WIDTH, ViewportPlan};
 
 use crate::Field;
 
@@ -101,10 +99,8 @@ pub(crate) fn apply_window_and_vsync(graphics: &GraphicsSettings, apply_size: bo
 
 struct PresentationViewport {
     viewport_size: Vector2,
-    is_full_field: bool,
     pillarbox_style: PillarboxStyle,
     plan: ViewportPlan,
-    letterbox_on: bool,
 }
 
 impl Field {
@@ -114,12 +110,7 @@ impl Field {
         if self.settings_store.is_verification_neutral() {
             return (BASE_WIDTH, BASE_HEIGHT);
         }
-        let ctx = self.resolve_presentation_viewport();
-        if ctx.letterbox_on {
-            (BASE_WIDTH, BASE_HEIGHT)
-        } else {
-            (ctx.plan.mask_world_w, ctx.plan.mask_world_h)
-        }
+        self.resolve_presentation_viewport().plan.aperture()
     }
 
     /// Presentation camera center for integer `runtime_camera`, applying
@@ -141,34 +132,15 @@ impl Field {
 
     fn resolve_presentation_viewport(&self) -> PresentationViewport {
         let viewport_size = self.base().get_viewport_rect().size;
-        let presenter = self.presenter.borrow();
-        let letterbox_on = presenter.letterbox();
-        let is_full_field = self
-            .session
-            .as_ref()
-            .is_some_and(|session| presenter.can_expand_field(session));
-        let map_pixel_size = self.runtime().and_then(|rt| rt.map_record()).map(|r| {
-            (
-                r.dimensions.width_pixels as f32,
-                r.dimensions.height_pixels as f32,
-            )
-        });
         let gfx = &self.settings_store.settings().graphics;
-        let plan = compute_viewport(ViewportInput {
-            window_w: viewport_size.x,
-            window_h: viewport_size.y,
-            aspect: gfx.aspect_mode,
-            scaling: gfx.scaling_mode,
-            smart_room_pillarbox: gfx.smart_room_pillarbox,
-            is_full_field,
-            map_pixel_size,
-        });
         PresentationViewport {
             viewport_size,
-            is_full_field,
             pillarbox_style: gfx.pillarbox_style,
-            plan,
-            letterbox_on,
+            plan: self.presenter.borrow().viewport_plan(
+                self.session.as_ref(),
+                gfx,
+                (viewport_size.x, viewport_size.y),
+            ),
         }
     }
 
@@ -180,15 +152,16 @@ impl Field {
         }
     }
 
-    fn sync_viewport_mask(&mut self, viewport_size: Vector2, plan: ViewportPlan) {
-        if !plan.mask_enabled {
+    fn sync_viewport_mask(&mut self, aperture: Option<(f32, f32)>) {
+        let Some((width, height)) = aperture else {
             self.hide_viewport_mask();
             return;
-        }
+        };
+        let viewport_size = self.base().get_viewport_rect().size;
+        let Some(camera) = self.camera.as_mut() else {
+            return;
+        };
         if self.viewport_mask.is_empty() {
-            let Some(camera) = self.camera.as_mut() else {
-                return;
-            };
             for _ in 0..crate::LETTERBOX_BARS {
                 let mut bar = ColorRect::new_alloc();
                 bar.set_color(Color::from_rgb(0.0, 0.0, 0.0));
@@ -200,17 +173,12 @@ impl Field {
                 self.viewport_mask.push(bar);
             }
         }
-
-        let view = crate::field_overlay::world_view_size(
-            viewport_size,
-            Vector2::new(plan.zoom_x, plan.zoom_y),
-        );
-        let aperture = Vector2::new(plan.mask_world_w, plan.mask_world_h);
+        let view = crate::field_overlay::world_view_size(viewport_size, camera.get_zoom());
         crate::field_overlay::place_frame_bars(
             &mut self.viewport_mask,
             Vector2::ZERO,
             view,
-            aperture,
+            Vector2::new(width, height),
         );
     }
 
@@ -236,15 +204,8 @@ impl Field {
                 camera.set_position(center);
             }
         }
-        if ctx.plan.mask_enabled && !ctx.letterbox_on {
-            self.sync_viewport_mask(ctx.viewport_size, ctx.plan);
-        }
-        let aperture = if ctx.letterbox_on {
-            (BASE_WIDTH, BASE_HEIGHT)
-        } else {
-            (ctx.plan.mask_world_w, ctx.plan.mask_world_h)
-        };
-        self.ensure_field_canvas_covers(center, aperture);
+        self.sync_viewport_mask(ctx.plan.mask_enabled.then_some(ctx.plan.aperture()));
+        self.ensure_field_canvas_covers(center, ctx.plan.aperture());
         self.place_surface_layers();
     }
 
@@ -254,12 +215,12 @@ impl Field {
         self.sync_game_overlays();
     }
 
-    /// Applies current graphics settings to Camera2D zoom, world-space framing
-    /// mask, and outer pillarbox artwork. Bypassed completely when
-    /// `verification_neutral` is true so oracle captures remain exact.
+    /// Apply zoom before positioning every camera child. Neutral verification
+    /// keeps the fixed camera and only draws the presenter's cinema bars.
     pub(crate) fn sync_viewport(&mut self) {
         if self.settings_store.is_verification_neutral() {
-            self.hide_viewport_mask();
+            let cinema = self.presenter.borrow().letterbox();
+            self.sync_viewport_mask(cinema.then_some((BASE_WIDTH, BASE_HEIGHT)));
             if let Some(pillarbox) = self.pillarbox.as_mut() {
                 pillarbox.bind_mut().sync(
                     PillarboxStyle::Black,
@@ -277,6 +238,7 @@ impl Field {
         }
         let ctx = self.resolve_presentation_viewport();
         let runtime_center_x = ctx
+            .plan
             .is_full_field
             .then(|| self.smooth_camera.surface_origin().0 as f32 + BASE_WIDTH * 0.5);
 
@@ -305,22 +267,11 @@ impl Field {
             camera.set_position(center);
         }
 
-        let playfield_size = if ctx.letterbox_on {
-            Vector2::new(BASE_WIDTH * ctx.plan.zoom_x, BASE_HEIGHT * ctx.plan.zoom_y)
-        } else if ctx.plan.mask_enabled {
-            Vector2::new(
-                ctx.plan.mask_world_w * ctx.plan.zoom_x,
-                ctx.plan.mask_world_h * ctx.plan.zoom_y,
-            )
+        let logical_size = Vector2::new(ctx.plan.mask_world_w, ctx.plan.mask_world_h);
+        let playfield_size = if ctx.plan.mask_enabled {
+            logical_size * target_zoom
         } else {
             ctx.viewport_size
-        };
-        let logical_size = if ctx.letterbox_on {
-            Vector2::new(BASE_WIDTH, BASE_HEIGHT)
-        } else if ctx.plan.mask_enabled {
-            Vector2::new(ctx.plan.mask_world_w, ctx.plan.mask_world_h)
-        } else {
-            Vector2::new(BASE_WIDTH, BASE_HEIGHT)
         };
         if let Some(post_process) = self.post_process.as_mut() {
             post_process
@@ -335,13 +286,7 @@ impl Field {
                 false,
             );
         }
-        if !ctx.plan.mask_enabled || ctx.letterbox_on {
-            self.hide_viewport_mask();
-            self.sync_field_canvas_viewport();
-            self.place_surface_layers();
-            return;
-        }
-        self.sync_viewport_mask(ctx.viewport_size, ctx.plan);
+        self.sync_viewport_mask(ctx.plan.mask_enabled.then_some(ctx.plan.aperture()));
         self.sync_field_canvas_viewport();
         self.place_surface_layers();
     }

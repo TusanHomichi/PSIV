@@ -170,8 +170,6 @@ impl Field {
             self.align_camera();
         }
 
-        self.set_letterbox(effects.letterbox);
-
         if let Some(entry) = effects.title_entered {
             if let Some(title) = effects.title {
                 self.present_title_view(title);
@@ -192,7 +190,6 @@ impl Field {
             }
             if self.battle_presentation_active() {
                 self.place_stage_plane();
-                self.place_letterbox();
             }
         }
 
