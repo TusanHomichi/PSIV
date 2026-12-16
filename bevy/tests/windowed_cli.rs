@@ -15,14 +15,16 @@ fn bin() -> &'static str {
 }
 
 fn unique_temp(label: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "psiv-bevy-window-cli-{label}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("system clock")
-            .as_nanos()
-    ))
+    fs::canonicalize(std::env::temp_dir())
+        .unwrap()
+        .join(format!(
+            "psiv-bevy-window-cli-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("system clock")
+                .as_nanos()
+        ))
 }
 
 fn write_sandbox_manifest(pack: &Path) {
@@ -182,11 +184,63 @@ fn cli_refuses_pack_overlap_existing_scratch_and_symlinks_before_writes() {
 }
 
 #[test]
+fn platform_fallback_is_supported_only_on_linux_and_windows_and_conflicts_before_boot() {
+    let help = Command::new(bin()).arg("--help").output().unwrap();
+    assert!(help.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&help.stdout).contains("--platform-fallback"),
+        cfg!(any(target_os = "linux", windows))
+    );
+    let scratch = unique_temp("conflicting-adapters");
+    let output = Command::new(bin())
+        .arg("--scratch")
+        .arg(&scratch)
+        .args([
+            "--software-vulkan",
+            "--platform-fallback",
+            "--max-steps",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{error}");
+    assert!(error.contains("--platform-fallback"), "{error}");
+    if cfg!(any(target_os = "linux", windows)) {
+        assert!(
+            error.contains("cannot be used with") && error.contains("--software-vulkan"),
+            "{error}"
+        );
+    } else {
+        assert!(error.contains("unexpected argument"), "{error}");
+    }
+    assert!(!scratch.exists());
+}
+
+#[test]
 #[ignore = "requires Xvfb/display server and software Vulkan (lavapipe) ICD"]
 fn xvfb_lavapipe_finite_windowed_run_exits_cleanly_without_touching_pack() {
+    check_finite_window(Some("--software-vulkan"), "Vulkan", true);
+}
+
+#[test]
+#[ignore = "requires a desktop session and a native graphics adapter"]
+fn finite_window_on_platform_adapter_exits_with_an_identified_backend() {
+    if cfg!(target_os = "macos") {
+        check_finite_window(None, "Metal", false);
+    } else {
+        check_finite_window(
+            Some("--platform-fallback"),
+            if cfg!(windows) { "Dx12" } else { "Vulkan" },
+            true,
+        );
+    }
+}
+
+fn check_finite_window(flag: Option<&str>, backend: &str, cpu: bool) {
     let pack = default_sandbox_pack();
     let initial_pack_hash = hash_directory_tree(&pack).unwrap();
-    let scratch = unique_temp("xvfb-smoke");
+    let scratch = unique_temp("platform smoke");
 
     let output = Command::new(bin())
         .arg("--pack")
@@ -195,7 +249,7 @@ fn xvfb_lavapipe_finite_windowed_run_exits_cleanly_without_touching_pack() {
         .arg(&scratch)
         .arg("--scale")
         .arg("2")
-        .arg("--software-vulkan")
+        .args(flag)
         .arg("--max-steps")
         .arg("6")
         .output()
@@ -208,10 +262,26 @@ fn xvfb_lavapipe_finite_windowed_run_exits_cleanly_without_touching_pack() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
+    let receipt = stdout
+        .lines()
+        .find(|line| line.starts_with("windowed-exit "))
+        .expect("window receipt");
+    assert!(receipt.contains("reason=max-steps"), "{receipt}");
     assert!(
-        stdout.contains("reason=max-steps") && stdout.contains("backend=Vulkan"),
-        "unexpected stdout: {stdout}"
+        receipt.contains(&format!(" backend={backend} ")),
+        "{receipt}"
     );
+    if cpu {
+        assert!(receipt.contains(" device_type=Cpu "), "{receipt}");
+    }
+    for (name, minimum) in [("frames=", 1), ("steps=", 6)] {
+        let count = receipt
+            .split_whitespace()
+            .find_map(|part| part.strip_prefix(name))
+            .unwrap();
+        assert!(count.parse::<u64>().unwrap() >= minimum, "{receipt}");
+    }
+    println!("{receipt}");
     assert!(scratch.join("saves").is_dir());
     assert_eq!(hash_directory_tree(&pack).unwrap(), initial_pack_hash);
     fs::remove_dir_all(&scratch).unwrap();

@@ -54,6 +54,11 @@ struct Cli {
     #[arg(long)]
     software_vulkan: bool,
 
+    /// Require DX12 WARP on Windows or a Vulkan CPU adapter on Linux.
+    #[cfg(any(target_os = "linux", windows))]
+    #[arg(long, conflicts_with = "software_vulkan")]
+    platform_fallback: bool,
+
     /// Cleanly exit after presenting at least N frames (for finite verification runs).
     #[arg(long)]
     max_frames: Option<NonZeroU64>,
@@ -66,17 +71,24 @@ struct Cli {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let scratch_display = cli.scratch.display().to_string();
+    let adapter = if cli.software_vulkan {
+        AdapterPolicy::SoftwareVulkan
+    } else {
+        AdapterPolicy::Auto
+    };
+    #[cfg(any(target_os = "linux", windows))]
+    let adapter = if cli.platform_fallback {
+        AdapterPolicy::PlatformFallback
+    } else {
+        adapter
+    };
     let config = WindowedConfig {
         pack_dir: cli.pack,
         scratch_dir: cli.scratch,
         start_at_title: !cli.field,
         seed_slot_0: cli.seed_slot_0,
         window_scale: cli.scale,
-        adapter: if cli.software_vulkan {
-            AdapterPolicy::SoftwareVulkan
-        } else {
-            AdapterPolicy::Auto
-        },
+        adapter,
         max_frames: cli.max_frames,
         max_steps: cli.max_steps,
     };

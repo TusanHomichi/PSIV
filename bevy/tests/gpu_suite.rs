@@ -20,14 +20,16 @@ fn bin() -> &'static Path {
 }
 
 fn unique_temp(label: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "psiv-bevy-gpu-suite-{label}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("system clock")
-            .as_nanos()
-    ))
+    fs::canonicalize(std::env::temp_dir())
+        .unwrap()
+        .join(format!(
+            "psiv-bevy-gpu-suite-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("system clock")
+                .as_nanos()
+        ))
 }
 
 #[test]
@@ -166,4 +168,60 @@ fn verify_all_library_entrypoint_with_bin_exe_under_lavapipe() {
             .any(|v| v.name == "neg-live-planes-errors" && v.passed)
     );
     fs::remove_dir_all(&out).unwrap();
+}
+
+#[test]
+#[ignore = "requires a native platform graphics adapter"]
+fn platform_sandbox_field_matches_software_at_boot_and_after_the_wipe() {
+    use kit_bevy_host::{AdapterBackend, AdapterPolicy};
+    use psiv_bevy_preview::bevy_host::verify_covered_rect_exact;
+    use psiv_bevy_preview::session_host::{BootConfig, DisplayPath, FULL_RECT, PsivPreviewHost};
+
+    let (policy, backend) = if cfg!(target_os = "macos") {
+        (AdapterPolicy::Auto, AdapterBackend::Metal)
+    } else if cfg!(windows) {
+        (AdapterPolicy::PlatformFallback, AdapterBackend::Dx12)
+    } else {
+        (AdapterPolicy::PlatformFallback, AdapterBackend::Vulkan)
+    };
+    let scratch = unique_temp("platform field");
+    let mut host = PsivPreviewHost::with_adapter(
+        BootConfig {
+            pack_dir: default_sandbox_pack(),
+            scratch_dir: scratch.clone(),
+            start_at_title: false,
+            enable_battles: false,
+            mount_battle_stage: false,
+            attach_save_store: true,
+            seed_slot_0: None,
+            display_path: DisplayPath::LivePlanes,
+        },
+        policy,
+    )
+    .expect("boot platform host");
+    let adapter = host.adapter_receipt();
+    adapter.verify(policy).unwrap();
+    assert_eq!(adapter.backend, backend, "{adapter:?}");
+    println!("platform adapter {adapter:?}");
+
+    let before = host.clock();
+    let expected = host.software_frame().unwrap();
+    let rgb = host.rgb24().unwrap();
+    assert!(host.live_planes_snapshot().unwrap().field_visible);
+    verify_covered_rect_exact(&expected, &rgb, FULL_RECT).unwrap();
+    assert_eq!(before, host.clock());
+    assert!(rgb.iter().all(|&channel| channel == 0), "initial cover");
+
+    // The initial cover is black. A blank GPU target could pass that check alone.
+    host.fast_step_n(&[], 24).unwrap();
+    let idle = host.clock();
+    let expected = host.software_frame().unwrap();
+    let rgb = host.rgb24().unwrap();
+    assert!(host.live_planes_snapshot().unwrap().field_visible);
+    verify_covered_rect_exact(&expected, &rgb, FULL_RECT).unwrap();
+    assert_ne!(rgb.iter().copied().max(), rgb.iter().copied().min());
+    assert_eq!(idle, host.clock());
+    host.paths().verify_all_untouched().unwrap();
+    drop(host);
+    fs::remove_dir_all(scratch).unwrap();
 }
