@@ -333,6 +333,7 @@ fn readiness_vs_post_admission_git_uses_post_wait_commit_and_dirty_state() {
 }
 
 mod admission;
+mod ancestors;
 
 #[test]
 fn linked_checkout_refuses_or_waits_for_the_main_gate_before_running() {

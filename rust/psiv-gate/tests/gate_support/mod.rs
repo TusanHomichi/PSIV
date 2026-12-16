@@ -390,6 +390,8 @@ pub fn assert_unlocked(path: &Path) {
         .open(path)
         .unwrap();
     file.try_lock().expect("lock should be released");
+    // A concurrent fork could keep a copy open until its exec.
+    file.unlock().expect("release probe before the next gate");
 }
 
 pub fn assert_locked(path: &Path) {

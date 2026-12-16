@@ -13,7 +13,7 @@ use std::{env, fs, io};
 
 use crate::procfs::{self, PROC_ROOT};
 
-use super::parse::{DeviceId, LockMode, mount_device_from_bytes, parse_lock_lines};
+use super::parse::{DeviceId, LockMode, ParsedLock, mount_device_from_bytes, parse_lock_lines};
 
 /// Default kernel lock-table path.
 pub const PROC_LOCKS_PATH: &str = "/proc/locks";
@@ -286,6 +286,40 @@ impl ProcEnv {
         self.pid_fdinfo_locks_on(pid, inode, &devices)
     }
 
+    /// Check only a command's immediate parent before a compatible grant.
+    /// The kernel can hide another user's descriptors, and a parent can
+    /// exit before fdinfo is read. In those cases use the visible lock
+    /// owners, as for the queued ancestor scan. A readable fdinfo is
+    /// sufficient and also identifies inherited locks with a dead owner.
+    pub(crate) fn command_parent_holds(&self, pid: u32, lock: &Path) -> io::Result<bool> {
+        // getppid returns zero for a parent outside the PID namespace.
+        if pid == 0 {
+            return Ok(false);
+        }
+        let Some(inode) = stat_inode_if_exists(lock)? else {
+            return Ok(false);
+        };
+        let devices = self.file_devices(lock)?;
+        match self.pid_fdinfo_locks_on(pid, inode, &devices) {
+            Ok(held) => Ok(!held.is_empty()),
+            Err(e) if is_ignorable_proc_error(&e, true) => Ok(self
+                .kernel_locks_on(inode, &devices)?
+                .any(|record| record.lock_pid == Some(pid))),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn kernel_locks_on(
+        &self,
+        inode: u64,
+        devices: &BTreeSet<DeviceId>,
+    ) -> io::Result<impl Iterator<Item = ParsedLock>> {
+        let bytes = fs::read(&self.proc_locks)?;
+        Ok(parse_lock_lines(&bytes, b"", Some(devices))
+            .into_iter()
+            .filter(move |record| record.inode == inode))
+    }
+
     fn pid_fdinfo_locks_on(
         &self,
         pid: u32,
@@ -485,11 +519,7 @@ impl ProcEnv {
         }
 
         let ancestor_set: HashSet<u32> = ancestors.iter().copied().collect();
-        let proc_locks_bytes = fs::read(&self.proc_locks)?;
-        for parsed in parse_lock_lines(&proc_locks_bytes, b"", Some(&devices)) {
-            if parsed.inode != inode {
-                continue;
-            }
+        for parsed in self.kernel_locks_on(inode, &devices)? {
             if let Some(lp) = parsed.lock_pid
                 && ancestor_set.contains(&lp)
             {

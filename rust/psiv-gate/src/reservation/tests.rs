@@ -106,6 +106,76 @@ fn expect_refused(res: Result<Reservation, ObtainError>) -> String {
 }
 
 #[test]
+fn shared_command_consults_kernel_locks_when_parent_fdinfo_is_unavailable() {
+    let tmp = scratch_dir("reservation-unreadable-parent");
+    let base = fs::canonicalize(tmp.path()).unwrap();
+    let proc_root = base.join("proc");
+    let lock = base.join("heavy.lock");
+    File::create(&lock).unwrap();
+    let (dev, ino) = real_dev_ino(&lock);
+    write_mountinfo(&proc_root, dev, &base);
+    let pid = u32::try_from(nix::unistd::getppid().as_raw()).unwrap();
+    let proc_env = ProcEnv::synthetic(&proc_root, std::process::id());
+    let vars = env_overrides(&[]);
+    let attempt = || {
+        Reservation::obtain_with_proc_env(
+            &lock,
+            Request {
+                class: "build",
+                priority: false,
+                slots: 1,
+            },
+            Client::Command,
+            &EnvView::new(&vars),
+            &proc_env,
+            Box::new(|| false),
+        )
+    };
+    // No parent fdinfo directory (a disappearing process). Neither another
+    // PID nor a different file held by our parent should interfere.
+    let locks = proc_root.join("locks");
+    let parent = pid.to_string();
+    fs::write(
+        &locks,
+        format!(
+            "{}\n{}\n",
+            lock_record(1, false, &(pid + 1).to_string(), dev, ino),
+            lock_record(2, false, &parent, dev, ino + 1)
+        ),
+    )
+    .unwrap();
+    drop(attempt().unwrap());
+    fs::write(&locks, lock_record(1, false, &parent, dev, ino)).unwrap();
+    assert_eq!(expect_refused(attempt()), refusal(&lock, pid));
+
+    // An unreadable parent's lock should still be detected. Removal of
+    // /proc/locks must fail closed if we cannot read the descriptors.
+    let fdinfo = proc_root.join(&parent).join("fdinfo");
+    fs::create_dir_all(&fdinfo).unwrap();
+    fs::set_permissions(&fdinfo, fs::Permissions::from_mode(0o000)).unwrap();
+    if let Err(e) = fs::read_dir(&fdinfo) {
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(expect_refused(attempt()), refusal(&lock, pid));
+        fs::write(&locks, "").unwrap();
+        drop(attempt().unwrap());
+    }
+    fs::set_permissions(&fdinfo, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::remove_dir(&fdinfo).unwrap();
+    fs::remove_file(&locks).unwrap();
+    assert_eq!(
+        expect_refused(attempt()),
+        fs::read(&locks).unwrap_err().to_string()
+    );
+
+    // A readable parent stays on the fdinfo fast path even with no locks
+    // table. Its descriptor can have an orphaned kernel owner.
+    clear_fdinfo(&proc_root, pid);
+    drop(attempt().unwrap());
+    set_fdinfo_locks(&proc_root, pid, &[(false, "-1", dev, ino)]);
+    assert_eq!(expect_refused(attempt()), refusal(&lock, pid));
+}
+
+#[test]
 fn nested_marker_ancestor_verification_is_scoped_to_gate_and_local_build() {
     let dir = scratch_dir("reservation-nested-scope");
     let root = fs::canonicalize(dir.path()).unwrap();
