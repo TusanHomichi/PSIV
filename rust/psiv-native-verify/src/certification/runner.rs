@@ -27,7 +27,7 @@ use super::display::{
 use super::flags::CertifyFlags;
 use super::schedule::{LaunchGroup, build_launch_env, compare_args};
 use super::types::{Recipe, Region};
-use super::verify::{parse_rmse, verify_oracle_bytes};
+use super::verify::{parse_rmse, verify_oracle_snapshot};
 
 /// Exit code matching GNU `timeout(1)` when a launch exceeds its budget.
 pub const TIMEOUT_EXIT_CODE: i32 = 124;
@@ -602,23 +602,67 @@ pub(crate) fn compare_capture_cancellable(
     region: Option<Region>,
     cancel: Option<&AtomicBool>,
 ) -> Result<CaptureComparison, ExecutionError> {
-    if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-        return Err(ExecutionError::Interrupted(
-            "interrupted during comparison".to_owned(),
-        ));
-    }
+    check_evidence(cancel, "comparison", |scan| {
+        compare_snapshots(
+            backend,
+            shot,
+            oracle_frame,
+            oracle_sha256,
+            region,
+            cancel,
+            scan,
+        )
+    })
+}
+
+// A cancelled certification group evaluates already captured results with
+// no cancel flag. Preserve those completed rows. For an active command a
+// stop during a read takes precedence over any partial result or I/O error.
+fn check_evidence<T>(
+    cancel: Option<&AtomicBool>,
+    operation: &str,
+    run: impl FnOnce(crate::scan::Scan<'_>) -> Result<T, ExecutionError>,
+) -> Result<T, ExecutionError> {
+    let scan = if cancel.is_some() {
+        crate::scan::Scan::UntilStop(cancel)
+    } else {
+        crate::scan::Scan::Complete
+    };
+    let check = || {
+        scan.check()
+            .map_err(|_| ExecutionError::Interrupted(format!("interrupted during {operation}")))
+    };
+    check()?;
+    let result = run(scan);
+    check()?;
+    result
+}
+
+fn compare_snapshots(
+    backend: &CompareBackend,
+    shot: &Path,
+    oracle_frame: &Path,
+    oracle_sha256: &str,
+    region: Option<Region>,
+    cancel: Option<&AtomicBool>,
+    scan: crate::scan::Scan<'_>,
+) -> Result<CaptureComparison, ExecutionError> {
     if let Some(crop) = region {
         crop.validate().map_err(ExecutionError::Validation)?;
     }
-    let shot_bytes =
-        crate::run_root::read_regular_input(shot).map_err(|error| ExecutionError::Io {
+    let shot_bytes = scan
+        .read_regular_input(shot)
+        .map_err(|error| ExecutionError::Io {
             path: Some(shot.to_path_buf()),
             message: format!("cannot read capture PNG: {error}"),
         })?;
-    let oracle_bytes = crate::run_root::read_regular_input(oracle_frame)
+    let oracle_bytes = scan
+        .read_regular_input(oracle_frame)
         .map_err(|error| ExecutionError::Oracle(format!("{}: {error}", oracle_frame.display())))?;
-    verify_oracle_bytes(&oracle_bytes, oracle_sha256).map_err(ExecutionError::Oracle)?;
-    let capture_sha256 = crate::sha256(&shot_bytes);
+    verify_oracle_snapshot(scan, &oracle_bytes, oracle_sha256).map_err(ExecutionError::Oracle)?;
+    let capture_sha256 = scan
+        .sha256_bytes(&shot_bytes)
+        .map_err(ExecutionError::Interrupted)?;
     let compare_region = region.map(|crop| psiv_compare::Region {
         x: crop.x as usize,
         y: crop.y as usize,
@@ -647,9 +691,11 @@ pub(crate) fn compare_capture_cancellable(
             let combined = format!("{stdout}\n{stderr}").trim().to_owned();
             if code != 0 {
                 (None, format!("presentation-rmse exited {code}: {combined}"))
-            } else if !crate::run_root::read_regular_input(shot)
+            } else if !scan
+                .read_regular_input(shot)
                 .is_ok_and(|bytes| bytes == shot_bytes)
-                || !crate::run_root::read_regular_input(oracle_frame)
+                || !scan
+                    .read_regular_input(oracle_frame)
                     .is_ok_and(|bytes| bytes == oracle_bytes)
             {
                 (None, "image changed during comparison".into())
@@ -700,8 +746,12 @@ pub(crate) fn scan_exit_leaks_cancellable(
     godot_log: &Path,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<String>, ExecutionError> {
-    let observed = psiv_exit_leaks::logged_exit_leaks(&[run_log, godot_log])
-        .map_err(|error| ExecutionError::ExitLeak(format!("psiv-exit-leaks: {error}")))?;
+    let observed = check_evidence(cancel, "exit-leak scan", |scan| {
+        psiv_exit_leaks::logged_exit_leaks_with(&[run_log, godot_log], |path| {
+            scan.read_regular_input(path)
+        })
+        .map_err(|error| ExecutionError::ExitLeak(format!("psiv-exit-leaks: {error}")))
+    })?;
     match backend {
         ExitLeakBackend::InProcess => Ok(observed),
         ExitLeakBackend::Command(binary) => {
@@ -891,23 +941,4 @@ pub(crate) fn round_tenths(elapsed: Duration) -> f64 {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn verdict_command_times_out_even_after_printing_a_passing_metric() {
-        let start = Instant::now();
-        let error = run_verdict_command(
-            Command::new("sh").args(["-c", "echo rmse=0.000000; exec sleep 15"]),
-            "comparison",
-            ExecutionError::Compare,
-            None,
-            Duration::from_millis(100),
-        )
-        .unwrap_err();
-        assert!(
-            matches!(error, ExecutionError::Compare(ref reason) if reason.contains("timed out"))
-        );
-        assert!(start.elapsed() < Duration::from_secs(5));
-    }
-}
+mod tests;

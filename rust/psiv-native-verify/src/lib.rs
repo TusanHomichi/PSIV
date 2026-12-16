@@ -60,7 +60,8 @@ pub(crate) mod ending_shared {
     use serde_json::{Value, json};
 
     use crate::certification::types::{Recipe, Region};
-    use crate::{Result, array, number, require, sha256};
+    use crate::scan::Scan;
+    use crate::{Result, array, number, require};
 
     /// The two tape-38 RAM patches shared by Ending staff and Ending credits.
     pub const ENDING_PATCHES: &[&str] = &["7200:FFFFECA8:8021", "7200:FFFFEC20:000C"];
@@ -121,14 +122,9 @@ pub(crate) mod ending_shared {
         pub phase: fn(usize, &Value, &P) -> Result<()>,
     }
 
-    pub(crate) fn read(path: &Path) -> Result<Vec<u8>> {
-        crate::run_root::read_regular_input(path)
-            .map_err(|error| format!("{}: {error}", path.display()))
-    }
-
-    pub(crate) fn pinned(path: &Path, expected: &str) -> Result<()> {
+    pub(crate) fn pinned(path: &Path, expected: &str, scan: Scan<'_>) -> Result<()> {
         require(
-            sha256(&crate::run_root::read_artifact(path, "ending oracle")?) == expected,
+            scan.sha256_artifact(path, "ending oracle")? == expected,
             &format!(
                 "oracle identity changed: SHA-256 hash mismatch for {}",
                 path.display()
@@ -203,10 +199,15 @@ pub(crate) mod ending_shared {
 
         /// Check regenerated oracle bytes before allowing a native run.
         pub fn oracle_identity(&self, directory: &Path) -> Result<()> {
+            self.check_oracle(directory, Scan::Complete)
+        }
+
+        pub(crate) fn check_oracle(&self, directory: &Path, scan: Scan<'_>) -> Result<()> {
             for pair in self.pairs {
                 pinned(
                     &directory.join(format!("frame_{}.png", pair.frame())),
                     pair.digest(),
+                    scan,
                 )?;
             }
             Ok(())
@@ -252,8 +253,15 @@ pub(crate) mod ending_shared {
         }
 
         pub fn observations(&self, directory: &Path) -> Result<Value> {
-            let captures: Value = serde_json::from_slice(&read(&directory.join("captures.json"))?)
-                .map_err(|error| error.to_string())?;
+            self.read_observations(directory, Scan::Complete)
+        }
+
+        pub(crate) fn read_observations(&self, directory: &Path, scan: Scan<'_>) -> Result<Value> {
+            let path = directory.join("captures.json");
+            let bytes = scan
+                .read_regular_input(&path)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            let captures = scan.json(&bytes).map_err(|error| error.to_string())?;
             self.validate_observations(&captures)?;
             Ok(captures)
         }
@@ -314,10 +322,11 @@ pub(crate) mod ending_shared {
 
         /// Hash each declared input through the same file handle whose type
         /// was checked. Local worktrees may link their read-only inputs.
-        pub(crate) fn input_identity(&self, root: &Path) -> Result<Value> {
+        pub(crate) fn input_identity(&self, root: &Path, scan: Scan<'_>) -> Result<Value> {
             let mut inputs = serde_json::Map::new();
             for &name in self.inputs {
-                let digest = crate::run_root::sha256_file(&root.join(name))
+                let digest = scan
+                    .sha256_file(&root.join(name))
                     .map_err(|error| error.to_string())?;
                 inputs.insert(name.into(), Value::String(digest));
             }
@@ -328,14 +337,17 @@ pub(crate) mod ending_shared {
         /// exit nonzero through the JSON bridge; Python never interprets a
         /// verdict.
         pub fn verify(&self, request: &Value) -> Result<Value> {
-            let directory = directory(request)?;
-            let captures = self.observations(directory)?;
+            self.verify_godot(request, Scan::Complete)
+        }
+
+        pub(crate) fn verify_godot(&self, request: &Value, scan: Scan<'_>) -> Result<Value> {
+            let captures = self.read_observations(directory(request)?, scan)?;
             self.validate_comparisons(
                 &request["comparisons"],
                 &request["negative_control"],
                 &request["exit_leaks"],
             )?;
-            let mut verdict = self.assemble(request, &captures)?;
+            let mut verdict = self.assemble(request, &captures, scan)?;
             verdict["run_root"] = request["metadata"]["run_root"].clone();
             Ok(verdict)
         }
@@ -347,19 +359,20 @@ pub(crate) mod ending_shared {
             request: &Value,
             captures: &Value,
             provenance: Value,
+            scan: Scan<'_>,
         ) -> Result<Value> {
             self.check_viewport(captures, [320, 224])?;
             self.check_pixels(&request["comparisons"], &request["negative_control"])?;
-            let mut verdict = self.assemble(request, captures)?;
+            let mut verdict = self.assemble(request, captures, scan)?;
             verdict["backend"] = json!("bevy");
             verdict["bevy"] = provenance;
             Ok(verdict)
         }
 
-        fn assemble(&self, request: &Value, captures: &Value) -> Result<Value> {
+        fn assemble(&self, request: &Value, captures: &Value, scan: Scan<'_>) -> Result<Value> {
             let directory = directory(request)?;
             let root = Path::new(request["root"].as_str().ok_or("missing source root")?);
-            self.oracle_identity(&directory.join("oracle"))?;
+            self.check_oracle(&directory.join("oracle"), scan)?;
             let mut results = Vec::new();
             for ((native, pair), comparison) in array(captures)?
                 .iter()
@@ -374,9 +387,10 @@ pub(crate) mod ending_shared {
                 row.insert("oracle_sha256".into(), json!(pair.digest()));
                 row.insert(
                     "capture_sha256".into(),
-                    json!(sha256(&read(
-                        &directory.join(format!("{}.png", pair.label()))
-                    )?)),
+                    json!(
+                        scan.sha256_file(&directory.join(format!("{}.png", pair.label())))
+                            .map_err(|error| error.to_string())?
+                    ),
                 );
                 row.insert("rmse".into(), comparison["rmse"].clone());
                 row.insert("comparison".into(), comparison["comparison"].clone());
@@ -385,7 +399,7 @@ pub(crate) mod ending_shared {
             let mut verdict = serde_json::Map::new();
             verdict.insert("pass".into(), json!(true));
             verdict.insert("git".into(), request["metadata"]["git"].clone());
-            verdict.insert("inputs".into(), self.input_identity(root)?);
+            verdict.insert("inputs".into(), self.input_identity(root, scan)?);
             verdict.insert("region".into(), json!(self.region));
             verdict.insert("results".into(), json!(results));
             verdict.insert(self.control_key.into(), request["negative_control"].clone());

@@ -155,6 +155,7 @@ pub(super) fn build_bevy_receipt(
         path: BEVY_LIVE_PLANES_PATH.to_owned(),
         adapter,
         captures: entries,
+        source_save: None,
         readbacks,
     };
     serde_json::to_value(receipt).expect("serialize CaptureReceipt")
@@ -572,6 +573,10 @@ fn healthy_staff_and_credits_bevy_runs_verify_argv_env_receipt_and_no_godot() {
         inherited.insert("PSIV_DEBUG_SHOT".to_owned(), "/bad/shot.png".to_owned());
         inherited.insert("PSIV_DEBUG_CUSTOM".to_owned(), "leak".to_owned());
         inherited.insert("PSIV_LOAD_SLOT".to_owned(), "2".to_owned());
+        inherited.insert(
+            "PSIV_CAPTURE_SOURCE_SAVE".to_owned(),
+            "/stale/saves/slot_2.sram".to_owned(),
+        );
         inherited.insert("PSIV_AUTOSTART".to_owned(), "must-be-stripped".to_owned());
         inherited.insert("PSIV_RETAIL_PACE".to_owned(), "1".to_owned());
         inherited.insert(

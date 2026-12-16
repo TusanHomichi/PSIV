@@ -15,8 +15,16 @@ pub const EXACT_ZERO_RMSE: &str = "0.000000";
 
 /// Verify raw oracle frame bytes against their certified SHA-256 pin.
 pub fn verify_oracle_bytes(bytes: &[u8], expected_digest: &str) -> Result<String, String> {
+    verify_oracle_snapshot(crate::scan::Scan::Complete, bytes, expected_digest)
+}
+
+pub(super) fn verify_oracle_snapshot(
+    scan: crate::scan::Scan<'_>,
+    bytes: &[u8],
+    expected_digest: &str,
+) -> Result<String, String> {
     validate_sha256_hex(expected_digest)?;
-    let actual = crate::sha256(bytes);
+    let actual = scan.sha256_bytes(bytes)?;
     if actual != expected_digest {
         return Err(format!(
             "oracle frame hash {actual} != certified {expected_digest}"

@@ -52,8 +52,7 @@ pub(crate) fn read_artifact(path: &Path, label: &str) -> Result<Vec<u8>, String>
 }
 
 impl crate::scan::Scan<'_> {
-    pub(crate) fn read_artifact(self, path: &Path, label: &str) -> Result<Vec<u8>, String> {
-        use std::io::Read;
+    fn open_artifact(self, path: &Path, label: &str) -> Result<File, String> {
         self.check()?;
         let expected = require_regular_non_symlink_file(path, label)?;
         let io_error = |error| format!("cannot read {label} {}: {error}", path.display());
@@ -73,10 +72,22 @@ impl crate::scan::Scan<'_> {
         if !opened.is_file() || opened.len() != expected.len() {
             return Err(format!("{label} changed while opening {}", path.display()));
         }
+        Ok(file)
+    }
+
+    pub(crate) fn sha256_artifact(self, path: &Path, label: &str) -> Result<String, String> {
+        let file = self.open_artifact(path, label)?;
+        kit_oracle::sha256_reader(self.reader(file))
+            .map_err(|error| format!("cannot hash {label} {}: {error}", path.display()))
+    }
+
+    pub(crate) fn read_artifact(self, path: &Path, label: &str) -> Result<Vec<u8>, String> {
+        use std::io::Read;
+        let file = self.open_artifact(path, label)?;
         let mut bytes = Vec::new();
         self.reader(file)
             .read_to_end(&mut bytes)
-            .map_err(io_error)?;
+            .map_err(|error| format!("cannot read {label} {}: {error}", path.display()))?;
         Ok(bytes)
     }
 }

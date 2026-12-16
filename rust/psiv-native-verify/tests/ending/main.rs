@@ -17,6 +17,8 @@ mod run_root_common;
 
 mod bevy;
 mod bevy_admission;
+#[cfg(target_os = "linux")]
+mod cancel_support;
 mod cli_and_preflight;
 mod input_integrity;
 mod oracle_host;

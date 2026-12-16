@@ -329,6 +329,7 @@ rust/psiv-native-verify/src/ending/bevy.rs
 rust/psiv-native-verify/src/ending/cli.rs
 rust/psiv-native-verify/src/ending/orchestrate.rs
 rust/psiv-native-verify/src/ending/runner.rs
+rust/psiv-native-verify/src/ending/runner/publication.rs
 rust/psiv-native-verify/src/ending_credits.rs
 rust/psiv-native-verify/src/ending_staff.rs
 rust/psiv-native-verify/src/flash_attack.rs

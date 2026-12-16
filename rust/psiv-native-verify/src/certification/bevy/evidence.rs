@@ -360,7 +360,9 @@ pub(crate) fn read_host_receipt(body: &[u8], scan: Scan<'_>) -> Result<BevyHostR
         .json(body)
         .map_err(|error| format!("invalid Bevy host receipt JSON: {error}"))?;
     if parsed.source_save.is_some() {
-        return Err("Bevy certification and ending capture cannot start from a source save".to_owned());
+        return Err(
+            "Bevy certification and ending capture cannot start from a source save".to_owned(),
+        );
     }
     if parsed.backend != BEVY_BACKEND_NAME || parsed.path != BEVY_LIVE_PLANES_PATH {
         return Err(format!(

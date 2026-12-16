@@ -33,9 +33,7 @@ use crate::certification::display::CANCEL_TERMINATE_GRACE;
 use crate::certification::display::{DisplayMode, DisplayProvider, ModeDisplayProvider};
 use crate::certification::flags::CertifyFlags;
 use crate::certification::orchestrate::{RunRootGuard, reap_descendants};
-use crate::certification::provenance::{
-    GitProvenance, publish_cancellable, utc_stamp, write_json_atomic,
-};
+use crate::certification::provenance::{GitProvenance, utc_stamp};
 use crate::certification::runner::{
     CompareBackend, ExecutionError, ExitLeakBackend, TIMEOUT_EXIT_CODE,
     compare_capture_cancellable, regenerate_oracle_with_command_cancellable,
@@ -48,6 +46,7 @@ use crate::driver::{
 use crate::ending_shared::{Ending, Frame};
 use crate::godot::{GodotCommand, GodotCommandOptions, GodotExecutable, godot_command_for};
 use crate::run_root::{BuildProfile, RunRoot, RunRootOptions, create_run_root};
+use crate::scan::Scan;
 
 /// Typed failure surfaced by [`run_ending_scene`] and [`run_ending_with_plan`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +57,22 @@ pub enum EndingError {
     Runtime(String),
     /// Cooperative cancellation stopped the run and cleaned up descendants/resources.
     Interrupted(String),
+}
+
+// A stopped read carries no verdict about the files it could not finish.
+pub(super) fn scanned<T, E: fmt::Display>(
+    scan: Scan<'_>,
+    result: Result<T, E>,
+) -> Result<T, EndingError> {
+    scan.check().map_err(EndingError::Interrupted)?;
+    result.map_err(|error| EndingError::Runtime(error.to_string()))
+}
+
+fn execution_error(error: ExecutionError) -> EndingError {
+    match error {
+        ExecutionError::Interrupted(reason) => EndingError::Interrupted(reason),
+        other => EndingError::Runtime(other.to_string()),
+    }
 }
 
 impl fmt::Display for EndingError {
@@ -225,35 +240,9 @@ impl EndingRunConfig {
     }
 }
 
-/// Completed Ending verification outcome with its persisted artifacts.
-#[derive(Debug, Clone, PartialEq)]
-pub struct EndingOutcome {
-    pub receipt: Value,
-    pub receipt_path: PathBuf,
-    pub comparisons_path: PathBuf,
-}
+mod publication;
 
-fn interrupt_receipt(receipt: &mut Value, reason: String) {
-    receipt["pass"] = Value::Bool(false);
-    receipt["interrupted"] = Value::String(reason);
-}
-
-fn write_result(dir: &Path, receipt: &Value) -> Result<PathBuf, EndingError> {
-    let payload = pretty_json_line(receipt)?;
-    write_json_atomic(dir, "receipt.json", &payload).map_err(EndingError::Runtime)
-}
-
-impl EndingOutcome {
-    /// A stop during cleanup or CLI output still invalidates the verdict.
-    pub(super) fn interrupt(&mut self, reason: String) -> Result<(), EndingError> {
-        interrupt_receipt(&mut self.receipt, reason);
-        let dir = self
-            .receipt_path
-            .parent()
-            .ok_or_else(|| EndingError::Runtime("missing ending receipt directory".into()))?;
-        write_result(dir, &self.receipt).map(|_| ())
-    }
-}
+pub use publication::EndingOutcome;
 
 /// Default receipt directory `<root>/build/ending-<scene>/<YYYYmmddTHHMMSSZ>`
 #[must_use]
@@ -373,9 +362,10 @@ pub fn run_ending_with_plan<P: Frame>(
         return Err(EndingError::Interrupted(reason));
     }
 
-    let expected_inputs = ending
-        .input_identity(&config.repo_root)
-        .map_err(EndingError::Validation)?;
+    let scan = Scan::UntilStop(config.cancel.as_deref());
+    let expected_inputs = ending.input_identity(&config.repo_root, scan);
+    scan.check().map_err(EndingError::Interrupted)?;
+    let expected_inputs = expected_inputs.map_err(EndingError::Validation)?;
     let abs_receipt = std::path::absolute(receipt_dir).map_err(|error| {
         EndingError::Validation(format!(
             "cannot absolutize {}: {error}",
@@ -391,12 +381,11 @@ pub fn run_ending_with_plan<P: Frame>(
             executable,
             &abs_receipt,
         )?)),
-        EndingHost::Bevy(host) => Launch::Bevy(Box::new(BevyLaunch::prepare(
-            host,
-            &abs_receipt,
-            crate::scan::Scan::UntilStop(config.cancel.as_deref()),
-        )?)),
+        EndingHost::Bevy(host) => {
+            Launch::Bevy(Box::new(BevyLaunch::prepare(host, &abs_receipt, scan)?))
+        }
     };
+    let output = publication::Directory::pin(&abs_receipt)?;
     let started = Instant::now();
 
     // Step 1: Regenerate oracle frames into <output>/oracle/ and verify pins
@@ -408,6 +397,7 @@ pub fn run_ending_with_plan<P: Frame>(
     let oracle_handle = same_file::Handle::from_path(&oracle_dir)
         .map_err(|e| EndingError::Runtime(e.to_string()))?;
     let check_oracle = || -> Result<(), EndingError> {
+        output.check()?;
         if !fs::symlink_metadata(&oracle_dir).is_ok_and(|m| m.is_dir())
             || !same_file::Handle::from_path(&oracle_dir).is_ok_and(|dir| dir == oracle_handle)
         {
@@ -415,9 +405,7 @@ pub fn run_ending_with_plan<P: Frame>(
                 "ending oracle directory changed".into(),
             ));
         }
-        ending
-            .oracle_identity(&oracle_dir)
-            .map_err(EndingError::Runtime)
+        scanned(scan, ending.check_oracle(&oracle_dir, scan))
     };
     let oracle_log = abs_receipt.join("oracle.log");
     let oracle_result = match &config.oracle_host {
@@ -479,7 +467,7 @@ pub fn run_ending_with_plan<P: Frame>(
         return Err(EndingError::Interrupted(reason));
     }
 
-    let (captures, evidence) = match launch {
+    let (captures, mut evidence) = match launch {
         Launch::Godot(launch) => launch.run(ending, config, &abs_receipt)?,
         Launch::Bevy(launch) => {
             let evidence = launch.run(ending, config)?;
@@ -505,7 +493,7 @@ pub fn run_ending_with_plan<P: Frame>(
             Some(region),
             config.cancel.as_deref(),
         )
-        .map_err(|error| EndingError::Runtime(error.to_string()))?;
+        .map_err(execution_error)?;
         compared_digests.push(cmp.capture_sha256);
         comparisons.push(json!({
             "label": native["label"],
@@ -532,7 +520,7 @@ pub fn run_ending_with_plan<P: Frame>(
         Some(region),
         config.cancel.as_deref(),
     )
-    .map_err(|error| EndingError::Runtime(error.to_string()))?;
+    .map_err(execution_error)?;
 
     let elapsed_s = round_hundredths(started.elapsed());
     let abs_receipt_str =
@@ -572,16 +560,17 @@ pub fn run_ending_with_plan<P: Frame>(
             request["metadata"]["bevy"] = live.provenance.clone();
         }
     }
-    let comparisons_payload = pretty_json_line(&request)?;
-    let comparisons_path =
-        write_json_atomic(&abs_receipt, "comparisons.json", &comparisons_payload)
-            .map_err(EndingError::Runtime)?;
+    let comparisons_path = output.write_comparisons(&request)?;
 
-    let mut receipt = match &evidence {
-        Evidence::Godot { .. } => ending.verify(&request),
-        Evidence::Bevy(live) => ending.verify_bevy(&request, &captures, live.provenance.clone()),
-    }
-    .map_err(EndingError::Runtime)?;
+    let receipt = scanned(
+        scan,
+        match &evidence {
+            Evidence::Godot { .. } => ending.verify_godot(&request, scan),
+            Evidence::Bevy(live) => {
+                ending.verify_bevy(&request, &captures, live.provenance.clone(), scan)
+            }
+        },
+    )?;
 
     if receipt["inputs"] != expected_inputs {
         return Err(EndingError::Runtime(
@@ -606,30 +595,11 @@ pub fn run_ending_with_plan<P: Frame>(
         ));
     }
 
-    let receipt_path = publish_cancellable(
-        &mut receipt,
-        || interruption_reason(config.cancel.as_deref()),
-        interrupt_receipt,
-        |report| {
-            if let Evidence::Bevy(live) = &evidence {
-                live.check_destination()?;
-            }
-            let published = write_result(&abs_receipt, report)?;
-            if let Evidence::Bevy(live) = &evidence {
-                live.mark_published();
-            }
-            Ok(published)
-        },
-    )?;
-    if let Some(reason) = receipt["interrupted"].as_str() {
-        return Err(EndingError::Interrupted(reason.to_owned()));
-    }
-
-    Ok(EndingOutcome {
-        receipt,
-        receipt_path,
-        comparisons_path,
-    })
+    let owner = match &mut evidence {
+        Evidence::Bevy(live) => Some(&mut live.launch),
+        Evidence::Godot { .. } => None,
+    };
+    output.publish(receipt, comparisons_path, config.cancel.as_deref(), owner)
 }
 
 enum Launch<'a> {
@@ -886,12 +856,11 @@ impl<'a> GodotLaunch<'a> {
             &godot_log,
             config.cancel.as_deref(),
         )
-        .map_err(|error| EndingError::Runtime(error.to_string()))?;
+        .map_err(execution_error)?;
 
         require_regular_file(&abs_receipt.join("captures.json"), "captures.json")?;
-        let captures = ending
-            .observations(abs_receipt)
-            .map_err(EndingError::Runtime)?;
+        let scan = Scan::UntilStop(config.cancel.as_deref());
+        let captures = scanned(scan, ending.read_observations(abs_receipt, scan))?;
         let run_root = run_root_record.to_json().map_err(|error| {
             EndingError::Runtime(format!("cannot encode run_root record: {error}"))
         })?;

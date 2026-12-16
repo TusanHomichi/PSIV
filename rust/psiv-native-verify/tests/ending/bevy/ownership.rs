@@ -33,31 +33,6 @@ fn watch_open(path: &std::path::Path) -> impl Fn(i64) -> bool {
     }
 }
 
-#[cfg(target_os = "linux")]
-struct ReleaseFifo<'a> {
-    fifo: &'a crate::replay::readiness::ReadyFifo,
-    released: bool,
-}
-
-#[cfg(target_os = "linux")]
-impl ReleaseFifo<'_> {
-    fn release(&mut self) {
-        if !self.released {
-            self.fifo.write_line("go");
-            self.released = true;
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl Drop for ReleaseFifo<'_> {
-    fn drop(&mut self) {
-        if !self.released {
-            self.fifo.write_line("go");
-        }
-    }
-}
-
 fn reject(
     scene: EndingScene,
     name: &str,
@@ -195,31 +170,116 @@ fn oracle_artifacts_cannot_be_substituted_by_identical_native_pixels() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn cancellation_during_post_host_identity_hash_interrupts_without_a_passing_receipt() {
-    use std::io::ErrorKind;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, mpsc};
-    use std::thread;
-    use std::time::Duration;
+fn cancellation_during_external_comparison_interrupts_without_a_passing_receipt() {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
 
-    use psiv_native_verify::certification::collect_git_provenance;
-    use psiv_native_verify::ending::{EndingError, EndingRunConfig, run_ending_with_plan};
+    use psiv_native_verify::certification::{CompareBackend, collect_git_provenance};
+    use psiv_native_verify::ending::{EndingRunConfig, run_ending_with_plan};
 
     use super::setup_fake_bevy_host;
-    use crate::fixture_env;
-    use crate::replay::readiness::{ReadyFifo, wait_for_file_ready};
-    use crate::sh_single_quote;
+    use crate::cancel_support::{
+        CancelCleanupGuard, assert_no_passing_receipt, setup_blocking_helper,
+    };
+    use crate::{fixture_env, sh_single_quote};
 
-    const HOST_WAIT: Duration = Duration::from_secs(10);
-    const RESULT_WAIT: Duration = Duration::from_secs(5);
-
-    let fixture = EndingFixture::new("ending-bevy-cancel-post-exit-identity");
+    let fixture = EndingFixture::new("ending-bevy-cancel-comparison");
     let dir = canonical_dir(&fixture.checkout.dir);
     let root = canonical_dir(&fixture.checkout.source);
     let pairs = scene_pairs(EndingScene::Staff);
     let captures = scene_bevy_captures(EndingScene::Staff, &pairs);
     let fixtures = write_oracle_and_capture_fixtures(&dir, &pairs);
     let oracle = setup_fake_oracle_copying(&dir, &fixtures);
+    let case = dir.join("comparison-cancel");
+    fs::create_dir_all(&case).expect("create case directory");
+    let receipt_dir = case.join("receipt");
+    let bevy_receipt = build_bevy_receipt(&receipt_dir, &pairs, &captures, valid_adapter());
+
+    let host_finished = dir.join("host-finished");
+    let host = setup_fake_bevy_host(
+        &case,
+        "fake-bevy-comparison",
+        &FakeBevyHostOpts::new(&fixtures)
+            .with_captures(&captures)
+            .with_bevy_receipt(&bevy_receipt)
+            .with_extra(&format!(
+                "printf 'finished\\n' > {}\n",
+                sh_single_quote(&host_finished.to_string_lossy()),
+            )),
+    );
+    let helper = setup_blocking_helper(&case, "fake-compare", "echo 'rmse=0.000000'\n");
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let config = EndingRunConfig::for_bevy(&root, &host)
+        .expect("for_bevy config")
+        .with_oracle_host(&oracle)
+        .with_inherited_env(fixture_env())
+        .with_compare(CompareBackend::Command(helper.bin))
+        .with_cancel(Arc::clone(&cancel));
+    let provenance = collect_git_provenance(&root);
+    let receipt_path = receipt_dir.join("receipt.json");
+    let mut cleanup = CancelCleanupGuard::spawn(
+        cancel,
+        helper.release_fifo,
+        vec![helper.pid_file.clone()],
+        move || {
+            let plan = scene_plan(EndingScene::Staff, &pairs);
+            run_ending_with_plan(&plan, &receipt_dir, provenance, &config)
+        },
+    );
+
+    let comparison_pid = cleanup.wait_ready_pid(
+        &helper.ready_fifo,
+        &helper.pid_file,
+        "fake external comparison",
+    );
+    assert!(
+        host_finished.is_file(),
+        "fake external comparison started before the host finished"
+    );
+
+    cleanup.cancel_and_expect_interrupted("external comparison ignored cancellation");
+    cleanup.assert_reaped(comparison_pid, "fake external comparison command");
+    assert_no_passing_receipt(&receipt_path);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cancellation_during_post_host_identity_hash_interrupts_without_a_passing_receipt() {
+    cancel_post_host_read(false);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cancellation_during_post_host_oracle_read_interrupts_without_a_passing_receipt() {
+    cancel_post_host_read(true);
+}
+
+#[cfg(target_os = "linux")]
+fn cancel_post_host_read(oracle_frame: bool) {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    use psiv_native_verify::certification::collect_git_provenance;
+    use psiv_native_verify::ending::{EndingRunConfig, run_ending_with_plan};
+
+    use super::setup_fake_bevy_host;
+    use crate::cancel_support::{CancelCleanupGuard, READY_WAIT, assert_no_passing_receipt};
+    use crate::replay::readiness::{ReadyFifo, wait_for_file_ready};
+    use crate::{fixture_env, sh_single_quote};
+
+    let fixture = EndingFixture::new(if oracle_frame {
+        "ending-bevy-cancel-post-exit-oracle"
+    } else {
+        "ending-bevy-cancel-post-exit-identity"
+    });
+    let dir = canonical_dir(&fixture.checkout.dir);
+    let root = canonical_dir(&fixture.checkout.source);
+    let pairs = scene_pairs(EndingScene::Staff);
+    let captures = scene_bevy_captures(EndingScene::Staff, &pairs);
+    let fixtures = write_oracle_and_capture_fixtures(&dir, &pairs);
+    let oracle = setup_fake_oracle_copying(&dir, &fixtures);
+    let frame = pairs[0].frame;
     let case = dir.join("post-exit-identity");
     fs::create_dir_all(&case).expect("create case directory");
     let receipt_dir = case.join("receipt");
@@ -227,10 +287,6 @@ fn cancellation_during_post_host_identity_hash_interrupts_without_a_passing_rece
 
     let host_ready = dir.join("host-ready");
     let release_fifo = ReadyFifo::create(dir.join("host-release.fifo"));
-    let mut release = ReleaseFifo {
-        fifo: &release_fifo,
-        released: false,
-    };
     let host = setup_fake_bevy_host(
         &case,
         "fake-bevy-post-exit",
@@ -252,55 +308,37 @@ fn cancellation_during_post_host_identity_hash_interrupts_without_a_passing_rece
         .with_cancel(Arc::clone(&cancel));
     let provenance = collect_git_provenance(&root);
     let receipt_path = receipt_dir.join("receipt.json");
-    let (send, receive) = mpsc::channel();
     let worker_receipt_dir = receipt_dir.clone();
-    let worker = thread::spawn(move || {
+    let mut cleanup = CancelCleanupGuard::spawn(cancel, release_fifo, Vec::new(), move || {
         let plan = scene_plan(EndingScene::Staff, &pairs);
-        let result = run_ending_with_plan(&plan, &worker_receipt_dir, provenance, &config);
-        send.send(result).expect("report ending run result");
+        run_ending_with_plan(&plan, &worker_receipt_dir, provenance, &config)
     });
 
     assert!(
-        wait_for_file_ready(&host_ready, HOST_WAIT),
+        wait_for_file_ready(&host_ready, READY_WAIT),
         "fake Bevy host never reached its release point"
     );
 
-    // The host has already started from its original script inode. Replace
-    // that path after the pre-launch checks, then watch the new sparse inode
-    // to catch the verifier's post-exit identity hash at open time.
-    let sparse = dir.join("sparse-host");
+    // Wait until the original host and oracle were both admitted. Watch the
+    // replacement inode so only the post-host scan can trigger the stop.
+    let target = if oracle_frame {
+        receipt_dir
+            .join("oracle")
+            .join(format!("frame_{frame}.png"))
+    } else {
+        host
+    };
+    assert!(target.is_file());
+    let sparse = dir.join("sparse-evidence");
     fs::File::create_new(&sparse)
-        .expect("create sparse host")
+        .unwrap()
         .set_len(1 << 30)
-        .expect("size sparse host");
-    fs::rename(&sparse, &host).expect("replace launched host with sparse file");
-    let host_opened = watch_open(&host);
-    release.release();
-    assert!(
-        host_opened(10),
-        "verifier never opened the replaced host for its post-exit hash"
-    );
-    cancel.store(true, Ordering::Release);
+        .unwrap();
+    fs::rename(&sparse, &target).unwrap();
+    let opened = watch_open(&target);
+    cleanup.release();
+    assert!(opened(10), "missing post-host scan of {target:?}");
 
-    let result = receive
-        .recv_timeout(RESULT_WAIT)
-        .expect("post-exit identity hash ignored cancellation");
-    worker.join().expect("join ending worker");
-    let error = result.expect_err("cancelled ending run unexpectedly succeeded");
-    assert!(
-        matches!(error, EndingError::Interrupted(_)),
-        "expected EndingError::Interrupted, got {error:?}"
-    );
-    match fs::read_to_string(&receipt_path) {
-        Ok(body) => {
-            let receipt: Value = serde_json::from_str(&body).expect("parse published receipt");
-            assert_ne!(
-                receipt["pass"],
-                json!(true),
-                "cancelled run published a passing receipt: {receipt}"
-            );
-        }
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => panic!("cannot inspect {}: {error}", receipt_path.display()),
-    }
+    cleanup.cancel_and_expect_interrupted("post-exit identity hash ignored cancellation");
+    assert_no_passing_receipt(&receipt_path);
 }

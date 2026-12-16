@@ -1,7 +1,6 @@
 //! Phase-driven ending capture over the same live planes, adapter and RGB24
 //! contract as scheduled Bevy verification.
 
-use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,7 +10,7 @@ use psiv_data::ending::{CREDITS_DEADLINE, STAFF_DEADLINE};
 use same_file::Handle;
 use serde_json::{Value, json};
 
-use super::runner::{EndingError, EndingRunConfig, require_fresh_outputs};
+use super::runner::{EndingError, EndingRunConfig, require_fresh_outputs, scanned};
 use crate::certification::bevy::{self, ReceiptClaim};
 use crate::certification::orchestrate::reap_descendants;
 use crate::certification::provenance::quarantine_report;
@@ -47,25 +46,16 @@ pub(super) struct BevyLaunch<'a> {
     program_sha: String,
     pack: PackFingerprint,
     claim: ReceiptClaim,
-    published: Cell<bool>,
+    published: bool,
 }
 
 fn fail(error: impl std::fmt::Display) -> EndingError {
     EndingError::Runtime(error.to_string())
 }
 
-// A stopped read is an interrupted run, not a drift or corrupt-file verdict.
-fn scanned<T, E: std::fmt::Display>(
-    scan: Scan<'_>,
-    result: Result<T, E>,
-) -> Result<T, EndingError> {
-    scan.check().map_err(EndingError::Interrupted)?;
-    result.map_err(fail)
-}
-
 impl Drop for BevyLaunch<'_> {
     fn drop(&mut self) {
-        if !self.published.get() && self.claim.check_root().is_ok() {
+        if !self.published && self.claim.check_root().is_ok() {
             let _ = quarantine_report(self.claim.path(), "receipt.json");
         }
     }
@@ -87,7 +77,7 @@ impl<'a> BevyLaunch<'a> {
             program_sha,
             pack,
             claim,
-            published: Cell::new(false),
+            published: false,
         })
     }
 
@@ -266,7 +256,7 @@ impl Artifacts {
 }
 
 pub(super) struct LiveEvidence<'a> {
-    launch: BevyLaunch<'a>,
+    pub(super) launch: BevyLaunch<'a>,
     saves_handle: Handle,
     pub(super) rows: Value,
     receipt_sha: String,
@@ -299,12 +289,14 @@ impl LiveEvidence<'_> {
         }
         Ok(())
     }
+}
 
+impl BevyLaunch<'_> {
     pub(super) fn check_destination(&self) -> Result<(), EndingError> {
-        self.launch.claim.check().map_err(fail)
+        self.claim.check().map_err(fail)
     }
 
-    pub(super) fn mark_published(&self) {
-        self.launch.published.set(true);
+    pub(super) fn mark_published(&mut self) {
+        self.published = true;
     }
 }
