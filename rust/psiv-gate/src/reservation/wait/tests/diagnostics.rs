@@ -20,6 +20,7 @@ use psiv_testkit::scratch_dir;
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -255,11 +256,16 @@ fn waiter_reports_and_starts_discovery_outside_queue_mutex() {
 
     let mutex_for_hook = mutex.clone();
     let write_probe = Arc::clone(&write_mutex_held);
+    let probe_seq = Arc::new(AtomicUsize::new(0));
+    let seq_for_hook = Arc::clone(&probe_seq);
     let sink = EventSink::with_hook(move || {
-        write_probe
-            .lock()
-            .unwrap()
-            .push(file_is_flocked(&mutex_for_hook));
+        let before = seq_for_hook.load(Ordering::SeqCst);
+        let held = file_is_flocked(&mutex_for_hook);
+        let after = seq_for_hook.load(Ordering::SeqCst);
+        // Ignore a sample that overlapped the test's own `probe_thread` lock.
+        if before == after && before.is_multiple_of(2) {
+            write_probe.lock().unwrap().push(held);
+        }
     });
 
     let mut runtime = base_runtime(CaptureSink::default(), Some(waits.clone()));
@@ -324,10 +330,13 @@ fn waiter_reports_and_starts_discovery_outside_queue_mutex() {
     // independently must succeed promptly without stalling on diagnostics.
     let probe_lock = lock.clone();
     let (mutex_tx, mutex_rx) = mpsc::channel();
+    let seq_for_probe = Arc::clone(&probe_seq);
     let probe_thread = thread::spawn(move || {
         let q = Queue::open(&probe_lock).unwrap();
+        seq_for_probe.fetch_add(1, Ordering::SeqCst);
         let guard = q.lock().unwrap();
         drop(guard);
+        seq_for_probe.fetch_add(1, Ordering::SeqCst);
         let _ = mutex_tx.send(());
     });
     mutex_rx

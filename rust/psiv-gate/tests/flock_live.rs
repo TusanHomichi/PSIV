@@ -667,16 +667,47 @@ fn live_wrappers_cloexec_inheritable_hardlink_grandparent_and_queued_self() {
     drop(self_hold);
 }
 
+fn wait_for_unlock(path: &Path) {
+    let deadline = Instant::now() + TIMEOUT;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .unwrap();
+    loop {
+        match file.try_lock() {
+            Ok(()) => {
+                file.unlock().unwrap();
+                return;
+            }
+            Err(fs::TryLockError::WouldBlock) => {
+                assert!(
+                    Instant::now() < deadline,
+                    "orphan lock {} never released",
+                    path.display()
+                );
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(err) => panic!(
+                "failed to probe orphan lock release on {}: {err}",
+                path.display()
+            ),
+        }
+    }
+}
+
 #[test]
 fn live_orphaned_self_and_orphaned_parent_wrapper_are_detected() {
     let tmp = scratch_dir("flock-live-orphans");
-    let lock = tmp.path().join("heavy.lock");
-    File::create(&lock).unwrap();
+    let lock1 = tmp.path().join("orphan-self.lock");
+    File::create(&lock1).unwrap();
+    let lock2 = tmp.path().join("orphan-parent.lock");
+    File::create(&lock2).unwrap();
 
     // 1. Orphaned self: parent acquires flock on inheritable fd, spawns child, parent exits.
     let out1 = tmp.path().join("orphan-self.json");
     let status = helper_cmd("orphan_self_spawner")
-        .env(LOCK_ENV, &lock)
+        .env(LOCK_ENV, &lock1)
         .env(OUT_ENV, &out1)
         .status()
         .unwrap();
@@ -710,13 +741,14 @@ fn live_orphaned_self_and_orphaned_parent_wrapper_are_detected() {
         !all.iter().any(|h| h["pid"] == dead_parent),
         "held_locks must not duplicate dead original acquirer: {v1}"
     );
+    wait_for_unlock(&lock1);
 
     // 2. Orphaned parent wrapper: GP acquires inheritable lock, spawns P, GP exits,
     // P becomes orphaned and spawns grandchild C with O_CLOEXEC.
     // The global record may be hidden. The descriptor must identify P in either namespace.
     let out2 = tmp.path().join("orphan-parent.json");
     let status = helper_cmd("orphan_parent_spawner")
-        .env(LOCK_ENV, &lock)
+        .env(LOCK_ENV, &lock2)
         .env(OUT_ENV, &out2)
         .status()
         .unwrap();
@@ -737,6 +769,7 @@ fn live_orphaned_self_and_orphaned_parent_wrapper_are_detected() {
     assert_eq!(excl[0]["pid"], orphan_parent, "{v2}");
     assert_eq!(excl[0]["lock_pid"], v2["reported_acquirer"], "{v2}");
     assert_eq!(excl[0]["source"], "Fdinfo", "{v2}");
+    wait_for_unlock(&lock2);
 }
 
 #[test]
