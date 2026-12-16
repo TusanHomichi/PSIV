@@ -49,6 +49,15 @@ pub fn exit_leaks(text: &str) -> Vec<String> {
 /// error, not a clean run. Bytes that are not UTF-8 are replaced, never
 /// refused.
 pub fn logged_exit_leaks<P: AsRef<Path>>(logs: &[P]) -> io::Result<Vec<String>> {
+    logged_exit_leaks_with(logs, |path| fs::read(path))
+}
+
+/// Apply the same file selection and deduplication to logs read under the
+/// caller's cancellation policy. An interrupted read must return an error.
+pub fn logged_exit_leaks_with<P: AsRef<Path>>(
+    logs: &[P],
+    mut read: impl FnMut(&Path) -> io::Result<Vec<u8>>,
+) -> io::Result<Vec<String>> {
     let mut found: Vec<String> = Vec::new();
     for log in logs {
         let path = log.as_ref();
@@ -58,7 +67,7 @@ pub fn logged_exit_leaks<P: AsRef<Path>>(logs: &[P]) -> io::Result<Vec<String>> 
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error),
         }
-        let bytes = fs::read(path)?;
+        let bytes = read(path)?;
         for line in exit_leaks(&String::from_utf8_lossy(&bytes)) {
             if !found.contains(&line) {
                 found.push(line);

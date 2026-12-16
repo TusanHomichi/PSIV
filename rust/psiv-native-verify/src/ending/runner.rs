@@ -25,6 +25,7 @@ use std::time::{Duration, Instant, SystemTime};
 use psiv_oracle::host_binary::prepare_ending_verify_frame_dump;
 use serde_json::{Value, json};
 
+use super::bevy::{BevyHost, BevyLaunch, LiveEvidence};
 use super::{DEFAULT_NATIVE_TIMEOUT_SECS, EndingScene};
 use crate::certification::admission::{build_ending_frame_dump, host_config_for_repo};
 #[cfg(target_os = "linux")]
@@ -32,9 +33,7 @@ use crate::certification::display::CANCEL_TERMINATE_GRACE;
 use crate::certification::display::{DisplayMode, DisplayProvider, ModeDisplayProvider};
 use crate::certification::flags::CertifyFlags;
 use crate::certification::orchestrate::{RunRootGuard, reap_descendants};
-use crate::certification::provenance::{
-    GitProvenance, publish_cancellable, utc_stamp, write_json_atomic,
-};
+use crate::certification::provenance::{GitProvenance, utc_stamp};
 use crate::certification::runner::{
     CompareBackend, ExecutionError, ExitLeakBackend, TIMEOUT_EXIT_CODE,
     compare_capture_cancellable, regenerate_oracle_with_command_cancellable,
@@ -47,6 +46,7 @@ use crate::driver::{
 use crate::ending_shared::{Ending, Frame};
 use crate::godot::{GodotCommand, GodotCommandOptions, GodotExecutable, godot_command_for};
 use crate::run_root::{BuildProfile, RunRoot, RunRootOptions, create_run_root};
+use crate::scan::Scan;
 
 /// Typed failure surfaced by [`run_ending_scene`] and [`run_ending_with_plan`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +57,22 @@ pub enum EndingError {
     Runtime(String),
     /// Cooperative cancellation stopped the run and cleaned up descendants/resources.
     Interrupted(String),
+}
+
+// A stopped read carries no verdict about the files it could not finish.
+pub(super) fn scanned<T, E: fmt::Display>(
+    scan: Scan<'_>,
+    result: Result<T, E>,
+) -> Result<T, EndingError> {
+    scan.check().map_err(EndingError::Interrupted)?;
+    result.map_err(|error| EndingError::Runtime(error.to_string()))
+}
+
+fn execution_error(error: ExecutionError) -> EndingError {
+    match error {
+        ExecutionError::Interrupted(reason) => EndingError::Interrupted(reason),
+        other => EndingError::Runtime(other.to_string()),
+    }
 }
 
 impl fmt::Display for EndingError {
@@ -71,14 +87,19 @@ impl fmt::Display for EndingError {
 
 impl Error for EndingError {}
 
+#[derive(Debug, Clone)]
+pub(super) enum EndingHost {
+    Godot(GodotExecutable),
+    Bevy(BevyHost),
+}
+
 /// Execution configuration for [`run_ending_scene`] and [`run_ending_with_plan`].
 #[derive(Debug, Clone)]
 pub struct EndingRunConfig {
     /// Repository root containing the Ending drivers, `.godot-version`, oracle
     /// core/tapes, and verdict input files.
     pub repo_root: PathBuf,
-    /// Resolved, version-checked Godot executable.
-    pub godot: GodotExecutable,
+    host: EndingHost,
     /// Shared Xvfb and Godot capture flags from `tools/certify_flags.json`.
     pub flags: CertifyFlags,
     /// How the single native Godot launch acquires its X11 `DISPLAY`.
@@ -88,7 +109,7 @@ pub struct EndingRunConfig {
     pub oracle_host: Option<PathBuf>,
     /// Optional wall-clock timeout for oracle frame regeneration.
     pub oracle_timeout: Option<Duration>,
-    /// Wall-clock timeout for the native Godot scene run (default: 1200 s).
+    /// Wall-clock timeout for the native scene run (default: 1200 s).
     pub native_timeout: Duration,
     /// PNG comparison backend (`InProcess` `psiv_compare::compare` by default).
     pub compare: CompareBackend,
@@ -112,11 +133,25 @@ impl EndingRunConfig {
     /// Xvfb display mode, in-process comparison and exit-leak scanning.
     /// Callers supply any inherited environment explicitly.
     pub fn new(repo_root: impl Into<PathBuf>, godot: GodotExecutable) -> Result<Self, String> {
+        Self::with_host(repo_root, EndingHost::Godot(godot))
+    }
+
+    /// Use a prebuilt Bevy live-planes host and the checkout's runtime pack.
+    pub fn for_bevy(root: impl Into<PathBuf>, host: impl AsRef<Path>) -> Result<Self, String> {
+        let root = root.into();
+        let host = BevyHost::resolve(&root, Some(host.as_ref()), &BTreeMap::new())?;
+        Self::with_host(root, EndingHost::Bevy(host))
+    }
+
+    pub(super) fn with_host(
+        repo_root: impl Into<PathBuf>,
+        host: EndingHost,
+    ) -> Result<Self, String> {
         let flags = CertifyFlags::bundled()?;
         let display = DisplayMode::xvfb(&flags);
         Ok(Self {
             repo_root: repo_root.into(),
-            godot,
+            host,
             flags,
             display,
             oracle_host: None,
@@ -205,35 +240,9 @@ impl EndingRunConfig {
     }
 }
 
-/// Completed Ending verification outcome with its persisted artifacts.
-#[derive(Debug, Clone, PartialEq)]
-pub struct EndingOutcome {
-    pub receipt: Value,
-    pub receipt_path: PathBuf,
-    pub comparisons_path: PathBuf,
-}
+mod publication;
 
-fn interrupt_receipt(receipt: &mut Value, reason: String) {
-    receipt["pass"] = Value::Bool(false);
-    receipt["interrupted"] = Value::String(reason);
-}
-
-fn write_result(dir: &Path, receipt: &Value) -> Result<PathBuf, EndingError> {
-    let payload = pretty_json_line(receipt)?;
-    write_json_atomic(dir, "receipt.json", &payload).map_err(EndingError::Runtime)
-}
-
-impl EndingOutcome {
-    /// A stop during cleanup or CLI output still invalidates the verdict.
-    pub(super) fn interrupt(&mut self, reason: String) -> Result<(), EndingError> {
-        interrupt_receipt(&mut self.receipt, reason);
-        let dir = self
-            .receipt_path
-            .parent()
-            .ok_or_else(|| EndingError::Runtime("missing ending receipt directory".into()))?;
-        write_result(dir, &self.receipt).map(|_| ())
-    }
-}
+pub use publication::EndingOutcome;
 
 /// Default receipt directory `<root>/build/ending-<scene>/<YYYYmmddTHHMMSSZ>`
 #[must_use]
@@ -353,16 +362,10 @@ pub fn run_ending_with_plan<P: Frame>(
         return Err(EndingError::Interrupted(reason));
     }
 
-    let expected_inputs = ending
-        .input_identity(&config.repo_root)
-        .map_err(EndingError::Validation)?;
-    let driver_source = config.repo_root.join(ending.driver);
-    let driver_bytes = read_regular_driver(&driver_source).map_err(EndingError::Validation)?;
-    let driver_name = Path::new(ending.driver)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| EndingError::Validation(format!("invalid driver path {}", ending.driver)))?;
-
+    let scan = Scan::UntilStop(config.cancel.as_deref());
+    let expected_inputs = ending.input_identity(&config.repo_root, scan);
+    scan.check().map_err(EndingError::Interrupted)?;
+    let expected_inputs = expected_inputs.map_err(EndingError::Validation)?;
     let abs_receipt = std::path::absolute(receipt_dir).map_err(|error| {
         EndingError::Validation(format!(
             "cannot absolutize {}: {error}",
@@ -371,26 +374,19 @@ pub fn run_ending_with_plan<P: Frame>(
     })?;
     validate_receipt_dir_available(&abs_receipt).map_err(EndingError::Validation)?;
 
-    // Validate display configuration before creating directories or running oracle.
-    let mut display_provider =
-        ModeDisplayProvider::new(config.display.clone(), 1).map_err(|error| match error {
-            ExecutionError::Validation(msg) => EndingError::Validation(msg),
-            other => EndingError::Runtime(other.to_string()),
-        })?;
-    if let Some(flag) = &config.cancel {
-        display_provider = display_provider.with_cancel(Arc::clone(flag));
-    }
-
-    if let Some(reason) = interruption_reason(config.cancel.as_deref()) {
-        return Err(EndingError::Interrupted(reason));
-    }
-
-    fs::create_dir_all(&abs_receipt).map_err(|error| {
-        EndingError::Runtime(format!("cannot create {}: {error}", abs_receipt.display()))
-    })?;
+    let launch = match &config.host {
+        EndingHost::Godot(executable) => Launch::Godot(Box::new(GodotLaunch::prepare(
+            ending,
+            config,
+            executable,
+            &abs_receipt,
+        )?)),
+        EndingHost::Bevy(host) => {
+            Launch::Bevy(Box::new(BevyLaunch::prepare(host, &abs_receipt, scan)?))
+        }
+    };
+    let output = publication::Directory::pin(&abs_receipt)?;
     let started = Instant::now();
-    let driver_guard = FrozenDriverGuard::snapshot(&abs_receipt, driver_name, &driver_bytes)
-        .map_err(EndingError::Runtime)?;
 
     // Step 1: Regenerate oracle frames into <output>/oracle/ and verify pins
     // before creating a run root or starting Xvfb / Godot.
@@ -398,6 +394,19 @@ pub fn run_ending_with_plan<P: Frame>(
     fs::create_dir(&oracle_dir).map_err(|error| {
         EndingError::Runtime(format!("cannot create {}: {error}", oracle_dir.display()))
     })?;
+    let oracle_handle = same_file::Handle::from_path(&oracle_dir)
+        .map_err(|e| EndingError::Runtime(e.to_string()))?;
+    let check_oracle = || -> Result<(), EndingError> {
+        output.check()?;
+        if !fs::symlink_metadata(&oracle_dir).is_ok_and(|m| m.is_dir())
+            || !same_file::Handle::from_path(&oracle_dir).is_ok_and(|dir| dir == oracle_handle)
+        {
+            return Err(EndingError::Runtime(
+                "ending oracle directory changed".into(),
+            ));
+        }
+        scanned(scan, ending.check_oracle(&oracle_dir, scan))
+    };
     let oracle_log = abs_receipt.join("oracle.log");
     let oracle_result = match &config.oracle_host {
         Some(path) => {
@@ -452,179 +461,20 @@ pub fn run_ending_with_plan<P: Frame>(
             oracle_log.display()
         )));
     }
-    ending
-        .oracle_identity(&oracle_dir)
-        .map_err(EndingError::Runtime)?;
+    check_oracle()?;
 
     if let Some(reason) = interruption_reason(config.cancel.as_deref()) {
         return Err(EndingError::Interrupted(reason));
     }
 
-    // Step 2: Run the native Ending scene inside an isolated run root on its
-    // own display lease, cleaning up display, frozen driver, and run root on
-    // every exit path.
-    let run_root = create_run_root(
-        &abs_receipt.join("run-root"),
-        &RunRootOptions::new(&config.repo_root).with_profile(BuildProfile::Debug),
-    )
-    .map_err(|error| EndingError::Validation(error.to_string()))?;
-    let run_root_guard = RunRootGuard::new(&run_root);
-    let run_root_record = run_root.record.clone();
-
-    let saves = abs_receipt.join("saves");
-    fs::create_dir(&saves).map_err(|error| {
-        EndingError::Runtime(format!("cannot create {}: {error}", saves.display()))
-    })?;
-    let godot_log = abs_receipt.join("godot.log");
-    let native_log = abs_receipt.join("native.log");
-    let xvfb_log = abs_receipt.join("xvfb.log");
-
-    let mut display_lease = match display_provider.acquire(0, &xvfb_log) {
-        Ok(lease) => lease,
-        Err(ExecutionError::Interrupted(reason)) => {
-            reap_descendants();
-            driver_guard.remove_now();
-            let _ = run_root_guard.release_now();
-            return Err(EndingError::Interrupted(reason));
-        }
-        Err(ExecutionError::Validation(msg)) => {
-            reap_descendants();
-            driver_guard.remove_now();
-            let _ = run_root_guard.release_now();
-            return Err(EndingError::Validation(msg));
-        }
-        Err(error) => {
-            reap_descendants();
-            driver_guard.remove_now();
-            let _ = run_root_guard.release_now();
-            return Err(EndingError::Runtime(error.to_string()));
+    let (captures, mut evidence) = match launch {
+        Launch::Godot(launch) => launch.run(ending, config, &abs_receipt)?,
+        Launch::Bevy(launch) => {
+            let evidence = launch.run(ending, config)?;
+            (evidence.rows.clone(), Evidence::Bevy(evidence))
         }
     };
-
-    let env = match build_ending_env(
-        &config.inherited_env,
-        ending.output_env,
-        &abs_receipt,
-        &saves,
-        &run_root.pack(),
-        display_lease.display(),
-    ) {
-        Ok(env) => env,
-        Err(error) => {
-            drop(display_lease);
-            reap_descendants();
-            driver_guard.remove_now();
-            let _ = run_root_guard.release_now();
-            return Err(EndingError::Validation(error));
-        }
-    };
-    let godot_cmd = match build_ending_godot_command(
-        &run_root,
-        config.godot.clone(),
-        &config.flags,
-        &godot_log,
-        ending.quit_after,
-        driver_guard.script_path(),
-    ) {
-        Ok(cmd) => cmd,
-        Err(error) => {
-            drop(display_lease);
-            reap_descendants();
-            driver_guard.remove_now();
-            let _ = run_root_guard.release_now();
-            return Err(error);
-        }
-    };
-
-    // The oracle and the display helper have already run in this directory.
-    // Godot must be the first producer of every capture and its manifest.
-    for path in std::iter::once(abs_receipt.join("captures.json")).chain(
-        ending
-            .pairs
-            .iter()
-            .map(|p| abs_receipt.join(format!("{}.png", p.label()))),
-    ) {
-        match fs::symlink_metadata(&path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(EndingError::Runtime(format!(
-                    "cannot inspect {}: {error}",
-                    path.display()
-                )));
-            }
-            Ok(_) => {
-                return Err(EndingError::Runtime(format!(
-                    "native output already exists: {}",
-                    path.display()
-                )));
-            }
-        }
-    }
-
-    let exec_result = DriverRun {
-        root: &config.repo_root,
-        pdeathsig_self_exe: config.pdeathsig_self_exe.as_deref(),
-        cancel: config.cancel.as_deref(),
-        timeout: config.native_timeout,
-        timeout_grace: config.timeout_grace,
-        cancel_grace: config.cancel_grace,
-    }
-    .run(&godot_cmd, &env, &native_log, |_| {})
-    .map_err(EndingError::Runtime);
-
-    let exec_interrupted = exec_result
-        .as_ref()
-        .ok()
-        .and_then(|exec| exec.interrupted.clone())
-        .or_else(|| interruption_reason(config.cancel.as_deref()));
-
-    #[cfg(target_os = "linux")]
-    if exec_interrupted.is_some() {
-        display_lease.cap_terminate_timeout(CANCEL_TERMINATE_GRACE);
-    }
-    drop(display_lease);
-    reap_descendants();
-    driver_guard.remove_now();
-
-    if let Some(reason) = exec_interrupted {
-        let _ = run_root_guard.release_now();
-        return Err(EndingError::Interrupted(reason));
-    }
-
-    run_root_guard
-        .release_now()
-        .map_err(|error| EndingError::Runtime(format!("cannot release run root: {error}")))?;
-
-    let exec = exec_result?;
-    if exec.status.is_none() {
-        return Err(EndingError::Runtime(format!(
-            "exit {TIMEOUT_EXIT_CODE} (timed out after {} s): {}",
-            config.native_timeout.as_secs(),
-            native_log.display()
-        )));
-    }
-    if exec.exit_code() != 0 {
-        return Err(EndingError::Runtime(format!(
-            "exit {}: {}",
-            exec.exit_code(),
-            native_log.display()
-        )));
-    }
-
-    // Step 3: Exit-leak scan, observation contract, pinned PNG comparisons,
-    // negative control, atomic comparisons.json and receipt.json publication.
-    let leaks = scan_exit_leaks_cancellable(
-        &config.exit_leaks,
-        &native_log,
-        &godot_log,
-        config.cancel.as_deref(),
-    )
-    .map_err(|error| EndingError::Runtime(error.to_string()))?;
-
-    require_regular_file(&abs_receipt.join("captures.json"), "captures.json")?;
-    let captures = ending
-        .observations(&abs_receipt)
-        .map_err(EndingError::Runtime)?;
+    check_oracle()?;
     let capture_rows = captures
         .as_array()
         .ok_or_else(|| EndingError::Runtime("captures.json must be an array".to_owned()))?;
@@ -643,7 +493,7 @@ pub fn run_ending_with_plan<P: Frame>(
             Some(region),
             config.cancel.as_deref(),
         )
-        .map_err(|error| EndingError::Runtime(error.to_string()))?;
+        .map_err(execution_error)?;
         compared_digests.push(cmp.capture_sha256);
         comparisons.push(json!({
             "label": native["label"],
@@ -670,7 +520,7 @@ pub fn run_ending_with_plan<P: Frame>(
         Some(region),
         config.cancel.as_deref(),
     )
-    .map_err(|error| EndingError::Runtime(error.to_string()))?;
+    .map_err(execution_error)?;
 
     let elapsed_s = round_hundredths(started.elapsed());
     let abs_receipt_str =
@@ -679,11 +529,7 @@ pub fn run_ending_with_plan<P: Frame>(
         path_utf8(&config.repo_root, "source root").map_err(EndingError::Runtime)?;
     let git_json = serde_json::to_value(&provenance)
         .map_err(|error| EndingError::Runtime(format!("cannot encode git provenance: {error}")))?;
-    let run_root_json = run_root_record
-        .to_json()
-        .map_err(|error| EndingError::Runtime(format!("cannot encode run_root record: {error}")))?;
-
-    let request = json!({
+    let mut request = json!({
         "operation": format!("ending-{}", ending.kind),
         "directory": abs_receipt_str,
         "root": repo_root_str,
@@ -692,22 +538,39 @@ pub fn run_ending_with_plan<P: Frame>(
             "rmse": control_cmp.rmse,
             "comparison": control_cmp.report,
         },
-        "exit_leaks": leaks,
         "metadata": {
             "git": git_json,
-            "run_root": run_root_json,
             "elapsed_s": elapsed_s,
         },
     });
     if let Some(reason) = interruption_reason(config.cancel.as_deref()) {
         return Err(EndingError::Interrupted(reason));
     }
-    let comparisons_payload = pretty_json_line(&request)?;
-    let comparisons_path =
-        write_json_atomic(&abs_receipt, "comparisons.json", &comparisons_payload)
-            .map_err(EndingError::Runtime)?;
+    // A comparison helper may have left descendants or changed a file.
+    reap_descendants();
+    check_oracle()?;
+    match &evidence {
+        Evidence::Godot { run_root, leaks } => {
+            request["exit_leaks"] = json!(leaks);
+            request["metadata"]["run_root"] = run_root.clone();
+        }
+        Evidence::Bevy(live) => {
+            live.recheck(ending, &compared_digests)?;
+            request["backend"] = json!("bevy");
+            request["metadata"]["bevy"] = live.provenance.clone();
+        }
+    }
+    let comparisons_path = output.write_comparisons(&request)?;
 
-    let mut receipt = ending.verify(&request).map_err(EndingError::Runtime)?;
+    let receipt = scanned(
+        scan,
+        match &evidence {
+            Evidence::Godot { .. } => ending.verify_godot(&request, scan),
+            Evidence::Bevy(live) => {
+                ending.verify_bevy(&request, &captures, live.provenance.clone(), scan)
+            }
+        },
+    )?;
 
     if receipt["inputs"] != expected_inputs {
         return Err(EndingError::Runtime(
@@ -732,21 +595,277 @@ pub fn run_ending_with_plan<P: Frame>(
         ));
     }
 
-    let receipt_path = publish_cancellable(
-        &mut receipt,
-        || interruption_reason(config.cancel.as_deref()),
-        interrupt_receipt,
-        |report| write_result(&abs_receipt, report),
-    )?;
-    if let Some(reason) = receipt["interrupted"].as_str() {
-        return Err(EndingError::Interrupted(reason.to_owned()));
+    let owner = match &mut evidence {
+        Evidence::Bevy(live) => Some(&mut live.launch),
+        Evidence::Godot { .. } => None,
+    };
+    output.publish(receipt, comparisons_path, config.cancel.as_deref(), owner)
+}
+
+enum Launch<'a> {
+    Godot(Box<GodotLaunch<'a>>),
+    Bevy(Box<BevyLaunch<'a>>),
+}
+
+enum Evidence<'a> {
+    Godot { run_root: Value, leaks: Vec<String> },
+    Bevy(Box<LiveEvidence<'a>>),
+}
+
+impl EndingRunConfig {
+    pub(super) fn driver(&self) -> DriverRun<'_> {
+        DriverRun {
+            root: &self.repo_root,
+            pdeathsig_self_exe: self.pdeathsig_self_exe.as_deref(),
+            cancel: self.cancel.as_deref(),
+            timeout: self.native_timeout,
+            timeout_grace: self.timeout_grace,
+            cancel_grace: self.cancel_grace,
+        }
     }
 
-    Ok(EndingOutcome {
-        receipt,
-        receipt_path,
-        comparisons_path,
-    })
+    pub(super) fn check_exit(
+        &self,
+        exec: &crate::driver::DriverResult,
+        native_log: &Path,
+    ) -> Result<(), EndingError> {
+        if exec.status.is_none() {
+            return Err(EndingError::Runtime(format!(
+                "exit {TIMEOUT_EXIT_CODE} (timed out after {} s): {}",
+                self.native_timeout.as_secs(),
+                native_log.display()
+            )));
+        }
+        if exec.exit_code() != 0 {
+            return Err(EndingError::Runtime(format!(
+                "exit {}: {}",
+                exec.exit_code(),
+                native_log.display()
+            )));
+        }
+
+        Ok(())
+    }
+}
+
+pub(super) fn require_fresh_outputs<P: Frame>(
+    ending: &Ending<'_, P>,
+    abs_receipt: &Path,
+) -> Result<(), EndingError> {
+    // The oracle and the display helper have already run in this directory.
+    // The selected host must be the first producer of every native capture.
+    for path in std::iter::once(abs_receipt.join("captures.json")).chain(
+        ending
+            .pairs
+            .iter()
+            .map(|p| abs_receipt.join(format!("{}.png", p.label()))),
+    ) {
+        match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(EndingError::Runtime(format!(
+                    "cannot inspect {}: {error}",
+                    path.display()
+                )));
+            }
+            Ok(_) => {
+                return Err(EndingError::Runtime(format!(
+                    "native output already exists: {}",
+                    path.display()
+                )));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+struct GodotLaunch<'a> {
+    executable: &'a GodotExecutable,
+    display_provider: ModeDisplayProvider,
+    driver_guard: FrozenDriverGuard,
+}
+
+impl<'a> GodotLaunch<'a> {
+    fn prepare<P: Frame>(
+        ending: &Ending<'_, P>,
+        config: &EndingRunConfig,
+        executable: &'a GodotExecutable,
+        abs_receipt: &Path,
+    ) -> Result<Self, EndingError> {
+        let driver_source = config.repo_root.join(ending.driver);
+        let driver_bytes = read_regular_driver(&driver_source).map_err(EndingError::Validation)?;
+        let driver_name = Path::new(ending.driver)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| {
+                EndingError::Validation(format!("invalid driver path {}", ending.driver))
+            })?;
+
+        // Validate display configuration before creating directories or running oracle.
+        let mut display_provider =
+            ModeDisplayProvider::new(config.display.clone(), 1).map_err(|error| match error {
+                ExecutionError::Validation(msg) => EndingError::Validation(msg),
+                other => EndingError::Runtime(other.to_string()),
+            })?;
+        if let Some(flag) = &config.cancel {
+            display_provider = display_provider.with_cancel(Arc::clone(flag));
+        }
+
+        if let Some(reason) = interruption_reason(config.cancel.as_deref()) {
+            return Err(EndingError::Interrupted(reason));
+        }
+
+        fs::create_dir_all(abs_receipt).map_err(|error| {
+            EndingError::Runtime(format!("cannot create {}: {error}", abs_receipt.display()))
+        })?;
+        let driver_guard = FrozenDriverGuard::snapshot(abs_receipt, driver_name, &driver_bytes)
+            .map_err(EndingError::Runtime)?;
+
+        Ok(Self {
+            executable,
+            display_provider,
+            driver_guard,
+        })
+    }
+
+    fn run<P: Frame>(
+        self,
+        ending: &Ending<'_, P>,
+        config: &EndingRunConfig,
+        abs_receipt: &Path,
+    ) -> Result<(Value, Evidence<'a>), EndingError> {
+        let Self {
+            mut display_provider,
+            driver_guard,
+            ..
+        } = self;
+        // Step 2: Run the native Ending scene inside an isolated run root on its
+        // own display lease, cleaning up display, frozen driver, and run root on
+        // every exit path.
+        let run_root = create_run_root(
+            &abs_receipt.join("run-root"),
+            &RunRootOptions::new(&config.repo_root).with_profile(BuildProfile::Debug),
+        )
+        .map_err(|error| EndingError::Validation(error.to_string()))?;
+        let run_root_guard = RunRootGuard::new(&run_root);
+        let run_root_record = run_root.record.clone();
+
+        let saves = abs_receipt.join("saves");
+        fs::create_dir(&saves).map_err(|error| {
+            EndingError::Runtime(format!("cannot create {}: {error}", saves.display()))
+        })?;
+        let godot_log = abs_receipt.join("godot.log");
+        let native_log = abs_receipt.join("native.log");
+        let xvfb_log = abs_receipt.join("xvfb.log");
+
+        let mut display_lease = match display_provider.acquire(0, &xvfb_log) {
+            Ok(lease) => lease,
+            Err(ExecutionError::Interrupted(reason)) => {
+                reap_descendants();
+                driver_guard.remove_now();
+                let _ = run_root_guard.release_now();
+                return Err(EndingError::Interrupted(reason));
+            }
+            Err(ExecutionError::Validation(msg)) => {
+                reap_descendants();
+                driver_guard.remove_now();
+                let _ = run_root_guard.release_now();
+                return Err(EndingError::Validation(msg));
+            }
+            Err(error) => {
+                reap_descendants();
+                driver_guard.remove_now();
+                let _ = run_root_guard.release_now();
+                return Err(EndingError::Runtime(error.to_string()));
+            }
+        };
+
+        let env = match build_ending_env(
+            &config.inherited_env,
+            ending.output_env,
+            abs_receipt,
+            &saves,
+            &run_root.pack(),
+            display_lease.display(),
+        ) {
+            Ok(env) => env,
+            Err(error) => {
+                drop(display_lease);
+                reap_descendants();
+                driver_guard.remove_now();
+                let _ = run_root_guard.release_now();
+                return Err(EndingError::Validation(error));
+            }
+        };
+        let godot_cmd = match build_ending_godot_command(
+            &run_root,
+            self.executable.clone(),
+            &config.flags,
+            &godot_log,
+            ending.quit_after,
+            driver_guard.script_path(),
+        ) {
+            Ok(cmd) => cmd,
+            Err(error) => {
+                drop(display_lease);
+                reap_descendants();
+                driver_guard.remove_now();
+                let _ = run_root_guard.release_now();
+                return Err(error);
+            }
+        };
+
+        require_fresh_outputs(ending, abs_receipt)?;
+
+        let exec_result = config
+            .driver()
+            .run(&godot_cmd, &env, &native_log, |_| {})
+            .map_err(EndingError::Runtime);
+
+        let exec_interrupted = exec_result
+            .as_ref()
+            .ok()
+            .and_then(|exec| exec.interrupted.clone())
+            .or_else(|| interruption_reason(config.cancel.as_deref()));
+
+        #[cfg(target_os = "linux")]
+        if exec_interrupted.is_some() {
+            display_lease.cap_terminate_timeout(CANCEL_TERMINATE_GRACE);
+        }
+        drop(display_lease);
+        reap_descendants();
+        driver_guard.remove_now();
+
+        if let Some(reason) = exec_interrupted {
+            let _ = run_root_guard.release_now();
+            return Err(EndingError::Interrupted(reason));
+        }
+
+        run_root_guard
+            .release_now()
+            .map_err(|error| EndingError::Runtime(format!("cannot release run root: {error}")))?;
+
+        let exec = exec_result?;
+        config.check_exit(&exec, &native_log)?;
+
+        // Only the Godot driver has an exit-leak log.
+        let leaks = scan_exit_leaks_cancellable(
+            &config.exit_leaks,
+            &native_log,
+            &godot_log,
+            config.cancel.as_deref(),
+        )
+        .map_err(execution_error)?;
+
+        require_regular_file(&abs_receipt.join("captures.json"), "captures.json")?;
+        let scan = Scan::UntilStop(config.cancel.as_deref());
+        let captures = scanned(scan, ending.read_observations(abs_receipt, scan))?;
+        let run_root = run_root_record.to_json().map_err(|error| {
+            EndingError::Runtime(format!("cannot encode run_root record: {error}"))
+        })?;
+        Ok((captures, Evidence::Godot { run_root, leaks }))
+    }
 }
 
 fn require_regular_file(path: &Path, label: &str) -> Result<(), EndingError> {

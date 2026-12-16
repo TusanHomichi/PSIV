@@ -8,6 +8,7 @@ use std::fmt;
 
 use serde_json::Value;
 
+mod bevy;
 pub mod cli;
 pub mod orchestrate;
 pub mod runner;

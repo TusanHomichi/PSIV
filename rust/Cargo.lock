@@ -1095,6 +1095,7 @@ dependencies = [
 name = "psiv-native-verify"
 version = "0.1.0"
 dependencies = [
+ "kit-diag",
  "kit-oracle",
  "psiv-compare",
  "psiv-core",

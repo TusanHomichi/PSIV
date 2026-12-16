@@ -23,6 +23,75 @@ pub(crate) fn open_input(path: &Path) -> io::Result<File> {
     options.read(true).open(path)
 }
 
+/// Require an unaliased file before decoding or comparing an artifact.
+pub(crate) fn require_regular_non_symlink_file(
+    path: &Path,
+    label: &str,
+) -> Result<fs::Metadata, String> {
+    let meta = fs::symlink_metadata(path)
+        .map_err(|error| format!("missing or unreadable {label} {}: {error}", path.display()))?;
+    if meta.file_type().is_symlink() {
+        return Err(format!("refusing symlink {label}: {}", path.display()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return Err(format!("{label} must have one link: {}", path.display()));
+        }
+    }
+    if !meta.is_file() {
+        return Err(format!("{label} is not a regular file: {}", path.display()));
+    }
+    Ok(meta)
+}
+
+/// Read an independent output from a producer, without following an alias.
+pub(crate) fn read_artifact(path: &Path, label: &str) -> Result<Vec<u8>, String> {
+    crate::scan::Scan::Complete.read_artifact(path, label)
+}
+
+impl crate::scan::Scan<'_> {
+    fn open_artifact(self, path: &Path, label: &str) -> Result<File, String> {
+        self.check()?;
+        let expected = require_regular_non_symlink_file(path, label)?;
+        let io_error = |error| format!("cannot read {label} {}: {error}", path.display());
+        // The host can still have live descendants at the first validation.
+        // Open nonblocking and check this handle before reading a single byte.
+        let file = open_input(path).map_err(io_error)?;
+        let opened = file.metadata().map_err(io_error)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if opened.nlink() != 1
+                || (expected.dev(), expected.ino()) != (opened.dev(), opened.ino())
+            {
+                return Err(format!("{label} changed while opening {}", path.display()));
+            }
+        }
+        if !opened.is_file() || opened.len() != expected.len() {
+            return Err(format!("{label} changed while opening {}", path.display()));
+        }
+        Ok(file)
+    }
+
+    pub(crate) fn sha256_artifact(self, path: &Path, label: &str) -> Result<String, String> {
+        let file = self.open_artifact(path, label)?;
+        kit_oracle::sha256_reader(self.reader(file))
+            .map_err(|error| format!("cannot hash {label} {}: {error}", path.display()))
+    }
+
+    pub(crate) fn read_artifact(self, path: &Path, label: &str) -> Result<Vec<u8>, String> {
+        use std::io::Read;
+        let file = self.open_artifact(path, label)?;
+        let mut bytes = Vec::new();
+        self.reader(file)
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("cannot read {label} {}: {error}", path.display()))?;
+        Ok(bytes)
+    }
+}
+
 /// Read from the same regular handle we checked, including after an
 /// external tool has been allowed to observe or change the file path.
 pub(crate) fn read_regular_input(path: &Path) -> io::Result<Vec<u8>> {

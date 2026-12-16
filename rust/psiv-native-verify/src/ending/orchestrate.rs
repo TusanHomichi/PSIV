@@ -12,7 +12,6 @@
 //! `psiv_oracle::host_binary::prepare_ending_verify_frame_dump`.
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -24,9 +23,9 @@ use crate::certification::admission::{
     resolve_repo_root, resolve_tool, run_admitted_extension_build, run_admitted_godot_handoff,
     verifier_path,
 };
+use crate::certification::bevy::{self, CaptureBackendKind};
 use crate::certification::cli::OracleOption;
 use crate::certification::display::DisplayMode;
-use crate::certification::flags::CertifyFlags;
 use crate::certification::orchestrate::{
     HandoffMode, capture_environment, format_stop_signal, install_supervision, reap_descendants,
     signal_exit_code, stopped_signal,
@@ -37,7 +36,9 @@ use crate::driver::{read_regular_driver, validate_receipt_dir_available};
 use crate::godot::{GodotEnv, VERSION_FILE, resolve};
 
 use super::EndingScene;
+use super::bevy::BevyHost;
 use super::cli::{ENDING_USAGE, EndingAction, EndingArgs, parse_ending_args};
+use super::runner::EndingHost;
 use super::runner::{EndingError, EndingRunConfig, default_receipt_dir, run_ending_scene};
 
 const EXIT_OK: u8 = 0;
@@ -76,7 +77,7 @@ fn validate_optional_backends(
         None => OracleOption::Auto,
     };
     let oracle_host = resolve_explicit_oracle_host(&oracle_option, env)?;
-    let xvfb_bin = if args.display.is_none() {
+    let xvfb_bin = if args.backend == CaptureBackendKind::Godot && args.display.is_none() {
         Some(resolve_tool(
             args.xvfb_bin.as_deref(),
             "Xvfb",
@@ -94,13 +95,30 @@ fn validate_optional_backends(
     })
 }
 
-fn preflight_inputs(args: &EndingArgs, root: &Path) -> Result<(), String> {
+fn resolve_host(
+    args: &EndingArgs,
+    root: &Path,
+    env: &BTreeMap<String, String>,
+) -> Result<EndingHost, String> {
     args.validate_options()?;
-    let _ = read_regular_driver(&root.join(args.scene.driver()))?;
     if let Some(receipt_dir) = args.receipt_dir.as_deref() {
         validate_receipt_dir_available(receipt_dir)?;
     }
-    Ok(())
+    match args.backend {
+        CaptureBackendKind::Godot => {
+            read_regular_driver(&root.join(args.scene.driver()))?;
+            resolve(&GodotEnv::from_process(), &root.join(VERSION_FILE))
+                .map(EndingHost::Godot)
+                .map_err(|error| error.to_string())
+        }
+        CaptureBackendKind::Bevy => {
+            let host = BevyHost::resolve(root, args.bevy_host.as_deref(), env)?;
+            if let Some(dir) = &args.receipt_dir {
+                bevy::check_destination(dir, &host.pack).map_err(|error| error.to_string())?;
+            }
+            Ok(EndingHost::Bevy(host))
+        }
+    }
 }
 
 fn run_outer(args: &EndingArgs, handoff: HandoffMode) -> u8 {
@@ -126,16 +144,16 @@ fn run_outer(args: &EndingArgs, handoff: HandoffMode) -> u8 {
         Err(error) => return refuse(scene, &error),
     };
 
-    // Preflight arguments, inputs, Godot, and tool overrides before running any
-    // build or acquiring any heavy-lock slot so refusals exit 2 cleanly.
-    if let Err(error) = preflight_inputs(&args, &root) {
-        return refuse(scene, &error);
+    // Pin caller-relative paths before the worker changes directories.
+    let mut extra_env = Vec::new();
+    match resolve_host(&args, &root, &env) {
+        Ok(EndingHost::Godot(godot)) => extra_env.push((
+            crate::godot::ENV.to_owned(),
+            godot.path().as_os_str().to_owned(),
+        )),
+        Ok(EndingHost::Bevy(host)) => args.bevy_host = Some(host.program),
+        Err(error) => return refuse(scene, &error),
     }
-    let godot_env = GodotEnv::from_process();
-    let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
-        Ok(godot) => godot,
-        Err(error) => return refuse(scene, &error.to_string()),
-    };
     if let Err(error) = validate_optional_backends(&args, &env) {
         return refuse(scene, &error);
     }
@@ -148,7 +166,8 @@ fn run_outer(args: &EndingArgs, handoff: HandoffMode) -> u8 {
     if let GateAdmission::External(path) = &gate {
         args.gate_bin = Some(path.clone());
     }
-    let cargo_bin: Option<PathBuf> = if !args.no_build {
+    let cargo_bin: Option<PathBuf> = if args.backend == CaptureBackendKind::Godot && !args.no_build
+    {
         let manifest = root.join("rust/Cargo.toml");
         if !manifest.is_file() {
             return refuse(
@@ -196,8 +215,14 @@ fn run_outer(args: &EndingArgs, handoff: HandoffMode) -> u8 {
     if let Some(sig) = stopped_signal() {
         return signal_exit_code(sig);
     }
-    let destination = match ReceiptDirectory::select(&mut args.receipt_dir, || {
-        default_receipt_dir(&root, scene, SystemTime::now())
+    let destination = match ReceiptDirectory::try_select(&mut args.receipt_dir, || {
+        let path = default_receipt_dir(&root, scene, SystemTime::now());
+        match args.backend {
+            CaptureBackendKind::Godot => Ok(path),
+            CaptureBackendKind::Bevy => {
+                bevy::default_destination(&root, &bevy::resolve_runtime_pack(&root)?, &path)
+            }
+        }
     }) {
         Ok(destination) => destination,
         Err(error) => return refuse(scene, &error),
@@ -205,10 +230,6 @@ fn run_outer(args: &EndingArgs, handoff: HandoffMode) -> u8 {
     let receipt_path = destination.file("receipt.json");
     let worker_receipt = WorkerReceipt::new(receipt_path, |report| report["pass"] == true);
     let inner_args = args.to_internal_args(&root);
-    let mut extra_env: Vec<(String, OsString)> = vec![(
-        crate::godot::ENV.to_owned(),
-        godot.path().as_os_str().to_owned(),
-    )];
     if let Some(raw_host) = env.get(ORACLE_HOST_ENV).filter(|v| !v.trim().is_empty()) {
         let host_path = Path::new(raw_host.trim());
         if !host_path.is_absolute()
@@ -267,10 +288,9 @@ fn run_locked_ending(args: &EndingArgs) -> u8 {
     {
         return stopped_signal().map_or_else(|| refuse(scene, &error), signal_exit_code);
     }
-    let godot_env = GodotEnv::from_process();
-    let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
-        Ok(godot) => godot,
-        Err(error) => return refuse(scene, &error.to_string()),
+    let host = match resolve_host(args, &root, &env) {
+        Ok(host) => host,
+        Err(error) => return refuse(scene, &error),
     };
     let backends = match validate_optional_backends(args, &env) {
         Ok(backends) => backends,
@@ -285,25 +305,31 @@ fn run_locked_ending(args: &EndingArgs) -> u8 {
             );
         }
     };
-    let flags = match CertifyFlags::bundled() {
-        Ok(flags) => flags,
+    let mut config = match EndingRunConfig::with_host(&root, host) {
+        Ok(cfg) => cfg,
         Err(error) => return refuse(scene, &error),
     };
+    if args.backend == CaptureBackendKind::Godot {
+        let display = if let Some(display) = &args.display {
+            DisplayMode::configured(display.clone())
+        } else {
+            let Some(xvfb_path) = backends.xvfb_bin else {
+                return refuse(scene, "missing Xvfb executable");
+            };
+            DisplayMode::xvfb_with(build_xvfb_config_with_trampoline(
+                &config.flags,
+                &xvfb_path,
+                &self_exe,
+            ))
+        };
+        config = config
+            .with_display(display)
+            .with_exit_leaks(backends.exit_leaks);
+    }
     if let Some(sig) = stopped_signal() {
         reap_descendants();
         return signal_exit_code(sig);
     }
-
-    let display_mode = if let Some(display) = &args.display {
-        DisplayMode::configured(display.clone())
-    } else {
-        let Some(xvfb_path) = backends.xvfb_bin else {
-            return refuse(scene, "missing Xvfb executable");
-        };
-        DisplayMode::xvfb_with(build_xvfb_config_with_trampoline(
-            &flags, &xvfb_path, &self_exe,
-        ))
-    };
 
     let provenance = collect_git_provenance(&root);
     let receipt_dir = args
@@ -311,17 +337,11 @@ fn run_locked_ending(args: &EndingArgs) -> u8 {
         .clone()
         .unwrap_or_else(|| default_receipt_dir(&root, scene, SystemTime::now()));
 
-    let mut config = match EndingRunConfig::new(&root, godot) {
-        Ok(cfg) => cfg,
-        Err(error) => return refuse(scene, &error),
-    }
-    .with_flags(flags)
-    .with_display(display_mode)
-    .with_native_timeout(Duration::from_secs(args.native_timeout_secs))
-    .with_compare(backends.compare)
-    .with_exit_leaks(backends.exit_leaks)
-    .with_inherited_env(env)
-    .with_pdeathsig_self_exe(&self_exe);
+    config = config
+        .with_native_timeout(Duration::from_secs(args.native_timeout_secs))
+        .with_compare(backends.compare)
+        .with_inherited_env(env)
+        .with_pdeathsig_self_exe(&self_exe);
     if let Some(host) = backends.oracle_host {
         config = config.with_oracle_host(host);
     }

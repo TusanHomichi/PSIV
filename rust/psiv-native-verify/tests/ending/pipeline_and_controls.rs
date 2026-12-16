@@ -5,6 +5,9 @@
 //! Exercises driver failure, receipt integrity and phase-specific controls
 //! for both scenes through the shared Rust runner.
 
+#[cfg(target_os = "linux")]
+mod exit_leaks_cancel;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -647,15 +650,31 @@ fn negative_controls_fail_closed_for_rmse_control_leaks_tampering_timeout_and_sy
         assert!(!receipt_dir.join("receipt.json").exists());
     }
 
-    // 4. Oracle frame tampered mid-Godot fails pinned re-check inside compare_capture.
-    {
-        let fixture = EndingFixture::new("ending-neg-oracle-tamper");
+    // 4. Recheck both the oracle frames and the directory that owns the reports.
+    // Moving the subdirectories back leaves the original oracle handle valid.
+    for (name, tamper, expected) in [
+        (
+            "oracle-tamper",
+            "printf 'tampered' > \"$out_dir/oracle/frame_42525.png\"\n",
+            "hash",
+        ),
+        (
+            "changed-output",
+            r#"
+mv "$out_dir" "$out_dir.moved"
+mkdir "$out_dir"
+mv "$out_dir.moved"/* "$out_dir/"
+printf 'unrelated' > "$out_dir/comparisons.json"
+"#,
+            "ending receipt directory changed",
+        ),
+    ] {
+        let fixture = EndingFixture::new(&format!("ending-neg-{name}"));
         let pairs = synthetic_staff_pairs();
         let plan = synthetic_staff_plan(&pairs);
         let captures = synthetic_staff_captures(&pairs);
         let png_fixtures = write_oracle_and_capture_fixtures(&fixture.checkout.dir, &pairs);
         let fake_oracle = setup_fake_oracle_copying(&fixture.checkout.dir, &png_fixtures);
-        let tamper = "printf 'tampered' > \"$out_dir/oracle/frame_42525.png\"\n";
         let fake_godot = setup_fake_ending_godot(
             &fixture.checkout.dir,
             "godot-tamper",
@@ -685,9 +704,16 @@ fn negative_controls_fail_closed_for_rmse_control_leaks_tampering_timeout_and_sy
         )
         .unwrap_err();
         assert!(
-            matches!(err, EndingError::Runtime(ref m) if m.contains("hash")),
-            "{err}"
+            matches!(err, EndingError::Runtime(ref m) if m.contains(expected)),
+            "{name}: {err}"
         );
+        if name == "changed-output" {
+            assert_eq!(
+                fs::read_to_string(receipt_dir.join("comparisons.json")).unwrap(),
+                "unrelated",
+                "a substituted output directory must never receive the comparisons"
+            );
+        }
         assert!(!receipt_dir.join("receipt.json").exists());
     }
 

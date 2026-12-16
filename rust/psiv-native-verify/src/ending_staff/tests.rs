@@ -6,6 +6,7 @@ use crate::ending_shared::test_contract::{
     assert_bridge_contract, assert_comparisons_contract, assert_negative_control_contract,
     assert_observations_contract,
 };
+use crate::scan::Scan;
 use crate::sha256;
 
 fn captures() -> Value {
@@ -65,11 +66,14 @@ fn oracle_identity_rejects_changed_or_missing_bytes() {
     let path = directory.join("frame.png");
     std::fs::write(&path, b"synthetic frame").unwrap();
     let digest = sha256(b"synthetic frame");
-    assert!(pinned(&path, &digest).is_ok());
+    assert!(pinned(&path, &digest, Scan::Complete).is_ok());
+    let cancelled = std::sync::atomic::AtomicBool::new(true);
+    let stopped = Scan::UntilStop(Some(&cancelled));
+    assert_eq!(pinned(&path, &digest, stopped), stopped.check());
     std::fs::write(&path, b"changed frame").unwrap();
-    assert!(pinned(&path, &digest).is_err());
+    assert!(pinned(&path, &digest, Scan::Complete).is_err());
     std::fs::remove_file(&path).unwrap();
-    assert!(pinned(&path, &digest).is_err());
+    assert!(pinned(&path, &digest, Scan::Complete).is_err());
 }
 
 #[test]

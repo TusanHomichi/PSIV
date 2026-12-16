@@ -26,8 +26,8 @@ use inputs::{
     resolve_runtime_pack,
 };
 
-const EVENT_TICK: u64 = 30;
-const MAX_TICKS: u64 = 62_000;
+use psiv_data::capture::DEFAULT_EVENT_FRAME as EVENT_TICK;
+use psiv_data::ending::CREDITS_DEADLINE as MAX_TICKS;
 
 struct Plan {
     region: Region,

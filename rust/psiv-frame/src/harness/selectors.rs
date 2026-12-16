@@ -17,8 +17,7 @@ pub const BATTLE_ARGUMENT: &str = "--psiv-debug-battle=";
 /// Command-line prefix selecting a visible save slot (`1..=3`).
 pub const LOAD_SLOT_ARGUMENT: &str = "--psiv-load-slot=";
 
-/// Minimum and default tick for `PSIV_DEBUG_EVENT_FRAME`.
-pub const DEFAULT_EVENT_FRAME: u64 = 30;
+pub use psiv_data::capture::DEFAULT_EVENT_FRAME;
 
 /// Default capture tick for `PSIV_DEBUG_SHOT_FRAME`.
 pub const DEFAULT_SINGLE_SHOT_FRAME: u64 = 180;
