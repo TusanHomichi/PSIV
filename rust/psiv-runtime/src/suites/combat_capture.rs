@@ -1,4 +1,4 @@
-//! Ordinary button edges for the four save-backed command captures.
+//! Ordinary button edges for save-backed command captures.
 //! The fixture supplies the initial party. After the tick-30 battle hook,
 //! only Session::frame can change it. Export exactly the tested button tape.
 
@@ -106,15 +106,20 @@ impl Round {
         (session, recording)
     }
 
-    fn begin(runtime: &Runtime) -> Self {
+    fn enter(runtime: &Runtime, formation: u16) -> Self {
         let (mut session, recording) = Self::at_hook(runtime, false);
-        let view = session.debug_battle(0x8a).view.unwrap();
+        let view = session.debug_battle(formation).view.unwrap();
         let mut round = Self {
             session,
             view,
             recording,
         };
         round.step(Pad::NEUTRAL);
+        round
+    }
+
+    fn begin(runtime: &Runtime) -> Self {
+        let mut round = Self::enter(runtime, 0x8a);
         round.wait_for_top();
         round.tap(Button::Speak);
         round.menu(1, MenuPage::Actions);
@@ -398,4 +403,136 @@ pub(super) fn item_commands(runtime: &Runtime) {
     assert!(list.entries.iter().all(|entry| entry.enabled));
     r.recording.mark("remaining");
     r.export("PSIV_ITEM_SMOKE_SAVE_DIR");
+}
+
+fn enemy_button(view: &BattleView, attack: bool) -> Option<Button> {
+    if !view.ready {
+        // This includes the item-drop prompt after a win, even when the
+        // displayed text contains neither the victory nor level-up message.
+        return view
+            .current
+            .is_some_and(|beat| beat.waits_for_confirm)
+            .then_some(Button::Speak);
+    }
+    match &view.menu {
+        // This observer samples the cursor even during window growth.
+        // Let the battle ignore early edges. Skipping them here changes
+        // later turn rolls and loses the reward prompt we need to exercise.
+        Some(MenuView::Top { cursor: 0, .. }) => Some(Button::Speak),
+        Some(MenuView::Commands(menu)) => match menu.page {
+            MenuPage::Actions => {
+                let desired = if attack { 0 } else { 4 };
+                Some(match (desired + 5 - menu.cursor) % 5 {
+                    0 => Button::Speak,
+                    1 | 2 => Button::Right,
+                    _ => Button::Left,
+                })
+            }
+            MenuPage::Targets(TargetKind::Attack) if attack => Some(Button::Speak),
+            other => panic!("unexpected command page {other:?}"),
+        },
+        _ => None,
+    }
+}
+
+#[test]
+fn enemy_capture_confirms_drop_prompts_only_when_the_beat_needs_input() {
+    let mut view = BattleView::command_idle(vec![], vec![]);
+    view.ready = false;
+    view.menu = None;
+    for waits in [false, true] {
+        view.current = Some(crate::BeatView {
+            beat: crate::BattleBeat::ItemDrop,
+            remaining: 0,
+            total: 0,
+            waits_for_confirm: waits,
+        });
+        assert_eq!(enemy_button(&view, true), waits.then_some(Button::Speak));
+    }
+}
+
+/// A durability fixture for the enemy's real AI. A menu selection is a press
+/// and release, with six more neutral ticks between decisions like the
+/// original interactive observer. Do not select ATTACK before the message.
+pub(super) fn enemy_commands(runtime: &Runtime) {
+    let mut r = Round::enter(runtime, 150);
+    let money = r.session.runtime().game().money();
+    let mut defended = [false; 3];
+    let mut acid_hp = None;
+    let mut after_acid = false;
+    let mut victory = false;
+    let mut item_drop = false;
+    assert!(!runtime.game().inventory().contains(128));
+    let mut cooldown = 0;
+    while r.session.battle_active() {
+        let tick = r.recording.tape.pads.len() + 1;
+        assert!(tick <= 12_000, "no field return after Acid Breath");
+        if tick == 300 {
+            r.recording.mark("observed");
+        }
+        let view = &r.view;
+        // The original observer recorded state before the press and
+        // captured after that frame's draw. Preserve both boundaries.
+        let mut after_draw = None;
+        if let Some(crate::BattleBeat::Defense(actor)) = view.current.map(|beat| beat.beat) {
+            defended[actor.slot()] = true;
+        }
+        let party_hp = || view.party.iter().map(|p| u32::from(p.hp)).sum::<u32>();
+        if view.message == "ACIDBREATH" && acid_hp.is_none() {
+            acid_hp = Some(party_hp());
+            r.recording.mark("acid-breath-state");
+            after_draw = Some("acid-breath");
+        }
+        if view.ready
+            && !after_acid
+            && let Some(hp) = acid_hp
+        {
+            assert_eq!(defended, [true; 3]);
+            assert!(party_hp() < hp, "the breath must do damage");
+            after_acid = true;
+            r.recording.mark("after-acid-breath-state");
+            after_draw = Some("after-acid-breath");
+        }
+        if !victory && view.finishing && view.reward_meseta == 30 {
+            victory = true;
+            r.recording.mark("victory");
+        }
+        if !item_drop
+            && let Some(crate::BeatView {
+                beat: crate::BattleBeat::ItemDrop,
+                waits_for_confirm: true,
+                ..
+            }) = view.current
+        {
+            assert!(victory);
+            item_drop = true;
+            r.recording.mark("item-drop");
+        }
+        let pad = if cooldown > 0 {
+            cooldown -= 1;
+            Pad::NEUTRAL
+        } else if let Some(button) = enemy_button(view, after_acid) {
+            cooldown = 7;
+            Pad::new(button)
+        } else {
+            Pad::NEUTRAL
+        };
+        r.step(pad);
+        if let Some(name) = after_draw {
+            r.recording.mark(name);
+        }
+    }
+    assert!(after_acid && victory && item_drop);
+    assert!(r.session.runtime().game().inventory().contains(128));
+    assert_eq!(r.session.runtime().game().money(), money + 30);
+    // Observe a full second back in the field without further input.
+    for _ in 0..60 {
+        r.recording.tape.pads.push(Pad::NEUTRAL.bits());
+        let frame = r.session.frame(Pad::NEUTRAL);
+        assert_eq!(frame.mode, crate::FrameMode::Field);
+        assert!(frame.battle.is_none());
+    }
+    assert_eq!(r.session.activity(), crate::Activity::Field);
+    r.recording.mark("field-return");
+    r.export("PSIV_ENEMY_ATTACK_SAVE_DIR");
 }

@@ -116,8 +116,7 @@ func _physics_process(_delta):
             report["rounds"] += 1
             press("ui_accept")
         else:
-            # The command strip steps with Left/Right and wraps over five icons
-            # (native_enemy_attacks.gd).
+            # The command strip steps with Left/Right and wraps over five icons.
             var cursor = int(battle.menu.cursor)
             press("ui_accept" if cursor == DEFEND else ("ui_right" if (DEFEND - cursor + 5) % 5 <= 2 else "ui_left"))
     return false
