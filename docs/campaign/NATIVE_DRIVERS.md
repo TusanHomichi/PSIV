@@ -126,7 +126,7 @@ gate=rust/target/debug/psiv-gate
 mkdir -p build/native-opening
 out=$(mktemp -d "$PWD/build/native-opening/run.XXXXXXXX")
 mkdir "$out/saves"
-"$gate" lock run --class godot --slots 1 -- xvfb-run -a env \
+"$gate" lock run --class godot --slots 1 -- xvfb-run -a env -u PSIV_SETTINGS \
   LIBGL_ALWAYS_SOFTWARE=1 PSIV_SAVE_DIR="$out/saves" \
   PSIV_DEBUG_TITLE_SHOT=1 PSIV_DEBUG_TITLE_AUTOSTART=1 \
   PSIV_DEBUG_AUTOCLOSE_SCENE=1 PSIV_DEBUG_SCENE_TICKS=1 PSIV_DEBUG_INPUT=1 \

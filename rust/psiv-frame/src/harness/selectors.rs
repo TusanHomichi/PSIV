@@ -428,9 +428,9 @@ impl LaunchSelectors {
 
     /// Resolves the opt-in opening input probe and validates its launch context.
     ///
-    /// `PSIV_NATIVE_TAPE=1` clears the probe with the other debug commands (see
-    /// [`Self::from_lookup`]), so it answers `Ok(None)`. Otherwise `1` or `up`
-    /// selects [`OpeningInputProbe::Up`], which requires the retail
+    /// `PSIV_NATIVE_TAPE=1` clears the probe selector with the other debug
+    /// commands in [`Self::from_lookup`], so it answers `Ok(None)`. Otherwise
+    /// `1` or `up` selects [`OpeningInputProbe::Up`], which requires the retail
     /// autostarted title and unseen scene-dialogue autoclose, and conflicts
     /// with bypassed/fixture startup selectors and retail pace.
     ///
@@ -455,9 +455,6 @@ impl LaunchSelectors {
                 return Err(OpeningInputConflict::InvalidValue(other.to_owned()));
             }
         };
-        if self.is_one(DebugVar::NativeTape) {
-            return Ok(None);
-        }
         if self.present(DebugVar::LoadSlot)
             || self.load_slot_argument().is_some()
             || self.present(DebugVar::VehicleIndex)

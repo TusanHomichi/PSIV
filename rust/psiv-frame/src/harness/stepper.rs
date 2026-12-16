@@ -417,10 +417,14 @@ impl HarnessStepper {
                 let stuck = probe
                     .edge_at(tick)
                     .is_some_and(|(button, down)| !down && host_pad.held(button));
-                if missing || stuck {
+                if missing {
                     hooks
                         .errors
                         .push(format!("host missed opening input at tick {tick}"));
+                } else if stuck {
+                    hooks
+                        .errors
+                        .push(format!("host left opening input stuck at tick {tick}"));
                 }
             }
             let pad = self.resolve_pad(session, host_pad, reset_if_closed);

@@ -511,6 +511,85 @@ fn opening_probe_conflicts_are_refused_before_capture_side_effects() {
 }
 
 #[test]
+fn opening_probe_plan_loop_delivers_up_to_the_field_and_idle_control_stays() {
+    let root = unique_temp("opening-plan-loop");
+    let receipt_dir = root.join("receipts");
+    make_private_dir(&receipt_dir);
+    let canonical_dir = fs::canonicalize(&receipt_dir).unwrap();
+
+    let run = |label: &str, enable_probe: bool| -> Value {
+        let save_dir = canonical_dir.join(format!("{label}-saves"));
+        make_private_dir(&save_dir);
+        let shot_path = canonical_dir.join(format!("{label}-t3360.png"));
+        let state_path = canonical_dir.join(format!("{label}-t3360.json"));
+        let schedule_path = canonical_dir.join(format!("{label}-schedule.json"));
+        fs::write(
+            &schedule_path,
+            serde_json::to_vec_pretty(&json!([{
+                "tick": 3360,
+                "shot": shot_path.to_str().unwrap(),
+                "state": state_path.to_str().unwrap(),
+            }]))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut env = BTreeMap::new();
+        env.insert(
+            "PSIV_RUNTIME_PACK".into(),
+            default_sandbox_pack().into_os_string(),
+        );
+        env.insert("PSIV_SAVE_DIR".into(), save_dir.into_os_string());
+        env.insert(
+            "PSIV_DEBUG_SHOT_SCHEDULE".into(),
+            schedule_path.into_os_string(),
+        );
+        env.insert("PSIV_DEBUG_TITLE_SHOT".into(), "1".into());
+        env.insert("PSIV_DEBUG_TITLE_AUTOSTART".into(), "1".into());
+        env.insert("PSIV_DEBUG_AUTOCLOSE_SCENE".into(), "1".into());
+        if enable_probe {
+            env.insert("PSIV_DEBUG_OPENING_INPUT".into(), "up".into());
+        }
+        let receipt_path = canonical_dir.join(format!("{label}-receipt.json"));
+        let plan = CapturePlan::prepare(&receipt_path, env_lookup_from(&env))
+            .expect("opening capture plan prepares");
+        let probe = plan
+            .selectors
+            .opening_input_probe()
+            .expect("opening selectors validate");
+        assert_eq!(probe, enable_probe.then_some(OpeningInputProbe::Up));
+        let mut stepper = HarnessStepper::new(plan.selectors.clone(), plan.schedule.clone());
+        let mut app = build_non_gpu_capture_app(&plan, &stepper);
+        let receipt = run_plan_loop(
+            &plan,
+            &mut stepper,
+            &mut app,
+            lavapipe_receipt(),
+            non_gpu_live_plane_rgb24,
+            true,
+        )
+        .expect("opening capture succeeds");
+        assert_eq!(receipt.captures.len(), 1);
+        assert_eq!(receipt.captures[0].tick, 3360);
+        assert!(shot_path.is_file());
+        serde_json::from_slice(&fs::read(&state_path).expect("state file")).expect("state JSON")
+    };
+
+    let probed = run("probe", true);
+    assert_eq!(probed["tick"], json!(3360));
+    assert_eq!(probed["map"], json!(16));
+    assert_eq!(probed["cell"], json!([10, 6]));
+    assert_eq!(probed["scene_active"], json!(false));
+
+    let idle = run("idle", false);
+    assert_eq!(idle["tick"], json!(3360));
+    assert_eq!(idle["map"], json!(16));
+    assert_eq!(idle["cell"], json!([10, 7]));
+    assert_eq!(idle["scene_active"], json!(false));
+
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn refuses_psiv_settings_and_bad_save_dir_before_side_effects() {
     let (root, receipt_dir, receipt_path, base_env) =
         setup_valid_fixture("neg-env", json!([{"tick": 1, "shot": "/placeholder"}]), &[]);

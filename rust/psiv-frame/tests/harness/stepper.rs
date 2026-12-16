@@ -865,12 +865,9 @@ fn opening_input_probe_requires_ordinary_up_at_3344_to_3352_and_tick_3360_state_
     let missing = disconnected.step(&mut session, &mut presenter, &assets, Pad::NEUTRAL);
     assert_eq!(missing.tick, 3344);
     assert_eq!(missing.pad, Some(Pad::NEUTRAL));
-    assert!(
-        missing
-            .hooks
-            .errors
-            .iter()
-            .any(|e| e.contains("opening input"))
+    assert_eq!(
+        missing.hooks.errors,
+        vec!["host missed opening input at tick 3344".to_owned()]
     );
 
     let (assets, mut session, mut presenter) = sandbox_host(&probe_selectors, None);
@@ -918,4 +915,48 @@ fn opening_input_probe_requires_ordinary_up_at_3344_to_3352_and_tick_3360_state_
         .expect("control field state before tick 3360");
     let state: serde_json::Value = serde_json::from_str(&report).expect("state JSON");
     assert_eq!(state["cell"], serde_json::json!([10, 7]));
+}
+
+#[test]
+fn opening_input_probe_reports_up_left_held_at_release_tick_3352() {
+    let selectors = selectors_from(
+        &[
+            ("PSIV_DEBUG_TITLE_AUTOSTART", "1"),
+            ("PSIV_DEBUG_AUTOCLOSE_SCENE", "1"),
+            ("PSIV_DEBUG_TITLE_SHOT", "1"),
+            ("PSIV_DEBUG_OPENING_INPUT", "up"),
+        ],
+        &[],
+    );
+    let probe = selectors
+        .opening_input_probe()
+        .expect("valid opening selectors")
+        .expect("probe enabled");
+    let (assets, mut session, mut presenter) = sandbox_host(&selectors, None);
+    let mut stepper = HarnessStepper::new(selectors, ShotSchedule::Unset);
+    let mut host_pad = Pad::NEUTRAL;
+    for tick in 1..3352 {
+        if let Some((button, down)) = probe.edge_at(tick) {
+            host_pad = if down {
+                host_pad.with(button)
+            } else {
+                host_pad.without(button)
+            };
+        }
+        let out = stepper.step(&mut session, &mut presenter, &assets, host_pad);
+        assert_eq!(out.tick, tick);
+        assert!(
+            out.hooks.errors.is_empty(),
+            "tick {tick}: {:?}",
+            out.hooks.errors
+        );
+    }
+    // The release at 3352 must be honored: keeping Up held is stuck input.
+    assert_eq!(host_pad, Pad::new(Button::Up));
+    let stuck = stepper.step(&mut session, &mut presenter, &assets, host_pad);
+    assert_eq!(stuck.tick, 3352);
+    assert_eq!(
+        stuck.hooks.errors,
+        vec!["host left opening input stuck at tick 3352".to_owned()]
+    );
 }

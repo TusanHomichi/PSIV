@@ -59,17 +59,34 @@ impl Field {
             )
         };
 
-        self.apply_hook_outcome(outcome.hooks);
+        if self.apply_hook_outcome(outcome.hooks) {
+            return None;
+        }
         self.apply_host_effects(outcome.effects);
         Some(outcome.driver)
     }
 
-    fn apply_hook_outcome(&mut self, hooks: HookOutcome) {
+    /// Applies one tick's hook logs and effects. Returns `true` after requesting
+    /// a non-zero exit on a hook error while the opening input probe is active,
+    /// so stepping stops before any later tick can write captures or state.
+    fn apply_hook_outcome(&mut self, hooks: HookOutcome) -> bool {
         for line in &hooks.logs {
             godot_print!("{line}");
         }
         for line in &hooks.errors {
             godot_error!("{line}");
+        }
+        if !hooks.errors.is_empty()
+            && self
+                .harness
+                .selectors()
+                .opening_input_probe()
+                .ok()
+                .flatten()
+                .is_some()
+        {
+            self.base().get_tree().quit_ex().exit_code(2).done();
+            return true;
         }
         self.dispatch_host_audio(&hooks.audio);
         for effects in hooks.effects {
@@ -94,6 +111,7 @@ impl Field {
         if hooks.shop_opened.is_some() {
             self.place_window_plane();
         }
+        false
     }
 
     /// Applies typed [`HostEffects`] produced by [`PresentationState`] to Godot
