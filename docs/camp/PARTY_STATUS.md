@@ -26,9 +26,9 @@ The five-person visual fixture deliberately seats original Raja, Chaz,
 Hahn, Gryz and Rune records in that order. It changes only the party and
 location; character stats remain their original initial values. Raja and
 Rune supply three-digit values without invented stats.
-`tools/native/native_status.gd` plays an ordinary battle, victory, summary,
-STATUS and SAVE with it. Status and command icons use a placeholder.
-
+[The Bevy party check](../campaign/NATIVE_DRIVERS.md#battle-rewards-and-party-status)
+uses that party to fight, open the summary and each STATUS page, then
+save to slot 2. Status and command icons use a placeholder.
 
 STATUS loads each character's own 80x80 portrait map, including its
 border, at (24,16). `rust/psiv-pack/src/battle/status_portraits.rs` reads the eleven Nemesis-art pointers

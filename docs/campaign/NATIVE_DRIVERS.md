@@ -78,13 +78,13 @@ Chapters are the 50 of `routes/main.json` at digest `40c7f505ecc5c357`
 | --- | --- | --- | --- |
 | `native_continue.gd` + `psiv-campaign verify-continue` | Fresh-process title CONTINUE from slot N, one field step, an ordinary SAVE into slot 2, and the exact bytes that may change between the two files | The tape reads and writes slot 1. The [Bevy resave check](../camp/SAVE_FORMAT.md#fresh-process-continue-and-resave) also exercises different source and destination slots and an optional inventory row | Kept for Godot input and viewport checks |
 | `native_party_order.gd` + `psiv-native-verify order` | STATE, ORDER pick, undo and cancel through ordinary input, the commit, a SAVE, and the comparison of the saved bytes and captures with the original game's RAM and frames | Chapter `bioplant-order` (10) proves the committed order and its save; no tape presses undo or cancel, and none compares with the original | Kept, and made self-contained: it no longer extends the retired route skeleton |
-| `native_camp_abilities.gd` | Field RES and RECOVER from the camp: target cancel leaves HP and TP unchanged, exact TP and use costs | The route casts RES in recovery but never cancels, and never uses RECOVER | Kept (also the base of eight fixtures) |
+| `native_camp_abilities.gd` | Field RES and RECOVER from the camp: target cancel leaves HP and TP unchanged, exact TP and use costs | The route casts RES in recovery but never cancels, and never uses RECOVER | Kept as the base for six other fixtures |
 | `native_chests.gd` | Meseta, item and full-pack chests: the discard, compact, return and necessary-item protections, the "already open" message | The route opens three chests with room in the pack | Kept |
 | `native_pipes.gd` | ESCAPIPE and TELEPIPE from ITEM: a blocked cast is not consumed, browsing and cancel are free, the right duplicate is spent | No route objective uses a pipe | Kept |
 | `native_travel.gd` | HINAS and RYUKA from TECH: destination, cancel, save | No route objective casts a travel spell | Kept |
-| `native_status.gd` | A reordered five-member party in battle, three-digit summaries, every STATUS page, SAVE into slot 2 | The route never opens STATUS | Kept |
+| [Party status](#battle-rewards-and-party-status) | A reordered five-member party in battle, three-digit summaries, every STATUS page, SAVE into slot 2 | The route never opens STATUS | `camp-fixture --mode status` |
 | [Defeat and CONTINUE](#defeat-and-continue) | Poison steps, defeat notices, the game-over title and CONTINUE again | A lost battle halts the runner. No tape contains a defeat. | `psiv-bevy-preview field-status` |
-| `native_progression.gd` | Learned-ability messages (TSU, WAT), slots and spent uses after normal attacks, SAVE into slot 2 | The saves carry the learned state; the messages and slot 2 are not asserted | Kept |
+| [Battle rewards](#battle-rewards-and-party-status) | Learned-ability messages (TSU, WAT), slots and spent uses after normal attacks, SAVE into slot 2 | The saves carry the learned state; the messages and slot 2 are not asserted | `camp-fixture --mode progression` |
 | `native_death_abilities.gd` | CRASH and BROSE through the command windows, spent uses and the presentation | The policies pick by estimated damage, never to test an instant-death rule | Kept |
 | `native_rimit.gd` | RIMIT on a group, sleep and paralysis, paid TP | No policy casts it | Kept |
 | `native_battle_recovery.gd` | ANTI, RIMPA, REVER and REGEN cast in battle by an injured original-record party | Policies cure with the camp after a fight and with the healing technique they choose | Kept |
@@ -127,6 +127,45 @@ tick come from the **next** completed draw, preserving the original deferred
 capture. The current isolated fixture produces 115 pages, `holt-exit` and
 `fixture-complete`. The [scene notes](../scenes/30_MeetingRika.md) describe
 the original-game evidence separately.
+
+### Battle rewards and party status
+
+Use the local runtime pack, a software Vulkan adapter and a
+[heavy-run reservation](../development/heavy-lock.md). Set `BEVY_PREVIEW`
+to the built `psiv-bevy-preview` executable. These two fixture producers
+export the party **before** combat. Each writer starts with a private copy
+of slot 1. The STATUS run uses the same five-member party as the RIMIT
+test. It selects ATTACK through the command menu.
+
+```sh
+set -eu
+umask 077
+work=$(mktemp -d)
+work=$(cd "$work" && pwd -P)
+pack=$(cd runtime-pack && pwd -P)
+mkdir "$work/saves"
+PSIV_SAVE_DIR="$work/saves" PSIV_SETTINGS="$work/settings.json" \
+  PSIV_RUNTIME_PACK="$pack" PSIV_PROGRESSION_SMOKE_SAVE_DIR="$work/progression" \
+  PSIV_RIMIT_SMOKE_SAVE_DIR="$work/status" \
+  cargo test --locked --manifest-path rust/Cargo.toml -p psiv-runtime --lib -- \
+  suites::progression::victory_teaches_chaz_tsu suites::combat_rimit::original_raja_rimit
+for mode in progression status; do
+  env -u PSIV_SETTINGS "$BEVY_PREVIEW" --pack "$pack" --scratch "$work/$mode-writer" \
+    camp-fixture --mode "$mode" --source "$work/$mode/slot_1.sram"
+  env -u PSIV_SETTINGS "$BEVY_PREVIEW" --pack "$pack" --scratch "$work/$mode-reader" \
+    continue-resave --source "$work/$mode-writer/saves/slot_2.sram" \
+    --source-slot 1 --destination-slot 2
+done
+```
+
+The writer starts formation `$8A` at tick 30. It records both learned
+techniques and the spent skill counts in `progression`, or the five-person
+battle menu, summary and five STATUS pages in `status`. Each observation
+pairs state at tick T with the following draw. The last capture shows
+the result of saving to slot 2 through STATE. A separate reader uses title
+CONTINUE, walks down one cell and saves to slot 3. The CLI indices are
+zero-based. See [the save comparison](../camp/SAVE_FORMAT.md#fresh-process-continue-and-resave)
+for the allowed differences.
 
 ### Defeat and CONTINUE
 
