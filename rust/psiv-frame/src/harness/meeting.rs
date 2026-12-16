@@ -1,7 +1,7 @@
 //! Observe Cutscene_MeetingRika without advancing dialogue or choosing input.
 //!
 //! The event, temporary object and final flag come from the scene script in
-//! psiv-core's next_arc_followup. The twenty-frame hold and timeout are
+//! psiv-core's next_arc_followup. The twenty-tick age threshold and timeout are
 //! observation criteria carried forward from the native fixture.
 
 use std::collections::BTreeSet;
@@ -19,7 +19,7 @@ const HOLT_EXIT: u16 = 0x194;
 const JOINED: Flag = Flag::event(0x35);
 const MAX_TICKS: u64 = 30_000;
 
-/// All unique dismissible pages, the visible exit effect and the first
+/// All unique dismissible pages, Holt’s active exit object and the first
 /// settled field frame after the join. Consecutive frames are mandatory.
 #[derive(Default)]
 pub struct MeetingRikaProbe {

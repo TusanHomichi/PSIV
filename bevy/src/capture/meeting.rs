@@ -1,6 +1,10 @@
 //! Observe MeetingRika on the actual Bevy session, including deferred draws.
 
-use std::{ffi::OsStr, fs, path::Path};
+use std::{
+    ffi::{OsStr, OsString},
+    fs,
+    path::Path,
+};
 
 use bevy::prelude::App;
 use psiv_frame::harness::{
@@ -9,14 +13,14 @@ use psiv_frame::harness::{
 use serde_json::json;
 
 use super::CaptureReceipt;
-use super::event::{EventCaptures, run_event};
+use super::event::{EventCaptures, prepare_event, run_event};
 use super::runner::{Readback, step_capture};
-use super::validate::{CaptureInputs, prepare_inputs};
+use super::validate::CaptureInputs;
 use crate::isolation::{FreshFileTarget, path_utf8};
 use crate::live_planes::{snapshot_live_planes, sync_live_planes_in_world};
 use crate::session_host::{PsivSessionResource, read_sim_clock};
 
-struct MeetingPlan {
+pub(super) struct MeetingPlan {
     inputs: CaptureInputs,
     observations: FreshFileTarget,
 }
@@ -33,11 +37,11 @@ fn reserved(name: &OsStr) -> bool {
 }
 
 impl MeetingPlan {
-    fn prepare(receipt: &Path) -> Result<Self, String> {
-        let inputs = prepare_inputs(receipt, |name| std::env::var_os(name))?;
-        if inputs.seed.is_some() {
-            return Err("a source save conflicts with meeting capture".into());
-        }
+    pub(super) fn prepare(
+        receipt: &Path,
+        lookup: impl FnMut(&str) -> Option<OsString>,
+    ) -> Result<Self, String> {
+        let inputs = prepare_event(receipt, lookup, "meeting")?;
         let selectors = &inputs.selectors;
         if selectors.hex_u16(DebugVar::Event) != Some(MEETING_RIKA_EVENT) {
             return Err(format!(
@@ -166,7 +170,7 @@ impl MeetingPlan {
 /// Refuses conflicting selectors or occupied destinations before boot. A
 /// missing page sequence, Holt exit or join flag prevents a final receipt.
 pub fn run_meeting_rika_from_env(receipt: &Path) -> Result<CaptureReceipt, String> {
-    let plan = MeetingPlan::prepare(receipt)?;
+    let plan = MeetingPlan::prepare(receipt, |name| std::env::var_os(name))?;
     run_event(&plan.inputs, |stepper, app, readback| {
         plan.capture(stepper, app, readback)
     })

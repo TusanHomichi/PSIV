@@ -9,9 +9,9 @@ use psiv_frame::harness::{DebugVar, ENDING_EVENT, EndingProbe, HarnessStepper};
 use psiv_frame::{HEIGHT, WIDTH};
 
 use super::CaptureReceipt;
-use super::event::{EventCaptures, run_event};
+use super::event::{EventCaptures, prepare_event, run_event};
 use super::runner::{Readback, step_capture};
-use super::validate::{CaptureInputs, output_key, prepare_inputs};
+use super::validate::{CaptureInputs, output_key};
 use crate::isolation::{FreshFileTarget, path_utf8};
 use crate::session_host::PsivSessionResource;
 
@@ -27,10 +27,7 @@ impl EndingPlan {
         probe: &EndingProbe,
         lookup: impl FnMut(&str) -> Option<OsString>,
     ) -> Result<Self, String> {
-        let inputs = prepare_inputs(receipt, lookup)?;
-        if inputs.seed.is_some() {
-            return Err("a source save conflicts with ending capture".into());
-        }
+        let inputs = prepare_event(receipt, lookup, "ending")?;
         if inputs.selectors.hex_u16(DebugVar::Event) != Some(ENDING_EVENT) {
             return Err(format!(
                 "ending capture requires PSIV_DEBUG_EVENT={ENDING_EVENT:#06x}"

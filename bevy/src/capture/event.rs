@@ -1,5 +1,8 @@
 //! Boot, render and seal event-driven live-plane observations.
 
+use std::ffi::OsString;
+use std::path::Path;
+
 use bevy::prelude::App;
 use kit_bevy_host::AdapterPolicy;
 use psiv_frame::harness::{HarnessStepper, ShotSchedule};
@@ -7,10 +10,23 @@ use psiv_frame::harness::{HarnessStepper, ShotSchedule};
 use super::runner::{
     Readback, boot_capture_resource, encode_readback, serialize_receipt, with_live_planes,
 };
-use super::validate::CaptureInputs;
+use super::validate::{CaptureInputs, prepare_inputs};
 use super::{CAPTURE_BACKEND, CAPTURE_PATH, CaptureEntryReceipt, CaptureReceipt};
 use crate::isolation::{FreshFileTarget, path_utf8};
 use crate::session_host::{PsivSessionResource, read_sim_clock};
+
+/// Event probes start from the event fixture, never from a staged save.
+pub(super) fn prepare_event(
+    receipt: &Path,
+    lookup: impl FnMut(&str) -> Option<OsString>,
+    name: &str,
+) -> Result<CaptureInputs, String> {
+    let inputs = prepare_inputs(receipt, lookup)?;
+    if inputs.seed.is_some() {
+        return Err(format!("a source save conflicts with {name} capture"));
+    }
+    Ok(inputs)
+}
 
 #[derive(Default)]
 pub(super) struct EventCaptures {
