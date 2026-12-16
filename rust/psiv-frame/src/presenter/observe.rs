@@ -335,7 +335,6 @@ impl PresentationState {
         effects.field_sampled = true;
         effects.cutscene_changed = true;
         effects.text_changed = true;
-        effects.transition_changed = true;
     }
 
     fn observe_game_over_frame(
@@ -349,11 +348,7 @@ impl PresentationState {
     ) {
         let mut battle_step = BattleStep::default();
         if let Some(fade) = game_over {
-            let prev = self.animation.display.transition();
             self.animation.display.game_over(&fade);
-            if self.animation.display.transition() != prev {
-                effects.transition_changed = true;
-            }
             battle_step = self
                 .stage
                 .observe_session(battle_assets, session, None, Some(fade));
@@ -424,11 +419,7 @@ impl PresentationState {
             self.apply_events(session, &frame.events, effects);
         }
         if let Some(fade) = game_over {
-            let prev = self.animation.display.transition();
             self.animation.display.game_over(&fade);
-            if self.animation.display.transition() != prev {
-                effects.transition_changed = true;
-            }
             if fade.title_restored {
                 self.take_down_for_title_inner(effects);
                 effects.audio.push(HostAudio::Play(0xFB));
@@ -517,11 +508,7 @@ impl PresentationState {
                 ));
                 self.letterbox = true;
                 let live = session.runtime().cram().live;
-                let prev = self.animation.display.transition();
                 self.animation.display.scene_start(start.event, live);
-                if self.animation.display.transition() != prev {
-                    effects.transition_changed = true;
-                }
             } else {
                 effects.errors.push(format!(
                     "dialogue fired event {:#x} with no transcribed scene",
@@ -534,11 +521,7 @@ impl PresentationState {
         self.apply_events(session, &frame.events, effects);
 
         if !is_menu_mode {
-            let prev = self.animation.display.transition();
             let _ = self.animation.display.battle_entry(session.runtime());
-            if self.animation.display.transition() != prev {
-                effects.transition_changed = true;
-            }
         }
 
         self.sync_flight_caption(session, effects);
@@ -556,11 +539,7 @@ impl PresentationState {
         effects.battle = battle_step.clone();
 
         if let Some(fade) = game_over {
-            let prev = self.animation.display.transition();
             self.animation.display.game_over(&fade);
-            if self.animation.display.transition() != prev {
-                effects.transition_changed = true;
-            }
         }
 
         self.apply_dialogue_signals(session, frame.window_signals, effects);
@@ -836,7 +815,6 @@ impl PresentationState {
         self.reset_scene_state();
         self.letterbox = true;
         let live = session.runtime().cram().live;
-        let prev = self.animation.display.transition();
         self.animation.display.scene_start(event, live);
         let mut effects = HostEffects::new(
             FrameMode::Field,
@@ -846,7 +824,6 @@ impl PresentationState {
         self.sync_cram(session, &mut effects);
         effects.cutscene_changed = true;
         effects.text_changed = true;
-        effects.transition_changed = self.animation.display.transition() != prev;
         effects
     }
 }

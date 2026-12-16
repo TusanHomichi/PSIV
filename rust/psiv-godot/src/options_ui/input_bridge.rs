@@ -400,10 +400,9 @@ impl Field {
         if let Some(pp) = self.post_process.as_mut() {
             pp.bind_mut().apply(&settings.graphics, neutral);
         }
-        // Live-preview `reduce_flashes` immediately on StagePlane (RedFlash)
-        // and active transitions without advancing any simulation clock.
+        // The viewport has refreshed the covers. Also redraw the stage
+        // flash under the new options without advancing the simulation.
         self.sync_stage_plane_now();
-        self.sync_transition();
         if let Some(audio) = self.audio.as_mut() {
             audio.apply_settings(&settings.audio);
             audio.set_unfocus_muted(effective_audio_muted(

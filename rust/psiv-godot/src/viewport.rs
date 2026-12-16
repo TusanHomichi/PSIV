@@ -139,16 +139,6 @@ impl Field {
         center
     }
 
-    /// Only the widescreen field can expand the game surface. Scaling
-    /// and spare space around the viewport leave its size unchanged.
-    pub(super) fn wipe_surface(&self) -> [f32; 2] {
-        if self.settings_store.is_verification_neutral() {
-            return [BASE_WIDTH, BASE_HEIGHT];
-        }
-        let plan = self.resolve_presentation_viewport().plan;
-        [plan.mask_world_w, plan.mask_world_h]
-    }
-
     fn resolve_presentation_viewport(&self) -> PresentationViewport {
         let viewport_size = self.base().get_viewport_rect().size;
         let presenter = self.presenter.borrow();
@@ -261,7 +251,7 @@ impl Field {
     fn place_surface_layers(&mut self) {
         self.place_stage_plane();
         self.place_window_plane();
-        self.sync_display_layers();
+        self.sync_game_overlays();
     }
 
     /// Applies current graphics settings to Camera2D zoom, world-space framing

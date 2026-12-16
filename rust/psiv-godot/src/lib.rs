@@ -163,11 +163,8 @@ pub(crate) struct Field {
     /// 320x224 frame. Four bars are needed in the wide field viewport: the
     /// extra horizontal margins are just as real as the top and bottom ones.
     letterbox: Vec<Gd<godot::classes::ColorRect>>,
-    /// ColorRect pieces used by the active transition cover.
-    transition_nodes: Vec<Gd<ColorRect>>,
-    fade: transitions::FadeMaterial,
-    /// The shared display plan in back-to-front order (flash, display off).
-    display_layers: [Option<Gd<ColorRect>>; 2],
+    /// Reused transition, poison and blanking rectangles.
+    game_overlays: display::GameOverlays,
     /// Shared post-boot capture clock, fixture hooks and retail-pace stepper.
     harness: HarnessStepper,
     retail_pace_logged: bool,
@@ -271,9 +268,7 @@ impl INode2D for Field {
             retail_pace_logged: false,
             dialogue_pad: Pad::NEUTRAL,
             letterbox: Vec::new(),
-            transition_nodes: Vec::new(),
-            fade: Default::default(),
-            display_layers: [None, None],
+            game_overlays: Default::default(),
             audio: None,
             settings_store: settings_store::SettingsStore::default(),
             viewport_mask: Vec::new(),
@@ -488,7 +483,6 @@ impl INode2D for Field {
         self.sync_visuals();
         self.snap_smooth_camera();
         self.sync_viewport();
-        self.sync_transition();
         self.init_dev_hot_reload();
         godot_print!(
             "PSIV field ready: map {:#05x}, party at ({}, {})",

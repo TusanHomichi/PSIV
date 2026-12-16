@@ -162,9 +162,9 @@ impl Field {
             ),
             CacheReport::pool(
                 "transition_rects",
-                self.transition_nodes.len(),
+                self.game_overlays.transition_count(),
                 0,
-                crate::field_overlay::TRANSITION_RECTS,
+                psiv_frame::transitions::WIPE_RECTS,
             ),
             CacheReport::pool(
                 "poison_flash",

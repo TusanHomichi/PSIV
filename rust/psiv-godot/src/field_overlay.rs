@@ -1,7 +1,4 @@
-//! The field's overlays: the transition cover, the cinema letterbox, the
-//! map-layer blanking and the window and battle-entry syncs the field frame
-//! runs around them. Split from `field_visuals.rs`, which keeps the per-frame
-//! sprite pass, so both stay below the repository's one-thousand-line limit.
+//! Camera-space framing for the viewport mask and cinema bars.
 
 use godot::classes::ColorRect;
 use godot::prelude::*;
@@ -9,9 +6,6 @@ use godot::prelude::*;
 use super::retail_surface::SURFACE;
 use super::{Field, LETTERBOX_BARS};
 use psiv_frame::viewport::MIN_ZOOM;
-
-/// The transition overlay: four rects, made on the first transition.
-pub(crate) const TRANSITION_RECTS: usize = psiv_frame::transitions::WIPE_RECTS;
 
 /// Converts a viewport pixel size into world-space dimensions by dividing
 /// component-wise by camera zoom (preserving anisotropic aspect modes like
@@ -131,61 +125,6 @@ impl Field {
         let view = world_view_size(viewport, camera.get_zoom());
         let center = camera.get_position();
         place_frame_bars(&mut self.letterbox, center, view, SURFACE);
-    }
-
-    fn ensure_transition_nodes(&mut self) {
-        if !self.transition_nodes.is_empty() {
-            return;
-        }
-        for _ in 0..TRANSITION_RECTS {
-            let mut node = ColorRect::new_alloc();
-            node.set_visible(false);
-            self.base_mut().add_child(&node);
-            self.transition_nodes.push(node);
-        }
-    }
-
-    pub(super) fn sync_transition(&mut self) {
-        let Some(transition) = self.presenter.borrow().display().transition() else {
-            for node in &mut self.transition_nodes {
-                node.set_visible(false);
-            }
-            return;
-        };
-        self.ensure_transition_nodes();
-        let Some(visual) = transition.visual() else {
-            for node in &mut self.transition_nodes {
-                node.set_visible(false);
-            }
-            return;
-        };
-        let Some((top_left, view)) = self.transition_view() else {
-            return;
-        };
-        self.fade.apply(&mut self.transition_nodes[0], visual);
-        let [r, g, b, a] = visual.fill(self.presentation_style());
-        let color = Color::from_rgba(r, g, b, a);
-        let z = transition.kind().plane().z_index();
-        let bounds = [top_left.x, top_left.y, view.x, view.y];
-        let rects = visual.geometry.rects_over(bounds, self.wipe_surface());
-        for (node, rect) in self.transition_nodes.iter_mut().zip(rects) {
-            if let Some([x, y, width, height]) = rect.filter(|_| visual.level != 0) {
-                node.set_color(color);
-                node.set_z_index(z);
-                node.set_position(Vector2::new(x, y));
-                node.set_size(Vector2::new(width, height));
-                node.set_visible(true);
-            } else {
-                node.set_visible(false);
-            }
-        }
-    }
-
-    fn transition_view(&self) -> Option<(Vector2, Vector2)> {
-        let camera = self.camera.as_ref()?;
-        let viewport = self.base().get_viewport_rect().size;
-        let view = world_view_size(viewport, camera.get_zoom());
-        Some((camera.get_position() - view / 2.0, view))
     }
 }
 

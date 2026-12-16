@@ -48,7 +48,7 @@ impl Field {
     }
 
     /// Syncs camera, `FieldCanvas` upload, `StagePlane`, `WindowPlane`,
-    /// letterbox and transitions once for the current observed simulation step.
+    /// and letterbox for the current observed simulation step.
     pub(super) fn sync_visuals(&mut self) {
         self.align_camera();
         self.render_field_canvas_step();
@@ -58,6 +58,5 @@ impl Field {
         }
         self.sync_window_plane();
         self.place_letterbox();
-        self.sync_transition();
     }
 }
