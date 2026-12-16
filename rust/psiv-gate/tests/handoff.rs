@@ -6,8 +6,7 @@
 #![forbid(unsafe_code)]
 
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
-use nix::sys::socket::{AddressFamily, SockFlag, SockType, socketpair};
-use psiv_gate::handoff::{Grant, MAX_FDS_PER_BATCH, recv_grant, send_grant};
+use psiv_gate::handoff::{Grant, GrantReceiver, MAX_FDS_PER_BATCH, send_grant};
 use psiv_testkit::scratch_dir;
 use std::env;
 use std::fs::{self, File};
@@ -23,16 +22,6 @@ const CHILD_MODE_ENV: &str = "PSIV_HANDOFF_TEST_CHILD";
 const CHILD_FD_ENV: &str = "PSIV_HANDOFF_TEST_FD";
 const CHILD_DIR_ENV: &str = "PSIV_HANDOFF_TEST_DIR";
 const CHILD_COUNT_ENV: &str = "PSIV_HANDOFF_TEST_COUNT";
-
-fn seqpacket_pair() -> (OwnedFd, OwnedFd) {
-    socketpair(
-        AddressFamily::Unix,
-        SockType::SeqPacket,
-        None,
-        SockFlag::SOCK_CLOEXEC,
-    )
-    .unwrap()
-}
 
 fn spawn_child(mode: &str, dir: &Path, count: usize, child_sock: &OwnedFd) -> std::process::Child {
     // Serialize the brief window where `child_sock` is inheritable so parallel
@@ -165,11 +154,11 @@ fn handoff_child_entry() {
 #[test]
 fn live_child_to_parent_zero_descriptors_nested_grant() {
     let dir = scratch_dir("handoff-child-zero");
-    let (parent_sock, child_sock) = seqpacket_pair();
+    let (parent_sock, child_sock) = GrantReceiver::pair().unwrap();
     let mut child = spawn_child("zero", dir.path(), 0, &child_sock);
     drop(child_sock);
 
-    let received = recv_grant(parent_sock.as_raw_fd()).unwrap();
+    let received = parent_sock.receive().unwrap();
     let status = child.wait().unwrap();
     assert!(status.success(), "child failed: {status}");
     assert_eq!(received.grant.path, dir.path().join("nested.lock"));
@@ -183,11 +172,11 @@ fn live_child_to_parent_zero_descriptors_nested_grant() {
 #[test]
 fn live_child_to_parent_flock_survives_child_exit_and_releases_on_close() {
     let dir = scratch_dir("handoff-child-survival");
-    let (parent_sock, child_sock) = seqpacket_pair();
+    let (parent_sock, child_sock) = GrantReceiver::pair().unwrap();
     let mut child = spawn_child("exclusive_and_shared", dir.path(), 2, &child_sock);
     drop(child_sock);
 
-    let received = recv_grant(parent_sock.as_raw_fd()).unwrap();
+    let received = parent_sock.receive().unwrap();
     let status = child.wait().unwrap();
     assert!(status.success(), "child failed: {status}");
     assert_eq!(received.grant.count, 2);
@@ -223,11 +212,11 @@ fn live_child_to_parent_flock_survives_child_exit_and_releases_on_close() {
 fn live_child_to_parent_more_than_253_descriptors_across_batches() {
     let count = MAX_FDS_PER_BATCH + 7; // 260 descriptors -> 2 batches (253 + 7)
     let dir = scratch_dir("handoff-child-260");
-    let (parent_sock, child_sock) = seqpacket_pair();
+    let (parent_sock, child_sock) = GrantReceiver::pair().unwrap();
     let mut child = spawn_child("many", dir.path(), count, &child_sock);
     drop(child_sock);
 
-    let received = recv_grant(parent_sock.as_raw_fd()).unwrap();
+    let received = parent_sock.receive().unwrap();
     let status = child.wait().unwrap();
     assert!(status.success(), "child failed: {status}");
     assert_eq!(received.grant.count, count);
@@ -260,7 +249,7 @@ fn live_child_to_parent_more_than_253_descriptors_across_batches() {
 #[test]
 fn child_handles_broken_pipe_without_sigpipe_and_releases_locks() {
     let dir = scratch_dir("handoff-child-epipe");
-    let (parent_sock, child_sock) = seqpacket_pair();
+    let (parent_sock, child_sock) = GrantReceiver::pair().unwrap();
     // Close parent end before spawning so child sendmsg sees EPIPE.
     drop(parent_sock);
     let mut child = spawn_child("expect_epipe", dir.path(), 2, &child_sock);
@@ -280,11 +269,11 @@ fn child_handles_broken_pipe_without_sigpipe_and_releases_locks() {
 #[test]
 fn parent_detects_child_exit_without_grant() {
     let dir = scratch_dir("handoff-child-empty");
-    let (parent_sock, child_sock) = seqpacket_pair();
+    let (parent_sock, child_sock) = GrantReceiver::pair().unwrap();
     let mut child = spawn_child("exit_without_sending", dir.path(), 1, &child_sock);
     drop(child_sock);
 
-    let err = recv_grant(parent_sock.as_raw_fd()).unwrap_err();
+    let err = parent_sock.receive().unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
     let status = child.wait().unwrap();
     assert_eq!(status.code(), Some(2));

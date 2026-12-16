@@ -235,3 +235,30 @@ fn concurrent_waiters_create_distinct_wait_files_and_only_remove_their_own() {
         "no wait file may stay flocked after all waiters finish"
     );
 }
+
+/// A directory in the pathname makes unlink fail even for uid 0. Keep
+/// the original inode linked elsewhere so the assertion tests its flock.
+#[test]
+fn displaced_wait_file_is_unlocked_even_if_unlink_would_remove_a_directory() {
+    let fx = LockFixture::new("lock-runner-wait-displaced");
+    let waits = fx.root().join("waits");
+    fs::create_dir(&waits).unwrap();
+    let mut holder = fx.spawn_holder("exclusive", &[], &[]);
+    let (waiter, _) = fx.spawn_waiter(
+        "displaced",
+        "exclusive",
+        &[],
+        &[(RUNNER_WAIT_ENV, waits.to_str().unwrap())],
+    );
+    let files = wait_for_locked_wait_files(&waits, 1);
+    let displaced = fx.root().join("previous");
+    fs::rename(&files[0], &displaced).unwrap();
+    fs::create_dir(&files[0]).unwrap();
+    assert!(is_flock_held(&displaced));
+
+    holder.release_ok(TIMEOUT);
+    assert_eq!(fx.finish(&mut [waiter]), vec!["displaced"]);
+    assert!(files[0].is_dir());
+    assert!(!is_flock_held(&displaced));
+    assert_eq!(probe_lock_state(fx.lock()), LockState::Free);
+}

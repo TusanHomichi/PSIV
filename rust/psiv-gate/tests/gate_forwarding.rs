@@ -15,19 +15,11 @@ use std::process::{Command, Stdio};
 
 #[test]
 fn gate_accepts_forwarded_and_zero_count_nested_exclusive_grants_and_refuses_forged_build_grant() {
-    use nix::sys::socket::{AddressFamily, SockFlag, SockType, socketpair};
-    use psiv_gate::handoff::{ReceivedGrant, recv_grant};
-    use std::os::fd::AsRawFd;
+    use psiv_gate::handoff::{GrantReceiver, ReceivedGrant};
     use std::path::Path;
 
     fn acquire_grant(lock: &Path, class: &str, extra_env: &[(&str, &str)]) -> ReceivedGrant {
-        let (parent_sock, child_sock) = socketpair(
-            AddressFamily::Unix,
-            SockType::SeqPacket,
-            None,
-            SockFlag::SOCK_CLOEXEC,
-        )
-        .expect("create seqpacket pair");
+        let (parent_sock, child_sock) = GrantReceiver::pair().expect("create seqpacket pair");
         let mut cmd = Command::new("sh");
         scrub_gate_env(&mut cmd);
         cmd.args([
@@ -46,8 +38,7 @@ fn gate_accepts_forwarded_and_zero_count_nested_exclusive_grants_and_refuses_for
         }
         let child = cmd.spawn().expect("spawn lock acquire helper");
         drop(cmd);
-        let received = recv_grant(parent_sock.as_raw_fd()).expect("receive forwarded grant");
-        drop(parent_sock);
+        let received = parent_sock.receive().expect("receive forwarded grant");
         let out = child.wait_with_output().expect("reap lock acquire helper");
         assert!(
             out.status.success(),
