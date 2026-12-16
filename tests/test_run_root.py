@@ -1,256 +1,52 @@
-"""Run roots: cross-boundary `tools/godot.py` -> `psiv-native-verify` contract,
-CLI lifecycle, launcher census, and real-Godot library mapping.
+"""Contract tests for the development launcher and its isolated projects.
 
-    PYTHONPATH=. python3 -m unittest tests.test_run_root -v
-
-Run-root layout, snapshot isolation, pack pinning, hardlink fallback, `prepare`,
-refusals, rollback, and symlink-safe cleanup are owned and unit-tested in Rust
-(`rust/psiv-native-verify/tests/run_root.rs`, `run_root_safety.rs`, and
-`run_root_bridge.rs`). This module holds the Python-to-Rust boundary contract,
-the `tools/godot.py` CLI and retirement checks, the whole-repo launcher census
-(every Godot command line comes from `godot_command` in `tools/godot.py`), and
-the real-Godot `/proc/<pid>/maps` verification.
+The native verifier owns preparation, project snapshots and cleanup. Exercise
+the launcher boundary, check all call sites and inspect a live process here.
 """
 import ast
 import contextlib
 import io
-import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
-import textwrap
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.native_launcher import godot_slot, pinned_godot
 from tools import godot, native_verifier
 from tools.repo_files import repo_files
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def write_fake_verifier(directory: Path, log: Path, responses: dict | None = None,
-                        *, exit_code: int = 0, raw_stdout: str | None = None) -> Path:
-    """An executable fake `psiv-native-verify` that logs each JSON request and
-    returns deterministic JSON answers (no Cargo, no host build)."""
-    script = directory / "fake-psiv-native-verify"
-    body = textwrap.dedent(f"""\
-        #!{sys.executable}
-        import json, sys
-        from pathlib import Path
-
-        request = json.load(sys.stdin)
-        log = Path({str(log)!r})
-        with log.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(request, sort_keys=True) + "\\n")
-        raw = {raw_stdout!r}
-        if raw is not None:
-            sys.stdout.write(raw)
-            sys.exit({exit_code})
-        responses = {responses!r}
-        op = request.get("operation")
-        if responses is not None and op in responses:
-            code, payload = responses[op]
-            print(json.dumps(payload))
-            sys.exit(code)
-        if op == "run-root-create":
-            root = Path(request["root"])
-            projects = [str(root / ("godot" if i == 0 else f"godot-{{i}}"))
-                        for i in range(request.get("projects", 1))]
-            profile = request.get("profile", "debug")
-            library = str(root / "rust" / "target" / profile / "libpsiv_godot.so")
-            pack = str(root / "runtime-pack") if request.get("pack") else None
-            print(json.dumps({{
-                "created_s": 0.01,
-                "library": library,
-                "library_copy": "copy",
-                "library_sha256": "a" * 64,
-                "library_source": request.get("library") or library,
-                "pack": pack,
-                "pack_copy": "link" if pack else None,
-                "pack_sha256": "b" * 64 if pack else None,
-                "pack_target": request.get("pack"),
-                "profile": profile,
-                "projects": projects,
-                "root": str(root),
-            }}))
-            sys.exit(0)
-        if op == "run-root-remove":
-            print(json.dumps({{"removed": True}}))
-            sys.exit(0)
-        if op == "run-root-prepare":
-            print(json.dumps({{"wrote": True}}))
-            sys.exit(0)
-        if op == "run-root-prepared":
-            print(json.dumps({{"prepared": True}}))
-            sys.exit(0)
-        if op == "run-root-snapshot-file":
-            print(json.dumps({{"method": "copy"}}))
-            sys.exit(0)
-        if op == "run-root-snapshot-tree":
-            print(json.dumps({{"method": "hardlink"}}))
-            sys.exit(0)
-        print(json.dumps({{"error": f"unexpected operation {{op!r}}"}}))
-        sys.exit(1)
-    """)
-    script.write_text(body, encoding="utf-8")
-    script.chmod(0o755)
-    return script
-
-
-class BridgeBoundary(unittest.TestCase):
-    """Black-box contract across the `tools/godot.py` -> `psiv-native-verify` boundary."""
-
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory(prefix="run-root-bridge-")
-        self.addCleanup(tmp.cleanup)
-        self.dir = Path(tmp.name)
-        self.log = self.dir / "requests.jsonl"
-
-    def logged_requests(self) -> list[dict]:
-        if not self.log.is_file():
-            return []
-        return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
-
-    def test_python_api_delegates_prepare_snapshot_create_release_and_remove_to_rust(self):
-        fake = write_fake_verifier(self.dir, self.log)
-        run_dir = self.dir / "run"
-        source = self.dir / "checkout"
-        lib = self.dir / "named.so"
-        pack = self.dir / "pack"
-        with mock.patch.dict(os.environ, {"PSIV_NATIVE_VERIFY_BINARY": str(fake)}), \
-                mock.patch("tools.rust_helper._cargo_build",
-                           side_effect=AssertionError("unreserved cargo")):
-            self.assertTrue(godot.prepared(source / "godot"))
-            self.assertTrue(godot.prepare(source / "godot"))
-            self.assertEqual(godot.snapshot_file(lib, self.dir / "copy.so"), "copy")
-            self.assertEqual(godot.snapshot_tree(pack, self.dir / "pack-copy"), "hardlink")
-            made = godot.create_run_root(
-                run_dir, profile="release", projects=2, library=lib, pack=pack, source=source)
-            self.assertEqual(made.root, run_dir)
-            self.assertEqual(made.project, run_dir / "godot")
-            self.assertEqual(made.projects, (run_dir / "godot", run_dir / "godot-1"))
-            self.assertEqual(made.library, run_dir / "rust/target/release/libpsiv_godot.so")
-            self.assertEqual(made.library_sha256, "a" * 64)
-            self.assertEqual(made.pack, run_dir / "runtime-pack")
-            made.release()
-            godot.remove_run_root(run_dir)
-        self.assertEqual(self.logged_requests(), [
-            {"operation": "run-root-prepared", "project": str(source / "godot")},
-            {"operation": "run-root-prepare", "project": str(source / "godot")},
-            {"operation": "run-root-snapshot-file", "source": str(lib),
-             "target": str(self.dir / "copy.so")},
-            {"operation": "run-root-snapshot-tree", "source": str(pack),
-             "target": str(self.dir / "pack-copy")},
-            {"library": str(lib), "operation": "run-root-create", "pack": str(pack),
-             "profile": "release", "projects": 2, "root": str(run_dir), "source": str(source)},
-            {"keep_record": True, "operation": "run-root-remove", "root": str(run_dir)},
-            {"keep_record": False, "operation": "run-root-remove", "root": str(run_dir)},
-        ])
-
-    def test_library_calls_fail_closed_when_helper_missing_or_stale_without_cargo(self):
-        with mock.patch.object(native_verifier.rust_helper, "resolve", return_value=None), \
-                mock.patch("tools.rust_helper._cargo_build",
-                           side_effect=AssertionError("library call must never build")), \
-                mock.patch("tools.heavy_lock.hold_heavy_lock",
-                           side_effect=AssertionError("library call must never lock")):
-            for call in (
-                lambda: godot.prepared(self.dir / "godot"),
-                lambda: godot.prepare(self.dir / "godot"),
-                lambda: godot.snapshot_file(self.dir / "a", self.dir / "b"),
-                lambda: godot.snapshot_tree(self.dir / "a", self.dir / "b"),
-                lambda: godot.create_run_root(self.dir / "run", source=self.dir),
-                lambda: godot.remove_run_root(self.dir / "run"),
-            ):
-                with self.assertRaisesRegex(godot.GodotError, "missing or stale"):
-                    call()
-
-    def test_error_and_malformed_helper_responses_raise_godot_error(self):
-        err_fake = write_fake_verifier(
-            self.dir, self.log,
-            responses={"run-root-remove": (1, {"error": "not a run root"})})
-        with mock.patch.dict(os.environ, {"PSIV_NATIVE_VERIFY_BINARY": str(err_fake)}):
-            with self.assertRaisesRegex(godot.GodotError, "not a run root"):
-                godot.remove_run_root(self.dir / "foreign")
-            with self.assertRaises(godot.GodotError):
-                godot.create_run_root(self.dir / "run", projects=True)
-            with self.assertRaises(godot.GodotError):
-                godot.remove_run_root(self.dir / "run", keep_record="yes")
-
-        bad_fake = write_fake_verifier(
-            self.dir, self.log,
-            responses={
-                "run-root-prepared": (0, {"prepared": "yes"}),
-                "run-root-prepare": (0, {"wrote": 1}),
-                "run-root-snapshot-file": (0, {"method": "hardlink"}),
-                "run-root-snapshot-tree": (0, {"method": "reflink"}),
-                "run-root-create": (0, {"root": str(self.dir), "projects": []}),
-                "run-root-remove": (0, {"removed": False}),
-            })
-        with mock.patch.dict(os.environ, {"PSIV_NATIVE_VERIFY_BINARY": str(bad_fake)}):
-            for call in (
-                lambda: godot.prepared(self.dir / "godot"),
-                lambda: godot.prepare(self.dir / "godot"),
-                lambda: godot.snapshot_file(self.dir / "a", self.dir / "b"),
-                lambda: godot.snapshot_tree(self.dir / "a", self.dir / "b"),
-                lambda: godot.create_run_root(self.dir / "run", source=self.dir),
-                lambda: godot.remove_run_root(self.dir / "run"),
-            ):
-                with self.assertRaises(godot.GodotError):
-                    call()
-
-        non_json = write_fake_verifier(self.dir, self.log, raw_stdout="not json\n")
-        with mock.patch.dict(os.environ, {"PSIV_NATIVE_VERIFY_BINARY": str(non_json)}):
-            with self.assertRaises(godot.GodotError):
-                godot.prepare(self.dir / "godot")
-
+class LauncherBoundary(unittest.TestCase):
     def test_cli_prepare_and_run_provision_without_unreserved_cargo_in_narrow_lock(self):
-        stub = self.dir / "godot-stub"
-        stub.write_text(
-            f'#!/bin/sh\n[ "$1" = "--version" ] && echo "{godot.required_version()}.stable.official.test"\nexit 0\n',
-            encoding="utf-8")
-        stub.chmod(0o755)
-        fake = write_fake_verifier(self.dir, self.log)
-        existing = self.dir / "existing-run"
-        existing.mkdir()
+        for args in (["prepare"], ["run", "--dir", "existing", "--replace", "--", "--headless"]):
+            with self.subTest(args=args), mock.patch.dict(
+                    os.environ, {"PSIV_NATIVE_VERIFY_BINARY": sys.executable}, clear=True), \
+                    mock.patch("tools.rust_helper._cargo_build", side_effect=AssertionError("unexpected cargo")), \
+                    mock.patch("tools.heavy_lock.hold_heavy_lock", side_effect=AssertionError("unexpected lock")), \
+                    mock.patch("os.execv", side_effect=SystemExit(0)) as handoff:
+                with self.assertRaises(SystemExit) as exit_code:
+                    godot.main(args)
+                self.assertEqual(exit_code.exception.code, 0)
+                handoff.assert_called_once_with(
+                    sys.executable, [sys.executable, "godot", "--root", str(ROOT), *args])
 
-        # With packaged override: CLI prepare and run (--replace + one-shot removal)
-        # cross the verifier boundary with zero Cargo or lock calls.
-        with mock.patch.dict(os.environ, {"PSIV_GODOT": str(stub),
-                                          "PSIV_NATIVE_VERIFY_BINARY": str(fake)}), \
-                mock.patch("tools.rust_helper._cargo_build",
-                           side_effect=AssertionError("unexpected cargo")), \
-                mock.patch("tools.heavy_lock.hold_heavy_lock",
-                           side_effect=AssertionError("unexpected lock")), \
-                contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(godot.main(["prepare"]), 0)
-            self.assertEqual(
-                godot.main(["run", "--dir", str(existing), "--replace", "--", "--headless"]), 0)
-        self.assertEqual([item["operation"] for item in self.logged_requests()], [
-            "run-root-prepare",
-            "run-root-remove",
-            "run-root-create",
-            "run-root-remove",
-        ])
-
-        # Under a narrow holder that refuses a build reservation: CLI refuses cleanly
-        # with exit 1 and runs no Cargo.
-        env_without_override = {k: v for k, v in os.environ.items()
-                                if k != "PSIV_NATIVE_VERIFY_BINARY"}
-        env_without_override["PSIV_GODOT"] = str(stub)
-        with mock.patch.dict(os.environ, env_without_override, clear=True), \
-                mock.patch.object(native_verifier.rust_helper, "resolve", return_value=None), \
-                mock.patch("tools.heavy_lock.heavy_lock_path", return_value=self.dir / "lock"), \
-                mock.patch("tools.heavy_lock.hold_heavy_lock", side_effect=SystemExit(2)) as hold, \
-                mock.patch("tools.rust_helper._cargo_build",
-                           side_effect=AssertionError("unreserved cargo")), \
-                contextlib.redirect_stderr(io.StringIO()) as err:
-            self.assertEqual(godot.main(["run", "--dir", str(self.dir / "blocked")]), 1)
-        self.assertIn("missing or stale", err.getvalue())
-        self.assertEqual(hold.call_args.kwargs["lock_class"], "build")
+            with self.subTest(blocked=args), mock.patch.dict(os.environ, {}, clear=True), \
+                    mock.patch.object(native_verifier.rust_helper, "resolve", return_value=None), \
+                    mock.patch("tools.heavy_lock.heavy_lock_path", return_value=ROOT / "unused.lock"), \
+                    mock.patch("tools.heavy_lock.hold_heavy_lock", side_effect=SystemExit(2)) as hold, \
+                    mock.patch("tools.rust_helper._cargo_build", side_effect=AssertionError("unreserved cargo")), \
+                    mock.patch("os.execv") as launch, contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(godot.main(args), 2)
+                self.assertIn("missing or stale", err.getvalue())
+                self.assertEqual(hold.call_args.kwargs["lock_class"], "build")
+                launch.assert_not_called()
 
     def test_godot_module_retires_python_snapshot_and_untrusted_deletion_paths(self):
         """Durable retirement check: `tools/godot.py` no longer carries Python
@@ -283,12 +79,14 @@ class CLI(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="run-root-cli-")
         self.addCleanup(tmp.cleanup)
-        self.dir = Path(tmp.name)
+        self.dir = Path(tmp.name).resolve()
+        self.env = {**os.environ, "PYTHONPATH": str(ROOT),
+                    "PSIV_SAVE_DIR": str(self.dir / "saves"), "PSIV_SETTINGS": str(self.dir / "settings.json")}
 
     def test_a_missing_godot_leaves_no_run_root(self):
-        env = {**os.environ, "PYTHONPATH": str(ROOT), "PSIV_GODOT": str(self.dir / "no-godot")}
+        env = {**self.env, "PSIV_GODOT": str(self.dir / "no-godot")}
         root = self.dir / "cli"
-        result = subprocess.run(["python3", str(ROOT / "tools/godot.py"), "run",
+        result = subprocess.run([sys.executable, str(ROOT / "tools/godot.py"), "run",
                                  "--dir", str(root)], capture_output=True, text=True,
                                 env=env, cwd=ROOT)
         self.assertNotEqual(result.returncode, 0)
@@ -300,33 +98,35 @@ class CLI(unittest.TestCase):
         one it made with `--replace`, and removes a one-shot root when the
         game exits. A stub stands in for Godot: the run root is the subject
         here, and the real engine is the next case's subject."""
-        if not godot.library_path().is_file():
-            self.skipTest("no built extension to snapshot")
+        library = self.dir / "libpsiv_godot.so"
+        library.write_bytes(b"synthetic-extension")
+        pinned = (ROOT / ".godot-version").read_text().strip()
         stub = self.dir / "godot-stub"
-        stub.write_text(f'#!/bin/sh\necho "{godot.required_version()}.stable.official.test"\n')
+        stub.write_text(f'#!/bin/sh\necho "{pinned}.stable.official.test"\n')
         stub.chmod(0o755)
-        env = {**os.environ, "PYTHONPATH": str(ROOT), "PSIV_GODOT": str(stub)}
+        env = {**self.env, "PSIV_GODOT": str(stub)}
         root = self.dir / "cli"
-        keep = ["python3", str(ROOT / "tools/godot.py"), "run", "--dir", str(root), "--keep"]
+        keep = [sys.executable, str(ROOT / "tools/godot.py"), "run", "--dir", str(root), "--keep", "--library", str(library)]
         first = subprocess.run([*keep, "--", "--version"], capture_output=True, text=True,
                                env=env, cwd=ROOT)
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertIn(f"run root {root}", first.stderr)
         self.assertTrue((root / "godot/project.godot").is_file())
-        self.addCleanup(godot.remove_run_root, root)
+        self.assertTrue((root / "godot/.godot/extension_list.cfg").is_file())
         replaced = subprocess.run([*keep, "--replace", "--", "--version"], capture_output=True,
                                   text=True, env=env, cwd=ROOT)
         self.assertEqual(replaced.returncode, 0, replaced.stderr)
+        self.assertTrue((root / "godot/project.godot").is_file())
+        self.assertEqual((root / "rust/target/debug/libpsiv_godot.so").read_bytes(), library.read_bytes())
         gone = self.dir / "gone"
-        one_shot = ["python3", str(ROOT / "tools/godot.py"), "run", "--dir", str(gone),
-                    "--", "--version"]
+        one_shot = [sys.executable, str(ROOT / "tools/godot.py"), "run", "--dir", str(gone),
+                    "--library", str(library), "--", "--version"]
         removed = subprocess.run(one_shot, capture_output=True, text=True, env=env, cwd=ROOT)
         self.assertEqual(removed.returncode, 0, removed.stderr)
         self.assertFalse(gone.exists())
 
 
-#: The resolver's names that hand out the Godot executable. Only tools/godot.py
-#: uses them: every other launcher calls `godot_command` (or `require`).
+# Legacy resolver names are still useful for finding command lines outside Rust.
 RESOLVER_NAMES = {"resolve", "find", "check", "ENV"}
 #: The subprocess and os calls that start a program.
 STARTERS = {"run", "Popen", "call", "check_call", "check_output", "execv", "execvp",
@@ -429,9 +229,7 @@ def shell_problems(name, text):
 
 
 def launcher_problems(name, text):
-    """Whole-file census: Godot's command line is built only by tools/godot.py."""
-    if name == "tools/godot.py":
-        return []
+    """Check every launcher, including the public Godot entry point."""
     return python_problems(name, text) if name.endswith(".py") else shell_problems(name, text)
 
 
@@ -454,6 +252,7 @@ class Census(unittest.TestCase):
                              ("rust/psiv-native-verify/src/tape/env.rs", "godot_command_for("),
                              ("rust/psiv-native-verify/src/flash_attack/runner.rs", "godot_command_for("),
                              ("rust/psiv-native-verify/src/ending/runner.rs", "godot_command_for("),
+                             ("rust/psiv-native-verify/src/godot/launch.rs", "godot_command_for("),
                              ("godot/run.sh", "tools/godot.py run")):
             with self.subTest(name=name):
                 self.assertIn(needle, (ROOT / name).read_text())
@@ -507,58 +306,84 @@ class Census(unittest.TestCase):
                 self.assertEqual(launcher_problems(name, text), [])
 
 
-def godot_slot(test):
-    """Hold a godot-class slot of the heavy lock for a case that starts a real
-    Godot (a context manager). Under the gate's exclusive hold, or a godot
-    holder, it takes nothing new; under a holder of another class (the Python
-    suite run as `heavy_lock.py run --class python`), which reserved no slot,
-    the case is skipped rather than run unaccounted."""
-    from tools.heavy_lock import EXCLUSIVE, GODOT, HELD_CLASS_ENV, HELD_ENV, hold_heavy_lock
-    held = os.environ.get(HELD_CLASS_ENV) if os.environ.get(HELD_ENV) else None
-    if held not in (None, EXCLUSIVE, GODOT):
-        test.skipTest(f"a real Godot needs a godot slot, and this {held}-class hold has none; "
-                      "the gate (exclusive) runs it")
-    return hold_heavy_lock(lock_class=GODOT)
+def _process_tree_pids(root_pid: int) -> list[int]:
+    """Return `root_pid` and its Linux descendant PIDs from `/proc`."""
+    seen: set[int] = set()
+    pending = [root_pid]
+    order: list[int] = []
+    while pending:
+        pid = pending.pop()
+        if pid in seen:
+            continue
+        seen.add(pid)
+        order.append(pid)
+        task_dir = Path(f"/proc/{pid}/task")
+        try:
+            tids = list(task_dir.iterdir())
+        except OSError:
+            continue
+        for tid in tids:
+            try:
+                children = (tid / "children").read_text(encoding="utf-8").split()
+            except OSError:
+                continue
+            for child in children:
+                if child.isdigit():
+                    pending.append(int(child))
+    return order
 
 
 class RealGodot(unittest.TestCase):
     """The pinned Godot, run from a run root, maps the run root's library."""
 
     def test_godot_maps_the_snapshot_not_the_checkout_library(self):
-        try:
-            godot.require()
-        except godot.GodotError as error:
-            self.skipTest(f"no pinned Godot: {error}")
-        if not godot.library_path().is_file():
+        library = ROOT / "rust/target/debug/libpsiv_godot.so"
+        if not library.is_file():
             self.skipTest("no built extension")
+        real = pinned_godot(self)
         tmp = tempfile.TemporaryDirectory(prefix="run-root-real-")
         self.addCleanup(tmp.cleanup)
-        made = godot.create_run_root(Path(tmp.name) / "run")
-        saves = Path(tmp.name) / "saves"
+        tmp_path = Path(tmp.name).resolve()
+        run_dir = tmp_path / "run"
+        expected_library = run_dir / "rust/target/debug/libpsiv_godot.so"
+        saves = tmp_path / "saves"
         saves.mkdir()
-        slot = godot_slot(self)
-        slot.__enter__()
-        self.addCleanup(slot.__exit__, None, None, None)
+        self.enterContext(godot_slot(self))
         process = subprocess.Popen(
-            godot.godot_command(made, "--headless", "--audio-driver", "Dummy",
-                                "--quit-after", "100000"),
+            [
+                sys.executable, str(ROOT / "tools/godot.py"), "run",
+                "--dir", str(run_dir), "--",
+                "--headless", "--audio-driver", "Dummy", "--quit-after", "100000",
+            ],
+            cwd=ROOT,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            env={**os.environ, "PSIV_SAVE_DIR": str(saves)})
+            env={**os.environ, "PSIV_SAVE_DIR": str(saves), "PSIV_GODOT": str(real),
+                 "PSIV_SETTINGS": str(tmp_path / "settings.json")},
+        )
         try:
             mapped = set()
             deadline = time.monotonic() + 60
             while process.poll() is None and time.monotonic() < deadline and not mapped:
-                try:
-                    maps = Path(f"/proc/{process.pid}/maps").read_text()
-                except OSError:
-                    break
-                mapped = {line.split(None, 5)[5] for line in maps.splitlines()
-                          if line.count(" ") >= 5 and godot.LIBRARY_NAME in line}
-                time.sleep(0.05)
+                for pid in _process_tree_pids(process.pid):
+                    try:
+                        maps = Path(f"/proc/{pid}/maps").read_text(encoding="utf-8", errors="replace")
+                    except OSError:
+                        continue
+                    mapped.update(
+                        line.split(None, 5)[5] for line in maps.splitlines()
+                        if line.count(" ") >= 5 and "libpsiv_godot.so" in line
+                    )
+                if not mapped:
+                    time.sleep(0.05)
         finally:
-            process.kill()
-            process.wait()
-        self.assertEqual(mapped, {str(made.library)})
+            process.terminate()
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        self.assertEqual(mapped, {str(expected_library)})
+        self.assertFalse(run_dir.exists())
 
 
 if __name__ == "__main__":

@@ -1,9 +1,5 @@
 //! Typed run-root snapshots, `extension_list.cfg` preparation and safe cleanup.
 //!
-//! Ports the run-root lifecycle (`create_run_root`, `remove_run_root`,
-//! `RunRoot::release`, `prepare`, `prepared`, `library_path`, `snapshot_file`,
-//! `snapshot_tree`) into safe Rust with no Python subprocesses and no `unsafe`.
-//!
 //! Receipts written to [`RUN_ROOT_RECORD`] preserve the exact 12-key JSON
 //! contract consumed by existing CLI tools.
 

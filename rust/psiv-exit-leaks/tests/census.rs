@@ -1,16 +1,9 @@
 //! Every tool that starts Godot judges the run's exit with the leak check
-//! (#123). Python uses the command in tools/godot.py and Rust can run the
-//! scanner in process.
+//! (#123). Verification runs use the Rust scanner. The interactive launcher
+//! hands the terminal to the player and produces no capture verdict.
 
 use std::fs;
 use std::path::{Path, PathBuf};
-
-/// Callers of `godot_command` that do not judge Godot's output, and why.
-const UNJUDGED: [&str; 1] = [
-    // Defines both; its `run` hands Godot the terminal, so the output is the
-    // player's, not captured.
-    "tools/godot.py",
-];
 
 fn root() -> PathBuf {
     psiv_testkit::repo_root()
@@ -27,7 +20,7 @@ fn calls(text: &str, call: &str) -> bool {
 /// `name` when it starts Godot without the exit check.
 fn unchecked_run(name: &str, text: &str) -> Option<String> {
     let starts = calls(text, "godot_command(");
-    (!UNJUDGED.contains(&name) && starts && !calls(text, "logged_exit_leaks(")).then(|| name.into())
+    (starts && !calls(text, "logged_exit_leaks(")).then(|| name.into())
 }
 
 /// Every `.py` file under `dir`, as a path relative to the repository root.
@@ -92,6 +85,10 @@ fn negative_control_a_run_without_the_check_fails() {
     assert_eq!(
         unchecked_run("a-new-verifier", text),
         Some("a-new-verifier".into())
+    );
+    assert_eq!(
+        unchecked_run("tools/godot.py", text),
+        Some("tools/godot.py".into())
     );
     let checked = format!("{text}failures = logged_exit_leaks(log)\n");
     assert_eq!(unchecked_run("a-new-verifier", &checked), None);

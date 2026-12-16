@@ -437,8 +437,8 @@ the session. The same chapter takes 30.5 s, 1,059
 frames/s, with `CARGO_PROFILE_DEV_OPT_LEVEL=3` and debug assertions off. The
 library lands at the path the `.gdextension` names, so a later plain
 `cargo build -p psiv-godot` replaces it with the slow one again. The replay
-runs from a run root holding a copy of it (`create_run_root` in
-`tools/godot.py`, delegated to `psiv-native-verify`), so a build during the replay does not touch it; the
+runs from a copy of that library made by `psiv-native-verify` in its own run
+root. A concurrent build leaves the copy intact. The
 receipt records the copy's SHA-256 and the mapped path and inode. Debug assertions are
 off in this build and on in the Rust suites.
 

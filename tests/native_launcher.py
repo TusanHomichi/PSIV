@@ -18,6 +18,33 @@ ROOT = native_verifier.ROOT
 OVERRIDE = native_verifier.HELPER.override
 
 
+def godot_slot(test):
+    """Hold a godot-class slot of the heavy lock for a case that starts a real
+    Godot (a context manager). Under the gate's exclusive hold, or a godot
+    holder, it takes nothing new; under a holder of another class (the Python
+    suite run as `heavy_lock.py run --class python`), which reserved no slot,
+    the case is skipped rather than run unaccounted."""
+    from tools.heavy_lock import EXCLUSIVE, GODOT, HELD_CLASS_ENV, HELD_ENV, hold_heavy_lock
+    held = os.environ.get(HELD_CLASS_ENV) if os.environ.get(HELD_ENV) else None
+    if held not in (None, EXCLUSIVE, GODOT):
+        test.skipTest(f"a real Godot needs a godot slot, and this {held}-class hold has none; "
+                      "the gate (exclusive) runs it")
+    return hold_heavy_lock(lock_class=GODOT)
+
+
+def pinned_godot(test):
+    """Use the public command to find a pinned local engine for live checks."""
+    result = subprocess.run([sys.executable, str(ROOT / "tools/godot.py")],
+                            capture_output=True, text=True, timeout=60, cwd=ROOT)
+    if result.returncode:
+        if os.environ.get("PSIV_GODOT"):
+            test.fail(result.stderr)
+        test.skipTest(f"no pinned Godot: {result.stderr.strip()}")
+    binary = Path(result.stdout.strip())
+    test.assertTrue(binary.is_absolute() and binary.is_file(), result.stdout)
+    return binary
+
+
 class LauncherChecks:
     """Subclasses supply the public script, command prefix, and sample arguments."""
 

@@ -516,7 +516,7 @@
           {
             # The checks' Python goes first on PATH, ahead of the plain one
             # burrow's shell brings with ruff and uv.
-            nativeBuildInputs = [ (pythonFor pkgs) ] ++ old.nativeBuildInputs;
+            nativeBuildInputs = [ (pythonFor pkgs) pkgs.curl ] ++ old.nativeBuildInputs;
             shellHook = (old.shellHook or "") + ''
               export PSIV_GODOT=${g.godot}/bin/godot
               export PSIV_LINUX_RUNTIME_ENV=${g.godot}/share/godot-runtime-env.json

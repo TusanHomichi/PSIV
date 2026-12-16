@@ -349,16 +349,15 @@ def _spawn_pool(workers, start, cwd):
 def prepare_helpers():
     """Resolve the lock client once, then the helpers under its reservation."""
     if __package__:
-        from . import gate_binary, godot, native_verifier, oracle_host, rust_helper
+        from . import gate_binary, native_verifier, oracle_host, rust_helper
     else:
         import gate_binary
-        import godot
         import native_verifier
         import oracle_host
         import rust_helper
     gate = gate_binary.gate_binary()
     helpers = rust_helper.provision(Path(TOOLS_DIR).parent, (
-        native_verifier.HELPER, godot.EXIT_LEAKS, rust_helper.SCENE_LOADS, oracle_host.HELPER))
+        native_verifier.HELPER, rust_helper.SCENE_LOADS, oracle_host.HELPER))
     return {gate_binary.GATE_BINARY_ENV: str(gate), **helpers}
 
 

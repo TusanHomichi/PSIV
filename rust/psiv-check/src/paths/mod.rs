@@ -307,11 +307,6 @@ pub const EXEMPT: &[Exempt] = &[
     // The launcher census's cases: launchers it reads from strings, not files.
     ("tests/test_run_root.py", None),
     ("tests/test_route_abilities.py", Some(&["scene.md"])),
-    // Another extension's entry the test writes into a throwaway project's index.
-    (
-        "tests/test_godot.py",
-        Some(&["res://addons/other/other.gdextension"]),
-    ),
     // The stub game's script, written into a throwaway project.
     (
         "rust/psiv-native-verify/tests/support/palette_driver.rs",

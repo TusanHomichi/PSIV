@@ -1,194 +1,33 @@
-"""The Godot resolver: `tools/godot.py`, the one lookup every launcher uses.
+"""The public Godot launcher, preparation of a fresh project and the launcher census.
 
-    PYTHONPATH=. python3 -m unittest tests.test_godot -v
-
-`PSIV_GODOT` wins, `godot` on PATH is the fallback, and either must report the
-version `.godot-version` pins. Each case stands a small script in for Godot
-that prints what a real `godot --version` prints. The negative controls are a
-wrong version (a patch release, a two-digit patch that shares the pinned
-prefix, an older minor), the pinned version as a release candidate, beta,
-dev or unlabelled build, a `PSIV_GODOT` that names nothing (which must not
-fall back to PATH), no Godot anywhere, a Godot whose `--version` fails, and a
-malformed version file. `Prepare` gives a fresh project its extension index
-once, keeps other extensions, and, with the real Godot, shows a clone's copy
-failing to load the game's classes until it is prepared. The last cases pin
-that the launchers ask the resolver and prepare the project instead of naming
-a host path. `ExitLeaksBinary` holds the exit-leak scanner's glue to the Rust
-helpers' own target and to its `PSIV_EXIT_LEAKS_BINARY` override.
+The Rust resolver, preparation, pin and exit-leak suites exercise each command.
+Use the real engine here to check that preparation makes the game classes load.
 """
 import ast
-import json
 import os
 import re
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
-from unittest import mock
 
 from tests.markdown_text import COMMAND_FENCE_LANGS, fence_language, iter_fenced_lines
-from tools import godot
+from tests.native_launcher import godot_slot, pinned_godot
 from tools.repo_files import repo_files
 
 ROOT = Path(__file__).resolve().parents[1]
 
-FAKE = "#!/bin/sh\n[ \"$1\" = --version ] || exit 9\nprintf '%s\\n' '{output}'\nexit {code}\n"
-
-
-class FakeGodot(unittest.TestCase):
-
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory(prefix="godot-resolver-")
-        self.addCleanup(tmp.cleanup)
-        self.dir = Path(tmp.name)
-        self.version_file = self.dir / ".godot-version"
-        self.version_file.write_text("4.7.1\n")
-
-    def fake(self, name, output="4.7.1.stable.official.a13da4feb", code=0):
-        path = self.dir / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(FAKE.format(output=output, code=code))
-        path.chmod(path.stat().st_mode | stat.S_IXUSR)
-        return path
-
-    def resolve(self, env):
-        return godot.resolve(env=env, version_file=self.version_file)
-
-    def assert_refused(self, env, message):
-        with self.assertRaises(godot.GodotError) as caught:
-            self.resolve(env)
-        self.assertIn(message, str(caught.exception))
-
-
-class Resolution(FakeGodot):
-
-    def test_the_environment_variable_names_the_executable(self):
-        named = self.fake("named/psiv-godot")
-        self.fake("bin/godot", output="4.6.1.stable.official.x")
-        env = {"PSIV_GODOT": str(named), "PATH": str(self.dir / "bin")}
-        self.assertEqual(self.resolve(env), named)
-
-    def test_godot_on_path_is_the_fallback(self):
-        found = self.fake("bin/godot")
-        self.assertEqual(self.resolve({"PATH": str(self.dir / "bin")}), found)
-
-    def test_an_empty_variable_falls_back_to_path(self):
-        found = self.fake("bin/godot")
-        self.assertEqual(self.resolve({"PSIV_GODOT": "", "PATH": str(self.dir / "bin")}), found)
-
-    def test_a_dot_zero_release_prints_without_its_patch(self):
-        self.version_file.write_text("4.7.0\n")
-        found = self.fake("bin/godot", output="4.7.stable.official.abc")
-        self.assertEqual(self.resolve({"PATH": str(self.dir / "bin")}), found)
-
-
-class NegativeControls(FakeGodot):
-
-    def test_a_wrong_version_is_refused(self):
-        for output in ("4.7.2.stable.official.x", "4.7.10.stable.official.x",
-                       "4.6.1.stable.official.x", "4.7.stable.official.x"):
-            with self.subTest(output=output):
-                named = self.fake("named/godot", output=output)
-                version = output.split(".stable")[0]
-                self.assert_refused({"PSIV_GODOT": str(named)},
-                                    f"is Godot {version}; PSIV needs 4.7.1")
-
-    def test_a_build_that_is_not_stable_is_refused(self):
-        for output, status in (("4.7.1.rc1.official.x", "rc1"),
-                               ("4.7.1.beta2.custom_build.x", "beta2"),
-                               ("4.7.1.dev.custom_build", "dev"),
-                               ("4.7.1", "with no build status")):
-            with self.subTest(output=output):
-                named = self.fake("named/godot", output=output)
-                self.assert_refused({"PSIV_GODOT": str(named)},
-                                    f"is Godot 4.7.1 {status}; PSIV needs the stable 4.7.1 release")
-
-    def test_a_variable_naming_nothing_does_not_fall_back(self):
-        self.fake("bin/godot")
-        self.assert_refused({"PSIV_GODOT": str(self.dir / "missing"),
-                             "PATH": str(self.dir / "bin")},
-                            "is not an executable file")
-
-    def test_no_godot_anywhere(self):
-        self.assert_refused({"PATH": str(self.dir / "empty")}, "no Godot: set PSIV_GODOT")
-
-    def test_a_failing_version_query(self):
-        named = self.fake("named/godot", code=1)
-        self.assert_refused({"PSIV_GODOT": str(named)}, "reported no version (exit 1)")
-
-    def test_output_that_is_not_a_version(self):
-        named = self.fake("named/godot", output="Godot Engine")
-        self.assert_refused({"PSIV_GODOT": str(named)}, "reported no version")
-
-    def test_a_malformed_version_file(self):
-        for text in ("", "4.7.x", "4.7.1\n4.7.2", "v4.7.1"):
-            with self.subTest(text=text):
-                self.version_file.write_text(text)
-                self.assert_refused({"PATH": ""}, "must hold one version")
-
-
-class CommandLine(FakeGodot):
-    """`python3 tools/godot.py`, the form the shell launchers run."""
-
-    def run_cli(self, env):
-        return subprocess.run([sys.executable, str(ROOT / "tools/godot.py")],
-                              capture_output=True, text=True, env=env)
-
-    def test_prints_the_path_or_refuses(self):
-        # The CLI reads the tracked version file, so the fake reports that version.
-        pinned = godot.required_version()
-        named = self.fake("named/godot", output=f"{pinned}.stable.official.x")
-        ok = self.run_cli({"PSIV_GODOT": str(named), "PATH": os.environ["PATH"]})
-        self.assertEqual((ok.returncode, ok.stdout.strip()), (0, str(named)), ok.stderr)
-        wrong = self.fake("named/old", output="3.6.stable.official.x")
-        refused = self.run_cli({"PSIV_GODOT": str(wrong), "PATH": os.environ["PATH"]})
-        self.assertEqual(refused.returncode, 1)
-        self.assertEqual(refused.stdout, "")
-        self.assertIn(f"is Godot 3.6; PSIV needs {pinned}", refused.stderr)
-
-
 class Prepare(unittest.TestCase):
-    """`prepare`: a fresh clone's project gets its extension index, once."""
-
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory(prefix="godot-prepare-")
-        self.addCleanup(tmp.cleanup)
-        self.dir = Path(tmp.name)
-        self.project = self.dir / "godot"
-        self.project.mkdir()
-        (self.project / "project.godot").write_text("[application]\n")
-        self.index = self.project / ".godot/extension_list.cfg"
-
-    def test_a_fresh_project_gets_the_index_once(self):
-        self.assertFalse(godot.prepared(self.project))  # a fresh clone's state
-        self.assertTrue(godot.prepare(self.project))
-        self.assertEqual(self.index.read_text(), "res://psiv.gdextension\n")
-        self.assertTrue(godot.prepared(self.project))
-        self.assertFalse(godot.prepare(self.project))  # idempotent
-        self.assertEqual(self.index.read_text(), "res://psiv.gdextension\n")
-
-    def test_other_listed_extensions_are_kept(self):
-        self.index.parent.mkdir()
-        self.index.write_text("res://addons/other/other.gdextension\n")
-        self.assertTrue(godot.prepare(self.project))
-        self.assertEqual(self.index.read_text(),
-                         "res://addons/other/other.gdextension\nres://psiv.gdextension\n")
-
-    def test_an_unwritable_project_is_refused(self):
-        (self.project / ".godot").write_text("a file where the directory goes")
-        with self.assertRaises(godot.GodotError) as caught:
-            godot.prepare(self.project)
-        self.assertIn("cannot write", str(caught.exception))
+    """Check that the public command enables discovery on a clean clone."""
 
     def run_game(self, project, log):
         """The real game for 30 frames, headless; its log text."""
         proc = subprocess.run([str(self.real), "--headless", "--path", str(project),
                                "--quit-after", "30"], capture_output=True, text=True,
-                              timeout=120, env={**os.environ, "PSIV_SAVE_DIR": str(self.dir / "saves")})
+                              timeout=120, env={**os.environ, "PSIV_SAVE_DIR": str(self.dir / "saves"),
+                                                "PSIV_SETTINGS": str(self.dir / "settings.json")})
         log.write_text(proc.stdout + proc.stderr)
         return proc.stdout + proc.stderr
 
@@ -197,13 +36,12 @@ class Prepare(unittest.TestCase):
         built extension: unprepared, Godot cannot find the game's classes;
         prepared, it can. Skipped without the pinned Godot or a built
         extension."""
-        try:
-            self.real = godot.resolve()
-        except godot.GodotError as error:
-            self.skipTest(f"no pinned Godot: {error}")
         library = ROOT / "rust/target/debug/libpsiv_godot.so"
         if not library.is_file():
             self.skipTest(f"no built extension: {library}")
+        self.real = pinned_godot(self)
+        self.enterContext(godot_slot(self))
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="godot-prepare-")))
         clone = self.dir / "clone"
         for name in repo_files(ROOT, ("godot/*",)):
             target = clone / name
@@ -214,7 +52,14 @@ class Prepare(unittest.TestCase):
         (self.dir / "saves").mkdir()
         missing = "Cannot get class 'Field'"
         self.assertIn(missing, self.run_game(clone / "godot", self.dir / "unprepared.log"))
-        self.assertTrue(godot.prepare(clone / "godot"))
+        shutil.copyfile(ROOT / ".godot-version", clone / ".godot-version")
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "tools/godot.py"), "prepare", "--root", str(clone)],
+            env={**os.environ, "PSIV_GODOT": str(self.real)}, capture_output=True, text=True,
+            timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((clone / "godot/.godot/extension_list.cfg").read_text(),
+                         "res://psiv.gdextension\n")
         self.assertNotIn(missing, self.run_game(clone / "godot", self.dir / "prepared.log"))
 
 
@@ -277,49 +122,11 @@ def python_prepares(text):
     return False
 
 
-class ExitLeaksBinary(unittest.TestCase):
-    """`psiv-exit-leaks` builds in the Rust helpers' own target, inside its caller's holder."""
-
-    def setUp(self):
-        cached = mock.patch.object(godot, "_exit_leaks_binary", None)
-        cached.start()
-        self.addCleanup(cached.stop)
-
-    def test_a_local_build_goes_to_the_helpers_target_without_a_reservation(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            workspace = Path(tmp).resolve() / "target"
-            commands = []
-
-            def cargo(command, **kwargs):
-                commands.append(command)
-                target = Path(command[command.index("--target-dir") + 1])
-                return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({
-                    "reason": "compiler-artifact", "target": {"name": "psiv-exit-leaks"},
-                    "executable": str(target / "debug/psiv-exit-leaks")}))
-
-            with mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": str(workspace)}), \
-                    mock.patch("subprocess.run", side_effect=cargo), \
-                    mock.patch("tools.heavy_lock.hold_heavy_lock",
-                               side_effect=AssertionError("a reservation inside a Godot holder")):
-                os.environ.pop("PSIV_EXIT_LEAKS_BINARY", None)
-                self.assertEqual(godot.exit_leaks_binary(), workspace / "rust-helpers/debug/psiv-exit-leaks")
-                self.assertEqual(godot.exit_leaks_binary(), workspace / "rust-helpers/debug/psiv-exit-leaks")
-        self.assertEqual(len(commands), 1, commands)  # once per process
-        self.assertEqual(commands[0][:2], ["cargo", "build"])
-        self.assertEqual(Path(commands[0][commands[0].index("--target-dir") + 1]), workspace / "rust-helpers")
-        self.assertIn("psiv-exit-leaks", commands[0])
-
-    def test_a_supplied_scanner_needs_no_cargo(self):
-        with mock.patch.dict(os.environ, {"PSIV_EXIT_LEAKS_BINARY": "/supplied/psiv-exit-leaks"}), \
-                mock.patch("subprocess.run", side_effect=AssertionError("cargo")):
-            self.assertEqual(godot.exit_leaks_binary(), Path("/supplied/psiv-exit-leaks"))
-
-
 class OnePlace(unittest.TestCase):
     """The version is written once, and the launchers ask the resolver."""
 
     def test_the_tracked_version_file_parses(self):
-        self.assertRegex(godot.required_version(), r"\A\d+\.\d+(\.\d+)?\Z")
+        self.assertRegex((ROOT / ".godot-version").read_text().strip(), r"\A\d+\.\d+(\.\d+)?\Z")
 
     def test_launchers_call_the_resolver(self):
         for launcher in self.SHELL_LAUNCHERS:
@@ -338,6 +145,18 @@ class OnePlace(unittest.TestCase):
                 # Project creation belongs to the Rust commands. A return
                 # to building a separate Python run root is a regression.
                 self.assertFalse(python_prepares((ROOT / name).read_text()), name)
+
+        builders = {
+            "rust/psiv-native-verify/src/certification/orchestrate.rs": "create_run_root(",
+            "rust/psiv-native-verify/src/tape/runner.rs": "create_run_root(",
+            "rust/psiv-native-verify/src/route/runner.rs": "create_run_root(",
+            "rust/psiv-native-verify/src/flash_attack/runner.rs": "create_run_root(",
+            "rust/psiv-native-verify/src/ending/runner.rs": "create_run_root(",
+            "rust/psiv-native-verify/src/godot/launch.rs": "create_for_launch(",
+        }
+        for module, call in builders.items():
+            with self.subTest(module=module):
+                self.assertIn(call, (ROOT / module).read_text())
 
     def test_negative_control_a_prepare_that_never_runs(self):
         """A commented-out, quoted or here-document prepare is text, not a
@@ -380,7 +199,7 @@ class OnePlace(unittest.TestCase):
     VERIFIER_LAUNCHERS = (
         "tools/certify.py", "tools/verify_native_tape.py", "tools/verify_native_route.py",
         "tools/verify_native_flash_attack.py", "tools/verify_ending_staff.py",
-        "tools/verify_ending_credits.py",
+        "tools/verify_ending_credits.py", "tools/godot.py",
     )
 
     def test_the_shell_launchers_pass_shellcheck(self):
@@ -394,8 +213,7 @@ class OnePlace(unittest.TestCase):
 
     def test_only_the_resolver_knows_the_extension_index(self):
         code = [name for name in repo_files(ROOT, ("*.py", "*.sh", "*.gd"))
-                if name.startswith(("tools/", "godot/", "oracle/"))
-                and name != "tools/godot.py"]
+                if name.startswith(("tools/", "godot/", "oracle/"))]
         hits = [name for name in code
                 if "extension_list" in (ROOT / name).read_text(encoding="utf-8", errors="replace")]
         self.assertEqual(hits, [])
@@ -426,7 +244,7 @@ class OnePlace(unittest.TestCase):
                 self.assertNotRegex(line, pattern)
 
     def test_no_code_names_a_host_godot_or_its_version(self):
-        pattern = self.host_godot_pattern(godot.required_version())
+        pattern = self.host_godot_pattern((ROOT / ".godot-version").read_text().strip())
         code = [name for name in repo_files(ROOT)
                 if name.endswith((".py", ".sh", ".gd", ".rs"))
                 and name != "tests/test_godot.py"]
@@ -435,40 +253,6 @@ class OnePlace(unittest.TestCase):
                     (ROOT / name).read_text(encoding="utf-8", errors="replace").splitlines(), 1)
                 if pattern.search(text)]
         self.assertEqual(hits, [])
-
-
-class PinFromTheReleaseSums(unittest.TestCase):
-    """`pin` writes `tools/godot-downloads.json` from a release's published
-    `SHA512-SUMS.txt`; psiv-check (`rust/psiv-check/src/godot_pins.rs`) holds
-    the committed file to what it writes."""
-
-    #: A release's names for what PSIV downloads, and its SHA512-SUMS.txt as
-    #: Godot publishes it, in part: another download's line between them.
-    EDITOR = godot.DOWNLOAD_FILES["editor"].format(version="9.9.9")
-    TEMPLATES = godot.DOWNLOAD_FILES["templates"].format(version="9.9.9")
-    SUMS = (f"{'a' * 128}  {EDITOR}\n"
-            f"{'b' * 128}  {EDITOR.replace('linux.x86_64', 'mono_linux_x86_64')}\n"
-            f"{'c' * 128}  {TEMPLATES}\n")
-
-    def test_pin_writes_the_editor_and_templates_from_the_published_sums(self):
-        with tempfile.TemporaryDirectory() as scratch:
-            path = Path(scratch) / "pins.json"
-            path.write_text(json.dumps({"1.0": {}}), encoding="utf-8")
-            asked = []
-            godot.pin("9.9.9", path, fetch=lambda url: asked.append(url) or self.SUMS)
-            self.assertEqual(asked, ["https://github.com/godotengine/godot/releases/download/"
-                                     "9.9.9-stable/SHA512-SUMS.txt"])
-            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"9.9.9": {
-                "editor": {"file": self.EDITOR, "sha512": "a" * 128},
-                "templates": {"file": self.TEMPLATES, "sha512": "c" * 128}}})
-
-    def test_negative_control_sums_missing_a_file_or_with_a_bad_sum_pin_nothing(self):
-        for sums in (self.SUMS.replace(self.TEMPLATES, self.TEMPLATES + ".old"),
-                     self.SUMS.replace("a" * 128, "a" * 127),
-                     ""):
-            with self.subTest(sums=sums[:40]):
-                with self.assertRaises(godot.GodotError):
-                    godot.pins_from_sums("9.9.9", sums)
 
 
 if __name__ == "__main__":
