@@ -128,6 +128,8 @@ cargo run --locked --manifest-path bevy/Cargo.toml --bin psiv-bevy-window -- \
 ```
 
 Omit `--max-steps` for interactive use. The window defaults to the sandbox.
+Bounded verification runs (`--max-steps` or `--max-frames`) disable audio
+output so they never open a host device; omit the bound for sound.
 The optional `--pack` and direct field boot (`--field`) stay sandbox-only.
 To exercise a locally extracted pack from the title, use a fresh scratch
 path outside the pack.

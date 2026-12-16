@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -80,9 +80,48 @@ impl Decodable for Clip {
     }
 }
 
+const MAX_EFFECT_CACHE: usize = 64;
+
+/// Bounded FIFO cache matching Godot's external stream cache capacity.
+#[derive(Default)]
+struct EffectCache {
+    entries: BTreeMap<PathBuf, Arc<DecodedPcm>>,
+    order: VecDeque<PathBuf>,
+}
+
+impl EffectCache {
+    fn get(&self, path: &Path) -> Option<Arc<DecodedPcm>> {
+        self.entries.get(path).cloned()
+    }
+
+    fn insert(&mut self, path: PathBuf, pcm: Arc<DecodedPcm>) {
+        if self.entries.contains_key(&path) {
+            return;
+        }
+        while self.entries.len() >= MAX_EFFECT_CACHE {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+        self.order.push_back(path.clone());
+        self.entries.insert(path, pcm);
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct External {
-    cache: BTreeMap<PathBuf, Arc<DecodedPcm>>,
+    cache: EffectCache,
     pub(super) music: Player,
     pub(super) effect: Player,
 }
@@ -116,7 +155,7 @@ impl External {
             ))))),
             Channel::Effect => {
                 if let Some(pcm) = self.cache.get(path) {
-                    return Ok(Clip::Effect(Arc::clone(pcm)));
+                    return Ok(Clip::Effect(pcm));
                 }
                 let pcm = Arc::new(kit_audio::decode_audio_file(path)?);
                 self.cache.insert(path.to_owned(), Arc::clone(&pcm));

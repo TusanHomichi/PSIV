@@ -7,6 +7,7 @@
 
 use std::num::NonZeroU32;
 
+use bevy::app::PluginGroupBuilder;
 use bevy::camera::{ClearColorConfig, ScalingMode};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
@@ -20,11 +21,13 @@ pub use kit_bevy_host::{
     gpu_image_ready, upload_rgb24_to_rgba8_image,
 };
 
+fn disable_headless_audio(plugins: PluginGroupBuilder) -> PluginGroupBuilder {
+    plugins.disable::<bevy::audio::AudioPlugin>()
+}
+
 /// Offscreen observation must never open the desktop sound device.
 pub fn configure_headless_app(app: &mut App, config: HeadlessConfig) -> Result<(), HostError> {
-    kit_bevy_host::configure_headless_app_with(app, config, |plugins| {
-        plugins.disable::<bevy::audio::AudioPlugin>()
-    })
+    kit_bevy_host::configure_headless_app_with(app, config, disable_headless_audio)
 }
 
 /// CPU-writable source texture uploaded from a software `Frame` (RGBA8 sRGB, nearest).
@@ -324,6 +327,19 @@ mod tests {
     use bevy::camera::RenderTarget;
     use bevy::input::InputPlugin;
     use bevy::time::{TimePlugin, TimeUpdateStrategy};
+
+    #[test]
+    fn configure_headless_app_disables_audio_plugin() {
+        let config = HeadlessConfig::software_vulkan(
+            NonZeroU32::new(320).unwrap(),
+            NonZeroU32::new(224).unwrap(),
+        );
+        // Inspect the exact customization passed by configure_headless_app
+        // without adding the render plugins or opening a GPU device.
+        let plugins = disable_headless_audio(kit_bevy_host::headless_plugins(&config));
+        assert!(!plugins.enabled::<bevy::audio::AudioPlugin>());
+        assert!(plugins.enabled::<bevy::render::RenderPlugin>());
+    }
 
     #[test]
     fn copy_rgb_rejects_bad_pitch_or_length() {

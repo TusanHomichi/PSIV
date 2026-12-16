@@ -57,8 +57,10 @@ Music loops from one open file. Effects reuse decoded samples with a fresh
 cursor per play. Music pause suspends the chip and the external song. An
 external effect keeps playing. A failed override decode returns the cue
 to the chip. An unavailable output device leaves the window silent and
-bounds playback to one player per channel. Offscreen runs disable the
-audio plugin entirely.
+bounds playback to one player per channel. Offscreen runs and bounded
+windowed verification runs (`--max-steps` or `--max-frames`) disable the
+audio plugin entirely; bounded runs still validate the packed sound bank
+without opening a host audio device.
 
 The device-free tests in [the desktop bridge](../../bevy/src/audio/tests.rs)
 exercise gain, pause, replacement and clock handling, including already

@@ -106,6 +106,61 @@ fn external_effect_caches_decoded_pcm_with_independent_cursors() {
 }
 
 #[test]
+fn external_effect_cache_caps_at_64_entries_and_evicts_oldest_inserted() {
+    assert_eq!(MAX_EFFECT_CACHE, 64);
+    let dir = Scratch::new("effect-cache-cap");
+    let mut paths = Vec::with_capacity(MAX_EFFECT_CACHE + 1);
+    for index in 0..=MAX_EFFECT_CACHE {
+        let path = dir.0.join(format!("sfx-{index}.wav"));
+        fs::write(&path, wav_bytes(1, 22_050, &[8192, -8192, 16384, -16384])).unwrap();
+        paths.push(path);
+    }
+
+    let mut external = External::default();
+    for path in &paths[..MAX_EFFECT_CACHE] {
+        assert!(matches!(
+            external.load(Channel::Effect, path),
+            Some(Clip::Effect(_))
+        ));
+    }
+    assert_eq!(external.cache.len(), MAX_EFFECT_CACHE);
+
+    // A cache hit does not refresh the FIFO eviction order.
+    assert!(matches!(
+        external.load(Channel::Effect, &paths[0]),
+        Some(Clip::Effect(_))
+    ));
+
+    // Loading past the cap evicts the oldest inserted path and keeps the cache bounded.
+    assert!(matches!(
+        external.load(Channel::Effect, &paths[MAX_EFFECT_CACHE]),
+        Some(Clip::Effect(_))
+    ));
+    assert_eq!(external.cache.len(), MAX_EFFECT_CACHE);
+    assert!(external.cache.get(&paths[0]).is_none());
+    assert!(external.cache.get(&paths[1]).is_some());
+    assert!(external.cache.get(&paths[MAX_EFFECT_CACHE]).is_some());
+
+    // Retained entries still load from cache after their files disappear.
+    fs::remove_file(&paths[1]).unwrap();
+    assert!(matches!(
+        external.load(Channel::Effect, &paths[1]),
+        Some(Clip::Effect(_))
+    ));
+
+    // Rewriting the evicted oldest path decodes it again and evicts the next-oldest entry.
+    fs::remove_file(&paths[0]).unwrap();
+    fs::write(&paths[0], wav_bytes(1, 44_100, &[-8192, 8192])).unwrap();
+    assert!(matches!(
+        external.load(Channel::Effect, &paths[0]),
+        Some(Clip::Effect(_))
+    ));
+    assert_eq!(external.cache.len(), MAX_EFFECT_CACHE);
+    assert!(external.cache.get(&paths[0]).is_some());
+    assert!(external.cache.get(&paths[1]).is_none());
+}
+
+#[test]
 fn external_music_loops_pinned_open_file_after_pathname_replacement() {
     let dir = Scratch::new("music-loop");
     let path = dir.0.join("bgm.wav");

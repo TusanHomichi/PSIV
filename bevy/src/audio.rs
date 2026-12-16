@@ -28,13 +28,12 @@ struct Output {
 }
 
 impl Output {
-    fn new(files: &SoundFiles, settings: AudioSettings) -> Result<Self, String> {
-        let bank = SoundBank::try_from(files).map_err(|err| format!("sound bank: {err}"))?;
+    fn new(bank: SoundBank, files: &SoundFiles, settings: AudioSettings) -> Self {
         let mut machine = SoundMachine::new();
         machine.load_bank(bank);
         let levels = OutputLevels::new(&settings, false);
         machine.set_mix(levels.chip);
-        Ok(Self {
+        Self {
             chip: Chip::new(machine),
             external: External::default(),
             router: CueRouter::new(files),
@@ -42,7 +41,7 @@ impl Output {
             levels,
             paused: false,
             last_tick: None,
-        })
+        }
     }
 
     fn observe(&mut self, state: &PsivSessionResource) {
@@ -85,10 +84,22 @@ enum Voice {
     File(Channel),
 }
 
+fn sound_bank(files: &SoundFiles) -> Result<SoundBank, String> {
+    SoundBank::try_from(files).map_err(|err| format!("sound bank: {err}"))
+}
+
+/// Checks the mounted pack's sound bank without touching any audio device.
+pub(crate) fn validate(app: &App) -> Result<(), String> {
+    let state = app.world().resource::<PsivSessionResource>();
+    let files = state.session().runtime().data().sound();
+    sound_bank(files).map(|_| ())
+}
+
 pub(crate) fn install(app: &mut App) -> Result<(), String> {
     let state = app.world().resource::<PsivSessionResource>();
     let files = state.session().runtime().data().sound();
-    let mut output = Output::new(files, AudioSettings::default())?;
+    let bank = sound_bank(files)?;
+    let mut output = Output::new(bank, files, AudioSettings::default());
     output.observe(state);
     app.add_audio_source::<Chip>().add_audio_source::<Clip>();
     let chip = app
