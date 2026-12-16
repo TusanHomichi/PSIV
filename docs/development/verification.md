@@ -29,8 +29,11 @@ gate prepared in the same process. It never bootstraps Cargo or takes a
 build reservation.
 
 If a build is needed, the gate acquires or inherits a build reservation,
-checks for a peer's newly published verifier, and asks Cargo once for all
-remaining products. Cargo checks freshness for the two other helpers. Products
+then locks the `.helpers` file beside the resolved heavy lock. Even siblings
+inside one exclusive gate must serialize cleanup, compilation and the final
+identity check. The winner rechecks for a verifier a peer may have published
+while it waited and asks Cargo once for the remaining products. Cargo checks
+freshness for the two other helpers. Products
 go under `rust-helpers/` in the Cargo target directory, leaving the workspace
 test binaries and lock available to the Rust lane. A verifier build starts
 with empty intermediate directories so a retained dependency with a newer
