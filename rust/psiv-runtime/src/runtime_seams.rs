@@ -39,6 +39,9 @@ impl Runtime {
         // and facing but no wander state; a missing wanderer is not an error.
         if self.wander.get(npc_index).is_some() {
             self.wander.restore(npc_index, state)?;
+        } else {
+            // External placements do not provide a bespoke routine's phase.
+            self.bespoke.invalidate_motion(npc_index);
         }
         Ok(())
     }
@@ -52,7 +55,7 @@ impl Runtime {
     /// stale mid-walk mapping with the new facing.
     pub(crate) fn face_npc(&mut self, index: usize, facing: Direction) {
         let _ = self.map.set_npc_facing(index, facing);
-        self.wander.clear_animation(index);
+        self.clear_object_animation(index);
     }
 
     /// Places a field object at a cartridge pixel position.
@@ -73,7 +76,7 @@ impl Runtime {
         y: i32,
     ) -> Result<(), psiv_core::MapError> {
         self.map.set_npc_pixel_position(index, x, y)?;
-        self.wander.invalidate_motion(index);
+        self.invalidate_object_motion(index);
         Ok(())
     }
 

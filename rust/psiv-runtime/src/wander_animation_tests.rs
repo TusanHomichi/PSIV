@@ -365,3 +365,98 @@ fn camp_fixture_leaves_no_field_suspended_leak_across_title_or_neutral_ticks() {
     let _ = fixture.start_title();
     assert!(!fixture.runtime().field_suspended());
 }
+
+#[test]
+fn mouse_motion_belongs_to_the_placed_object_and_not_its_slot() {
+    let dir = psiv_testkit::scratch_dir("mouse-replacement");
+    psiv_testkit::editable_copy(&psiv_testkit::sandbox_pack(), dir.path());
+    let path = dir.join("maps/010_SandboxTown.json");
+    let mut town: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    town["npcs"][0]["symbol"] = json!("Mouse");
+    town["npcs"][0]["object_id"] = json!(0x16c);
+    town["npcs"][0]["interactable"] = json!(false);
+    town["npcs"].as_array_mut().unwrap().truncate(1);
+    std::fs::write(&path, serde_json::to_vec(&town).unwrap()).unwrap();
+    let data = GameData::load(dir.path()).unwrap();
+    let runtime = || {
+        Runtime::new(
+            data.clone(),
+            0x10,
+            Cell::new(8, 6),
+            Direction::Up,
+            StepFrames::DEFAULT,
+        )
+        .unwrap()
+    };
+    let moving = || {
+        let mut rt = runtime();
+        rt.update_visibility();
+        assert!(!rt.object_offscreen(0));
+        rt.frames = 1;
+        rt.tick_field_objects();
+        let m = rt.object_motions()[0];
+        assert!(m.stepping && m.mapping.is_some());
+        rt
+    };
+    let mut rt = moving();
+    let before = rt.object_motions()[0];
+    rt.face_npc(0, Direction::Up);
+    let turned = rt.object_motions()[0];
+    assert!(turned.stepping && turned.mapping.is_none());
+    assert_eq!(before.offset_16ths, turned.offset_16ths);
+    rt.restore_object(
+        0,
+        Cell::new(6, 6),
+        Direction::Left,
+        WanderState {
+            timer: 0,
+            leash: Leash::default(),
+            step: None,
+            animation: None,
+        },
+    )
+    .unwrap();
+    let after = rt.object_motions()[0];
+    assert!(!after.stepping && after.mapping.is_none());
+    assert_eq!(after.offset_16ths, (0, 0));
+    assert_eq!(after.cell, Cell::new(6, 6));
+
+    let mut rt = moving();
+    let mut events = Vec::new();
+    rt.translate_scene_effect(
+        SceneEffect::NpcDespawned {
+            npc_index: 0,
+            count: 1,
+        },
+        &mut events,
+    );
+    assert!(rt.object_motions().is_empty());
+    rt.translate_scene_effect(
+        SceneEffect::NpcRestored {
+            npc_index: 0,
+            facing: Direction::Down,
+        },
+        &mut events,
+    );
+    let after = rt.object_motions()[0];
+    assert!(!after.stepping && after.mapping.is_none());
+
+    let mut rt = moving();
+    let spawn = |cell| SceneEffect::ObjectSpawned {
+        slot: 0,
+        routine: 0x38,
+        cell,
+        solid: true,
+    };
+    events.clear();
+    let previous = rt.object_motions();
+    rt.translate_scene_effect(spawn(Cell::new(u16::MAX, u16::MAX)), &mut events);
+    assert!(matches!(
+        events.as_slice(),
+        [crate::RuntimeEvent::MapRefreshFailed { .. }]
+    ));
+    assert_eq!(rt.object_motions(), previous);
+    rt.translate_scene_effect(spawn(Cell::new(6, 6)), &mut events);
+    assert!(rt.object_motions().is_empty());
+    assert!(rt.bespoke.get(0).is_none());
+}

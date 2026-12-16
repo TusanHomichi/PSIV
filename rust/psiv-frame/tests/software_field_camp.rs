@@ -539,6 +539,64 @@ fn camp_overlays_wrapping_field_and_receipt_pin_is_inert_outside_camp() {
 }
 
 #[test]
+fn camp_freezes_the_mouse_mapping_even_if_the_sheet_uses_different_durations() {
+    let dir = psiv_testkit::scratch_dir("camp-mouse-phase");
+    psiv_testkit::editable_copy(&psiv_testkit::sandbox_pack(), dir.path());
+    let path = dir.join(sandbox::TOWN_JSON);
+    let mut town: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    town["npcs"][0]["symbol"] = json!("Mouse");
+    town["npcs"][0]["object_id"] = json!(0x16c);
+    town["npcs"][0]["interactable"] = json!(false);
+    town["npcs"].as_array_mut().unwrap().truncate(1);
+    std::fs::write(&path, serde_json::to_vec(&town).unwrap()).unwrap();
+
+    let pack = PackOverlay::base(dir.path());
+    let data = GameData::load(dir.path()).unwrap();
+    let renderer = Renderer::load(&data, &pack).unwrap();
+    let mut session = Session::start(data)
+        .with_battles(psiv_data::BattleFiles::load(dir.path()).unwrap())
+        .field()
+        .unwrap();
+    let mut anim = FieldAnimation::default();
+    let mut scene = SceneVisuals::default();
+    anim.enter_field(&session);
+    anim.display.clear();
+    // Five successive movement passes advance the initial $11 = 4 to
+    // mapping 1, independently of the sandbox guide's walk durations.
+    for _ in 0..5 {
+        step_observed(&mut session, &mut anim, &mut scene, Pad::NEUTRAL);
+    }
+    let before = session.runtime().object_motions()[0];
+    assert!(before.stepping);
+    let expected = match before.facing {
+        psiv_core::Direction::Down => 1,
+        psiv_core::Direction::Up => 3,
+        psiv_core::Direction::Left => 5,
+        psiv_core::Direction::Right => 7,
+    };
+    press_observed(&mut session, &mut anim, &mut scene, Button::Camp);
+    assert!(session.camp_view().is_some());
+    for elapsed in 0..=24 {
+        let field = anim.sample(&session, None);
+        let sprite = field
+            .field_sprites()
+            .unwrap()
+            .into_iter()
+            .find(|s| s.object == FieldObject::Object(0))
+            .unwrap();
+        assert_eq!(sprite.frame, Some(expected), "camp tick {elapsed}");
+        assert_eq!(before.mapping, Some(1));
+        assert_eq!(session.runtime().object_motions()[0], before);
+        renderer
+            .render_field(&field, &pack)
+            .unwrap()
+            .covered(FULL)
+            .unwrap();
+        step_observed(&mut session, &mut anim, &mut scene, Pad::NEUTRAL);
+    }
+}
+
+#[test]
 fn ordinary_camp_retains_tracked_wanderer_phase_and_fails_closed_without_phase_or_art() {
     let wander_dir = psiv_testkit::scratch_dir("camp-wanderer-phase");
     psiv_testkit::editable_copy(&psiv_testkit::sandbox_pack(), wander_dir.path());

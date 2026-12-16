@@ -11,7 +11,9 @@ use crate::error::MapError;
 use crate::field::StepFrames;
 use crate::geom::{Cell, Direction};
 use crate::map::FieldMap;
-use crate::{Leash, WanderSpeed};
+use crate::{Leash, WanderAnimation, WanderSpeed};
+
+mod animation;
 
 const IDLE: u8 = 0xFF;
 /// A pattern terminator that does not restart the pattern. Retail's looping
@@ -332,6 +334,7 @@ pub struct BespokeActor {
     dialogue: Option<u16>,
     hidden: bool,
     animation_age: u64,
+    motion_animation: Option<WanderAnimation>,
     beam_animation: Option<crate::ActorAnimation>,
     follow_goal: Option<(i32, i32)>,
 }
@@ -354,6 +357,7 @@ impl BespokeActor {
             dialogue: None,
             hidden: matches!(kind, BespokeKind::BarrierBeam { even: true }),
             animation_age: 0,
+            motion_animation: kind.is_mouse().then_some(WanderAnimation::SPAWN),
             beam_animation: matches!(kind, BespokeKind::BarrierBeam { .. }).then_some(
                 crate::ActorAnimation {
                     word: 0,
@@ -658,17 +662,30 @@ impl BespokeSet {
             }
         }
 
-        if self.actors[index].step.is_some() {
-            let actor = &mut self.actors[index];
-            if let Some(step) = actor.step.as_mut() {
-                step.progress = step.progress.saturating_add(1);
-                if step.progress >= actor.frames {
-                    actor.step = None;
-                }
+        // NPCMove does not reset the counters on the landing pass, even
+        // though UpdateStepDuration brings the remaining distance to zero.
+        let moving = self.actors[index].step.is_some();
+        self.move_npc(index, map, rolls, context);
+        let actor = &mut self.actors[index];
+        actor.animate_motion(!moving && actor.step.is_none());
+    }
+
+    fn move_npc(
+        &mut self,
+        index: usize,
+        map: &mut FieldMap,
+        rolls: &mut impl Rolls,
+        context: BespokeContext<'_>,
+    ) {
+        let actor = &mut self.actors[index];
+        if let Some(step) = actor.step.as_mut() {
+            step.progress = step.progress.saturating_add(1);
+            if step.progress >= actor.frames {
+                actor.step = None;
             }
             return;
         }
-
+        let npc_index = actor.npc_index;
         let raw = self.next_command(index, map, rolls, context);
         let Some(dir) = direction_for_raw(raw) else {
             return;

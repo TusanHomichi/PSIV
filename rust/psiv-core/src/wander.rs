@@ -403,7 +403,7 @@ impl Wanderer {
     }
 
     fn reset_animation_idle(&mut self) {
-        self.animation = Some(WanderAnimation::after_idle(self.kind));
+        self.animation = Some(WanderAnimation::AFTER_IDLE);
     }
 
     fn interaction_update_animation(&mut self) {

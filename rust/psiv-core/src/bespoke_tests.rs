@@ -64,19 +64,23 @@ fn a_fixed_attempt_keeps_the_facing_without_spending_rng() {
     assert_eq!(rolls.drawn(), 0);
 }
 
-#[test]
-fn mouse_uses_one_shared_roll_when_its_timer_expires() {
-    let mut map = map_with_npc(Cell::new(2, 2));
-    let kind = BespokeKind::Random {
+fn mouse(speed: WanderSpeed) -> BespokeKind {
+    BespokeKind::Random {
         kind: BespokeRandom::Mouse,
-        speed: WanderSpeed::Selector0,
+        speed,
         leash: Leash {
             x_max: 16,
             y_max: 16,
             x: 8,
             y: 8,
         },
-    };
+    }
+}
+
+#[test]
+fn mouse_uses_one_shared_roll_when_its_timer_expires() {
+    let mut map = map_with_npc(Cell::new(2, 2));
+    let kind = mouse(WanderSpeed::Selector0);
     let mut set = BespokeSet::build(&map, &[(0, kind)]).unwrap();
     let mut rolls = SliceRolls::new(&[0]);
     set.tick_one_for_npc(
@@ -710,4 +714,78 @@ fn a_set_built_out_of_order_keeps_object_order() {
     assert_eq!(order, [0, 1]);
     assert_eq!(set.get(1).unwrap().kind, BespokeKind::SceneDriven);
     assert!(set.get(2).is_none());
+}
+
+#[test]
+fn mouse_maps_every_fifth_object_pass_through_landing_then_resets_on_idle() {
+    let mut map = map_with_npc(Cell::new(2, 2));
+    let mut set = BespokeSet::build(&map, &[(0, mouse(WanderSpeed::Selector0))]).unwrap();
+    let mut rolls = SliceRolls::new(&[0]);
+    assert_eq!(set.get(0).unwrap().motion_mapping(), Some(0));
+    // Three off-screen passes leave the movement state and RNG untouched.
+    for _ in 0..3 {
+        set.tick_offscreen(0);
+    }
+    assert_eq!(set.get(0).unwrap().timer(), 0);
+    for pass in 1..=32 {
+        set.tick_one_for_npc(
+            0,
+            &mut map,
+            &mut rolls,
+            context(&[], BespokeFlags::default(), pass - 1),
+        );
+        let actor = set.get(0).unwrap();
+        assert_eq!(
+            actor.motion_mapping(),
+            Some((((pass + 3) / 5) & 1) as u8),
+            "pass {pass}"
+        );
+        assert_eq!(actor.is_stepping(), pass < 32);
+        assert_eq!(actor.timer(), 0x20);
+    }
+    assert_eq!(map.npcs()[0].cell, Cell::new(2, 1));
+    set.tick_one_for_npc(
+        0,
+        &mut map,
+        &mut rolls,
+        context(&[], BespokeFlags::default(), 32),
+    );
+    assert_eq!(set.get(0).unwrap().motion_mapping(), Some(0));
+    // NPCMove reset to (0,1), then Animate2 decremented the byte to zero.
+    set.tick_offscreen(0);
+    assert_eq!(set.get(0).unwrap().motion_mapping(), Some(1));
+    assert_eq!(rolls.drawn(), 1);
+}
+
+#[test]
+fn only_a_known_reset_recovers_the_mouse_phase_and_type_12_never_borrows_it() {
+    let mut map = map_with_object_pair();
+    let mut set = BespokeSet::build(
+        &map,
+        &[
+            (0, mouse(WanderSpeed::Selector0)),
+            (1, mouse(WanderSpeed::Selector1)),
+        ],
+    )
+    .unwrap();
+    let mut rolls = SliceRolls::new(&[0, 0]);
+    set.clear_motion_animation(0);
+    for _ in 0..5 {
+        set.tick_offscreen(0);
+        set.tick_offscreen(1);
+    }
+    assert_eq!(set.get(0).unwrap().motion_mapping(), None);
+    assert_eq!(set.get(1).unwrap().motion_mapping(), None);
+    for (npc, blocked) in [(0, Cell::new(3, 2)), (1, Cell::new(5, 5))] {
+        set.tick_one_for_npc(
+            npc,
+            &mut map,
+            &mut rolls,
+            context(&[blocked], BespokeFlags::default(), 1),
+        );
+        assert!(!set.get(npc).unwrap().is_stepping());
+    }
+    assert_eq!(rolls.drawn(), 2);
+    assert_eq!(set.get(0).unwrap().motion_mapping(), Some(0));
+    assert_eq!(set.get(1).unwrap().motion_mapping(), None);
 }

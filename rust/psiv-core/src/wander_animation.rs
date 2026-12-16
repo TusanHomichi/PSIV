@@ -82,7 +82,11 @@ impl WanderAnimation {
 
     /// One `FieldObj_Animate2` pass (`ps4.asm:88837-88849`).
     pub(crate) fn tick(&mut self, kind: WanderKind) {
-        let (count, reload) = kind.animation_timing();
+        self.tick_sequence(kind.animation_timing());
+    }
+
+    /// The common byte counter also drives routines with their own tables.
+    pub(crate) fn tick_sequence(&mut self, (count, reload): (u8, u8)) {
         self.duration = self.duration.wrapping_sub(1);
         if (self.duration as i8) < 0 {
             self.duration = reload;
@@ -97,15 +101,10 @@ impl WanderAnimation {
     /// `FieldObj_NPCMove` resets the idle or blocked NPC to index 0 and
     /// duration 1 (`ps4.asm:97279-97280`, `ps4.asm:97308-97309`).
     /// `FieldObj_Animate2` then decrements the duration (`ps4.asm:88837`).
-    #[must_use]
-    pub(crate) fn after_idle(kind: WanderKind) -> WanderAnimation {
-        let mut animation = WanderAnimation {
-            index: 0,
-            duration: 1,
-        };
-        animation.tick(kind);
-        animation
-    }
+    pub(crate) const AFTER_IDLE: Self = Self {
+        index: 0,
+        duration: 0,
+    };
 
     /// `Interaction_UpdateObj` (`ps4.asm:118677-118686`): writes
     /// `mappings_duration = 0, mappings_idx = -1` and calls `FieldObj_Animate2`,

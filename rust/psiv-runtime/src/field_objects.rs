@@ -52,7 +52,19 @@ impl Runtime {
             }));
     }
 
-    /// Whether object `index` was off screen this frame, and so was not updated.
+    /// Invalidate routine phase on external writes to facing or position.
+    pub(crate) fn clear_object_animation(&mut self, index: usize) {
+        self.wander.clear_animation(index);
+        self.bespoke.clear_motion_animation(index);
+    }
+
+    pub(crate) fn invalidate_object_motion(&mut self, index: usize) {
+        self.wander.invalidate_motion(index);
+        self.bespoke.invalidate_motion(index);
+    }
+
+    /// Whether object `index` was off screen this frame. Some routines
+    /// still advance their mapping counter without moving.
     #[must_use]
     pub fn object_offscreen(&self, index: usize) -> bool {
         self.offscreen.get(index).copied().unwrap_or(true)
@@ -82,6 +94,8 @@ impl Runtime {
                     first: npc,
                     count: 1,
                 });
+            } else {
+                self.bespoke.tick_offscreen(npc);
             }
             return;
         }
@@ -144,6 +158,8 @@ impl Runtime {
             } else if visible {
                 self.bespoke
                     .tick_one_for_npc(index, &mut self.map, &mut self.rng, context);
+            } else {
+                self.bespoke.tick_offscreen(index);
             }
         }
     }
