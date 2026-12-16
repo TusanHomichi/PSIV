@@ -204,9 +204,10 @@ pub const EXEMPT: &[Exempt] = &[
     ("rust/psiv-check/tests/repo_files.rs", None),
     ("rust/psiv-check/tests/size.rs", None),
     ("tests/test_repo_files.py", None),
-    // The standalone host creates private temporary siblings at run time.
-    // Its isolation tests also pass deliberate traversal attempts.
-    ("bevy/src/isolation.rs", Some(&[".psiv-tmp", "../escape"])),
+    // Output checks reject the former host staging prefix as well as the
+    // kit prefix. Isolation tests also pass deliberate traversal attempts.
+    ("bevy/src/isolation.rs", Some(&["../escape"])),
+    ("bevy/src/isolation/boundary.rs", Some(&[".psiv-tmp"])),
     ("bevy/src/isolation/boundary/tests.rs", Some(&["../escape"])),
     ("bevy/src/capture/tests/paths.rs", Some(&[".psiv-tmp"])),
     ("bevy/tests/capture_cli.rs", Some(&[".psiv-tmp"])),

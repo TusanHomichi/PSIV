@@ -1,14 +1,15 @@
 //! Pack and scratch-directory isolation for offscreen Bevy hosts.
 //!
-//! Designed to be game-agnostic and extractable alongside Pendulum's
-//! `isolated_client` / `pendulum-readback` path validation:
+//! The host checks input ownership and output paths. The shared
+//! `kit_io` writer creates private directories and publishes
+//! complete files. Isolation here:
 //! - requires an explicit mounted pack directory (no implicit repo/user search),
 //! - shares one typed path boundary ([`MountedPack`], [`PathBoundary`],
 //!   [`FreshFileTarget`]) across sandbox controls and scheduled capture,
 //! - refuses paths overlapping any mounted pack (including symlinked mount
 //!   roots), pre-existing paths, or symlink surprises before any filesystem
 //!   write,
-//! - creates fresh scratch directories via `fs::create_dir` with `0700` mode
+//! - creates fresh scratch directories with `0700` mode
 //!   on Unix and re-verifies canonical disjointness after creation,
 //! - hashes the mounted pack tree before and after runs,
 //! - supports multi-slot read-only seeding with full SHA-256 verification.
@@ -19,10 +20,9 @@ mod save;
 pub(crate) use save::SaveInput;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File, OpenOptions};
-use std::io::{ErrorKind, Read as _, Write as _};
+use std::fs::{self, File};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use psiv_core::RETAIL_SLOT_COUNT;
 use sha2::{Digest, Sha256};
@@ -31,11 +31,6 @@ pub use boundary::{FreshFileTarget, MountedPack, PathBoundary};
 pub(crate) use boundary::{path_utf8, paths_overlap};
 /// Computes lowercase hex SHA-256 for `bytes`.
 pub use psiv_pack::rom::sha256 as sha256_hex;
-
-const MAX_TEMP_ATTEMPTS: usize = 64;
-const TEMP_PREFIX: &str = ".psiv-tmp-";
-
-static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// One read-only source save file copied into an isolated run directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -310,46 +305,17 @@ impl IsolatedPaths {
 /// filesystem root parent, already exists, or cannot be staged and published
 /// atomically.
 pub fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let (canonical_parent, canonical_target) = boundary::resolve_fresh_output_target(path)?;
-    publish_staged_bytes(&canonical_parent, &canonical_target, bytes)
+    let (_, target) = boundary::resolve_fresh_output_target(path)?;
+    publish(&target, bytes)
 }
 
-/// Stages `bytes` in a fresh sibling temporary file inside `canonical_parent`
-/// and atomically hard-links it into `canonical_target` without overwriting
-/// any existing entry, then removes the temporary link.
-pub(crate) fn publish_staged_bytes(
-    canonical_parent: &Path,
-    canonical_target: &Path,
-    bytes: &[u8],
-) -> Result<(), String> {
-    let (tmp_path, mut file) = create_sibling_temp_file(canonical_parent)?;
-    let mut guard = TempFileGuard::new(tmp_path.clone());
-    let write_result = file.write_all(bytes).and_then(|()| file.flush());
-    drop(file);
-    write_result.map_err(|err| {
+fn publish(target: &Path, bytes: &[u8]) -> Result<(), String> {
+    kit_io::publish_new(target, bytes).map_err(|e| {
         format!(
-            "cannot write temporary output file for {}: {err}",
-            canonical_target.display()
+            "cannot atomically publish output file {}: {e}",
+            target.display()
         )
-    })?;
-
-    fs::hard_link(&tmp_path, canonical_target).map_err(|err| {
-        format!(
-            "cannot atomically publish output file {} without overwriting: {err}",
-            canonical_target.display()
-        )
-    })?;
-
-    guard.disarm();
-    fs::remove_file(&tmp_path).map_err(|err| {
-        format!(
-            "published output file {} but failed to remove temporary file {}: {err}",
-            canonical_target.display(),
-            tmp_path.display()
-        )
-    })?;
-
-    Ok(())
+    })
 }
 
 /// Reads an existing regular non-symlink file, re-verifying file type and Unix
@@ -446,54 +412,6 @@ pub fn set_dir_private_mode(path: &Path) -> Result<(), String> {
 fn create_isolated_boundary(pack_dir: &Path, scratch_dir: &Path) -> Result<PathBoundary, String> {
     let pack = MountedPack::open(pack_dir, "pack directory")?;
     PathBoundary::create_fresh_dir(pack, scratch_dir, "scratch directory", "mounted pack")
-}
-
-struct TempFileGuard {
-    path: Option<PathBuf>,
-}
-
-impl TempFileGuard {
-    fn new(path: PathBuf) -> Self {
-        Self { path: Some(path) }
-    }
-
-    fn disarm(&mut self) {
-        self.path = None;
-    }
-}
-
-impl Drop for TempFileGuard {
-    fn drop(&mut self) {
-        if let Some(path) = self.path.take() {
-            let _ = fs::remove_file(path);
-        }
-    }
-}
-
-fn create_sibling_temp_file(parent: &Path) -> Result<(PathBuf, File), String> {
-    let pid = std::process::id();
-    for _ in 0..MAX_TEMP_ATTEMPTS {
-        let seq = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!("{TEMP_PREFIX}{pid}-{seq}.tmp"));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(file) => return Ok((candidate, file)),
-            Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
-            Err(err) => {
-                return Err(format!(
-                    "cannot create temporary output file in {}: {err}",
-                    parent.display()
-                ));
-            }
-        }
-    }
-    Err(format!(
-        "exhausted temporary output file names in {}",
-        parent.display()
-    ))
 }
 
 fn hash_dir_recursive(

@@ -6,16 +6,15 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
-use super::{publish_staged_bytes, set_dir_private_mode};
+use kit_io::{MountedDir, create_private_dir, fresh_dir_path, is_staging_name};
 
 /// Validated read-only mounted pack directory, retaining both its canonical
 /// path and any non-root symlink mount aliases so overlap checks refuse both
 /// canonical and symlinked mount roots.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MountedPack {
-    canonical: PathBuf,
+    mount: MountedDir,
     sha256: String,
-    overlap_roots: Vec<PathBuf>,
 }
 
 impl MountedPack {
@@ -27,38 +26,10 @@ impl MountedPack {
     /// Returns an error if `pack_dir` is empty, contains NUL bytes, cannot be
     /// opened, is not a directory, or resolves to a filesystem root.
     pub fn open(pack_dir: &Path, label: &str) -> Result<Self, String> {
-        if pack_dir.as_os_str().is_empty() {
-            return Err(format!("{label} must be set and non-empty"));
-        }
-        if contains_nul(pack_dir.as_os_str()) {
-            return Err(format!("{label} must not contain NUL bytes"));
-        }
-        let canonical = fs::canonicalize(pack_dir)
+        let mount = MountedDir::open(pack_dir)
             .map_err(|e| format!("cannot open {label} {}: {e}", pack_dir.display()))?;
-        if !canonical.is_dir() {
-            return Err(format!(
-                "{label} is not a directory: {}",
-                canonical.display()
-            ));
-        }
-        if is_filesystem_root(&canonical) {
-            return Err(format!(
-                "{label} must not be a filesystem root: {}",
-                canonical.display()
-            ));
-        }
-        let mut overlap_roots = vec![canonical.clone()];
-        for alias in resolve_path_components(pack_dir, label, false)?.symlink_aliases {
-            if !overlap_roots.contains(&alias) {
-                overlap_roots.push(alias);
-            }
-        }
-        let sha256 = super::hash_directory_tree(&canonical)?;
-        Ok(Self {
-            canonical,
-            sha256,
-            overlap_roots,
-        })
+        let sha256 = super::hash_directory_tree(mount.canonical())?;
+        Ok(Self { mount, sha256 })
     }
 
     pub(crate) fn sha256(&self) -> &str {
@@ -66,17 +37,17 @@ impl MountedPack {
     }
 
     pub(crate) fn verify_untouched(&self) -> Result<(), String> {
-        super::verify_pack_hash(&self.canonical, &self.sha256)
+        super::verify_pack_hash(self.canonical(), &self.sha256)
     }
 
     #[must_use]
     pub fn canonical(&self) -> &Path {
-        &self.canonical
+        self.mount.canonical()
     }
 
     #[must_use]
     pub fn overlap_roots(&self) -> &[PathBuf] {
-        &self.overlap_roots
+        self.mount.overlap_roots()
     }
 
     /// Refuses `candidate` if it equals, sits inside, or contains the canonical
@@ -91,14 +62,12 @@ impl MountedPack {
         candidate_label: &str,
         pack_label: &str,
     ) -> Result<(), String> {
-        for root in &self.overlap_roots {
-            if paths_overlap(root, candidate) {
-                return Err(format!(
-                    "{candidate_label} {} overlaps {pack_label} {}",
-                    candidate.display(),
-                    root.display()
-                ));
-            }
+        if let Some(root) = self.mount.overlap(candidate) {
+            return Err(format!(
+                "{candidate_label} {} overlaps {pack_label} {}",
+                candidate.display(),
+                root.display()
+            ));
         }
         Ok(())
     }
@@ -159,7 +128,7 @@ impl FreshFileTarget {
                 canonical_target.display()
             ));
         }
-        publish_staged_bytes(&canonical_parent, &canonical_target, bytes)
+        super::publish(&canonical_target, bytes)
     }
 }
 
@@ -190,52 +159,19 @@ impl PathBoundary {
         dir_label: &str,
         pack_label: &'static str,
     ) -> Result<Self, String> {
-        if dir.as_os_str().is_empty() {
-            return Err(format!("an explicit {dir_label} is required"));
-        }
-        if contains_nul(dir.as_os_str()) {
-            return Err(format!("{dir_label} must not contain NUL bytes"));
-        }
-        let resolved = resolve_path_components(dir, dir_label, true)?;
-        if is_filesystem_root(&resolved.path) {
-            return Err(format!(
-                "{dir_label} must not be a filesystem root: {}",
-                resolved.path.display()
-            ));
-        }
-        pack.reject_overlap(&resolved.path, dir_label, pack_label)?;
-        if resolved.leaf_is_symlink {
-            return Err(format!(
-                "{dir_label} is a symlink (refusing symlink target): {}",
-                dir.display()
-            ));
-        }
-        if resolved.already_exists {
-            return Err(format!(
-                "{dir_label} already exists (refusing to overwrite): {}",
-                dir.display()
-            ));
-        }
-        require_not_found(dir, dir_label)?;
-
-        fs::create_dir(dir)
-            .map_err(|e| format!("cannot create fresh {dir_label} {}: {e}", dir.display()))?;
-        set_dir_private_mode(dir)?;
-
-        let post_meta = fs::symlink_metadata(dir)
-            .map_err(|e| format!("cannot inspect created {dir_label} {}: {e}", dir.display()))?;
-        if post_meta.file_type().is_symlink() || !post_meta.file_type().is_dir() {
-            return Err(format!(
-                "created {dir_label} is not a plain directory: {}",
-                dir.display()
-            ));
-        }
-        let canonical_dir = fs::canonicalize(dir).map_err(|e| {
+        let output = fresh_dir_path(dir, std::slice::from_ref(&pack.mount)).map_err(|e| {
             format!(
-                "cannot canonicalize created {dir_label} {}: {e}",
+                "cannot use {dir_label} {} with {pack_label}: {e}",
                 dir.display()
             )
         })?;
+        create_private_dir(&output)
+            .map_err(|e| format!("cannot create fresh {dir_label} {}: {e}", dir.display()))?;
+        let canonical_dir = fs::canonicalize(dir)
+            .map_err(|e| format!("cannot inspect created {dir_label} {}: {e}", dir.display()))?;
+        if canonical_dir != output || !fs::symlink_metadata(&output).is_ok_and(|m| m.is_dir()) {
+            return Err(format!("created {dir_label} changed at {}", dir.display()));
+        }
         pack.reject_overlap(&canonical_dir, &format!("created {dir_label}"), pack_label)?;
         Ok(Self {
             pack,
@@ -382,13 +318,12 @@ impl PathBoundary {
     /// permissions cannot be restricted.
     pub fn create_private_child_dir(&self, name: &str) -> Result<PathBuf, String> {
         let child = self.child_path(name)?;
-        fs::create_dir(&child).map_err(|e| {
+        create_private_dir(&child).map_err(|e| {
             format!(
                 "cannot create isolated child directory {}: {e}",
                 child.display()
             )
         })?;
-        set_dir_private_mode(&child)?;
         Ok(child)
     }
 
@@ -572,128 +507,6 @@ fn inspect_non_symlink_leaf(
     Ok((meta, canonical))
 }
 
-struct ResolvedPath {
-    path: PathBuf,
-    already_exists: bool,
-    leaf_is_symlink: bool,
-    symlink_aliases: Vec<PathBuf>,
-}
-
-/// Resolves `path` component-by-component, canonicalizing existing ancestors
-/// (including live symlinks) and recording non-root symlink aliases while
-/// refusing dangling symlinks and `..` after non-existent components.
-fn resolve_path_components(
-    path: &Path,
-    label: &str,
-    allow_missing: bool,
-) -> Result<ResolvedPath, String> {
-    let abs = absolutize_path(path)?;
-    let mut resolved = PathBuf::new();
-    let mut still_exists = true;
-    let mut leaf_is_symlink = false;
-    let mut symlink_aliases = Vec::new();
-
-    for comp in abs.components() {
-        match comp {
-            Component::Prefix(prefix) => resolved.push(prefix.as_os_str()),
-            Component::RootDir => resolved.push(comp.as_os_str()),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !still_exists {
-                    return Err(format!(
-                        "{label} cannot traverse '..' after a non-existent directory: {}",
-                        path.display()
-                    ));
-                }
-                if !resolved.as_os_str().is_empty() {
-                    resolved = fs::canonicalize(&resolved).map_err(|e| {
-                        format!(
-                            "cannot canonicalize {label} ancestor {}: {e}",
-                            resolved.display()
-                        )
-                    })?;
-                    resolved.pop();
-                }
-                leaf_is_symlink = false;
-            }
-            Component::Normal(name) => {
-                if still_exists {
-                    let candidate = resolved.join(name);
-                    match fs::symlink_metadata(&candidate) {
-                        Ok(meta) => {
-                            if meta.file_type().is_symlink() {
-                                leaf_is_symlink = true;
-                                if !is_filesystem_root(&candidate)
-                                    && !symlink_aliases.contains(&candidate)
-                                {
-                                    symlink_aliases.push(candidate.clone());
-                                }
-                                // Ask the OS to check the chain (including loops)
-                                // before tracing its intermediate mount locations.
-                                let canonical = fs::canonicalize(&candidate).map_err(|e| {
-                                    format!(
-                                        "{label} traverses an unreadable or dangling symlink {}: {e}",
-                                        candidate.display()
-                                    )
-                                })?;
-                                let target = fs::read_link(&candidate).map_err(|e| {
-                                    format!("cannot read {label} link {}: {e}", candidate.display())
-                                })?;
-                                let traced =
-                                    resolve_path_components(&resolved.join(target), label, false)?;
-                                if traced.path != canonical {
-                                    return Err(format!(
-                                        "{label} changed while resolving its symlinks"
-                                    ));
-                                }
-                                symlink_aliases.extend(traced.symlink_aliases);
-                                resolved = canonical;
-                            } else {
-                                leaf_is_symlink = false;
-                                resolved = candidate;
-                            }
-                        }
-                        Err(err) if allow_missing && err.kind() == ErrorKind::NotFound => {
-                            if !resolved.as_os_str().is_empty() {
-                                resolved = fs::canonicalize(&resolved).map_err(|e| {
-                                    format!(
-                                        "cannot canonicalize {label} ancestor {}: {e}",
-                                        resolved.display()
-                                    )
-                                })?;
-                            }
-                            resolved.push(name);
-                            still_exists = false;
-                            leaf_is_symlink = false;
-                        }
-                        Err(err) => {
-                            return Err(format!(
-                                "cannot inspect {label} component {}: {err}",
-                                candidate.display()
-                            ));
-                        }
-                    }
-                } else {
-                    resolved.push(name);
-                    leaf_is_symlink = false;
-                }
-            }
-        }
-    }
-
-    if still_exists {
-        resolved = fs::canonicalize(&resolved)
-            .map_err(|e| format!("cannot canonicalize {label} {}: {e}", resolved.display()))?;
-    }
-
-    Ok(ResolvedPath {
-        path: resolved,
-        already_exists: still_exists,
-        leaf_is_symlink,
-        symlink_aliases,
-    })
-}
-
 fn resolve_real_parent_and_leaf(
     path: &Path,
     label: &str,
@@ -790,10 +603,14 @@ fn is_filesystem_root(path: &Path) -> bool {
 // Staging filenames must never be destinations, even when the caller
 // knows the process ID and the order in which the host publishes artifacts.
 fn require_unreserved_output(path: &Path) -> Result<(), String> {
+    // A prior capture binary can still be writing in the same directory.
+    const PREVIOUS_PREFIX: &[u8] = b".psiv-tmp-";
     if path.file_name().is_some_and(|leaf| {
-        leaf.as_encoded_bytes()
-            .get(..super::TEMP_PREFIX.len())
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(super::TEMP_PREFIX.as_bytes()))
+        is_staging_name(leaf)
+            || leaf
+                .as_encoded_bytes()
+                .get(..PREVIOUS_PREFIX.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(PREVIOUS_PREFIX))
     }) {
         Err(format!(
             "output uses a reserved temporary name: {}",
