@@ -1,5 +1,5 @@
 """Start a test's throwaway Git repository: `init(path)`, the one way a test
-makes one (tests/test_scratch_git.py holds every test module to it).
+makes one. The `psiv-check docs` command checks its callers.
 
 A repository it starts never runs Git's automatic maintenance. Each commit,
 merge or rebase otherwise starts a detached `git maintenance run --auto`

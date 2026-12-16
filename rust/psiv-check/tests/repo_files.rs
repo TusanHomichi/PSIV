@@ -179,3 +179,158 @@ fn the_checks_list_files_and_ask_git_in_one_place() {
         "these ask Git themselves instead of src/repo_files.rs: {offenders:?}"
     );
 }
+
+#[test]
+fn python_git_owners_and_scratch_maintenance_control_are_allowed() {
+    let repo = start(&[
+        ("tools/repo_files.py", "args = ['git', 'ls-files']\n"),
+        ("tests/scratch_git.py", "git('init', '-q')\n"),
+        ("tests/test_scratch_git.py", "git('init', '-q')\n"),
+        ("tests/test_inputs.py", "git('commit', '-m', 'init')\n"),
+        (
+            "tests/test_messages.py",
+            "git('commit','-m','init','--amend')\nlabels = ['init', 'load']\n# git('init', '-q')\n",
+        ),
+        (
+            "tests/sub/test_git_arguments.py",
+            concat!(
+                "git('commit', '-am', 'init')\n",
+                "git('branch', 'init')\n",
+                "git('submodule', 'init')\n",
+                "self.git('lfs', 'init')\n",
+                "if labels == ['init', 'repo']: pass\n",
+                "labels += ['init', 'repo']\n",
+                "labels: list[str] = ['init', 'repo']\n",
+                "labels = ('init', 'load')\n",
+                "labels += ('init', 'repo')\n",
+                "labels: tuple[str, ...] = ('init', 'repo')\n",
+                "doc = 'run git init only via scratch_git'\n",
+                "run_git('branch', 'init', '-q')\n",
+                "run_git('merge', 'init')\n",
+                "run_git('rev-parse', '--verify', 'init')\n",
+                "self.git('repo/root', 'commit', '-am', 'init')\n",
+                "cmd = ['git'] + flags + ['branch', 'init']\n",
+                "run_git('-C', 'init', 'status')\n",
+                "run_git(path.join('nested', 'init'), 'log')\n",
+                "run(['git', 'add', 'init', 'readme'])\n",
+                "git('-C', 'init', 'status')\n",
+                "git('-C', root, 'checkout', 'init', '-q')\n",
+            ),
+        ),
+        ("tools/not_python.txt", "git ls-files\n"),
+    ]);
+    let run = repo.run(&["docs"]);
+    assert_eq!(run.code, 0, "{}", run.out);
+}
+
+#[test]
+fn python_tools_and_tests_must_use_the_shared_listing_and_ignore_checks() {
+    let repo = start(&[
+        ("tests/test_reader.py", "args = ['git', 'ls-files']\n"),
+        ("tests/sub/test_reader.py", "run(['git', 'ls-files'])\n"),
+    ]);
+    repo.write(
+        "tools/sub/read.py",
+        "run(['git', 'ls-files'])\nrun(['git', 'check-ignore'])\n",
+    );
+    repo.write(
+        "tools/read.py",
+        "# an unstaged new tool\nrun(['git', 'ls-files'])\n",
+    );
+    repo.write("tools/repo_files.py", "git('check-ignore')\n");
+    let run = repo.run(&["docs"]);
+    assert_eq!(run.code, 1, "{}", run.out);
+    for expected in [
+        "tests/test_reader.py:1: use tools/repo_files.py",
+        "tools/read.py:2: use tools/repo_files.py",
+        "tests/sub/test_reader.py:1: use tools/repo_files.py",
+        "tools/sub/read.py:1: use tools/repo_files.py",
+        "tools/sub/read.py:2: use psiv-check for ignored paths",
+        "tools/repo_files.py:1: use psiv-check for ignored paths",
+    ] {
+        assert!(run.has(expected), "missing {expected} in {}", run.out);
+    }
+    assert_eq!(run.count("problem(s)"), 6, "{}", run.out);
+}
+
+#[test]
+fn python_tests_reject_direct_git_init_and_separate_argument_lists() {
+    let repo = Repo::new("one scratch git owner");
+    let examples = [
+        r#"        self.git("init", "-q", "-b", "main")"#,
+        r#"        git(self.tmp, "init", "-q", "-b", "main", str(self.repo))"#,
+        r#"            subprocess.run(["git", "init", "-q", scratch], check=True)"#,
+        "        for args in (['init', '-q'], ['add', '-A']):",
+        "    git('init'  \t, '-q')",
+        "    git('init')",
+        "    git(self.repo, 'init')",
+        "    run(['git', 'init'])",
+        "    run(['git', '-C', str(root), 'init', '-q'])",
+        "    git(tmp.path(), 'init')",
+        "    cmd = ['git'] + ['init', str(root)]",
+        "    git(['-C', str(root), 'init', '-q'])",
+        "    git(['-C', str(root), 'init'])",
+        "    git('-C', 'tmp', '-c', 'gc.auto=0', 'init')",
+        "    git('-C', str(root), 'init')",
+        "    git('-C', path.join('nested', 'repo'), 'init')",
+        "    git(path.join('nested', 'repo'), 'init', '-q')",
+        "    run(['git', '--git-dir', path, 'init'])",
+        "    cmd = ['git'] + ['init', 'repo']",
+        "    cmd = ['git'] + flags + ['init', '-q']",
+        "    cmd = ['git'] + common_flags(repo) + ['init', '-q']",
+        "    self.git('repo/root', 'init', '-q')",
+        "    run_git('init', 'repo')",
+        "    git('repo', 'init', '-q')",
+        "    git('checkout-dir', 'init', 'repo')",
+        "    args = ['init', 'repo']",
+        "    args: list[str] = ['init', 'repo']",
+        "    argv += ['init', 'repo']",
+        "    argv = ['init', 'elsewhere']",
+        "    for args in (['init', 'repo'], ['add', '-A']):",
+        r#"    msg = f"{git('init', '-q')}""#,
+        r#"    msg = f"{result:{run(['git', 'init', 'repo'])}}""#,
+        "    run(['/usr/bin/git', 'init', 'repo'])",
+        r#"    SCRIPT = """subprocess.run(["git", "init", "-q"], check=True)""""#,
+        r##"    SCRIPT = r"""subprocess.run(["git", "init", "-q"], check=True)""""##,
+        r##"    SCRIPT = f"""subprocess.run(["git", "init", "-q"], cwd={path})""""##,
+        r#"    cmd = f"git init -q {path}""#,
+        r#"    run_git(r"init", "-q")"#,
+        r#"    run_git(args=["init", "-q"])"#,
+        r#"    git(cwd=root, command=["init", "repo"])"#,
+        r#"    parts = ["init", "repo"]"#,
+        r#"    GIT = ["init", "repo", "-q"]"#,
+        "    args = ('init', '-q')",
+        "    parts = ('init', 'repo')",
+        "    ['init',]",
+    ];
+    let name = "tests/sub/test_git.py";
+    repo.write(name, lines(&examples));
+    let run = repo.run(&["docs"]);
+    assert_eq!(run.code, 1, "{}", run.out);
+    for line in 1..=examples.len() {
+        let expected = format!("{name}:{line}: start a test repository with tests/scratch_git.py");
+        assert!(run.has(&expected), "missing {expected} in {}", run.out);
+    }
+    assert_eq!(run.count("problem(s)"), examples.len(), "{}", run.out);
+}
+
+#[test]
+fn python_tests_reject_multiline_git_init_calls_with_comments() {
+    let repo = Repo::new("multiline git init");
+    repo.write(
+        "tests/sub/test_multiline.py",
+        concat!(
+            "def test_git():\n",
+            "    run_git(\n",
+            "        r\"init\",  # start a throwaway repository\n",
+            "        \"-q\",\n",
+            "    )\n",
+        ),
+    );
+    let run = repo.run(&["docs"]);
+    assert_eq!(run.code, 1, "{}", run.out);
+    let expected =
+        "tests/sub/test_multiline.py:3: start a test repository with tests/scratch_git.py";
+    assert!(run.has(expected), "missing {expected} in {}", run.out);
+    assert_eq!(run.count("problem(s)"), 1, "{}", run.out);
+}

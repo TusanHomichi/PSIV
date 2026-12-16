@@ -5,26 +5,17 @@ Git maintenance, and every test module starts its repositories through it.
 
 `MaintenanceCase` traces a commit in a repository `init` started: Git starts
 no `git maintenance run --auto` there, where its negative control, a plain
-`git init`, does. `OnePathCase` reads every test module for a `git init` of
-its own (#371: test_local_inputs's own init lost a race to the maintenance a
-commit started); its negative controls are each spelling the tests used.
+`git init`, does. The Rust repository check guards the helper's callers
+against starting a second test repository with automatic maintenance (#371).
 """
 
 import os
-import re
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from tests import scratch_git
-
-TESTS = Path(__file__).resolve().parent
-HELPER = TESTS / "scratch_git.py"
-
-#: A `git init` written as an argument list: `"init",` or `'init',`, the form
-#: of every call to git a test makes.
-INIT = re.compile(r"""["']init["']\s*,""")
 
 
 def traced_commit(repo: Path) -> str:
@@ -62,24 +53,6 @@ class MaintenanceCase(unittest.TestCase):
         (self.tmp / "file").write_text("not a directory\n")
         with self.assertRaisesRegex(RuntimeError, "exited"):
             scratch_git.init(self.tmp / "file" / "repo")
-
-
-class OnePathCase(unittest.TestCase):
-    def test_no_test_module_runs_its_own_git_init(self):
-        own = [f"{path.name}:{number}"
-               for path in sorted(TESTS.rglob("*.py")) if path != HELPER
-               for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
-               if INIT.search(line) and path != Path(__file__).resolve()]
-        self.assertEqual(own, [], "start a test repository with tests/scratch_git.py's init")
-
-    def test_negative_control_each_spelling_is_found(self):
-        for line in ('        self.git("init", "-q", "-b", "main")',
-                     '        git(self.tmp, "init", "-q", "-b", "main", str(self.repo))',
-                     '            subprocess.run(["git", "init", "-q", scratch], check=True)',
-                     "        for args in (['init', '-q'], ['add', '-A']):"):
-            with self.subTest(line=line):
-                self.assertTrue(INIT.search(line))
-        self.assertIsNone(INIT.search('        self.git("commit", "-q", "-m", "init")'))
 
 
 if __name__ == "__main__":

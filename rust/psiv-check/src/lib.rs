@@ -68,7 +68,7 @@ impl Report {
 }
 
 /// The documentation check at `root` over `files`: the Markdown and lane-name
-/// rules, the code paths, the citations (against `disasm`, default the local
+/// rules, the code paths, Python Git ownership, the citations (against `disasm`, default the local
 /// disassembly), the cartridge tables (against `pack`, default the local
 /// runtime pack), the feature map with the guides' serial form, the Godot
 /// download pins, the gate documentation agreement, and the event census
@@ -83,6 +83,7 @@ pub fn docs_report(
     let (mut problems, counts) = docs::check_tree(root, files, own);
     let (path_problems, code_paths) = paths::check(root, files, None, own);
     problems.extend(path_problems);
+    problems.extend(repo_files::python_git_owners(root, files));
     let (citation_problems, citations) = citations::run(root, disasm, files);
     problems.extend(citation_problems);
     let (table_problems, tables) = rom_tables::run(root, pack, files)?;

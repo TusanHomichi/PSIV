@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 
+use crate::lex::python::{Kind, Token, is_op};
 use crate::text::fnmatch;
 
 /// Why a check cannot run: Git could not list the tree, or the check was not
@@ -256,4 +257,562 @@ pub fn ignored_paths<'a>(paths: impl IntoIterator<Item = &'a str>, root: &Path) 
         depth += 1;
     }
     found
+}
+
+/// Keep the remaining Python callers on the same change set as the Rust
+/// checks. An index-only listing misses new files. A bare test repository
+/// can start background Git maintenance during fixture cleanup (#371).
+pub(crate) fn python_git_owners(root: &Path, files: &[String]) -> Vec<String> {
+    let mut problems = Vec::new();
+    for path in files.iter().filter(|path| path.ends_with(".py")) {
+        let Some((dir, name)) = path.split_once('/') else {
+            continue;
+        };
+        if !matches!(dir, "tests" | "tools") {
+            continue;
+        }
+        let source = match fs::read_to_string(root.join(path)) {
+            Ok(source) => source,
+            Err(error) => {
+                problems.push(format!("{path}: cannot check Git ownership: {error}"));
+                continue;
+            }
+        };
+        let test = dir == "tests" && !matches!(name, "scratch_git.py" | "test_scratch_git.py");
+        for (index, line) in source.lines().enumerate() {
+            let mut problem =
+                |message: &str| problems.push(format!("{path}:{}: {message}", index + 1));
+            if path != "tools/repo_files.py" && line.contains("ls-files") {
+                problem("use tools/repo_files.py for the files in the change");
+            }
+            if dir == "tools" && line.contains("check-ignore") {
+                problem("use psiv-check for ignored paths");
+            }
+        }
+        if test && source.contains("init") {
+            match crate::lex::python::token_lines(&source) {
+                Ok(lines) => {
+                    let mut init_lines = BTreeSet::new();
+                    for tokens in lines {
+                        for (index, token) in tokens.iter().enumerate() {
+                            if is_git_init(&tokens, index) {
+                                init_lines.insert(token.line);
+                            }
+                            if let Kind::Str { spelling, plain } = &token.kind
+                                && spelling.contains("init")
+                            {
+                                let scan_commands = string_in_code_context(&tokens, index);
+                                for line in
+                                    embedded_git_init_lines(spelling, *plain, scan_commands, 0)
+                                {
+                                    init_lines.insert(token.line + line - 1);
+                                }
+                            }
+                        }
+                    }
+                    for line in init_lines {
+                        problems.push(format!(
+                            "{path}:{line}: start a test repository with tests/scratch_git.py"
+                        ));
+                    }
+                }
+                Err(error) => problems.push(format!("{path}: {error}")),
+            }
+        }
+    }
+    problems
+}
+
+fn python_literal(token: &Token) -> Option<&str> {
+    match &token.kind {
+        Kind::Str { spelling, .. } => Some(spelling),
+        _ => None,
+    }
+}
+
+fn string_in_code_context(tokens: &[Token], index: usize) -> bool {
+    let before = index.checked_sub(1).and_then(|at| tokens.get(at));
+    let after = tokens.get(index + 1);
+    let before_code = before.is_some_and(|token| match &token.kind {
+        Kind::Op(op) => matches!(op.as_str(), "(" | "[" | "{" | "=" | "," | "+" | ":" | ";"),
+        Kind::Name(name) => name == "return",
+        _ => false,
+    });
+    let after_code = after.is_some_and(|token| {
+        matches!(&token.kind, Kind::Op(op) if matches!(op.as_str(), ")" | "]" | "}" | "," | "+" | ":" | ";"))
+    });
+    before_code || after_code
+}
+
+fn literal_string_fragments(spelling: &str) -> String {
+    let chars: Vec<char> = spelling.chars().collect();
+    let mut fragments = String::new();
+    let mut at = 0;
+    while at < chars.len() {
+        match chars[at] {
+            '{' if chars.get(at + 1) == Some(&'{') => {
+                fragments.push('{');
+                at += 2;
+            }
+            '}' if chars.get(at + 1) == Some(&'}') => {
+                fragments.push('}');
+                at += 2;
+            }
+            '{' => {
+                let mut depth = 1;
+                at += 1;
+                while at < chars.len() && depth > 0 {
+                    match chars[at] {
+                        '{' => {
+                            depth += 1;
+                            at += 1;
+                        }
+                        '}' => {
+                            depth -= 1;
+                            at += 1;
+                        }
+                        '\n' => {
+                            fragments.push('\n');
+                            at += 1;
+                        }
+                        _ => at += 1,
+                    }
+                }
+            }
+            c => {
+                fragments.push(c);
+                at += 1;
+            }
+        }
+    }
+    fragments
+}
+
+fn embedded_git_init_lines(
+    spelling: &str,
+    plain: bool,
+    scan_commands: bool,
+    depth: usize,
+) -> BTreeSet<usize> {
+    let mut found = BTreeSet::new();
+    if depth > 8 || !spelling.contains("init") {
+        return found;
+    }
+    let content = if plain {
+        spelling.to_owned()
+    } else {
+        literal_string_fragments(spelling)
+    };
+    if !content.contains("init") {
+        return found;
+    }
+    if scan_commands {
+        for (index, line) in content.lines().enumerate() {
+            if line_has_git_init_command(line) {
+                found.insert(index + 1);
+            }
+        }
+    }
+    if let Ok(lines) = crate::lex::python::token_lines(&content) {
+        for tokens in lines {
+            for (index, token) in tokens.iter().enumerate() {
+                if is_git_init(&tokens, index) {
+                    found.insert(token.line);
+                }
+                if let Kind::Str { spelling, plain } = &token.kind
+                    && spelling.contains("init")
+                    && string_in_code_context(&tokens, index)
+                {
+                    for line in embedded_git_init_lines(spelling, *plain, true, depth + 1) {
+                        found.insert(token.line + line - 1);
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+fn line_has_git_init_command(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return false;
+    }
+    let words = shell_words(trimmed);
+    let mut start = 0;
+    while start < words.len() {
+        while start < words.len() && matches!(words[start].as_str(), ";" | "|" | "&") {
+            start += 1;
+        }
+        let mut end = start;
+        while end < words.len() && !matches!(words[end].as_str(), ";" | "|" | "&") {
+            end += 1;
+        }
+        if start < end && segment_has_git_init(&words[start..end]) {
+            return true;
+        }
+        start = end;
+    }
+    false
+}
+
+fn shell_words(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quote = None;
+    for c in line.chars() {
+        match quote {
+            Some(mark) => {
+                if c == mark {
+                    quote = None;
+                } else {
+                    word.push(c);
+                }
+            }
+            None => match c {
+                '\'' | '"' => quote = Some(c),
+                ' ' | '\t' | '\r' => {
+                    if !word.is_empty() {
+                        words.push(std::mem::take(&mut word));
+                    }
+                }
+                '#' if word.is_empty() => break,
+                ';' | '|' | '&' => {
+                    if !word.is_empty() {
+                        words.push(std::mem::take(&mut word));
+                    }
+                    words.push(c.to_string());
+                }
+                _ => word.push(c),
+            },
+        }
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words
+}
+
+fn segment_has_git_init(words: &[String]) -> bool {
+    let mut index = 0;
+    while index < words.len()
+        && !words[index].starts_with('-')
+        && words[index].contains('=')
+        && words[index].split_once('=').is_some_and(|(name, _)| {
+            !name.is_empty() && name.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
+        })
+    {
+        index += 1;
+    }
+    let Some(command) = words.get(index) else {
+        return false;
+    };
+    if command.rsplit(['/', '\\']).next() != Some("git") {
+        return false;
+    }
+    index += 1;
+    while let Some(word) = words.get(index) {
+        if !word.starts_with('-') {
+            break;
+        }
+        index += if matches!(
+            word.as_str(),
+            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env"
+        ) {
+            2
+        } else {
+            1
+        };
+    }
+    if words.get(index).map(String::as_str) != Some("init") {
+        return false;
+    }
+    let tail = &words[index + 1..];
+    let mut bare = 0;
+    let mut at = 0;
+    while at < tail.len() {
+        let word = &tail[at];
+        if word.starts_with('-') {
+            at += if matches!(
+                word.as_str(),
+                "-b" | "--initial-branch"
+                    | "--template"
+                    | "--separate-git-dir"
+                    | "--object-format"
+                    | "--ref-format"
+            ) {
+                2
+            } else {
+                1
+            };
+        } else {
+            bare += 1;
+            if bare > 1 {
+                return false;
+            }
+            at += 1;
+        }
+    }
+    true
+}
+
+fn is_git_subcommand(word: &str) -> bool {
+    matches!(
+        word,
+        "add"
+            | "am"
+            | "apply"
+            | "archive"
+            | "bisect"
+            | "blame"
+            | "branch"
+            | "bundle"
+            | "cat-file"
+            | "check-ignore"
+            | "checkout"
+            | "cherry"
+            | "cherry-pick"
+            | "clean"
+            | "clone"
+            | "commit"
+            | "commit-tree"
+            | "config"
+            | "describe"
+            | "diff"
+            | "diff-files"
+            | "diff-index"
+            | "diff-tree"
+            | "fetch"
+            | "for-each-ref"
+            | "format-patch"
+            | "fsck"
+            | "gc"
+            | "grep"
+            | "hash-object"
+            | "help"
+            | "init"
+            | "lfs"
+            | "log"
+            | "ls-files"
+            | "ls-tree"
+            | "maintenance"
+            | "merge"
+            | "merge-base"
+            | "merge-tree"
+            | "mktree"
+            | "mv"
+            | "name-rev"
+            | "notes"
+            | "pack-objects"
+            | "pull"
+            | "push"
+            | "read-tree"
+            | "rebase"
+            | "reflog"
+            | "remote"
+            | "replace"
+            | "rerere"
+            | "reset"
+            | "restore"
+            | "rev-list"
+            | "rev-parse"
+            | "rm"
+            | "shortlog"
+            | "show"
+            | "show-ref"
+            | "sparse-checkout"
+            | "stash"
+            | "status"
+            | "submodule"
+            | "switch"
+            | "symbolic-ref"
+            | "tag"
+            | "update-index"
+            | "update-ref"
+            | "var"
+            | "version"
+            | "whatchanged"
+            | "worktree"
+            | "write-tree"
+    )
+}
+
+fn literal_vector_open(tokens: &[Token], at: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for index in (0..at).rev() {
+        match &tokens[index].kind {
+            Kind::Op(op) if matches!(op.as_str(), ")" | "]" | "}") => depth += 1,
+            Kind::Op(op) if matches!(op.as_str(), "(" | "[" | "{") => {
+                if depth > 0 {
+                    depth -= 1;
+                } else if matches!(op.as_str(), "(" | "[") {
+                    return Some(index);
+                } else {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn is_command_position(tokens: &[Token], start: usize, at: usize) -> bool {
+    let mut option_value = false;
+    let mut expression = None;
+    for (index, token) in tokens.iter().enumerate().take(at + 1).skip(start) {
+        if let Some(depth) = &mut expression {
+            match &token.kind {
+                Kind::Op(op) if matches!(op.as_str(), "(" | "[" | "{") => *depth += 1,
+                Kind::Op(op) if matches!(op.as_str(), ")" | "]" | "}") && *depth > 0 => *depth -= 1,
+                Kind::Op(op) if *depth == 0 && matches!(op.as_str(), "," | "+" | "]") => {
+                    expression = None;
+                }
+                _ => {}
+            }
+            continue;
+        }
+        if matches!(&token.kind, Kind::Op(op) if matches!(op.as_str(), "," | "(" | "[" | "]" | "+" | ")" | "="))
+        {
+            continue;
+        }
+        let Some(word) = python_literal(token) else {
+            option_value = false;
+            expression = Some(0);
+            continue;
+        };
+        if std::mem::take(&mut option_value) {
+            continue;
+        }
+        if word.starts_with('-') {
+            option_value = matches!(
+                word,
+                "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env"
+            );
+            continue;
+        }
+        return index == at;
+    }
+    false
+}
+
+fn is_git_init(tokens: &[Token], at: usize) -> bool {
+    if python_literal(&tokens[at]) != Some("init") {
+        return false;
+    }
+    // Only the subcommand starts a repository. A later "init" can be a
+    // branch, a path or a commit message, regardless of the following flags.
+    // Allow a leading repository expression in git(root, ...) and Git's
+    // global options in nested or concatenated command lists.
+    let before = &tokens[..at];
+    if let Some((git, _)) = before
+        .iter()
+        .enumerate()
+        .rev()
+        .take_while(|(_, t)| !is_op(t, ";"))
+        .find(|(i, t)| {
+            python_literal(t).is_some_and(|s| s.rsplit(['/', '\\']).next() == Some("git"))
+                || (matches!(&t.kind, Kind::Name(name) if name == "git" || name.ends_with("_git"))
+                    && is_op(&tokens[i + 1], "("))
+        })
+    {
+        let wrapper = matches!(tokens[git].kind, Kind::Name(_));
+        let mut option_value = false;
+        let mut expression = None;
+        for (index, token) in tokens.iter().enumerate().take(at + 1).skip(git + 1) {
+            // Skip a computed argument as a unit. Strings inside a call
+            // such as path.join("base", "repo") are not Git arguments.
+            if let Some(depth) = &mut expression {
+                match &token.kind {
+                    Kind::Op(op) if matches!(op.as_str(), "(" | "[" | "{") => *depth += 1,
+                    Kind::Op(op) if matches!(op.as_str(), ")" | "]" | "}") && *depth > 0 => {
+                        *depth -= 1
+                    }
+                    Kind::Op(op) if *depth == 0 && matches!(op.as_str(), "," | "+" | "]") => {
+                        expression = None;
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            if matches!(&token.kind, Kind::Op(op) if matches!(op.as_str(), "," | "(" | "[" | "]" | "+" | ")" | "="))
+            {
+                continue;
+            }
+            if wrapper
+                && matches!(&token.kind, Kind::Name(_))
+                && is_op(&tokens[index + 1], "=")
+                && tokens.get(index + 2).is_some_and(
+                    |next| matches!(&next.kind, Kind::Op(op) if matches!(op.as_str(), "[" | "(")),
+                )
+            {
+                option_value = false;
+                continue;
+            }
+            let Some(word) = python_literal(token) else {
+                option_value = false;
+                expression = Some(0);
+                continue;
+            };
+            if std::mem::take(&mut option_value) {
+                continue;
+            }
+            if wrapper
+                && index == git + 2
+                && !word.starts_with('-')
+                && index < at
+                // A wrapper can take a literal working directory before
+                // the command, even when it is just a relative basename.
+                // Keep known Git subcommands, branch, path and message
+                // arguments as the command word.
+                && !is_git_subcommand(word)
+            {
+                continue;
+            }
+            if !word.starts_with('-') {
+                return index == at;
+            }
+            option_value = matches!(
+                word,
+                "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env"
+            );
+        }
+        return false;
+    }
+
+    // A table or a separate argument vector can supply the command tail,
+    // including the two literals ["init", "repo"]. For an assigned literal
+    // list or tuple distinguish argument vectors from unrelated labels.
+    if !tokens.get(at + 1).is_some_and(|t| is_op(t, ",")) {
+        return false;
+    }
+    let Some(open) = literal_vector_open(tokens, at) else {
+        return false;
+    };
+    if !is_command_position(tokens, open + 1, at) {
+        return false;
+    }
+    if open == 0 || !is_op(&tokens[open - 1], "=") {
+        return true;
+    }
+    // Distinguish assignments (including typed lists, tuples and +=) from
+    // comparisons.
+    let lhs = match &tokens[..open - 1] {
+        [.., op] if ["=", "!", "<", ">"].iter().any(|sign| is_op(op, sign)) => return false,
+        [name, colon, ..] if is_op(colon, ":") => Some(name),
+        [.., name, plus] if is_op(plus, "+") => Some(name),
+        _ => tokens[..open - 1].last(),
+    };
+    let Some(Kind::Name(variable)) = lhs.map(|token| &token.kind) else {
+        return true;
+    };
+    let label_like = variable
+        .rsplit('_')
+        .next()
+        .is_some_and(|last| matches!(last, "label" | "labels"));
+    !(label_like
+        && tokens
+            .get(at + 2)
+            .and_then(python_literal)
+            .is_some_and(|arg| !arg.starts_with('-')))
 }
