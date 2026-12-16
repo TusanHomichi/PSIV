@@ -38,6 +38,7 @@ impl Shots {
                 backend: BEVY_BACKEND_NAME.into(),
                 path: BEVY_LIVE_PLANES_PATH.into(),
                 adapter: first.adapter.clone(),
+                source_save: None,
                 captures: Vec::new(),
                 readbacks: 0,
             },

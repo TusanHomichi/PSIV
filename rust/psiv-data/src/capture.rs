@@ -230,7 +230,7 @@ pub struct CaptureEntryReceipt {
 
 /// Which isolated slot supplied a scheduled capture's initial state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct CaptureSave {
     /// Visible slot number, matching PSIV_LOAD_SLOT.
     pub slot: usize,
@@ -239,7 +239,8 @@ pub struct CaptureSave {
 }
 
 fn present_save<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<CaptureSave>, D::Error> {
-    CaptureSave::deserialize(d).map(Some)
+    // Use the named-field visitor, not the remote derive’s positional decoder.
+    <CaptureSave as Deserialize>::deserialize(d).map(Some)
 }
 
 /// Completed capture group. The adapter type stays local to the host or
@@ -267,4 +268,31 @@ pub struct CaptureReceipt<A> {
     pub readbacks: u64,
 }
 
-crate::json_objects::json_objects!(BevyAdapterReceipt, CaptureEntryReceipt, CaptureReceipt<A>);
+impl CaptureReceipt<BevyAdapterReceipt> {
+    /// Verify the host contract common to certification, endings and tape
+    /// observations. A tape can supply a save through its own checked start.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a separate scheduled save, a different display path or an
+    /// adapter without software Vulkan evidence.
+    pub fn validate_live_replay(&self) -> Result<(), String> {
+        if self.source_save.is_some() {
+            return Err("Bevy proof cannot use a scheduled source save".into());
+        }
+        if self.backend != BEVY_BACKEND_NAME || self.path != BEVY_LIVE_PLANES_PATH {
+            return Err(format!(
+                "unexpected Bevy host backend or display path {:?} / {:?}",
+                self.backend, self.path
+            ));
+        }
+        self.adapter.validate_software_vulkan()
+    }
+}
+
+crate::json_objects::json_objects!(
+    BevyAdapterReceipt,
+    CaptureEntryReceipt,
+    CaptureSave,
+    CaptureReceipt<A>,
+);

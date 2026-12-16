@@ -13,6 +13,7 @@ fn rendered_pair() -> (TapeReplayReport, ReplayReportExpectation) {
             driver: String::new(),
             driver_info: String::new(),
         },
+        source_save: None,
         captures: vec![],
         readbacks: 1,
     };
@@ -84,6 +85,24 @@ fn readback_matches_only_rendered_rows_on_the_completed_shell_tick() {
 }
 
 #[test]
+fn replay_cannot_claim_a_separate_scheduled_save() {
+    let (report, expect) = rendered_pair();
+    let mut wire = serde_json::to_value(report).unwrap();
+    wire["graphics"]["source_save"] = json!({"slot": 1, "sha256": sha('4')});
+    let replay: TapeReplayReport = serde_json::from_value(wire).unwrap();
+    let error = replay.validate_pass(&expect).unwrap_err();
+    assert!(error.contains("source save"), "{error}");
+}
+
+#[test]
+fn graphics_source_save_requires_named_fields() {
+    let (report, _) = rendered_pair();
+    let mut wire = serde_json::to_value(report).unwrap();
+    wire["graphics"]["source_save"] = json!([1, sha('4')]);
+    assert!(serde_json::from_value::<TapeReplayReport>(wire).is_err());
+}
+
+#[test]
 fn graphics_disallows_positional_records_at_every_level() {
     let (report, _) = rendered_pair();
     for field in ["/graphics", "/graphics/adapter", "/graphics/captures/0"] {
@@ -94,6 +113,7 @@ fn graphics_disallows_positional_records_at_every_level() {
                 dest["backend"],
                 dest["path"],
                 dest["adapter"],
+                {"slot": 1, "sha256": sha('4')},
                 dest["captures"],
                 dest["readbacks"]
             ]),

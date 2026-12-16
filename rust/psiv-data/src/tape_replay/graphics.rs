@@ -2,7 +2,6 @@
 //! The verifier independently checks the output root and decodes each PNG.
 
 use super::{TapeReplayReport, is_lowercase_hex};
-use crate::capture::{BEVY_BACKEND_NAME, BEVY_LIVE_PLANES_PATH};
 use std::path::Path;
 
 impl TapeReplayReport {
@@ -22,10 +21,7 @@ impl TapeReplayReport {
             return Ok(());
         }
         let receipt = self.graphics.as_ref().ok_or("missing graphics receipt")?;
-        if receipt.backend != BEVY_BACKEND_NAME || receipt.path != BEVY_LIVE_PLANES_PATH {
-            return Err("expected Bevy live-plane replay captures".into());
-        }
-        receipt.adapter.validate_software_vulkan()?;
+        receipt.validate_live_replay()?;
         let mut records = receipt.captures.iter();
         let mut readbacks = 0;
         let mut previous = None;
