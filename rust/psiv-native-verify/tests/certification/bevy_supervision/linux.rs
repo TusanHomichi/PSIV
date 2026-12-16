@@ -396,8 +396,11 @@ fn bevy_multi_group_real_psiv_gate_cancel_preserves_first_pair_and_reaps_stubbor
         );
 
         let real_gate = setup_real_gate_wrapper(&dir);
+        // A concurrent fork can still hold a copy of the script writer until
+        // exec. Keep one open here so both cancellation cases exercise that race.
+        let writer = fs::OpenOptions::new().write(true).open(&real_gate).unwrap();
         let mut child = ChildCleanupGuard::new(
-            Command::new(&real_gate)
+            crate::signal_helpers::gate_wrapper_command(&real_gate)
                 .args([
                     "lock",
                     "run",
@@ -426,6 +429,7 @@ fn bevy_multi_group_real_psiv_gate_cancel_preserves_first_pair_and_reaps_stubbor
                 .spawn()
                 .expect("spawn gate-wrapped bevy capture helper"),
         );
+        drop(writer);
 
         let bevy_pid: u32 = ready_fifo
             .wait_line_or_child_exit(child.child_mut(), LAUNCH_TIMEOUT)

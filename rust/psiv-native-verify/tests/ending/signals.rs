@@ -462,7 +462,7 @@ fn mid_godot_cancellation_reaps_godot_xvfb_detached_and_releases_lock() {
         );
 
         let mut child = ChildCleanupGuard::new(
-            Command::new(&real_gate)
+            crate::signal_helpers::gate_wrapper_command(&real_gate)
                 .args([
                     "lock",
                     "run",
