@@ -89,6 +89,8 @@ pub(crate) struct HostBehavior {
     #[serde(default)]
     pub distinct_same_frame_captures: bool,
     #[serde(default)]
+    pub graphics_source_save: Option<psiv_data::capture::CaptureSave>,
+    #[serde(default)]
     pub drop_last_graphics_capture: bool,
     #[serde(default)]
     pub duplicate_last_graphics_capture: bool,
@@ -131,6 +133,7 @@ impl Default for HostBehavior {
             truncate_observation_png: None,
             redirect_observations_root: None,
             distinct_same_frame_captures: false,
+            graphics_source_save: None,
             drop_last_graphics_capture: false,
             duplicate_last_graphics_capture: false,
             report_pointer_patches: Vec::new(),
@@ -511,6 +514,7 @@ pub(crate) fn run_if_requested() {
             backend: BEVY_BACKEND_NAME.to_owned(),
             path: BEVY_LIVE_PLANES_PATH.to_owned(),
             adapter: default_bevy_adapter(),
+            source_save: behavior.graphics_source_save.clone(),
             captures: capture_records,
             readbacks,
         })

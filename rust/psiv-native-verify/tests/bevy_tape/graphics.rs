@@ -596,6 +596,17 @@ fn wrong_adapter_metadata_and_capture_counts_fail_despite_host_pass() {
             },
         ),
         (
+            "scheduled-source-save-in-replay",
+            &single_obs,
+            HostBehavior {
+                graphics_source_save: Some(psiv_data::capture::CaptureSave {
+                    slot: 1,
+                    sha256: "ab".repeat(32),
+                }),
+                ..HostBehavior::default()
+            },
+        ),
+        (
             "wrong-graphics-backend",
             &single_obs,
             HostBehavior {
