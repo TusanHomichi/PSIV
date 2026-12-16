@@ -52,7 +52,6 @@ impl Field {
             )
         };
 
-        self.clear_poison_flash();
         self.sync_transition();
 
         self.apply_hook_outcome(outcome.hooks);
@@ -149,9 +148,6 @@ impl Field {
         }
 
         self.set_letterbox(effects.letterbox);
-        if effects.poison_flashed {
-            self.flash_field_poison();
-        }
 
         if let Some(entry) = effects.title_entered {
             if let Some(title) = effects.title {

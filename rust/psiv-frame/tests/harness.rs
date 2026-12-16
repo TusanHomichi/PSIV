@@ -9,6 +9,8 @@ mod harness {
     mod tape_controls;
 }
 
+#[path = "support/display_overlays.rs"]
+mod display_overlays;
 #[path = "support/sandbox_pictures.rs"]
 mod sandbox_pictures;
 use sandbox_pictures::SandboxPictures;

@@ -13,8 +13,8 @@
 //!    in-flight captions stay refused while lower flight planes are unmodelled)
 //! 6. `z = 600`: `CoverPlane::Scene` (`GameStart`, `SceneFadeIn`, `SceneFadeOut`)
 //! 7. `z = 1000`: shared `WindowPlane` (`Dialogue`/`Choice` -> `Shop` ->
-//!    `Destination` -> `WorldMap` -> `JobBoard` -> `Camp`) followed by poison flash
-//! 8. `z = 1001`: `display_off` (`CRAM[0]` when `cram.live && !cram.display`)
+//!    `Destination` -> `WorldMap` -> `JobBoard` -> `Camp`) followed by poison flash at `z = 1001`
+//! 8. `z = 1002`: `display_off` (`CRAM[0]` when `cram.live && !cram.display`)
 //! 9. `z = 1100`: `CoverPlane::AboveWindows` (`Band`, `Screen`)
 //!
 //! All draws borrow `&PresentationState` immutably, guaranteeing zero clock
@@ -25,7 +25,7 @@ use psiv_data::PackOverlay;
 use psiv_runtime::Session;
 
 use crate::camp::{DestinationState, job_board_visible};
-use crate::display::{CoverPlane, display_off_colour, poison_flash_color, rgba_f32_to_u8};
+use crate::display::{CoverPlane, rgba_f32_to_u8};
 use crate::field::FieldViewport;
 use crate::frame::{Frame, HEIGHT, Rect, WIDTH};
 use crate::presenter::PresentationState;
@@ -137,10 +137,11 @@ pub(super) fn compose_frame(
         ));
     }
 
-    // `DISPLAY_OFF_Z = 1001`: solid CRAM[0] over all z <= 1000 layers
+    // `DISPLAY_OFF_Z = 1002`: solid CRAM[0] over the windows and flash
     // (including in-flight setup and fade-out dark frames), beneath
     // `CoverPlane::AboveWindows` (`z = 1100`).
-    if let Some(rgb) = display_off_colour(runtime.cram()) {
+    let overlays = state.display_overlays(session, options.style);
+    if let Some(rgb) = overlays.display_off {
         let mut frame = Frame::new();
         frame.fill(rgb);
         return Ok(above_windows::apply_with_style(frame, above, options.style));
@@ -153,8 +154,7 @@ pub(super) fn compose_frame(
     let has_world_map = session.world_map_view().is_some();
     let has_job_board_visible = job_board_visible(session.job_board_view());
     let has_camp = session.camp_view().is_some();
-    let poison_flash = state.display().poison_flash();
-    let poison_rgba = rgba_f32_to_u8(poison_flash_color(options.style));
+    let poison = overlays.poison_flash.map(rgba_f32_to_u8);
 
     let scene_cover_visual = scene_cover.and_then(Transition::visual);
     let opaque_scene_cover =
@@ -170,7 +170,7 @@ pub(super) fn compose_frame(
         overlays::FlightOverlay::None => None,
         overlays::FlightOverlay::Arrival(name) => Some(name),
         overlays::FlightOverlay::InFlight => {
-            if poison_flash {
+            if poison.is_some() {
                 return Err(Unsupported::Overlay(
                     "a flight screen during a poison flash",
                 ));
@@ -189,7 +189,7 @@ pub(super) fn compose_frame(
         }
     };
 
-    if poison_flash {
+    if let Some(poison_rgba) = poison {
         for (active, label) in [
             (has_dialogue, "a dialogue during a poison flash"),
             (has_shop, "a shop window during a poison flash"),
@@ -287,7 +287,7 @@ pub(super) fn compose_frame(
     let frame = overlays::render_destination_arrival(renderer, session, arrival, frame)?;
     let frame = overlays::render_job_board(renderer, session, frame)?;
     let mut frame = overlays::render_camp(renderer, session, frame)?;
-    if poison_flash {
+    if let Some(poison_rgba) = poison {
         frame.blend_rect(FULL_RECT, poison_rgba);
     }
 

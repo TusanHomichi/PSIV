@@ -135,16 +135,6 @@ pub enum StepDriver {
 }
 
 impl StepDriver {
-    /// Whether the host should present the field `display_off` backdrop rect
-    /// (true on field and game-over-hold ticks; false on title and battle).
-    #[must_use]
-    pub const fn uses_field_display(self) -> bool {
-        matches!(
-            self,
-            Self::Battle(BattleDriver::Field | BattleDriver::GameOverHold)
-        )
-    }
-
     /// Whether this tick ran a gameplay `Session::frame` (excludes title and
     /// sessionless static battle fixtures).
     #[must_use]

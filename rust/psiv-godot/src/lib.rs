@@ -24,7 +24,6 @@ mod display;
 mod field_canvas;
 mod field_overlay;
 mod field_palette_probe;
-mod field_status;
 mod field_visuals;
 mod hot_reload;
 mod input;
@@ -155,7 +154,6 @@ pub(crate) struct Field {
     /// loops until the final step (unless a step-0 capture is armed).
     defer_stage_upload: bool,
     camera: Option<Gd<Camera2D>>,
-    status_presentation: field_status::StatusPresentation,
     mod_title_state: Option<mod_ui::ModTitleState>,
     title_mods: Option<Gd<mod_ui::TitleModsOverlay>>,
     mod_error_screen: Option<Gd<mod_ui::ModErrorScreen>>,
@@ -168,8 +166,8 @@ pub(crate) struct Field {
     /// ColorRect pieces used by the active transition cover.
     transition_nodes: Vec<Gd<ColorRect>>,
     fade: transitions::FadeMaterial,
-    /// The rect drawn while the display bit is off (`display.rs`).
-    display_off: Option<Gd<ColorRect>>,
+    /// The shared display plan in back-to-front order (flash, display off).
+    display_layers: [Option<Gd<ColorRect>>; 2],
     /// Shared post-boot capture clock, fixture hooks and retail-pace stepper.
     harness: HarnessStepper,
     retail_pace_logged: bool,
@@ -264,7 +262,6 @@ impl INode2D for Field {
             stage_plane: stage_plane::StagePlaneHost::default(),
             defer_stage_upload: false,
             camera: None,
-            status_presentation: field_status::StatusPresentation::default(),
             mod_title_state: None,
             title_mods: None,
             mod_error_screen: None,
@@ -276,7 +273,7 @@ impl INode2D for Field {
             letterbox: Vec::new(),
             transition_nodes: Vec::new(),
             fade: Default::default(),
-            display_off: None,
+            display_layers: [None, None],
             audio: None,
             settings_store: settings_store::SettingsStore::default(),
             viewport_mask: Vec::new(),
@@ -523,13 +520,11 @@ impl INode2D for Field {
             .is_some_and(|session| session.title().is_some())
         {
             if self.title_mods_modal_open() {
-                self.sync_display(false);
                 self.sync_viewport();
                 return;
             }
             self.capture_pending_before_tick();
             let _ = self.step_harness_tick();
-            self.sync_display(false);
             self.sync_viewport();
             return;
         }
@@ -545,10 +540,9 @@ impl INode2D for Field {
             if step == 0 {
                 self.capture_pending_before_tick();
             }
-            let Some(driver) = self.step_harness_tick() else {
+            if self.step_harness_tick().is_none() {
                 break;
-            };
-            self.sync_display(driver.uses_field_display());
+            }
         }
         self.defer_stage_upload = false;
         self.record_smooth_camera_tick();

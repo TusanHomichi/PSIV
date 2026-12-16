@@ -5,7 +5,7 @@
 //! Each screen reuses `CampChrome`, `overview::world_map`,
 //! `DestinationPicture` / `DestinationState`, `job_board_visible` and
 //! `WindowLine` palette rules from `psiv-frame`, following `psiv-godot`'s
-//! `Field` layer order (z-index 1000 creation order, `DISPLAY_OFF_Z = 1001`,
+//! `Field` layer order (window, poison, blanking, `DISPLAY_OFF_Z = 1002`,
 //! and `CoverPlane::AboveWindows = 1100`) and `Session::activity` gates.
 
 use std::sync::Arc;
@@ -15,7 +15,7 @@ use psiv_runtime::{CampPage, DestinationPhase, DestinationView, Session, WorldMa
 
 use crate::animation::{AnimatedField, FieldAnimation};
 use crate::camp::{DestinationPicture, DestinationState, job_board_visible};
-use crate::display::{CoverPlane, display_off_colour};
+use crate::display::{CoverPlane, DisplayOverlays, PresentationStyle};
 use crate::frame::{Frame, HEIGHT, WIDTH};
 use crate::surface::Sheet;
 use crate::window::{Quad, WindowLine, unlit_line};
@@ -235,7 +235,7 @@ pub(super) fn render_field(
     // Full-screen opaque `CoverPlane::AboveWindows` (`z_index = 1100`, e.g.,
     // `TransitionKind::Screen`) completely occludes every lower layer,
     // including active/panel scenes, windows (`z = 1000`) and `display_off`
-    // (`z = 1001`).
+    // (`z = 1002`).
     if let Some(visual) = above_windows.filter(|visual| visual.is_opaque_full_screen()) {
         return Ok(above_windows::apply(Frame::new(), Some(visual)));
     }
@@ -279,15 +279,16 @@ pub(super) fn render_field(
         }
     }
 
-    // `DISPLAY_OFF_Z = 1001` sits above every z-index 1000 field display and
+    // `DISPLAY_OFF_Z = 1002` sits above every z-index 1000 field display and
     // below `CoverPlane::AboveWindows` (`z_index = 1100`).
-    if let Some(rgb) = display_off_colour(runtime.cram()) {
+    let overlays = DisplayOverlays::field(anim.display, runtime.cram(), PresentationStyle::Retail);
+    if let Some(rgb) = overlays.display_off {
         let mut frame = Frame::new();
         frame.fill(rgb);
         return Ok(above_windows::apply(frame, above_windows));
     }
 
-    if anim.display.poison_flash() {
+    if overlays.poison_flash.is_some() {
         for (active, label) in [
             (has_dialogue, "a dialogue during a poison flash"),
             (has_shop, "a shop window during a poison flash"),

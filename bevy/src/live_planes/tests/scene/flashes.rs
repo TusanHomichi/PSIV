@@ -339,7 +339,7 @@ fn lavapipe_poison_flash_over_visible_field_matches_styles_and_recovers() {
         );
         let camera = app.world().resource::<LivePlaneEntities>().camera;
         let screen = app.world().entity(camera).get::<ScreenLayers>().unwrap();
-        assert_overlay_color(screen.poison, poison_flash_color(style), &label);
+        assert_overlay_color(screen.fills[0], poison_flash_color(style), &label);
         if style == PresentationStyle::Retail {
             assert!(
                 rgb.as_chunks::<3>().0.iter().all(|&px| px == [255, 0, 0]),
@@ -384,8 +384,10 @@ fn check_screen_order_and_clipping(app: &mut App, driver: &mut OffscreenDriver) 
     let mut expected = read(app, driver);
     {
         let mut screen = app.world_mut().get_mut::<ScreenLayers>(camera).unwrap();
-        screen.poison = UVec4::new(255, 0, 0, 255);
-        screen.blank = UVec4::new(49, 88, 121, 255);
+        screen.display(psiv_frame::display::DisplayOverlays {
+            poison_flash: Some([1.0, 0.0, 0.0, 1.0]),
+            display_off: Some([49, 88, 121]),
+        });
         screen.cover(psiv_frame::Rect::new(0, 40, 320, 28), [151, 98, 173, 158]);
     }
     // A blacked-out display replaces the flash. Only the band covers it.

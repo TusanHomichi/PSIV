@@ -12,6 +12,8 @@
 //!   identity enforcement, display-plane layering, and defeat game-over hold
 //!   through title restore.
 
+#[path = "support/display_overlays.rs"]
+mod display_overlays;
 #[path = "support/sandbox_pictures.rs"]
 mod sandbox_pictures;
 use sandbox_pictures::SandboxPictures;

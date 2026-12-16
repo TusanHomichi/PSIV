@@ -6,7 +6,7 @@
 //! `GameMode_LoadBattle` (`ps4.asm:9911`). The entry transition draws an
 //! opaque CRAM-coloured band or uniform full screen above field
 //! windows (`z_index = 1000`, including retained dialogue/portraits) and above
-//! the disabled-display backdrop (`DISPLAY_OFF_Z = 1001`). Once
+//! the disabled-display backdrop (`DISPLAY_OFF_Z = 1002`). Once
 //! `battle_load_view()` becomes active, the loaded stage takes over through
 //! [`super::Renderer::render_battle`].
 
@@ -73,7 +73,7 @@ pub(super) fn resolve(
 
 /// Draws `visual` (if present) on top of `frame` at `CoverPlane::AboveWindows`
 /// (`z_index = 1100`), above windows (`z = 1000`) and `display_off`
-/// (`z = 1001`).
+/// (`z = 1002`).
 pub(super) fn apply(frame: Frame, visual: Option<TransitionVisual>) -> Frame {
     apply_with_style(frame, visual, crate::display::PresentationStyle::Retail)
 }

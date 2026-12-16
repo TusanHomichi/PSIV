@@ -4,6 +4,10 @@
 //!
 //! The client can add letterbox bars outside the retail surface and use
 //! reduced flash colours. Neither changes this clock or the comparison.
+mod overlays;
+
+pub use overlays::DisplayOverlays;
+
 use crate::transitions::{Transition, TransitionKind, after_palette_fade_in};
 use psiv_core::{PresentationOp, SceneOp, WarpTrigger};
 use psiv_runtime::{CramView, GameOverFrame, Runtime, RuntimeEvent};
@@ -32,7 +36,7 @@ impl PresentationStyle {
     }
 }
 
-/// Overlay colour for the one-tick field poison flash (`z = 1000`), in
+/// Overlay colour for the one-tick field poison flash (`z = 1001`), in
 /// normalized straight-alpha RGBA `[r, g, b, a]`.
 #[must_use]
 pub const fn poison_flash_color(style: PresentationStyle) -> [f32; 4] {

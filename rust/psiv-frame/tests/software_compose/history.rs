@@ -481,6 +481,11 @@ fn reload_pack_clears_active_poison_flash_before_next_tick() {
         }
     }
     assert!(flashed, "poisoned party must fire a real FieldPoisonFlash");
+    for style in [PresentationStyle::Retail, PresentationStyle::ReduceFlashes] {
+        let overlays = state.display_overlays(&poisoned_session, style);
+        assert_eq!(overlays.poison_flash, Some(poison_flash_color(style)));
+        assert_eq!(overlays.display_off, None);
+    }
     assert_ne!(
         poisoned_session.runtime().state().cell(),
         seed_session.runtime().state().cell()
@@ -516,6 +521,12 @@ fn reload_pack_clears_active_poison_flash_before_next_tick() {
         "reload_pack must clear an active poison flash before the next tick"
     );
     assert!(state.display().transition().is_none());
+    assert_eq!(
+        state
+            .display_overlays(&fresh_session, PresentationStyle::Retail)
+            .poison_flash,
+        None
+    );
     let after_reload = renderer
         .compose_frame(
             &state,

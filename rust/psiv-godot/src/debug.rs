@@ -166,7 +166,12 @@ impl Field {
                 0,
                 crate::field_overlay::TRANSITION_RECTS,
             ),
-            CacheReport::pool("poison_flash", self.status_presentation.objects(), 0, 1),
+            CacheReport::pool(
+                "poison_flash",
+                usize::from(self.poison_flash_node().is_some()),
+                0,
+                1,
+            ),
         ]);
         let map: serde_json::Map<String, serde_json::Value> = reports
             .iter()
@@ -190,7 +195,7 @@ impl Field {
             "tick": presenter.tick(), "map": rt.map_id().0,
             "cell": [rt.state().cell().x, rt.state().cell().y],
             "scene": rt.scene_active(), "money": rt.game().money(),
-            "poison_flash": self.poison_flash_visible(),
+            "poison_flash": self.poison_flash_node().is_some_and(|node| node.is_visible()),
             "cram": {"live": cram.live(), "revision": cram.revision(), "words": cram.words().to_vec()},
             "leader": presenter.animation().leader_sheet(),
             "followers": visible_follower_count(rt, &presenter),
