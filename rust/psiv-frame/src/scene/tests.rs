@@ -1,5 +1,7 @@
 use super::SceneVisuals;
 
+mod meeting;
+
 /// $0748E8..$07492F: Pal_FadeIn separates the object creation and
 /// destination write. The original slot 7 stays active through both.
 #[test]

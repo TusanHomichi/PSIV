@@ -239,7 +239,8 @@ pub fn temporary_anchor(
 ///
 /// Priority:
 /// 1. `object.facing_word` (`walk_facing_0xXX`) if present in `sequences` (at `tick`)
-/// 2. `object.walk_dir` (`walk_*` while walking, else `idle_*`) if present (at `tick`)
+/// 2. `object.walk_dir` at its movement phase for a script-move NPC,
+///    otherwise at `tick` (`walk_*` during the walk, `idle_*` at rest)
 /// 3. `actor` (only when `object.destination.is_none()`) if present (at `tick`)
 /// 4. Authored `playback` sequence (at activity-gated `object.elapsed`)
 /// 5. `"idle_down"` fallback (at `tick`)
@@ -258,20 +259,31 @@ pub fn resolve_temporary_frame(
     let selected = facing
         .as_deref()
         .filter(|name| sequences.contains_key(*name))
+        .map(|name| (name, tick))
         .or_else(|| {
-            object
-                .walk_dir
-                .map(|dir| sequence_name(object.is_walking(), dir))
-                .filter(|name| sequences.contains_key(*name))
+            let dir = object.walk_dir?;
+            let age = object.script_move_age;
+            let name = sequence_name(object.is_walking() || age.is_some(), dir);
+            let (frames, _) = sequences.get(name)?;
+            // FieldObj_Move resets an idle mapping to index 0, duration 1.
+            // FieldObj_Animate2 consumes that tick and advances to entry 1
+            // on the first moving update (ps4.asm:93403-93404,88830-88855).
+            let phase = age.map_or(tick, |age| {
+                age + frames
+                    .first()
+                    .map_or(0, |(_, duration)| u64::from(*duration))
+            });
+            Some((name, phase))
         })
         .or_else(|| {
             actor
                 .filter(|_| object.destination.is_none())
                 .map(|actor| sequence_name(actor.is_walking(), actor.facing))
                 .filter(|name| sequences.contains_key(*name))
+                .map(|name| (name, tick))
         });
     let (name, age, missing_playback_sequence) = match (selected, playback) {
-        (Some(name), _) => (name, tick, None),
+        (Some((name, age)), _) => (name, age, None),
         (None, Some(name)) => {
             let missing = (!sequences.contains_key(name)).then(|| name.to_owned());
             (name, object.elapsed, missing)

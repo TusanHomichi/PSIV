@@ -154,6 +154,10 @@ slot 7's target words at `$C4F8/$C4FA` and the movement byte `$ECFE` in work RAM
 hold Y at 160. On frame 18185 the target becomes 240 and Y reaches 162.
 At 18204 Y is 200, at 18224 it is 240, and it holds through 19336.
 X stays at 496. `Char_Move_Flags` is 4 before the walk and 0 during it.
+The sprite mapping at `$C4D0` advances through entries 1, 2, 3, 0 and 1
+in eight-update intervals beginning on frame 18185. It holds entry 1 at
+arrival. `FieldObj_Move` and `FieldObj_Animate2` advance from the idle
+mapping on the first moving update, independently of the presentation clock.
 The map changes from `$24` to `$00` on 19337. This fixture measures the field object after a patched event
 entry. The headless arc below checks the party and flags separately.
 
