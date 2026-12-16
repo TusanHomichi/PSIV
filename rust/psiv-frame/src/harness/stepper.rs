@@ -10,8 +10,10 @@
 //!   including static `0x88` and probe `0x89`, `BattleWindow`, `Camp` with
 //!   tick-preserving TELEPIPE lead-in, and `Shop`) and `PSIV_DEBUG_EVENT` at
 //!   `PSIV_DEBUG_EVENT_FRAME` (`>= 30`);
-//! - ordinary `Title` / [`BattleDriver`] stepping with [`RetailPace`] and
-//!   [`DebugCampReceiptPin::tape_22`] derivation.
+//! - ordinary `Title` / [`BattleDriver`] stepping with [`RetailPace`], the
+//!   host-delivered opening input probe (`PSIV_DEBUG_OPENING_INPUT`),
+//!   and [`DebugCampReceiptPin::tape_22`]
+//!   derivation.
 
 use psiv_runtime::{
     BattleStart, BattleTimeline, Button, Frame, FrameMode, Pad, RetailPace, Session, SessionStamp,
@@ -388,7 +390,7 @@ impl HarnessStepper {
         let contiguous = self.owns_tape_history(before);
         let token = presenter.begin_tick(Some(session.activity()));
         let tick = token.tick();
-        let (driver, hooks) = if session.title().is_some() {
+        let (driver, mut hooks) = if session.title().is_some() {
             (StepDriver::Title, HookOutcome::default())
         } else {
             let hooks = self.run_post_boot_hooks(tick, session, presenter, battle_assets);
@@ -406,6 +408,25 @@ impl HarnessStepper {
                     BattleDriver::Loading | BattleDriver::Field | BattleDriver::GameOverHold
                 )
             );
+            // Only observe the probe here. Synthesizing the missing press
+            // would make a disconnected host input path pass verification.
+            if let Ok(Some(probe)) = self.selectors.opening_input_probe() {
+                let missing = probe
+                    .button_at(tick)
+                    .is_some_and(|button| !host_pad.held(button));
+                let stuck = probe
+                    .edge_at(tick)
+                    .is_some_and(|(button, down)| !down && host_pad.held(button));
+                if missing {
+                    hooks
+                        .errors
+                        .push(format!("host missed opening input at tick {tick}"));
+                } else if stuck {
+                    hooks
+                        .errors
+                        .push(format!("host left opening input stuck at tick {tick}"));
+                }
+            }
             let pad = self.resolve_pad(session, host_pad, reset_if_closed);
             before_frame(session, pad);
             let frame = session.frame(pad);

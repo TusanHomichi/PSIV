@@ -14,8 +14,9 @@ use std::path::Path;
 use psiv_core::{BattleRngMode, EventIndex, Flag, StepFrames};
 use psiv_data::GameData;
 use psiv_frame::harness::{
-    BootError, BootOptions, BootSource, CampFixture, DebugVar, LaunchSelectors, RequestedSaveSlot,
-    ShotSchedule, ShotScheduleEntry, SlotBootIssue, boot_session,
+    BootError, BootOptions, BootSource, CampFixture, DebugVar, LaunchSelectors,
+    OpeningInputConflict, OpeningInputProbe, RequestedSaveSlot, ShotSchedule, ShotScheduleEntry,
+    SlotBootIssue, boot_session,
 };
 use psiv_runtime::{BootSessionConfig, Pad, SaveStore, Session};
 
@@ -590,6 +591,105 @@ fn synthetic_boot_precedence_and_failure_paths_never_silently_fallback() {
     assert_eq!(vehicle_battle.source, BootSource::Field);
     assert_eq!(vehicle_battle.mounted_vehicle, Some(1));
     assert_eq!(vehicle_battle.session.runtime().game().vehicle_index(), 1);
+}
+
+#[test]
+fn opening_input_probe_requires_retail_startup_and_reports_conflicts() {
+    let data = sandbox_data();
+    let valid = selectors_from(
+        &[
+            ("PSIV_DEBUG_OPENING_INPUT", "up"),
+            ("PSIV_DEBUG_TITLE_AUTOSTART", "1"),
+            ("PSIV_DEBUG_AUTOCLOSE_SCENE", "1"),
+            ("PSIV_DEBUG_TITLE_SHOT", "1"),
+            ("PSIV_DEBUG_SHOT", "/virtual/opening.png"),
+            ("PSIV_DEBUG_STATE", "/virtual/opening.json"),
+            ("PSIV_DEBUG_INPUT", "1"),
+            ("PSIV_DEBUG_SCENE_TICKS", "1"),
+        ],
+        &[],
+    );
+    assert_eq!(valid.opening_input_probe(), Ok(Some(OpeningInputProbe::Up)));
+    let booted = boot_session(data.clone(), &valid, &BootOptions::default())
+        .expect("valid opening probe boots the retail title");
+    assert_eq!(booted.source, BootSource::Title);
+    assert!(booted.session.title().is_some());
+
+    let cases = [
+        (
+            vec![
+                ("PSIV_DEBUG_OPENING_INPUT", "1"),
+                ("PSIV_DEBUG_AUTOCLOSE_SCENE", "1"),
+            ],
+            OpeningInputConflict::TitleAutostartRequired,
+        ),
+        (
+            vec![
+                ("PSIV_DEBUG_OPENING_INPUT", "1"),
+                ("PSIV_DEBUG_TITLE_AUTOSTART", "1"),
+            ],
+            OpeningInputConflict::DialogueAutocloseRequired,
+        ),
+        (
+            vec![
+                ("PSIV_DEBUG_OPENING_INPUT", "1"),
+                ("PSIV_DEBUG_TITLE_AUTOSTART", "1"),
+                ("PSIV_DEBUG_AUTOCLOSE_SCENE", "1"),
+                ("PSIV_DEBUG_RETAIL_PACE", "1"),
+            ],
+            OpeningInputConflict::RetailPace,
+        ),
+        (
+            vec![
+                ("PSIV_DEBUG_OPENING_INPUT", "1"),
+                ("PSIV_DEBUG_TITLE_AUTOSTART", "1"),
+                ("PSIV_DEBUG_AUTOCLOSE_SCENE", "1"),
+                ("PSIV_DEBUG_SHOT", "/virtual/opening.png"),
+            ],
+            OpeningInputConflict::Startup,
+        ),
+        (
+            vec![
+                ("PSIV_DEBUG_OPENING_INPUT", "1"),
+                ("PSIV_DEBUG_TITLE_AUTOSTART", "1"),
+                ("PSIV_DEBUG_AUTOCLOSE_SCENE", "1"),
+                ("PSIV_LOAD_SLOT", "1"),
+            ],
+            OpeningInputConflict::Startup,
+        ),
+        (
+            vec![("PSIV_DEBUG_OPENING_INPUT", "sideways")],
+            OpeningInputConflict::InvalidValue("sideways".into()),
+        ),
+    ];
+    for (env, expected) in cases {
+        let selectors = selectors_from(&env, &[]);
+        match boot_session(data.clone(), &selectors, &BootOptions::default()) {
+            Err(BootError::OpeningInput(conflict)) => {
+                assert_eq!(conflict, expected, "{env:?}");
+            }
+            Err(other) => panic!("expected opening input conflict {expected:?}, got {other:?}"),
+            Ok(outcome) => panic!(
+                "expected opening input conflict {expected:?}, got {:?}",
+                outcome.source
+            ),
+        }
+    }
+
+    // The native tape owns input and clears the probe before validation.
+    let tape = selectors_from(
+        &[
+            ("PSIV_NATIVE_TAPE", "1"),
+            ("PSIV_DEBUG_OPENING_INPUT", "1"),
+            ("PSIV_DEBUG_TITLE_AUTOSTART", "1"),
+            ("PSIV_DEBUG_AUTOCLOSE_SCENE", "1"),
+        ],
+        &[],
+    );
+    assert_eq!(tape.opening_input_probe(), Ok(None));
+    let booted = boot_session(data, &tape, &BootOptions::default())
+        .expect("native tape clears the opening probe");
+    assert_eq!(booted.source, BootSource::Title);
 }
 
 #[test]

@@ -8,6 +8,25 @@ use godot::classes::Input;
 use godot::prelude::*;
 use psiv_runtime::{Button, Pad};
 
+/// Godot input action for each cartridge button, matching `godot/project.godot`.
+const ACTIONS: &[(&str, Button)] = &[
+    ("ui_up", Button::Up),
+    ("ui_down", Button::Down),
+    ("ui_left", Button::Left),
+    ("ui_right", Button::Right),
+    ("ui_cancel", Button::Cancel),
+    ("ui_accept", Button::Speak),
+    ("psiv_camp", Button::Camp),
+    ("psiv_start", Button::Start),
+];
+
+fn action_for(button: Button) -> &'static str {
+    ACTIONS
+        .iter()
+        .find_map(|&(action, mapped)| (mapped == button).then_some(action))
+        .expect("every cartridge button has a Godot action")
+}
+
 /// This frame's joypad byte, from the engine's actions.
 ///
 /// Each cartridge button has its own action: `ui_accept` is Genesis C,
@@ -22,19 +41,20 @@ use psiv_runtime::{Button, Pad};
 /// (`Pad::field_input`, in the cartridge's own order), reads the menus' presses
 /// as edges and hands the byte to the dialogue runner, whose presses are its
 /// own edges.
-pub(crate) fn read_pad() -> Pad {
-    let input = Input::singleton();
+pub(crate) fn read_pad(opening_edge: Option<(Button, bool)>) -> Pad {
+    let mut input = Input::singleton();
+    // Exercise the same Godot action as the original opening driver. The
+    // pad below is the only input the harness receives.
+    if let Some((button, pressed)) = opening_edge {
+        let action = action_for(button);
+        if pressed {
+            input.action_press(action);
+        } else {
+            input.action_release(action);
+        }
+    }
     let mut pad = Pad::NEUTRAL;
-    for (action, button) in [
-        ("ui_up", Button::Up),
-        ("ui_down", Button::Down),
-        ("ui_left", Button::Left),
-        ("ui_right", Button::Right),
-        ("ui_cancel", Button::Cancel),
-        ("ui_accept", Button::Speak),
-        ("psiv_camp", Button::Camp),
-        ("psiv_start", Button::Start),
-    ] {
+    for &(action, button) in ACTIONS {
         if input.is_action_pressed(action) {
             pad = pad.with(button);
         }

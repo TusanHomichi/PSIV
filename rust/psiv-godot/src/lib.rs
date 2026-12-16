@@ -63,7 +63,9 @@ use save_dir::session_store;
 
 use psiv_core::StepFrames;
 use psiv_data::GameData;
-use psiv_frame::harness::{BootOptions, BootOutcome, BootSource, HarnessStepper, SlotBootIssue};
+use psiv_frame::harness::{
+    BootError, BootOptions, BootOutcome, BootSource, HarnessStepper, SlotBootIssue,
+};
 use psiv_frame::presenter::PresentationState;
 use psiv_frame::viewport::SmoothCamera;
 use psiv_runtime::{Pad, Session};
@@ -82,8 +84,9 @@ unsafe impl ExtensionLibrary for PsivExtension {}
 pub(crate) const LETTERBOX_BARS: usize = 4;
 
 /// Runs the shared launch/fixture boot precedence (`psiv_frame::harness::boot_session`)
-/// and emits Godot diagnostics for slot fallbacks, mounted vehicles, and fatal boot errors.
-fn boot_field_session(data: GameData, options: &BootOptions<'_>) -> Option<Session> {
+/// and emits Godot diagnostics for slot fallbacks and mounted vehicles. Fatal
+/// boot errors return to the caller so an opening-input refusal exits non-zero.
+fn boot_field_session(data: GameData, options: &BootOptions<'_>) -> Result<Session, BootError> {
     match psiv_frame::harness::boot_session(data, debug_config::selectors(), options) {
         Ok(BootOutcome {
             session,
@@ -114,12 +117,9 @@ fn boot_field_session(data: GameData, options: &BootOptions<'_>) -> Option<Sessi
                 let name = psiv_core::profile(index).map_or("UNKNOWN", |profile| profile.name);
                 godot_print!("debug: {name} mounted (Vehicle_Index={index})");
             }
-            Some(session)
+            Ok(session)
         }
-        Err(error) => {
-            godot_error!("{error}");
-            None
-        }
+        Err(error) => Err(error),
     }
 }
 
@@ -303,6 +303,20 @@ impl INode2D for Field {
     }
 
     fn ready(&mut self) {
+        let selectors = debug_config::selectors();
+        if let Err(conflict) = selectors.opening_input_probe() {
+            godot_error!("opening input probe refused: {conflict}");
+            self.base().get_tree().quit_ex().exit_code(2).done();
+            return;
+        }
+        if let Err(error) = save_dir::check_opening_directory(
+            selectors,
+            std::env::var_os(save_dir::SAVE_DIR_ENV).as_deref(),
+        ) {
+            godot_error!("opening input refused: {error}");
+            self.base().get_tree().quit_ex().exit_code(2).done();
+            return;
+        }
         if self_check::is_requested_from_os() {
             let code = self_check::run_and_report();
             self.base().get_tree().quit_ex().exit_code(code).done();
@@ -387,8 +401,17 @@ impl INode2D for Field {
             battle_rng,
             step_frames: StepFrames::default(),
         };
-        let Some(mut session) = boot_field_session(data, &boot_options) else {
-            return;
+        let mut session = match boot_field_session(data, &boot_options) {
+            Ok(session) => session,
+            Err(BootError::OpeningInput(conflict)) => {
+                godot_error!("opening input probe refused: {conflict}");
+                self.base().get_tree().quit_ex().exit_code(2).done();
+                return;
+            }
+            Err(error) => {
+                godot_error!("{error}");
+                return;
+            }
         };
         self.configure_battles(&mut session, validated_battle, command_art);
         for error in self

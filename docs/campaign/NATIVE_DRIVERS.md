@@ -100,39 +100,53 @@ Chapters are the 50 of `routes/main.json` at digest `40c7f505ecc5c357`
 | Post-Igglanova dialogue | Seven viewport captures from the isolated `dialogue_resume` save, without driver acknowledgements | State only | Replaced by a [shared shot schedule](../scenes/SCENE_DIALOGUE.md#capture-the-resumed-dialogue) on both hosts |
 | `native_rika_fixture.gd` | Rika's join scene from `PSIV_DEBUG_EVENT=8007`, every page and the Holt exit effect, no input | `bioplant-rika` (11) proves the join's state | Kept (capture observer) |
 
-### Kept for the opening capture
-
-| Driver | What it proved | Covering chapter | Why it is still here |
-| --- | --- | --- | --- |
-| `native_opening.gd` | One Up press after the auto-acknowledged opening has returned control | `academy` (0) covers the state: it starts from START and the first pad is the first gameplay frame | It takes the rendered first-control capture at shell tick 3360 under its autoclosed opening settings. No matching gameplay-frame request is declared |
-
 ### Running the opening capture
 
-`native_opening.gd` needs the local pack, Godot and Xvfb, and runs with every
-other `PSIV_DEBUG_*` selector and `PSIV_LOAD_SLOT` unset. `tools/godot.py`
-resolves the Godot executable ([development guide](../DEVELOPMENT.md#launch-the-native-game)):
+The shared opening probe replaces the `native_opening` driver. The `academy`
+chapter starts at START and covers the gameplay state. This separate probe
+checks the return to player control in a rendered opening. It presses Up on
+shell tick 3344 and releases on 3352. An earlier press on 3300–3307 landed
+before the field accepted movement and left the player at the idle cell.
+Godot sends `ui_up` and Bevy samples its Arrow Up binding. The harness
+checks the received button without supplying a missing press.
 
-```sh
-cargo build -p psiv-godot --manifest-path rust/Cargo.toml
+Run in the development shell with the local pack and a clean environment.
+Leave `PSIV_SETTINGS` unset for isolated, verification-neutral captures.
+Start a new directory for each run. Omit `PSIV_DEBUG_OPENING_INPUT` for the
+idle control. The probe requires title autostart and automatic scene
+acknowledgement. It refuses retail pacing and save or fixture starts.
+The opening input probe requires an explicit, nonempty `PSIV_SAVE_DIR`
+before Godot inspects slots. Use a fresh private directory for each run.
+
+```bash
+cargo build --locked --manifest-path rust/Cargo.toml -p psiv-gate
+gate=rust/target/debug/psiv-gate
+"$gate" lock run --class extension -- cargo build --locked \
+  --manifest-path rust/Cargo.toml -p psiv-godot -p psiv-native-verify
 mkdir -p build/native-opening
-xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 \
-  PSIV_SAVE_DIR="$PWD/build/native-opening/saves" \
+out=$(mktemp -d "$PWD/build/native-opening/run.XXXXXXXX")
+mkdir "$out/saves"
+"$gate" lock run --class godot --slots 1 -- xvfb-run -a env -u PSIV_SETTINGS \
+  LIBGL_ALWAYS_SOFTWARE=1 PSIV_SAVE_DIR="$out/saves" \
   PSIV_DEBUG_TITLE_SHOT=1 PSIV_DEBUG_TITLE_AUTOSTART=1 \
   PSIV_DEBUG_AUTOCLOSE_SCENE=1 PSIV_DEBUG_SCENE_TICKS=1 PSIV_DEBUG_INPUT=1 \
-  PSIV_DEBUG_STATE="$PWD/build/native-opening/state.json" \
-  PSIV_DEBUG_SHOT="$PWD/build/native-opening/field.png" \
-  PSIV_DEBUG_SHOT_FRAME=3360 \
-  python3 tools/godot.py run -- \
-  --script "$PWD/tools/native/native_opening.gd" --display-driver x11 \
-  --rendering-method gl_compatibility --audio-driver Dummy \
-  --fixed-fps 60 --quit-after 3370 \
-  --log-file "$PWD/build/native-opening/godot.log"
+  PSIV_DEBUG_OPENING_INPUT=up PSIV_DEBUG_SHOT_FRAME=3360 \
+  PSIV_DEBUG_STATE="$out/state.json" PSIV_DEBUG_SHOT="$out/field.png" \
+  rust/target/debug/psiv-native-verify godot run --dir "$out/run-root" \
+  --library "$PWD/rust/target/debug/libpsiv_godot.so" -- \
+  --display-driver x11 --rendering-method gl_compatibility \
+  --audio-driver Dummy --fixed-fps 60 --quit-after 3370 --log-file "$out/godot.log"
 ```
 
-The expected state at tick 3360 is map `$13`, cell `(48,18)`, Chaz alone, no
-active scene and 500 meseta; a process that exits successfully is not by itself
-a pass. Dialogue is auto-acknowledged and audio is the dummy driver, so the run
-says nothing about dialogue pacing, sound or controller hardware.
+At tick 3360 require map `$13`, Chaz alone, no active scene and 500 meseta.
+Up reaches cell `(48,18)`. The idle control stays at `(48,19)`. The
+[Bevy capture host](../DEVELOPMENT.md#bevy-development-host) takes the same
+opening selectors with a `PSIV_DEBUG_SHOT_SCHEDULE` entry for tick 3360,
+its own fresh saves and a separate receipt. Compare the state fields and
+the tripled 320×224 capture to the 960×672 game area at (160,64) in Godot's
+1280×800 viewport. This checks input response and cross-host presentation.
+Dialogue pacing, sound, physical controllers and cartridge comparisons
+need separate evidence.
 
 ## Engine-specific checks
 
@@ -147,7 +161,7 @@ another host could replace a driver, count each one by its remaining proof.
 | 1 | Flash attack | Check the displayed battle, uploaded colors and the live orphan count |
 | 4 | Battle loading and the three palette drivers below | Inspect host textures, framing and viewport output |
 | 2 | CONTINUE and party order | Exercise the other save slots and the menu cancel, undo and commit paths, then compare saves and captures |
-| 1 | Opening | Capture the first return to player control and its input response |
+| 1 | Opening | [Shared opening probe](#running-the-opening-capture) checks the first return to control and its input response in both hosts |
 | 11 | Camp abilities and its eight subclasses, field status, enemy attacks | Exercise alternate inputs, transitions, defeat, recovery and saves outside the route |
 | 7 | Combat, skills, items, fission, choices, dialogue and Rika | Preserve the named command, target and dialogue captures alongside the mechanics tests |
 

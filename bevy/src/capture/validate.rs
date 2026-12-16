@@ -46,6 +46,9 @@ where
     let raw_save_dir = require_non_empty_env(&mut env_lookup, SAVE_DIR_ENV)?;
     let selectors = LaunchSelectors::from_lookup(&mut env_lookup, std::iter::empty());
 
+    if let Err(conflict) = selectors.opening_input_probe() {
+        return Err(format!("opening input probe refused: {conflict}"));
+    }
     if selectors.event_frame().is_none() {
         return Err("PSIV_DEBUG_EVENT_FRAME must be a decimal tick of at least 30".into());
     }

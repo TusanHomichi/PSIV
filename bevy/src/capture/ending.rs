@@ -10,7 +10,7 @@ use psiv_frame::harness::{DebugVar, ENDING_EVENT, EndingProbe, HarnessStepper, S
 use psiv_frame::{HEIGHT, WIDTH};
 
 use super::runner::{
-    Readback, boot_capture_resource, encode_readback, serialize_receipt, step_neutral,
+    Readback, boot_capture_resource, encode_readback, serialize_receipt, step_capture,
     with_live_planes,
 };
 use super::validate::{CaptureInputs, output_key, prepare_inputs};
@@ -90,7 +90,7 @@ impl EndingPlan {
         let state_path = path_utf8(self.observations.path(), "ending observations")?;
         for (label, image) in &self.images {
             let sample = loop {
-                step_neutral(app, stepper)?;
+                step_capture(app, stepper, psiv_runtime::Pad::NEUTRAL)?;
                 let resource = app.world().resource::<PsivSessionResource>();
                 if let Some(sample) = probe.observe(resource.session(), resource.presenter())? {
                     break sample;
