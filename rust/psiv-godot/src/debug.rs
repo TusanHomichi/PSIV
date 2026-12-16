@@ -2,7 +2,7 @@ use super::*;
 use crate::debug_config::{self, DebugVar};
 use psiv_frame::harness::{
     PendingCapture, TapeObservation, campaign_observation, format_debug_state,
-    visible_follower_count,
+    observed_battle_menu, visible_follower_count,
 };
 
 /// The picture `node`'s viewport shows, read back once; `None` while the
@@ -200,9 +200,7 @@ impl Field {
             "leader": presenter.animation().leader_sheet(),
             "followers": visible_follower_count(rt, &presenter),
             "inventory": rt.game().inventory().slots().as_slice(),
-            "battle": presenter.battle_active().then(|| {
-                battle::battle_debug_menu(presenter.stage(), self.stage_plane.stage_child_count())
-            }),
+            "battle": observed_battle_menu(session, &presenter, self.stage_plane.stage_child_count()),
             "text_plane_visible": self.stage_plane.text_visible(),
         }) else {
             unreachable!("play probe state is an object")

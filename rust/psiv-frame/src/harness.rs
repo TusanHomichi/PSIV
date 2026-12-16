@@ -8,6 +8,7 @@
 //! explicit inputs; Godot retains OS lookup, `OnceLock`, logging, view/audio,
 //! timing, and GPU presentation.
 
+mod battle;
 mod boot;
 mod campaign;
 mod ending;
@@ -17,6 +18,7 @@ mod state;
 mod stepper;
 mod tape;
 
+pub use battle::observed_battle_menu;
 pub use boot::{BootError, BootOptions, BootOutcome, BootSource, SlotBootIssue, boot_session};
 pub use campaign::{campaign_observation, observed_campaign_details};
 pub use ending::{ENDING_EVENT, EndingCapture, EndingProbe};
