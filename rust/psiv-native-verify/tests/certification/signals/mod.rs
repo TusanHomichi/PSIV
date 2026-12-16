@@ -528,7 +528,7 @@ fn multi_pair_capture_cancellation_preserves_completed_pair_reaps_timeout_godot_
 
         let mut child = if wrapped_in_gate {
             let real_gate = setup_real_gate_wrapper(&checkout.dir);
-            Command::new(&real_gate)
+            crate::signal_helpers::gate_wrapper_command(&real_gate)
                 .args([
                     "lock",
                     "run",

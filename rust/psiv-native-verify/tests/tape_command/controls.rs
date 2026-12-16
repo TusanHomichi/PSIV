@@ -8,7 +8,7 @@
 
 use std::fs;
 #[cfg(target_os = "linux")]
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use psiv_native_verify::run_root::sha256_file;
 use psiv_native_verify::sha256;
@@ -415,7 +415,7 @@ fn real_psiv_gate_nested_exclusive_holder_takes_no_new_slot() {
     let real_gate = setup_real_gate_wrapper(&fixture.checkout.dir);
     let out = fixture.checkout.dir.join("out-real-nested");
 
-    let child = Command::new(&real_gate)
+    let child = crate::signal_helpers::gate_wrapper_command(&real_gate)
         .args([
             "lock",
             "run",

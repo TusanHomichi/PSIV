@@ -271,6 +271,15 @@ pub(super) fn setup_checkout_with_version(label: &str) -> Checkout {
     checkout
 }
 
+/// Run the generated wrapper through its interpreter. Linux can refuse
+/// direct execution with ETXTBSY if a sibling fork inherited the writer.
+/// The script still execs the lock helper, preserving the signal target.
+pub(super) fn gate_wrapper_command(wrapper: &Path) -> Command {
+    let mut command = Command::new("/bin/sh");
+    command.arg(wrapper);
+    command
+}
+
 /// Build an executable wrapper that delegates `psiv-gate lock ...` directly to
 /// the shared `psiv_gate::locations` and `psiv_gate::reservation` production
 /// helpers without exporting `psiv-gate`'s CLI module.
