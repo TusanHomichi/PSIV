@@ -1,7 +1,8 @@
 """Contract tests for the development launcher and its isolated projects.
 
 The native verifier owns preparation, project snapshots and cleanup. Exercise
-the launcher boundary, check all call sites and inspect a live process here.
+the launcher boundary and check all call sites here. The Rust godot suite
+checks which extension the live process maps.
 """
 import ast
 import contextlib
@@ -11,12 +12,10 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.native_launcher import godot_slot, pinned_godot
 from tools import godot, native_verifier
 from tools.repo_files import repo_files
 
@@ -98,7 +97,7 @@ class CLI(unittest.TestCase):
         """`run` makes a run root, keeps it only with `--keep`, takes over the
         one it made with `--replace`, and removes a one-shot root when the
         game exits. A stub stands in for Godot: the run root is the subject
-        here, and the real engine is the next case's subject."""
+        here. The Rust live cases exercise the real engine."""
         library = self.dir / "libpsiv_godot.so"
         library.write_bytes(b"synthetic-extension")
         pinned = (ROOT / ".godot-version").read_text().strip()
@@ -305,86 +304,6 @@ class Census(unittest.TestCase):
                 ("tools/git.py", 'subprocess.run(["git", "rev-parse", "--path-format=absolute"])\n')):
             with self.subTest(name=name):
                 self.assertEqual(launcher_problems(name, text), [])
-
-
-def _process_tree_pids(root_pid: int) -> list[int]:
-    """Return `root_pid` and its Linux descendant PIDs from `/proc`."""
-    seen: set[int] = set()
-    pending = [root_pid]
-    order: list[int] = []
-    while pending:
-        pid = pending.pop()
-        if pid in seen:
-            continue
-        seen.add(pid)
-        order.append(pid)
-        task_dir = Path(f"/proc/{pid}/task")
-        try:
-            tids = list(task_dir.iterdir())
-        except OSError:
-            continue
-        for tid in tids:
-            try:
-                children = (tid / "children").read_text(encoding="utf-8").split()
-            except OSError:
-                continue
-            for child in children:
-                if child.isdigit():
-                    pending.append(int(child))
-    return order
-
-
-class RealGodot(unittest.TestCase):
-    """The pinned Godot, run from a run root, maps the run root's library."""
-
-    def test_godot_maps_the_snapshot_not_the_checkout_library(self):
-        library = ROOT / "rust/target/debug/libpsiv_godot.so"
-        if not library.is_file():
-            self.skipTest("no built extension")
-        real = pinned_godot(self)
-        tmp = tempfile.TemporaryDirectory(prefix="run-root-real-")
-        self.addCleanup(tmp.cleanup)
-        tmp_path = Path(tmp.name).resolve()
-        run_dir = tmp_path / "run"
-        expected_library = run_dir / "rust/target/debug/libpsiv_godot.so"
-        saves = tmp_path / "saves"
-        saves.mkdir()
-        self.enterContext(godot_slot(self))
-        process = subprocess.Popen(
-            [
-                sys.executable, str(ROOT / "tools/godot.py"), "run",
-                "--dir", str(run_dir), "--",
-                "--headless", "--audio-driver", "Dummy", "--quit-after", "100000",
-            ],
-            cwd=ROOT,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            env={**os.environ, "PSIV_SAVE_DIR": str(saves), "PSIV_GODOT": str(real),
-                 "PSIV_SETTINGS": str(tmp_path / "settings.json")},
-        )
-        try:
-            mapped = set()
-            deadline = time.monotonic() + 60
-            while process.poll() is None and time.monotonic() < deadline and not mapped:
-                for pid in _process_tree_pids(process.pid):
-                    try:
-                        maps = Path(f"/proc/{pid}/maps").read_text(encoding="utf-8", errors="replace")
-                    except OSError:
-                        continue
-                    mapped.update(
-                        line.split(None, 5)[5] for line in maps.splitlines()
-                        if line.count(" ") >= 5 and "libpsiv_godot.so" in line
-                    )
-                if not mapped:
-                    time.sleep(0.05)
-        finally:
-            process.terminate()
-            try:
-                process.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-        self.assertEqual(mapped, {str(expected_library)})
-        self.assertFalse(run_dir.exists())
 
 
 if __name__ == "__main__":

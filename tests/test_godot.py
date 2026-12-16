@@ -1,67 +1,15 @@
-"""The public Godot launcher, preparation of a fresh project and the launcher census.
-
-The Rust resolver, preparation, pin and exit-leak suites exercise each command.
-Use the real engine here to check that preparation makes the game classes load.
-"""
+"""Launcher ownership and shell checks. The Rust godot suite runs the engine."""
 import ast
-import os
 import re
 import shutil
 import subprocess
-import sys
-import tempfile
 import unittest
 from pathlib import Path
 
 from tests.markdown_text import COMMAND_FENCE_LANGS, fence_language, iter_fenced_lines
-from tests.native_launcher import godot_slot, pinned_godot
 from tools.repo_files import repo_files
 
 ROOT = Path(__file__).resolve().parents[1]
-
-class Prepare(unittest.TestCase):
-    """Check that the public command enables discovery on a clean clone."""
-
-    def run_game(self, project, log):
-        """The real game for 30 frames, headless; its log text."""
-        proc = subprocess.run([str(self.real), "--headless", "--path", str(project),
-                               "--quit-after", "30"], capture_output=True, text=True,
-                              timeout=120, env={**os.environ, "PSIV_SAVE_DIR": str(self.dir / "saves"),
-                                                "PSIV_SETTINGS": str(self.dir / "settings.json")})
-        log.write_text(proc.stdout + proc.stderr)
-        return proc.stdout + proc.stderr
-
-    def test_the_real_game_loads_its_classes_only_once_prepared(self):
-        """A copy of the tracked `godot/` files (what a clone has) with the
-        built extension: unprepared, Godot cannot find the game's classes;
-        prepared, it can. Skipped without the pinned Godot or a built
-        extension."""
-        library = ROOT / "rust/target/debug/libpsiv_godot.so"
-        if not library.is_file():
-            self.skipTest(f"no built extension: {library}")
-        self.real = pinned_godot(self)
-        self.enterContext(godot_slot(self))
-        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="godot-prepare-")))
-        clone = self.dir / "clone"
-        for name in repo_files(ROOT, ("godot/*",)):
-            target = clone / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes((ROOT / name).read_bytes())
-        (clone / "rust/target/debug").mkdir(parents=True)
-        (clone / "rust/target/debug/libpsiv_godot.so").symlink_to(library)
-        (self.dir / "saves").mkdir()
-        missing = "Cannot get class 'Field'"
-        self.assertIn(missing, self.run_game(clone / "godot", self.dir / "unprepared.log"))
-        shutil.copyfile(ROOT / ".godot-version", clone / ".godot-version")
-        result = subprocess.run(
-            [sys.executable, str(ROOT / "tools/godot.py"), "prepare", "--root", str(clone)],
-            env={**os.environ, "PSIV_GODOT": str(self.real)}, capture_output=True, text=True,
-            timeout=60)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((clone / "godot/.godot/extension_list.cfg").read_text(),
-                         "res://psiv.gdextension\n")
-        self.assertNotIn(missing, self.run_game(clone / "godot", self.dir / "prepared.log"))
-
 
 #: An executed shell line that prepares a project, itself or by creating a run
 #: root (which prepares its copies): at the start of a command or of a command
