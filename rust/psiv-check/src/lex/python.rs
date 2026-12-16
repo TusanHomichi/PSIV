@@ -23,6 +23,7 @@ pub(crate) enum Kind {
     /// A string literal; `plain` when it has no `b`, `f` or `t` prefix.
     Str {
         plain: bool,
+        raw: bool,
         spelling: String,
     },
     Number,
@@ -107,7 +108,7 @@ impl Lexer {
         let width = if triple { 3 } else { 1 };
         self.at += width;
         let start = self.at;
-        self.string_body(quote, triple, formatted)?;
+        let spelling = self.string_body(quote, triple, formatted)?;
         if self.fields == 0 {
             self.strings.push((line, start, self.at - width));
         }
@@ -115,7 +116,8 @@ impl Lexer {
         Ok(Token {
             kind: Kind::Str {
                 plain,
-                spelling: self.chars[start..self.at - width].iter().collect(),
+                raw: prefix.contains('r'),
+                spelling,
             },
             line,
             end_line: self.line,
@@ -137,12 +139,20 @@ impl Lexer {
         Ok(())
     }
 
-    fn string_body(&mut self, quote: char, triple: bool, formatted: bool) -> Result<(), Broken> {
+    fn string_body(
+        &mut self,
+        quote: char,
+        triple: bool,
+        formatted: bool,
+    ) -> Result<String, Broken> {
+        let mut literal = String::new();
+        let mut start = self.at;
         loop {
             let c = self.peek().ok_or(Broken)?;
             if self.closes(quote, triple) {
+                literal.extend(&self.chars[start..self.at]);
                 self.at += if triple { 3 } else { 1 };
-                return Ok(());
+                return Ok(literal);
             }
             match c {
                 '\\' => {
@@ -160,8 +170,13 @@ impl Lexer {
                 '\n' => self.string_newline(triple)?,
                 '{' if formatted && self.peek_at(1) == Some('{') => self.at += 2,
                 '{' if formatted => {
+                    // The expression has its own tokens. Keep a separator so
+                    // literals on either side cannot form a new name.
+                    literal.extend(&self.chars[start..self.at]);
+                    literal.push_str("{}");
                     self.at += 1;
                     self.replacement_field(quote, triple)?;
+                    start = self.at;
                 }
                 _ => self.at += 1,
             }
@@ -354,7 +369,7 @@ pub(crate) fn is_op(token: &Token, op: &str) -> bool {
 }
 
 /// The statements of a run of tokens, split at `;` outside brackets.
-fn statements(tokens: &[Token]) -> Vec<&[Token]> {
+pub(crate) fn statements(tokens: &[Token]) -> Vec<&[Token]> {
     let mut out = Vec::new();
     let (mut depth, mut start) = (0usize, 0);
     for (index, token) in tokens.iter().enumerate() {
@@ -548,6 +563,32 @@ pub(crate) fn token_lines(text: &str) -> Result<impl Iterator<Item = Vec<Token>>
         .into_iter()
         .map(|logical| logical.tokens)
         .chain(lexer.expressions))
+}
+
+/// As in `token_lines`, plus the first token of an actual docstring in
+/// the first statement. An inline suite can share its line with defaults
+/// or base classes, which are ordinary executable expressions.
+pub(crate) fn tokens_with_docs(
+    text: &str,
+) -> Result<impl Iterator<Item = (Vec<Token>, Option<usize>)>, String> {
+    let mut lexer = lexer(text);
+    let lines = lexer
+        .logical_lines()
+        .map_err(|_| format!("line {}: does not tokenize", lexer.line))?;
+    let docs = docstrings(&lines);
+    Ok(lines
+        .into_iter()
+        .map(move |line| {
+            let doc = docs.iter().any(|&(_, start, end)| {
+                line.tokens.iter().any(|t| (start..=end).contains(&t.line))
+            });
+            let start = doc.then(|| {
+                let first = statements(&line.tokens).into_iter().next().unwrap_or(&[]);
+                header_colon(first).map_or(0, |colon| colon + 1)
+            });
+            (line.tokens, start)
+        })
+        .chain(lexer.expressions.into_iter().map(|tokens| (tokens, None))))
 }
 
 fn lexer(text: &str) -> Lexer {

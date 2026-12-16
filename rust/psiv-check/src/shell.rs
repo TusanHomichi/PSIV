@@ -98,6 +98,11 @@ pub fn shell_words(line: &str) -> Vec<String> {
     })
 }
 
+/// Shell source through the last character before an unquoted comment.
+pub(crate) fn without_comment(line: &str) -> &str {
+    comment_start(line).map_or(line, |offset| &line[..offset])
+}
+
 /// The byte offset of the `#` that opens a comment on one line of a shell
 /// script: one outside quotes at the start of a word, so `$#` and `${#x}`
 /// are not comments. A backslash escapes the next character outside single
