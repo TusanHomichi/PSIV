@@ -436,6 +436,40 @@ fn live_planes_menu_transitions_visibility_coordinates_and_stationary_skip() {
     std::fs::remove_dir_all(&scratch).unwrap();
 }
 
+fn check_white_screen_options(world: &mut World) {
+    use psiv_frame::display::{PresentationStyle, cram_transition_color};
+
+    let clock = read_sim_clock(world);
+    let mut options = world.resource::<PsivSessionResource>().render_options();
+    assert_eq!(options.style, PresentationStyle::Retail);
+    // Redraw the same white hold without advancing battle entry. Restore
+    // retail in place so a stale accessibility colour fails in both directions.
+    for style in [
+        PresentationStyle::Retail,
+        PresentationStyle::ReduceFlashes,
+        PresentationStyle::Retail,
+    ] {
+        options.style = style;
+        world
+            .resource_mut::<PsivSessionResource>()
+            .set_render_options(options);
+        sync_live_planes_in_world(world).unwrap();
+        let snap = snapshot_live_planes(world);
+        assert_eq!(snap.active_transition_rects, 1);
+        assert_eq!(snap.transition_z, Some(ABOVE_WINDOWS_COVER_Z));
+        let camera = world.resource::<LivePlaneEntities>().camera;
+        let screen = world.entity(camera).get::<ScreenLayers>().unwrap();
+        assert_eq!(screen.bounds, UVec4::new(0, 0, WIDTH as u32, HEIGHT as u32));
+        let [r, g, b, a] = cram_transition_color(psiv_data::color::cram_rgb(0x0eee), style);
+        assert_eq!(a < 1.0, style == PresentationStyle::ReduceFlashes);
+        assert_eq!(
+            screen.cover,
+            UVec4::from_array([r, g, b, a].map(|c| (c * 255.).round() as u32))
+        );
+        assert_eq!(read_sim_clock(world), clock);
+    }
+}
+
 #[test]
 fn live_planes_battle_transition_and_escape_via_ordinary_input() {
     let pack = crate::controls::default_sandbox_pack();
@@ -508,6 +542,7 @@ fn live_planes_battle_transition_and_escape_via_ordinary_input() {
     app.world_mut()
         .resource_mut::<PsivSessionResource>()
         .set_defer_upload_for_test(false);
+    let mut saw_white_hold = false;
     let mut saw_loading = false;
     let mut saw_active_battle = false;
     for leg in 0..160 {
@@ -536,6 +571,11 @@ fn live_planes_battle_transition_and_escape_via_ordinary_input() {
                 }
             };
             feeder.step(&mut app, held).unwrap();
+            let state = app.world().resource::<PsivSessionResource>();
+            if !saw_white_hold && state.session().runtime().battle_entry_screen() == Some(0x0eee) {
+                check_white_screen_options(app.world_mut());
+                saw_white_hold = true;
+            }
             let state = app.world().resource::<PsivSessionResource>();
             if state.presenter().stage().loading() && !saw_loading {
                 assert_eq!(
@@ -571,6 +611,10 @@ fn live_planes_battle_transition_and_escape_via_ordinary_input() {
             break;
         }
     }
+    assert!(
+        saw_white_hold,
+        "expected bright CRAM screen before the loading sweep"
+    );
     assert!(saw_loading, "expected battle entry loading sweep");
     assert!(saw_active_battle, "expected active battle on StagePlane");
 

@@ -1,9 +1,8 @@
-//! Godot layer order and accessibility colours for the shared covers.
+//! Upload the shared black transfer to the live Godot cover.
 
 use godot::classes::{ColorRect, Material, Shader, ShaderMaterial};
 use godot::prelude::*;
-use psiv_frame::display::CoverPlane;
-use psiv_frame::transitions::{TransitionKind, TransitionVisual};
+use psiv_frame::transitions::TransitionVisual;
 
 /// The field's single screen read, below the later post-process canvas.
 /// A vec4 holds four consecutive channel values. Each RGB component reads
@@ -62,36 +61,13 @@ impl FadeMaterial {
     }
 }
 
-/// Scene fades sit below field windows. A uniform screen replaces every
-/// field surface, including a window whose text has already returned.
-pub(crate) fn z_index(kind: TransitionKind) -> i32 {
-    match kind.plane() {
-        CoverPlane::AboveWindows => crate::plane::OVERLAY_Z_INDEX + 100,
-        CoverPlane::Scene => 600,
-        CoverPlane::Field => 25,
-    }
-}
-
-/// Converts a cartridge CRAM transition RGB triple into the screen overlay color,
-/// softly attenuating bright full-screen flashes when accessibility `reduce_flashes`
-/// is enabled outside `verification_neutral`.
-pub(crate) fn cram_transition_color(
-    rgb: [u8; 3],
-    reduce_flashes: bool,
-    neutral: bool,
-) -> godot::prelude::Color {
-    let style = if !neutral && reduce_flashes {
-        psiv_frame::display::PresentationStyle::ReduceFlashes
-    } else {
-        psiv_frame::display::PresentationStyle::Retail
-    };
-    let [r, g, b, a] = psiv_frame::display::cram_transition_color(rgb, style);
-    godot::prelude::Color::from_rgba(r, g, b, a)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{TransitionKind, cram_transition_color, z_index};
+    use psiv_frame::transitions::{Transition, TransitionKind};
+
+    fn z_index(kind: TransitionKind) -> i32 {
+        kind.plane().z_index()
+    }
 
     #[test]
     fn transition_layer_order_keeps_scene_fades_below_windows_and_entry_above() {
@@ -107,15 +83,31 @@ mod tests {
 
     #[test]
     fn reduce_flashes_attenuates_bright_cram_screens_unless_verification_neutral() {
-        let white = cram_transition_color([255, 255, 255], true, true);
-        assert_eq!(white.a, 1.0);
-        assert!((white.r - 1.0).abs() < 1e-5);
+        let fill = |word, neutral| {
+            let style = psiv_frame::display::PresentationStyle::for_host(true, neutral);
+            Transition::new(TransitionKind::Screen(word))
+                .visual()
+                .unwrap()
+                .fill(style)
+        };
+        let white = fill(0xeee, true);
+        // The brightest measured CRAM channel is 238. Check the full
+        // normalized range separately from a real CRAM screen.
+        let brightest = 238.0 / 255.0;
+        assert_eq!(white, [brightest, brightest, brightest, 1.0]);
+        assert_eq!(
+            psiv_frame::display::cram_transition_color(
+                [255; 3],
+                psiv_frame::display::PresentationStyle::for_host(true, true),
+            ),
+            [1.0; 4],
+        );
 
-        let softened = cram_transition_color([255, 255, 255], true, false);
-        assert!(softened.r < 0.5 && softened.a < 0.7);
+        let softened = fill(0xeee, false);
+        assert!(softened[0] < 0.5 && softened[3] < 0.7);
 
-        let dark = cram_transition_color([0, 0, 0], true, false);
-        assert_eq!(dark.r, 0.0);
-        assert_eq!(dark.a, 1.0);
+        let dark = fill(0, false);
+        assert_eq!(dark[0], 0.0);
+        assert_eq!(dark[3], 1.0);
     }
 }

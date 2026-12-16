@@ -84,9 +84,8 @@ pub enum DisplayPath {
     /// Single 1:1 sprite uploaded from strict `Renderer::compose_frame`.
     #[default]
     StrictCompose,
-    /// Separate live display path drawing shared `FieldCanvas`, `StagePlane`
-    /// (plus lazy `PicturePlane`), `WindowPlane`, transitions, poison flash,
-    /// and `display_off` into ordinary camera sprites with nearest filtering.
+    /// Nearest-filtered sprites for the shared field, stage, picture and
+    /// window planes, with a final camera pass for screen-wide effects.
     LivePlanes,
 }
 

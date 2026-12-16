@@ -5,12 +5,11 @@
 //! No second software compositor or scene/game rules live here:
 //! - Each shared plane uploads its straight-alpha RGBA8 buffer into its own
 //!   reusable nearest-filtered `Rgba8UnormSrgb` Bevy `Image` only when the
-//!   plane reports changed/redrawn pixels (or after invalidation/teardown).
-//! - Ordinary Bevy `Camera2d` sprites render the planes in canonical retail
-//!   z-order (`PicturePlane` `z=1` < `FieldCanvas` `z=5` < `CoverPlane::Field`
-//!   `z=25` < `StagePlane` `z=550` < `CoverPlane::Scene` `z=600` <
-//!   `WindowPlane` `z=1000` < `PoisonFlash` `z=1000.5` < `DisplayOff` `z=1001`
-//!   < `CoverPlane::AboveWindows` `z=1100`).
+//!   plane reports changed/redrawn pixels, the shared black transfer changes
+//!   for that plane, or after invalidation/teardown.
+//! - Nearest-filtered sprites draw the picture, field, stage and windows.
+//!   The camera pass applies poison, display blanking and the above-window
+//!   cover in that order. Its integer blend rounds once per output byte.
 //! - Coordinates map PSIV's Y-down map/screen pixel top-left `(x, y)` to
 //!   Bevy's Y-up world space via [`psiv_top_left_to_world`] with
 //!   `Anchor::TOP_LEFT`: the camera tracks `HostEffects::camera_target` in
@@ -18,9 +17,11 @@
 //!   and screen-aligned planes sit at the current retail surface origin.
 //! - Stale observations, mid-tick draws, unmounted battles, and upload errors
 //!   fail closed by invalidating caches, clearing all four plane textures to
-//!   transparent, and hiding every plane and overlay sprite.
+//!   transparent, hiding the sprites and clearing the camera fills.
 
+mod screen;
 mod sync;
+use screen::ScreenLayers;
 #[cfg(test)]
 mod tests;
 
@@ -53,11 +54,11 @@ pub const PICTURE_PLANE_Z: f32 = 1.0;
 /// Retail `z = 5` field canvas plane (map base, belts, actors, priority overlay).
 pub const FIELD_PLANE_Z: f32 = 5.0;
 /// Retail `z = 25` field-layer transition cover (`Doorway`, `SceneStart`).
-pub const FIELD_COVER_Z: f32 = 25.0;
+pub const FIELD_COVER_Z: f32 = cover_plane_z(CoverPlane::Field);
 /// Retail `z = 550` unified stage plane (Title, Battle, or Cutscene+Text).
 pub const STAGE_PLANE_Z: f32 = 550.0;
 /// Retail `z = 600` scene-layer transition cover (`GameStart`, `SceneFadeIn/Out`).
-pub const SCENE_COVER_Z: f32 = 600.0;
+pub const SCENE_COVER_Z: f32 = cover_plane_z(CoverPlane::Scene);
 /// Retail `z = 1000` unified field window plane (Dialogue, Camp, Shop, etc.).
 pub const WINDOW_PLANE_Z: f32 = 1000.0;
 /// One-tick field poison flash strictly above windows (`1000`) and below `display_off` (`1001`).
@@ -65,7 +66,7 @@ pub const POISON_FLASH_Z: f32 = 1000.5;
 /// Retail `z = 1001` VDP display-off backdrop fill.
 pub const DISPLAY_OFF_Z: f32 = 1001.0;
 /// Retail `z = 1100` above-windows cover (`TransitionKind::Screen`, `Band`).
-pub const ABOVE_WINDOWS_COVER_Z: f32 = 1100.0;
+pub const ABOVE_WINDOWS_COVER_Z: f32 = cover_plane_z(CoverPlane::AboveWindows);
 
 /// Expanded 2D orthographic near/far range so every retail `z` in `1..=1100`
 /// sits strictly inside the camera frustum (Bevy's default 2D near is `-1000`).
@@ -93,11 +94,7 @@ pub const fn surface_camera_center(surface_origin: (i32, i32)) -> Vec3 {
 /// Maps a [`CoverPlane`] to its canonical retail z coordinate.
 #[must_use]
 pub const fn cover_plane_z(plane: CoverPlane) -> f32 {
-    match plane {
-        CoverPlane::Field => FIELD_COVER_Z,
-        CoverPlane::Scene => SCENE_COVER_Z,
-        CoverPlane::AboveWindows => ABOVE_WINDOWS_COVER_Z,
-    }
+    plane.z_index() as f32
 }
 
 /// Marker for the live-planes 2D orthographic display camera.
@@ -123,14 +120,6 @@ pub struct WindowPlaneSprite;
 /// Marker for one of the four reusable transition cover sprites (`0..4`).
 #[derive(Component)]
 pub struct TransitionCoverSprite(pub usize);
-
-/// Marker for the `z = 1000.5` field poison flash overlay sprite.
-#[derive(Component)]
-pub struct PoisonFlashSprite;
-
-/// Marker for the `z = 1001` VDP display-off overlay sprite.
-#[derive(Component)]
-pub struct DisplayOffSprite;
 
 /// Pre-allocated nearest-filtered `Rgba8UnormSrgb` GPU upload images for the
 /// four shared software planes.
@@ -162,8 +151,6 @@ pub struct LivePlaneEntities {
     pub stage: Entity,
     pub window: Entity,
     pub transitions: [Entity; WIPE_RECTS],
-    pub poison_flash: Entity,
-    pub display_off: Entity,
 }
 
 /// Upload and stationary-skip counters across all shared planes.
@@ -216,6 +203,7 @@ pub struct LivePlanesResource {
     pub(super) stage_plane: StagePlane,
     pub(super) window_plane: WindowPlane,
     pub(super) field_canvas: FieldCanvas,
+    black_ramp: Option<(CoverPlane, [u8; 256])>,
     pub(super) picture_synced: bool,
     pub(super) field_synced: bool,
     pub(super) stage_synced: bool,
@@ -264,6 +252,7 @@ impl LivePlanesResource {
             stage_plane,
             window_plane,
             field_canvas: FieldCanvas::new(),
+            black_ramp: None,
             picture_synced: false,
             field_synced: false,
             stage_synced: false,
@@ -306,6 +295,34 @@ impl LivePlanesResource {
         self.last_error.as_deref()
     }
 
+    // The picture, field and backdrop sit below both black covers. A
+    // doorway leaves the stage untouched. Windows are above both covers.
+    fn field_channels(&self) -> Option<&[u8; 256]> {
+        self.black_ramp.as_ref().map(|(_, channels)| channels)
+    }
+
+    fn stage_channels(&self) -> Option<&[u8; 256]> {
+        Self::stage_transfer(self.black_ramp.as_ref())
+    }
+
+    fn stage_transfer(ramp: Option<&(CoverPlane, [u8; 256])>) -> Option<&[u8; 256]> {
+        match ramp {
+            Some((CoverPlane::Scene, channels)) => Some(channels),
+            _ => None,
+        }
+    }
+
+    fn set_black_ramp(&mut self, next: Option<(CoverPlane, [u8; 256])>) {
+        if self.field_channels() != next.as_ref().map(|(_, channels)| channels) {
+            self.picture_synced = false;
+            self.field_synced = false;
+        }
+        if self.stage_channels() != Self::stage_transfer(next.as_ref()) {
+            self.stage_synced = false;
+        }
+        self.black_ramp = next;
+    }
+
     /// Drops resident pixel caches across all three shared planes while keeping
     /// pack manifest/dialogue definitions configured so the next sync rebuilds
     /// cleanly from cold caches.
@@ -313,6 +330,7 @@ impl LivePlanesResource {
         self.stage_plane.invalidate();
         self.window_plane.clear_transient();
         self.field_canvas.invalidate();
+        self.black_ramp = None;
         self.picture_synced = false;
         self.field_synced = false;
         self.stage_synced = false;
@@ -356,11 +374,14 @@ pub fn install_live_planes_display(
         .as_ref()
         .map_or((width.get(), height.get()), DisplayOutputTarget::size);
 
+    ScreenLayers::install(app);
     let entities = {
         let world = app.world_mut();
         let mut cam_entity = world.spawn((
             LivePlanesCamera,
+            ScreenLayers::default(),
             Camera2d,
+            bevy::camera::CompositingSpace::Srgb,
             Camera {
                 order: 0,
                 clear_color: ClearColorConfig::Custom(Color::BLACK),
@@ -412,9 +433,6 @@ pub fn install_live_planes_display(
         let transitions = std::array::from_fn(|index| {
             spawn_color_overlay(world, TransitionCoverSprite(index), SCENE_COVER_Z)
         });
-        let poison_flash = spawn_color_overlay(world, PoisonFlashSprite, POISON_FLASH_Z);
-        let display_off = spawn_color_overlay(world, DisplayOffSprite, DISPLAY_OFF_Z);
-
         LivePlaneEntities {
             camera,
             picture,
@@ -422,8 +440,6 @@ pub fn install_live_planes_display(
             stage,
             window,
             transitions,
-            poison_flash,
-            display_off,
         }
     };
 
@@ -491,8 +507,6 @@ pub(crate) fn any_live_plane_visible(world: &World) -> bool {
         || is_visible(entities.stage)
         || is_visible(entities.window)
         || entities.transitions.into_iter().any(is_visible)
-        || is_visible(entities.poison_flash)
-        || is_visible(entities.display_off)
 }
 
 /// Settles the offscreen live-planes display once with zero simulation steps.
@@ -606,11 +620,12 @@ pub fn snapshot_live_planes(world: &World) -> LivePlanesSnapshot {
     let (field_visible, field_translation) = read_pose(entities.field);
     let (stage_visible, stage_translation) = read_pose(entities.stage);
     let (window_visible, window_translation) = read_pose(entities.window);
-    let (poison_flash_visible, _) = read_pose(entities.poison_flash);
-    let (display_off_visible, _) = read_pose(entities.display_off);
+    let screen = world.entity(entities.camera).get::<ScreenLayers>().unwrap();
+    let poison_flash_visible = screen.poison.w != 0;
+    let display_off_visible = screen.blank.w != 0;
 
-    let mut active_transition_rects = 0usize;
-    let mut transition_z = None;
+    let mut active_transition_rects = usize::from(screen.cover.w != 0);
+    let mut transition_z = (screen.cover.w != 0).then_some(ABOVE_WINDOWS_COVER_Z);
     for entity in entities.transitions {
         let (vis, tf) = read_pose(entity);
         if vis {

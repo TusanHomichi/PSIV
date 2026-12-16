@@ -1,5 +1,8 @@
 use super::*;
 
+mod flashes;
+mod layers;
+
 fn copy_dir_all(src: &Path, dst: &Path) {
     fs::create_dir_all(dst).unwrap();
     for entry in fs::read_dir(src).unwrap() {
@@ -30,6 +33,46 @@ fn send_scene_ops_in_world(world: &mut World, ops: Vec<SceneOp>, keep_latch: boo
     if !keep_latch {
         state.clear_latched_step_error_for_test();
     }
+}
+
+#[test]
+fn black_transfer_invalidates_only_the_planes_whose_bytes_change() {
+    let path = crate::controls::default_sandbox_pack();
+    let data = GameData::load(&path).unwrap();
+    let session = Session::start(data).field().unwrap();
+    let mut live =
+        LivePlanesResource::load(session.runtime().dialogue_pack(), &PackOverlay::base(&path))
+            .unwrap();
+
+    let table = [17; 256];
+    let mut one_byte = table;
+    one_byte[119] += 1;
+    let field = Some((CoverPlane::Field, table));
+    let scene = Some((CoverPlane::Scene, table));
+    let changed = Some((CoverPlane::Scene, one_byte));
+    for (next, picture_field, stage) in [
+        (field, false, true),
+        (field, true, true),
+        (scene, true, false),
+        (scene, true, true),
+        (changed, false, false),
+        (None, false, false),
+        (None, true, true),
+    ] {
+        live.picture_synced = true;
+        live.field_synced = true;
+        live.stage_synced = true;
+        live.window_synced = true;
+        live.set_black_ramp(next);
+        assert_eq!(live.picture_synced, picture_field);
+        assert_eq!(live.field_synced, picture_field);
+        assert_eq!(live.stage_synced, stage);
+        assert!(live.window_synced);
+    }
+    live.set_black_ramp(scene);
+    live.invalidate_all();
+    assert!(live.field_channels().is_none());
+    assert!(live.stage_channels().is_none());
 }
 
 #[test]
@@ -464,6 +507,41 @@ fn lavapipe_all_hidden_first_capture_prepares_without_stall_and_renders_in_singl
         "settled visible capture must execute exactly one GPU render pass"
     );
     assert_ne!(field_rgb, hidden_rgb);
+    assert_eq!(collect_telemetry(&app), base_telemetry);
+
+    // The following scene fade covers the same visible field. Exercise
+    // every partial level, both held ticks, opaque black and the first
+    // uncovered frame without rebuilding or substituting a software texture.
+    let mut levels = std::collections::BTreeSet::new();
+    for age in 0..=14 {
+        let expected = {
+            let mut state = app.world_mut().resource_mut::<PsivSessionResource>();
+            let mut frame = RuntimeFrame::default();
+            frame.mode = FrameMode::Field;
+            if age == 0 {
+                frame.events.push(RuntimeEvent::TeleportFadeOut);
+            }
+            state.observe_synthetic_frame_for_test(frame);
+            if let Some(cover) = state.presenter().display().transition() {
+                let visual = cover.visual().expect("active fade");
+                levels.insert(visual.level);
+            } else {
+                assert_eq!(age, 14);
+            }
+            let frame = state
+                .compose_expected_frame()
+                .expect("covered sandbox field");
+            frame.covered(FULL_RECT).unwrap();
+            frame
+        };
+        sync_live_planes_in_world(app.world_mut()).expect("sync live fade");
+        let rgb = driver
+            .rerender_and_read_rgb24(&mut app, live_plane_textures_ready, read_sim_clock)
+            .expect("live fade capture");
+        verify_rgb24_exact(expected.rgb(), &rgb, WIDTH, HEIGHT)
+            .unwrap_or_else(|error| panic!("fade at age {age}: {error}"));
+    }
+    assert_eq!(levels, (0..=7).collect());
     assert_eq!(collect_telemetry(&app), base_telemetry);
 
     fs::remove_dir_all(&scratch).unwrap();

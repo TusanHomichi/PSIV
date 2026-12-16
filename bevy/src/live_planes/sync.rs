@@ -1,30 +1,27 @@
 //! Per-frame synchronization of `psiv_frame`'s shared `StagePlane`,
 //! `WindowPlane`, `FieldCanvas`, transitions, poison flash, and `display_off`
-//! into Bevy's live camera sprites.
+//! into Bevy sprites and the final camera pass.
 
 use bevy::camera::ClearColorConfig;
 use bevy::prelude::*;
 use kit_bevy_host::clear_rgba8_image;
-use psiv_data::color::cram_rgb;
 use psiv_frame::Rect;
 use psiv_frame::battle::stage::BattleDriver;
-use psiv_frame::display::{
-    PresentationStyle, cram_transition_color, display_off_colour, poison_flash_color,
-};
+use psiv_frame::display::{CoverPlane, PresentationStyle, display_off_colour, poison_flash_color};
 use psiv_frame::field::FieldViewport;
 use psiv_frame::scene::planes::PlaneStatus;
 use psiv_frame::software::Unsupported;
 use psiv_frame::surface::Sheet;
-use psiv_frame::transitions::{PALETTE_LEVELS, TransitionColor, TransitionGeometry, WIPE_RECTS};
+use psiv_frame::transitions::WIPE_RECTS;
 use psiv_frame::window_plane::WindowLineOverrides;
 
 use crate::bevy_host::upload_rgba8_to_image;
-use crate::session_host::{FULL_RECT, PsivSessionResource};
+use crate::session_host::PsivSessionResource;
 
 use super::{
-    DISPLAY_OFF_Z, FIELD_PLANE_Z, LivePlaneEntities, LivePlaneTextures, LivePlanesResource,
-    PICTURE_PLANE_Z, POISON_FLASH_Z, STAGE_PLANE_Z, WINDOW_PLANE_Z, cover_plane_z,
-    psiv_top_left_to_world, surface_camera_center,
+    FIELD_PLANE_Z, LivePlaneEntities, LivePlaneTextures, LivePlanesResource, PICTURE_PLANE_Z,
+    STAGE_PLANE_Z, ScreenLayers, WINDOW_PLANE_Z, cover_plane_z, psiv_top_left_to_world,
+    surface_camera_center,
 };
 
 /// Exclusive `Update` system syncing the shared live planes whenever upload is
@@ -103,6 +100,16 @@ fn sync_live_planes_checked(
     let style = state.render_options().style;
     live.last_diagnostics.clear();
 
+    let mut screen = ScreenLayers::default();
+    let ramp = sync_transitions(
+        world,
+        entities.transitions,
+        state,
+        surface_origin,
+        style,
+        &mut screen,
+    );
+    live.set_black_ramp(ramp);
     let backdrop_rgb = sync_stage_plane(
         world,
         state,
@@ -112,13 +119,32 @@ fn sync_live_planes_checked(
         surface_origin,
         style,
     )?;
+    let backdrop_rgb = match live.field_channels() {
+        Some(channels) => backdrop_rgb.map(|byte| channels[usize::from(byte)]),
+        None => backdrop_rgb,
+    };
     update_camera(world, entities.camera, surface_origin, backdrop_rgb, live);
     sync_picture_plane(world, state, live, textures, entities, surface_origin)?;
     sync_field_canvas(world, state, live, textures, entities)?;
     sync_window_plane(world, state, live, textures, entities, surface_origin)?;
-    sync_transitions(world, entities.transitions, state, surface_origin, style);
-    sync_poison_flash(world, entities.poison_flash, state, surface_origin, style);
-    sync_display_off(world, entities.display_off, state, surface_origin);
+    if state.session().title().is_none() {
+        let presenter = state.presenter();
+        if !presenter.battle_active() && presenter.display().poison_flash() {
+            screen.poison = UVec4::from_array(
+                psiv_frame::display::rgba_f32_to_u8(poison_flash_color(style)).map(u32::from),
+            );
+        }
+        let field_display = !presenter.battle_active()
+            || presenter.driver(Some(state.session())) == BattleDriver::GameOverHold;
+        if field_display
+            && let Some([r, g, b]) = display_off_colour(state.session().runtime().cram())
+        {
+            screen.blank = UVec4::from_array([r, g, b, 255].map(u32::from));
+        }
+    }
+    *world
+        .get_mut::<ScreenLayers>(entities.camera)
+        .ok_or("missing screen layers")? = screen;
 
     live.counters.sync_passes = live.counters.sync_passes.saturating_add(1);
     live.surface_origin = surface_origin;
@@ -192,7 +218,13 @@ fn sync_stage_plane(
     };
     if ready {
         if changed || !live.stage_synced {
-            upload_plane_image(world, &textures.stage, textures, live.stage_plane.rgba())?;
+            upload_plane_image(
+                world,
+                &textures.stage,
+                textures,
+                live.stage_plane.rgba(),
+                live.stage_channels(),
+            )?;
             live.stage_synced = true;
             live.counters.stage_uploads = live.counters.stage_uploads.saturating_add(1);
         } else {
@@ -262,7 +294,13 @@ fn sync_picture_plane(
     match pic_upload {
         Some(bytes) => {
             if !bytes.is_empty() {
-                upload_plane_image(world, &textures.picture, textures, &bytes)?;
+                upload_plane_image(
+                    world,
+                    &textures.picture,
+                    textures,
+                    &bytes,
+                    live.field_channels(),
+                )?;
                 live.picture_synced = true;
                 live.counters.picture_uploads = live.counters.picture_uploads.saturating_add(1);
             }
@@ -323,7 +361,13 @@ fn sync_field_canvas(
         ));
     }
     if render.redrawn || !live.field_synced {
-        upload_plane_image(world, &textures.field, textures, live.field_canvas.rgba())?;
+        upload_plane_image(
+            world,
+            &textures.field,
+            textures,
+            live.field_canvas.rgba(),
+            live.field_channels(),
+        )?;
         live.field_synced = true;
         live.counters.field_uploads = live.counters.field_uploads.saturating_add(1);
     } else {
@@ -377,7 +421,13 @@ fn sync_window_plane(
     };
     if ready {
         if changed || !live.window_synced {
-            upload_plane_image(world, &textures.window, textures, live.window_plane.rgba())?;
+            upload_plane_image(
+                world,
+                &textures.window,
+                textures,
+                live.window_plane.rgba(),
+                None,
+            )?;
             live.window_synced = true;
             live.counters.window_uploads = live.counters.window_uploads.saturating_add(1);
         } else {
@@ -404,10 +454,18 @@ fn upload_plane_image(
     handle: &Handle<Image>,
     textures: &LivePlaneTextures,
     rgba: &[u8],
+    channels: Option<&[u8; 256]>,
 ) -> Result<(), String> {
     let mut images = world.resource_mut::<Assets<Image>>();
-    upload_rgba8_to_image(&mut images, handle, textures.width, textures.height, rgba)
-        .map_err(|err| err.to_string())
+    upload_rgba8_to_image(
+        &mut images,
+        handle,
+        textures.width,
+        textures.height,
+        rgba,
+        channels,
+    )
+    .map_err(|err| err.to_string())
 }
 
 fn update_camera(
@@ -440,106 +498,43 @@ fn sync_transitions(
     state: &PsivSessionResource,
     surface_origin: (i32, i32),
     style: PresentationStyle,
-) {
+    screen: &mut ScreenLayers,
+) -> Option<(CoverPlane, [u8; 256])> {
     for entity in entities {
         hide_entity(world, entity);
     }
     if state.session().title().is_some() {
-        return;
+        return None;
     }
-    let Some(transition) = state.presenter().display().transition() else {
-        return;
-    };
-    let Some(visual) = transition.visual() else {
-        return;
-    };
+    let transition = state.presenter().display().transition()?;
+    let visual = transition.visual()?;
     if visual.level == 0 {
-        return;
+        return None;
     }
-    let z = cover_plane_z(transition.kind().plane());
-    let color = match visual.color {
-        TransitionColor::Black => {
-            if visual.level == PALETTE_LEVELS {
-                Color::srgba_u8(0, 0, 0, 255)
-            } else {
-                Color::srgba(
-                    0.0,
-                    0.0,
-                    0.0,
-                    f32::from(visual.level) / f32::from(PALETTE_LEVELS),
-                )
-            }
-        }
-        TransitionColor::Cram(word) => {
-            let [r, g, b, a] = cram_transition_color(cram_rgb(word), style);
-            Color::srgba(r, g, b, a)
-        }
-    };
-    let mut rects = [None; WIPE_RECTS];
-    match visual.geometry {
-        TransitionGeometry::Full => rects[0] = Some(FULL_RECT),
-        TransitionGeometry::Band(rect) => rects[0] = Some(rect),
-        TransitionGeometry::Wipe(wipe) => {
-            for (slot, rect) in rects.iter_mut().zip(wipe.retail_rects()) {
-                if rect.width > 0 && rect.height > 0 {
-                    *slot = Some(rect);
-                }
-            }
-        }
+    let plane = transition.kind().plane();
+    // Alpha blending in linear light does not implement the palette's
+    // nearest-byte ramp. Map the covered planes from their source bytes.
+    if let Some(channels) = visual.black_ramp() {
+        return Some((plane, channels));
     }
+    let rects = visual.geometry.retail_rects();
+    let color = psiv_frame::display::rgba_f32_to_u8(visual.fill(style));
+    if plane == CoverPlane::AboveWindows {
+        // A CRAM hold covers either a single band or the whole display.
+        if let Some(rect) = rects[0] {
+            screen.cover(rect, color);
+        }
+        return None;
+    }
+    let z = cover_plane_z(plane);
+    let [r, g, b, a] = color;
+    let color = Color::srgba_u8(r, g, b, a);
     for (entity, maybe_rect) in entities.into_iter().zip(rects) {
         if let Some(rect) = maybe_rect {
             set_color_overlay_visible(world, entity, surface_origin, rect, z, color);
         }
     }
-}
-
-fn sync_poison_flash(
-    world: &mut World,
-    entity: Entity,
-    state: &PsivSessionResource,
-    surface_origin: (i32, i32),
-    style: PresentationStyle,
-) {
-    if state.session().title().is_none()
-        && !state.presenter().battle_active()
-        && state.presenter().display().poison_flash()
-    {
-        let [r, g, b, a] = poison_flash_color(style);
-        set_color_overlay_visible(
-            world,
-            entity,
-            surface_origin,
-            FULL_RECT,
-            POISON_FLASH_Z,
-            Color::srgba(r, g, b, a),
-        );
-    } else {
-        hide_entity(world, entity);
-    }
-}
-
-fn sync_display_off(
-    world: &mut World,
-    entity: Entity,
-    state: &PsivSessionResource,
-    surface_origin: (i32, i32),
-) {
-    let applies = state.session().title().is_none()
-        && (!state.presenter().battle_active()
-            || state.presenter().driver(Some(state.session())) == BattleDriver::GameOverHold);
-    if applies && let Some([r, g, b]) = display_off_colour(state.session().runtime().cram()) {
-        set_color_overlay_visible(
-            world,
-            entity,
-            surface_origin,
-            FULL_RECT,
-            DISPLAY_OFF_Z,
-            Color::srgba_u8(r, g, b, 255),
-        );
-    } else {
-        hide_entity(world, entity);
-    }
+    None
 }
 
 fn fail_closed(
@@ -578,8 +573,9 @@ fn hide_all_sprites(world: &mut World, entities: LivePlaneEntities) {
     for entity in entities.transitions {
         hide_entity(world, entity);
     }
-    hide_entity(world, entities.poison_flash);
-    hide_entity(world, entities.display_off);
+    if let Some(mut screen) = world.get_mut::<ScreenLayers>(entities.camera) {
+        *screen = ScreenLayers::default();
+    }
 }
 
 fn hide_entity(world: &mut World, id: Entity) {
