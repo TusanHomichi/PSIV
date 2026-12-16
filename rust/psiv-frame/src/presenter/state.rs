@@ -443,6 +443,13 @@ impl PresentationState {
                 .is_some_and(|flight| flight.caption.is_some() || flight.arrival.is_none())
     }
 
+    /// Map and actor pixels are absent after InitVramAndCram, even when
+    /// the scene can still display a separate plane-A picture.
+    #[must_use]
+    pub fn shows_field_canvas(&self, session: &Session) -> bool {
+        !self.hides_field_plane(session) && !self.visuals().vram_blanked()
+    }
+
     #[must_use]
     pub fn driver(&self, session: Option<&Session>) -> BattleDriver {
         self.stage.driver(session)

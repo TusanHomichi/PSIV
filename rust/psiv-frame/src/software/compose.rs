@@ -336,7 +336,7 @@ fn compose_lower_field_and_picture(
 
     // z = 5: `FieldCanvas` (skipped when `InitVramAndCram` blanked VRAM so
     // neither map nor sprites draw).
-    if !visuals.vram_blanked() {
+    if state.shows_field_canvas(session) {
         let mut field = state
             .animated_field(session)
             .ok_or_else(|| Unsupported::Stage("observed field unavailable".into()))?;

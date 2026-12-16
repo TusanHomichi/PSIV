@@ -6,6 +6,8 @@ use psiv_frame::transitions::{
 };
 use psiv_runtime::RuntimeEvent;
 
+mod surface;
+
 struct LitDarkField {
     _scratch: psiv_testkit::TempDir,
     assets: SandboxPictures,
@@ -199,6 +201,7 @@ impl CoverRun {
         let out = self
             .stepper
             .step(&mut self.session, &mut self.presenter, &self.assets, pad);
+        assert!(out.hooks.errors.is_empty(), "{:?}", out.hooks.errors);
         assert!(out.effects.errors.is_empty(), "{:?}", out.effects.errors);
         out.driver
     }
@@ -327,8 +330,7 @@ fn visible_transition_hides_transparent_level_zero_on_fade_out_and_fade_in() {
     run.check(None);
 }
 
-#[test]
-fn visible_transition_covers_doorways_and_unlit_scene_starts_below_the_stage() {
+fn enter_partial_doorway() -> CoverRun {
     let mut run = CoverRun::field();
     for tick in 1..=80 {
         let pad = if tick >= 20 {
@@ -350,7 +352,13 @@ fn visible_transition_covers_doorways_and_unlit_scene_starts_below_the_stage() {
     run.check(None);
     run.field_tick();
     run.check(Some((CoverPlane::Field, full_black(1))));
-    run.restore_title(TransitionKind::Doorway, full_black(1));
+    assert_eq!(run.raw(TransitionKind::Doorway), Some(full_black(1)));
+    run
+}
+
+#[test]
+fn visible_transition_covers_doorways_and_unlit_scene_starts_below_the_stage() {
+    enter_partial_doorway().restore_title(TransitionKind::Doorway, full_black(1));
 
     let mut run = CoverRun::field();
     assert!(!run.session.runtime().cram().live);

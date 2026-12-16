@@ -86,4 +86,4 @@ impl PlaneTexture {
 }
 
 /// Shared field-window z-index: above field actors and sprites, below screen transitions.
-pub(crate) const OVERLAY_Z_INDEX: i32 = 1000;
+pub(crate) const OVERLAY_Z_INDEX: i32 = psiv_frame::display::ContentPlane::Windows.z_index();

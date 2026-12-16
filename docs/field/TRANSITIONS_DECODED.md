@@ -207,7 +207,12 @@ has its own comparison before the handoff.
   palette takeover, battle entry, defeat and one-step poison flash. A
   reload replaces the doorway cover in the same event batch.
 - [The presenter](../../rust/psiv-frame/src/display/overlays.rs) selects
-  visible covers for both hosts. [Godot](../../rust/psiv-godot/src/display.rs)
+  visible covers for both hosts. The shared `ContentPlane` order puts
+  doorway fades below the battle stage. Entering battle hides a retained
+  field cover while its clock continues. A scene fade still covers the stage.
+  `InitVramAndCram` hides the map and actors, leaving a separate scene
+  picture eligible to draw.
+- [Godot](../../rust/psiv-godot/src/display.rs)
   places the cover, flash and blanking rectangles together after applying
   camera zoom and framing. The wipe opens across the visible game field.
   Only the widescreen option can extend it. Rounding the outer half-size

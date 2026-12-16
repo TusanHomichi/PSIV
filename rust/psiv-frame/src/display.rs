@@ -83,6 +83,31 @@ pub fn rgba_f32_to_u8(color: [f32; 4]) -> [u8; 4] {
     color.map(|channel| (channel * 255.0).round().clamp(0.0, 255.0) as u8)
 }
 
+/// Ordered game surfaces. Hosts draw the backdrop as their clear colour.
+/// A scene picture can remain visible when the map and actors are blank.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContentPlane {
+    Backdrop,
+    Picture,
+    Field,
+    Stage,
+    Windows,
+}
+
+impl ContentPlane {
+    /// Drawing order shared by the live presenters and transition covers.
+    #[must_use]
+    pub const fn z_index(self) -> i32 {
+        match self {
+            Self::Backdrop => 0,
+            Self::Picture => 1,
+            Self::Field => 5,
+            Self::Stage => 550,
+            Self::Windows => 1000,
+        }
+    }
+}
+
 /// Position relative to the field, scene pictures and text windows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CoverPlane {
@@ -92,6 +117,12 @@ pub enum CoverPlane {
 }
 
 impl CoverPlane {
+    /// A doorway darkens the lower planes, leaving the stage intact.
+    #[must_use]
+    pub const fn covers(self, surface: ContentPlane) -> bool {
+        self.z_index() > surface.z_index()
+    }
+
     /// Position among the picture (1), field (5), stage (550), window
     /// (1000) poison (1001) and display-off (1002) planes in either live host.
     #[must_use]
@@ -237,8 +268,30 @@ pub fn display_off_colour(view: &CramView) -> Option<[u8; 3]> {
 
 #[cfg(test)]
 mod tests {
-    use super::display_off_colour;
+    use super::{ContentPlane as Plane, CoverPlane as Cover, DisplayOverlays, display_off_colour};
     use psiv_runtime::CramView;
+
+    #[test]
+    fn cover_targets_and_host_positions_follow_the_compositor() {
+        let planes = [
+            Plane::Backdrop,
+            Plane::Picture,
+            Plane::Field,
+            Plane::Stage,
+            Plane::Windows,
+        ];
+        assert_eq!(planes.map(Plane::z_index), [0, 1, 5, 550, 1000]);
+        for (cover, z, targets) in [
+            (Cover::Field, 25, [true, true, true, false, false]),
+            (Cover::Scene, 600, [true, true, true, true, false]),
+            (Cover::AboveWindows, 1100, [true; 5]),
+        ] {
+            assert_eq!(cover.z_index(), z);
+            assert_eq!(planes.map(|plane| cover.covers(plane)), targets);
+        }
+        let fills = [DisplayOverlays::POISON_Z, DisplayOverlays::DISPLAY_OFF_Z];
+        assert_eq!(fills, [1001, 1002]);
+    }
 
     fn view(display: bool, live: bool, backdrop: u16) -> CramView {
         let mut view = CramView {

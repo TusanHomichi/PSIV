@@ -22,20 +22,13 @@ use crate::Field;
 use crate::named_caches::CacheReport;
 use crate::pack_assets::PackAssets;
 use crate::plane::PlaneTexture;
+use psiv_frame::display::ContentPlane;
 
 /// Node name for the single `z = 550` stage-plane `Sprite2D` under `Field`.
 pub(crate) const STAGE_PLANE_NODE_NAME: &str = "StagePlane";
 
 /// Node name for the lazy `z = 1` plane-A picture `Sprite2D` under `Field`.
 pub(crate) const PICTURE_PLANE_NODE_NAME: &str = "PicturePlane";
-
-/// Above `letterbox` (`z = 500`, which draws strictly outside 320×224) and
-/// strictly below `CoverPlane::Scene` (`z = 600`, including defeat fade-out).
-pub(crate) const STAGE_PLANE_Z: i32 = 550;
-
-/// Strictly below `FieldPlane` (`z = 5`) so field sprites composite over a
-/// plane-A scene picture while the map plane is blanked.
-pub(crate) const PICTURE_PLANE_Z: i32 = 1;
 
 /// Reusable `StagePlane` + single Godot `StagePlane` (`z = 550`) and lazy
 /// `PicturePlane` (`z = 1`) host state.
@@ -58,7 +51,7 @@ impl StagePlaneHost {
         let mut sprite = Sprite2D::new_alloc();
         sprite.set_name(STAGE_PLANE_NODE_NAME);
         sprite.set_centered(false);
-        sprite.set_z_index(STAGE_PLANE_Z);
+        sprite.set_z_index(ContentPlane::Stage.z_index());
         sprite.set_z_as_relative(false);
         sprite.set_texture_filter(TextureFilter::NEAREST);
         sprite.set_visible(false);
@@ -183,7 +176,7 @@ impl StagePlaneHost {
                     let mut sprite = Sprite2D::new_alloc();
                     sprite.set_name(PICTURE_PLANE_NODE_NAME);
                     sprite.set_centered(false);
-                    sprite.set_z_index(PICTURE_PLANE_Z);
+                    sprite.set_z_index(ContentPlane::Picture.z_index());
                     sprite.set_z_as_relative(false);
                     sprite.set_texture_filter(TextureFilter::NEAREST);
                     sprite.set_visible(false);

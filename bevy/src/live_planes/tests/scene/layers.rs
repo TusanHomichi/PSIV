@@ -308,9 +308,8 @@ fn lavapipe_scene_and_field_ramps_transfer_layers_and_recover() {
     assert_eq!(backdrop_base, [98, 68, 32]);
     assert_ne!(backdrop_base, [0, 0, 0]);
 
-    send_scene_ops_in_world(
-        app.world_mut(),
-        vec![
+    let picture_commands = || {
+        [
             SceneOp::LoadArt {
                 rom_addr: PICTURE_ART,
                 tile: PICTURE_TILE,
@@ -319,12 +318,15 @@ fn lavapipe_scene_and_field_ramps_transfer_layers_and_recover() {
                 source_rom_addr: PICTURE_SOURCE,
                 destination_ram: 0xFFFF_8000,
             }),
-            SceneOp::PanelCreate(1),
-            SceneOp::DmaPlanes,
-            SceneOp::Presentation(PresentationOp::RebuildSprites),
-        ],
-        false,
-    );
+        ]
+    };
+    let mut scene = Vec::from(picture_commands());
+    scene.extend([
+        SceneOp::PanelCreate(1),
+        SceneOp::DmaPlanes,
+        SceneOp::Presentation(PresentationOp::RebuildSprites),
+    ]);
+    send_scene_ops_in_world(app.world_mut(), scene, false);
 
     // The doorway sits below the stage. The following teleport covers
     // all four layers. Capture both held ticks, opaque black, the first
@@ -420,6 +422,29 @@ fn lavapipe_scene_and_field_ramps_transfer_layers_and_recover() {
             }
         }
     }
+
+    // Loading a plane-A picture after InitVramAndCram leaves the map
+    // and sprites blank until the game explicitly rebuilds them.
+    let mut blanked = vec![SceneOp::InitVramAndCram];
+    blanked.extend(picture_commands());
+    blanked.push(SceneOp::DmaPlanes);
+    send_scene_ops_in_world(app.world_mut(), blanked, true);
+    let rgb = capture_live_exact(&mut app, &mut driver, "picture over blanked field");
+    let snap = snapshot_live_planes(app.world());
+    assert!(snap.picture_visible && !snap.field_visible);
+    assert_eq!(rgb24_pixel(&rgb, PICTURE_SAMPLE), picture_base);
+    assert_eq!(rgb24_pixel(&rgb, FIELD_SAMPLE), backdrop_base);
+
+    send_scene_ops_in_world(
+        app.world_mut(),
+        vec![SceneOp::Presentation(PresentationOp::RebuildSprites)],
+        true,
+    );
+    let rgb = capture_live_exact(&mut app, &mut driver, "field restored under picture");
+    let snap = snapshot_live_planes(app.world());
+    assert!(snap.picture_visible && snap.field_visible);
+    assert_eq!(rgb24_pixel(&rgb, PICTURE_SAMPLE), picture_base);
+    assert_eq!(rgb24_pixel(&rgb, FIELD_SAMPLE), field_base);
 
     fs::remove_dir_all(&root).unwrap();
 }
