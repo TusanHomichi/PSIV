@@ -153,6 +153,16 @@ The [offscreen controls](../bevy/src/controls.rs) use
 Vulkan adapter. They include a fresh-process CONTINUE and deliberate failures
 for bad readbacks, missing saves and unavailable battle art.
 
+A field step can change the party. For example, `DoCharStatsUpdate` restores
+one HP to an injured android. To check a native slot 1 save before movement,
+run `psiv-bevy-preview --pack "$pack" --scratch "$fresh" continue-reader
+--expect load-exact --seed-slot-0 "$slot"`. The reader uses the Title menu,
+checks the loaded and settled session against every input byte, and records
+the loaded frame without taking a step. Both GPU reads must match the full
+320×224 software image. For a smaller clamped room, only the margins outside
+the map may lack software coverage. The default `load-and-walk` control still
+requires full coverage and checks the effect of the step.
+
 For scheduled checks, `psiv-bevy-capture --receipt PATH` takes the same
 debug selectors and `PSIV_DEBUG_SHOT_SCHEDULE` as the Godot harness.
 Set `PSIV_RUNTIME_PACK` explicitly and leave `PSIV_SETTINGS` unset. Use

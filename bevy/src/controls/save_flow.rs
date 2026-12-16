@@ -260,9 +260,32 @@ pub fn run_save_writer(
     Ok(receipt)
 }
 
+// Clamped rooms smaller than the screen start at the origin and have
+// uncovered margins. A wrapping plane supplies every pixel. The walking
+// control keeps its full-frame coverage requirement on every map.
+fn loaded_region(
+    expectation: ContinueExpectation,
+    bounds: psiv_core::CameraBounds,
+) -> psiv_frame::Rect {
+    let full = super::FULL_RECT;
+    if expectation == ContinueExpectation::LoadExact
+        && bounds.edges == psiv_core::CameraEdges::Clamped
+    {
+        psiv_frame::Rect::new(
+            0,
+            0,
+            bounds.width.min(full.width),
+            bounds.height.min(full.height),
+        )
+    } else {
+        full
+    }
+}
+
 /// Standalone reader process role: boots fresh at Title with an optional
 /// read-only seeded slot 0, drives Title via normal dense keyboard input, and
-/// either verifies realistic CONTINUE + 1-cell walk or verifies refusal at Title.
+/// verifies a continuation with a one-cell walk, a byte-exact continuation
+/// before moving, or a refusal at Title.
 ///
 /// # Errors
 ///
@@ -274,6 +297,9 @@ pub fn run_continue_reader(
     seed_slot_0: Option<&Path>,
     expectation: ContinueExpectation,
 ) -> Result<ContinueReaderReceipt, String> {
+    if expectation == ContinueExpectation::LoadExact && seed_slot_0.is_none() {
+        return Err("load-exact requires --seed-slot-0".into());
+    }
     let mut reader = PsivPreviewHost::new(BootConfig {
         pack_dir: pack_dir.to_path_buf(),
         scratch_dir: scratch_dir.to_path_buf(),
@@ -319,7 +345,7 @@ pub fn run_continue_reader(
             }
             (None, None, None, None)
         }
-        ContinueExpectation::LoadAndWalk => {
+        ContinueExpectation::LoadAndWalk | ContinueExpectation::LoadExact => {
             if menu_view.window != TitleWindow::SaveOptions
                 || menu_view.slots != [true, false, false]
                 || menu_view.cursor != 0
@@ -368,28 +394,56 @@ pub fn run_continue_reader(
                 ));
             }
             clear_field_transition_dense(&mut reader, "reader CONTINUE")?;
+            let camera = reader.session().runtime().camera();
+            let region = loaded_region(expectation, camera.bounds_on(camera.active_plane()));
             let loaded_rgb =
-                assert_idempotent_exact_readback(&mut reader, "reader-continue-loaded", true)?;
+                super::assert_readback_region(&mut reader, "reader-continue-loaded", Some(region))?;
 
-            let target_x = loaded.cell[0];
-            let target_y = loaded.cell[1]
-                .checked_add(1)
-                .ok_or_else(|| "post-CONTINUE walk y overflow".to_owned())?;
-            walk_to_cell_dense(&mut reader, target_x, target_y)?;
-            let walked = SavedStateReceipt::capture(reader.session().runtime(), 0)?;
-            let walked_rgb =
-                assert_idempotent_exact_readback(&mut reader, "reader-continue-walked", true)?;
-            verify_post_walk_invariants(&loaded, &walked, [target_x, target_y], "Down")?;
-            if loaded_rgb == walked_rgb {
-                return Err("post-CONTINUE walk did not change rendered GPU pixels".into());
+            if expectation == ContinueExpectation::LoadExact {
+                // A step can restore android HP or advance an ailment. Check
+                // the settled session and the staged file before any movement.
+                let seed = reader
+                    .paths()
+                    .seeded_slots()
+                    .get(&0)
+                    .ok_or("missing staged slot 1")?;
+                let bytes = reader
+                    .session()
+                    .runtime()
+                    .slot_bytes(0)
+                    .map_err(|e| e.to_string())?;
+                if loaded.slot_bytes_sha256 != seed.sha256
+                    || sha256_hex(&bytes) != seed.sha256
+                    || bytes
+                        != crate::isolation::read_regular_non_symlink_bytes(
+                            &seed.dest,
+                            "staged slot 1",
+                        )?
+                {
+                    return Err("CONTINUE did not reproduce slot 1 byte for byte".into());
+                }
+                (Some(loaded), None, Some(sha256_hex(&loaded_rgb)), None)
+            } else {
+                let target_x = loaded.cell[0];
+                let target_y = loaded.cell[1]
+                    .checked_add(1)
+                    .ok_or_else(|| "post-CONTINUE walk y overflow".to_owned())?;
+                walk_to_cell_dense(&mut reader, target_x, target_y)?;
+                let walked = SavedStateReceipt::capture(reader.session().runtime(), 0)?;
+                let walked_rgb =
+                    assert_idempotent_exact_readback(&mut reader, "reader-continue-walked", true)?;
+                verify_post_walk_invariants(&loaded, &walked, [target_x, target_y], "Down")?;
+                if loaded_rgb == walked_rgb {
+                    return Err("post-CONTINUE walk did not change rendered GPU pixels".into());
+                }
+
+                (
+                    Some(loaded),
+                    Some(walked),
+                    Some(sha256_hex(&loaded_rgb)),
+                    Some(sha256_hex(&walked_rgb)),
+                )
             }
-
-            (
-                Some(loaded),
-                Some(walked),
-                Some(sha256_hex(&loaded_rgb)),
-                Some(sha256_hex(&walked_rgb)),
-            )
         }
     };
 
@@ -803,6 +857,7 @@ fn spawn_continue_reader(
 ) -> Result<ContinueReaderReceipt, String> {
     let expect_arg = match expectation {
         ContinueExpectation::LoadAndWalk => "load-and-walk",
+        ContinueExpectation::LoadExact => "load-exact",
         ContinueExpectation::RefuseAtTitle => "refuse-at-title",
     };
     let mut cmd = Command::new(exe);
@@ -841,4 +896,69 @@ fn spawn_continue_reader(
         .verify(AdapterPolicy::SoftwareVulkan)
         .map_err(|e| e.to_string())?;
     Ok(receipt)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use psiv_core::{CameraBounds, CameraEdges};
+    use psiv_frame::{Coverage, Frame, Rect};
+
+    #[test]
+    fn exact_reader_requires_the_last_in_bounds_pixel_and_all_wrapping_pixels() {
+        let clamped = CameraBounds::from_cells(12, 10, CameraEdges::Clamped);
+        let full = crate::session_host::FULL_RECT;
+        let exact = ContinueExpectation::LoadExact;
+        let hall = loaded_region(exact, clamped);
+        assert_eq!(hall, super::super::SANDBOX_HALL_RECT);
+        let mut frame = Frame::new();
+        for y in 0..160 {
+            for x in 0..192 {
+                if (x, y) != (191, 159) {
+                    frame.put(x, y, [0; 3]);
+                }
+            }
+        }
+        assert_eq!(
+            frame.covered(hall),
+            Err(Coverage::Uncovered { x: 191, y: 159 })
+        );
+        frame.put(191, 159, [0; 3]);
+        frame.covered(hall).unwrap();
+        assert_eq!(
+            loaded_region(ContinueExpectation::LoadAndWalk, clamped),
+            full
+        );
+        assert_eq!(
+            loaded_region(
+                exact,
+                CameraBounds {
+                    edges: CameraEdges::Wrapping,
+                    ..clamped
+                }
+            ),
+            full
+        );
+        assert_eq!(
+            loaded_region(
+                exact,
+                CameraBounds::from_cells(12, 20, CameraEdges::Clamped)
+            ),
+            Rect::new(0, 0, 192, 224)
+        );
+        assert_eq!(
+            loaded_region(
+                exact,
+                CameraBounds::from_cells(30, 10, CameraEdges::Clamped)
+            ),
+            Rect::new(0, 0, 320, 160)
+        );
+        assert_eq!(
+            loaded_region(
+                exact,
+                CameraBounds::from_cells(30, 30, CameraEdges::Clamped)
+            ),
+            full
+        );
+    }
 }
