@@ -529,6 +529,10 @@ with open(gate, "r") as lock:
         env = self.gate_env()
         heavy = lock_path(self.root)
         pids = []
+        interrupted = []
+
+        class CallerStop(BaseException):
+            pass
 
         class TimeoutAtReadiness(subprocess.Popen):
             def communicate(self, *args, **kwargs):
@@ -536,30 +540,95 @@ with open(gate, "r") as lock:
                     if not select.select([self.stdout], [], [], 15)[0]:
                         raise AssertionError("reserved command never started")
                     pids.append(int(self.stdout.readline()))
+                    if first_stop:
+                        raise CallerStop("original stop")
                     raise subprocess.TimeoutExpired(self.args, 30)
+                if len(interrupted) < stops:
+                    interrupted.append(kwargs["timeout"])
+                    raise CallerStop(f"stop {len(interrupted)} during shutdown")
                 return super().communicate(*args, **kwargs)
 
         script = "import os, signal; print(os.getpid(), flush=True); signal.pause()"
         with mock.patch("tools.gate_binary.subprocess.Popen", TimeoutAtReadiness):
-            try:
-                with self.assertRaises(subprocess.TimeoutExpired):
-                    run_gate_command(
-                        [env[GATE_BINARY_ENV], "lock", "run", "--class", "exclusive", "--",
-                         sys.executable, "-c", script],
-                        cwd=self.root, env=env, timeout=30,
-                    )
-                self.assertEqual(len(pids), 1)
-                with self.assertRaises(ProcessLookupError):
-                    os.kill(pids[0], 0)
-                pids.clear()
-                with heavy.open("r") as released:
-                    fcntl.flock(released, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            finally:
-                for pid in pids:
+            for stops, first_stop in [(0, False), (1, False), (3, False), (3, True)]:
+                with self.subTest(interrupts_during_grace=stops, first_stop=first_stop):
+                    interrupted.clear()
+                    pids.clear()
                     try:
-                        os.kill(pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
+                        expected = CallerStop if stops else subprocess.TimeoutExpired
+                        with self.assertRaises(expected) as raised:
+                            run_gate_command(
+                                [env[GATE_BINARY_ENV], "lock", "run", "--class", "exclusive", "--",
+                                 sys.executable, "-c", script],
+                                cwd=self.root, env=env, timeout=30,
+                            )
+                        self.assertEqual(len(interrupted), stops)
+                        if stops:
+                            self.assertEqual(str(raised.exception), "original stop" if first_stop
+                                             else "stop 1 during shutdown")
+                            self.assertEqual(interrupted, sorted(interrupted, reverse=True))
+                        self.assertEqual(len(pids), 1)
+                        with self.assertRaises(ProcessLookupError):
+                            os.kill(pids[0], 0)
+                        pids.clear()
+                        with heavy.open("r") as released:
+                            fcntl.flock(released, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    finally:
+                        for pid in pids:
+                            try:
+                                os.kill(pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+
+    def test_forced_reap_finishes_despite_interruptions_and_keeps_first_stop(self):
+        initial = KeyboardInterrupt("initial stop")
+        for operation in ("kill", "wait"):
+            with self.subTest(operation=operation):
+                child = mock.Mock(pid=111, returncode=None)
+                child.communicate.side_effect = [initial, subprocess.TimeoutExpired([], 10)]
+                interrupts = [SystemExit("interrupted cleanup"), None]
+                with mock.patch("tools.gate_binary.subprocess.Popen", return_value=child), \
+                     mock.patch("tools.gate_binary.os.killpg") as kill:
+                    if operation == "kill":
+                        kill.side_effect = interrupts
+                    else:
+                        child.wait.side_effect = interrupts
+                    with self.assertRaises(KeyboardInterrupt) as caught:
+                        run_gate_command(["unused"])
+                    self.assertIs(caught.exception, initial)
+                    self.assertEqual(kill.call_count, 2 if operation == "kill" else 1)
+                    self.assertEqual(child.wait.call_count, 2 if operation == "wait" else 1)
+                    self.assertGreater(child.wait.call_args.kwargs["timeout"], 0)
+                    child.stdout.close.assert_called()
+                    child.stderr.close.assert_called()
+
+    def test_forced_reap_timeout_keeps_first_stop(self):
+        """A wait timeout or exhausted forced-reap budget must not replace the
+        first interruption (initial or during cleanup) with TimeoutExpired."""
+        initial = KeyboardInterrupt("initial stop")
+        cleanup = SystemExit("cleanup stop")
+        cases = [
+            ("initial_wait_timeout", initial, initial, [subprocess.TimeoutExpired([], 5)], [0.0, 0.0, 0.0, 0.0]),
+            ("cleanup_wait_timeout", subprocess.TimeoutExpired([], 1), cleanup, [cleanup, subprocess.TimeoutExpired([], 5)], [0.0, 0.0, 0.0, 0.0, 0.0]),
+            ("initial_budget_exhausted", initial, initial, [SystemExit("late")], [0.0, 0.0, 0.0, 1.0, 6.0]),
+            ("timeout_without_stop", subprocess.TimeoutExpired([], 1), subprocess.TimeoutExpired, [subprocess.TimeoutExpired([], 5)], [0.0, 0.0, 0.0, 0.0]),
+        ]
+        for label, first, expected, wait_effects, clock in cases:
+            with self.subTest(case=label):
+                child = mock.Mock(pid=111, args=["unused"], returncode=None)
+                child.communicate.side_effect = [first, subprocess.TimeoutExpired([], 10)]
+                child.wait.side_effect = wait_effects
+                ticks = iter(clock)
+                with mock.patch("tools.gate_binary.subprocess.Popen", return_value=child), \
+                     mock.patch("tools.gate_binary.os.killpg"), \
+                     mock.patch("tools.gate_binary.time.monotonic", side_effect=lambda: next(ticks)):
+                    if isinstance(expected, type):
+                        with self.assertRaises(expected):
+                            run_gate_command(["unused"])
+                    else:
+                        with self.assertRaises(type(expected)) as caught:
+                            run_gate_command(["unused"])
+                        self.assertIs(caught.exception, expected)
 
     def test_a_loaded_extension_does_not_refuse_the_gate(self):
         """Run roots made the old refusal protect nothing (tools/godot.py):

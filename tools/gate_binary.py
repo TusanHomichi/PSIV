@@ -113,18 +113,8 @@ def run_gate_command(
             if stop is not None:
                 child.send_signal(stop)
             stdout, stderr = child.communicate(timeout=timeout)
-        except BaseException:
-            # A timeout or caller's signal handler must leave the gate alive
-            # long enough to forward TERM and reap the reservation's subtree.
-            child.terminate()
-            try:
-                child.communicate(timeout=10)
-            except subprocess.TimeoutExpired:
-                with suppress(ProcessLookupError):
-                    os.killpg(child.pid, signal.SIGKILL)
-                child.stdout.close()
-                child.stderr.close()
-                child.wait(timeout=5)
+        except BaseException as error:
+            _reap_gate(child, error)
             raise
         return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
     finally:
@@ -132,6 +122,55 @@ def run_gate_command(
             signal.signal(signum, handler)
         if stop is not None:
             os.kill(os.getpid(), stop)
+
+
+def _reap_gate(child: subprocess.Popen[str], error: BaseException) -> None:
+    """Let the supervisor drain its subtree before resorting to SIGKILL."""
+    # The Rust runner needs up to seven seconds to forward and reap.
+    # A caller's signal handlers may raise repeatedly during either wait.
+    # The first stop takes precedence over a timeout, without extending it.
+    stop = None if isinstance(error, subprocess.TimeoutExpired) else error
+    sent = False
+    deadline = time.monotonic() + 10
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            if not sent:
+                child.terminate()
+                sent = True
+            child.communicate(timeout=remaining)
+            break
+        except subprocess.TimeoutExpired:
+            break
+        except BaseException as exc:
+            if stop is None:
+                stop = exc
+            if child.returncode is not None:
+                break
+    if child.returncode is None:
+        killed = False
+        deadline = time.monotonic() + 5
+        while (remaining := deadline - time.monotonic()) > 0:
+            try:
+                if not killed:
+                    with suppress(ProcessLookupError):
+                        os.killpg(child.pid, signal.SIGKILL)
+                    killed = True
+                child.stdout.close()
+                child.stderr.close()
+                child.wait(timeout=remaining)
+                break
+            except subprocess.TimeoutExpired:
+                if stop is not None:
+                    break
+                raise
+            except BaseException as exc:
+                if stop is None:
+                    stop = exc
+        else:
+            if stop is None:
+                raise subprocess.TimeoutExpired(child.args, 5)
+    if stop is not None and stop is not error:
+        raise stop
 
 
 def _stat_identity(path: Path) -> tuple[int, int, int, int]:
