@@ -264,6 +264,10 @@
             "tests/test_native_*.py"
             "tests/test_memory_policy_*.py"
           ];
+          gateTests = [
+            "tests/test_gate*.py"
+            "tests/test_heavy_lock*.py"
+          ];
         in {
 
         docs = pkgs.runCommand "psiv-docs" { passthru.testFiles = [ ]; nativeBuildInputs = [ pkgs.git ]; } ''
@@ -273,19 +277,11 @@
           ${helpers}/bin/psiv-check docs
           touch $out
         '';
-        # The gate's own tests (every tests/test_gate*.py), which need no
-        # local inputs: fake commands in throwaway repositories. They run
-        # here so a change to the gate is tested in CI, and its new tests can
-        # show they fail on its base (burrow's negative), which a check that
-        # only reads them can't. Found by name, so a new gate test file joins
-        # without this list changing (the negative runs the base's flake).
+        # Run the same files burrow's negative check attributes to this
+        # lane. The lock suites can migrate independently to rust-test.
         gate-tests = pkgs.runCommand "psiv-gate-tests" {
           passthru.gatePackage = gate;
-          passthru.testFiles = [
-            "tests/test_gate*.py"
-            "tests/test_heavy_lock.py"
-            "tests/test_heavy_lock_runner_wait.py"
-          ];
+          passthru.testFiles = gateTests;
           nativeBuildInputs = [ (pythonFor pkgs) pkgs.git ];
           PSIV_GATE_BINARY = lib.getExe gate;
           PSIV_ORACLE_BINARY = "${helpers}/bin/psiv-oracle";
@@ -293,7 +289,10 @@
           cp -r --no-preserve=mode ${self} tree
           cd tree
           export HOME=$TMPDIR
-          python3 -m unittest $(printf '%s\n' tests/test_gate*.py | sed 's/\.py$//; s#/#.#g')
+          # Never let an empty expansion turn into unittest discovery.
+          test -f tests/test_gate.py
+          shopt -s nullglob
+          python3 -m unittest ${lib.concatStringsSep " " gateTests}
           touch $out
         '';
         # ROM-free native platform verdicts. These use synthetic samples, never

@@ -1,17 +1,9 @@
 //! What flake.nix's asset-free Python checks execute.
 //!
-//! burrow's negative check runs a change's test files on its base, and finds
-//! the check that runs a test file through that check's `passthru.testFiles`.
-//! That map is right only where it is what the check executes:
-//!
-//! - `platform-tests` exports the same `platformTests` file patterns
-//!   it passes to a single unittest invocation with nullglob enabled.
-//! - `gate-tests` names the modules it discovers directly and the adapter
-//!   suites they run (`gate_test_files`).
-//!
-//! Both read the flake with the Nix lexer: a comment is no entry, and the
-//! command's interpolation is read as code. `tests/flake_coverage.rs` holds
-//! the committed flake to both; no `psiv-check` command runs them.
+//! Both the gate and platform checks advertise their file patterns to
+//! burrow's negative check via `passthru.testFiles`. Each runs exactly
+//! those patterns in one unittest invocation with nullglob enabled.
+//! The Nix lexer reads interpolations as code and ignores comments.
 
 use crate::lex::Class;
 use crate::lex::nix::{self, Token};
@@ -23,9 +15,11 @@ pub const FLAKE: &str = "flake.nix";
 pub const PLATFORM_CHECK: &str = "platform-tests";
 /// The shared list of file patterns `platform-tests` runs.
 pub const PLATFORM_LIST: &str = "platformTests";
-/// The command `platform-tests` runs its modules with.
+/// The shared list of file patterns `gate-tests` runs.
+pub const GATE_LIST: &str = "gateTests";
+/// The command both checks run their modules with.
 pub const UNITTEST: [&str; 3] = ["python3", "-m", "unittest"];
-/// The interpolation that must be the command's only argument: the shared
+/// The platform check's expected interpolation of its shared
 /// list, joined by spaces.
 pub const SHARED_LIST: &str = "lib.concatStringsSep \" \" platformTests";
 /// The check that runs the gate's own Python tests.
@@ -120,17 +114,26 @@ fn has_binding(attrs: &Tokens<'_>, binding: &Tokens<'_>) -> bool {
     false
 }
 
-/// The file patterns that the platform check both runs and advertises.
-/// Compare Nix expressions as tokens so comments and whitespace do not
-/// affect the check. Unmatched patterns must expand to zero arguments.
+/// Patterns the platform check both runs and advertises.
 pub fn platform_tests(flake: &str) -> Result<Vec<&str>, String> {
+    unittest_files(flake, PLATFORM_CHECK, PLATFORM_LIST)
+}
+
+/// Patterns the gate check both runs and advertises.
+pub fn gate_test_files(flake: &str) -> Result<Vec<&str>, String> {
+    unittest_files(flake, GATE_CHECK, GATE_LIST)
+}
+
+// Compare Nix expressions as tokens so comments and whitespace do not
+// affect the check. Unmatched patterns must expand to zero arguments.
+fn unittest_files<'a>(flake: &'a str, name: &str, list: &str) -> Result<Vec<&'a str>, String> {
     let tokens = lex(flake)?;
-    let check = run_command(&tokens, PLATFORM_CHECK)?;
-    let expected = format!("{} = {PLATFORM_LIST};", TEST_FILES.join("."));
+    let check = run_command(&tokens, name)?;
+    let expected = format!("{} = {list};", TEST_FILES.join("."));
     let binding = lex(&expected)?;
     if !has_binding(check.attrs, &binding) {
         return Err(format!(
-            "{FLAKE}: {PLATFORM_CHECK} must advertise {PLATFORM_LIST} as {}",
+            "{FLAKE}: {name} must advertise {list} as {}",
             TEST_FILES.join(".")
         ));
     }
@@ -144,34 +147,24 @@ pub fn platform_tests(flake: &str) -> Result<Vec<&str>, String> {
     let command = UNITTEST.join(" ");
     let (before, argument) = calls
         .next()
-        .ok_or_else(|| format!("{FLAKE}: {PLATFORM_CHECK} never runs {command}"))?;
+        .ok_or_else(|| format!("{FLAKE}: {name} never runs {command}"))?;
     if shell_words(before) != ["shopt", "-s", "nullglob"] {
         return Err(format!(
-            "{FLAKE}: {PLATFORM_CHECK} must enable nullglob before running unittest"
+            "{FLAKE}: {name} must enable nullglob before running unittest"
         ));
     }
     // Keep the braces in the token stream. Two adjacent interpolations
     // have an extra closing brace and opener between their expressions.
-    let shared = format!("${{{SHARED_LIST}}}");
+    let shared = format!("${{lib.concatStringsSep \" \" {list}}}");
     if calls.next().is_some()
         || !argument.starts_with("${")
         || !argument.ends_with('}')
         || lex(argument)? != lex(&shared)?
     {
         return Err(format!(
-            "{FLAKE}: {PLATFORM_CHECK} must run {command} on {shared} alone, the list exported as {}",
+            "{FLAKE}: {name} must run {command} on {shared} alone, the list exported as {}",
             TEST_FILES.join(".")
         ));
     }
-    nix::string_list(&tokens, &[PLATFORM_LIST])
-        .ok_or_else(|| format!("{FLAKE}: no {PLATFORM_LIST} = [ ... ] list"))
-}
-
-/// The files `gate-tests`' `passthru.testFiles` names. An error when the
-/// flake has no such check, or its attribute set no such list.
-pub fn gate_test_files(flake: &str) -> Result<Vec<&str>, String> {
-    let tokens = lex(flake)?;
-    let check = run_command(&tokens, GATE_CHECK)?;
-    nix::string_list(check.attrs, &TEST_FILES)
-        .ok_or_else(|| format!("{FLAKE}: {GATE_CHECK} has no {} list", TEST_FILES.join(".")))
+    nix::string_list(&tokens, &[list]).ok_or_else(|| format!("{FLAKE}: no {list} = [ ... ] list"))
 }

@@ -1,14 +1,8 @@
 //! The asset-free CI lanes execute the test modules their checks name
 //! (`psiv_check::flake_coverage`).
 //!
-//! `platform-tests` runs the shared `platformTests` list, also exported as
-//! `passthru.testFiles`, so the negative check's map from a
-//! test file to the check that runs it is the list the check executes;
-//! `gate-tests` names only the directly discovered modules and the adapter
-//! suites it runs. A small fixture exercises changes to the command without
-//! relying on the spacing or comments in the committed flake.
-
-use std::collections::BTreeSet;
+//! Both checks use one list for negative-check routing and execution.
+//! Fixtures exercise changes to the command independently of whitespace.
 use std::fs;
 
 use psiv_check::flake_coverage::{
@@ -111,18 +105,56 @@ fn not_executing_shared_list_fails() {
 }
 
 #[test]
-fn gate_coverage_names_direct_modules_and_adapter_suites_only() {
+fn gate_coverage_executes_the_two_disjoint_module_families_once() {
     let flake = committed_flake();
-    let files: BTreeSet<&str> = gate_test_files(&flake)
-        .unwrap_or_else(|error| panic!("{error}"))
-        .into_iter()
-        .collect();
+    let files = gate_test_files(&flake).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(files, ["tests/test_gate*.py", "tests/test_heavy_lock*.py"]);
+    let root = psiv_testkit::repo_root();
+    assert!(root.join("tests/test_gate.py").is_file());
+    // A gate module that loads the lock suites would run them twice under
+    // both discovery and the two explicit globs, regardless of its name.
+    for entry in fs::read_dir(root.join("tests")).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy();
+        if name.starts_with("test_gate") && name.ends_with(".py") {
+            let code = fs::read_to_string(&path).unwrap();
+            assert!(
+                !(code.contains("def load_tests(") && code.contains("tests.test_heavy_lock")),
+                "duplicate lock suite loader in {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn gate_coverage_rejects_an_omitted_family_and_double_execution() {
+    let shared = r#"${lib.concatStringsSep " " gateTests}"#;
+    let fixture = |cmd: &str| {
+        format!(
+            r#"
+       gateTests = [ "tests/test_gate*.py" "tests/test_heavy_lock*.py" ];
+       gate-tests = pkgs.runCommand "gate" {{ passthru.testFiles = gateTests; }} ''
+         shopt -s nullglob
+         python3 -m unittest {cmd}
+       '';"#
+        )
+    };
+    let valid = fixture(shared);
     assert_eq!(
-        files,
-        BTreeSet::from([
-            "tests/test_gate*.py",
-            "tests/test_heavy_lock.py",
-            "tests/test_heavy_lock_runner_wait.py",
-        ])
+        gate_test_files(&valid).unwrap(),
+        ["tests/test_gate*.py", "tests/test_heavy_lock*.py"]
     );
+    for bad in [
+        fixture("tests/test_gate*.py"),
+        fixture(&format!("{shared} tests/test_heavy_lock.py")),
+        fixture(&format!("{shared}\n         python3 -m unittest {shared}")),
+        fixture(r#"${lib.concatStringsSep " " platformTests}"#),
+        valid.replace("shopt -s nullglob", "# shopt -s nullglob"),
+        valid.replace(
+            "passthru.testFiles = gateTests",
+            "passthru.testFiles = platformTests",
+        ),
+    ] {
+        assert!(gate_test_files(&bad).is_err(), "{bad}");
+    }
 }
