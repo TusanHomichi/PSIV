@@ -143,6 +143,28 @@ impl IsolatedPaths {
         Ok(paths)
     }
 
+    /// Validate the exact input before creating a CONTINUE scratch directory.
+    /// Other reader controls deliberately stage bad saves to test refusal at Title.
+    pub(crate) fn create_for_continue(
+        pack: &Path,
+        scratch: &Path,
+        source: &Path,
+        slot: usize,
+    ) -> Result<Self, String> {
+        let (source, bytes) = Self::read_seed(source)?;
+        let (index, save) = psiv_campaign::verify_continue::read_slot(&bytes)?;
+        if index != slot {
+            return Err(format!(
+                "expected CONTINUE slot {slot}, source records {index}"
+            ));
+        }
+        save.decode()
+            .map_err(|e| format!("cannot decode CONTINUE source slot {slot}: {e}"))?;
+        let mut paths = Self::create(pack, scratch)?;
+        paths.copy_seed(source, &bytes, slot)?;
+        Ok(paths)
+    }
+
     fn read_seed(source: &Path) -> Result<(PathBuf, Vec<u8>), String> {
         let bytes = read_regular_non_symlink_bytes(source, "seed slot")?;
         let source = fs::canonicalize(source)

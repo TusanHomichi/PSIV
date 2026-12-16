@@ -5,6 +5,9 @@
 //! Run on a warm host with `VK_DRIVER_FILES=.../lvp_icd.x86_64.json` and
 //! `cargo test --offline -- --ignored`.
 
+#[path = "gpu_suite/continue_resave.rs"]
+mod continue_resave;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;

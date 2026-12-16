@@ -1,8 +1,7 @@
 use super::*;
 use crate::debug_config::{self, DebugVar};
 use psiv_frame::harness::{
-    PendingCapture, TapeObservation, campaign_observation, format_debug_state,
-    observed_battle_menu, visible_follower_count,
+    PendingCapture, TapeObservation, format_debug_state, observed_battle_menu, observed_play_state,
 };
 
 /// The picture `node`'s viewport shows, read back once; `None` while the
@@ -189,26 +188,34 @@ impl Field {
         let Some(session) = self.session.as_ref() else {
             return GString::new();
         };
-        let rt = session.runtime();
         let presenter = self.presenter.borrow();
-        let cram = presenter.cram();
-        let serde_json::Value::Object(host) = serde_json::json!({
-            "tick": presenter.tick(), "map": rt.map_id().0,
-            "cell": [rt.state().cell().x, rt.state().cell().y],
-            "scene": rt.scene_active(), "money": rt.game().money(),
-            "poison_flash": self.poison_flash_node().is_some_and(|node| node.is_visible()),
-            "cram": {"live": cram.live(), "revision": cram.revision(), "words": cram.words().to_vec()},
-            "leader": presenter.animation().leader_sheet(),
-            "followers": visible_follower_count(rt, &presenter),
-            "inventory": rt.game().inventory().slots().as_slice(),
-            "battle": observed_battle_menu(session, &presenter, self.stage_plane.stage_child_count()),
-            "text_plane_visible": self.stage_plane.text_visible(),
-        }) else {
-            unreachable!("play probe state is an object")
-        };
-        let Ok(state) = campaign_observation(session, &presenter, host) else {
+        let Some(mut state) = observed_play_state(session, &presenter) else {
             return GString::new();
         };
+        if ["poison_flash", "battle", "text_plane_visible"]
+            .iter()
+            .any(|key| state.contains_key(*key))
+        {
+            return GString::new();
+        }
+        state.insert(
+            "poison_flash".into(),
+            self.poison_flash_node()
+                .is_some_and(|node| node.is_visible())
+                .into(),
+        );
+        state.insert(
+            "battle".into(),
+            serde_json::json!(observed_battle_menu(
+                session,
+                &presenter,
+                self.stage_plane.stage_child_count()
+            )),
+        );
+        state.insert(
+            "text_plane_visible".into(),
+            self.stage_plane.text_visible().into(),
+        );
         GString::from(serde_json::Value::Object(state).to_string().as_str())
     }
 

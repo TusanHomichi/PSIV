@@ -13,9 +13,11 @@ description = "Isolated Bevy 0.20.1 development host for PSIV's psiv-runtime::Se
 bevy = { version = "0.20.1", default-features = false, features = ["2d", "ui"] }
 clap = { version = "4", features = ["derive"] }
 kit-bevy-host = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3" }
+kit-diag = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3" }
 kit-io = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3" }
 kit-oracle = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3" }
 kit-viewport = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3" }
+psiv-campaign = { path = "../rust/psiv-campaign" }
 psiv-core = { path = "../rust/psiv-core" }
 psiv-data = { path = "../rust/psiv-data" }
 psiv-frame = { path = "../rust/psiv-frame" }
@@ -27,7 +29,6 @@ serde_json = "1"
 sha2 = "0.11"
 
 [dev-dependencies]
-psiv-campaign = { path = "../rust/psiv-campaign" }
 psiv-sound = { path = "../rust/psiv-sound" }
 
 [lints.rust]

@@ -9,6 +9,7 @@
 //! fail-closed refusals on unsupported modes, stale observations, save
 //! mutations, and isolation violations.
 
+mod continue_resave;
 mod live_planes;
 mod negative;
 mod receipt;
@@ -26,6 +27,7 @@ use crate::isolation::{IsolatedRoot, sha256_hex};
 use crate::keymap::primary_key;
 use crate::session_host::{BootConfig, DisplayPath, FULL_RECT, PsivPreviewHost, SimClock};
 
+pub use continue_resave::{ResaveOptions, run_continue_resave};
 pub use live_planes::{run_live_planes_flow, run_neg_live_planes_errors};
 pub use negative::{
     run_neg_corrupted_readback, run_neg_existing_scratch, run_neg_no_store_save,

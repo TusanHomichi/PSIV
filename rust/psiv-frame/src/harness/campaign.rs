@@ -23,6 +23,30 @@ pub fn campaign_observation(
     Ok(host)
 }
 
+/// The input driver's play-state fields shared by the two hosts. Keep the
+/// original field names used by saved route checkpoints and CONTINUE receipts.
+/// Rendered text, battle nodes and visible flash are host observations.
+#[must_use]
+pub fn observed_play_state(
+    session: &Session,
+    presenter: &PresentationState,
+) -> Option<Map<String, Value>> {
+    let rt = session.runtime();
+    let cram = presenter.cram();
+    let Value::Object(state) = json!({
+        "tick": presenter.tick(), "map": rt.map_id().0,
+        "cell": [rt.state().cell().x, rt.state().cell().y],
+        "scene": rt.scene_active(), "money": rt.game().money(),
+        "cram": {"live": cram.live(), "revision": cram.revision(), "words": cram.words().to_vec()},
+        "leader": presenter.animation().leader_sheet(),
+        "followers": super::visible_follower_count(rt, presenter),
+        "inventory": rt.game().inventory().slots().as_slice(),
+    }) else {
+        unreachable!("play state is an object")
+    };
+    campaign_observation(session, presenter, state).ok()
+}
+
 /// Describe a single observed session boundary without progressing it.
 ///
 /// Each host adds these fields to its state report. The host owns its clock

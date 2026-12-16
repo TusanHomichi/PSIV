@@ -4581,6 +4581,7 @@ dependencies = [
  "bevy",
  "clap",
  "kit-bevy-host",
+ "kit-diag",
  "kit-io",
  "kit-oracle",
  "kit-viewport",
