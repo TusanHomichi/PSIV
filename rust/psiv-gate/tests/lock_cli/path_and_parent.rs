@@ -477,6 +477,17 @@ fn run_acquire_expect_refusal(fx: &LockFixture, class: &str) -> crate::harness::
 
 #[test]
 fn run_refuses_cloexec_hard_link_parent_alone_and_beside_visible_shared_holder() {
+    check_cloexec_parent("exclusive");
+}
+
+#[test]
+fn shared_run_refuses_compatible_cloexec_parent_before_grant() {
+    // The parent's raw shared lock does not contend with a new build.
+    // The runner must refuse even when it could grant without waiting.
+    check_cloexec_parent("build");
+}
+
+fn check_cloexec_parent(class: &str) {
     for with_visible_shared in [false, true] {
         let label = if with_visible_shared {
             "lock-hardlink-run-beside-shared"
@@ -510,7 +521,7 @@ fn run_refuses_cloexec_hard_link_parent_alone_and_beside_visible_shared_holder()
         let mut lock_args = vec![
             "run".to_owned(),
             "--class".to_owned(),
-            "exclusive".to_owned(),
+            class.to_owned(),
             "--".to_owned(),
         ];
         lock_args.extend(
@@ -629,21 +640,34 @@ fn acquire_and_check_parent_refuse_cloexec_hard_link_parent_alone_and_beside_vis
         );
         assert_no_live_queue_entries(fx.lock());
 
-        // Under an unmarked O_CLOEXEC raw `LOCK_SH` parent held only by the parent,
-        // an uncontested shared request fast-grants without running `ParentCheck`.
-        // `check-parent` scans ancestors directly and refused above.
-        if !with_visible_shared {
-            let shared_fast = fx.immediate("shared-fast-grant", "build", &[], &[]);
-            assert_eq!(
-                shared_fast.status.code(),
-                Some(0),
-                "uncontested shared fast-grant under O_CLOEXEC LOCK_SH parent: stderr={:?}",
-                shared_fast.stderr
-            );
-            assert_eq!(fx.granted(), vec!["shared-fast-grant"]);
-        }
+        // Public command admission now matches the refusal proved above for
+        // private grants. A compatible child still may not bypass its raw parent.
+        let refused = fx.immediate("forbidden", "build", &[], &[]);
+        assert_eq!(refused.status.code(), Some(EXIT_HELD_BY_PARENT));
+        assert!(
+            refused.stderr.contains(&fx.lock_str())
+                && refused
+                    .stderr
+                    .contains(&format!("already held by your parent pid {my_pid}")),
+            "shared runner stderr={:?}",
+            refused.stderr
+        );
+        assert!(fx.granted().is_empty());
+        assert_no_live_queue_entries(fx.lock());
 
+        // Releasing just the parent's descriptor must restore the fast path.
+        // Include the unrelated shared holder so rejection cannot be based on
+        // the presence of a shared lock alone.
         drop(alias_file);
+        let shared_fast = fx.immediate("shared-fast-grant", "build", &[], &[]);
+        assert_eq!(
+            shared_fast.status.code(),
+            Some(0),
+            "{:?}",
+            shared_fast.stderr
+        );
+        assert_eq!(fx.granted(), vec!["shared-fast-grant"]);
+        assert_no_live_queue_entries(fx.lock());
         if let Some(mut holder) = visible.take() {
             assert_eq!(probe_lock_state(fx.lock()), LockState::HeldShared);
             holder.release_ok(TIMEOUT);

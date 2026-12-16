@@ -185,7 +185,11 @@ or a build under godot, a godot run under a build) exits 2, since that holder
 excludes nobody and reserved no units for it. A raw `flock(1)` wrapper sets no
 marker: a gate, candidate, certify, or native replay under one exits 2 naming
 the parent instead of waiting forever, and `psiv-check candidate` refuses it at
-startup, before the build. A waiter checks its own descriptors before it queues,
+startup, before the build. A shared `lock run` also checks the immediate
+parent for an unmarked lock before an uncontested grant, even when the parent
+opened it close-on-exec through a hard link. If the parent’s descriptors
+are inaccessible, the runner looks for that PID and file in `/proc/locks`.
+A waiter checks its own descriptors before it queues,
 and its ancestors beside its wait once queued and every `PARENT_RECHECK_S` after,
 reading `/proc/locks` each time, so a parent fdinfo can't see (another user's,
 or one holding the lock through a hard link) is refused even beside a holder

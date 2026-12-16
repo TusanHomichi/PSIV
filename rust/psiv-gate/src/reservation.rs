@@ -461,17 +461,22 @@ impl Reservation {
         }
         let need = Need::validated(class, request.slots, limit, units)
             .map_err(|e| ObtainError::Refused(e.to_string()))?;
-        // The helper inherits the socket alone. A lock already held by
-        // the requesting process (including a CLOEXEC shared descriptor)
-        // cannot be detected from our own fdinfo. Check before a compatible
-        // shared request can take the uncontested path.
-        if let Client::Grant { .. } = client {
+        // Neither the grant helper nor a public runner inherits a parent's
+        // CLOEXEC descriptors. A compatible shared lock can be granted
+        // immediately, before the queued ancestor check ever runs.
+        if matches!(client, Client::Grant { .. })
+            || (matches!(client, Client::Command) && class != LockClass::Exclusive)
+        {
             let pid = u32::try_from(nix::unistd::getppid().as_raw())
                 .map_err(|e| ObtainError::Refused(e.to_string()))?;
-            if !flock::held_by_pid(pid, &path)
-                .map_err(|e| ObtainError::Refused(e.to_string()))?
-                .is_empty()
-            {
+            let parent_holds = if matches!(client, Client::Command) {
+                proc_env.command_parent_holds(pid, &path)
+            } else {
+                proc_env
+                    .held_by_pid(pid, &path)
+                    .map(|locks| !locks.is_empty())
+            };
+            if parent_holds.map_err(|e| ObtainError::Refused(e.to_string()))? {
                 return Err(ObtainError::Refused(refusal(&path, pid)));
             }
         }
