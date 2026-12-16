@@ -207,9 +207,9 @@ where
     let mut readbacks: usize = 0;
     let mut records: Vec<CaptureEntryReceipt> = Vec::with_capacity(plan.entries.len());
     let mut captured_shots: BTreeSet<PathBuf> = BTreeSet::new();
-    let opening = stepper
+    let input = stepper
         .selectors()
-        .opening_input_probe()
+        .input_probe()
         .map_err(|e| e.to_string())?;
     let mut keys = ButtonInput::<KeyCode>::default();
 
@@ -291,7 +291,7 @@ where
 
         // The capture loop does not run PreUpdate between shots. Keep the
         // pressed keys across ticks and use the window's normal bindings.
-        if let Some((button, pressed)) = opening.and_then(|probe| probe.edge_at(next_tick)) {
+        if let Some((button, pressed)) = input.and_then(|probe| probe.edge_at(next_tick)) {
             let key = crate::keymap::primary_key(button);
             if pressed {
                 keys.press(key);

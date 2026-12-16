@@ -12,6 +12,7 @@ mod battle;
 mod boot;
 mod campaign;
 mod ending;
+mod input_probe;
 mod meeting;
 mod probe;
 mod schedule;
@@ -26,6 +27,9 @@ pub use campaign::{
     campaign_observation, observed_campaign_details, observed_play_state, play_observation,
 };
 pub use ending::{ENDING_EVENT, EndingCapture, EndingProbe};
+pub use input_probe::{
+    InputProbe, InputProbeError, OPENING_UP_FIRST_TICK, OPENING_UP_RELEASE_TICK,
+};
 pub use meeting::{MEETING_RIKA_EVENT, MeetingRikaProbe};
 pub use schedule::{
     ShotSchedule, ShotScheduleEntry, ShotScheduleError, parse_shot_schedule, scheduled_at,
@@ -33,9 +37,8 @@ pub use schedule::{
 };
 pub use selectors::{
     BATTLE_ARGUMENT, CampFixture, DEFAULT_BATTLE_FORMATION, DEFAULT_EVENT_FRAME,
-    DEFAULT_SINGLE_SHOT_FRAME, DebugVar, LOAD_SLOT_ARGUMENT, LaunchSelectors,
-    OPENING_UP_FIRST_TICK, OPENING_UP_RELEASE_TICK, OpeningInputConflict, OpeningInputProbe,
-    RequestedSaveSlot, parse_event_frame, parse_hex_u16,
+    DEFAULT_SINGLE_SHOT_FRAME, DebugVar, LOAD_SLOT_ARGUMENT, LaunchSelectors, RequestedSaveSlot,
+    parse_event_frame, parse_hex_u16,
 };
 pub use state::{format_debug_state, observed_debug_state, visible_follower_count};
 pub use stepper::{

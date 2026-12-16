@@ -1,3 +1,7 @@
+mod house;
+
+pub(crate) use house::check_probe_captures;
+
 use super::*;
 use crate::debug_config::{self, DebugVar};
 use psiv_frame::harness::{
@@ -325,7 +329,8 @@ impl Field {
         }
     }
 
-    fn execute_pending_capture(&self, capture: &PendingCapture) {
+    fn execute_pending_capture(&mut self, capture: &PendingCapture) {
+        let house = debug_config::present(DebugVar::HouseAnswer);
         if capture
             .emit_states(
                 |tick| {
@@ -334,6 +339,13 @@ impl Field {
                     format_debug_state(session, &presenter, tick).ok_or(())
                 },
                 |path, report| {
+                    if house {
+                        return house::write_new(path.as_ref(), report.as_bytes()).map_err(
+                            |error| {
+                                godot_error!("debug: runtime state failed: {error}");
+                            },
+                        );
+                    }
                     match std::fs::write(path, report) {
                         Ok(()) => godot_print!("debug: runtime state -> {path}"),
                         Err(error) => {
@@ -349,6 +361,10 @@ impl Field {
                 "debug: no matching runtime state for capture tick {}",
                 capture.tick
             );
+            if house {
+                self.base().get_tree().quit_ex().exit_code(2).done();
+                return;
+            }
         }
         if !capture.shot_paths.is_empty() && !capture.on_title && self.battle_presentation_active()
         {
@@ -366,9 +382,12 @@ impl Field {
         } else {
             0
         };
-        let _ = capture.emit_shots(
-            || viewport_image(&self.to_gd()).ok_or(()),
+        let result = capture.emit_shots(
+            || viewport_image(&self.to_gd()).ok_or_else(|| "missing viewport image".to_owned()),
             |path, image| {
+                if house {
+                    return house::capture(path, image);
+                }
                 let err = image.save_png(path);
                 if capture.on_title {
                     godot_print!(
@@ -381,5 +400,9 @@ impl Field {
                 Ok(())
             },
         );
+        if house && let Err(error) = result {
+            godot_error!("debug: screenshot failed: {error}");
+            self.base().get_tree().quit_ex().exit_code(2).done();
+        }
     }
 }

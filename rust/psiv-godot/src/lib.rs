@@ -16,7 +16,6 @@ mod audio_shutdown;
 mod battle;
 mod boot;
 mod cutscene;
-#[path = "debug.rs"]
 mod debug;
 mod debug_config;
 mod display;
@@ -241,6 +240,18 @@ impl Field {
     }
 }
 
+impl Field {
+    // A scheduled input run cannot interact with setup or recover from a
+    // failed boot. Do not let a later --quit-after report success.
+    fn quit_failed_input_probe(&self) -> bool {
+        if !debug_config::selectors().requests_input_probe() {
+            return false;
+        }
+        self.base().get_tree().quit_ex().exit_code(2).done();
+        true
+    }
+}
+
 #[godot_api]
 impl INode2D for Field {
     fn init(base: Base<Node2D>) -> Self {
@@ -299,22 +310,27 @@ impl INode2D for Field {
 
     fn ready(&mut self) {
         let selectors = debug_config::selectors();
-        if let Err(conflict) = selectors.opening_input_probe() {
-            godot_error!("opening input probe refused: {conflict}");
+        if let Err(conflict) = selectors.input_probe() {
+            godot_error!("input probe refused: {conflict}");
             self.base().get_tree().quit_ex().exit_code(2).done();
             return;
         }
-        if let Err(error) = save_dir::check_opening_directory(
+        if let Err(error) = save_dir::check_probe_directory(
             selectors,
             std::env::var_os(save_dir::SAVE_DIR_ENV).as_deref(),
         ) {
-            godot_error!("opening input refused: {error}");
+            godot_error!("host input refused: {error}");
             self.base().get_tree().quit_ex().exit_code(2).done();
             return;
         }
         if self_check::is_requested_from_os() {
             let code = self_check::run_and_report();
             self.base().get_tree().quit_ex().exit_code(code).done();
+            return;
+        }
+        if let Err(error) = debug::check_probe_captures() {
+            godot_error!("host input refused: {error}");
+            self.base().get_tree().quit_ex().exit_code(2).done();
             return;
         }
         self.harness = HarnessStepper::new(
@@ -340,6 +356,7 @@ impl INode2D for Field {
             self.settings_store.is_verification_neutral(),
         );
         let Some(mut mod_boot) = self.apply_mods_or_show_error(source, folder, &base_pack) else {
+            self.quit_failed_input_probe();
             return;
         };
         // Everything the run needs from its pack loads here, before the
@@ -359,6 +376,9 @@ impl INode2D for Field {
                         "runtime pack failed to load from {}: {problem}",
                         self.pack_assets.display_root()
                     );
+                }
+                if self.quit_failed_input_probe() {
+                    return;
                 }
                 let setup =
                     pack_setup::PackSetup::create(install, paths.rebuild, overridden, problem);
@@ -398,13 +418,14 @@ impl INode2D for Field {
         };
         let mut session = match boot_field_session(data, &boot_options) {
             Ok(session) => session,
-            Err(BootError::OpeningInput(conflict)) => {
-                godot_error!("opening input probe refused: {conflict}");
+            Err(BootError::InputProbe(conflict)) => {
+                godot_error!("input probe refused: {conflict}");
                 self.base().get_tree().quit_ex().exit_code(2).done();
                 return;
             }
             Err(error) => {
                 godot_error!("{error}");
+                self.quit_failed_input_probe();
                 return;
             }
         };

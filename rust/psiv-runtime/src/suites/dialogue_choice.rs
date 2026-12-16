@@ -25,6 +25,48 @@ fn fixture() -> Option<Runtime> {
     )
 }
 
+fn write_house_schedule(dir: &Path) -> std::io::Result<()> {
+    super::dialogue_schedule::write(
+        dir,
+        [
+            (400, "prompt".into()),
+            (480, "selected".into()),
+            (620, "answer".into()),
+            (1200, "settled".into()),
+        ],
+    )
+}
+
+#[test]
+fn house_schedule_keeps_the_three_driver_draws_and_follows_the_recovery() {
+    let scratch = psiv_testkit::scratch_dir("house schedule");
+    let dir = scratch.path().canonicalize().unwrap();
+    write_house_schedule(&dir).unwrap();
+    let path = dir.join("schedule.json");
+    let bytes = std::fs::read(&path).unwrap();
+    let entries: Vec<psiv_data::capture::ShotScheduleEntry> =
+        serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(entries.len(), 4);
+    for (entry, (tick, label)) in entries.iter().zip([
+        (400, "prompt"),
+        (480, "selected"),
+        (620, "answer"),
+        (1200, "settled"),
+    ]) {
+        assert_eq!(entry.tick, tick);
+        assert_eq!(Path::new(&entry.shot), dir.join(format!("{label}.png")));
+        assert_eq!(
+            Path::new(entry.state.as_deref().unwrap()),
+            dir.join(format!("{label}.json"))
+        );
+    }
+    assert_eq!(
+        write_house_schedule(&dir).unwrap_err().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
 fn run_house(yes: bool, delayed: bool) {
     let Some(mut rt) = fixture() else {
         return;
@@ -33,6 +75,9 @@ fn run_house(yes: bool, delayed: bool) {
         && !delayed
         && let Some(dir) = std::env::var_os("PSIV_CHOICE_SMOKE_SAVE_DIR")
     {
+        if let Some(shots) = std::env::var_os("PSIV_CHOICE_SHOTS") {
+            write_house_schedule(Path::new(&shots)).unwrap();
+        }
         rt.save_slot(Path::new(&dir), 0).unwrap();
     }
     let before = rt.game().snapshot();
