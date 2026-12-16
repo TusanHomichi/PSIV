@@ -1,10 +1,12 @@
-//! Hermetic synthetic integration tests for `continue-resave` and `field-status`
+//! Hermetic synthetic integration tests for seeded save and recovery commands
 //! over the committed zero-ROM MIT `packs/sandbox` pack.
 //!
 //! Non-GPU tests verify pre-flight refusals before creating `--scratch` or
 //! initializing Vulkan. Run the ignored Lavapipe tests with one
 //! test thread to avoid concurrent software-Vulkan load.
 
+#[path = "continue_resave/camp.rs"]
+mod camp;
 #[path = "continue_resave/field_status.rs"]
 mod field_status;
 

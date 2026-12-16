@@ -9,6 +9,7 @@
 //! fail-closed refusals on unsupported modes, stale observations, save
 //! mutations, and isolation violations.
 
+mod camp;
 mod continue_resave;
 mod field_status;
 mod live_planes;
@@ -29,6 +30,7 @@ use crate::isolation::{IsolatedRoot, sha256_hex};
 use crate::keymap::primary_key;
 use crate::session_host::{BootConfig, DisplayPath, FULL_RECT, PsivPreviewHost, SimClock};
 
+pub use camp::{CampFixture, run_camp_fixture};
 pub use continue_resave::{ResaveOptions, run_continue_resave};
 pub use field_status::{StatusFixture, run_field_status};
 pub use live_planes::{run_live_planes_flow, run_neg_live_planes_errors};
