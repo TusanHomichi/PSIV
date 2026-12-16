@@ -86,7 +86,6 @@ SLOW_PYTHON_MODULES = {
 SCHEDULE_SECONDS = {
     "test_pr_gate_verdict": 15.9,
     "test_pr_gate_steps": 15.1,
-    "test_gate_heavy_lock": 9.0,
     "test_heavy_lock": 8.7,
     "test_gate_lanes": 8.4,
     "test_oracle_battle_fixture_reload": 7.7,

@@ -181,8 +181,8 @@ the Nix sandbox from the tracked tree alone. That is `psiv-check docs`
 (citations, the table comparison and the event census's coverage skipped), `psiv-check size`,
 `psiv-check float`, `cargo fmt --check`, strict Clippy, and the Rust workspace
 tests except those that load `runtime-pack` (listed by name in `packTests` in
-`flake.nix`), the gate's own tests (every `tests/test_gate*.py`: fake commands
-in throwaway repositories), the battle fixture extractor's tests (every
+`flake.nix`), the gate and lock tests (`tests/test_gate*.py` and
+`tests/test_heavy_lock*.py` run once each against throwaway repositories), the battle fixture extractor's tests (every
 `tests/test_oracle_battle_fixture*.py`: fake logs and the tracked fixtures), the
 certify pair table's tests (every `tests/test_certify*.py`: the tracked recipes
 and tapes), `godot-gl` (the shell's Godot opening both a software OpenGL/GLX
