@@ -7,9 +7,7 @@ use crate::live_planes::{
     LivePlanesSnapshot, live_plane_textures_are_clear, prepare_live_planes_driver,
     snapshot_live_planes, sync_live_planes_in_world,
 };
-use kit_bevy_host::{
-    AdapterPolicy, AdapterReceipt, HeadlessConfig, OffscreenDriver, configure_headless_app,
-};
+use kit_bevy_host::{AdapterPolicy, AdapterReceipt, HeadlessConfig, OffscreenDriver};
 
 /// Install the same cameras, sprites, and textures for keyboard and scheduled
 /// input. The caller owns clock advancement and the timing of uploads.
@@ -30,7 +28,7 @@ fn display_app_with_adapter(
             adapter,
             ..HeadlessConfig::software_vulkan(width, height)
         };
-        configure_headless_app(app, config).map_err(|e| e.to_string())
+        crate::bevy_host::configure_headless_app(app, config).map_err(|e| e.to_string())
     })
 }
 

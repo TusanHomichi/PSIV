@@ -16,9 +16,16 @@ use psiv_frame::{Frame as PixelFrame, HEIGHT, Rect, WIDTH};
 
 pub use kit_bevy_host::{
     AdapterPolicy, AdapterReceipt, DisplayOutputTarget, HeadlessConfig, HostError,
-    KeyboardEdgeFeeder, OffscreenDriver, clear_rgba8_image, configure_headless_app, copy_rgb,
-    create_rgb_upload_image, gpu_image_ready, upload_rgb24_to_rgba8_image,
+    KeyboardEdgeFeeder, OffscreenDriver, clear_rgba8_image, copy_rgb, create_rgb_upload_image,
+    gpu_image_ready, upload_rgb24_to_rgba8_image,
 };
+
+/// Offscreen observation must never open the desktop sound device.
+pub fn configure_headless_app(app: &mut App, config: HeadlessConfig) -> Result<(), HostError> {
+    kit_bevy_host::configure_headless_app_with(app, config, |plugins| {
+        plugins.disable::<bevy::audio::AudioPlugin>()
+    })
+}
 
 /// CPU-writable source texture uploaded from a software `Frame` (RGBA8 sRGB, nearest).
 #[derive(Resource, Clone)]

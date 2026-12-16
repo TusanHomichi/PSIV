@@ -1,0 +1,174 @@
+//! Desktop sound output. Only the window mounts this bridge. The presenter
+//! supplies ordered requests and the audio device clocks the synthesizer.
+
+mod source;
+#[cfg(test)]
+mod tests;
+
+use bevy::audio::{AddAudioSource, AudioSinkPlayback, Volume};
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+use psiv_data::{AudioSettings, PackOverlay, SoundFiles};
+use psiv_frame::presenter::{AudioAction, HostAudio};
+use psiv_sound::playback::{Channel, CueRouter, OutputLevels};
+use psiv_sound::{SoundBank, SoundMachine};
+
+use self::source::{Change, Chip, Clip, External};
+use crate::session_host::{PsivSessionResource, step_session_system};
+
+#[derive(Resource)]
+struct Output {
+    chip: Chip,
+    external: External,
+    router: CueRouter,
+    settings: AudioSettings,
+    levels: OutputLevels,
+    paused: bool,
+    last_tick: Option<u64>,
+}
+
+impl Output {
+    fn new(files: &SoundFiles, settings: AudioSettings) -> Result<Self, String> {
+        let bank = SoundBank::try_from(files).map_err(|err| format!("sound bank: {err}"))?;
+        let mut machine = SoundMachine::new();
+        machine.load_bank(bank);
+        let levels = OutputLevels::new(&settings, false);
+        machine.set_mix(levels.chip);
+        Ok(Self {
+            chip: Chip::new(machine),
+            external: External::default(),
+            router: CueRouter::new(files),
+            settings,
+            levels,
+            paused: false,
+            last_tick: None,
+        })
+    }
+
+    fn observe(&mut self, state: &PsivSessionResource) {
+        if let Some(effects) = state.last_effects() {
+            self.dispatch(state.clock().steps, &effects.audio, state.pack());
+        }
+    }
+
+    fn dispatch(&mut self, tick: u64, events: &[HostAudio], pack: &PackOverlay) {
+        if self.last_tick == Some(tick) {
+            return;
+        }
+        self.last_tick = Some(tick);
+        for event in events {
+            match event.action(false) {
+                Some(AudioAction::Play(id) | AudioAction::StartTitle(id)) => {
+                    // The single chip player is already mounted at startup.
+                    self.router
+                        .play(id, &self.settings, pack, &mut self.chip, &mut self.external);
+                }
+                Some(AudioAction::PauseMusic) => self.paused = true,
+                Some(AudioAction::ResumeMusic) => self.paused = false,
+                None => {}
+            }
+        }
+    }
+
+    fn focus(&mut self, focused: bool) {
+        let levels = OutputLevels::new(&self.settings, !focused && self.settings.mute_on_unfocus);
+        if self.levels != levels {
+            self.chip.set_mix(levels.chip);
+            self.levels = levels;
+        }
+    }
+}
+
+#[derive(Component, Clone, Copy)]
+enum Voice {
+    Chip,
+    File(Channel),
+}
+
+pub(crate) fn install(app: &mut App) -> Result<(), String> {
+    let state = app.world().resource::<PsivSessionResource>();
+    let files = state.session().runtime().data().sound();
+    let mut output = Output::new(files, AudioSettings::default())?;
+    output.observe(state);
+    app.add_audio_source::<Chip>().add_audio_source::<Clip>();
+    let chip = app
+        .world_mut()
+        .resource_mut::<Assets<Chip>>()
+        .add(output.chip.clone());
+    app.world_mut()
+        .spawn((Voice::Chip, AudioPlayer(chip), PlaybackSettings::ONCE));
+    app.insert_resource(output)
+        // One render can cover multiple ticks. Consume each tick before the
+        // next call replaces last_effects, including during catch-up.
+        .add_systems(FixedUpdate, dispatch_tick.after(step_session_system))
+        .add_systems(Update, (update_players, sync_controls).chain());
+    Ok(())
+}
+
+fn dispatch_tick(state: Res<PsivSessionResource>, mut output: ResMut<Output>) {
+    output.observe(&state);
+}
+
+fn update_players(
+    mut commands: Commands,
+    mut output: ResMut<Output>,
+    mut clips: ResMut<Assets<Clip>>,
+    window: Query<&Window, With<PrimaryWindow>>,
+) {
+    if let Ok(window) = window.single() {
+        output.focus(window.focused);
+    }
+    for channel in [Channel::Music, Channel::Effect] {
+        let player = output.external.player(channel);
+        let change = std::mem::take(&mut player.change);
+        if matches!(change, Change::Keep) {
+            continue;
+        }
+        if let Some(previous) = player.entity.take() {
+            commands.entity(previous).despawn();
+        }
+        if let Change::Start(clip) = change {
+            // Music already loops in its decoder. Replacing the previous
+            // entity also bounds the player count if no device is available.
+            let entity = commands
+                .spawn((
+                    Voice::File(channel),
+                    AudioPlayer(clips.add(clip)),
+                    PlaybackSettings::ONCE,
+                ))
+                .id();
+            player.entity = Some(entity);
+        }
+    }
+}
+
+fn sync_controls(
+    output: Res<Output>,
+    mut players: Query<(&Voice, &mut PlaybackSettings, Option<&mut AudioSink>)>,
+) {
+    for (&voice, mut settings, sink) in &mut players {
+        let gain = match voice {
+            // The chip applies its own master, FM and PSG mix.
+            Voice::Chip => 100,
+            Voice::File(_) if output.levels.chip.muted => 0,
+            Voice::File(Channel::Music) => output.levels.music_pct,
+            Voice::File(Channel::Effect) => output.levels.effect_pct,
+        };
+        let volume = Volume::Linear(f32::from(gain) / 100.0);
+        let paused = output.paused && !matches!(voice, Voice::File(Channel::Effect));
+        // PlaybackSettings applies only when Bevy constructs the sink. Keep
+        // existing players and players awaiting their first device in sync.
+        if settings.volume != volume || settings.paused != paused {
+            settings.volume = volume;
+            settings.paused = paused;
+            if let Some(mut sink) = sink {
+                sink.set_volume(volume);
+                if paused {
+                    sink.pause();
+                } else {
+                    sink.play();
+                }
+            }
+        }
+    }
+}

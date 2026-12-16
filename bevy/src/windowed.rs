@@ -598,6 +598,7 @@ pub fn build_windowed_app(
         Ok(())
     })?;
     install_session_schedules(&mut app, DisplayPath::LivePlanes);
+    crate::audio::install(&mut app)?;
 
     let outcome = Arc::new(Mutex::new(WindowedOutcome::default()));
     let runtime = WindowedRuntimeState::new(

@@ -1073,6 +1073,7 @@ dependencies = [
  "bevy_anti_alias",
  "bevy_app",
  "bevy_asset",
+ "bevy_audio",
  "bevy_camera",
  "bevy_clipboard",
  "bevy_color",
@@ -3061,6 +3062,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "hound"
+version = "3.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62adaabb884c94955b19907d60019f4e145d091c75345379e70d1ee696f7854f"
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3395,6 +3402,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
+name = "kit-audio"
+version = "0.4.0"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3#c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3"
+dependencies = [
+ "hound",
+ "rodio",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "kit-bevy-host"
 version = "0.4.0"
 source = "git+https://github.com/TusanHomichi/reborn-kit?rev=c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3#c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3"
@@ -3481,6 +3498,17 @@ name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
+name = "lewton"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "777b48df9aaab155475a83a7df3070395ea1ac6902f5cd062b8f2b028075c030"
+dependencies = [
+ "byteorder",
+ "ogg",
+ "tinyvec",
+]
 
 [[package]]
 name = "lexical"
@@ -4307,6 +4335,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ogg"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6951b4e8bf21c8193da321bcce9c9dd2e13c858fe078bf9054a288b419ae5d6e"
+dependencies = [
+ "byteorder",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4580,6 +4617,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "clap",
+ "kit-audio",
  "kit-bevy-host",
  "kit-diag",
  "kit-io",
@@ -4592,6 +4630,7 @@ dependencies = [
  "psiv-pack",
  "psiv-runtime",
  "psiv-sound",
+ "rodio",
  "same-file",
  "serde",
  "serde_json",
@@ -4861,6 +4900,8 @@ checksum = "d0a536bb79db59098ef71a4dd4246c02eb87b316deceb1b68e0cde7167ec01eb"
 dependencies = [
  "cpal",
  "dasp_sample",
+ "hound",
+ "lewton",
  "num-rational",
  "thiserror 2.0.21",
  "tracing",
