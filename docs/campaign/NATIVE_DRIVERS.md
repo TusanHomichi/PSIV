@@ -43,6 +43,13 @@ snapshot to re-encode the same bytes. The
 [Bevy route backend](CAMPAIGN_RUNNER.md#replay-a-campaign-with-bevy) checks
 the same save boundary without a display.
 
+The [battle observation](../../rust/psiv-frame/src/harness/battle.rs)
+reports the command menu and enemy animation at the last completed tick.
+It reads the presentation stage, so a static battle fixture can have
+visible enemies even when the session has no live roster. Godot adds
+its stage child count to each enemy record. A client without a retained
+node tree leaves that count null.
+
 ## Inventory
 
 Chapters are the 50 of `routes/main.json` at digest `40c7f505ecc5c357`

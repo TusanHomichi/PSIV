@@ -5,17 +5,15 @@
 //! decisions. `psiv_frame::harness::HarnessStepper` owns post-boot debug
 //! battle fixtures. `psiv_frame::stage_plane::StagePlane` composes the 320×224
 //! battle surface onto `Field::stage_plane` (`z = 550`). This module
-//! configures pack battle art, switches Godot's camera/field visibility around
-//! battle entry and close, and formats the read-only `debug_play_state` battle
-//! menu snapshot.
+//! configures pack battle art and handles host setup and teardown.
 
 mod art;
 
 use godot::prelude::*;
 
 use psiv_data::{BattleFiles, CommandUiArt, DialogueSet};
-use psiv_frame::battle::stage::{Effect, Stage};
-use psiv_runtime::{CommandMenuView, MenuView, PartyStatus, Session};
+use psiv_frame::battle::stage::Stage;
+use psiv_runtime::Session;
 
 use super::Field;
 
@@ -86,79 +84,4 @@ impl Field {
     pub(crate) fn restore_field_after_battle_close(&mut self) {
         godot_print!("battle presentation ended");
     }
-}
-
-/// Machine-readable summary of the battle command surface, for the native
-/// input drivers (`PSIV_DEBUG_ROUTE=1`, `Field::debug_play_state`).
-pub(crate) fn battle_debug_menu(stage: &Stage, stage_children: Option<i32>) -> serde_json::Value {
-    let view = stage.view();
-    let message = view.map(|view| view.message.as_str()).unwrap_or("");
-    let finishing = view.is_some_and(|view| view.finishing);
-    let ready = view.is_some_and(|view| view.ready);
-    let cursor = view.map_or(0, |view| view.cursor);
-    let menu = view.and_then(|view| view.menu.as_ref()).and_then(menu_json);
-    serde_json::json!({
-        "ready": ready,
-        "finishing": finishing,
-        "message": message,
-        "cursor": cursor,
-        "menu": menu,
-        "enemies": stage.enemies()
-            .map(|enemy| {
-                let (attack, tint) = match enemy.effect {
-                    Some(Effect::Sheet) => (Some("sheet"), [255; 4]),
-                    Some(Effect::Flash(tint)) => (Some("flash"), tint),
-                    None => (None, [255; 4]),
-                };
-                serde_json::json!({
-                    "fighter": enemy.fighter.get(),
-                    "enemy_id": enemy.enemy_id,
-                    "attack": attack,
-                    "attack_elapsed": enemy.elapsed,
-                    "tint": tint,
-                    "children": stage_children,
-                })
-            }).collect::<Vec<_>>(),
-    })
-}
-
-fn menu_json(menu: &MenuView) -> Option<serde_json::Value> {
-    match menu {
-        MenuView::Top { .. } | MenuView::Macros { .. } | MenuView::VehicleSkills { .. } => None,
-        MenuView::Commands(commands) => Some(commands_json(commands)),
-    }
-}
-
-fn commands_json(view: &CommandMenuView) -> serde_json::Value {
-    serde_json::json!({
-        "title": view.title,
-        "rows": view.rows.iter().map(|row| serde_json::json!([row.label, row.enabled])).collect::<Vec<_>>(),
-        "cursor": view.cursor,
-        "page": format!("{:?}", view.page),
-        "actor": view.actor,
-        "character": view.character,
-        "party": part_json(&view.party),
-        "enemies": view.enemies,
-        "techniques": view.techniques.iter().map(|technique| serde_json::json!({
-            "id": technique.id, "name": technique.name, "cost": technique.cost,
-            "available": technique.available,
-        })).collect::<Vec<_>>(),
-        "skills": view.skills.iter().map(|skill| serde_json::json!({
-            "id": skill.id, "name": skill.name, "remaining": skill.remaining,
-            "available": skill.available,
-        })).collect::<Vec<_>>(),
-        "targets": view.targets,
-    })
-}
-
-fn part_json(party: &[PartyStatus]) -> Vec<serde_json::Value> {
-    party
-        .iter()
-        .map(|member| {
-            serde_json::json!({
-                "id": member.fighter, "name": member.name.as_ref(), "hp": member.hp,
-                "max_hp": member.max_hp, "tp": member.tp, "status": member.status,
-            })
-        })
-        .collect()
 }

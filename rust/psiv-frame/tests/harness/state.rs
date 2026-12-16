@@ -18,7 +18,7 @@ use psiv_data::capture::DebugState;
 use psiv_data::{FIELD_OBJECT_SYMBOLS, GameData};
 use psiv_frame::battle::setup::BattleSetup;
 use psiv_frame::harness::{
-    HarnessStepper, ShotSchedule, format_debug_state, visible_follower_count,
+    HarnessStepper, ShotSchedule, format_debug_state, observed_battle_menu, visible_follower_count,
 };
 use psiv_frame::presenter::PresentationState;
 
@@ -572,6 +572,23 @@ fn battle_state_dump_zeroes_followers_and_emits_roster_only_for_session_battles(
         )
         .expect("static fixture installs");
 
+    let stage = observed_battle_menu(&session, &presenter, Some(0)).expect("fixture stage");
+    assert_eq!(stage["cursor"], json!(0));
+    assert!(stage["menu"].is_null());
+    let draws = stage["enemies"].as_array().expect("stage actors");
+    assert!(!draws.is_empty());
+    assert_eq!(draws.len(), setup.enemies.len());
+    for (record, actor) in draws.iter().zip(&setup.enemies) {
+        assert_eq!(record["fighter"], json!(actor.fighter_id));
+        assert_eq!(record["enemy_id"], json!(actor.enemy_id));
+        assert_eq!(record["children"], json!(0));
+    }
+    assert!(observed_battle_menu(&solo_session, &presenter, Some(0)).is_none());
+    assert_eq!(
+        observed_battle_menu(&session, &presenter, Some(0)).unwrap(),
+        stage
+    );
+
     let fixture_report = parse_state_report(
         &format_debug_state(&session, &presenter, 1).expect("fixture battle report"),
     );
@@ -587,6 +604,7 @@ fn battle_state_dump_zeroes_followers_and_emits_roster_only_for_session_battles(
     let battle_sel = selectors_from(&[("PSIV_DEBUG_BATTLE", "0x0000")], &[]);
     let (battle_assets, mut battle_session, mut battle_presenter) =
         sandbox_host_at(&psiv_testkit::sandbox_pack(), &battle_sel, None);
+    assert!(observed_battle_menu(&battle_session, &battle_presenter, None).is_none());
     let mut stepper = HarnessStepper::new(battle_sel, ShotSchedule::Unset);
     for _ in 1..=30 {
         let _ = stepper.step(
@@ -631,6 +649,20 @@ fn battle_state_dump_zeroes_followers_and_emits_roster_only_for_session_battles(
     assert_eq!(hero["active"], json!(true));
     assert_eq!(hero["hp"], json!(45));
     assert_eq!(hero["tp"], json!(12));
+
+    let live = observed_battle_menu(&battle_session, &battle_presenter, None).unwrap();
+    let draws = live["enemies"].as_array().unwrap();
+    assert!(!draws.is_empty());
+    for draw in draws {
+        assert_eq!(draw.get("children"), Some(&serde_json::Value::Null));
+    }
+    let token = battle_presenter.begin_tick(Some(battle_session.activity()));
+    assert!(observed_battle_menu(&battle_session, &battle_presenter, None).is_none());
+    let frame = battle_session.frame(Pad::NEUTRAL);
+    assert!(observed_battle_menu(&battle_session, &battle_presenter, None).is_none());
+    let report = battle_presenter.observe_frame(token, &battle_session, frame, &battle_assets);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert!(observed_battle_menu(&battle_session, &battle_presenter, None).is_some());
 }
 
 #[test]
