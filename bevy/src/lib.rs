@@ -19,7 +19,7 @@
 //! - [`tape`]: CPU-only scheduled Bevy tape replay host over
 //!   `PsivSessionResource`, `step_session_system`, `KeyboardEdgeFeeder`,
 //!   `keymap`, `HarnessStepper`, and `TapeSequencer`.
-//! - [`windowed`]: opt-in windowed synthetic-sandbox-only Bevy 0.20.1 host over
+//! - [`windowed`]: opt-in Bevy window for the sandbox or a local runtime pack over
 //!   the same `PsivSessionResource`, `LivePlanes`, `HostUpdateSet`, and
 //!   `step_session_system`.
 

@@ -108,6 +108,9 @@ pub struct Section {
 /// `psiv-data` reads.
 pub use psiv_data::PACK_FORMAT_VERSION;
 
+/// Generator name recorded by the US retail extractor.
+pub const RETAIL_GENERATOR: &str = "psiv-pack";
+
 /// The manifest, written once every section has finished.
 pub use psiv_data::MANIFEST_NAME;
 
@@ -396,7 +399,7 @@ pub fn write_manifest(rom: &Rom, root: &Path, parts: json::Json) -> Result<(), P
     let mut manifest = json::Json::object()
         .with("format_version", PACK_FORMAT_VERSION)
         // Identify `psiv-pack` as the generator in the v4 manifest.
-        .with("generator", "psiv-pack")
+        .with("generator", RETAIL_GENERATOR)
         .with(
             "rom",
             json::Json::object()

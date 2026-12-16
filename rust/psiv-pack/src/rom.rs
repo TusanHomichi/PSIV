@@ -16,6 +16,9 @@ use crate::maps::{ExtractedMaps, extract_maps};
 use crate::png::hex;
 use crate::sprites::objects::{FieldObjectRoutine, scan_field_objects};
 
+/// Exact length of the unheadered US retail image in bytes.
+pub const RETAIL_ROM_BYTES: u64 = 3_145_728;
+
 /// SHA-256 of the US retail image (matching retired `psiv_tools.core`).
 pub const EXPECTED_SHA256: &str =
     "511f35cc11f88316f8b8940e28ab298bd75a4da193672a80172884d6eb913b6a";
