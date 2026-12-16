@@ -1,7 +1,11 @@
 //! Native Bevy checks must follow the local crates that the separate
 //! workspace actually resolves, including transitive path dependencies.
 
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
 
 use serde::Deserialize;
 use yaml_rust2::{Yaml, YamlLoader};
@@ -77,11 +81,27 @@ fn native_bevy_checks_run_on_both_desktops_for_every_local_package() {
     let workspace: toml::Table = toml::from_str(&read("rust/Cargo.toml")).unwrap();
     let manifest: toml::Table = toml::from_str(&read("bevy/Cargo.toml")).unwrap();
     let preview = manifest["package"]["name"].as_str().unwrap();
+    // A member used only by the standalone preview need not have an
+    // entry under workspace.dependencies. Resolve it by its package name.
+    let members = workspace["workspace"]["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|member| {
+            let path = member.as_str().unwrap();
+            let manifest: toml::Table =
+                toml::from_str(&read(&format!("rust/{path}/Cargo.toml"))).unwrap();
+            (
+                manifest["package"]["name"].as_str().unwrap().to_owned(),
+                path,
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
     for package in lock.package {
         if package.source.is_none() && package.name != preview {
-            let path = workspace["workspace"]["dependencies"][&package.name]["path"]
-                .as_str()
-                .expect("local Rust workspace member");
+            let path = members
+                .get(&package.name)
+                .unwrap_or_else(|| panic!("missing local Rust workspace member {}", package.name));
             let trigger = format!("rust/{path}/**");
             assert!(
                 paths.contains(trigger.as_str()),

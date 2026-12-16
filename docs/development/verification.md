@@ -201,10 +201,12 @@ hosted CI also runs its portability tests (the atomic swap and the text-file
 census) on Windows and macOS (`.github/workflows/platforms.yml`), since players
 build the pack there. Changes to the Bevy preview or its local dependencies
 run the preview workspace's ROM-free tests on those two systems
-(`.github/workflows/bevy-platforms.yml`). These include sandbox tape replay,
-fresh-process loading and the sound driver's sample clock across audio buffer
-boundaries. The sound test uses a synthetic tone and needs no audio device. GPU and window checks still run on Linux with
-lavapipe and Xvfb. The release workflow (`.github/workflows/release.yml`)
+(`.github/workflows/bevy-platforms.yml`). The sandbox replay test loads a
+checkpoint in a fresh process, takes one step and compares the resulting
+slot byte for byte with the campaign replay of the same inputs. The sound
+test checks the driver's sample clock across audio buffer boundaries using
+a synthetic tone and needs no audio device. GPU and window checks also run
+on Linux with lavapipe and Xvfb. The release workflow (`.github/workflows/release.yml`)
 builds and first-run smoke-tests release archives on Linux, Windows, and macOS
 ([#117](https://github.com/TusanHomichi/PSIV/issues/117)). Hosted CI also holds
 each pull request to the house rules a machine can read, its title and body

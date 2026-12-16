@@ -366,6 +366,30 @@ fn replay_persists_observation_checkpoint_and_save_backed_continuation() {
         })
         .expect("continue report satisfies portable pass contract");
     assert!(cont_report.source_save_verified());
+
+    // Replay the same save and pads independently of the Bevy stepper.
+    // Compare the entire final slot, including state absent from the cell
+    // observation, and make sure the unmodified checkpoint still verifies.
+    let mut snapshot = None;
+    let replay = psiv_campaign::replay::replay_observing(
+        &pack,
+        &cont_tape,
+        Some(&expected_cp_path),
+        |frame, session| {
+            if frame == cont_tape.pads.len() {
+                snapshot = Some(session.snapshot_sram_bytes().unwrap());
+            }
+        },
+    )
+    .expect("campaign replay accepts the Bevy checkpoint");
+    assert_eq!(Some(replay.frames), cont_report.frames_consumed);
+    assert!(replay.faults.is_empty(), "{:?}", replay.faults);
+    assert_eq!(
+        fs::read(cont.out.join("slot_1.snapshot.sram")).unwrap(),
+        snapshot.expect("campaign replay reached the final frame"),
+        "Bevy and the campaign must produce the same save after CONTINUE",
+    );
+
     let persisted_cont_obs = &cont_report.observations.as_ref().unwrap()[0];
     assert_eq!(
         persisted_cont_obs.state.get("map").and_then(Value::as_u64),
