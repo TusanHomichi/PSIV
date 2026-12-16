@@ -7,6 +7,25 @@ use psiv_testkit::scratch_dir;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 
+#[test]
+fn first_reservation_resolves_the_same_lock_through_a_dangling_alias() {
+    use std::os::unix::fs::symlink;
+
+    let dir = scratch_dir("new-lock-alias");
+    let base = dir.path().canonicalize().unwrap();
+    let target = base.join("shared.lock");
+    let alias = base.join("nested/alias.lock");
+    fs::create_dir(base.join("nested")).unwrap();
+    symlink(Path::new("..").join("other.lock"), &alias).unwrap();
+    symlink(&target, base.join("other.lock")).unwrap();
+    assert_eq!(resolved(&alias).unwrap(), target);
+    assert!(!target.exists(), "resolution must stay read-only");
+    File::create_new(&target).unwrap();
+    assert_eq!(resolved(&alias).unwrap(), target);
+    symlink("cycle", base.join("cycle")).unwrap();
+    assert!(resolved(&base.join("cycle")).is_err());
+}
+
 fn real_dev_ino(path: &Path) -> (DeviceId, u64) {
     let meta = fs::metadata(path).unwrap();
     (DeviceId::from_raw_dev(meta.dev()), meta.ino())

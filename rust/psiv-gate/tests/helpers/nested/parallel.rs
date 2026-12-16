@@ -66,7 +66,11 @@ fn siblings(root: &Path) {
     let mut release = File::options().read(true).write(true).open(fifo).unwrap();
     let lock = env::var_os("PSIV_HEAVY_LOCK").unwrap();
     std::os::unix::fs::symlink(&lock, root.join("alias.lock")).unwrap();
-    let mut first = client(root, "first", false);
+    // Independent lanes can start through a dangling alias. Once the first
+    // helper creates the heavy lock, later lookups resolve the real file.
+    let first_alias = env::var_os("PSIV_HEAVY_LOCK_HELD").is_none();
+    assert_eq!(Path::new(&lock).exists(), !first_alias);
+    let mut first = client(root, "first", first_alias);
     until(&mut first, "first clean", || root.join("clean").exists());
     let cancelled = waiter(root, "cancelled peer");
     let pid = cancelled.child.as_ref().unwrap().id();
