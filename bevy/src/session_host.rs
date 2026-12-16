@@ -24,16 +24,14 @@ mod offscreen;
 mod tests;
 
 pub use offscreen::PsivPreviewHost;
+pub(crate) use offscreen::display_app;
 
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 use bevy::prelude::*;
-use kit_bevy_host::{
-    HeadlessConfig, clear_rgba8_image, configure_headless_app, gpu_image_ready,
-    upload_rgb24_to_rgba8_image,
-};
+use kit_bevy_host::{clear_rgba8_image, gpu_image_ready, upload_rgb24_to_rgba8_image};
 use psiv_data::{BattleFiles, GameData, PackOverlay};
 use psiv_frame::animation::FieldAnimation;
 use psiv_frame::battle::art::Pictures as BattlePictures;
@@ -972,31 +970,4 @@ pub(crate) fn install_session_schedules(app: &mut App, display_path: DisplayPath
             );
         }
     }
-}
-
-/// Install the same cameras, sprites, and textures for keyboard and scheduled
-/// input. The caller owns clock advancement and the timing of uploads.
-pub(crate) fn display_app(
-    resource: PsivSessionResource,
-    display_path: DisplayPath,
-) -> Result<App, String> {
-    display_app_with_adapter(
-        resource,
-        display_path,
-        kit_bevy_host::AdapterPolicy::SoftwareVulkan,
-    )
-}
-
-fn display_app_with_adapter(
-    resource: PsivSessionResource,
-    display_path: DisplayPath,
-    adapter: kit_bevy_host::AdapterPolicy,
-) -> Result<App, String> {
-    build_display_app(resource, display_path, |app, width, height| {
-        let config = HeadlessConfig {
-            adapter,
-            ..HeadlessConfig::software_vulkan(width, height)
-        };
-        configure_headless_app(app, config).map_err(|e| e.to_string())
-    })
 }

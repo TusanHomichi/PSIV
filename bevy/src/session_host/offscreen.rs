@@ -7,7 +7,32 @@ use crate::live_planes::{
     LivePlanesSnapshot, live_plane_textures_are_clear, prepare_live_planes_driver,
     snapshot_live_planes, sync_live_planes_in_world,
 };
-use kit_bevy_host::{AdapterPolicy, AdapterReceipt, OffscreenDriver};
+use kit_bevy_host::{
+    AdapterPolicy, AdapterReceipt, HeadlessConfig, OffscreenDriver, configure_headless_app,
+};
+
+/// Install the same cameras, sprites, and textures for keyboard and scheduled
+/// input. The caller owns clock advancement and the timing of uploads.
+pub(crate) fn display_app(
+    resource: PsivSessionResource,
+    display_path: DisplayPath,
+) -> Result<App, String> {
+    display_app_with_adapter(resource, display_path, AdapterPolicy::SoftwareVulkan)
+}
+
+fn display_app_with_adapter(
+    resource: PsivSessionResource,
+    display_path: DisplayPath,
+    adapter: AdapterPolicy,
+) -> Result<App, String> {
+    build_display_app(resource, display_path, |app, width, height| {
+        let config = HeadlessConfig {
+            adapter,
+            ..HeadlessConfig::software_vulkan(width, height)
+        };
+        configure_headless_app(app, config).map_err(|e| e.to_string())
+    })
+}
 
 /// Standalone headless Bevy 0.20.1 host driving one isolated PSIV `Session`.
 pub struct PsivPreviewHost {
