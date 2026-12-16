@@ -17,8 +17,8 @@ use crate::certification::orchestrate::reap_descendants;
 use crate::certification::provenance::quarantine_report;
 use crate::driver::interruption_reason;
 use crate::ending_shared::{Ending, Frame};
-use crate::run_root::sha256_file;
-use crate::tape::evidence::{PackFingerprint, pack_fingerprint};
+use crate::scan::Scan;
+use crate::tape::evidence::PackFingerprint;
 
 #[derive(Debug, Clone)]
 pub(super) struct BevyHost {
@@ -43,6 +43,7 @@ impl BevyHost {
 /// comparison helpers run in between and can also create or change files.
 pub(super) struct BevyLaunch<'a> {
     host: &'a BevyHost,
+    scan: Scan<'a>,
     program_sha: String,
     pack: PackFingerprint,
     claim: ReceiptClaim,
@@ -51,6 +52,15 @@ pub(super) struct BevyLaunch<'a> {
 
 fn fail(error: impl std::fmt::Display) -> EndingError {
     EndingError::Runtime(error.to_string())
+}
+
+// A stopped read is an interrupted run, not a drift or corrupt-file verdict.
+fn scanned<T, E: std::fmt::Display>(
+    scan: Scan<'_>,
+    result: Result<T, E>,
+) -> Result<T, EndingError> {
+    scan.check().map_err(EndingError::Interrupted)?;
+    result.map_err(fail)
 }
 
 impl Drop for BevyLaunch<'_> {
@@ -62,13 +72,18 @@ impl Drop for BevyLaunch<'_> {
 }
 
 impl<'a> BevyLaunch<'a> {
-    pub(super) fn prepare(host: &'a BevyHost, dir: &Path) -> Result<Self, EndingError> {
-        let program_sha = sha256_file(&host.program).map_err(fail)?;
-        let pack = pack_fingerprint(&host.pack).map_err(fail)?;
+    pub(super) fn prepare(
+        host: &'a BevyHost,
+        dir: &Path,
+        scan: Scan<'a>,
+    ) -> Result<Self, EndingError> {
+        let program_sha = scanned(scan, scan.sha256_file(&host.program))?;
+        let pack = scanned(scan, scan.pack_fingerprint(&host.pack))?;
         let dir = bevy::receipt_directory(dir, &host.pack).map_err(fail)?;
         let claim = ReceiptClaim::acquire(&dir).map_err(fail)?;
         Ok(Self {
             host,
+            scan,
             program_sha,
             pack,
             claim,
@@ -87,8 +102,8 @@ impl<'a> BevyLaunch<'a> {
                 )));
             }
         }
-        if sha256_file(&self.host.program).map_err(fail)? != self.program_sha
-            || pack_fingerprint(&self.host.pack).map_err(fail)? != self.pack
+        if scanned(self.scan, self.scan.sha256_file(&self.host.program))? != self.program_sha
+            || scanned(self.scan, self.scan.pack_fingerprint(&self.host.pack))? != self.pack
         {
             return Err(fail(
                 "Bevy host or runtime pack changed during ending verification",
@@ -147,13 +162,13 @@ impl<'a> BevyLaunch<'a> {
         }
         config.check_exit(&exec.map_err(fail)?, &log)?;
         self.check()?;
-        let artifacts = Artifacts::read(ending, dir, &saves_handle)?;
+        let artifacts = Artifacts::read(ending, dir, &saves_handle, self.scan)?;
         let provenance = json!({
             "host": self.host.program,
             "host_sha256": self.program_sha,
             "runtime_pack": self.host.pack,
             "pack_manifest_sha256": self.pack.manifest_sha256,
-            "pack_files_sha256": crate::sha256(&serde_json::to_vec(&self.pack.entries).map_err(fail)?),
+            "pack_files_sha256": scanned(self.scan, self.scan.sha256_bytes(&serde_json::to_vec(&self.pack.entries).map_err(fail)?))?,
             "adapter": artifacts.host.adapter,
             "path": artifacts.host.path,
             "readbacks": artifacts.host.readbacks,
@@ -186,6 +201,7 @@ impl Artifacts {
         ending: &Ending<'_, P>,
         dir: &Path,
         saves_handle: &Handle,
+        scan: Scan<'_>,
     ) -> Result<Self, EndingError> {
         let saves = dir.join("saves");
         let meta = fs::symlink_metadata(&saves).map_err(fail)?;
@@ -203,11 +219,12 @@ impl Artifacts {
             return Err(fail("ending save directory changed during capture"));
         }
         let state = dir.join("captures.json");
-        let receipt = crate::run_root::read_artifact(&dir.join("bevy.json"), "Bevy ending receipt")
-            .map_err(fail)?;
-        let captures =
-            crate::run_root::read_artifact(&state, "ending observations").map_err(fail)?;
-        let host = bevy::read_host_receipt(&receipt).map_err(fail)?;
+        let receipt = scanned(
+            scan,
+            scan.read_artifact(&dir.join("bevy.json"), "Bevy ending receipt"),
+        )?;
+        let captures = scanned(scan, scan.read_artifact(&state, "ending observations"))?;
+        let host = scanned(scan, bevy::read_host_receipt(&receipt, scan))?;
         let rows: Value = kit_diag::from_str(std::str::from_utf8(&captures).map_err(fail)?)
             .map_err(|error| fail(error.message))?;
         ending.check_viewport(&rows, [320, 224]).map_err(fail)?;
@@ -233,14 +250,16 @@ impl Artifacts {
                     capture.tick
                 )));
             }
-            digests
-                .push(bevy::checked_shot(&shot, &capture.rgb_sha256, capture.tick).map_err(fail)?);
+            digests.push(scanned(
+                scan,
+                bevy::checked_shot(&shot, &capture.rgb_sha256, capture.tick, scan),
+            )?);
         }
         Ok(Self {
             host,
             rows,
-            receipt_sha: crate::sha256(&receipt),
-            captures_sha: crate::sha256(&captures),
+            receipt_sha: scanned(scan, scan.sha256_bytes(&receipt))?,
+            captures_sha: scanned(scan, scan.sha256_bytes(&captures))?,
             digests,
         })
     }
@@ -263,7 +282,12 @@ impl LiveEvidence<'_> {
         compared: &[String],
     ) -> Result<(), EndingError> {
         self.launch.check()?;
-        let current = Artifacts::read(ending, self.launch.claim.path(), &self.saves_handle)?;
+        let current = Artifacts::read(
+            ending,
+            self.launch.claim.path(),
+            &self.saves_handle,
+            self.launch.scan,
+        )?;
         if current.receipt_sha != self.receipt_sha
             || current.captures_sha != self.captures_sha
             || current.digests != self.digests

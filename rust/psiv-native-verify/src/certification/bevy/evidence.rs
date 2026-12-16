@@ -8,6 +8,7 @@ use std::{
 };
 
 use crate::run_root::read_artifact;
+use crate::scan::Scan;
 use psiv_data::capture::DebugState;
 
 use super::{
@@ -279,7 +280,7 @@ pub fn validate_bevy_host_receipt(
     // Each digest contributes exactly 64 ASCII bytes. The first binds the
     // requested paths, ticks and presence of each state to the remaining list.
     let mut digests = crate::sha256(&body);
-    let parsed = read_host_receipt(&body)?;
+    let parsed = read_host_receipt(&body, Scan::Complete)?;
     if parsed.captures.len() != entries.len() {
         return Err(format!(
             "Bevy host receipt captures count {} != scheduled {}",
@@ -306,7 +307,12 @@ pub fn validate_bevy_host_receipt(
             digests.push_str(hash);
             expected.state.clone()
         });
-        let shot_file_sha256 = checked_shot(&expected.shot, &actual.rgb_sha256, expected.tick)?;
+        let shot_file_sha256 = checked_shot(
+            &expected.shot,
+            &actual.rgb_sha256,
+            expected.tick,
+            Scan::Complete,
+        )?;
         if let Some((previous_rgb, previous_state)) = by_tick.insert(
             expected.tick,
             (actual.rgb_sha256.clone(), state_hash.clone()),
@@ -349,8 +355,9 @@ pub fn validate_bevy_host_receipt(
 }
 
 /// The scheduled and phase-driven hosts use identical adapter and PNG contracts.
-pub(crate) fn read_host_receipt(body: &[u8]) -> Result<BevyHostReceipt, String> {
-    let parsed: BevyHostReceipt = serde_json::from_slice(body)
+pub(crate) fn read_host_receipt(body: &[u8], scan: Scan<'_>) -> Result<BevyHostReceipt, String> {
+    let parsed: BevyHostReceipt = scan
+        .json(body)
         .map_err(|error| format!("invalid Bevy host receipt JSON: {error}"))?;
     if parsed.source_save.is_some() {
         return Err("Bevy certification and ending capture cannot start from a source save".to_owned());
@@ -365,16 +372,21 @@ pub(crate) fn read_host_receipt(body: &[u8]) -> Result<BevyHostReceipt, String> 
     Ok(parsed)
 }
 
-pub(crate) fn checked_shot(path: &Path, rgb_sha256: &str, tick: u64) -> Result<String, String> {
+pub(crate) fn checked_shot(
+    path: &Path,
+    rgb_sha256: &str,
+    tick: u64,
+    scan: Scan<'_>,
+) -> Result<String, String> {
     validate_sha256_hex(rgb_sha256)?;
-    let bytes = read_artifact(path, "capture shot artifact")?;
+    let bytes = scan.read_artifact(path, "capture shot artifact")?;
     let pixels = native_pixels(&bytes, path)?;
     if crate::sha256(&pixels) != rgb_sha256 {
         return Err(format!(
             "capture shot RGB24 hash disagrees with receipt at tick {tick}"
         ));
     }
-    Ok(crate::sha256(&bytes))
+    scan.sha256_bytes(&bytes)
 }
 
 fn native_pixels(bytes: &[u8], path: &Path) -> Result<Vec<u8>, String> {

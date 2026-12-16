@@ -391,7 +391,11 @@ pub fn run_ending_with_plan<P: Frame>(
             executable,
             &abs_receipt,
         )?)),
-        EndingHost::Bevy(host) => Launch::Bevy(Box::new(BevyLaunch::prepare(host, &abs_receipt)?)),
+        EndingHost::Bevy(host) => Launch::Bevy(Box::new(BevyLaunch::prepare(
+            host,
+            &abs_receipt,
+            crate::scan::Scan::UntilStop(config.cancel.as_deref()),
+        )?)),
     };
     let started = Instant::now();
 
