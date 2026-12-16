@@ -25,6 +25,7 @@ keeps one by its cgroup.
 """
 import json
 import os
+import select
 import shutil
 import subprocess
 import sys
@@ -34,7 +35,6 @@ import unittest
 from pathlib import Path
 
 from tests import scratch_git
-from tests.test_heavy_lock import read_until
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -415,6 +415,22 @@ sys.exit(0 if not members() else 1)
 def git(cwd, *args):
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True,
                           text=True).stdout.strip()
+
+
+def read_until(stream, needle, timeout=30):
+    """Read an unbuffered pipe through `needle`, failing on EOF or timeout."""
+    deadline = time.monotonic() + timeout
+    seen = b""
+    while needle.encode() not in seen:
+        remaining = deadline - time.monotonic()
+        ready, _, _ = select.select([stream], [], [], max(remaining, 0))
+        if not ready:
+            raise AssertionError(f"{needle!r} did not arrive in {timeout} s; got {seen!r}")
+        chunk = os.read(stream.fileno(), 4096)
+        if not chunk:
+            raise AssertionError(f"{needle!r} never arrived before EOF; got {seen!r}")
+        seen += chunk
+    return seen.decode()
 
 
 class ScratchRepo(unittest.TestCase):

@@ -35,6 +35,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests import scratch_git
+from tests.pr_gate_support import read_until
 from tools import heavy_lock as heavy_lock_module
 from tools.gate_binary import GATE_BINARY_ENV, gate_binary
 from tools.heavy_lock import (EXIT_HELD_BY_PARENT, GODOT_SLOTS_ENV, HEAVY_LOCK_ENV, HELD_CLASS_ENV,
@@ -539,23 +540,6 @@ from heavy_lock import hold_heavy_lock
 with hold_heavy_lock(sys.argv[1], lock_class=sys.argv[2]) as hold:
     print(hold.lock_class, hold.slots, hold.nested, flush=True)
 """
-
-
-def read_until(stream, needle, timeout=TIMEOUT):
-    """Bytes from an unbuffered pipe up to and including `needle`, as text;
-    fails rather than hangs when `needle` does not come within `timeout`."""
-    deadline = time.monotonic() + timeout
-    seen = b""
-    while needle.encode() not in seen:
-        remaining = deadline - time.monotonic()
-        ready, _, _ = select.select([stream], [], [], max(remaining, 0))
-        if not ready:
-            raise AssertionError(f"{needle!r} did not arrive in {timeout} s; got {seen!r}")
-        chunk = os.read(stream.fileno(), 4096)
-        if not chunk:
-            raise AssertionError(f"{needle!r} never arrived before EOF; got {seen!r}")
-        seen += chunk
-    return seen.decode()
 
 
 def with_class(flags):

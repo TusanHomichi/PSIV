@@ -15,19 +15,18 @@ import json
 import os
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests import scratch_git
 from tools.gate import EXIT_UNEQUIPPED
-from tools.gate_binary import GATE_BINARY_ENV, gate_binary
-from tools.heavy_lock import (HEAVY_LOCK_ENV, HELD_CLASS_ENV, HELD_ENV, HELD_SLOTS_ENV,
-                              PRIORITY_ENV, RUNNER_WAIT_ENV, gate_lock_path, heavy_lock_path,
-                              hold_heavy_lock)
+from tools.gate_binary import GATE_BINARY_ENV, gate_binary, run_gate_command
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GATE_SCRIPT = REPO_ROOT / "tools" / "gate.py"
@@ -55,8 +54,8 @@ time.sleep(60)
 """
 
 STRIPPED_ENV_KEYS = (
-    HEAVY_LOCK_ENV, HELD_ENV, HELD_CLASS_ENV, HELD_SLOTS_ENV, PRIORITY_ENV,
-    RUNNER_WAIT_ENV, "PSIV_GATE_RECEIPT", "PSIV_GODOT_SLOTS", "PSIV_LOCK_UNITS",
+    "PSIV_HEAVY_LOCK", "PSIV_HEAVY_LOCK_HELD", "PSIV_HEAVY_LOCK_CLASS",
+    "PSIV_HEAVY_LOCK_SLOTS", "PSIV_LOCK_PRIORITY", "PROJ_WAIT_DIR", "PSIV_GATE_RECEIPT", "PSIV_GODOT_SLOTS", "PSIV_LOCK_UNITS",
     GATE_BINARY_ENV,
 )
 
@@ -66,6 +65,18 @@ def clean_gate_env(**overrides):
     env[GATE_BINARY_ENV] = os.fspath(gate_binary())
     env.update(overrides)
     return env
+
+
+def lock_path(root, *, gate=False):
+    """Ask the public runner for the lock in this fixture's checkout."""
+    env = clean_gate_env()
+    args = [env[GATE_BINARY_ENV], "lock"]
+    if gate:
+        args.append("--gate")
+    raw = subprocess.check_output(args, cwd=root, env=env, timeout=15)
+    if not raw.endswith(b"\n") or raw.count(b"\n") != 1 or len(raw) == 1 or b"\0" in raw:
+        raise AssertionError(f"invalid lock path {raw!r}")
+    return Path(os.fsdecode(raw[:-1]))
 
 
 def make_throwaway_launcher_tree(base: Path, *, with_manifest: bool = True) -> Path:
@@ -366,7 +377,7 @@ if sys.argv[1] == os.environ.get("FAIL_SUB"):
 
     def test_full_and_fast_runs_hold_both_locks_export_markers_and_write_receipts(self):
         expected_bin = str(gate_binary().resolve())
-        expected_heavy = str(heavy_lock_path(self.root).resolve())
+        expected_heavy = str(lock_path(self.root).resolve())
         for args, tier in (([], "full"), (["--fast"], "fast")):
             with self.subTest(tier=tier):
                 receipt_rel = f"build/receipt-{tier}"
@@ -394,7 +405,7 @@ if sys.argv[1] == os.environ.get("FAIL_SUB"):
                     self.assertEqual(rec["jobs"], str(receipt["cargo_build_jobs"]))
                     self.assertEqual(rec["threads"], str(receipt["rust_test_threads"]))
                     self.assertGreaterEqual(int(rec["slots"]), 1)
-                for path in (gate_lock_path(self.root), heavy_lock_path(self.root)):
+                for path in (lock_path(self.root, gate=True), lock_path(self.root)):
                     with path.open("a") as lock:
                         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
@@ -407,7 +418,7 @@ if sys.argv[1] == os.environ.get("FAIL_SUB"):
         self.assertEqual(json.loads((self.root / "build/failed/receipt.json").read_text())["exit_code"], 1)
 
     def test_busy_gate_lock_refuses_without_wait_and_proceeds_with_wait(self):
-        lock_file = gate_lock_path(self.root)
+        lock_file = lock_path(self.root, gate=True)
         lock_file.parent.mkdir(parents=True, exist_ok=True)
         holder = subprocess.Popen([sys.executable, "-c", HEAVY_HOLDER, str(lock_file)],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -443,7 +454,7 @@ if sys.argv[1] == os.environ.get("FAIL_SUB"):
         self.assertEqual(list(waits.iterdir()), [])
 
     def test_marker_controls_refuse_invalid_nesting_and_accept_exclusive_ancestor(self):
-        heavy = heavy_lock_path(self.root)
+        heavy = lock_path(self.root)
         heavy.parent.mkdir(parents=True, exist_ok=True)
         canonical_heavy = str(heavy.parent.resolve() / heavy.name)
 
@@ -452,7 +463,7 @@ if sys.argv[1] == os.environ.get("FAIL_SUB"):
             [sys.executable, str(GATE_SCRIPT), "--fast"],
             cwd=self.root, env=self.gate_env(
                 PSIV_GATE_RECEIPT="build/nested-build",
-                **{HELD_ENV: canonical_heavy, HELD_CLASS_ENV: "build"},
+                PSIV_HEAVY_LOCK_HELD=canonical_heavy, PSIV_HEAVY_LOCK_CLASS="build",
             ),
             capture_output=True, text=True, timeout=15,
         )
@@ -465,7 +476,7 @@ if sys.argv[1] == os.environ.get("FAIL_SUB"):
             [sys.executable, str(GATE_SCRIPT), "--fast"],
             cwd=self.root, env=self.gate_env(
                 PSIV_GATE_RECEIPT="build/forged",
-                **{HELD_ENV: canonical_heavy, HELD_CLASS_ENV: "exclusive"},
+                PSIV_HEAVY_LOCK_HELD=canonical_heavy, PSIV_HEAVY_LOCK_CLASS="exclusive",
             ),
             capture_output=True, text=True, timeout=15,
         )
@@ -486,20 +497,138 @@ if sys.argv[1] == os.environ.get("FAIL_SUB"):
         self.assertIn(str(os.getpid()), raw.stderr)
         self.assertFalse((self.root / "build/raw").exists())
 
-        # 4. Real exclusive ancestor via hold_heavy_lock succeeds and keeps parent lock held.
+        # 4. The nested launcher releases the gate lock, leaving its
+        # exclusive ancestor in sole possession of the heavy lock.
         child_env = self.gate_env(PSIV_GATE_RECEIPT="build/nested-ok")
-        with hold_heavy_lock(heavy, environ=child_env):
-            ok = subprocess.run(
-                [sys.executable, str(GATE_SCRIPT), "--fast", "--wait"],
-                cwd=self.root, env=child_env,
-                capture_output=True, text=True, timeout=30,
-            )
-            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
-            self.assertTrue((self.root / "build/nested-ok/receipt.json").is_file())
-            with heavy.open("a") as probe, self.assertRaises(BlockingIOError):
-                fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            with gate_lock_path(self.root).open("a") as probe:
-                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        gate_lock = lock_path(self.root, gate=True)
+        probe = """
+import fcntl, subprocess, sys
+launcher, heavy, gate = sys.argv[1:]
+subprocess.run([sys.executable, launcher, "--fast", "--wait"], check=True, timeout=30)
+with open(heavy, "r") as lock:
+    try:
+        fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        pass
+    else:
+        raise AssertionError("nested gate released the outer reservation")
+with open(gate, "r") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+"""
+        ok = run_gate_command(
+            [child_env[GATE_BINARY_ENV], "lock", "run", "--class", "exclusive", "--",
+             sys.executable, "-c", probe, GATE_SCRIPT, heavy, gate_lock],
+            cwd=self.root, env=child_env, timeout=45,
+        )
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        self.assertTrue((self.root / "build/nested-ok/receipt.json").is_file())
+        with heavy.open("r") as released:
+            fcntl.flock(released, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_timeout_lets_the_public_runner_reap_before_releasing(self):
+        env = self.gate_env()
+        heavy = lock_path(self.root)
+        pids = []
+        interrupted = []
+
+        class CallerStop(BaseException):
+            pass
+
+        class TimeoutAtReadiness(subprocess.Popen):
+            def communicate(self, *args, **kwargs):
+                if not pids and kwargs.get("timeout") == 30:
+                    if not select.select([self.stdout], [], [], 15)[0]:
+                        raise AssertionError("reserved command never started")
+                    pids.append(int(self.stdout.readline()))
+                    if first_stop:
+                        raise CallerStop("original stop")
+                    raise subprocess.TimeoutExpired(self.args, 30)
+                if len(interrupted) < stops:
+                    interrupted.append(kwargs["timeout"])
+                    raise CallerStop(f"stop {len(interrupted)} during shutdown")
+                return super().communicate(*args, **kwargs)
+
+        script = "import os, signal; print(os.getpid(), flush=True); signal.pause()"
+        with mock.patch("tools.gate_binary.subprocess.Popen", TimeoutAtReadiness):
+            for stops, first_stop in [(0, False), (1, False), (3, False), (3, True)]:
+                with self.subTest(interrupts_during_grace=stops, first_stop=first_stop):
+                    interrupted.clear()
+                    pids.clear()
+                    try:
+                        expected = CallerStop if stops else subprocess.TimeoutExpired
+                        with self.assertRaises(expected) as raised:
+                            run_gate_command(
+                                [env[GATE_BINARY_ENV], "lock", "run", "--class", "exclusive", "--",
+                                 sys.executable, "-c", script],
+                                cwd=self.root, env=env, timeout=30,
+                            )
+                        self.assertEqual(len(interrupted), stops)
+                        if stops:
+                            self.assertEqual(str(raised.exception), "original stop" if first_stop
+                                             else "stop 1 during shutdown")
+                            self.assertEqual(interrupted, sorted(interrupted, reverse=True))
+                        self.assertEqual(len(pids), 1)
+                        with self.assertRaises(ProcessLookupError):
+                            os.kill(pids[0], 0)
+                        pids.clear()
+                        with heavy.open("r") as released:
+                            fcntl.flock(released, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    finally:
+                        for pid in pids:
+                            try:
+                                os.kill(pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+
+    def test_forced_reap_finishes_despite_interruptions_and_keeps_first_stop(self):
+        initial = KeyboardInterrupt("initial stop")
+        for operation in ("kill", "wait"):
+            with self.subTest(operation=operation):
+                child = mock.Mock(pid=111, returncode=None)
+                child.communicate.side_effect = [initial, subprocess.TimeoutExpired([], 10)]
+                interrupts = [SystemExit("interrupted cleanup"), None]
+                with mock.patch("tools.gate_binary.subprocess.Popen", return_value=child), \
+                     mock.patch("tools.gate_binary.os.killpg") as kill:
+                    if operation == "kill":
+                        kill.side_effect = interrupts
+                    else:
+                        child.wait.side_effect = interrupts
+                    with self.assertRaises(KeyboardInterrupt) as caught:
+                        run_gate_command(["unused"])
+                    self.assertIs(caught.exception, initial)
+                    self.assertEqual(kill.call_count, 2 if operation == "kill" else 1)
+                    self.assertEqual(child.wait.call_count, 2 if operation == "wait" else 1)
+                    self.assertGreater(child.wait.call_args.kwargs["timeout"], 0)
+                    child.stdout.close.assert_called()
+                    child.stderr.close.assert_called()
+
+    def test_forced_reap_timeout_keeps_first_stop(self):
+        """A wait timeout or exhausted forced-reap budget must not replace the
+        first interruption (initial or during cleanup) with TimeoutExpired."""
+        initial = KeyboardInterrupt("initial stop")
+        cleanup = SystemExit("cleanup stop")
+        cases = [
+            ("initial_wait_timeout", initial, initial, [subprocess.TimeoutExpired([], 5)], [0.0, 0.0, 0.0, 0.0]),
+            ("cleanup_wait_timeout", subprocess.TimeoutExpired([], 1), cleanup, [cleanup, subprocess.TimeoutExpired([], 5)], [0.0, 0.0, 0.0, 0.0, 0.0]),
+            ("initial_budget_exhausted", initial, initial, [SystemExit("late")], [0.0, 0.0, 0.0, 1.0, 6.0]),
+            ("timeout_without_stop", subprocess.TimeoutExpired([], 1), subprocess.TimeoutExpired, [subprocess.TimeoutExpired([], 5)], [0.0, 0.0, 0.0, 0.0]),
+        ]
+        for label, first, expected, wait_effects, clock in cases:
+            with self.subTest(case=label):
+                child = mock.Mock(pid=111, args=["unused"], returncode=None)
+                child.communicate.side_effect = [first, subprocess.TimeoutExpired([], 10)]
+                child.wait.side_effect = wait_effects
+                ticks = iter(clock)
+                with mock.patch("tools.gate_binary.subprocess.Popen", return_value=child), \
+                     mock.patch("tools.gate_binary.os.killpg"), \
+                     mock.patch("tools.gate_binary.time.monotonic", side_effect=lambda: next(ticks)):
+                    if isinstance(expected, type):
+                        with self.assertRaises(expected):
+                            run_gate_command(["unused"])
+                    else:
+                        with self.assertRaises(type(expected)) as caught:
+                            run_gate_command(["unused"])
+                        self.assertIs(caught.exception, expected)
 
     def test_a_loaded_extension_does_not_refuse_the_gate(self):
         """Run roots made the old refusal protect nothing (tools/godot.py):

@@ -12,8 +12,7 @@ from unittest import mock
 
 from tests.native_launcher import verifier_inputs
 from tools import native_verifier, verify_native_route, verify_native_tape
-from tools.gate_binary import GATE_BINARY_ENV, gate_binary
-from tools.heavy_lock import GODOT, PYTHON, hold_heavy_lock
+from tools.gate_binary import GATE_BINARY_ENV, gate_binary, run_gate_command
 
 
 class ExistingArtifactTests(unittest.TestCase):
@@ -37,7 +36,7 @@ class ExistingArtifactTests(unittest.TestCase):
         # Resolve the lock client before making any Cargo invocation an error.
         # The child must still discover the verifier inside the reservation.
         gate = os.fspath(gate_binary())
-        for lock_class in (GODOT, PYTHON):
+        for lock_class in ("godot", "python"):
             with self.subTest(stale=stale, lock_class=lock_class), \
                     tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
@@ -78,9 +77,18 @@ class ExistingArtifactTests(unittest.TestCase):
                 env.pop("PSIV_NATIVE_VERIFY_BINARY", None)
                 lock = root / "heavy.lock"
                 env["PSIV_HEAVY_LOCK"] = str(lock)
-                env.pop("PSIV_HEAVY_LOCK_HELD", None)
+                for key in ("PSIV_HEAVY_LOCK_HELD", "PSIV_HEAVY_LOCK_CLASS", "PSIV_HEAVY_LOCK_SLOTS"):
+                    env.pop(key, None)
                 script = (
-                    "import json; from tools import native_verifier as verifier\n"
+                    "import fcntl, json, os, sys; from tools import native_verifier as verifier\n"
+                    "if os.environ['PSIV_HEAVY_LOCK_CLASS'] != sys.argv[1]:\n"
+                    "    raise AssertionError('wrong narrow reservation')\n"
+                    "with open(os.environ['PSIV_HEAVY_LOCK_HELD'], 'r') as lock:\n"
+                    "    fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)\n"
+                    "    fcntl.flock(lock, fcntl.LOCK_UN)\n"
+                    "    try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+                    "    except BlockingIOError: pass\n"
+                    "    else: raise AssertionError('missing shared reservation')\n"
                     "out = {}\n"
                     "try:\n"
                     "    verifier.prepare()\n"
@@ -94,9 +102,11 @@ class ExistingArtifactTests(unittest.TestCase):
                     "    out['verdict_error'] = str(err)\n"
                     "print(json.dumps(out))\n"
                 )
-                with hold_heavy_lock(lock, environ=env, lock_class=lock_class):
-                    result = subprocess.run([sys.executable, "-c", script], env=env,
-                                            capture_output=True, text=True, check=False)
+                result = run_gate_command(
+                    [gate, "lock", "run", "--class", lock_class, "--",
+                     sys.executable, "-c", script, lock_class],
+                    env=env, timeout=30,
+                )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertFalse(cargo.with_suffix(".called").exists(), result.stderr)
                 response = json.loads(result.stdout)
