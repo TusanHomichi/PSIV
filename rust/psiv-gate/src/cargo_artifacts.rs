@@ -48,53 +48,107 @@ pub fn capture(root: &Path, command: &mut Command) -> io::Result<File> {
 /// A workspace executable or library that will be used after the build.
 pub struct Product {
     package: &'static str,
-    library: Option<&'static str>,
-    path: PathBuf,
+    target: &'static str,
+    location: Location,
+}
+
+enum Location {
+    Binary(PathBuf),
+    Library(PathBuf),
+    /// The caller consumes the executable Cargo reports under this private target.
+    #[cfg(target_os = "linux")]
+    Helper(PathBuf),
 }
 
 impl Product {
     pub fn binary(package: &'static str, path: PathBuf) -> Self {
         Self {
             package,
-            path,
-            library: None,
+            target: package,
+            location: Location::Binary(path),
         }
     }
 
     pub fn library(package: &'static str, target: &'static str, path: PathBuf) -> Self {
         Self {
             package,
-            path,
-            library: Some(target),
+            target,
+            location: Location::Library(path),
         }
     }
 
-    fn matches(&self, root: &Path, message: &Value) -> bool {
-        let Some(manifest) = message["manifest_path"].as_str() else {
-            return false;
-        };
-        let expected = root.join("rust").join(self.package).join("Cargo.toml");
-        if !paths_match(Path::new(manifest), &expected)
-            || message["target"]["name"] != self.library.unwrap_or(self.package)
-        {
-            return false;
+    #[cfg(target_os = "linux")]
+    pub(crate) fn helper(package: &'static str, target: &'static str, dir: &Path) -> Self {
+        Self {
+            package,
+            target,
+            location: Location::Helper(dir.to_owned()),
         }
-        let matches = |s: &str| paths_match(Path::new(s), &self.path);
-        if self.library.is_some() {
-            message["filenames"]
-                .as_array()
-                .is_some_and(|paths| paths.iter().filter_map(Value::as_str).any(matches))
-        } else {
-            message["executable"].as_str().is_some_and(matches)
+    }
+
+    fn artifact(&self, root: &Path, message: &Value) -> Option<PathBuf> {
+        let manifest = message["manifest_path"].as_str()?;
+        let expected = root.join("rust").join(self.package).join("Cargo.toml");
+        if !paths_match(Path::new(manifest), &expected) || message["target"]["name"] != self.target
+        {
+            return None;
+        }
+        match &self.location {
+            Location::Library(path) => message["filenames"]
+                .as_array()?
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|s| paths_match(Path::new(s), path))
+                .then(|| path.clone()),
+            Location::Binary(path) => {
+                paths_match(Path::new(message["executable"].as_str()?), path).then(|| path.clone())
+            }
+            #[cfg(target_os = "linux")]
+            Location::Helper(dir) => {
+                if message["profile"]["test"] != false
+                    || message["target"]["kind"] != serde_json::json!(["bin"])
+                {
+                    return None;
+                }
+                let executable = Path::new(message["executable"].as_str()?);
+                // A configured build target adds one platform directory. Never
+                // substitute a pre-existing executable at the default address.
+                if !executable.is_absolute() || executable.file_name()? != self.target {
+                    return None;
+                }
+                let actual = executable.canonicalize().ok()?;
+                let target = dir.canonicalize().ok()?;
+                let relative = actual.strip_prefix(&target).ok()?;
+                let tail = Path::new("debug").join(self.target);
+                (relative == tail
+                    || (relative.components().count() == 3 && relative.ends_with(&tail)))
+                .then(|| executable.to_owned())
+            }
+        }
+    }
+
+    fn expected(&self) -> PathBuf {
+        match &self.location {
+            Location::Library(path) | Location::Binary(path) => path.clone(),
+            #[cfg(target_os = "linux")]
+            Location::Helper(dir) => dir.join("debug").join(self.target),
         }
     }
 }
 
 /// Require a complete successful report and a matching product from each
 /// expected workspace manifest, including artifacts Cargo reused unchanged.
-pub fn verify(mut report: File, root: &Path, products: &[Product]) -> Result<(), String> {
+pub fn verify(report: File, root: &Path, products: &[Product]) -> Result<(), String> {
+    locate(report, root, products).map(drop)
+}
+
+pub(crate) fn locate(
+    mut report: File,
+    root: &Path,
+    products: &[Product],
+) -> Result<Vec<PathBuf>, String> {
     report.rewind().map_err(|error| error.to_string())?;
-    let mut found = vec![false; products.len()];
+    let mut found = vec![None; products.len()];
     let mut finished = false;
     for line in BufReader::new(report).lines() {
         let line = line.map_err(|error| error.to_string())?;
@@ -104,8 +158,11 @@ pub fn verify(mut report: File, root: &Path, products: &[Product]) -> Result<(),
             Some("build-finished") => finished = message["success"] == true,
             Some("compiler-artifact") => {
                 for (product, seen) in products.iter().zip(&mut found) {
-                    if !*seen && product.matches(root, &message) {
-                        *seen = true;
+                    if let Some(path) = product.artifact(root, &message) {
+                        if seen.as_ref().is_some_and(|previous| previous != &path) {
+                            return Err(format!("ambiguous {} artifacts", product.package));
+                        }
+                        *seen = Some(path);
                     }
                 }
             }
@@ -115,14 +172,17 @@ pub fn verify(mut report: File, root: &Path, products: &[Product]) -> Result<(),
     if !finished {
         return Err("missing successful build-finished message".to_owned());
     }
-    for (product, seen) in products.iter().zip(found) {
-        if !(seen && product.path.is_file()) {
-            return Err(format!(
-                "expected {} artifact at {}",
-                product.package,
-                product.path.display()
-            ));
-        }
-    }
-    Ok(())
+    products
+        .iter()
+        .zip(found)
+        .map(|(product, seen)| {
+            seen.filter(|path| path.is_file()).ok_or_else(|| {
+                format!(
+                    "expected {} artifact at {}",
+                    product.package,
+                    product.expected().display()
+                )
+            })
+        })
+        .collect()
 }

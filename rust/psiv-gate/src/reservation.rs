@@ -127,17 +127,34 @@ pub fn budget() -> Result<Option<usize>, String> {
 // Resolve a new leaf relative to its canonical parent, without creating
 // the lock file before validation or changing a read-only query.
 fn resolved(path: &Path) -> io::Result<PathBuf> {
-    match path.canonicalize() {
-        Ok(path) => Ok(path),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            let absolute = std::path::absolute(path)?;
-            let Some(name) = absolute.file_name() else {
-                return Err(err);
-            };
-            Ok(absolute.parent().ok_or(err)?.canonicalize()?.join(name))
+    let mut path = std::path::absolute(path)?;
+    // A symlink can point at a lock that the first caller has yet to
+    // create. Resolve that name before deriving the queue and sidecars.
+    // Bound a changing chain by Linux's limit for a single pathname.
+    for _ in 0..=40 {
+        let missing = match path.canonicalize() {
+            Ok(real) => return Ok(real),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => err,
+            Err(err) => return Err(err),
+        };
+        let Some(name) = path.file_name() else {
+            return Err(missing);
+        };
+        let parent = path.parent().ok_or(missing)?.canonicalize()?;
+        match fs::read_link(&path) {
+            Ok(target) => path = parent.join(target),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::InvalidInput
+                ) =>
+            {
+                return Ok(parent.join(name));
+            }
+            Err(err) => return Err(err),
         }
-        Err(err) => Err(err),
     }
+    Err(io::Error::from_raw_os_error(nix::libc::ELOOP))
 }
 
 fn marked_in(path: &Path, env: &EnvView<'_>) -> bool {

@@ -258,6 +258,7 @@ rust/psiv-data/src/travel.rs
 rust/psiv-exit-leaks/Cargo.toml
 rust/psiv-exit-leaks/src/lib.rs
 rust/psiv-gate/Cargo.toml
+rust/psiv-gate/build.rs
 rust/psiv-gate/src/admission.rs
 rust/psiv-gate/src/admission/config.rs
 rust/psiv-gate/src/admission/flock.rs
@@ -269,6 +270,9 @@ rust/psiv-gate/src/flock/mod.rs
 rust/psiv-gate/src/flock/parse.rs
 rust/psiv-gate/src/flock/probe.rs
 rust/psiv-gate/src/handoff.rs
+rust/psiv-gate/src/helpers.rs
+rust/psiv-gate/src/helpers/build.rs
+rust/psiv-gate/src/helpers/manifest.rs
 rust/psiv-gate/src/lib.rs
 rust/psiv-gate/src/local_inputs.rs
 rust/psiv-gate/src/local_inputs/build.rs

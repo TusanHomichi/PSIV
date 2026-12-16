@@ -17,7 +17,7 @@ fn usage(program: &str) -> String {
         "usage: {program} <command> [options]\n\
          commands: tree-rss, worktree{}",
         if cfg!(target_os = "linux") {
-            ", gate, lock, local-inputs"
+            ", gate, helpers, lock, local-inputs"
         } else {
             ""
         }
@@ -50,7 +50,9 @@ fn main() -> ExitCode {
         #[cfg(target_os = "linux")]
         "gate" => gate::run_cli(&args[2..]),
         #[cfg(target_os = "linux")]
-        "local-inputs" => local_inputs(&args[2..]),
+        "local-inputs" => supervised("local inputs", &args[2..], psiv_gate::local_inputs::run_cli),
+        #[cfg(target_os = "linux")]
+        "helpers" => supervised("helpers", &args[2..], psiv_gate::helpers::run_cli),
         "tree-rss" => {
             let mut stdout = io::stdout().lock();
             let mut stderr = io::stderr().lock();
@@ -72,22 +74,22 @@ fn main() -> ExitCode {
 }
 
 #[cfg(target_os = "linux")]
-fn local_inputs(args: &[String]) -> ExitCode {
+fn supervised(label: &str, args: &[String], run: fn(&[String]) -> u8) -> ExitCode {
     use psiv_gate::supervise;
     if let Err(err) = supervise::install().and_then(|()| supervise::protect_descriptors()) {
-        eprintln!("local inputs: cannot supervise commands: {err}");
+        eprintln!("{label}: cannot supervise commands: {err}");
         return ExitCode::from(126);
     }
-    let code = psiv_gate::local_inputs::run_cli(args);
+    let code = run(args);
     supervise::stop_descendants();
     match supervise::stopped() {
         Ok(Some(signal)) => {
-            eprintln!("local inputs: stopped by signal {signal}");
+            eprintln!("{label}: stopped by signal {signal}");
             ExitCode::from(128 + signal)
         }
         Ok(None) => ExitCode::from(code),
         Err(err) => {
-            eprintln!("local inputs: cannot determine stop signal: {err}");
+            eprintln!("{label}: cannot determine stop signal: {err}");
             ExitCode::from(126)
         }
     }
