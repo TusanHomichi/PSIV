@@ -1,13 +1,9 @@
 //! Minimal Godot output bridge for the native PSIV sound machine.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 use std::path::{Path, PathBuf};
 
-use crate::audio_router::{
-    AudioPlaybackPlan, SoundKind, classify_sound, pct_to_db, plan_sound_playback,
-    stops_external_bgm, stops_external_sfx,
-};
 use crate::audio_shutdown::{DriverRead, RETIREMENT_WAIT_US, RetirementWait, SERVER_STEP_FRAMES};
 use crate::debug_config::{self, DebugVar};
 use crate::pack_assets::PackAssets;
@@ -18,7 +14,8 @@ use godot::classes::{
 };
 use godot::prelude::*;
 use psiv_data::{AudioSettings, SoundFiles};
-use psiv_sound::{AudioMix, SAMPLE_RATE, SoundBank, SoundMachine, SoundSequence, StereoFrame};
+use psiv_sound::playback::{Channel, CueRouter, ExternalAudio, OutputLevels, Playback};
+use psiv_sound::{SAMPLE_RATE, SoundBank, SoundMachine, SoundSequence, StereoFrame};
 
 const MAX_PUSH_FRAMES: i32 = 2_048;
 const MAX_EXTERNAL_STREAM_CACHE: usize = 64;
@@ -72,20 +69,64 @@ impl<K: Clone + Eq + Hash, V: Clone> BoundedStreamCache<K, V> {
     }
 }
 
+/// Converts a `[0..=100]` volume percentage into Godot dB (`0%` -> `-80.0` dB).
+fn pct_to_db(pct: u8, muted: bool) -> f32 {
+    if muted || pct == 0 {
+        return -80.0;
+    }
+    let lin = (f32::from(pct.min(100))) / 100.0;
+    20.0 * lin.log10()
+}
+
+struct ExternalPlayers {
+    bgm: Option<Gd<AudioStreamPlayer>>,
+    sfx: Option<Gd<AudioStreamPlayer>>,
+    cache: BoundedStreamCache<(PathBuf, bool), Gd<AudioStream>>,
+}
+
+impl ExternalPlayers {
+    fn player(&mut self, channel: Channel) -> Option<&mut Gd<AudioStreamPlayer>> {
+        match channel {
+            Channel::Music => self.bgm.as_mut(),
+            Channel::Effect => self.sfx.as_mut(),
+        }
+    }
+}
+
+impl ExternalAudio for ExternalPlayers {
+    type Stream = Gd<AudioStream>;
+
+    fn load(&mut self, channel: Channel, path: &Path) -> Option<Self::Stream> {
+        self.player(channel)?;
+        let key = (path.to_path_buf(), channel == Channel::Music);
+        self.cache
+            .get_or_try_insert_with(key, |(p, looping)| load_external_stream(p, *looping))
+    }
+
+    fn start(&mut self, channel: Channel, stream: Self::Stream) {
+        if let Some(player) = self.player(channel) {
+            player.set_stream(&stream);
+            player.play();
+        }
+    }
+
+    fn stop(&mut self, channel: Channel) {
+        if let Some(player) = self.player(channel) {
+            player.stop();
+        }
+    }
+}
+
 pub(crate) struct AudioOutput {
     player: Option<Gd<AudioStreamPlayer>>,
-    external_bgm: Option<Gd<AudioStreamPlayer>>,
-    external_sfx: Option<Gd<AudioStreamPlayer>>,
+    external: ExternalPlayers,
+    router: CueRouter,
     ui_sfx: Option<Gd<AudioStreamPlayer>>,
     ui_chime_streams: [Option<Gd<AudioStreamWav>>; UiChime::COUNT],
-    external_streams: BoundedStreamCache<(PathBuf, bool), Gd<AudioStream>>,
-    external_bgm_playing: bool,
-    external_sfx_id: Option<u8>,
     machine: SoundMachine,
     assets: PackAssets,
     settings: AudioSettings,
     unfocus_muted: bool,
-    sound_symbols: BTreeMap<u8, (SoundKind, String)>,
     enabled: bool,
     music_paused: bool,
     debug_track: Option<u8>,
@@ -110,48 +151,42 @@ impl AudioOutput {
         let external_sfx = AudioStreamPlayer::new_alloc();
         let ui_sfx = AudioStreamPlayer::new_alloc();
 
-        let mut sound_symbols = BTreeMap::new();
-        for rec in files.music_records() {
-            sound_symbols.insert(rec.id, (SoundKind::Bgm, rec.symbol.clone()));
-        }
-        for rec in files.sfx_records() {
-            sound_symbols.insert(rec.id, (SoundKind::Sfx, rec.symbol.clone()));
-        }
-
         let mut machine = SoundMachine::new();
         machine.load_bank(bank);
 
-        Self {
+        let mut output = Self {
             player: Some(player),
-            external_bgm: Some(external_bgm),
-            external_sfx: Some(external_sfx),
+            external: ExternalPlayers {
+                bgm: Some(external_bgm),
+                sfx: Some(external_sfx),
+                cache: BoundedStreamCache::new(MAX_EXTERNAL_STREAM_CACHE),
+            },
+            router: CueRouter::new(files),
             ui_sfx: Some(ui_sfx),
             ui_chime_streams: std::array::from_fn(|_| None),
-            external_streams: BoundedStreamCache::new(MAX_EXTERNAL_STREAM_CACHE),
-            external_bgm_playing: false,
-            external_sfx_id: None,
             machine,
             assets,
             settings: AudioSettings::default(),
             unfocus_muted: false,
-            sound_symbols,
             enabled: false,
             music_paused: false,
             debug_track: parse_sound_id(DebugVar::Track),
             debug_tone: debug_config::is_one(DebugVar::Tone),
             scratch: Vec::new(),
             buffer: PackedVector2Array::new(),
-        }
+        };
+        output.refresh_mix();
+        output
     }
 
     pub(crate) fn attach_to<T: Inherits<Node>>(&self, parent: &mut Gd<T>) {
         if let Some(player) = self.player.as_ref() {
             parent.upcast_mut::<Node>().add_child(player);
         }
-        if let Some(bgm) = self.external_bgm.as_ref() {
+        if let Some(bgm) = self.external.bgm.as_ref() {
             parent.upcast_mut::<Node>().add_child(bgm);
         }
-        if let Some(sfx) = self.external_sfx.as_ref() {
+        if let Some(sfx) = self.external.sfx.as_ref() {
             parent.upcast_mut::<Node>().add_child(sfx);
         }
         if let Some(ui) = self.ui_sfx.as_ref() {
@@ -159,29 +194,14 @@ impl AudioOutput {
         }
     }
 
-    fn effective_muted(&self) -> bool {
-        self.settings.muted || self.unfocus_muted
-    }
-
     fn refresh_mix(&mut self) {
-        let muted = self.effective_muted();
-        let mix = AudioMix::from_percentages(
-            self.settings.master_pct,
-            self.settings.fm_pct,
-            self.settings.psg_pct,
-            muted,
-            self.settings.mono,
-        );
-        self.machine.set_mix(mix);
-        let bgm_pct =
-            ((u16::from(self.settings.master_pct) * u16::from(self.settings.bgm_pct)) / 100) as u8;
-        let sfx_pct =
-            ((u16::from(self.settings.master_pct) * u16::from(self.settings.sfx_pct)) / 100) as u8;
-        if let Some(bgm) = self.external_bgm.as_mut() {
-            bgm.set_volume_db(pct_to_db(bgm_pct, muted));
+        let levels = OutputLevels::new(&self.settings, self.unfocus_muted);
+        self.machine.set_mix(levels.chip);
+        if let Some(bgm) = self.external.bgm.as_mut() {
+            bgm.set_volume_db(pct_to_db(levels.music_pct, levels.chip.muted));
         }
-        if let Some(sfx) = self.external_sfx.as_mut() {
-            sfx.set_volume_db(pct_to_db(sfx_pct, muted));
+        if let Some(sfx) = self.external.sfx.as_mut() {
+            sfx.set_volume_db(pct_to_db(levels.effect_pct, levels.chip.muted));
         }
     }
 
@@ -193,18 +213,8 @@ impl AudioOutput {
     /// Swaps the loaded sound bank, symbol map, and external audio overlay in
     /// place during `--dev` hot-reload without tearing down Godot audio nodes.
     pub(crate) fn reload(&mut self, bank: SoundBank, assets: PackAssets, files: &SoundFiles) {
-        self.stop_external_bgm();
-        self.stop_external_sfx();
-        self.external_streams.clear();
-        self.sound_symbols.clear();
-        for rec in files.music_records() {
-            self.sound_symbols
-                .insert(rec.id, (SoundKind::Bgm, rec.symbol.clone()));
-        }
-        for rec in files.sfx_records() {
-            self.sound_symbols
-                .insert(rec.id, (SoundKind::Sfx, rec.symbol.clone()));
-        }
+        self.router.reset(files, &mut self.external);
+        self.external.cache.clear();
         self.assets = assets;
         self.machine.stop_all();
         self.machine.load_bank(bank);
@@ -231,107 +241,35 @@ impl AudioOutput {
         }
     }
 
-    fn external_stream(&mut self, path: &Path, looping: bool) -> Option<Gd<AudioStream>> {
-        let key = (path.to_path_buf(), looping);
-        self.external_streams
-            .get_or_try_insert_with(key, |(p, is_loop)| load_external_stream(p, *is_loop))
-    }
-
     pub(crate) fn play(&mut self, id: u8) {
         self.enabled = true;
         if self.has_debug_override() {
             self.machine.play(id);
-            if let Some(player) = self.player.as_mut() {
-                player.play();
-            }
+        } else if self.router.play(
+            id,
+            &self.settings,
+            self.assets.overlay(),
+            &mut self.machine,
+            &mut self.external,
+        ) == Playback::External
+        {
             return;
         }
-        let (kind, symbol) = match self.sound_symbols.get(&id) {
-            Some((k, sym)) => (*k, Some(sym.as_str())),
-            None => (classify_sound(id, false), None),
-        };
-        match plan_sound_playback(&self.settings, self.assets.overlay(), id, kind, symbol) {
-            AudioPlaybackPlan::ExternalFile(path) => match kind {
-                SoundKind::Bgm => {
-                    if self.external_bgm.is_some()
-                        && let Some(stream) = self.external_stream(&path, true)
-                    {
-                        self.machine.stop_all();
-                        self.stop_external_sfx();
-                        let vol = ((u16::from(self.settings.master_pct)
-                            * u16::from(self.settings.bgm_pct))
-                            / 100) as u8;
-                        let muted = self.effective_muted();
-                        if let Some(bgm) = self.external_bgm.as_mut() {
-                            bgm.set_stream(&stream);
-                            bgm.set_volume_db(pct_to_db(vol, muted));
-                            bgm.play();
-                            self.external_bgm_playing = true;
-                        }
-                        return;
-                    }
-                }
-                SoundKind::Sfx => {
-                    if self.external_sfx.is_some()
-                        && let Some(stream) = self.external_stream(&path, false)
-                    {
-                        let vol = ((u16::from(self.settings.master_pct)
-                            * u16::from(self.settings.sfx_pct))
-                            / 100) as u8;
-                        let muted = self.effective_muted();
-                        if let Some(sfx) = self.external_sfx.as_mut() {
-                            sfx.set_stream(&stream);
-                            sfx.set_volume_db(pct_to_db(vol, muted));
-                            sfx.play();
-                            self.external_sfx_id = Some(id);
-                            return;
-                        }
-                    }
-                }
-                SoundKind::Control => {}
-            },
-            AudioPlaybackPlan::Chip => {}
-        }
-        if stops_external_bgm(id, kind) {
-            self.stop_external_bgm();
-        }
-        if stops_external_sfx(id, kind, self.external_sfx_id) {
-            self.stop_external_sfx();
-        }
-        self.machine.play(id);
         if let Some(player) = self.player.as_mut() {
             player.play();
         }
     }
 
-    fn stop_external_bgm(&mut self) {
-        if self.external_bgm_playing
-            && let Some(bgm) = self.external_bgm.as_mut()
-        {
-            bgm.stop();
-        }
-        self.external_bgm_playing = false;
-    }
-
-    fn stop_external_sfx(&mut self) {
-        if self.external_sfx_id.is_some()
-            && let Some(sfx) = self.external_sfx.as_mut()
-        {
-            sfx.stop();
-        }
-        self.external_sfx_id = None;
-    }
-
     pub(crate) fn pause_music(&mut self) {
         self.music_paused = true;
-        if let Some(bgm) = self.external_bgm.as_mut() {
+        if let Some(bgm) = self.external.bgm.as_mut() {
             bgm.set_stream_paused(true);
         }
     }
 
     pub(crate) fn resume_music(&mut self) {
         self.music_paused = false;
-        if let Some(bgm) = self.external_bgm.as_mut() {
+        if let Some(bgm) = self.external.bgm.as_mut() {
             bgm.set_stream_paused(false);
         }
     }
@@ -362,10 +300,10 @@ impl AudioOutput {
         if let Some(player) = self.player.take() {
             players.push(player);
         }
-        if let Some(bgm) = self.external_bgm.take() {
+        if let Some(bgm) = self.external.bgm.take() {
             players.push(bgm);
         }
-        if let Some(sfx) = self.external_sfx.take() {
+        if let Some(sfx) = self.external.sfx.take() {
             players.push(sfx);
         }
         if let Some(ui) = self.ui_sfx.take() {
@@ -375,7 +313,7 @@ impl AudioOutput {
             for slot in &mut self.ui_chime_streams {
                 *slot = None;
             }
-            self.external_streams.clear();
+            self.external.cache.clear();
             return;
         }
         let mut had_playback = false;
@@ -398,7 +336,7 @@ impl AudioOutput {
         for slot in &mut self.ui_chime_streams {
             *slot = None;
         }
-        self.external_streams.clear();
+        self.external.cache.clear();
     }
 
     pub(crate) fn fill(&mut self) {
@@ -502,8 +440,16 @@ fn load_external_stream(path: &Path, looping: bool) -> Option<Gd<AudioStream>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BoundedStreamCache, MAX_EXTERNAL_STREAM_CACHE};
+    use super::{BoundedStreamCache, MAX_EXTERNAL_STREAM_CACHE, pct_to_db};
     use std::path::PathBuf;
+
+    #[test]
+    fn pct_to_db_handles_zero_mute_and_unity() {
+        assert_eq!(pct_to_db(0, false), -80.0);
+        assert_eq!(pct_to_db(100, true), -80.0);
+        assert!((pct_to_db(100, false) - 0.0).abs() < 1e-5);
+        assert!((pct_to_db(50, false) - -6.0206).abs() < 0.01);
+    }
 
     #[test]
     fn external_stream_cache_reuses_decoded_entries_evicts_at_cap_and_clears() {

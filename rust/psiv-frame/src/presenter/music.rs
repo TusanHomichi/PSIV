@@ -44,6 +44,46 @@ pub enum MusicRestore {
     None,
 }
 
+/// What an audio device must do for one presenter event. The event keeps
+/// its origin for diagnostics even when it produces no device command.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AudioAction {
+    /// Write to the running sound queue.
+    Play(u8),
+    /// Start audio output before submitting the title cue.
+    StartTitle(u8),
+    PauseMusic,
+    ResumeMusic,
+}
+
+impl HostAudio {
+    /// A host auditioning a specific sound can suppress map-entry music.
+    /// Saved words are already committed by the runtime. Only a restore
+    /// with a playable value should reach the device.
+    #[must_use]
+    pub fn action(self, map_music_overridden: bool) -> Option<AudioAction> {
+        use HostAudio::*;
+        match self {
+            TitleSound(id) => Some(AudioAction::StartTitle(id)),
+            PlayMapMusic(_) if map_music_overridden => None,
+            PlayMapMusic(id)
+            | Play(id)
+            | UiSfx(id)
+            | CampSfx(id)
+            | SceneSound(id)
+            | BattleSfx(id)
+            | RestoreSceneMusic(MusicRestore::Play(id))
+            | RestorePostBattleMusic(MusicRestore::Play(id)) => Some(AudioAction::Play(id)),
+            PauseMusic => Some(AudioAction::PauseMusic),
+            ResumeMusic => Some(AudioAction::ResumeMusic),
+            SaveSceneMusic(_)
+            | SceneMusicRetained
+            | RestoreSceneMusic(MusicRestore::Keep | MusicRestore::None)
+            | RestorePostBattleMusic(MusicRestore::Keep | MusicRestore::None) => None,
+        }
+    }
+}
+
 impl PresentationState {
     /// Runtime-less fixtures can request one restore. Normal sessions keep
     /// their persistent `Saved_Sound_Index` word in the runtime.
@@ -70,7 +110,50 @@ impl HostEffects {
 
 #[cfg(test)]
 mod tests {
-    use super::{DebugMusicCue, MusicRestore};
+    use super::{AudioAction, DebugMusicCue, HostAudio, MusicRestore};
+
+    #[test]
+    fn only_a_map_request_is_suppressed_during_an_audition() {
+        use HostAudio::*;
+        let cues = [
+            TitleSound(0x84),
+            Play(0xFB),
+            PlayMapMusic(0x91),
+            UiSfx(0xF2),
+            CampSfx(0xF3),
+            BattleSfx(0xC4),
+            SceneSound(0xFE),
+            PauseMusic,
+            SaveSceneMusic(0x86),
+            SceneMusicRetained,
+            RestoreSceneMusic(MusicRestore::Keep),
+            RestorePostBattleMusic(MusicRestore::None),
+            ResumeMusic,
+            RestoreSceneMusic(MusicRestore::Play(0x90)),
+            RestorePostBattleMusic(MusicRestore::Play(0x91)),
+        ];
+        let actions = |audition| cues.map(|cue| cue.action(audition));
+        let mut expected = [
+            Some(AudioAction::StartTitle(0x84)),
+            Some(AudioAction::Play(0xFB)),
+            Some(AudioAction::Play(0x91)),
+            Some(AudioAction::Play(0xF2)),
+            Some(AudioAction::Play(0xF3)),
+            Some(AudioAction::Play(0xC4)),
+            Some(AudioAction::Play(0xFE)),
+            Some(AudioAction::PauseMusic),
+            None,
+            None,
+            None,
+            None,
+            Some(AudioAction::ResumeMusic),
+            Some(AudioAction::Play(0x90)),
+            Some(AudioAction::Play(0x91)),
+        ];
+        assert_eq!(actions(false), expected);
+        expected[2] = None;
+        assert_eq!(actions(true), expected);
+    }
 
     #[test]
     fn runtime_less_debug_music_cue_is_one_shot_and_zero_clears_it() {
