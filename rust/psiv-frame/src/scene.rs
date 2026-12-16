@@ -65,8 +65,10 @@ pub struct TemporaryObject {
     motion: Option<ObjectMotion>,
     /// The walk's target, and whether it closes the Y gap first.
     walk: Option<(i32, i32, bool)>,
-    /// Last facing direction from a scripted walk (retained after arrival so
-    /// the idle pose keeps facing the walk's direction).
+    /// Zero-based age of the last movement update for FieldObj_NPCScriptMove.
+    /// The rendered pose survives the target being reached.
+    pub(crate) script_move_age: Option<u64>,
+    /// Last facing direction from a scripted walk, retained after arrival.
     pub walk_dir: Option<psiv_core::Direction>,
     /// Raw retail `facing_dir` word written by `SetObjectFacingWord` (e.g. `$10`).
     pub facing_word: Option<u16>,
@@ -306,6 +308,7 @@ impl SceneVisuals {
                 persistent: false,
                 motion: None,
                 walk: None,
+                script_move_age: None,
                 walk_dir: None,
                 facing_word: None,
             },
@@ -334,6 +337,9 @@ impl SceneVisuals {
         self.temporary_ops_seen += 1;
         if let Some(object) = self.temporary_objects.get_mut(&slot) {
             object.motion = None;
+            if object.walk.is_none() {
+                object.script_move_age = None;
+            }
             object.walk = Some((x, y, y_first));
         }
     }
@@ -352,6 +358,7 @@ impl SceneVisuals {
                 persistent: true,
                 motion: None,
                 walk: None,
+                script_move_age: None,
                 walk_dir: None,
                 facing_word: None,
             },
@@ -374,6 +381,7 @@ impl SceneVisuals {
                 persistent: true,
                 motion: None,
                 walk: None,
+                script_move_age: None,
                 walk_dir: None,
                 facing_word: None,
             },
@@ -585,6 +593,12 @@ impl SceneVisuals {
                 } else {
                     object.walk_dir
                 };
+                // FieldObjectsJmpTbl $194 selects FieldObj_NPCScriptMove.
+                // Its mapping follows object updates, including across turns,
+                // independently of the shell clock and paused field frames.
+                if object.object_id == 0x194 && (nx, ny) != (x, y) {
+                    object.script_move_age = Some(object.script_move_age.map_or(0, |age| age + 1));
+                }
                 object.destination = Some((nx, ny));
                 if object.destination == Some((tx, ty)) {
                     object.walk = None;
