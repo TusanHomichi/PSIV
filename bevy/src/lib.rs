@@ -33,4 +33,6 @@ pub mod keymap;
 pub mod live_planes;
 pub mod session_host;
 pub mod tape;
+#[cfg(test)]
+mod test_support;
 pub mod windowed;

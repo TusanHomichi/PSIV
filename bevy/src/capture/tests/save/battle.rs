@@ -1,3 +1,4 @@
+mod academy;
 mod replay;
 
 use super::*;

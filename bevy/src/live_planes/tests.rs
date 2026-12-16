@@ -1,6 +1,5 @@
 use super::*;
 use std::fs;
-use std::path::Path;
 
 use bevy::camera::RenderTarget;
 use bevy::image::{ImageFilterMode, ImageSampler};

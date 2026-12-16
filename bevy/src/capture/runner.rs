@@ -308,20 +308,13 @@ where
         let expected = plan
             .battle
             .as_ref()
-            .map(|tape| tape.feed(next_tick, &mut keys));
+            .map(|tape| (tape, tape.feed(next_tick, &mut keys)));
         let result = step_capture(app, stepper, crate::keymap::pad_from_keys(&keys))?;
-        if let Some(pad) = expected {
+        if let Some((tape, pad)) = expected {
             if result.tick != next_tick || result.pad != Some(pad) {
                 return Err(format!("battle input mismatch at tick {next_tick}"));
             }
-            if next_tick == psiv_frame::harness::DEFAULT_EVENT_FRAME {
-                let state = app.world().resource::<PsivSessionResource>();
-                if !state.presenter().battle_active()
-                    || state.session().runtime().battle_roster().is_none()
-                {
-                    return Err("the requested live battle did not start".into());
-                }
-            }
+            tape.check_step(app.world().resource::<PsivSessionResource>(), next_tick)?;
         }
     }
 

@@ -3,7 +3,6 @@ use crate::live_planes::{
     live_plane_textures_are_clear, snapshot_live_planes, sync_live_planes_in_world,
 };
 use std::fs;
-use std::path::Path;
 
 use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::input::{ButtonState, InputPlugin};
