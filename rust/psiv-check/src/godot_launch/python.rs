@@ -27,6 +27,14 @@ const STARTERS: &[&str] = &[
     "popen",
 ];
 
+/// Statement and expression keywords that can precede a tuple or list
+/// operand rather than name a call.
+const STATEMENT_KEYWORDS: &[&str] = &[
+    "return", "yield", "if", "elif", "else", "while", "with", "raise", "except", "case", "match",
+    "del", "in", "for", "not", "and", "or", "is", "as", "assert", "await", "lambda", "from",
+    "import",
+];
+
 fn name(token: &Token) -> &str {
     match &token.kind {
         Kind::Op(value) | Kind::Name(value) => value,
@@ -254,18 +262,34 @@ fn starts_command(arg: &[Token]) -> bool {
 /// The first item of a bare tuple can precede a comma in a return,
 /// expression or assignment, with no opening parenthesis.
 fn bare_tuple(tokens: &[Token]) -> bool {
-    let mut depth = 0;
+    let mut depth: usize = 0;
     let mut start = 0;
     for (i, t) in tokens.iter().enumerate() {
         match name(t) {
             "(" | "[" | "{" => depth += 1,
-            ")" | "]" | "}" => depth -= 1,
+            ")" | "]" | "}" => depth = depth.saturating_sub(1),
             "return" | "yield" | "=" | ":" if depth == 0 => start = i + 1,
             "," if depth == 0 => return starts_command(&tokens[start..i]),
             _ => {}
         }
     }
     false
+}
+
+/// A `[` after a primary expression is a subscript, not a list literal.
+fn subscript(before: &[Token]) -> bool {
+    match before.last().map(|token| &token.kind) {
+        Some(Kind::Name(ident)) => {
+            !STATEMENT_KEYWORDS.contains(&ident.as_str())
+                || before
+                    .len()
+                    .checked_sub(2)
+                    .is_some_and(|at| name(&before[at]) == ".")
+        }
+        Some(Kind::Op(op)) => matches!(op.as_str(), ")" | "]" | "}"),
+        Some(Kind::Str { .. } | Kind::Number) => true,
+        _ => false,
+    }
 }
 
 fn uses_project(arg: &[Token]) -> bool {
@@ -338,6 +362,9 @@ fn check_statement(
         if launcher && ((prev == "." && retired_calls.contains(&name(t))) || name(t) == "FICLONE") {
             report(t.line, "retired project snapshot operation");
         }
+        if name(t) == "[" && subscript(&tokens[..i]) {
+            continue;
+        }
         if !matches!(name(t), "(" | "[") {
             continue;
         }
@@ -352,25 +379,7 @@ fn check_statement(
                 }
             });
         let method = called.rsplit('.').next().unwrap_or_default();
-        let is_call = !method.is_empty()
-            && !matches!(
-                method,
-                "return"
-                    | "yield"
-                    | "if"
-                    | "elif"
-                    | "while"
-                    | "with"
-                    | "raise"
-                    | "else"
-                    | "in"
-                    | "for"
-                    | "not"
-                    | "and"
-                    | "or"
-                    | "assert"
-                    | "await"
-            );
+        let is_call = !method.is_empty() && !STATEMENT_KEYWORDS.contains(&method);
         let Some(first) = args.first() else { continue };
         let comma = tokens
             .get(i + 1 + first.len())

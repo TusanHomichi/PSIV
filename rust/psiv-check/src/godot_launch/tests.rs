@@ -519,6 +519,126 @@ fn formatted_fields_contain_real_code_but_literal_braces_do_not() {
 }
 
 #[test]
+fn unmatched_closing_brackets_do_not_underflow_bare_tuples() {
+    for source in ["x = )\n", "return )\n", "foo) = 'bar', 'baz'\n"] {
+        assert!(
+            launcher_problems("tools/probe.py", source).is_empty(),
+            "{source:?}"
+        );
+    }
+    assert!(!launcher_problems("tools/probe.py", "cmd = 'godot', '--headless'\n").is_empty());
+}
+
+#[test]
+fn subscripts_are_not_confused_with_godot_command_lists() {
+    for source in [
+        r#"mapping["godot"]"#,
+        r#"mapping["godot", "--headless"]"#,
+        r#"obj.attr["godot"]"#,
+        r#"obj.run["godot"]"#,
+        r#"lookup()["godot"]"#,
+        r#"items[0]["godot"]"#,
+        r#"{"a": 1}["godot"]"#,
+    ] {
+        let problems = launcher_problems("tools/probe.py", source);
+        assert!(problems.is_empty(), "{source:?}: {problems:?}");
+    }
+    for source in [
+        r#"cmd = ["godot", "--headless"]"#,
+        r#"subprocess.run(["godot", "--headless"])"#,
+        r#"return ["godot"]"#,
+        r#"commands = [["godot", "--headless"]]"#,
+    ] {
+        assert!(
+            !launcher_problems("tools/probe.py", source).is_empty(),
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
+fn statement_keywords_check_parenthesized_tuples_as_tuples() {
+    for source in [
+        "except (\"godot\", \"--headless\"):\n    pass\n",
+        "match x:\n    case (\"godot\", \"--headless\"):\n        pass\n",
+        "match (\"godot\", \"--headless\"):\n    pass\n",
+        "del (\"godot\", \"--headless\")\n",
+        "assert (\"godot\", \"--headless\")\n",
+        "raise (\"godot\", \"--headless\")\n",
+    ] {
+        let problems = launcher_problems("tools/probe.py", source);
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.ends_with("command beginning with a bare godot")),
+            "{source:?}: {problems:?}"
+        );
+    }
+}
+
+#[test]
+fn format_spec_literals_are_checked() {
+    for (source, expected) in [
+        (r#"f"{x:--path}""#, "names Godot's --path"),
+        (r#"f"{x:--path{width}}""#, "names Godot's --path"),
+        (
+            r#"f"{x:project.godot}""#,
+            "names a Godot project or executable selector",
+        ),
+        (
+            r#"f"{x:PSIV_GODOT}""#,
+            "names a Godot project or executable selector",
+        ),
+    ] {
+        let problems = launcher_problems("tools/probe.py", source);
+        assert!(
+            problems.iter().any(|problem| problem.ends_with(expected)),
+            "{source:?}: {problems:?}"
+        );
+    }
+    assert!(launcher_problems("tools/probe.py", r#"f"{x:>10}""#).is_empty());
+}
+
+#[test]
+fn nohup_accepts_spaces_and_tabs() {
+    for ready in [
+        "nohup python3 tools/godot.py run &\n",
+        "nohup\tpython3 tools/godot.py run &\n",
+        "nohup \t  python3 tools/godot.py prepare\n",
+    ] {
+        assert!(shell_prepares(ready), "{ready:?}");
+    }
+    assert!(!shell_prepares(
+        "nohup_not_a_command python3 tools/godot.py run\n"
+    ));
+}
+
+#[test]
+fn heredocs_ignore_quoted_operators_and_strip_separator_tags() {
+    for ready in [
+        "echo \"x << y\"\npython3 tools/godot.py prepare\n",
+        "echo 'x << y'\npython3 tools/godot.py run\n",
+        "echo \"x \\\"<< y\\\"\"\npython3 tools/godot.py prepare\n",
+    ] {
+        assert!(shell_prepares(ready), "{ready:?}");
+    }
+    for dead in [
+        "cat <<EOF;\npython3 tools/godot.py prepare\nEOF\n",
+        "cat <<-EOF;\npython3 tools/godot.py prepare\nEOF\n",
+        "cat <<'EOF';\npython3 tools/godot.py prepare\nEOF\n",
+        "cat <<EOF &&\npython3 tools/godot.py prepare\nEOF\n",
+    ] {
+        assert!(!shell_prepares(dead), "{dead:?}");
+    }
+    for ready in [
+        "cat <<EOF;\npython3 tools/godot.py prepare\nEOF\npython3 tools/godot.py run\n",
+        "cat <<'EOF';\npython3 tools/godot.py prepare\nEOF\npython3 tools/godot.py prepare\n",
+    ] {
+        assert!(shell_prepares(ready), "{ready:?}");
+    }
+}
+
+#[test]
 fn launch_fixture_reports_contract_perturbations() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let fixture = psiv_testkit::scratch_dir("godot-launch-check");

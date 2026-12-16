@@ -103,6 +103,86 @@ pub(crate) fn without_comment(line: &str) -> &str {
     comment_start(line).map_or(line, |offset| &line[..offset])
 }
 
+/// The heredoc `(delimiter, strip_tabs)` on one shell command line, when
+/// `<<` or `<<-` appears outside quotes and not inside `((...))`.
+pub(crate) fn heredoc(line: &str) -> Option<(String, bool)> {
+    let bytes = line.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut arithmetic = 0usize;
+    let mut index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        match quote {
+            Some(b'\'') if byte == b'\'' => quote = None,
+            Some(b'\'') => {}
+            _ if byte == b'\\' => index += 1,
+            Some(_) if byte == b'"' => {
+                if byte == b'"' {
+                    quote = None;
+                }
+            }
+            Some(_) => {}
+            None if matches!(byte, b'"' | b'\'') => quote = Some(byte),
+            None if byte == b'(' && bytes.get(index + 1) == Some(&b'(') => {
+                arithmetic += 1;
+                index += 1;
+            }
+            None if byte == b')' && bytes.get(index + 1) == Some(&b')') && arithmetic > 0 => {
+                arithmetic -= 1;
+                index += 1;
+            }
+            None if arithmetic == 0 && byte == b'<' && bytes.get(index + 1) == Some(&b'<') => {
+                if bytes.get(index + 2) == Some(&b'<') {
+                    index += 2;
+                } else {
+                    return heredoc_delimiter(&line[index + 2..]);
+                }
+            }
+            None => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+/// The delimiter word after a heredoc operator, stopping at whitespace or
+/// an unquoted shell separator so `<<EOF;` still ends at `EOF`.
+fn heredoc_delimiter(tail: &str) -> Option<(String, bool)> {
+    let strip_tabs = tail.starts_with('-');
+    let tail = tail.strip_prefix('-').unwrap_or(tail);
+    let tail = tail.trim_start_matches([' ', '\t']);
+    let bytes = tail.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        match quote {
+            Some(b'\'') if byte == b'\'' => quote = None,
+            Some(b'\'') => {}
+            _ if byte == b'\\' => index += 1,
+            Some(_) if byte == b'"' => {
+                if byte == b'"' {
+                    quote = None;
+                }
+            }
+            Some(_) => {}
+            None if matches!(byte, b'"' | b'\'') => quote = Some(byte),
+            None if matches!(
+                byte,
+                b' ' | b'\t' | b'\r' | b'\n' | b';' | b'&' | b'|' | b'(' | b')' | b'<' | b'>'
+            ) =>
+            {
+                break;
+            }
+            None => {}
+        }
+        index += 1;
+    }
+    let word = &tail[..index];
+    let tag = shell_words(word).into_iter().next()?;
+    (!tag.is_empty()).then_some((tag, strip_tabs))
+}
+
 /// The byte offset of the `#` that opens a comment on one line of a shell
 /// script: one outside quotes at the start of a word, so `$#` and `${#x}`
 /// are not comments. A backslash escapes the next character outside single
@@ -195,6 +275,16 @@ mod tests {
         for word in ["--test-threads=1", "1X=a", "a-b=c", "=x", "plain"] {
             assert_eq!(assignment(word), None, "{word}");
         }
+    }
+
+    #[test]
+    fn heredoc_operators_are_unquoted_and_drop_separators() {
+        assert_eq!(heredoc("cat <<EOF;"), Some(("EOF".to_owned(), false)));
+        assert_eq!(heredoc("cat <<-'EOF';"), Some(("EOF".to_owned(), true)));
+        assert_eq!(heredoc("echo \"x << y\""), None);
+        assert_eq!(heredoc("echo 'x << y'"), None);
+        assert_eq!(heredoc("value=$((1 << 2))"), None);
+        assert_eq!(heredoc("tag=$(cat <<< \"$x\")"), None);
     }
 
     #[test]

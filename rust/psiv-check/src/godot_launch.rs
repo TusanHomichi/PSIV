@@ -177,18 +177,14 @@ fn shell_command(text: &str, accept: impl Fn(&str) -> bool) -> bool {
             continue;
         }
         let line = shell::without_comment(line);
-        if let Some((head, tail)) = line.split_once("<<")
-            && !tail.starts_with('<')
-            && !head.contains("((")
-        {
-            let strip_tabs = tail.starts_with('-');
-            let tail = tail.strip_prefix('-').unwrap_or(tail).trim_start();
-            if let Some(tag) = shell::shell_words(tail).into_iter().next() {
-                delimiter = Some((tag, strip_tabs));
-            }
+        if let Some(found) = shell::heredoc(line) {
+            delimiter = Some(found);
         }
         let cmd = line.trim_start();
-        let cmd = cmd.strip_prefix("nohup ").unwrap_or(cmd).trim_start();
+        let cmd = match cmd.strip_prefix("nohup") {
+            Some(rest) if rest.starts_with([' ', '\t']) => rest.trim_start_matches([' ', '\t']),
+            _ => cmd,
+        };
         let cmd = cmd
             .split_once("$(")
             .and_then(|(lhs, command)| {
