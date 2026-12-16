@@ -3,7 +3,6 @@ use crate::Runtime;
 use crate::test_pack::{RuntimeFixture, fighter_id as id};
 use psiv_core::battle::{BattleEvent, Command, Outcome, RoundOrders};
 use psiv_core::{CharId, StepFrames};
-use std::path::Path;
 
 #[test]
 fn early_party_techniques_survive_victory_and_save_continue() {
@@ -22,11 +21,7 @@ fn early_party_techniques_survive_victory_and_save_continue() {
         .build_with(|game| {
             game.roster_mut().get_mut(CharId(0)).unwrap().curr_hp = 20;
         });
-    // Optional reproducible Godot fixture. Isolated directory only; the test
-    // never touches the player's normal save location.
-    if let Some(directory) = std::env::var_os("PSIV_COMBAT_SMOKE_SAVE_DIR") {
-        runtime.save_slot(Path::new(&directory), 0).unwrap();
-    }
+    super::combat_capture::technique_commands(&runtime);
     for tech in runtime
         .battle_party()
         .iter()
