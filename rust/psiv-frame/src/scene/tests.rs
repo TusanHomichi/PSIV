@@ -1,5 +1,60 @@
 use super::SceneVisuals;
 
+/// $0748E8..$07492F: Pal_FadeIn separates the object creation and
+/// destination write. The original slot 7 stays active through both.
+#[test]
+fn meeting_rika_holt_waits_then_walks_in_the_field_object_layer() {
+    use psiv_core::{Direction, EventIndex, SceneOp, scene_for};
+    use psiv_runtime::Activity;
+    let ops = scene_for(EventIndex(0x8007)).unwrap().ops;
+    let [load, create, SceneOp::FadeIn, walk, ..] = &ops[ops
+        .iter()
+        .position(|op| {
+            matches!(
+                op,
+                SceneOp::LoadArt {
+                    rom_addr: 0x1289FA,
+                    tile: 0x4A5
+                }
+            )
+        })
+        .unwrap()..]
+    else {
+        panic!("Holt's art and object must precede the fade and the walk");
+    };
+
+    let mut visuals = SceneVisuals::default();
+    visuals.observe_scene_op(load);
+    visuals.observe_scene_op(create);
+    visuals.tick(Some(Activity::Scene));
+    assert!(
+        visuals.has_active_temporary(7),
+        "Holt expired before his walk"
+    );
+    let actor = &visuals.temporary_draws()[&7];
+    assert_eq!((actor.object_id, actor.art_tile), (0x194, 0x4A5));
+    assert_eq!(actor.destination, Some((0x1F0, 0xA0)));
+    assert!(!actor.is_walking());
+
+    visuals.observe_scene_op(walk);
+    for tick in 0..=60 {
+        let actor = &visuals.temporary_draws()[&7];
+        assert!(visuals.has_active_temporary(7));
+        assert_eq!(
+            actor.destination,
+            Some((0x1F0, 0xA0 + 2 * tick.min(40))),
+            "tick {tick}"
+        );
+        assert_eq!(actor.is_walking(), tick < 40, "tick {tick}");
+        if tick > 0 {
+            assert_eq!(actor.walk_dir, Some(Direction::Down));
+        }
+        visuals.tick(Some(Activity::Scene));
+    }
+    visuals.reload_field_objects();
+    assert!(!visuals.temporary_draws().contains_key(&7));
+}
+
 #[test]
 fn field_object_keeps_its_identity_and_fractional_position_until_despawn() {
     let mut state = SceneVisuals::default();

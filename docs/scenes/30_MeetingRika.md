@@ -94,9 +94,9 @@ party state or the exact two-stage dialogue tree swap.
 | 69 | `$07489A..$0748C9` | load Zema `$24`, previous Motavia `$00`, start `($3C,$14)`, down, align 0 | `LoadMap` |
 | 70 | `$0748CA..$0748D1` | `Sound_Index ← MusicID_MotabiaTown ($84)` | `PlaySound($84)` |
 | 71 | `$0748D2..$0748E1` | load `loc_1289FA` into tile `$4A5` | `LoadArt` |
-| 72 | `$0748E8..$074919` | construct temporary Holt object `$C4C0`, id `$194`, art `$4A5`, at `($1F0,$A0)` | `ObjectAnimation(slot 7)` |
+| 72 | `$0748E8..$074919` | construct temporary Holt object `$C4C0`, id `$194`, art `$4A5`, at `($1F0,$A0)` | `CreateFieldObject(slot 7)` |
 | 73 | `$07491A..$07491F` | `Pal_FadeIn` | `FadeIn` |
-| 74 | `$074920..$07492F` | set Holt destination `($1F0,$F0)` | `Presentation(SetObjectDestination)` |
+| 74 | `$074920..$07492F` | walk Holt to `($1F0,$F0)` | `Presentation(WalkObject)` |
 | 75 | `$074930..$074941` | clear camera-lock bit 2 | `SetFollowMode(bits: 0)` |
 | 76 | `$074930..$074947` | move party to `($1E0,$F0)` | `MoveActorTo(leader)` |
 | 77 | `$074948..$074951` | `DoMapUpdateLoop($3B)` = 60 ticks | `Wait(60)` |
@@ -137,6 +137,25 @@ runner executes the ordinary actor walks. Holt's `$C4C0` object, the Rika
 construction and the panel/portrait work stay presentation records; they are
 not misrepresented as stable map NPCs. The ordinary Rika object in BioPlant
 and the final party slot are still asserted by the runtime recast.
+
+### Holt's exit
+
+`RunSingleObject` initializes `FieldObj_NPCScriptMove` (`$194`) with the
+current coordinates as its target. After the fade, the writes at
+`$074920..$07492F` change the target alone. `FieldObj_GetAutoInput` reads
+`Char_Move_Flags` bit 1 (clear for X first) and the normal two-pixel step closes
+the gap over 40 field updates. The actor remains at the destination until
+the map changes. A one-frame effect expired before the walk began.
+
+To check the US image, use the [patched scene fixture](../../oracle/CAPTURE.md#deterministic-scene-fixtures)
+with a private copy of tape 28. Append 1,150 repetitions of four frames
+holding B and twelve neutral frames. Log the `objects,core` groups and read
+slot 7's target words at `$C4F8/$C4FA` and the movement byte `$ECFE` in work RAM. Frames 18169–18184
+hold Y at 160. On frame 18185 the target becomes 240 and Y reaches 162.
+At 18204 Y is 200, at 18224 it is 240, and it holds through 19336.
+X stays at 496. `Char_Move_Flags` is 4 before the walk and 0 during it.
+The map changes from `$24` to `$00` on 19337. This fixture measures the field object after a patched event
+entry. The headless arc below checks the party and flags separately.
 
 ## Verification
 

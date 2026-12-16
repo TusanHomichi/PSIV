@@ -335,18 +335,22 @@ scene! {
             rom_addr: 0x001289FA,
             tile: 0x4A5,
         },
-        SceneOp::ObjectAnimation {
+        // $0748E8..$07492F: RunSingleObject initializes FieldObj_NPCScriptMove
+        // at its current position. Only the target changes after Pal_FadeIn.
+        SceneOp::CreateFieldObject {
             slot: 7,
             object_id: 0x194,
             art_tile: 0x4A5,
-            frames: 1,
+            x: 0x1F0,
+            y: 0xA0,
         },
         SceneOp::FadeIn,
-        SceneOp::Presentation(PresentationOp::SetObjectDestination {
-                slot: 7,
-                x: 0x1F0,
-                y: 0xF0,
-            }),
+        SceneOp::Presentation(PresentationOp::WalkObject {
+            slot: 7,
+            x: 0x1F0,
+            y: 0xF0,
+            y_first: false,
+        }),
         SceneOp::SetFollowMode(0),
         SceneOp::MoveActorTo {
             actor: LEADER,
