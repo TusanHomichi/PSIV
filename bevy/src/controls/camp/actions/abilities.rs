@@ -1,11 +1,13 @@
 //! Three command-menu recordings that finish with the same Camp SAVE.
-//! A round starts at the first ready character strip. The recording takes
+//! A round starts at the first visible character strip. The recording takes
 //! its screenshot on the following draw, even when that first input moves
 //! the cursor. We observe the effects and resources the runtime reports.
 
 use psiv_campaign::battle::{toward, toward_list_row, toward_strip};
 use psiv_core::{CharId, battle::status};
-use psiv_runtime::{BattleView, Button, CampView, CommandMenuView, MenuPage, MenuView, Runtime};
+use psiv_runtime::{
+    BattleView, Button, CampView, CommandMenuView, MenuPage, MenuView, Runtime, TargetKind,
+};
 use serde_json::{Value, json};
 
 use super::{Action, confirming};
@@ -264,7 +266,19 @@ impl Commands {
 }
 
 fn command_button(menu: &CommandMenuView, order: Order) -> Result<Button, String> {
-    let own_turn = menu.character == Some(8) || matches!(order, Order::Crash | Order::Tech(17, _));
+    let character = menu
+        .character
+        .ok_or("missing character on the command strip")?;
+    let own_turn = match order {
+        Order::Crash | Order::Tech(17, _) => {
+            if character != 4 {
+                return Err("only Gryz can issue this fixture's CRASH or BROSE".into());
+            }
+            true
+        }
+        Order::Tech(..) => character == 8,
+        Order::Attack => true,
+    };
     let cursor = menu.cursor;
     Ok(match (menu.page, order) {
         (MenuPage::Actions, _) => {
@@ -292,7 +306,9 @@ fn command_button(menu: &CommandMenuView, order: Order) -> Result<Button, String
                 .ok_or_else(|| format!("technique {id} unavailable"))?;
             toward_list_row(cursor, wanted)
         }
-        (MenuPage::Targets(_), Order::Tech(_, Some(target))) if own_turn => {
+        (MenuPage::Targets(TargetKind::Technique(selected)), Order::Tech(id, Some(target)))
+            if own_turn && selected == id =>
+        {
             let wanted = menu
                 .targets
                 .iter()
@@ -303,7 +319,11 @@ fn command_button(menu: &CommandMenuView, order: Order) -> Result<Button, String
         (MenuPage::Targets(_), Order::Tech(23, _)) if own_turn => {
             return Err("unexpected RIMIT target selection".into());
         }
-        (MenuPage::Targets(_), _) => Button::Speak,
+        (MenuPage::Targets(_), Order::Tech(17, _)) => {
+            return Err("unexpected BROSE target selection".into());
+        }
+        (MenuPage::Targets(TargetKind::Skill(34)), Order::Crash)
+        | (MenuPage::Targets(TargetKind::Attack), Order::Attack) => Button::Speak,
         _ => return Err("unexpected command menu during ability recording".into()),
     })
 }

@@ -18,7 +18,8 @@ pub(super) enum Action {
     Wait,
     Press(Button),
     Record(String, u8),
-    // Observe the settled menu before moving its cursor on this same tick.
+    // Observe before the press, including during window growth. The
+    // runtime decides whether the cursor can move on this tick.
     RecordAndPress(String, Button),
     Finish,
 }

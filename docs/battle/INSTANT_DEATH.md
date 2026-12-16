@@ -43,7 +43,7 @@ immune elements, MEN versus STR selection, spent TP and skill uses, dead-target
 retargeting, no damage draws, suppressed defeated-enemy turns and once-only
 rewards. A runtime test runs Gryz's own records through JSON: CRASH, BROSE,
 further paid CRASH attempts after misses, victory and a save/load cycle, with no
-boosted stats. `tools/native/native_death_abilities.gd` plays the same isolated
-battle (Gryz alone in the Tonoe basement) with ordinary input and saves; a fresh
-process loads it through CONTINUE. It is not campaign progression, and the
-battle command icon for this skill is a placeholder.
+boosted stats. [The death-abilities fixture](../campaign/NATIVE_DRIVERS.md#battle-rewards-and-party-status)
+plays the same isolated battle with Gryz alone in the Tonoe basement. It uses
+ordinary input and saves. A fresh process loads the save through CONTINUE.
+The battle command icon for this skill is a placeholder.

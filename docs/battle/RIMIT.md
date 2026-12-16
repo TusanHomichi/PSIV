@@ -18,4 +18,7 @@ Its spell artwork and exact object timing are not modelled.
 Tests: two core tests cover the chance boundary, the order, immunity, the
 skipped draw, unchanged HP and agility, and one TP payment; the runtime
 regression casts Raja's level-25 RIMIT from the pack's own records against
-formation `$8A`, wins, and round-trips a save.
+formation `$8A`, wins, and round-trips a save. The
+[RIMIT fixture](../campaign/NATIVE_DRIVERS.md#battle-rewards-and-party-status)
+checks the cast, sleep message and 10 TP payment through the command windows,
+then saves and reloads in a fresh process.

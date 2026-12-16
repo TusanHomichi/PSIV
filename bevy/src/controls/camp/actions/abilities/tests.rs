@@ -160,7 +160,7 @@ fn rimit_round_opening_timing_defend_and_refusals() {
     p.ok(beat("", false), Wait);
     p.ok(beat("", true), Press(Speak));
     assert_eq!(p.0.rounds, 1);
-    // Cast/sleep checkpoints pause 15 ticks once each (native_rimit.gd).
+    // Cast/sleep checkpoints pause 15 ticks once each.
     for (msg, label) in [("Actor: RIMIT", "rimit"), ("Foe asleep!", "enemy-asleep")] {
         p.paced(beat(msg, false), rec(label, 15), 15);
         p.ok(beat(msg, false), Wait);
@@ -213,6 +213,49 @@ fn recovery_targets_exact_allies_and_requires_hahn_alive_and_sealed_for_regen() 
 }
 
 #[test]
+fn an_opening_strip_still_gets_the_recorded_press_before_the_cooldown() {
+    // The historical driver did not wait for strip growth to finish.
+    let mut p = Probe::new(Trial::Rimit);
+    let growing = view(8, Actions, 0, |m| m.settling = true);
+    p.paced(growing, rp("round-01", Right), 9);
+    p.ok(menu(8, Actions, 0), Press(Right));
+}
+
+#[test]
+fn the_command_must_belong_to_the_observed_actor_and_target_page() {
+    for order in [Order::Crash, Order::Tech(17, None)] {
+        for character in [None, Some(0), Some(8)] {
+            let frame = view(4, Actions, 0, |m| m.character = character);
+            let Some(MenuView::Commands(m)) = frame.menu else {
+                unreachable!()
+            };
+            assert!(
+                command_button(&m, order).is_err(),
+                "{order:?} {character:?}"
+            );
+        }
+    }
+    for (actor, kind, order) in [
+        (8, TargetKind::Attack, Order::Tech(34, Some(2))),
+        (8, TargetKind::Technique(35), Order::Tech(34, Some(2))),
+        (0, TargetKind::Technique(34), Order::Tech(34, Some(2))),
+        (0, TargetKind::Attack, Order::Tech(23, None)),
+        (4, TargetKind::Attack, Order::Crash),
+        (4, TargetKind::Skill(33), Order::Crash),
+        (4, TargetKind::Skill(34), Order::Attack),
+    ] {
+        let frame = view(actor, Targets(kind), 0, |m| m.targets = vec![2]);
+        let Some(MenuView::Commands(m)) = frame.menu else {
+            unreachable!()
+        };
+        assert!(
+            command_button(&m, order).is_err(),
+            "{actor} {kind:?} {order:?}"
+        );
+    }
+}
+
+#[test]
 fn death_abilities_orders_crash_brose_repeat_crash_exhaustion_and_counts() {
     let mut p = Probe::new(Trial::Death);
     let act = |c, avail| skills(Actions, c, &[(34, avail)]);
@@ -223,14 +266,17 @@ fn death_abilities_orders_crash_brose_repeat_crash_exhaustion_and_counts() {
     p.ok(skills(Skills, 1, &[(1, true), (34, true)]), Press(Speak));
     p.ok(menu(4, Targets(TargetKind::Skill(34)), 0), Press(Speak));
     p.ok(beat("", false), Wait);
-    // CRASH and BROSE record with zero pause (native_death_abilities.gd).
+    // CRASH and BROSE record with zero pause.
     p.paced(beat("Actor: CRASH", false), rec("crash", 0), 0);
     p.paced(beat("Actor: CRASH", true), Press(Speak), 9);
     p.ok(act(0, true), rp("round-02", Right));
     p.ok(act(1, true), Press(Speak));
     p.err(techs(4, 0, &[(17, false)]), "technique 17 unavailable");
     p.ok(techs(4, 0, &[(17, true)]), Press(Speak));
-    p.ok(menu(4, Targets(TargetKind::Technique(17)), 0), Press(Speak));
+    p.err(
+        menu(4, Targets(TargetKind::Technique(17)), 0),
+        "unexpected BROSE target",
+    );
     p.ok(beat("Actor: BROSE", true), rp("brose", Speak));
     p.ok(beat("Actor: BROSE", true), Press(Speak));
     p.ok(act(2, true), rp("round-03", Speak));
