@@ -79,8 +79,11 @@ def _cancel_on_default_signals():
             signal.signal(signum, handler)
 
 
-def run_gate_command(command: list[str]) -> subprocess.CompletedProcess[str]:
-    """Let the Rust supervisor reap its build before propagating a stop.
+def run_gate_command(
+    command: list[str | os.PathLike[str]], *, cwd: Path | None = None,
+    env: Mapping[str, str] | None = None, timeout: float | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Let the Rust supervisor reap its command before propagating a stop.
 
     subprocess.run kills its direct child on KeyboardInterrupt. Killing the
     gate would drop the reservation while its Cargo descendants are alive.
@@ -104,16 +107,24 @@ def run_gate_command(command: list[str]) -> subprocess.CompletedProcess[str]:
                     previous[signum] = signal.signal(signum, forward)
         child = subprocess.Popen(
             command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True, start_new_session=True,
+            stderr=subprocess.PIPE, text=True, start_new_session=True, cwd=cwd, env=env,
         )
         try:
             if stop is not None:
                 child.send_signal(stop)
-            stdout, stderr = child.communicate()
+            stdout, stderr = child.communicate(timeout=timeout)
         except BaseException:
-            # A caller's own signal handler may raise instead.
+            # A timeout or caller's signal handler must leave the gate alive
+            # long enough to forward TERM and reap the reservation's subtree.
             child.terminate()
-            child.communicate()
+            try:
+                child.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                with suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGKILL)
+                child.stdout.close()
+                child.stderr.close()
+                child.wait(timeout=5)
             raise
         return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
     finally:

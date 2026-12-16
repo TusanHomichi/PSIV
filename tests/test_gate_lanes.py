@@ -21,7 +21,6 @@ from pathlib import Path
 
 from tests import test_gate as fixture
 from tools.gate_binary import GATE_BINARY_ENV
-from tools.heavy_lock import gate_lock_path, heavy_lock_path
 
 
 class LauncherBootstrapAndCancelCase(unittest.TestCase):
@@ -313,7 +312,7 @@ worker.wait()
             )
 
             # 1. SIGTERM while waiting on gate lock cancels promptly and clears PROJ_WAIT_DIR.
-            lock_file = gate_lock_path(root)
+            lock_file = fixture.lock_path(root, gate=True)
             lock_file.parent.mkdir(parents=True, exist_ok=True)
             holder = subprocess.Popen([sys.executable, "-c", fixture.HEAVY_HOLDER, str(lock_file)],
                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -359,7 +358,7 @@ worker.wait()
             with self.assertRaises(ProcessLookupError):
                 os.kill(worker_pid, 0)
             self.assertFalse((root / "build/stopped-lane/receipt.json").exists())
-            for path in (gate_lock_path(root), heavy_lock_path(root)):
+            for path in (fixture.lock_path(root, gate=True), fixture.lock_path(root)):
                 with path.open("a") as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
