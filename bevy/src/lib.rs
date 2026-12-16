@@ -16,9 +16,10 @@
 //! - [`capture`]: reusable scheduled live-planes GPU capture host over shared
 //!   `LaunchSelectors`, `boot_session`, `HarnessStepper`, and `PendingCapture`.
 //! - [`controls`]: launchable zero-ROM MIT sandbox positive and negative controls.
-//! - [`tape`]: CPU-only scheduled Bevy tape replay host over
+//! - [`tape`]: scheduled Bevy tape replay host over
 //!   `PsivSessionResource`, `step_session_system`, `KeyboardEdgeFeeder`,
-//!   `keymap`, `HarnessStepper`, and `TapeSequencer`.
+//!   `keymap`, `HarnessStepper`, and `TapeSequencer`; CPU-only unless an
+//!   observation requests a rendered capture.
 //! - [`windowed`]: opt-in Bevy window for the sandbox or a local runtime pack over
 //!   the same `PsivSessionResource`, `LivePlanes`, `HostUpdateSet`, and
 //!   `step_session_system`.

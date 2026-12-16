@@ -182,3 +182,29 @@ fn the_png_suffix_counts_only_for_captured_labels() {
     list[0].capture = Some(true);
     assert!(validate_observation_requests(&list).is_err());
 }
+
+#[test]
+fn screenshots_reject_reserved_windows_device_names() {
+    let request = |label: &str| ObservationRequest {
+        frame: 1,
+        label: label.to_owned(),
+        capture: Some(true),
+    };
+    for label in ["CON", "nul", "com1", "LPT9"] {
+        assert!(
+            validate_observation_requests(&[request(label)]).is_err(),
+            "accepted reserved name {label}"
+        );
+    }
+    for label in [
+        "console",
+        "auxiliary",
+        "COM0",
+        "lpt10",
+        "com_1",
+        "first",
+        "second_shot",
+    ] {
+        validate_observation_requests(&[request(label)]).unwrap();
+    }
+}

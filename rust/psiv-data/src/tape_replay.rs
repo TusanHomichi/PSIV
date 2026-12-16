@@ -172,7 +172,8 @@ fn requested_capture<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Optio
 
 /// Validate that `requests` is non-empty, has positive non-decreasing frames,
 /// and has unique safe artifact labels. PNGs must also fit a 255-byte
-/// filename and remain unique on case-insensitive filesystems.
+/// filename, avoid reserved Windows device names, and remain unique on
+/// case-insensitive filesystems.
 pub fn validate_observation_requests(requests: &[ObservationRequest]) -> Result<(), String> {
     if requests.is_empty() {
         return Err("observations must be a non-empty JSON array".to_owned());
@@ -190,6 +191,9 @@ pub fn validate_observation_requests(requests: &[ObservationRequest]) -> Result<
         if request.capture == Some(true) {
             if request.label.len() > 255 - ".png".len() {
                 return Err("graphics capture filename exceeds 255 bytes".into());
+            }
+            if is_reserved_windows_device_name(&request.label) {
+                return Err("graphics capture filename is a reserved Windows device name".into());
             }
             if !captures.insert(request.label.to_ascii_lowercase()) {
                 return Err("graphics capture filenames must differ even ignoring case".into());
@@ -885,6 +889,17 @@ fn is_safe_observation_label(label: &str) -> bool {
         && label
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+fn is_reserved_windows_device_name(label: &str) -> bool {
+    let upper = label.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || matches!(
+            upper
+                .strip_prefix("COM")
+                .or_else(|| upper.strip_prefix("LPT")),
+            Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
+        )
 }
 
 /// True when `text` is exactly `expected_len` lowercase ASCII hex characters.
