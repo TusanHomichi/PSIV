@@ -369,7 +369,16 @@ fn is_git_init(tokens: &[crate::lex::python::Token], at: usize) -> bool {
             }
             if wrapper
                 && index == git + 2
-                && (word.contains(['/', '\\']) || matches!(word, "." | ".."))
+                && !word.starts_with('-')
+                && index < at
+                // A wrapper can take a literal working directory before
+                // the command, even when it is just a relative basename.
+                // Keep unambiguous branch, path and message arguments.
+                && !matches!(
+                    word,
+                    "add" | "branch" | "checkout" | "commit" | "diff" | "log" | "mv"
+                        | "lfs" | "restore" | "rm" | "show" | "status" | "submodule" | "switch" | "tag"
+                )
             {
                 continue;
             }
@@ -384,11 +393,33 @@ fn is_git_init(tokens: &[crate::lex::python::Token], at: usize) -> bool {
         return false;
     }
 
-    // Also cover separate command tails such as ["init", "-q"] or
-    // ["init", path]. A list of ordinary labels has no command context.
-    tokens.get(at + 1).is_some_and(|t| is_op(t, ","))
-        && tokens
-            .get(at + 2)
-            .and_then(literal)
-            .is_none_or(|arg| arg.starts_with('-'))
+    // A table or a separate argument vector can supply the command tail,
+    // including the two literals ["init", "repo"]. For an assigned literal
+    // list distinguish argument vectors from unrelated lists of labels.
+    if !tokens.get(at + 1).is_some_and(|t| is_op(t, ",")) {
+        return false;
+    }
+    let [lhs @ .., equals, open] = before else {
+        return true;
+    };
+    if !is_op(equals, "=") || !is_op(open, "[") {
+        return true;
+    }
+    // Distinguish assignments (including typed lists and +=) from comparisons.
+    let lhs = match lhs {
+        [.., op] if ["=", "!", "<", ">"].iter().any(|sign| is_op(op, sign)) => return false,
+        [name, colon, ..] if is_op(colon, ":") => Some(name),
+        [.., name, plus] if is_op(plus, "+") => Some(name),
+        _ => lhs.last(),
+    };
+    let Some(Kind::Name(variable)) = lhs.map(|token| &token.kind) else {
+        return true;
+    };
+    matches!(
+        variable.rsplit('_').next(),
+        Some("args" | "argv" | "cmd" | "command" | "commands" | "options")
+    ) || tokens
+        .get(at + 2)
+        .and_then(literal)
+        .is_none_or(|arg| arg.starts_with('-'))
 }

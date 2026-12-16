@@ -55,6 +55,7 @@ struct Lexer {
     strings: Vec<(usize, usize, usize)>,
     /// How many f-string replacement fields the lexer is inside.
     fields: usize,
+    expressions: Vec<Vec<Token>>,
 }
 
 const PREFIXES: [&str; 11] = ["r", "u", "b", "br", "rb", "f", "fr", "rf", "t", "tr", "rt"];
@@ -176,47 +177,82 @@ impl Lexer {
         field
     }
 
+    /// Keep expressions separate from the surrounding string literal.
+    /// Their tokens belong to the launch checks, never the outer docstring.
     fn field_body(&mut self, quote: char, triple: bool) -> Result<(), Broken> {
         let mut depth = 0usize;
+        let mut expression = Vec::new();
         loop {
             let c = self.peek().ok_or(Broken)?;
             match c {
                 '\n' => self.string_newline(triple)?,
-                '\\' => self.at += 2,
-                '"' | '\'' => {
-                    self.string("")?;
-                }
-                '(' | '[' | '{' => {
-                    depth += 1;
-                    self.at += 1;
-                }
-                ')' | ']' => {
-                    depth = depth.saturating_sub(1);
-                    self.at += 1;
-                }
-                '}' if depth == 0 => {
-                    self.at += 1;
-                    return Ok(());
-                }
-                '}' => {
-                    depth -= 1;
-                    self.at += 1;
-                }
-                ':' if depth == 0 => {
-                    self.at += 1;
-                    return self.format_spec(quote, triple);
-                }
-                c if ident_start(c) => {
-                    let name = self.ident();
-                    if PREFIXES.contains(&name.to_lowercase().as_str())
-                        && Self::is_quote(self.peek())
-                    {
-                        self.string(&name)?;
+                ' ' | '\t' | '\x0c' => self.at += 1,
+                '#' => {
+                    while self.peek().is_some_and(|c| c != '\n') {
+                        self.at += 1;
                     }
                 }
-                _ => self.at += 1,
+                '\\' if self.peek_at(1) == Some('\n') => {
+                    self.line += 1;
+                    self.at += 2;
+                }
+                '}' | ':' if depth == 0 => {
+                    self.at += 1;
+                    self.expressions.push(expression);
+                    return if c == ':' {
+                        self.format_spec(quote, triple)
+                    } else {
+                        Ok(())
+                    };
+                }
+                _ => expression.push(self.code_token(c, &mut depth)?),
             }
         }
+    }
+
+    fn code_token(&mut self, c: char, depth: &mut usize) -> Result<Token, Broken> {
+        let line = self.line;
+        let token = |kind| Token {
+            kind,
+            line,
+            end_line: line,
+        };
+        Ok(match c {
+            '"' | '\'' => self.string("")?,
+            c if ident_start(c) => {
+                let name = self.ident();
+                if PREFIXES.contains(&name.to_lowercase().as_str()) && Self::is_quote(self.peek()) {
+                    self.string(&name)?
+                } else {
+                    token(Kind::Name(name))
+                }
+            }
+            c if c.is_ascii_digit()
+                || (c == '.' && self.peek_at(1).is_some_and(|d| d.is_ascii_digit())) =>
+            {
+                while self
+                    .peek()
+                    .is_some_and(|d| d.is_alphanumeric() || d == '_' || d == '.')
+                {
+                    self.at += 1;
+                }
+                token(Kind::Number)
+            }
+            ':' if self.peek_at(1) == Some('=') => {
+                self.at += 2;
+                token(Kind::Op(":=".to_owned()))
+            }
+            _ => {
+                match c {
+                    '(' | '[' | '{' => *depth += 1,
+                    ')' | ']' | '}' => *depth = depth.saturating_sub(1),
+                    '\\' => return Err(Broken),
+                    _ => {}
+                }
+                self.at += 1;
+                token(Kind::Op(c.to_string()))
+            }
+        })
     }
 
     fn format_spec(&mut self, quote: char, triple: bool) -> Result<(), Broken> {
@@ -276,12 +312,6 @@ impl Lexer {
             }
             line_start = false;
             let Some(c) = self.peek() else { break };
-            let line = self.line;
-            let token = |kind| Token {
-                kind,
-                line,
-                end_line: line,
-            };
             let found = match c {
                 ' ' | '\t' | '\x0c' => {
                     self.at += 1;
@@ -305,42 +335,7 @@ impl Lexer {
                     self.line += 1;
                     None
                 }
-                '"' | '\'' => Some(self.string("")?),
-                c if ident_start(c) => {
-                    let name = self.ident();
-                    if PREFIXES.contains(&name.to_lowercase().as_str())
-                        && Self::is_quote(self.peek())
-                    {
-                        Some(self.string(&name)?)
-                    } else {
-                        Some(token(Kind::Name(name)))
-                    }
-                }
-                c if c.is_ascii_digit()
-                    || (c == '.' && self.peek_at(1).is_some_and(|d| d.is_ascii_digit())) =>
-                {
-                    while self
-                        .peek()
-                        .is_some_and(|d| d.is_alphanumeric() || d == '_' || d == '.')
-                    {
-                        self.at += 1;
-                    }
-                    Some(token(Kind::Number))
-                }
-                ':' if self.peek_at(1) == Some('=') => {
-                    self.at += 2;
-                    Some(token(Kind::Op(":=".to_owned())))
-                }
-                _ => {
-                    match c {
-                        '(' | '[' | '{' => depth += 1,
-                        ')' | ']' | '}' => depth = depth.saturating_sub(1),
-                        '\\' => return Err(Broken),
-                        _ => {}
-                    }
-                    self.at += 1;
-                    Some(token(Kind::Op(c.to_string())))
-                }
+                _ => Some(self.code_token(c, &mut depth)?),
             };
             if let (Some(found), Some(logical)) = (found, current.as_mut()) {
                 logical.tokens.push(found);
@@ -542,13 +537,17 @@ fn docstrings(lines: &[Logical]) -> Vec<(usize, usize, usize)> {
 }
 
 /// Code tokens grouped by logical line, so a call can span physical
-/// lines and comments. String spellings exclude the surrounding quotes.
+/// lines and comments. Each formatted replacement expression is a separate
+/// token stream. String spellings exclude the surrounding quotes.
 pub(crate) fn token_lines(text: &str) -> Result<impl Iterator<Item = Vec<Token>>, String> {
     let mut lexer = lexer(text);
     let lines = lexer
         .logical_lines()
         .map_err(|_| format!("line {}: does not tokenize", lexer.line))?;
-    Ok(lines.into_iter().map(|logical| logical.tokens))
+    Ok(lines
+        .into_iter()
+        .map(|logical| logical.tokens)
+        .chain(lexer.expressions))
 }
 
 fn lexer(text: &str) -> Lexer {
@@ -559,6 +558,7 @@ fn lexer(text: &str) -> Lexer {
         comments: Vec::new(),
         strings: Vec::new(),
         fields: 0,
+        expressions: Vec::new(),
     }
 }
 
