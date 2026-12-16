@@ -2,6 +2,70 @@ use super::*;
 use psiv_core::battle::status;
 use psiv_core::{Input, MapId};
 
+/// The keyboard probes begin on a verified pair of walkable Motavia cells.
+/// Export only to a new child of a private fixture directory.
+#[test]
+fn status_replay_slots_start_on_the_motavia_walk() {
+    use crate::test_pack::RuntimeFixture;
+    use psiv_core::{CELL_PIXELS, RetailSlot};
+    use std::{fs, path::PathBuf};
+
+    let export = std::env::var_os("PSIV_STATUS_FIXTURE_DIR").map(PathBuf::from);
+    if crate::test_pack::path("manifest.json").is_none() {
+        assert!(export.is_none(), "slot export requires the runtime pack");
+        return;
+    }
+    if let Some(dir) = &export {
+        assert!(dir.is_absolute());
+        fs::create_dir(dir).unwrap();
+    }
+    let cell = u16::try_from(CELL_PIXELS).unwrap();
+    for (mode, partner, hp, ailment) in [
+        ("poison", Some(CharId(2)), 2, status::POISONED),
+        ("battle", None, 1, 0),
+    ] {
+        let rt = RuntimeFixture::from_new_game(0)
+            .party([Some(CharId(0)), partner, None, None, None])
+            .pos_px(99 * cell, 84 * cell)
+            .build_with(|game| {
+                game.set(Flag::event(0x0C)).unwrap();
+                // The original defeat fixture also starts the benched partner at one HP.
+                for who in [CharId(0), CharId(2)] {
+                    let stats = game.roster_mut().get_mut(who).unwrap();
+                    stats.status = ailment;
+                    stats.curr_hp = if who == CharId(0) { hp } else { 1 };
+                }
+            });
+        let bytes = rt.slot_bytes(0).unwrap();
+        let slot = RetailSlot::from_bytes(&bytes, 0).unwrap();
+        let save = slot.decode().unwrap();
+        assert_eq!(save.location.map_index, 0);
+        assert_eq!(
+            (save.location.char_x, save.location.char_y),
+            (99 * cell, 84 * cell)
+        );
+        assert_eq!(rt.state().cell(), Cell::new(99, 84));
+        assert_eq!(
+            rt.map.collision_at(Cell::new(99, 85)),
+            Some(psiv_core::CollisionType::Normal)
+        );
+        let leader = save.snapshot.characters[0].as_ref().unwrap();
+        assert_eq!((leader.curr_hp, leader.status), (hp, ailment));
+        let other = save.snapshot.characters[2].as_ref().unwrap();
+        assert_eq!((other.curr_hp, other.status), (1, ailment));
+        assert_eq!(
+            GameState::from_snapshot(&save.snapshot).party(),
+            [Some(CharId(0)), partner, None, None, None]
+        );
+        if let Some(dir) = &export {
+            let folder = dir.join(mode);
+            fs::create_dir(&folder).unwrap();
+            let saved = rt.save_slot(&folder, 0).unwrap();
+            assert_eq!(fs::read(saved).unwrap(), bytes);
+        }
+    }
+}
+
 fn fixture() -> Option<Runtime> {
     let (data, files) = crate::test_pack::try_both("manifest.json")?;
     let mut rt = Runtime::new_game(data, StepFrames::default()).unwrap();

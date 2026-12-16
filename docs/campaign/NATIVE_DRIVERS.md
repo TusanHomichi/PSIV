@@ -83,7 +83,7 @@ Chapters are the 50 of `routes/main.json` at digest `40c7f505ecc5c357`
 | `native_pipes.gd` | ESCAPIPE and TELEPIPE from ITEM: a blocked cast is not consumed, browsing and cancel are free, the right duplicate is spent | No route objective uses a pipe | Kept |
 | `native_travel.gd` | HINAS and RYUKA from TECH: destination, cancel, save | No route objective casts a travel spell | Kept |
 | `native_status.gd` | A reordered five-member party in battle, three-digit summaries, every STATUS page, SAVE into slot 2 | The route never opens STATUS | Kept |
-| `native_field_status.gd` | Poison steps, the defeat notice, the game-over title and CONTINUE again | A lost battle halts the runner; no tape contains a defeat | Kept |
+| [Defeat and CONTINUE](#defeat-and-continue) | Poison steps, defeat notices, the game-over title and CONTINUE again | A lost battle halts the runner. No tape contains a defeat. | `psiv-bevy-preview field-status` |
 | `native_progression.gd` | Learned-ability messages (TSU, WAT), slots and spent uses after normal attacks, SAVE into slot 2 | The saves carry the learned state; the messages and slot 2 are not asserted | Kept |
 | `native_death_abilities.gd` | CRASH and BROSE through the command windows, spent uses and the presentation | The policies pick by estimated damage, never to test an instant-death rule | Kept |
 | `native_rimit.gd` | RIMIT on a group, sleep and paralysis, paid TP | No policy casts it | Kept |
@@ -99,6 +99,41 @@ Chapters are the 50 of `routes/main.json` at digest `40c7f505ecc5c357`
 | `native_ending_credits.gd` + `psiv-native-verify ending credits` via `verify_ending_credits.py` | All three credits stages, 2-cell column scroll, 14-step palette ramp and third tone rise against tape 48 (full 320×224 frame) | Isolated Ending fixture; pauses rendering between observations, without changing scene frames | Kept (capture observer) |
 | Post-Igglanova dialogue | Seven viewport captures from the isolated `dialogue_resume` save, without driver acknowledgements | State only | Replaced by a [shared shot schedule](../scenes/SCENE_DIALOGUE.md#capture-the-resumed-dialogue) on both hosts |
 | `native_rika_fixture.gd` | Rika's join scene from `PSIV_DEBUG_EVENT=8007`, every page and the Holt exit effect, no input | `bioplant-rika` (11) proves the join's state | Kept (capture observer) |
+
+### Defeat and CONTINUE
+
+Use the local runtime pack and a software Vulkan adapter. Run inside a
+[heavy-run reservation](../development/heavy-lock.md) with `BEVY_PREVIEW`
+set to the built `psiv-bevy-preview` executable. The fixture test exports
+two slot 1 saves on Motavia at (99, 84). Each run copies its input into
+its own fresh save directory. The source slot selector is zero-based.
+
+```sh
+umask 077
+work=$(mktemp -d)
+work=$(cd "$work" && pwd -P)
+pack=$(cd runtime-pack && pwd -P)
+mkdir "$work/saves"
+PSIV_STATUS_FIXTURE_DIR="$work/input" PSIV_SAVE_DIR="$work/saves" \
+  PSIV_SETTINGS="$work/settings.json" PSIV_RUNTIME_PACK="$pack" \
+  cargo test --locked --manifest-path rust/Cargo.toml -p psiv-runtime --lib \
+  field_status_tests::status_replay_slots_start_on_the_motavia_walk -- --exact
+env -u PSIV_SETTINGS "$BEVY_PREVIEW" --pack "$pack" --scratch "$work/poison" \
+  field-status --mode poison --source "$work/input/poison/slot_1.sram" --source-slot 0
+env -u PSIV_SETTINGS "$BEVY_PREVIEW" --pack "$pack" --scratch "$work/battle" \
+  field-status --mode battle --formation 0x96 \
+  --source "$work/input/battle/slot_1.sram" --source-slot 0
+```
+
+The poison walk alternates down and up for eight steps. The battle fixture
+starts formation `$96` on tick 30. Both drive the title menu again after
+defeat and check the restored location, party and flags against the state
+at fixture start. Each `receipt.json` identifies the observed tick and
+the displayed frame for each PNG. The one-tick poison flash is read immediately. Other
+captures use the following draw, matching the original deferred readback.
+These fixture runs check recovery in the same process. The
+[separate save check](../camp/SAVE_FORMAT.md#fresh-process-continue-and-resave) uses
+a new reader process.
 
 ### Running the opening capture
 

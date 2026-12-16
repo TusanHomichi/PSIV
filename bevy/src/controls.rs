@@ -10,10 +10,12 @@
 //! mutations, and isolation violations.
 
 mod continue_resave;
+mod field_status;
 mod live_planes;
 mod negative;
 mod receipt;
 mod save_flow;
+mod seeded;
 
 use std::path::{Path, PathBuf};
 
@@ -28,6 +30,7 @@ use crate::keymap::primary_key;
 use crate::session_host::{BootConfig, DisplayPath, FULL_RECT, PsivPreviewHost, SimClock};
 
 pub use continue_resave::{ResaveOptions, run_continue_resave};
+pub use field_status::{StatusFixture, run_field_status};
 pub use live_planes::{run_live_planes_flow, run_neg_live_planes_errors};
 pub use negative::{
     run_neg_corrupted_readback, run_neg_existing_scratch, run_neg_no_store_save,

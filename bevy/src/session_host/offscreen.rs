@@ -77,9 +77,37 @@ impl PsivPreviewHost {
         paths: IsolatedPaths,
         adapter: AdapterPolicy,
     ) -> Result<Self, String> {
-        let resource = PsivSessionResource::load(config, &paths)?;
+        Self::boot_display(config, paths, adapter, None)
+    }
 
+    // Only the explicit battle fixture bypasses the initial Title menu.
+    // The title after defeat still reads the isolated store via normal input.
+    pub(crate) fn from_battle_fixture(
+        config: &BootConfig,
+        paths: IsolatedPaths,
+        slot: usize,
+        stepper: HarnessStepper,
+    ) -> Result<Self, String> {
+        Self::boot_display(
+            config,
+            paths,
+            AdapterPolicy::SoftwareVulkan,
+            Some((slot, stepper)),
+        )
+    }
+
+    fn boot_display(
+        config: &BootConfig,
+        paths: IsolatedPaths,
+        adapter: AdapterPolicy,
+        fixture: Option<(usize, HarnessStepper)>,
+    ) -> Result<Self, String> {
+        let resource =
+            PsivSessionResource::load_with_slot(config, &paths, fixture.as_ref().map(|f| f.0))?;
         let mut app = display_app_with_adapter(resource, config.display_path, adapter)?;
+        if let Some((_, stepper)) = fixture {
+            app.insert_resource(HarnessStepperResource::new(stepper));
+        }
         install_session_schedules(&mut app, config.display_path);
 
         let driver = OffscreenDriver::finish_app(&mut app).map_err(|e| e.to_string())?;

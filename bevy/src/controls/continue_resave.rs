@@ -2,27 +2,23 @@
 //! display planes as the other offscreen controls. Only the initial copy
 //! uses the filesystem. The session itself must acknowledge the Camp SAVE.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use psiv_campaign::verify_continue;
 use psiv_core::{INVENTORY_SLOTS, RETAIL_SLOT_COUNT};
-use psiv_frame::{HEIGHT, WIDTH, harness::observed_play_state};
+use psiv_frame::harness::observed_play_state;
 use psiv_runtime::{Button, CampPage, Runtime, TitlePhase, TitleWindow};
-use same_file::Handle;
 use serde_json::{Value, json};
 
 use super::{
-    assert_idempotent_exact_readback,
-    receipt::{AdapterPolicy, write_json_receipt},
+    receipt::write_json_receipt,
     save_flow::{clear_field_transition_dense, step_title_to_menu_dense},
+    seeded::{Shot, check_saves, open_host},
 };
 use crate::{
-    isolation::{IsolatedPaths, read_regular_non_symlink_bytes, sha256_hex, write_new_file},
+    isolation::{IsolatedPaths, read_regular_non_symlink_bytes, sha256_hex},
     keymap::primary_key,
-    session_host::{BootConfig, DisplayPath, PsivPreviewHost},
+    session_host::PsivPreviewHost,
 };
 
 /// All indices are zero-based, like save-writer and the runtime.
@@ -66,21 +62,7 @@ pub fn run_continue_resave(
         .map(Expected::read)
         .transpose()?;
     let paths = IsolatedPaths::create_for_continue(pack, scratch, &options.source, source)?;
-    let directories = Directories::pin(&paths)?;
-    let config = BootConfig {
-        pack_dir: paths.pack_dir().to_owned(),
-        scratch_dir: paths.scratch_dir().to_owned(),
-        start_at_title: true,
-        enable_battles: true,
-        mount_battle_stage: true,
-        attach_save_store: true,
-        seed_slot_0: None,
-        display_path: DisplayPath::LivePlanes,
-    };
-    let mut host = PsivPreviewHost::from_paths(&config, paths, AdapterPolicy::SoftwareVulkan)?;
-    host.adapter_receipt()
-        .verify(AdapterPolicy::SoftwareVulkan)
-        .map_err(|e| e.to_string())?;
+    let (mut host, directories) = open_host(paths, None)?;
     let mut shots = Vec::new();
 
     continue_slot(&mut host, source)?;
@@ -166,15 +148,7 @@ pub fn run_continue_resave(
         return Err("the resave records another slot".into());
     }
     let seed = &paths.seeded_slots()[&source];
-    let observations: Vec<_> = shots
-        .iter()
-        .map(|shot| {
-            json!({
-                "label": shot.label, "state": shot.state,
-                "rgb_sha256": shot.rgb_sha256, "capture_file_sha256": sha256_hex(&shot.png),
-            })
-        })
-        .collect();
+    let observations: Vec<_> = shots.iter().map(Shot::description).collect();
     let mut report = json!({
         "complete": true,
         "pid": std::process::id(),
@@ -187,8 +161,7 @@ pub fn run_continue_resave(
     let changes = verify_continue::verify(&original, &seed.sha256, &resaved, &report)?;
     report["changes"] = changes.to_json(&format!("slot_{}.sram", source + 1));
     for shot in &shots {
-        directories.verify(paths)?;
-        write_new_file(&shot.path(paths), &shot.png)?;
+        shot.write(paths, &directories)?;
     }
     paths.verify_all_untouched()?;
     if let Some(expected) = expected {
@@ -202,9 +175,7 @@ pub fn run_continue_resave(
         return Err("isolated save bytes changed".into());
     }
     for shot in &shots {
-        if read_regular_non_symlink_bytes(&shot.path(paths), shot.label)? != shot.png {
-            return Err(format!("{} capture changed", shot.label));
-        }
+        shot.verify(paths)?;
     }
     let receipt = paths.scratch_dir().join("receipt.json");
     write_json_receipt(&receipt, &report)?;
@@ -278,19 +249,6 @@ fn choose_camp_row(
     Err(format!("could not select row {target} on {page:?}"))
 }
 
-struct Shot {
-    label: &'static str,
-    state: Value,
-    png: Vec<u8>,
-    rgb_sha256: String,
-}
-
-impl Shot {
-    fn path(&self, paths: &IsolatedPaths) -> PathBuf {
-        paths.scratch_dir().join(format!("{}.png", self.label))
-    }
-}
-
 fn observe(host: &mut PsivPreviewHost, label: &'static str) -> Result<Shot, String> {
     let rt = host.session().runtime();
     if host.session().title().is_some()
@@ -304,15 +262,7 @@ fn observe(host: &mut PsivPreviewHost, label: &'static str) -> Result<Shot, Stri
     }
     let state = observed_play_state(host.session(), host.presenter())
         .ok_or_else(|| format!("{label}: unobserved gameplay frame"))?;
-    let rgb = assert_idempotent_exact_readback(host, label, true)?;
-    let png = psiv_pack::png::encode_rgb(WIDTH as u32, HEIGHT as u32, &rgb)
-        .map_err(|e| format!("cannot encode {label}: {e}"))?;
-    Ok(Shot {
-        label,
-        state: Value::Object(state),
-        png,
-        rgb_sha256: sha256_hex(&rgb),
-    })
+    Shot::capture(host, label, Value::Object(state))
 }
 
 /// The optional reference is the last checkpoint recorded by a route driver.
@@ -393,63 +343,4 @@ fn same_state(expected: &Value, actual: &Value) -> bool {
         }
         _ => expected == actual,
     }
-}
-
-struct Directories {
-    scratch: Handle,
-    saves: Handle,
-}
-
-impl Directories {
-    fn pin(paths: &IsolatedPaths) -> Result<Self, String> {
-        Ok(Self {
-            scratch: Handle::from_path(paths.scratch_dir()).map_err(|e| e.to_string())?,
-            saves: Handle::from_path(paths.save_dir()).map_err(|e| e.to_string())?,
-        })
-    }
-
-    fn verify(&self, paths: &IsolatedPaths) -> Result<(), String> {
-        for (dir, original) in [
-            (paths.scratch_dir(), &self.scratch),
-            (paths.save_dir(), &self.saves),
-        ] {
-            if !fs::symlink_metadata(dir)
-                .map_err(|e| e.to_string())?
-                .is_dir()
-                || fs::canonicalize(dir).map_err(|e| e.to_string())? != dir
-                || &Handle::from_path(dir).map_err(|e| e.to_string())? != original
-            {
-                return Err(format!("replaced output directory {}", dir.display()));
-            }
-        }
-        Ok(())
-    }
-}
-
-fn check_saves(paths: &IsolatedPaths, slots: &[usize]) -> Result<(), String> {
-    let mut files = fs::read_dir(paths.save_dir())
-        .map_err(|e| e.to_string())?
-        .map(|r| r.map(|e| e.path()))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    for &slot in slots {
-        let path = Runtime::slot_path(paths.save_dir(), slot).map_err(|e| e.to_string())?;
-        let i = files
-            .iter()
-            .position(|p| p == &path)
-            .ok_or_else(|| format!("missing isolated save slot {slot}"))?;
-        files.swap_remove(i);
-        let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
-        if !meta.is_file() {
-            return Err(format!("unexpected save entry: {}", path.display()));
-        }
-        #[cfg(unix)]
-        if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
-            return Err(format!("aliased save slot {slot}"));
-        }
-    }
-    if !files.is_empty() {
-        return Err("unexpected file in isolated save directory".into());
-    }
-    Ok(())
 }

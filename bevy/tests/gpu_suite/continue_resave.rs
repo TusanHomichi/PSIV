@@ -1,9 +1,12 @@
-//! Hermetic synthetic integration tests for `psiv-bevy-preview continue-resave`
+//! Hermetic synthetic integration tests for `continue-resave` and `field-status`
 //! over the committed zero-ROM MIT `packs/sandbox` pack.
 //!
 //! Non-GPU tests verify pre-flight refusals before creating `--scratch` or
-//! initializing Vulkan. The single `#[ignore]` test runs the Lavapipe GPU
-//! controls sequentially to avoid concurrent software-Vulkan load.
+//! initializing Vulkan. Run the ignored Lavapipe tests with one
+//! test thread to avoid concurrent software-Vulkan load.
+
+#[path = "continue_resave/field_status.rs"]
+mod field_status;
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
