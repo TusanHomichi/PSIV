@@ -277,6 +277,23 @@ fn recv_grant(socket: impl AsFd) -> io::Result<ReceivedGrant> {
     )
 }
 
+// Serde can also deserialize a struct from a positional array. The wire
+// protocol requires named fields in both the grant and subsequent headers.
+fn decode_object<'a, T: Deserialize<'a>>(bytes: &'a [u8], label: &str) -> io::Result<T> {
+    if !bytes.trim_ascii_start().starts_with(b"{") {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("invalid {label} JSON: expected an object"),
+        ));
+    }
+    serde_json::from_slice(bytes).map_err(|err| {
+        io::Error::new(
+            ErrorKind::InvalidData,
+            format!("invalid {label} JSON: {err}"),
+        )
+    })
+}
+
 fn recv_grant_with_limits(
     socket_fd: BorrowedFd<'_>,
     max_grant_bytes: usize,
@@ -299,12 +316,7 @@ fn recv_grant_with_limits(
         ));
     }
 
-    let grant: Grant = serde_json::from_slice(&grant_bytes).map_err(|err| {
-        io::Error::new(
-            ErrorKind::InvalidData,
-            format!("invalid grant JSON payload: {err}"),
-        )
-    })?;
+    let grant: Grant = decode_object(&grant_bytes, "grant")?;
     grant.validate()?;
 
     if grant.count == 0 {
@@ -353,12 +365,7 @@ fn recv_grant_with_limits(
             ));
         }
 
-        let header: BatchHeader = serde_json::from_slice(&batch_bytes).map_err(|err| {
-            io::Error::new(
-                ErrorKind::InvalidData,
-                format!("invalid batch header JSON: {err}"),
-            )
-        })?;
+        let header: BatchHeader = decode_object(&batch_bytes, "batch header")?;
         if header.batch != expected_batch {
             return Err(io::Error::new(
                 ErrorKind::InvalidData,
