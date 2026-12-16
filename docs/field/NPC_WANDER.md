@@ -454,11 +454,19 @@ this slice all pass `d7=0`, except the uninstantiated `loc_4B4B4` probe at
 
 ## The visibility gate, measured
 
-An off-screen object is not updated **at all** — no timer decrement, no roll, no
-movement. This is not a rendering optimisation we may skip: because the roll
-comes from the shared `UpdateRNGSeed` stream, whether an object is on screen
-decides how many times that stream advances, so the gate is load-bearing for
-every other consumer of the seed.
+For routines gated by `FieldObj_OnScreenTest`, an off-screen object skips
+movement, the movement timer and its RNG draw. Visibility therefore determines
+how far the shared `UpdateRNGSeed` stream advances.
+
+The mapping clock can still run. In `FieldObj_Mouse` (`ps4.asm:99091-99112`),
+both visibility paths reach `FieldObj_Animate2`. Each facing at US `$4C2B8`
+selects a two-entry list at `$4C540` through `$4C55E` with reload 4. Starting
+at index 0 and duration 4, every fifth pass advances the mapping, including
+the landing pass. A visible idle or blocked attempt first resets the index
+and duration to 0 and 1 in `FieldObj_NPCMove`, then animation decrements the
+duration to 0. A suspended menu runs neither routine and holds that exact
+mapping. `NPCType12` shares the movement helper but has its own table and
+visibility branch (`ps4.asm:95379-95402`).
 
 `FieldObj_OnScreenTest` (`ps4.asm:96661`) tests the sprite-space position, where
 `$80` is screen pixel 0 (`FieldObj_CalcSpritePos`, `ps4.asm:89801`, computes

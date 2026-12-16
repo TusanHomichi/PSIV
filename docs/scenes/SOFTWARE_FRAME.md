@@ -813,8 +813,9 @@ sequences, the party outside camp, routine-driven objects, and idle frames
 where the record, live facing or last talk disagree. A withheld sprite has
 `frame: None` and leaves its rectangle uncovered below the overlay.
 `AnimatedField` resolves those frames from observed history, including
-routine-driven wanderers whose runtime `FieldObj_Animate2` mapping
-(`ObjectMotion::mapping`, `$10/$11`, `ps4.asm:88830-88855`, `95081-95107`,
+wanderers and the [Mouse routine](../field/NPC_WANDER.md#the-visibility-gate-measured)
+whose runtime `FieldObj_Animate2` mapping (`ObjectMotion::mapping`, `$10/$11`,
+`ps4.asm:88830-88855`, `95081-95107`,
 `97257-97317`) stays frozen while camp, shop or suspended guild menus park
 field-object updates (`Field_MenuLoop`, `ps4.asm:117143-117148`). Routine-driven
 objects without tracked animation phase (such as unmodeled bespoke walkers or

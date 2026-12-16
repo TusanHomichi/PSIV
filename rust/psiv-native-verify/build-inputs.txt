@@ -68,6 +68,7 @@ rust/psiv-core/src/battle/vehicle_attack.rs
 rust/psiv-core/src/battle/vehicle_skill.rs
 rust/psiv-core/src/battle/zio.rs
 rust/psiv-core/src/bespoke.rs
+rust/psiv-core/src/bespoke/animation.rs
 rust/psiv-core/src/bespoke_follow.rs
 rust/psiv-core/src/camera.rs
 rust/psiv-core/src/chest.rs

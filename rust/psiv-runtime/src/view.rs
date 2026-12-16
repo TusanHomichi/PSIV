@@ -24,8 +24,9 @@ pub struct ObjectMotion {
     /// Sub-cell displacement in sixteenths, back from `cell`.
     pub offset_16ths: (i32, i32),
     /// Current `FieldObj_Animate2` mapping index (`$10(a4)`) when the routine
-    /// tracks it (`Wanderer::mapping`), or `None` when the routine does not
-    /// track animation phase or was repositioned/turned without one.
+    /// tracks it (`Wanderer::mapping` or `BespokeActor::motion_mapping`), or
+    /// `None` if the phase is untracked or a position or facing write
+    /// supplied no phase.
     pub mapping: Option<u8>,
 }
 
@@ -223,7 +224,7 @@ impl Runtime {
                             facing: npc.facing,
                             stepping: actor.is_stepping(),
                             offset_16ths: actor.render_offset_16ths(),
-                            mapping: None,
+                            mapping: actor.motion_mapping(),
                         })
                     }),
             )
