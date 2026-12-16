@@ -119,7 +119,7 @@ impl Captures {
     /// used by the comparator to the map entry in exactly that fingerprint.
     pub(crate) fn map(&self, pack: &Path, name: &str) -> Result<Value> {
         let scan = Scan::UntilStop(None);
-        let fingerprint = scan.pack_fingerprint(pack)?;
+        let fingerprint = scan.pack_fingerprint(pack).map_err(|e| e.to_string())?;
         if digest(&fingerprint, scan)? != self.receipt.identity_before.pack_sha256
             || fingerprint.manifest_sha256 != self.receipt.identity_before.pack_manifest_sha256
             || Path::new(&fingerprint.root) != self.receipt.runtime_pack
