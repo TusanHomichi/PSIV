@@ -249,8 +249,13 @@ impl Field {
             (ctx.plan.mask_world_w, ctx.plan.mask_world_h)
         };
         self.ensure_field_canvas_covers(center, aperture);
+        self.place_surface_layers();
+    }
+
+    fn place_surface_layers(&mut self) {
         self.place_stage_plane();
         self.place_window_plane();
+        self.sync_display_layers();
     }
 
     /// Applies current graphics settings to Camera2D zoom, world-space framing
@@ -271,8 +276,7 @@ impl Field {
                 post_process.bind_mut().disable();
             }
             self.sync_field_canvas_viewport();
-            self.place_stage_plane();
-            self.place_window_plane();
+            self.place_surface_layers();
             return;
         }
         let ctx = self.resolve_presentation_viewport();
@@ -338,14 +342,12 @@ impl Field {
         if !ctx.plan.mask_enabled || ctx.letterbox_on {
             self.hide_viewport_mask();
             self.sync_field_canvas_viewport();
-            self.place_stage_plane();
-            self.place_window_plane();
+            self.place_surface_layers();
             return;
         }
         self.sync_viewport_mask_at(center, ctx.viewport_size, ctx.plan);
         self.sync_field_canvas_viewport();
-        self.place_stage_plane();
-        self.place_window_plane();
+        self.place_surface_layers();
     }
 }
 

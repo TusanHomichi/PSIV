@@ -40,7 +40,7 @@ use kit_bevy_host::{
     gpu_image_ready,
 };
 use psiv_data::{DialogueSet, PackOverlay};
-use psiv_frame::display::CoverPlane;
+use psiv_frame::display::{CoverPlane, DisplayOverlays};
 use psiv_frame::field::FieldCanvas;
 use psiv_frame::software::RenderResidency;
 use psiv_frame::stage_plane::StagePlane;
@@ -61,10 +61,10 @@ pub const STAGE_PLANE_Z: f32 = 550.0;
 pub const SCENE_COVER_Z: f32 = cover_plane_z(CoverPlane::Scene);
 /// Retail `z = 1000` unified field window plane (Dialogue, Camp, Shop, etc.).
 pub const WINDOW_PLANE_Z: f32 = 1000.0;
-/// One-tick field poison flash strictly above windows (`1000`) and below `display_off` (`1001`).
-pub const POISON_FLASH_Z: f32 = 1000.5;
-/// Retail `z = 1001` VDP display-off backdrop fill.
-pub const DISPLAY_OFF_Z: f32 = 1001.0;
+/// One-tick field poison flash strictly above windows (`1000`) and below `display_off` (`1002`).
+pub const POISON_FLASH_Z: f32 = DisplayOverlays::POISON_Z as f32;
+/// Retail `z = 1002` VDP display-off backdrop fill.
+pub const DISPLAY_OFF_Z: f32 = DisplayOverlays::DISPLAY_OFF_Z as f32;
 /// Retail `z = 1100` above-windows cover (`TransitionKind::Screen`, `Band`).
 pub const ABOVE_WINDOWS_COVER_Z: f32 = cover_plane_z(CoverPlane::AboveWindows);
 
@@ -621,8 +621,7 @@ pub fn snapshot_live_planes(world: &World) -> LivePlanesSnapshot {
     let (stage_visible, stage_translation) = read_pose(entities.stage);
     let (window_visible, window_translation) = read_pose(entities.window);
     let screen = world.entity(entities.camera).get::<ScreenLayers>().unwrap();
-    let poison_flash_visible = screen.poison.w != 0;
-    let display_off_visible = screen.blank.w != 0;
+    let [poison_flash_visible, display_off_visible] = screen.fills.map(|fill| fill.w != 0);
 
     let mut active_transition_rects = usize::from(screen.cover.w != 0);
     let mut transition_z = (screen.cover.w != 0).then_some(ABOVE_WINDOWS_COVER_Z);

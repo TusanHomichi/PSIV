@@ -1,7 +1,7 @@
 //! Discriminating synthetic unit tests for immutable battle composition:
 //! - defeat-hold `display_off` timing on tick 0 (`BattleDriver::Session`,
-//!   `sync_display(false)`) vs ticks >= 1 (`BattleDriver::GameOverHold`,
-//!   `sync_display(true)`);
+//!   no field display) vs ticks >= 1 (`BattleDriver::GameOverHold`,
+//!   field display);
 //! - `PresentationStyle` forwarding on battle cover draws (`Retail` vs
 //!   `ReduceFlashes`).
 
@@ -9,9 +9,7 @@ use psiv_data::color::cram_rgb;
 use psiv_data::{BattleFiles, GameData, PackOverlay};
 use psiv_runtime::{CramView, Session};
 
-use super::{
-    PresentationStyle, apply_battle_cover_visual, compose_battle_frame, defeat_hold_display_off,
-};
+use super::{DisplayOverlays, PresentationStyle, apply_battle_cover_visual, compose_battle_frame};
 use crate::battle::art::Pictures;
 use crate::battle::stage::Stage;
 use crate::display::{cram_transition_color, rgba_f32_to_u8};
@@ -79,16 +77,28 @@ fn defeat_hold_display_off_skips_first_tick_and_overrides_subsequent_hold_ticks(
     let dark_unlive = dark_cram(false, false, backdrop);
 
     // Negative control: fade_frame == 0 ran under BattleDriver::Session
-    // (`sync_display(false)`), so display_off must stay hidden.
-    assert_eq!(defeat_hold_display_off(0, &dark_live), None);
+    // (no field display), so display_off must stay hidden.
+    assert_eq!(
+        DisplayOverlays::defeat_hold(0, &dark_live).display_off,
+        None
+    );
     // Positive control: fade_frame >= 1 runs under BattleDriver::GameOverHold
-    // (`sync_display(true)`), so live disabled display shows CRAM[0].
-    assert_eq!(defeat_hold_display_off(1, &dark_live), Some(backdrop_rgb));
-    assert_eq!(defeat_hold_display_off(13, &dark_live), Some(backdrop_rgb));
+    // (field display), so live disabled display shows CRAM[0].
+    assert_eq!(
+        DisplayOverlays::defeat_hold(1, &dark_live).display_off,
+        Some(backdrop_rgb)
+    );
+    assert_eq!(
+        DisplayOverlays::defeat_hold(13, &dark_live).display_off,
+        Some(backdrop_rgb)
+    );
     // Controls: enabled display or non-live CRAM never blank on any hold tick.
-    assert_eq!(defeat_hold_display_off(0, &lit_live), None);
-    assert_eq!(defeat_hold_display_off(1, &lit_live), None);
-    assert_eq!(defeat_hold_display_off(1, &dark_unlive), None);
+    assert_eq!(DisplayOverlays::defeat_hold(0, &lit_live).display_off, None);
+    assert_eq!(DisplayOverlays::defeat_hold(1, &lit_live).display_off, None);
+    assert_eq!(
+        DisplayOverlays::defeat_hold(1, &dark_unlive).display_off,
+        None
+    );
 
     // End-to-end immutable battle composition over a real drawable sandbox Stage:
     let stage = prepared_sandbox_stage();

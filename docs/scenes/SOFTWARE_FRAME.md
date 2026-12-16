@@ -106,19 +106,18 @@ The choice window has no oracle pair. Its menu font draws an opaque colour
 `Renderer::render_field` takes the [observed field](#animation-at-session-ticks)
 and the same pack used to load the renderer. It draws the map, sprites,
 priority tiles, [field covers](../field/TRANSITIONS_DECODED.md#implementation),
-dialogue, shop/inn, Hunter's Guild board, post-reload landing place-name
-windows and camp menu in the Godot `Field` overlay order, composes the
-full-screen opaque ship destination planetary map (with its prompt/list windows
-and live CRAM fading backdrop) and overworld planet map (with its blinking
-marker and planet label box) directly at z-index 1000, applies the disabled-display
-backdrop (`DISPLAY_OFF_Z = 1001`) above z-index 1000 displays, and composes
-reconciled pre-load `CoverPlane::AboveWindows` battle entry bands and uniform
-screens (`z_index = 1100`, above dialogue/portraits and `display_off`). All field menu overlays
+dialogue, shops, inns, the Hunter's Guild board, landing names and camp.
+The opaque ship destination map (prompt, list and fading CRAM backdrop) and
+the overworld map (blinking marker and planet label) share window z-index 1000.
+[The presenter](../../rust/psiv-frame/src/display/overlays.rs) places a one-tick
+poison flash at 1001 and the disabled-display backdrop at 1002 on all hosts.
+Blanking resumes on the first defeat-hold frame after the closing battle tick.
+Pre-load `CoverPlane::AboveWindows` bands and uniform screens at 1100 cover
+even portraits and the disabled display. All field menu overlays
 reuse `CampChrome`, `CampMenu`, `DestinationPicture` / `DestinationState`,
 `job_board_visible`, `overview::world_map`, window-plane rasterization and
 `WindowLine` palette rules (including CRAM lines 1 and 3 for the guild board's
-collected and closed rows, unlit and live). The red poison flash lasts one
-presentation tick.
+collected and closed rows, unlit and live).
 
 Check `Frame::covered` before comparing. Solid covers, opaque full-screen
 displays, `AboveWindows` bands/screens and opaque menu windows resolve the
@@ -130,9 +129,8 @@ or stale `AboveWindows` covers, loaded battle frames (which go through
 `Renderer::render_battle`), unobserved or dirty scenes without an `AboveWindows`
 cover, retained scene windows without an `AboveWindows` cover, faulted scenes,
 in-flight planet/caption cutscenes and other modes with their own planes.
-Conflicting z-index 1000 overlays (any overlay during a poison flash, multiple
-modal screens at once, or dialogue alongside camp, shop, destination or world
-map) are refused. When both dialogue and the guild board appear, the plane
+The renderer refuses windows during a poison flash, multiple modal screens,
+or dialogue alongside camp, shop, destination or world map. When both dialogue and the guild board appear, the plane
 draws the board over the dialogue. `Renderer::render` and
 bare snapshot `map_layer`/`field_layer` still refuse battle entry covers, shop,
 guild board, destination, world map, flight and active scenes (`Renderer::render`

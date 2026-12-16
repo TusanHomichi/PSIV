@@ -1,52 +1,53 @@
-//! VDP register 1's display-enable bit, presented.
-//!
-//! While the runtime's bit is clear ([`psiv_runtime::CramView::display`]) the
-//! cartridge shows the backdrop alone: no plane, sprite or window. The shell
-//! draws that as one rect over the 320x224 frame in the backdrop's colour,
-//! above the windows and the scene's covers. A battle and the title enable
-//! the display themselves, so neither shows it. Off a palette that is not
-//! live the shell's covers stand in, as they do for the fades.
-
-use godot::classes::ColorRect;
-use godot::prelude::*;
-use psiv_frame::display::display_off_colour;
+//! Attach the presenter's two display layers to the visible game surface.
+//! Reuse both nodes across camera changes, title restores and battle holds.
 
 use crate::Field;
-
-/// Above the dialogue window and the menus (z 1000).
-const DISPLAY_OFF_Z: i32 = 1001;
+use crate::field_overlay::{framed_surface, world_view_size};
+use godot::classes::ColorRect;
+use godot::prelude::*;
 
 impl Field {
-    /// Shows or hides the display-off rect for this frame. `field` is false
-    /// on the frames a battle or the title presents.
-    pub(super) fn sync_display(&mut self, field: bool) {
-        let colour = self
+    pub(super) fn poison_flash_node(&self) -> Option<&Gd<ColorRect>> {
+        let [flash, _] = &self.display_layers;
+        flash.as_ref()
+    }
+
+    pub(super) fn sync_display_layers(&mut self) {
+        let overlays = self
             .session
             .as_ref()
-            .filter(|_| field)
-            .and_then(|session| display_off_colour(session.runtime().cram()));
-        let Some([r, g, b]) = colour else {
-            if let Some(node) = self.display_off.as_mut() {
-                node.set_visible(false);
-            }
-            return;
+            .map_or_else(Default::default, |session| {
+                self.presenter
+                    .borrow()
+                    .display_overlays(session, self.presentation_style())
+            });
+        let surface = if overlays.poison_flash.is_some() || overlays.display_off.is_some() {
+            self.camera.as_ref().map(|camera| {
+                let (width, height) = self.presentation_aperture();
+                let view = world_view_size(self.base().get_viewport_rect().size, camera.get_zoom());
+                framed_surface(camera.get_position(), view, Vector2::new(width, height))
+            })
+        } else {
+            None
         };
-        // The authentic 320x224 frame; the letterbox masks the rest.
-        let Some(top_left) = self.surface_top_left() else {
-            return;
-        };
-        let frame = crate::retail_surface::SURFACE;
-        if self.display_off.is_none() {
-            let mut node = ColorRect::new_alloc();
-            node.set_z_index(DISPLAY_OFF_Z);
-            self.base_mut().add_child(&node);
-            self.display_off = Some(node);
-        }
-        if let Some(node) = self.display_off.as_mut() {
-            node.set_color(Color::from_rgba8(r, g, b, 255));
-            node.set_position(top_left);
-            node.set_size(frame);
-            node.set_visible(true);
+        for (index, (z, colour)) in overlays.layers().into_iter().enumerate() {
+            let Some(((position, size), [r, g, b, a])) = surface.zip(colour) else {
+                if let Some(node) = self.display_layers[index].as_mut() {
+                    node.hide();
+                }
+                continue;
+            };
+            let mut node = self.display_layers[index].take().unwrap_or_else(|| {
+                let mut node = ColorRect::new_alloc();
+                node.set_z_index(z);
+                self.base_mut().add_child(&node);
+                node
+            });
+            node.set_color(Color::from_rgba(r, g, b, a));
+            node.set_position(position);
+            node.set_size(size);
+            node.show();
+            self.display_layers[index] = Some(node);
         }
     }
 }

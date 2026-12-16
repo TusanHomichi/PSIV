@@ -1,8 +1,7 @@
 // The camera uses CompositingSpace::Srgb, so textureLoad returns the
 // gamma-encoded bytes in an unorm texture. Keep the final blend integral.
 struct ScreenLayers {
-    poison: vec4<u32>,
-    blank: vec4<u32>,
+    fills: array<vec4<u32>, 2>,
     cover: vec4<u32>,
     bounds: vec4<u32>,
     viewport: vec4<u32>,
@@ -20,7 +19,7 @@ fn over(dst: vec3<u32>, src: vec4<u32>) -> vec3<u32> {
 fn fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let point = vec2<u32>(position.xy);
     let sample_color = textureLoad(source, point, 0);
-    if (layers.poison.a | layers.blank.a | layers.cover.a) == 0u {
+    if (layers.fills[0].a | layers.fills[1].a | layers.cover.a) == 0u {
         return sample_color;
     }
     let origin = layers.viewport.xy;
@@ -31,8 +30,9 @@ fn fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     }
     let pixel = ((point - origin) * layers.surface.xy) / size;
     var rgb = vec3<u32>(round(sample_color.rgb * 255.0));
-    rgb = over(rgb, layers.poison);
-    rgb = over(rgb, layers.blank);
+    for (var i = 0u; i < 2u; i++) {
+        rgb = over(rgb, layers.fills[i]);
+    }
     if all(pixel >= layers.bounds.xy) && all(pixel < layers.bounds.zw) {
         rgb = over(rgb, layers.cover);
     }

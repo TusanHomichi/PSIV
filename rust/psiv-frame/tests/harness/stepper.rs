@@ -14,8 +14,10 @@ use psiv_core::{EventIndex, Flag};
 use psiv_data::{DataSceneProgram, GameData};
 use psiv_frame::animation::DebugCampReceiptPin;
 
+use crate::display_overlays::*;
 use psiv_frame::battle::setup::BattleSetup;
 use psiv_frame::battle::stage::BattleDriver;
+use psiv_frame::display::display_off_colour;
 use psiv_frame::harness::{
     BootOptions, HarnessStepper, LaunchSelectors, ShotSchedule, StepDriver, boot_session,
 };
@@ -26,12 +28,48 @@ use psiv_runtime::{
     RETAIL_DISMISS_HOLD_FRAMES, Session,
 };
 
+const TOWN_JSON: &str = "maps/010_SandboxTown.json";
 fn sandbox_host(
     selectors: &LaunchSelectors,
     mod_scenes: Option<&BTreeMap<u16, DataSceneProgram>>,
 ) -> (SandboxPictures, Session, PresentationState) {
     sandbox_host_at(&psiv_testkit::sandbox_pack(), selectors, mod_scenes)
 }
+
+fn command_idle_battle_fixture(session: &Session) -> (BattleSetup, BattleView) {
+    let setup = BattleSetup::from_start(
+        session.battle_files().expect("sandbox battle files"),
+        session.runtime(),
+        BattleStart::Encounter(0),
+    )
+    .expect("sandbox formation 0 setup");
+    let party = setup
+        .party
+        .iter()
+        .map(|member| PartyStatus {
+            fighter: member.fighter_id,
+            name: member.name.as_str().into(),
+            hp: member.hp,
+            max_hp: member.hp,
+            tp: member.tp,
+            status: 0,
+        })
+        .collect();
+    let enemies = setup
+        .enemies
+        .iter()
+        .map(|enemy| EnemyStatus {
+            fighter: enemy.fighter_id,
+            name: enemy.name.as_str().into(),
+            visible: true,
+            enemy_id: enemy.enemy_id,
+            position: None,
+        })
+        .collect();
+    (setup, BattleView::command_idle(party, enemies))
+}
+
+mod display;
 
 #[test]
 fn schedule_shot_is_visible_before_begin_tick_shares_readback_and_blocks_duplicates() {
@@ -195,6 +233,7 @@ fn title_capture_requires_title_shot_and_ignores_shot_last() {
     );
     let (assets, mut session, mut presenter) = sandbox_host(&selectors, None);
     assert!(session.title().is_some());
+    assert_overlays_suppressed(&presenter, &session, "title startup");
     let mut stepper = HarnessStepper::new(selectors, ShotSchedule::Unset);
 
     assert_eq!(stepper.pending_capture(&session, &presenter), None);
@@ -202,7 +241,7 @@ fn title_capture_requires_title_shot_and_ignores_shot_last() {
     assert_eq!(step1.tick, 1);
     assert_eq!(step1.driver, StepDriver::Title);
     assert!(!step1.driver.is_gameplay_frame());
-    assert!(!step1.driver.uses_field_display());
+    assert_overlays_suppressed(&presenter, &session, "title tick 1");
 
     let cap2 = stepper
         .take_pending_capture(&session, &presenter)
@@ -215,18 +254,23 @@ fn title_capture_requires_title_shot_and_ignores_shot_last() {
         "title does not emit state dumps"
     );
 
-    let _ = stepper.step(&mut session, &mut presenter, &assets, Pad::NEUTRAL);
+    let step2 = stepper.step(&mut session, &mut presenter, &assets, Pad::NEUTRAL);
+    assert_eq!(step2.driver, StepDriver::Title);
+    assert_overlays_suppressed(&presenter, &session, "title tick 2");
     assert_eq!(
         stepper.pending_capture(&session, &presenter),
         None,
         "single-shot title capture must ignore PSIV_DEBUG_SHOT_LAST"
     );
 
-    // Negative control: without PSIV_DEBUG_TITLE_SHOT=1, title never captures.
+    // Negative control: without PSIV_DEBUG_TITLE_SHOT=1, title never captures,
+    // and title suppresses field display overlays even when FieldPoisonFlash is active.
     let no_title_shot = selectors_from(&[("PSIV_DEBUG_SHOT_FRAME", "1")], &[]);
-    let (_assets2, session2, presenter2) = sandbox_host(&no_title_shot, None);
+    let (_assets2, session2, mut presenter2) = sandbox_host(&no_title_shot, None);
     let stepper2 = HarnessStepper::new(no_title_shot, ShotSchedule::Unset);
     assert_eq!(stepper2.pending_capture(&session2, &presenter2), None);
+    trigger_poison_flash(&mut presenter2, &session2);
+    assert_overlays_suppressed(&presenter2, &session2, "title with active poison flash");
 }
 
 #[test]
@@ -563,43 +607,28 @@ fn battle_driver_fixture_never_calls_session_frame_while_session_battle_steps_no
         &[],
     );
     let (assets, mut session, mut presenter) = sandbox_host(&shot_sel, None);
-    let setup = BattleSetup::from_start(
-        session.battle_files().expect("sandbox battle files"),
-        session.runtime(),
-        BattleStart::Encounter(0),
-    )
-    .expect("sandbox formation 0 setup");
-    let party = setup
-        .party
-        .iter()
-        .map(|member| PartyStatus {
-            fighter: member.fighter_id,
-            name: member.name.as_str().into(),
-            hp: member.hp,
-            max_hp: member.hp,
-            tp: member.tp,
-            status: 0,
-        })
-        .collect();
-    let enemies = setup
-        .enemies
-        .iter()
-        .map(|enemy| EnemyStatus {
-            fighter: enemy.fighter_id,
-            name: enemy.name.as_str().into(),
-            visible: true,
-            enemy_id: enemy.enemy_id,
-            position: None,
-        })
-        .collect();
+    assert_overlays_suppressed(&presenter, &session, "field startup before battle fixture");
+    // Positive field control: before battle starts, FieldPoisonFlash exposes the
+    // field overlay; installing the static battle fixture on the same tick suppresses it.
+    trigger_poison_flash(&mut presenter, &session);
+    assert_display_overlays(
+        &presenter,
+        &session,
+        true,
+        None,
+        "field with poison flash before static battle fixture",
+    );
+
+    let (setup, view) = command_idle_battle_fixture(&session);
     let _ = presenter
-        .begin_battle_fixture(
-            &assets,
-            Some(&session),
-            &setup,
-            BattleView::command_idle(party, enemies),
-        )
+        .begin_battle_fixture(&assets, Some(&session), &setup, view)
         .expect("static fixture installs");
+    assert!(presenter.battle_active() && presenter.display().poison_flash());
+    assert_overlays_suppressed(
+        &presenter,
+        &session,
+        "static battle fixture startup with active poison flash",
+    );
 
     let mut stepper = HarnessStepper::new(shot_sel, ShotSchedule::Unset);
     let frame_count_before = session.main_frame_count();
@@ -618,7 +647,7 @@ fn battle_driver_fixture_never_calls_session_frame_while_session_battle_steps_no
         assert_eq!(out.driver, StepDriver::Battle(BattleDriver::Fixture));
         assert_eq!(out.pad, None);
         assert!(!out.driver.is_gameplay_frame());
-        assert!(!out.driver.uses_field_display());
+        assert_overlays_suppressed(&presenter, &session, "static battle fixture tick");
         assert!(presenter.is_synced_with(&session));
     }
     assert_eq!(
@@ -633,25 +662,54 @@ fn battle_driver_fixture_never_calls_session_frame_while_session_battle_steps_no
         .expect("fixture capture at tick 4 visible before begin_tick(4)");
     assert_eq!(cap4.tick, 4);
     assert_eq!(cap4.shot_paths, vec!["/virtual/battle-fixture.png"]);
+    trigger_poison_flash(&mut presenter, &session);
+    assert_overlays_suppressed(
+        &presenter,
+        &session,
+        "static battle fixture with active poison flash",
+    );
 
     // 2. Tick-30 random debug battle selector (formation 0x0000 on sandbox):
     //    emits battle theme audio, transitions into BattleDriver::Session, and
     //    steps Session::frame normally.
     let battle_sel = selectors_from(&[("PSIV_DEBUG_BATTLE", "0x0000")], &[]);
     let (assets, mut session, mut presenter) = sandbox_host(&battle_sel, None);
+    assert_overlays_suppressed(&presenter, &session, "field startup before debug battle");
     let mut stepper = HarnessStepper::new(battle_sel, ShotSchedule::Unset);
     for _ in 1..30 {
         let out = stepper.step(&mut session, &mut presenter, &assets, Pad::NEUTRAL);
         assert_eq!(out.driver, StepDriver::Battle(BattleDriver::Field));
     }
+    // Positive field control right before tick 30 enters BattleDriver::Session.
+    trigger_poison_flash(&mut presenter, &session);
+    assert_display_overlays(
+        &presenter,
+        &session,
+        true,
+        None,
+        "field tick 29 with poison flash before debug battle",
+    );
     let out30 = stepper.step(&mut session, &mut presenter, &assets, Pad::NEUTRAL);
     assert_eq!(out30.tick, 30);
     assert!(!out30.hooks.audio.is_empty(), "battle theme must dispatch");
     assert_eq!(out30.driver, StepDriver::Battle(BattleDriver::Session));
     assert!(out30.driver.is_gameplay_frame());
-    assert!(!out30.driver.uses_field_display());
     assert_eq!(out30.pad, Some(Pad::NEUTRAL));
     assert!(presenter.battle_active());
+    assert_overlays_suppressed(&presenter, &session, "active session battle tick 30");
+    // Suppression control: an active poison flash on the presenter stays hidden
+    // during BattleDriver::Session and clears cleanly on the next stepped tick.
+    trigger_poison_flash(&mut presenter, &session);
+    assert_overlays_suppressed(
+        &presenter,
+        &session,
+        "active session battle with active poison flash",
+    );
+    let out31 = stepper.step(&mut session, &mut presenter, &assets, Pad::NEUTRAL);
+    assert_eq!(out31.tick, 31);
+    assert_eq!(out31.driver, StepDriver::Battle(BattleDriver::Session));
+    assert!(!presenter.display().poison_flash());
+    assert_overlays_suppressed(&presenter, &session, "active session battle tick 31");
 }
 
 #[test]

@@ -1,5 +1,6 @@
 use super::*;
 
+use crate::display_overlays::*;
 use psiv_frame::display::display_off_colour;
 use psiv_frame::presenter::PresentationState;
 use psiv_frame::software::{PresentationStyle, RenderCaches, RenderOptions};
@@ -42,11 +43,28 @@ fn compose_frame_defeat_hold_matches_render_battle_across_styles_and_ticks_immut
     state.set_stage(stage);
     let _ = state.enter_field(&session);
     let _ = state.step(&mut session, Pad::NEUTRAL, &assets);
+    assert_overlays_suppressed(&state, &session, "field startup before battle");
+    // Positive field control: FieldPoisonFlash is exposed on the field before
+    // battle starts, then suppressed once battle presentation becomes active.
+    trigger_poison_flash(&mut state, &session);
+    assert_display_overlays(
+        &state,
+        &session,
+        true,
+        None,
+        "field with active poison flash before battle",
+    );
     let mut caches = RenderCaches::default();
 
     let start = session.debug_battle(0);
     let start_effects = state.observe_battle_frame(&assets, &session, start);
     assert!(start_effects.battle.updated);
+    assert!(state.battle_active() && state.display().poison_flash());
+    assert_overlays_suppressed(
+        &state,
+        &session,
+        "active battle start with active poison flash",
+    );
 
     // Advance until defeat hold begins at fade_frame == 0.
     let mut press_toggle = false;
@@ -72,6 +90,7 @@ fn compose_frame_defeat_hold_matches_render_battle_across_styles_and_ticks_immut
             assert_eq!(state.last_observed_mode(), Some(FrameMode::Battle));
             assert!(state.stage().holding_game_over());
             assert_eq!(display_off_colour(session.runtime().cram()), None);
+            assert_overlays_suppressed(&state, &session, "defeat hold tick 0");
 
             let tick_before = state.tick();
             clocks_at_defeat = state.stage().overlay_clocks();
@@ -109,9 +128,19 @@ fn compose_frame_defeat_hold_matches_render_battle_across_styles_and_ticks_immut
             assert_eq!(state.tick(), tick_before);
             assert_eq!(state.stage().overlay_clocks(), clocks_at_defeat);
             assert_eq!(session_snapshot(&session), snap_before);
+            // Suppression control on defeat hold tick 0 (FrameMode::Battle):
+            // an active field poison flash stays hidden, and the next tick's
+            // begin_tick clears it before fade_tick 1.
+            trigger_poison_flash(&mut state, &session);
+            assert_overlays_suppressed(
+                &state,
+                &session,
+                "defeat hold tick 0 with active poison flash",
+            );
             held_tick0 = Some(retail);
             break;
         }
+        assert_overlays_suppressed(&state, &session, "active battle tick");
     }
     let held_tick0 = held_tick0.expect("lethal enemy must defeat the party");
 
@@ -123,6 +152,7 @@ fn compose_frame_defeat_hold_matches_render_battle_across_styles_and_ticks_immut
         assert_eq!(session.battle_game_over().map(|(_, f)| f), Some(fade_tick));
         assert_eq!(state.last_observed_mode(), Some(FrameMode::GameOver));
         assert_eq!(display_off_colour(session.runtime().cram()), None);
+        assert_overlays_suppressed(&state, &session, "defeat hold fade tick");
 
         let tick_before = state.tick();
         let retail = renderer
@@ -158,6 +188,16 @@ fn compose_frame_defeat_hold_matches_render_battle_across_styles_and_ticks_immut
         assert_eq!(retail.rgb(), expected, "defeat fade tick {fade_tick}");
         assert_eq!(state.tick(), tick_before);
         assert_eq!(state.stage().overlay_clocks(), clocks_at_defeat);
+        if fade_tick == 1 {
+            // Suppression control on defeat hold tick 1 (FrameMode::GameOver):
+            // poison flash stays suppressed while defeat_hold owns the frame.
+            trigger_poison_flash(&mut state, &session);
+            assert_overlays_suppressed(
+                &state,
+                &session,
+                "defeat hold tick 1 with active poison flash",
+            );
+        }
         if fade_tick == 13 {
             assert!(retail.rgb().iter().all(|&b| b == 0));
             assert_ne!(retail.rgb(), held_tick0.rgb());
@@ -168,6 +208,7 @@ fn compose_frame_defeat_hold_matches_render_battle_across_styles_and_ticks_immut
     let final_effects = state.step(&mut session, Pad::NEUTRAL, &assets);
     assert!(final_effects.title_restored);
     assert!(!state.battle_active());
+    assert_overlays_suppressed(&state, &session, "restored title after defeat");
     let title = renderer
         .compose_frame(
             &state,
@@ -179,6 +220,8 @@ fn compose_frame_defeat_hold_matches_render_battle_across_styles_and_ticks_immut
         .expect("restored title composes cleanly");
     title.covered(FULL).unwrap();
     assert!(title.rgb().iter().any(|&b| b != 0));
+    trigger_poison_flash(&mut state, &session);
+    assert_overlays_suppressed(&state, &session, "restored title with active poison flash");
 }
 
 #[test]
@@ -213,6 +256,11 @@ fn compose_frame_refuses_retained_red_flash_above_battle_under_both_styles_until
     let _ = state.step(&mut session, Pad::NEUTRAL, &assets);
     assert!(state.battle_active());
     assert!(state.red_flash().active());
+    assert_overlays_suppressed(
+        &state,
+        &session,
+        "active battle with retained cutscene red flash",
+    );
 
     for style in [PresentationStyle::Retail, PresentationStyle::ReduceFlashes] {
         assert_eq!(
@@ -233,6 +281,11 @@ fn compose_frame_refuses_retained_red_flash_above_battle_under_both_styles_until
         }
     }
     assert!(!state.red_flash().active());
+    assert_overlays_suppressed(
+        &state,
+        &session,
+        "active battle after cutscene red flash clears",
+    );
     let clocks_before = state.stage().overlay_clocks();
     let retail = renderer
         .compose_frame(

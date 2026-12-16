@@ -429,7 +429,7 @@ fn check_live_flight(with_target: bool) {
                     &overlay,
                     RenderOptions::default(),
                 )
-                .expect("display_off (z = 1001) composes cleanly over in-flight");
+                .expect("display_off (z = 1002) composes cleanly over in-flight");
             assert_solid_covered(&frame, expected_rgb, "in-flight display_off");
             // TextPlaneRenderer residency stays dropped while RunText2 is empty.
             assert_eq!(caches.residency().text, PlaneResidency::default());

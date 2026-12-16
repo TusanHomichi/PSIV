@@ -23,6 +23,32 @@ pub(crate) fn world_view_size(viewport: Vector2, zoom: Vector2) -> Vector2 {
     )
 }
 
+/// Control nodes snap a position and a size separately. Use the same two
+/// snapped edges for the mask and its contents, including at a fractional
+/// camera position. Where the aperture fills the viewport, round outwards
+/// so the last device pixel stays covered even without a frame bar.
+pub(crate) fn framed_surface(
+    center: Vector2,
+    view: Vector2,
+    aperture: Vector2,
+) -> (Vector2, Vector2) {
+    fn edges(center: f32, view: f32, extent: f32) -> (f32, f32) {
+        let start = center - extent / 2.0;
+        let end = center + extent / 2.0;
+        if extent >= view || (view - extent).abs() <= 2.0 * f32::EPSILON * extent {
+            (start.floor(), end.ceil())
+        } else {
+            (start.round(), end.round())
+        }
+    }
+    let (left, right) = edges(center.x, view.x, aperture.x);
+    let (top, bottom) = edges(center.y, view.y, aperture.y);
+    (
+        Vector2::new(left, top),
+        Vector2::new(right - left, bottom - top),
+    )
+}
+
 /// Keep the inner edges at the camera aperture. Godot snaps a Control's
 /// origin before applying its extent, so a fractional top or left margin
 /// can hide a device pixel at 3× zoom. Round the bar thickness outwards,
@@ -33,8 +59,8 @@ fn frame_bars(
     view: Vector2,
     aperture: Vector2,
 ) -> [(Vector2, Vector2); LETTERBOX_BARS] {
-    let start = center - aperture / 2.0;
-    let end = center + aperture / 2.0;
+    let (start, aperture) = framed_surface(center, view, aperture);
+    let end = start + aperture;
     let margin = ((view - aperture) / 2.0).ceil();
     let pad = Vector2::new(margin.x.max(0.0), margin.y.max(0.0)) + Vector2::splat(2.0);
     let outer = start - pad;
@@ -199,6 +225,46 @@ mod tests {
             }
             for (p, size) in [(left, l), (right, r)] {
                 assert_eq!((p.y, p.y + size.y), (min.y, max.y));
+            }
+        }
+    }
+
+    #[test]
+    fn display_fills_and_frame_bars_meet_at_both_snapped_edges() {
+        let full = Vector2::new(1280.0, 800.0) / 3.0;
+        let retail = Vector2::new(320.0, 224.0);
+        for (view, aperture) in [
+            (full, retail),
+            (full, Vector2::new(full.x, retail.y)),
+            (full, Vector2::new(391.625, retail.y)),
+            (retail, retail),
+            (Vector2::new(480.0, 224.0), Vector2::new(368.0, 224.0)),
+        ] {
+            for offset in [-0.75, -0.5, 0.0, 0.25, 0.5, 0.875] {
+                let center = Vector2::new(160.0 + offset, 112.0 - offset);
+                let (start, size) = framed_surface(center, view, aperture);
+                let end = start + size;
+                let [(top, t), (bottom, _), (left, l), (right, _)] =
+                    frame_bars(center, view, aperture);
+                assert_eq!(start.round(), start);
+                assert_eq!(size.round(), size);
+                assert_eq!(top.y.round() + t.y, start.y);
+                assert_eq!(left.x.round() + l.x, start.x);
+                assert_eq!(bottom.y.round(), end.y);
+                assert_eq!(right.x.round(), end.x);
+                for (width, visible, lo, hi, c) in [
+                    (aperture.x, view.x, start.x, end.x, center.x),
+                    (aperture.y, view.y, start.y, end.y, center.y),
+                ] {
+                    if width == visible {
+                        assert!(lo <= c - visible / 2.0 && hi >= c + visible / 2.0);
+                    } else {
+                        assert_eq!(
+                            (lo, hi),
+                            ((c - width / 2.0).round(), (c + width / 2.0).round())
+                        );
+                    }
+                }
             }
         }
     }

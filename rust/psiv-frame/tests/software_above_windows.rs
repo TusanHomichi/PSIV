@@ -5,7 +5,7 @@
 //!   uniform white screens (`TransitionKind::Screen`) over retained dialogue
 //!   windows, portraits and field layers;
 //! - exact retail Z-order: `AboveWindows` (`z = 1100`) above `display_off`
-//!   (`z = 1001`) above `DialogueWindow` / portrait (`z = 1000`) above field
+//!   (`z = 1002`) above `DialogueWindow` / portrait (`z = 1000`) above field
 //!   (`z = 5`), with negative controls proving wrong ordering fails;
 //! - encounter entry white hold and loading handoff;
 //! - strict coverage preservation on small maps (`SandboxHall` 192x160), panel
@@ -535,7 +535,7 @@ fn encounter_white_screen_and_display_off_z_order() {
         Err(Unsupported::Overlay("a battle entry cover"))
     );
 
-    // 2. Live `display_off` (`z = 1001`) under `CoverPlane::AboveWindows` (`z = 1100`):
+    // 2. Live `display_off` (`z = 1002`) under `CoverPlane::AboveWindows` (`z = 1100`):
     //    `init_vram` disables VDP display on a lit palette, then `start_battle 0`
     //    drives `Band` and `Screen` above `display_off`.
     let lit_scratch = sandbox_with_boss_formation("above-windows-display-off", true);
@@ -606,7 +606,7 @@ fn encounter_white_screen_and_display_off_z_order() {
                 &drawn,
                 Rect::new(0, 104, WIDTH as i32, 16),
                 white(),
-                "band overwrites display_off at z=1100 > z=1001",
+                "band overwrites display_off at z=1100 > z=1002",
             );
             assert_rect_solid(
                 &drawn,
@@ -640,7 +640,7 @@ fn encounter_white_screen_and_display_off_z_order() {
                 &drawn,
                 FULL,
                 white(),
-                "Screen overwrites display_off at z=1100 > z=1001",
+                "Screen overwrites display_off at z=1100 > z=1002",
             );
             saw_screen_over_display_off = true;
             break;

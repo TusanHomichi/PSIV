@@ -39,7 +39,7 @@ use psiv_runtime::{BattleView, CramView, DialogueView, Runtime, Session};
 use crate::battle::stage::{ObservedBattle, ObservedPhase, Stage};
 use crate::camp::{CampChrome, CampMenu};
 use crate::dialogue::{Art, CHOICE_CURSOR_PATTERN, DialogueLayout, MENU_FONT_PNG, Pictures};
-use crate::display::{CoverPlane, FieldDisplay, display_off_colour};
+use crate::display::{CoverPlane, DisplayOverlays, FieldDisplay};
 use crate::frame::{Frame, HEIGHT, Rect, WIDTH};
 use crate::indexed::Indexed;
 use crate::surface::{Sheet, Surface};
@@ -557,17 +557,6 @@ fn verify_visible_stage_enemies(stage: &Stage, view: &BattleView) -> Result<(), 
     Ok(())
 }
 
-/// Resolves the `DISPLAY_OFF_Z` backdrop override during a battle defeat hold.
-///
-/// On `fade_frame == 0`, the defeat-closing tick ran under
-/// `BattleDriver::Session` (`sync_display(false)` in `psiv-godot/src/lib.rs`),
-/// so the display-off plane stays hidden; only subsequent `GameOverHold` ticks
-/// (`fade_frame > 0`, `sync_display(true)`) show the disabled-display backdrop
-/// above scene covers.
-fn defeat_hold_display_off(fade_frame: u16, cram: &CramView) -> Option<[u8; 3]> {
-    (fade_frame > 0).then(|| display_off_colour(cram)).flatten()
-}
-
 /// Draws the validated battle stage surface and any overlying `CoverPlane::Scene`
 /// cover (or defeat-hold `display_off` backdrop when active) under `style`.
 fn compose_battle_frame(
@@ -577,7 +566,7 @@ fn compose_battle_frame(
     style: PresentationStyle,
 ) -> Result<Frame, Unsupported> {
     if let Some((fade_frame, cram)) = defeat_hold_cram
-        && let Some(rgb) = defeat_hold_display_off(fade_frame, cram)
+        && let Some(rgb) = DisplayOverlays::defeat_hold(fade_frame, cram).display_off
     {
         let mut frame = Frame::new();
         frame.fill(rgb);

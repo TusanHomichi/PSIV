@@ -744,4 +744,5 @@ fn live_planes_stale_mid_tick_and_unmounted_battle_fail_closed_and_clear() {
     std::fs::remove_dir_all(&scratch).unwrap();
 }
 
+mod overlays;
 mod scene;

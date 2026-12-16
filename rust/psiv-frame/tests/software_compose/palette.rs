@@ -297,7 +297,7 @@ fn live_cram_recolors_backdrop_panels_and_picture_and_honors_palette_perturbatio
     for _ in 0..120 {
         let _ = state.step(&mut session, Pad::NEUTRAL, &assets);
         if !session.runtime().cram().display {
-            // While display is off during InitVramAndCram, display_off (z=1001)
+            // While display is off during InitVramAndCram, display_off (z=1002)
             // fills all 320x224 pixels with live CRAM[0].
             let off = renderer
                 .compose_frame(

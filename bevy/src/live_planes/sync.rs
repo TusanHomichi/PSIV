@@ -6,8 +6,7 @@ use bevy::camera::ClearColorConfig;
 use bevy::prelude::*;
 use kit_bevy_host::clear_rgba8_image;
 use psiv_frame::Rect;
-use psiv_frame::battle::stage::BattleDriver;
-use psiv_frame::display::{CoverPlane, PresentationStyle, display_off_colour, poison_flash_color};
+use psiv_frame::display::{CoverPlane, PresentationStyle, rgba_f32_to_u8};
 use psiv_frame::field::FieldViewport;
 use psiv_frame::scene::planes::PlaneStatus;
 use psiv_frame::software::Unsupported;
@@ -127,21 +126,7 @@ fn sync_live_planes_checked(
     sync_picture_plane(world, state, live, textures, entities, surface_origin)?;
     sync_field_canvas(world, state, live, textures, entities)?;
     sync_window_plane(world, state, live, textures, entities, surface_origin)?;
-    if state.session().title().is_none() {
-        let presenter = state.presenter();
-        if !presenter.battle_active() && presenter.display().poison_flash() {
-            screen.poison = UVec4::from_array(
-                psiv_frame::display::rgba_f32_to_u8(poison_flash_color(style)).map(u32::from),
-            );
-        }
-        let field_display = !presenter.battle_active()
-            || presenter.driver(Some(state.session())) == BattleDriver::GameOverHold;
-        if field_display
-            && let Some([r, g, b]) = display_off_colour(state.session().runtime().cram())
-        {
-            screen.blank = UVec4::from_array([r, g, b, 255].map(u32::from));
-        }
-    }
+    screen.display(state.presenter().display_overlays(state.session(), style));
     *world
         .get_mut::<ScreenLayers>(entities.camera)
         .ok_or("missing screen layers")? = screen;
@@ -518,7 +503,7 @@ fn sync_transitions(
         return Some((plane, channels));
     }
     let rects = visual.geometry.retail_rects();
-    let color = psiv_frame::display::rgba_f32_to_u8(visual.fill(style));
+    let color = rgba_f32_to_u8(visual.fill(style));
     if plane == CoverPlane::AboveWindows {
         // A CRAM hold covers either a single band or the whole display.
         if let Some(rect) = rects[0] {
