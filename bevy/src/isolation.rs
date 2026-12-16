@@ -14,6 +14,9 @@
 //! - supports multi-slot read-only seeding with full SHA-256 verification.
 
 mod boundary;
+mod save;
+
+pub(crate) use save::SaveInput;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};

@@ -13,7 +13,7 @@ use psiv_data::{BattleFiles, CommandUiArt, GameData, PackOverlay};
 use psiv_frame::battle::stage::Stage;
 use psiv_frame::harness::format_debug_state;
 use psiv_frame::harness::{
-    BattleFixtureOutcome, BootOptions, BootOutcome, HarnessStepper, boot_session,
+    BattleFixtureOutcome, BootOptions, BootOutcome, BootSource, HarnessStepper, boot_session,
 };
 use psiv_frame::presenter::PresentationState;
 use psiv_frame::{HEIGHT, WIDTH};
@@ -71,6 +71,7 @@ pub(super) fn boot_capture_resource(
     pack_dir: &Path,
     save_dir: &Path,
     stepper: &HarnessStepper,
+    seed: Option<&super::seed::CaptureSeed>,
 ) -> Result<PsivSessionResource, String> {
     let pack = PackOverlay::base(pack_dir);
     let data = GameData::load(pack_dir).map_err(|e| format!("GameData::load failed: {e}"))?;
@@ -78,6 +79,9 @@ pub(super) fn boot_capture_resource(
         .map_err(|e| format!("BattleFiles::load_overlay failed: {e}"))?;
     let command_art = CommandUiArt::load_overlay(&pack)
         .map_err(|e| format!("CommandUiArt::load_overlay failed: {e}"))?;
+    if let Some(seed) = seed {
+        seed.stage(save_dir)?;
+    }
     let store = SaveStore::new(save_dir);
     let options = BootOptions {
         store: Some(&store),
@@ -89,10 +93,16 @@ pub(super) fn boot_capture_resource(
     let BootOutcome {
         mut session,
         slot_issue,
+        source,
         ..
     } = boot_session(data, stepper.selectors(), &options).map_err(|e| e.to_string())?;
     if let Some(issue) = slot_issue {
         return Err(format!("save slot boot failed: {issue:?}"));
+    }
+    if let Some(seed) = seed {
+        seed.verify_boot(source)?;
+    } else if matches!(source, BootSource::LoadedSlot(_)) {
+        return Err("unexpected save slot boot without a capture source".into());
     }
     session
         .enable_battles(&battle_files)
@@ -127,7 +137,8 @@ pub(super) fn boot_capture_resource(
 
 fn execute_gpu_capture(plan: &CapturePlan) -> Result<CaptureReceipt, String> {
     let mut stepper = HarnessStepper::new(plan.selectors.clone(), plan.schedule.clone());
-    let resource = boot_capture_resource(&plan.pack_dir, &plan.save_dir, &stepper)?;
+    let resource =
+        boot_capture_resource(&plan.pack_dir, &plan.save_dir, &stepper, plan.seed.as_ref())?;
     let receipt = with_live_planes(resource, |app, adapter, readback| {
         run_plan_loop(plan, &mut stepper, app, adapter, readback, false)
     })?;
@@ -296,6 +307,7 @@ where
         backend: CAPTURE_BACKEND.to_owned(),
         path: CAPTURE_PATH.to_owned(),
         adapter,
+        source_save: plan.seed.as_ref().map(super::seed::CaptureSeed::receipt),
         captures: records,
         readbacks: readbacks as u64,
     };
@@ -346,6 +358,9 @@ pub(super) fn serialize_receipt(path: &Path, receipt: &CaptureReceipt) -> Result
 
 pub(super) fn publish_receipt(plan: &CapturePlan, receipt: &CaptureReceipt) -> Result<(), String> {
     plan.mounted.verify_untouched()?;
+    if let Some(seed) = &plan.seed {
+        seed.verify_untouched()?;
+    }
     let target = plan.receipt_target();
     let json = serialize_receipt(target.path(), receipt)?;
     target.write_atomic_new(&json)

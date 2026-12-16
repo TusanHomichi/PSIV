@@ -10,26 +10,8 @@ use psiv_runtime::tape::{TapeStart, fnv1a64};
 
 use super::{SourceSaveProof, TapeHostConfig, TapeHostError, TapeIsolation};
 use crate::isolation::{
-    MountedPack, PathBoundary, paths_overlap, read_regular_non_symlink_bytes, sha256_hex,
+    MountedPack, PathBoundary, SaveInput, paths_overlap, read_regular_non_symlink_bytes, sha256_hex,
 };
-
-pub(super) struct SaveInput {
-    pub path: PathBuf,
-    pub bytes: Vec<u8>,
-    pub sha256: String,
-}
-
-impl SaveInput {
-    pub fn read(path: PathBuf, label: &str) -> Result<Self, String> {
-        let bytes = read_regular_non_symlink_bytes(&path, label)?;
-        let sha256 = sha256_hex(&bytes);
-        Ok(Self {
-            path,
-            bytes,
-            sha256,
-        })
-    }
-}
 
 /// A seed can only be staged after checking the exact tape start against
 /// the bytes that will be copied into slot 1.
@@ -69,22 +51,13 @@ impl<'a> Seed<'a> {
     }
 
     fn copy(self, save: &PathBoundary) -> Result<SourceSaveProof, String> {
-        let path = save.child_path("slot_1.sram")?;
-        let target = save.validate_fresh_canonical_child(&path, "isolated slot_1.sram")?;
-        target.write_atomic_new(&self.input.bytes)?;
-        let readback = read_regular_non_symlink_bytes(&path, "isolated slot_1.sram")?;
-        if readback != self.input.bytes {
-            return Err(format!(
-                "isolated slot {} differs from verified source bytes",
-                path.display()
-            ));
-        }
+        let path = self.input.copy_to(save, 0)?;
         Ok(SourceSaveProof {
             source_path: self.input.path.clone(),
             copied_path: path,
             fnv1a64: self.hash,
             sha256: self.input.sha256.clone(),
-            bytes_len: readback.len(),
+            bytes_len: self.input.bytes.len(),
             verified_before_copy: true,
         })
     }

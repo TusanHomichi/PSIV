@@ -18,19 +18,22 @@ use super::{CAPTURE_BACKEND, CAPTURE_PATH, CaptureEntryReceipt, CaptureReceipt};
 use crate::isolation::{FreshFileTarget, path_utf8};
 use crate::session_host::{PsivSessionResource, read_sim_clock};
 
-struct EndingPlan {
+pub(super) struct EndingPlan {
     inputs: CaptureInputs,
     images: Vec<(&'static str, FreshFileTarget)>,
     observations: FreshFileTarget,
 }
 
 impl EndingPlan {
-    fn prepare(
+    pub(super) fn prepare(
         receipt: &Path,
         probe: &EndingProbe,
         lookup: impl FnMut(&str) -> Option<OsString>,
     ) -> Result<Self, String> {
         let inputs = prepare_inputs(receipt, lookup)?;
+        if inputs.seed.is_some() {
+            return Err("a source save conflicts with ending capture".into());
+        }
         if inputs.selectors.hex_u16(DebugVar::Event) != Some(ENDING_EVENT) {
             return Err(format!(
                 "ending capture requires PSIV_DEBUG_EVENT={ENDING_EVENT:#06x}"
@@ -122,6 +125,7 @@ impl EndingPlan {
         let json = serde_json::to_vec_pretty(&rows).map_err(|error| error.to_string())?;
         self.observations.write_atomic_new(&json)?;
         Ok(CaptureReceipt {
+            source_save: None,
             backend: CAPTURE_BACKEND.to_owned(),
             path: CAPTURE_PATH.to_owned(),
             adapter,
@@ -149,6 +153,7 @@ pub fn run_ending_capture_from_env(
         inputs.boundary.pack().canonical(),
         &inputs.save_dir,
         &stepper,
+        None,
     )?;
     let result = with_live_planes(resource, |app, adapter, readback| {
         plan.capture(&mut probe, &mut stepper, app, adapter, readback)

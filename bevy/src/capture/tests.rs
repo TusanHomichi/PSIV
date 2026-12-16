@@ -56,8 +56,9 @@ fn env_lookup_from(env: &BTreeMap<String, OsString>) -> impl FnMut(&str) -> Opti
 }
 
 fn build_non_gpu_capture_app(plan: &CapturePlan, stepper: &HarnessStepper) -> App {
-    let resource = boot_capture_resource(&plan.pack_dir, &plan.save_dir, stepper)
-        .expect("boot capture session resource");
+    let resource =
+        boot_capture_resource(&plan.pack_dir, &plan.save_dir, stepper, plan.seed.as_ref())
+            .expect("boot capture session resource");
     let live = LivePlanesResource::load(
         resource.session().runtime().dialogue_pack(),
         resource.pack(),
@@ -798,3 +799,4 @@ fn refuses_non_software_vulkan_adapter_and_readback_failure_without_publishing_r
 }
 
 mod paths;
+mod save;

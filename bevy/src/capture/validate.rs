@@ -13,6 +13,7 @@ use crate::isolation::{
 #[cfg(test)]
 pub(super) use crate::isolation::{publish_staged_bytes, write_new_file};
 
+use super::seed::{CaptureSeed, SOURCE_ENV};
 use super::{CapturePlan, PlannedCaptureEntry};
 
 const SETTINGS_ENV: &str = "PSIV_SETTINGS";
@@ -25,6 +26,7 @@ pub(super) struct CaptureInputs {
     pub receipt_target: FreshFileTarget,
     pub save_dir: PathBuf,
     pub selectors: LaunchSelectors,
+    pub seed: Option<CaptureSeed>,
 }
 
 pub(super) fn prepare_inputs<F>(
@@ -71,7 +73,10 @@ where
         ));
     }
 
+    let source = env_lookup(SOURCE_ENV).map(PathBuf::from);
+    let seed = CaptureSeed::prepare(&selectors, source.as_deref(), &boundary, &save_dir)?;
     Ok(CaptureInputs {
+        seed,
         boundary,
         receipt_target,
         save_dir,
@@ -84,6 +89,7 @@ where
     F: FnMut(&str) -> Option<OsString>,
 {
     let CaptureInputs {
+        seed,
         boundary,
         receipt_target,
         save_dir,
@@ -184,6 +190,7 @@ where
     }
 
     Ok(CapturePlan {
+        seed,
         receipt_path: receipt_target.path().to_path_buf(),
         receipt_parent: boundary.dir().to_path_buf(),
         pack_dir: boundary.pack().canonical().to_path_buf(),

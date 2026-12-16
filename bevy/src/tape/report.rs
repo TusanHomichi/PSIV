@@ -39,13 +39,12 @@ use psiv_runtime::{Pad, Session};
 use serde_json::{Map, Value};
 
 use crate::isolation::{
-    FreshFileTarget, MountedPack, PathBoundary, path_utf8, paths_overlap,
+    FreshFileTarget, MountedPack, PathBoundary, SaveInput, path_utf8, paths_overlap,
     read_regular_non_symlink_bytes, read_regular_non_symlink_string, sha256_hex,
 };
 
 use super::{
-    SourceSaveProof, TapeCheckpoint, TapeFinish,
-    inputs::{PreparedIsolation, SaveInput},
+    SourceSaveProof, TapeCheckpoint, TapeFinish, inputs::PreparedIsolation,
     run_tape_replay_detailed,
 };
 

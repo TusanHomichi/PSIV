@@ -20,6 +20,7 @@
 
 mod ending;
 mod runner;
+mod seed;
 #[cfg(test)]
 mod tests;
 mod validate;
@@ -68,6 +69,7 @@ pub struct CapturePlan {
     pub schedule: ShotSchedule,
     pub entries: Vec<PlannedCaptureEntry>,
     pub max_tick: u64,
+    seed: Option<seed::CaptureSeed>,
     mounted: crate::isolation::MountedPack,
     receipt_target: FreshFileTarget,
     shot_lookup: BTreeMap<String, FreshFileTarget>,

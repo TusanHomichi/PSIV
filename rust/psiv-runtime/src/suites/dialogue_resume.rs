@@ -38,6 +38,9 @@ fn after_igglanova_waits_for_both_resumed_chunks_before_releasing_the_field() {
     .unwrap();
     if let Some(dir) = std::env::var_os("PSIV_DIALOGUE_SMOKE_SAVE_DIR") {
         rt.save_slot(Path::new(&dir), 0).unwrap();
+        if let Some(shots) = std::env::var_os("PSIV_DIALOGUE_SHOTS") {
+            write_dialogue_schedule(Path::new(&shots)).unwrap();
+        }
     }
     assert!(rt.start_event(0x25));
     let mut opened = false;
@@ -94,4 +97,77 @@ fn after_igglanova_waits_for_both_resumed_chunks_before_releasing_the_field() {
     assert!(!rt.scene_active());
     assert!(rt.game().is_set(Flag::event(15)));
     assert_eq!(rt.game().party_members(), [CharId(1), CharId(0), CharId(2)]);
+}
+
+// The retired dialogue observer recorded the viewport at these shell ticks.
+// The shared schedule also records state and never drives a page advance.
+fn write_dialogue_schedule(dir: &Path) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind, Write};
+
+    let dir = dir.canonicalize()?;
+    if dir.read_dir()?.next().transpose()?.is_some() {
+        return Err(Error::new(
+            ErrorKind::AlreadyExists,
+            "capture directory must be empty",
+        ));
+    }
+    let name = |tick, ext| {
+        dir.join(format!("page-{tick:04}.{ext}"))
+            .into_os_string()
+            .into_string()
+            .map_err(|_| Error::new(ErrorKind::InvalidInput, "capture path is not UTF-8"))
+    };
+    let mut entries = Vec::new();
+    for tick in [210, 450, 620, 1000, 1500, 2500, 3600] {
+        let shot = name(tick, "png")?;
+        let state = name(tick, "json")?;
+        entries.push(psiv_data::capture::ShotScheduleEntry {
+            tick,
+            shot,
+            state: Some(state),
+        });
+    }
+    let bytes = serde_json::to_vec_pretty(&entries)?;
+    std::fs::File::create_new(dir.join("schedule.json"))?.write_all(&bytes)
+}
+
+#[test]
+fn dialogue_schedule_preserves_each_page_and_refuses_existing_evidence() {
+    use std::io::ErrorKind;
+
+    let scratch = psiv_testkit::scratch_dir("dialogue schedule");
+    let dir = scratch.path().canonicalize().unwrap();
+    let schedule = dir.join("schedule.json");
+    let collision = dir.join("page-3600.json");
+    std::fs::write(&collision, b"preserve").unwrap();
+    assert_eq!(
+        write_dialogue_schedule(&dir).unwrap_err().kind(),
+        ErrorKind::AlreadyExists
+    );
+    assert!(!schedule.exists());
+    assert_eq!(std::fs::read(&collision).unwrap(), b"preserve");
+    std::fs::remove_file(collision).unwrap();
+
+    write_dialogue_schedule(&dir).unwrap();
+    let bytes = std::fs::read(&schedule).unwrap();
+    let entries: Vec<psiv_data::capture::ShotScheduleEntry> =
+        serde_json::from_slice(&bytes).unwrap();
+    let expected = ["0210", "0450", "0620", "1000", "1500", "2500", "3600"];
+    assert_eq!(entries.len(), expected.len());
+    for (entry, label) in entries.iter().zip(expected) {
+        assert_eq!(entry.tick, label.parse::<u64>().unwrap());
+        assert_eq!(
+            Path::new(&entry.shot),
+            dir.join(format!("page-{label}.png"))
+        );
+        assert_eq!(
+            Path::new(entry.state.as_deref().unwrap()),
+            dir.join(format!("page-{label}.json"))
+        );
+    }
+    assert_eq!(
+        write_dialogue_schedule(&dir).unwrap_err().kind(),
+        ErrorKind::AlreadyExists
+    );
+    assert_eq!(std::fs::read(schedule).unwrap(), bytes);
 }

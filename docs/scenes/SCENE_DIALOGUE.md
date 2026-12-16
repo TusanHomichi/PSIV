@@ -61,6 +61,72 @@ The dialogue census and focused regressions cover tree selection, and the
 campaign route plays the Zema rescue conversations (all 50 pages) with ordinary
 input before it saves.
 
+### Capture the resumed dialogue
+
+The `dialogue_resume` fixture can write both the isolated post-Igglanova
+save and the seven requests once made by the scene observer. It records
+the viewport and field state just before shell ticks 210, 450, 620,
+1000, 1500, 2500 and 3600. The state labelled T follows completed tick
+T−1. The original observer counted physics callbacks from before field
+startup and took its screenshots after drawing. At 60 fixed frames per
+second these seven labels reproduce its images. The host's retail-pace
+selector dismisses fully drawn pages. The schedule supplies no acknowledgement.
+
+In a fresh development shell with the local pack and the chosen host built,
+define this function. Each invocation generates a new save and a schedule
+with absolute paths to a separate private directory. Keep both runs private.
+
+```sh
+set -eu
+umask 077
+mkdir -p build
+export PSIV_RUNTIME_PACK="$(realpath runtime-pack)"
+prepare_dialogue_shots() {
+  work=$(mktemp -d "$(realpath build)/dialogue.XXXXXXXX")
+  mkdir "$work/input" "$work/shots"
+  PSIV_DIALOGUE_SMOKE_SAVE_DIR="$work/input" PSIV_DIALOGUE_SHOTS="$work/shots" \
+    python3 tools/heavy_lock.py run --class build -- \
+    cargo test --manifest-path rust/Cargo.toml -p psiv-runtime --lib suites::dialogue_resume::
+  test -s "$work/input/slot_1.sram"
+  test -s "$work/shots/schedule.json"
+  export PSIV_SAVE_DIR="$work/shots/saves" PSIV_LOAD_SLOT=1
+  mkdir "$PSIV_SAVE_DIR"
+  unset PSIV_SETTINGS PSIV_CAPTURE_SOURCE_SAVE
+  export PSIV_DEBUG_EVENT=25 PSIV_DEBUG_AUTOCLOSE_SCENE=1 PSIV_DEBUG_RETAIL_PACE=1
+  export PSIV_DEBUG_SHOT_SCHEDULE="$work/shots/schedule.json"
+  printf '%s\n' "$work"
+}
+```
+
+For the [Bevy capture host](../DEVELOPMENT.md#bevy-development-host), the save
+input stays outside the receipt directory. Run with the software Vulkan
+driver used for [certification](../development/verification.md#compare-bevy-captures).
+
+```sh
+prepare_dialogue_shots
+PSIV_CAPTURE_SOURCE_SAVE="$work/input/slot_1.sram" \
+  python3 tools/heavy_lock.py run --class godot -- \
+  bevy/target/debug/psiv-bevy-capture --receipt "$work/shots/receipt.json"
+```
+
+For Godot, copy the slot into the fresh directory before launch.
+
+```sh
+prepare_dialogue_shots
+cp "$work/input/slot_1.sram" "$PSIV_SAVE_DIR/slot_1.sram"
+PSIV_DEBUG_ROUTE=1 LIBGL_ALWAYS_SOFTWARE=1 \
+  python3 tools/heavy_lock.py run --class godot -- xvfb-run -a \
+  python3 tools/godot.py run -- --display-driver x11 \
+  --rendering-method gl_compatibility --audio-driver Dummy \
+  --fixed-fps 60 --quit-after 3610 --log-file "$work/godot.log"
+```
+
+Check all seven `page-NNNN.png` and `page-NNNN.json` files. Compare
+Bevy's 320×224 image enlarged threefold with nearest-neighbour sampling
+to the 960×672 game rectangle at (160,64) in Godot's 1280×800 viewport.
+This checks the two hosts at the same event. Cartridge comparisons have
+their own [scene evidence](SCENE_PRESENTATION.md).
+
 ## Field entrance and panel cleanup
 
 The scene creates Igglanova at `(480,160)`, keeps it alive until the explicit

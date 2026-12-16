@@ -142,7 +142,17 @@ a private directory outside the pack for the schedule, receipt and each
 new PNG or state file, with an empty private child for `PSIV_SAVE_DIR`.
 Each distinct tick reads back one 320×224 viewport. The receipt records
 the adapter and a digest of the decoded RGB pixels in schedule order.
-The title has no gameplay state file. To run the full comparison plan,
+The title has no gameplay state file.
+
+For a [save-based schedule](scenes/SCENE_DIALOGUE.md#capture-the-resumed-dialogue),
+pair `PSIV_LOAD_SLOT` (1, 2 or 3) with `PSIV_CAPTURE_SOURCE_SAVE` (an
+absolute regular file outside the pack and receipt directory, with no
+symlink components). The host checks the save for that slot, copies it
+into the empty directory and records the visible slot and SHA-256 in
+`source_save` only after verifying the boot and both copies. Ordinary
+certification and ending captures exclude save inputs.
+
+To run the full comparison plan,
 use the [Bevy capture backend](development/verification.md#compare-bevy-captures).
 
 The [ending capture mode](scenes/89_Ending.md) reads back completed phases

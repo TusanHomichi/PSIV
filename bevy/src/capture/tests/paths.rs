@@ -652,6 +652,7 @@ fn atomic_publication_refuses_replacing_existing_files_and_leaves_no_temp_files(
         backend: CAPTURE_BACKEND.to_owned(),
         path: CAPTURE_PATH.to_owned(),
         adapter: lavapipe_receipt(),
+        source_save: None,
         captures: Vec::new(),
         readbacks: 0,
     };
@@ -719,6 +720,7 @@ fn nested_pack_alias_cannot_expose_an_output_directory() {
         backend: CAPTURE_BACKEND.to_owned(),
         path: CAPTURE_PATH.to_owned(),
         adapter: lavapipe_receipt(),
+        source_save: None,
         captures: Vec::new(),
         readbacks: 0,
     };

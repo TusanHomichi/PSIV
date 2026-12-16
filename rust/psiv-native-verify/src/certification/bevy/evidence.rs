@@ -303,6 +303,9 @@ pub fn validate_bevy_host_receipt(
     let mut digests = crate::sha256(&body);
     let parsed: BevyHostReceipt = serde_json::from_slice(&body)
         .map_err(|error| format!("invalid Bevy host receipt JSON: {error}"))?;
+    if parsed.source_save.is_some() {
+        return Err("Bevy certification cannot start from a source save".to_owned());
+    }
     if parsed.backend != BEVY_BACKEND_NAME || parsed.path != BEVY_LIVE_PLANES_PATH {
         return Err(format!(
             "unexpected Bevy host backend or display path {:?} / {:?}",

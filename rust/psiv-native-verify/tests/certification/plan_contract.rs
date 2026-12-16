@@ -87,6 +87,8 @@ fn synthetic_negative_tests_reject_corrupted_pairs() {
     let reserved_pack = [("PSIV_RUNTIME_PACK", "/override")];
     let reserved_shot = [("PSIV_DEBUG_SHOT", "/shot.png")];
     let reserved_xauth = [("XAUTHORITY", "/xauth")];
+    let reserved_slot = [("PSIV_LOAD_SLOT", "1")];
+    let reserved_source = [("PSIV_CAPTURE_SOURCE_SAVE", "/caller/slot")];
     let reserved_settings = [("PSIV_SETTINGS", "/caller/settings.json")];
     for bad_env in [
         &dup_env[..],
@@ -95,6 +97,8 @@ fn synthetic_negative_tests_reject_corrupted_pairs() {
         &reserved_shot[..],
         &reserved_xauth[..],
         &reserved_settings[..],
+        &reserved_slot[..],
+        &reserved_source[..],
     ] {
         let mut pairs: Vec<Pair<'_>> = PAIRS.to_vec();
         pairs[9].env = bad_env;
@@ -257,7 +261,13 @@ fn synthetic_negative_tests_reject_bad_flags_selection_tasks_and_displays() {
         );
     }
 
-    for bad_group_key in ["PSIV_DEBUG_SHOT", "PSIV_SETTINGS", "XAUTHORITY"] {
+    for bad_group_key in [
+        "PSIV_DEBUG_SHOT",
+        "PSIV_SETTINGS",
+        "XAUTHORITY",
+        "PSIV_LOAD_SLOT",
+        "PSIV_CAPTURE_SOURCE_SAVE",
+    ] {
         assert!(
             build_launch_env(
                 &BTreeMap::new(),
