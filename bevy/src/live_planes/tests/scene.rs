@@ -71,8 +71,15 @@ fn black_transfer_invalidates_only_the_planes_whose_bytes_change() {
     }
     live.set_black_ramp(scene);
     live.invalidate_all();
-    assert!(live.field_channels().is_none());
-    assert!(live.stage_channels().is_none());
+    for plane in [
+        ContentPlane::Backdrop,
+        ContentPlane::Picture,
+        ContentPlane::Field,
+        ContentPlane::Stage,
+        ContentPlane::Windows,
+    ] {
+        assert!(live.channels(plane).is_none());
+    }
 }
 
 #[test]

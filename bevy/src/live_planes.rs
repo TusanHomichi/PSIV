@@ -40,7 +40,7 @@ use kit_bevy_host::{
     gpu_image_ready,
 };
 use psiv_data::{DialogueSet, PackOverlay};
-use psiv_frame::display::{CoverPlane, DisplayOverlays};
+use psiv_frame::display::{ContentPlane, CoverPlane, DisplayOverlays};
 use psiv_frame::field::FieldCanvas;
 use psiv_frame::software::RenderResidency;
 use psiv_frame::stage_plane::StagePlane;
@@ -50,17 +50,17 @@ use psiv_frame::window_plane::WindowPlane;
 use psiv_frame::{HEIGHT, WIDTH};
 
 /// Retail `z = 1` plane-A scene picture plane (strictly beneath `FieldCanvas`).
-pub const PICTURE_PLANE_Z: f32 = 1.0;
+pub const PICTURE_PLANE_Z: f32 = ContentPlane::Picture.z_index() as f32;
 /// Retail `z = 5` field canvas plane (map base, belts, actors, priority overlay).
-pub const FIELD_PLANE_Z: f32 = 5.0;
+pub const FIELD_PLANE_Z: f32 = ContentPlane::Field.z_index() as f32;
 /// Retail `z = 25` field-layer transition cover (`Doorway`, `SceneStart`).
 pub const FIELD_COVER_Z: f32 = cover_plane_z(CoverPlane::Field);
 /// Retail `z = 550` unified stage plane (Title, Battle, or Cutscene+Text).
-pub const STAGE_PLANE_Z: f32 = 550.0;
+pub const STAGE_PLANE_Z: f32 = ContentPlane::Stage.z_index() as f32;
 /// Retail `z = 600` scene-layer transition cover (`GameStart`, `SceneFadeIn/Out`).
 pub const SCENE_COVER_Z: f32 = cover_plane_z(CoverPlane::Scene);
 /// Retail `z = 1000` unified field window plane (Dialogue, Camp, Shop, etc.).
-pub const WINDOW_PLANE_Z: f32 = 1000.0;
+pub const WINDOW_PLANE_Z: f32 = ContentPlane::Windows.z_index() as f32;
 /// One-tick field poison flash strictly above windows (`1000`) and below `display_off` (`1002`).
 pub const POISON_FLASH_Z: f32 = DisplayOverlays::POISON_Z as f32;
 /// Retail `z = 1002` VDP display-off backdrop fill.
@@ -295,31 +295,22 @@ impl LivePlanesResource {
         self.last_error.as_deref()
     }
 
-    // The picture, field and backdrop sit below both black covers. A
-    // doorway leaves the stage untouched. Windows are above both covers.
-    fn field_channels(&self) -> Option<&[u8; 256]> {
-        self.black_ramp.as_ref().map(|(_, channels)| channels)
+    fn channels(&self, plane: ContentPlane) -> Option<&[u8; 256]> {
+        Self::transfer(self.black_ramp.as_ref(), plane)
     }
 
-    fn stage_channels(&self) -> Option<&[u8; 256]> {
-        Self::stage_transfer(self.black_ramp.as_ref())
-    }
-
-    fn stage_transfer(ramp: Option<&(CoverPlane, [u8; 256])>) -> Option<&[u8; 256]> {
-        match ramp {
-            Some((CoverPlane::Scene, channels)) => Some(channels),
-            _ => None,
-        }
+    fn transfer(ramp: Option<&(CoverPlane, [u8; 256])>, plane: ContentPlane) -> Option<&[u8; 256]> {
+        ramp.filter(|(cover, _)| cover.covers(plane))
+            .map(|(_, channels)| channels)
     }
 
     fn set_black_ramp(&mut self, next: Option<(CoverPlane, [u8; 256])>) {
-        if self.field_channels() != next.as_ref().map(|(_, channels)| channels) {
-            self.picture_synced = false;
-            self.field_synced = false;
-        }
-        if self.stage_channels() != Self::stage_transfer(next.as_ref()) {
-            self.stage_synced = false;
-        }
+        let changed = |plane| {
+            Self::transfer(self.black_ramp.as_ref(), plane) != Self::transfer(next.as_ref(), plane)
+        };
+        self.picture_synced &= !changed(ContentPlane::Picture);
+        self.field_synced &= !changed(ContentPlane::Field);
+        self.stage_synced &= !changed(ContentPlane::Stage);
         self.black_ramp = next;
     }
 

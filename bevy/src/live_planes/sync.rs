@@ -6,7 +6,7 @@ use bevy::camera::ClearColorConfig;
 use bevy::prelude::*;
 use kit_bevy_host::clear_rgba8_image;
 use psiv_frame::Rect;
-use psiv_frame::display::{CoverPlane, PresentationStyle, rgba_f32_to_u8};
+use psiv_frame::display::{ContentPlane, CoverPlane, PresentationStyle, rgba_f32_to_u8};
 use psiv_frame::field::FieldViewport;
 use psiv_frame::scene::planes::PlaneStatus;
 use psiv_frame::software::Unsupported;
@@ -118,7 +118,7 @@ fn sync_live_planes_checked(
         surface_origin,
         style,
     )?;
-    let backdrop_rgb = match live.field_channels() {
+    let backdrop_rgb = match live.channels(ContentPlane::Backdrop) {
         Some(channels) => backdrop_rgb.map(|byte| channels[usize::from(byte)]),
         None => backdrop_rgb,
     };
@@ -208,7 +208,7 @@ fn sync_stage_plane(
                 &textures.stage,
                 textures,
                 live.stage_plane.rgba(),
-                live.stage_channels(),
+                live.channels(ContentPlane::Stage),
             )?;
             live.stage_synced = true;
             live.counters.stage_uploads = live.counters.stage_uploads.saturating_add(1);
@@ -284,7 +284,7 @@ fn sync_picture_plane(
                     &textures.picture,
                     textures,
                     &bytes,
-                    live.field_channels(),
+                    live.channels(ContentPlane::Picture),
                 )?;
                 live.picture_synced = true;
                 live.counters.picture_uploads = live.counters.picture_uploads.saturating_add(1);
@@ -314,9 +314,7 @@ fn sync_field_canvas(
     textures: &LivePlaneTextures,
     entities: LivePlaneEntities,
 ) -> Result<(), String> {
-    if state.presenter().hides_field_plane(state.session())
-        || state.presenter().visuals().vram_blanked()
-    {
+    if !state.presenter().shows_field_canvas(state.session()) {
         hide_entity(world, entities.field);
         return Ok(());
     }
@@ -351,7 +349,7 @@ fn sync_field_canvas(
             &textures.field,
             textures,
             live.field_canvas.rgba(),
-            live.field_channels(),
+            live.channels(ContentPlane::Field),
         )?;
         live.field_synced = true;
         live.counters.field_uploads = live.counters.field_uploads.saturating_add(1);

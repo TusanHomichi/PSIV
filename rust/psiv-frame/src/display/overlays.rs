@@ -1,7 +1,10 @@
 //! The two surface fills between windows and battle entry. Hosts attach
 //! their own colour primitives to these layers. Neither advances the clock.
 
-use super::{CoverPlane, FieldDisplay, PresentationStyle, display_off_colour, poison_flash_color};
+use super::{
+    ContentPlane, CoverPlane, FieldDisplay, PresentationStyle, display_off_colour,
+    poison_flash_color,
+};
 use crate::presenter::PresentationState;
 use crate::transitions::TransitionVisual;
 use psiv_runtime::{CramView, Session};
@@ -60,8 +63,12 @@ impl PresentationState {
             return None;
         }
         let transition = self.display().transition()?;
+        let plane = transition.kind().plane();
+        if self.battle_active() && !plane.covers(ContentPlane::Stage) {
+            return None;
+        }
         let visual = transition.visual()?;
-        (visual.level != 0).then(|| (transition.kind().plane(), visual))
+        (visual.level != 0).then_some((plane, visual))
     }
 
     /// Read the observed frame, including the battle-to-defeat boundary.

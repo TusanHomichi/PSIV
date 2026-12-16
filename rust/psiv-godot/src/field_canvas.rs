@@ -28,11 +28,6 @@ use psiv_frame::viewport::{
 /// Node name for the single field canvas `Sprite2D` child under `Field`.
 pub(crate) const FIELD_CANVAS_NODE_NAME: &str = "FieldCanvas";
 
-/// Field canvas `z_index`: above scene plane-A pictures (`PICTURE_PLANE_Z = 1`),
-/// below field transition covers (`CoverPlane::Field = 25`), masks
-/// (`499..=500`), stage (`550`), and windows (`OVERLAY_Z_INDEX = 1000`).
-pub(crate) const FIELD_CANVAS_Z: i32 = 5;
-
 /// Reusable `FieldCanvas` + single Godot `Sprite2D`/`ImageTexture` upload state.
 #[derive(Default)]
 pub(crate) struct FieldPlane {
@@ -55,7 +50,7 @@ impl FieldPlane {
         let mut sprite = Sprite2D::new_alloc();
         sprite.set_name(FIELD_CANVAS_NODE_NAME);
         sprite.set_centered(false);
-        sprite.set_z_index(FIELD_CANVAS_Z);
+        sprite.set_z_index(psiv_frame::display::ContentPlane::Field.z_index());
         sprite.set_texture_filter(TextureFilter::NEAREST);
         sprite.set_visible(false);
         let handle = sprite.clone();
@@ -353,7 +348,7 @@ impl Field {
     fn field_plane_hidden(&self) -> bool {
         self.session
             .as_ref()
-            .is_none_or(|session| self.presenter.borrow().hides_field_plane(session))
+            .is_none_or(|session| !self.presenter.borrow().shows_field_canvas(session))
     }
 
     /// Refreshes the uploaded canvas during wall-clock smooth camera gliding
