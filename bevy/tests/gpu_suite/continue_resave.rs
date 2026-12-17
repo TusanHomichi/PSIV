@@ -9,6 +9,8 @@
 mod camp;
 #[path = "continue_resave/field_status.rs"]
 mod field_status;
+#[path = "continue_resave/flash_attack.rs"]
+mod flash_attack;
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;

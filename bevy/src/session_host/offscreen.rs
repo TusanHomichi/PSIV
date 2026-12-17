@@ -75,7 +75,27 @@ impl PsivPreviewHost {
         paths: IsolatedPaths,
         adapter: AdapterPolicy,
     ) -> Result<Self, String> {
-        Self::boot_display(config, paths, adapter, None)
+        Self::boot_display(config, paths, adapter, None, None)
+    }
+
+    // Only an explicit field-fixture driver boots directly onto the field under HarnessStepper.
+    pub(crate) fn from_field_fixture(
+        config: &BootConfig,
+        paths: IsolatedPaths,
+        stepper: HarnessStepper,
+    ) -> Result<Self, String> {
+        if config.start_at_title {
+            return Err(
+                "field fixture must boot directly onto the field (start_at_title=false)".into(),
+            );
+        }
+        Self::boot_display(
+            config,
+            paths,
+            AdapterPolicy::SoftwareVulkan,
+            None,
+            Some(stepper),
+        )
     }
 
     // Only an explicit seeded fixture bypasses the initial Title menu.
@@ -90,7 +110,8 @@ impl PsivPreviewHost {
             config,
             paths,
             AdapterPolicy::SoftwareVulkan,
-            Some((slot, stepper)),
+            Some(slot),
+            Some(stepper),
         )
     }
 
@@ -98,11 +119,12 @@ impl PsivPreviewHost {
         config: &BootConfig,
         paths: IsolatedPaths,
         adapter: AdapterPolicy,
-        fixture: Option<(usize, HarnessStepper)>,
+        slot: Option<usize>,
+        stepper: Option<HarnessStepper>,
     ) -> Result<Self, String> {
-        let resource = PsivSessionResource::load_with_slot(config, &paths, fixture.as_ref())?;
+        let resource = PsivSessionResource::load_with_slot(config, &paths, slot, stepper.as_ref())?;
         let mut app = display_app_with_adapter(resource, config.display_path, adapter)?;
-        if let Some((_, stepper)) = fixture {
+        if let Some(stepper) = stepper {
             app.insert_resource(HarnessStepperResource::new(stepper));
         }
         install_session_schedules(&mut app, config.display_path);

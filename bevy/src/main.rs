@@ -8,10 +8,11 @@ use psiv_bevy_preview::controls::{
     CampFixture, ContinueExpectation, ControlVerdict, READER_RECEIPT_FILE, ResaveOptions,
     StatusFixture, WRITER_RECEIPT_FILE, default_sandbox_pack, run_cache_lifecycle,
     run_camp_fixture, run_continue_reader, run_continue_resave, run_fast_vs_dense_equivalence,
-    run_field_status, run_live_planes_flow, run_neg_corrupted_readback, run_neg_existing_scratch,
-    run_neg_live_planes_errors, run_neg_no_store_save, run_neg_save_mutations,
-    run_neg_scratch_in_pack, run_neg_stale_observation, run_neg_unsupported_battle,
-    run_save_continue_roundtrip, run_save_writer, run_title_field_dialogue, run_verify_all,
+    run_field_status, run_flash_attack, run_live_planes_flow, run_neg_corrupted_readback,
+    run_neg_existing_scratch, run_neg_live_planes_errors, run_neg_no_store_save,
+    run_neg_save_mutations, run_neg_scratch_in_pack, run_neg_stale_observation,
+    run_neg_unsupported_battle, run_save_continue_roundtrip, run_save_writer,
+    run_title_field_dialogue, run_verify_all,
 };
 
 #[derive(Parser)]
@@ -97,6 +98,15 @@ enum Command {
         /// Read-only slot 1 save for the chosen fixture.
         #[arg(long)]
         source: PathBuf,
+    },
+    /// Drive DEFEND in a battle-window fixture and record flash-only enemy attacks.
+    FlashAttack {
+        /// Hexadecimal encounter formation (for example `0x12` or `0x13`).
+        #[arg(long, value_parser = battle_formation)]
+        formation: u16,
+        /// Number of flash attacks to observe before settling.
+        #[arg(long, default_value_t = 3)]
+        attacks: usize,
     },
     /// Exercise poison or a scripted defeat, then CONTINUE the same save.
     FieldStatus {
@@ -207,6 +217,12 @@ fn main() -> ExitCode {
         Command::CampFixture { mode, source } => {
             run_camp_fixture(&cli.pack, &cli.scratch, &source, mode).map(|path| {
                 println!("camp-fixture receipt={}", path.display());
+                true
+            })
+        }
+        Command::FlashAttack { formation, attacks } => {
+            run_flash_attack(&cli.pack, &cli.scratch, formation, attacks).map(|path| {
+                println!("flash-attack report={}", path.display());
                 true
             })
         }

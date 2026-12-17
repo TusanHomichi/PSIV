@@ -38,7 +38,7 @@ pub use runner::{
     run_flash_attack_cases,
 };
 pub use verdict::{
-    CaseVerdict, FlashAttackCase, FlashAttackReceipt, build_case_env, default_receipt_dir,
-    flash_attack_count, format_case_line, format_interrupted_line, format_summary_line,
-    load_receipt_enemy_ids, verdict, write_receipt,
+    CaseVerdict, FlashAttackCase, FlashAttackReceipt, bevy_verdict, build_case_env,
+    default_receipt_dir, flash_attack_count, format_case_line, format_interrupted_line,
+    format_summary_line, load_receipt_enemy_ids, verdict, write_receipt,
 };
