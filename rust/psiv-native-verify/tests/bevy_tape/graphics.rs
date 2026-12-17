@@ -905,7 +905,8 @@ fn noncanonical_and_redirected_observation_paths_fail_with_existing_observations
             "{style}: expected canonical path mismatch, got {receipt}"
         );
         assert!(
-            !errors.contains("missing observation directory"),
+            !errors.contains("expected a real replay directory")
+                && !errors.contains("No such file"),
             "{style}: {receipt}"
         );
         assert_observations_dir_0700(&run_out.join("native/observations"));
@@ -943,9 +944,22 @@ fn noncanonical_and_redirected_observation_paths_fail_with_existing_observations
             let (output, run_out) = fixture.run_bevy(&out_name, &host, &obs_args, &[]);
             assert_eq!(run_out, out);
             let receipt = assert_failed_evidence_receipt(&output, &run_out, &out_name);
-            let errors = receipt["evidence_errors"].to_string();
+            let evidence_errors = receipt["evidence_errors"].as_array().unwrap_or_else(|| {
+                panic!("{style}/{field}: expected evidence_errors array: {receipt}")
+            });
             assert!(
-                !errors.contains("missing observation directory"),
+                evidence_errors
+                    .iter()
+                    .any(|error| error.as_str().is_some_and(
+                        |error| error.contains(r#"invalid graphics evidence for "shot_a""#)
+                    )),
+                "{style}/{field}: {receipt}"
+            );
+            assert!(
+                evidence_errors.iter().all(|error| error
+                    .as_str()
+                    .is_some_and(|error| !error.contains("expected a real replay directory")
+                        && !error.contains("No such file"))),
                 "{style}/{field}: {receipt}"
             );
             assert_observations_dir_0700(&run_out.join("native/observations"));

@@ -62,7 +62,6 @@ pub(super) fn verify(
     };
     let dir = Directory::open_existing(native.join("observations"))?;
     let mut names = BTreeSet::new();
-    dir.check()?;
     let canonical = dir
         .path
         .canonicalize()

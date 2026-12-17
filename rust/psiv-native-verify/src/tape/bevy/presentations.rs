@@ -126,7 +126,7 @@ impl Captures {
         {
             return Err("the comparison pack differs from the verified replay pack".into());
         }
-        let data = scan.read_artifact(&pack.join(name), name)?;
+        let data = scan.read_artifact(&Path::new(&fingerprint.root).join(name), name)?;
         if fingerprint.entries.get(name) != Some(&scan.sha256_bytes(&data)?) {
             return Err(format!("map differs from replay pack: {name}"));
         }
