@@ -1,5 +1,5 @@
 //! Healthy continuous replay, `--until-chapter` prefix, final acknowledged
-//! camp SAVE (`route/slot_1.sram`), and internal state-only observation tests
+//! camp SAVE (`route/slot_1.sram`), and state and rendered observation tests
 //! for `psiv-native-verify route --backend bevy` (`#887`).
 
 use std::fs;
@@ -413,4 +413,137 @@ fn internal_state_observations_verify_without_xvfb_and_reject_forged_tick() {
     assert_eq!(bad_summary["backend"], json!("bevy"));
     assert_eq!(bad_summary["pass"], json!(false));
     assert_no_godot_only_fields(&bad_summary, "forged observation summary.json");
+}
+
+#[test]
+fn failed_rendered_route_keeps_identity_without_state_only_observation_error() {
+    let harness = BevyRouteHarness::new("bevy-route-rendered-recheck");
+    let requests = write_state_observations(
+        &harness.fixture.checkout.dir,
+        "captures-failed-route.json",
+        &harness.fixture.run_dir.join("run.tape"),
+        &[(10, "first", Some(true)), (22, "end", Some(true))],
+    );
+    let obs_args = ["--observations", requests.to_str().unwrap()];
+    let cases = [
+        (
+            "checkpoint-mismatch",
+            HostBehavior {
+                report_mismatch_checkpoint: Some(2),
+                ..HostBehavior::default()
+            },
+        ),
+        (
+            "host-error",
+            HostBehavior {
+                skip_report: true,
+                exit_code: 1,
+                ..HostBehavior::default()
+            },
+        ),
+    ];
+
+    for (case, behavior) in cases {
+        let out_name = format!("out-rendered-fail-{case}");
+        let (host, _) = harness.write_host(&format!("rendered-fail-{case}"), &behavior);
+        let (result, out) = harness.run_route_linked_gate(&out_name, &host, &obs_args, &[]);
+        assert_eq!(
+            result.status.code(),
+            Some(1),
+            "{case}: stdout={}\nstderr={}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(
+            out.join("native-tape/native/observations/first.png")
+                .is_file(),
+            "{case}: rendered observation directory was not created"
+        );
+        let summary = read_json(&out.join("summary.json"));
+        assert_eq!(summary["backend"], json!("bevy"), "{case}: {summary}");
+        assert_eq!(summary["pass"], json!(false), "{case}: {summary}");
+        assert_eq!(summary["identity_stable"], json!(true), "{case}: {summary}");
+        let route_errors = summary["evidence_errors"]
+            .as_array()
+            .expect("summary evidence_errors array");
+        assert!(
+            !route_errors.is_empty(),
+            "{case}: expected a failure reason in {summary}"
+        );
+        assert!(
+            !summary["evidence_errors"]
+                .to_string()
+                .contains("unexpected observation directory during state-only replay"),
+            "{case}: bogus state-only observation error in {summary}"
+        );
+        let receipt = read_json(&out.join("native-tape/receipt.json"));
+        assert_eq!(receipt["pass"], json!(false), "{case}: {receipt}");
+        let receipt_errors = receipt["evidence_errors"]
+            .as_array()
+            .expect("receipt evidence_errors array");
+        assert!(
+            !receipt_errors.is_empty(),
+            "{case}: expected a failure reason in {receipt}"
+        );
+        assert!(
+            !receipt["evidence_errors"]
+                .to_string()
+                .contains("unexpected observation directory during state-only replay"),
+            "{case}: bogus state-only observation error in {receipt}"
+        );
+    }
+    harness.assert_linked_gate_only();
+    harness.assert_no_godot_or_xvfb_or_library();
+}
+
+#[test]
+fn rendered_observations_reuse_one_readback_at_the_first_checkpoint_and_cover_the_last_pad() {
+    let harness = BevyRouteHarness::new("bevy-route-captures");
+    let requests = write_state_observations(
+        &harness.fixture.checkout.dir,
+        "captures.json",
+        &harness.fixture.run_dir.join("run.tape"),
+        &[
+            (10, "first", Some(true)),
+            (10, "state", None),
+            (10, "second", Some(true)),
+            (22, "end", Some(true)),
+        ],
+    );
+    let (host, _) = harness.write_host("rendered", &HostBehavior::default());
+    let (result, out) = harness.run_route_linked_gate(
+        "rendered-run",
+        &host,
+        &["--observations", requests.to_str().unwrap()],
+        &[],
+    );
+    assert_eq!(result.status.code(), Some(0), "{result:?}");
+    harness.assert_linked_gate_only();
+    harness.assert_no_godot_or_xvfb_or_library();
+    let summary = read_json(&out.join("summary.json"));
+    assert_eq!(summary["pass"], true);
+    assert_eq!(summary["chapters_matched"], 3);
+    let tape = out.join("native-tape");
+    let receipt = read_json(&tape.join("receipt.json"));
+    let evidence = &receipt["evidence"];
+    let recorded = read_json(&tape.join("native/native.json"));
+    assert_eq!(recorded["checkpoints"][0]["frame"], 10);
+    assert_eq!(
+        recorded["observations"][0]["frame"],
+        recorded["checkpoints"][0]["frame"]
+    );
+    assert_eq!(evidence["graphics"], recorded["graphics"]);
+    assert_eq!(evidence["graphics"]["readbacks"], 2);
+    assert!(!tape.join("native/observations/state.png").exists());
+    for (index, label, frame) in [(0, "first", 10), (1, "second", 10), (2, "end", 22)] {
+        let rel = format!("native/observations/{label}.png");
+        let shot = tape.join(&rel);
+        let pixels = fs::read(&shot).unwrap();
+        assert_eq!(evidence["files"][&rel]["sha256"], sha256(&pixels));
+        let entry = &evidence["graphics"]["captures"][index];
+        assert_eq!(entry["tick"], HANDOFF_TICK + frame);
+        assert_eq!(entry["shot"], shot.to_str().unwrap());
+        let img = psiv_compare::read_rgb(&pixels).unwrap();
+        assert_eq!((img.width, img.height), (320, 224));
+    }
 }

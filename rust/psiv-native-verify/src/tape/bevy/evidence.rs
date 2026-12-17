@@ -2,10 +2,11 @@
 
 use std::{collections::BTreeMap, path::Path};
 
+use psiv_data::capture::{BevyAdapterReceipt, CaptureReceipt};
 use psiv_data::tape_replay::TapeReplayReport;
 use serde::Serialize;
 
-use super::{Directories, inputs::Inputs};
+use super::{Directories, graphics, inputs::Inputs};
 use crate::scan::Scan;
 use crate::tape::evidence::{FileIdentity, source_identity_for_run};
 
@@ -91,6 +92,12 @@ impl Artifact {
 #[derive(Default, Serialize)]
 pub(super) struct Evidence {
     files: BTreeMap<String, Artifact>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    graphics: Option<CaptureReceipt<BevyAdapterReceipt>>,
+    #[serde(skip)]
+    captures_requested: bool,
+    #[serde(skip)]
+    shots: Option<graphics::Shots>,
     #[serde(skip)]
     pub(super) report: Option<TapeReplayReport>,
     frames_consumed: Option<u64>,
@@ -118,6 +125,11 @@ impl Evidence {
         request: &[u8],
         scan: Scan<'_>,
     ) -> Result<(), String> {
+        self.captures_requested = inputs
+            .expected
+            .observations
+            .iter()
+            .any(|observation| observation.capture == Some(true));
         dirs.check_all()?;
         let root = &dirs.out.path;
         if self.read(scan, root, "request.json")? != request {
@@ -144,6 +156,11 @@ impl Evidence {
 
     pub(super) fn recheck(&self, dirs: &Directories, scan: Scan<'_>) -> Result<(), String> {
         dirs.check_all()?;
+        if let Some(shots) = &self.shots {
+            shots.check(scan)?;
+        } else if !self.captures_requested {
+            graphics::require_absent(&dirs.native.path)?;
+        }
         for (name, artifact) in &self.files {
             let bytes = scan.read_artifact(&dirs.out.path.join(name), name)?;
             if bytes.len() != artifact.bytes || scan.sha256_bytes(&bytes)? != artifact.sha256 {
@@ -178,6 +195,14 @@ impl Evidence {
             return Err("a dropped-input control cannot certify replay".into());
         }
         report.validate_pass(&inputs.expected)?;
+        self.shots = graphics::verify(dirs, report, scan, |name, expected| {
+            let bytes = self.read(scan, root, name)?;
+            if self.sha(name) != expected {
+                return Err(format!("PNG hash differs for observation {name}"));
+            }
+            Ok(bytes)
+        })?;
+        self.graphics.clone_from(&report.graphics);
         if Some(report.tape.as_str()) != inputs.request.tape.to_str() {
             return Err("host replayed a different tape path".into());
         }

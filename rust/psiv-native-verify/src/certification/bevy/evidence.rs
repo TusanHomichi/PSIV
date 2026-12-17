@@ -380,7 +380,7 @@ pub(crate) fn checked_shot(
     scan.sha256_bytes(&bytes)
 }
 
-fn native_pixels(bytes: &[u8], path: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn native_pixels(bytes: &[u8], path: &Path) -> Result<Vec<u8>, String> {
     let invalid = |error| format!("cannot decode capture shot {}: {error}", path.display());
     // Refuse the wrong surface before allocating storage for the decoded image.
     let header = psiv_pack::png::parse_header(bytes).map_err(invalid)?;

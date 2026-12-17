@@ -143,9 +143,6 @@ impl Inputs {
         let observations =
             scan.load_observation_requests(args.observations.as_deref(), Some(&input.tape_sha256))?;
         for item in &observations {
-            if item.capture == Some(true) {
-                return Err("capture observations need the Godot backend".into());
-            }
             if item.frame > frames {
                 return Err(format!(
                     "observation {} lies beyond the replay prefix",

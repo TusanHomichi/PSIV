@@ -1,7 +1,8 @@
-//! CPU-only Bevy replay. This backend proves input timing, state and saves.
-//! It has no editor, extension mapping, rendered capture or RSS contract.
+//! Bevy replay proves input timing, state and saves. Requested screenshots
+//! use live planes on software Vulkan. No Godot or RSS claims are made.
 
 mod evidence;
+mod graphics;
 mod inputs;
 
 use std::collections::BTreeMap;

@@ -241,15 +241,12 @@ before replay applies the next one. Labels at the same frame share a single
 320×224 RGB readback. Each gets its own `observations/<label>.png`. The
 `graphics` record in `native.json` identifies the adapter, readback count,
 completed ticks and RGB hashes. Observation rows pin the PNG file hashes.
-Without capture requests the app needs no graphics device. On this branch
-`psiv-bevy-tape` emits and records observation graphics evidence for
-`"capture":true`, while `psiv-native-verify`'s Bevy tape verifier still
-rejects capture requests until the companion verifier change lands. Use the
+Without capture requests the app needs no graphics device. Use the
 [native replay driver](campaign/CAMPAIGN_RUNNER.md) for Godot viewport
 captures and memory measurements.
 
-For an independent check of a state-and-save report without capture requests,
-run the [Bevy tape verifier](development/verification.md#verify-bevy-replay).
+For an independent check of the report, saved files and captured PNGs, run
+the [Bevy tape verifier](development/verification.md#verify-bevy-replay).
 
 ## Working with agents
 

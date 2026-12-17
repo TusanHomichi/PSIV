@@ -390,7 +390,7 @@ this separate development check.
 
 ### Verify Bevy replay
 
-On Linux, build the verifier and the CPU replay host from the same
+On Linux, build the verifier and the replay host from the same
 checkout. This example uses the [sandbox tape](../DEVELOPMENT.md#replay-a-tape-without-a-display)
 and a new output directory. It needs no retail files, display or editor.
 
@@ -419,9 +419,19 @@ live save in slot 1. A later snapshot may differ from that save.
 Keep `receipt.json` with `request.json`, `host.log` and the `native` and
 `saves` directories. The receipt records the host, verifier, source and pack
 identities, the files checked and any errors. A requested input drop is
-a negative control and can never certify a run. Keep the default Godot
-backend for viewport captures, memory samples, extension mapping and leak
-checks. The CPU verifier rejects those options before reserving a slot.
+a negative control and can never certify a run.
+
+For a rendered observation, add `"capture":true` to the request above,
+use [software Vulkan](#compare-bevy-captures) and choose a fresh output
+directory. The verifier derives each PNG path from its label under
+`native/observations/`, checks the file hash, decodes the native 320×224
+RGB24 pixels and compares their hash with the recorded readback. The
+`evidence.graphics` block covers the adapter, capture paths, completed
+ticks and readback count. Labels on the same tick must share identical
+pixels. A state-only run has no graphics block or screenshot directory.
+
+The default Godot backend handles the final `--render-capture` viewport,
+memory samples, extension mapping and leak checks.
 For continuous chapter checks and separate fresh-process CONTINUE probes,
 see [Replay a campaign with Bevy](../campaign/CAMPAIGN_RUNNER.md#replay-a-campaign-with-bevy).
 

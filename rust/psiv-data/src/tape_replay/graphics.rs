@@ -1,7 +1,6 @@
 //! Cross-check portable observation graphics evidence before a verifier opens
-//! files. On this branch `psiv-native-verify`'s Bevy tape verifier still
-//! rejects capture requests; the companion verifier change checks the output
-//! root and decodes each PNG.
+//! files. The verifier independently checks the output root and decodes each
+//! PNG.
 
 use super::{TapeReplayReport, is_lowercase_hex};
 use std::path::Path;

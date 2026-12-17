@@ -38,8 +38,12 @@ fn invalid_evidence_requests_never_reserve_a_slot_or_create_the_route() {
     let observations = dir.join("observations.json");
     for (mode, request) in [
         (
-            "rendered",
-            r#"[{"label":"state","frame":1,"capture":true}]"#,
+            "colliding-captures",
+            r#"[{"label":"A","frame":1,"capture":true},{"label":"a","frame":2,"capture":true}]"#,
+        ),
+        (
+            "unsafe-capture",
+            r#"[{"label":"dir/shot","frame":1,"capture":true}]"#,
         ),
         ("past-prefix", r#"[{"label":"late","frame":11}]"#),
         (

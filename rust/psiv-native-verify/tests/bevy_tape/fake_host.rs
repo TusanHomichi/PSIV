@@ -14,14 +14,19 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
+use psiv_data::capture::{
+    BEVY_BACKEND_NAME, BEVY_LIVE_PLANES_PATH, BEVY_REQUIRED_ADAPTER_BACKEND,
+    BEVY_REQUIRED_ADAPTER_DEVICE_TYPE, BevyAdapterReceipt, CaptureEntryReceipt, CaptureReceipt,
+};
 use psiv_data::tape_replay::{
     CheckpointOutcome, ObservationOutcome, ReplayEndpoint, ReplayResult, TapeReplayReport,
     TapeReplayRequest, TapeStartKind,
 };
 use psiv_native_verify::sha256;
+use psiv_pack::png::encode_rgb;
 use psiv_runtime::tape::{Tape, TapeStart, fnv1a64};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -29,6 +34,8 @@ use serde_json::{Map, Value, json};
 const DEFAULT_ENDPOINT_MAP: u16 = 0x13;
 const DEFAULT_ENDPOINT_CELL: [u16; 2] = [12, 34];
 const DEFAULT_HANDOFF_TICK: u64 = 120;
+const RETAIL_WIDTH: u32 = 320;
+const RETAIL_HEIGHT: u32 = 224;
 
 const HELPER_ENV: &str = "_BEVY_TEST_HOST_HELPER";
 const CFG_ENV: &str = "_BEVY_TEST_HOST_CFG";
@@ -65,6 +72,30 @@ pub(crate) struct HostBehavior {
     pub report_mismatch_checkpoint: Option<usize>,
     #[serde(default)]
     pub omit_checkpoints_from: Option<usize>,
+    #[serde(default)]
+    pub symlink_observations_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub plant_observation_files: Vec<(String, Vec<u8>)>,
+    #[serde(default)]
+    pub symlink_observation_png: Option<(usize, PathBuf)>,
+    #[serde(default)]
+    pub substitute_observation_png: Option<(usize, Vec<u8>)>,
+    #[serde(default)]
+    pub replace_observation_pngs: Vec<(usize, Vec<u8>, Option<String>)>,
+    #[serde(default)]
+    pub truncate_observation_png: Option<(usize, usize)>,
+    #[serde(default)]
+    pub redirect_observations_root: Option<PathBuf>,
+    #[serde(default)]
+    pub distinct_same_frame_captures: bool,
+    #[serde(default)]
+    pub graphics_source_save: Option<psiv_data::capture::CaptureSave>,
+    #[serde(default)]
+    pub drop_last_graphics_capture: bool,
+    #[serde(default)]
+    pub duplicate_last_graphics_capture: bool,
+    #[serde(default)]
+    pub report_pointer_patches: Vec<(String, Value)>,
     pub exit_code: i32,
 }
 
@@ -94,6 +125,18 @@ impl Default for HostBehavior {
             fail_from_save_substring: None,
             report_mismatch_checkpoint: None,
             omit_checkpoints_from: None,
+            symlink_observations_dir: None,
+            plant_observation_files: Vec::new(),
+            symlink_observation_png: None,
+            substitute_observation_png: None,
+            replace_observation_pngs: Vec::new(),
+            truncate_observation_png: None,
+            redirect_observations_root: None,
+            distinct_same_frame_captures: false,
+            graphics_source_save: None,
+            drop_last_graphics_capture: false,
+            duplicate_last_graphics_capture: false,
+            report_pointer_patches: Vec::new(),
             exit_code: 0,
         }
     }
@@ -313,21 +356,171 @@ pub(crate) fn run_if_requested() {
         });
     }
 
+    let has_captures = request
+        .observations
+        .iter()
+        .any(|obs| obs.capture == Some(true));
+
+    // The real host publishes paths below a canonical output root.
+    let physical = out_dir.canonicalize().expect("resolve the host output");
+    let graphics_root = behavior
+        .redirect_observations_root
+        .as_deref()
+        .unwrap_or(&physical);
+    let observations_dir = graphics_root.join("observations");
+    if let Some(redirect) = &behavior.redirect_observations_root
+        && (has_captures || behavior.symlink_observations_dir.is_some())
+    {
+        fs::create_dir_all(redirect).expect("create redirected observations root");
+    }
+    if let Some(target) = &behavior.symlink_observations_dir {
+        fs::create_dir_all(target).expect("create symlinked observations target dir");
+        symlink(target, &observations_dir).expect("symlink observations dir");
+    } else if has_captures {
+        create_private_dir(&observations_dir);
+    }
+
+    let state_report_str = graphics_root
+        .join("native.json")
+        .to_str()
+        .expect("UTF-8 native.json path")
+        .to_owned();
+
     let mut observation_outcomes = Vec::with_capacity(request.observations.len());
+    let mut capture_records = Vec::new();
+    let mut readbacks: u64 = 0;
+    let mut last_capture: Option<(u64, Vec<u8>, String)> = None;
+    let mut capture_index: usize = 0;
+
     for obs in &request.observations {
+        let tick = DEFAULT_HANDOFF_TICK + obs.frame;
         let mut state = Map::new();
         state.insert("map".to_owned(), json!(behavior.endpoint_map));
         state.insert("cell".to_owned(), json!(behavior.endpoint_cell));
-        state.insert("tick".to_owned(), json!(DEFAULT_HANDOFF_TICK + obs.frame));
+        state.insert("tick".to_owned(), json!(tick));
         state.insert("scene_active".to_owned(), json!(behavior.endpoint_scene));
+
+        let (capture, capture_file_sha256) = if obs.capture == Some(true) {
+            let idx = capture_index;
+            capture_index += 1;
+
+            let (mut png_bytes, mut rgb_sha) = match &last_capture {
+                Some((prev_frame, prev_png, prev_rgb_sha))
+                    if *prev_frame == obs.frame && !behavior.distinct_same_frame_captures =>
+                {
+                    (prev_png.clone(), prev_rgb_sha.clone())
+                }
+                _ => {
+                    let is_same_frame = last_capture
+                        .as_ref()
+                        .is_some_and(|(prev_frame, _, _)| *prev_frame == obs.frame);
+                    if !is_same_frame {
+                        readbacks += 1;
+                    }
+                    let variant = if behavior.distinct_same_frame_captures {
+                        idx
+                    } else {
+                        0
+                    };
+                    let rgb = render_frame_rgb(obs.frame, variant);
+                    let rgb_sha = sha256(&rgb);
+                    let png = encode_rgb(RETAIL_WIDTH, RETAIL_HEIGHT, &rgb)
+                        .expect("encode 320x224 RGB24 PNG");
+                    last_capture = Some((obs.frame, png.clone(), rgb_sha.clone()));
+                    (png, rgb_sha)
+                }
+            };
+
+            let shot_path = observations_dir.join(format!("{}.png", obs.label));
+            let shot_str = shot_path
+                .to_str()
+                .expect("UTF-8 observation shot path")
+                .to_owned();
+
+            let mut file_sha = sha256(&png_bytes);
+            if let Some((sym_idx, target)) = &behavior.symlink_observation_png
+                && *sym_idx == idx
+            {
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent).expect("create symlink png parent");
+                }
+                fs::write(target, &png_bytes).expect("write symlink target png");
+                symlink(target, &shot_path).expect("symlink observation png");
+            } else if let Some((sub_idx, replacement)) = &behavior.substitute_observation_png
+                && *sub_idx == idx
+            {
+                fs::write(&shot_path, replacement).expect("write substituted observation png");
+            } else if let Some((_, replacement, new_rgb_sha)) = behavior
+                .replace_observation_pngs
+                .iter()
+                .find(|(rep_idx, _, _)| *rep_idx == idx)
+            {
+                png_bytes = replacement.clone();
+                file_sha = sha256(&png_bytes);
+                if let Some(rgb) = new_rgb_sha {
+                    rgb_sha = rgb.clone();
+                }
+                fs::write(&shot_path, &png_bytes).expect("write replaced observation png");
+            } else if let Some((trunc_idx, len)) = behavior.truncate_observation_png
+                && trunc_idx == idx
+            {
+                png_bytes.truncate(len.min(png_bytes.len()));
+                file_sha = sha256(&png_bytes);
+                fs::write(&shot_path, &png_bytes).expect("write truncated observation png");
+            } else {
+                fs::write(&shot_path, &png_bytes).expect("write observation png");
+            }
+
+            capture_records.push(CaptureEntryReceipt {
+                tick,
+                shot: shot_str.clone(),
+                state: Some(state_report_str.clone()),
+                rgb_sha256: rgb_sha,
+            });
+            (Some(shot_str), Some(file_sha))
+        } else {
+            (None, None)
+        };
+
         observation_outcomes.push(ObservationOutcome {
             label: obs.label.clone(),
             frame: obs.frame,
             state,
-            capture: None,
-            capture_file_sha256: None,
+            capture,
+            capture_file_sha256,
         });
     }
+
+    if !behavior.plant_observation_files.is_empty() {
+        let local_obs_dir = out_dir.join("observations");
+        if !local_obs_dir.exists() {
+            create_private_dir(&local_obs_dir);
+        }
+        for (name, bytes) in &behavior.plant_observation_files {
+            fs::write(local_obs_dir.join(name), bytes).expect("plant observation file");
+        }
+    }
+
+    let graphics = if has_captures {
+        if behavior.drop_last_graphics_capture {
+            capture_records.pop();
+        }
+        if behavior.duplicate_last_graphics_capture
+            && let Some(last) = capture_records.last().cloned()
+        {
+            capture_records.push(last);
+        }
+        Some(CaptureReceipt {
+            backend: BEVY_BACKEND_NAME.to_owned(),
+            path: BEVY_LIVE_PLANES_PATH.to_owned(),
+            adapter: default_bevy_adapter(),
+            source_save: behavior.graphics_source_save.clone(),
+            captures: capture_records,
+            readbacks,
+        })
+    } else {
+        None
+    };
 
     let expected_snap_bytes = request
         .expect_save
@@ -441,14 +634,14 @@ pub(crate) fn run_if_requested() {
             .then_some(request.checkpoints.len()),
         checkpoints: (!checkpoint_outcomes.is_empty()).then_some(checkpoint_outcomes),
         observations: (!observation_outcomes.is_empty()).then_some(observation_outcomes),
-        graphics: None,
+        graphics,
         dropped_pad_at: None,
     };
 
     if !behavior.skip_report {
         let report_path = out_dir.join("native.json");
-        if let Some(raw) = &behavior.raw_report {
-            fs::write(&report_path, raw).expect("write raw native.json");
+        let encoded = if let Some(raw) = &behavior.raw_report {
+            raw.clone()
         } else {
             let mut value = serde_json::to_value(&report).expect("encode TapeReplayReport");
             let obj = value.as_object_mut().expect("report JSON object");
@@ -460,9 +653,20 @@ pub(crate) fn run_if_requested() {
                     obj.insert(k.clone(), v.clone());
                 }
             }
+            for (pointer, replacement) in &behavior.report_pointer_patches {
+                let slot = value
+                    .pointer_mut(pointer)
+                    .unwrap_or_else(|| panic!("report pointer {pointer:?} not found"));
+                *slot = replacement.clone();
+            }
             let mut encoded = serde_json::to_string_pretty(&value).expect("format native.json");
             encoded.push('\n');
-            fs::write(&report_path, encoded).expect("write native.json");
+            encoded
+        };
+        fs::write(&report_path, &encoded).expect("write native.json");
+        if let Some(redirect) = &behavior.redirect_observations_root {
+            fs::write(redirect.join("native.json"), &encoded)
+                .expect("write redirected native.json");
         }
     }
 
@@ -506,4 +710,38 @@ fn write_executable(path: &Path, body: &str) {
     }
     fs::write(path, body).expect("write fake host script");
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod +x fake host");
+}
+
+fn create_private_dir(path: &Path) {
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(path)
+        .expect("create private 0700 directory");
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+        .expect("chmod 0700 private directory");
+}
+
+fn default_bevy_adapter() -> BevyAdapterReceipt {
+    BevyAdapterReceipt {
+        name: "llvmpipe (LLVM 19.1.7, 256 bits)".to_owned(),
+        backend: BEVY_REQUIRED_ADAPTER_BACKEND.to_owned(),
+        device_type: BEVY_REQUIRED_ADAPTER_DEVICE_TYPE.to_owned(),
+        driver: "llvmpipe".to_owned(),
+        driver_info: "Mesa 25.0.0 (LLVM 19.1.7)".to_owned(),
+    }
+}
+
+pub(crate) fn render_frame_rgb(frame: u64, variant: usize) -> Vec<u8> {
+    let seed = frame.wrapping_add((variant as u64).wrapping_mul(17));
+    let color = [
+        ((seed.wrapping_mul(37).wrapping_add(19)) & 0xff) as u8,
+        ((seed.wrapping_mul(73).wrapping_add(41)) & 0xff) as u8,
+        ((seed.wrapping_mul(113).wrapping_add(83)) & 0xff) as u8,
+    ];
+    let pixel_count = (RETAIL_WIDTH as usize) * (RETAIL_HEIGHT as usize);
+    let mut pixels = Vec::with_capacity(pixel_count * 3);
+    for _ in 0..pixel_count {
+        pixels.extend_from_slice(&color);
+    }
+    pixels
 }

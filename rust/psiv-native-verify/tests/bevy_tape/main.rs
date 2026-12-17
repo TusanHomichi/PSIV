@@ -18,6 +18,7 @@ mod signal_helpers;
 
 mod controls;
 mod fake_host;
+mod graphics;
 mod healthy;
 mod integrity;
 mod refusals;
