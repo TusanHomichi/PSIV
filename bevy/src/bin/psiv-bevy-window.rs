@@ -75,6 +75,10 @@ struct Cli {
     /// Cleanly exit after reaching at least N 60 Hz simulation steps.
     #[arg(long)]
     max_steps: Option<NonZeroU64>,
+
+    /// Open the shell Pause / System drawer immediately at startup.
+    #[arg(long)]
+    open_pause_drawer: bool,
 }
 
 fn main() -> ExitCode {
@@ -115,6 +119,7 @@ fn main() -> ExitCode {
         adapter,
         max_frames: cli.max_frames,
         max_steps: cli.max_steps,
+        open_pause_drawer: cli.open_pause_drawer,
     };
 
     match run_windowed(config) {
@@ -125,9 +130,14 @@ fn main() -> ExitCode {
             } else {
                 format!(" mods={}", outcome.active_mods.join(","))
             };
+            let drawer_part = if outcome.shell_drawer_frames > 0 {
+                format!(" shell_drawer_frames={}", outcome.shell_drawer_frames)
+            } else {
+                String::new()
+            };
             match &outcome.adapter {
                 Some(adapter) => println!(
-                    "windowed-exit reason={reason} frames={} steps={} adapter={} backend={} device_type={}{mods_part} scratch={scratch_display}",
+                    "windowed-exit reason={reason} frames={} steps={} adapter={} backend={} device_type={}{mods_part}{drawer_part} scratch={scratch_display}",
                     outcome.presented_frames,
                     outcome.sim_steps,
                     adapter.name,
@@ -135,7 +145,7 @@ fn main() -> ExitCode {
                     adapter.device_type,
                 ),
                 None => println!(
-                    "windowed-exit reason={reason} frames={} steps={}{mods_part} scratch={scratch_display}",
+                    "windowed-exit reason={reason} frames={} steps={}{mods_part}{drawer_part} scratch={scratch_display}",
                     outcome.presented_frames, outcome.sim_steps,
                 ),
             }

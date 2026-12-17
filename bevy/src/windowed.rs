@@ -243,6 +243,8 @@ pub struct WindowedConfig {
     pub max_frames: Option<NonZeroU64>,
     /// Optional finite cap on 60 Hz simulation steps before clean exit.
     pub max_steps: Option<NonZeroU64>,
+    /// Start directly with the Pause / System drawer opened for preview/verification.
+    pub open_pause_drawer: bool,
 }
 
 impl WindowedConfig {
@@ -272,6 +274,12 @@ impl WindowedConfig {
                 }
             }
         }
+        if self.open_pause_drawer && self.max_steps.is_some() && self.max_frames.is_none() {
+            return Err(
+                "--open-pause-drawer pauses simulation steps; use --max-frames for bounded verification"
+                    .to_owned(),
+            );
+        }
         Ok(())
     }
 
@@ -296,6 +304,8 @@ pub enum WindowedExitReason {
     Closed,
     /// Explicit quit keyboard shortcut (`Ctrl+Q` or `Alt+F4`).
     QuitShortcut,
+    /// User confirmed Quit to Desktop from the shell Pause drawer.
+    ShellQuit,
     /// Reached configured `--max-frames` limit.
     MaxFramesReached,
     /// Reached configured `--max-steps` limit.
@@ -311,6 +321,7 @@ impl WindowedExitReason {
         match self {
             Self::Closed => "closed",
             Self::QuitShortcut => "quit-shortcut",
+            Self::ShellQuit => "shell-quit",
             Self::MaxFramesReached => "max-frames",
             Self::MaxStepsReached => "max-steps",
             Self::Error => "error",
@@ -329,6 +340,7 @@ impl fmt::Display for WindowedExitReason {
 pub struct WindowedOutcome {
     pub exit_reason: Option<WindowedExitReason>,
     pub presented_frames: u64,
+    pub shell_drawer_frames: u64,
     pub sim_steps: u64,
     pub adapter: Option<AdapterReceipt>,
     pub active_mods: Vec<String>,
@@ -377,6 +389,12 @@ impl WindowedRuntimeState {
         if let Ok(mut guard) = self.outcome.lock() {
             guard.presented_frames = self.presented_frames;
             guard.sim_steps = sim_steps;
+        }
+    }
+
+    fn record_shell_drawer_frame(&self) {
+        if let Ok(mut guard) = self.outcome.lock() {
+            guard.shell_drawer_frames = guard.shell_drawer_frames.saturating_add(1);
         }
     }
 
@@ -521,6 +539,7 @@ fn windowed_lifecycle_system(
     keys: Res<ButtonInput<KeyCode>>,
     state: Res<PsivSessionResource>,
     live: Res<LivePlanesResource>,
+    mut shell: Option<ResMut<crate::shell::ShellState>>,
     mut runtime: ResMut<WindowedRuntimeState>,
     mut app_exit: MessageWriter<AppExit>,
 ) {
@@ -542,6 +561,19 @@ fn windowed_lifecycle_system(
 
     runtime.presented_frames = runtime.presented_frames.saturating_add(1);
     runtime.sync_progress(sim_steps);
+
+    if let Some(shell) = shell.as_deref_mut() {
+        if shell.pause_drawer_visible() {
+            shell.record_drawer_frame();
+            runtime.record_shell_drawer_frame();
+        }
+        if shell.take_pending_quit() {
+            runtime.record_clean_exit(WindowedExitReason::ShellQuit, sim_steps);
+            runtime.exit_sent = true;
+            app_exit.write(AppExit::Success);
+            return;
+        }
+    }
 
     if quit_shortcut_pressed(&keys) {
         runtime.record_clean_exit(WindowedExitReason::QuitShortcut, sim_steps);
@@ -718,6 +750,7 @@ fn build_windowed_session(config: &WindowedConfig) -> Result<BuiltWindowedSessio
     })?;
     install_session_schedules(&mut app, DisplayPath::LivePlanes);
     install_window_policies(&mut app, &effective, config.max_steps);
+    crate::shell::install_shell(&mut app, effective.clone(), config.open_pause_drawer);
     if interactive {
         crate::audio::install(&mut app, effective.audio.clone())?;
     } else {

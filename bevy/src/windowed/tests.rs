@@ -107,6 +107,7 @@ fn bounded_windowed_runs_disable_audio_plugin_and_skip_device_install() {
             adapter: AdapterPolicy::Auto,
             max_frames: max_frames.and_then(NonZeroU64::new),
             max_steps: max_steps.and_then(NonZeroU64::new),
+            open_pause_drawer: false,
         };
 
     // Unbounded interactive runs enable both AudioPlugin and GilrsPlugin.

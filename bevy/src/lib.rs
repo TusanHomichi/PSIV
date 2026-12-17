@@ -23,6 +23,8 @@
 //! - [`windowed`]: opt-in Bevy window for the sandbox or a local runtime pack over
 //!   the same `PsivSessionResource`, `LivePlanes`, `HostUpdateSet`, and
 //!   `step_session_system`.
+//! - [`shell`]: desktop UI font, Slate-Indigo Glass widgets, navigation stack,
+//!   and Pause / System drawer consuming `psiv_shell`.
 
 mod audio;
 pub mod bevy_host;
@@ -32,6 +34,7 @@ pub mod isolation;
 pub mod keymap;
 pub mod live_planes;
 pub mod session_host;
+pub mod shell;
 pub mod tape;
 #[cfg(test)]
 mod test_support;

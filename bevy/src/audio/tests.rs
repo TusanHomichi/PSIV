@@ -364,3 +364,64 @@ fn custom_audio_settings_and_multi_step_audio_queue_dispatch_all_cues_in_order()
             .is_empty()
     );
 }
+
+#[test]
+fn return_to_title_enqueues_fade_out_and_stops_external_music_without_stepping() {
+    let root = Scratch::new("title-stop");
+    let pack = fixture(&root);
+    let pack_dir = default_sandbox_pack();
+    let scratch_dir = root.0.join("run");
+    let paths = IsolatedPaths::create(&pack_dir, &scratch_dir).unwrap();
+    let config = BootConfig {
+        pack_dir,
+        scratch_dir,
+        start_at_title: false,
+        enable_battles: true,
+        mount_battle_stage: true,
+        attach_save_store: true,
+        seed_slot_0: None,
+        display_path: DisplayPath::LivePlanes,
+    };
+    let state = PsivSessionResource::load(&config, &paths).unwrap();
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+        .init_resource::<ButtonInput<KeyCode>>()
+        .insert_resource(state)
+        .add_systems(FixedUpdate, step_session_system);
+    install(&mut app, AudioSettings::default()).unwrap();
+
+    let world = app.world_mut();
+    send(world, &pack, 1, &[HostAudio::PlayMapMusic(0x81)]);
+    assert!(world.resource::<Output>().external.music.entity.is_some());
+    assert_eq!(players(world), 2);
+
+    let steps_before = world.resource::<PsivSessionResource>().clock().steps;
+    assert!(
+        world
+            .resource_mut::<PsivSessionResource>()
+            .return_to_title()
+    );
+    assert_eq!(
+        world.resource::<PsivSessionResource>().clock().steps,
+        steps_before
+    );
+    assert_eq!(
+        world
+            .resource::<PsivSessionResource>()
+            .last_effects()
+            .expect("return_to_title effects")
+            .audio,
+        vec![HostAudio::Play(0xFB)]
+    );
+
+    // Non-step return_to_title cues still flush on Update even if FixedUpdate did not step.
+    world.run_schedule(Update);
+    assert!(world.resource::<Output>().external.music.entity.is_none());
+    assert_eq!(players(world), 1);
+    assert!(
+        world
+            .resource_mut::<PsivSessionResource>()
+            .take_pending_audio()
+            .is_empty()
+    );
+}

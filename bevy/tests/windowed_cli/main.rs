@@ -1,6 +1,8 @@
 //! Non-GPU CLI guard tests (plus an ignored Xvfb/lavapipe finite smoke test)
 //! for the opt-in `psiv-bevy-window` window and its two pack modes.
 
+mod shell;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,11 +14,11 @@ use psiv_pack::rom::{EXPECTED_SHA256, RETAIL_ROM_BYTES};
 use psiv_pack::{PACK_FORMAT_VERSION, RETAIL_GENERATOR};
 use serde_json::json;
 
-fn bin() -> &'static str {
+pub(crate) fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_psiv-bevy-window")
 }
 
-fn unique_temp(label: &str) -> PathBuf {
+pub(crate) fn unique_temp(label: &str) -> PathBuf {
     fs::canonicalize(std::env::temp_dir())
         .unwrap()
         .join(format!(
@@ -306,7 +308,7 @@ fn runtime_manifest() -> serde_json::Value {
     })
 }
 
-fn refuse_before_window(command: &mut Command, root: &Path, expected: &[&str]) {
+pub(crate) fn refuse_before_window(command: &mut Command, root: &Path, expected: &[&str]) {
     let scratch = root.join("unused");
     let out = command
         .arg("--scratch")
