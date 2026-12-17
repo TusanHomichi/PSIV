@@ -2,7 +2,7 @@ use super::*;
 use psiv_runtime::Button;
 
 impl BattleFixture {
-    fn plan(&self) -> CapturePlan {
+    pub(super) fn plan(&self) -> CapturePlan {
         CapturePlan::prepare_battle(
             &self.base.receipt,
             &self.tape,
@@ -16,7 +16,7 @@ impl BattleFixture {
         serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
     }
 
-    fn run(
+    pub(super) fn run(
         &self,
         plan: &CapturePlan,
         read: impl FnMut(&mut App) -> Result<Vec<u8>, String>,

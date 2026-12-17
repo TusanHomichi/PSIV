@@ -9,9 +9,9 @@ use std::{
 
 use bevy::prelude::{ButtonInput, KeyCode};
 use psiv_frame::harness::{
-    DEFAULT_EVENT_FRAME, DebugVar, observed_battle_menu, observed_debug_state,
+    DEFAULT_EVENT_FRAME, DebugVar, LaunchSelectors, observed_battle_menu, observed_debug_state,
 };
-use psiv_runtime::{Pad, tape::Tape};
+use psiv_runtime::{BattleStart, Pad, tape::Tape};
 use same_file::Handle;
 use serde::Serialize;
 
@@ -29,8 +29,71 @@ pub(super) struct BattleTape {
     path: PathBuf,
     file: Arc<Handle>,
     sha256: String,
-    formation: u16,
+    entry: Entry,
     pads: Vec<u8>,
+}
+
+/// Keep the direct-encounter receipt unchanged. An event battle is indexed
+/// in a different table, and the scene must drive its normal entrance.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(untagged)]
+enum Entry {
+    Encounter { formation: u16 },
+    Scene { event: u16, event_battle: u16 },
+}
+
+impl Entry {
+    fn parse(selectors: &LaunchSelectors) -> Result<Self, String> {
+        let scene = selectors.present(DebugVar::Event);
+        for key in DebugVar::ALL {
+            let allowed = match key {
+                DebugVar::ShotSchedule | DebugVar::LoadSlot => true,
+                DebugVar::Battle => !scene,
+                DebugVar::Event | DebugVar::AutocloseScene => scene,
+                _ => false,
+            };
+            if !allowed && selectors.present(key) {
+                return Err(format!("{INPUT} conflicts with {}", key.name()));
+            }
+        }
+        if scene {
+            // Event_IgglanovaBattle ($0722D2) requests StartBattle(0).
+            let Some(event @ 0x6B) = selectors.hex_u16(DebugVar::Event) else {
+                return Err("battle tape only supports PSIV_DEBUG_EVENT=0x6B".into());
+            };
+            if !selectors.is_one(DebugVar::AutocloseScene) {
+                return Err("battle event requires PSIV_DEBUG_AUTOCLOSE_SCENE=1".into());
+            }
+            return Ok(Self::Scene {
+                event,
+                event_battle: 0,
+            });
+        }
+        let formation = selectors
+            .hex_u16(DebugVar::Battle)
+            .ok_or("battle tape requires a hexadecimal PSIV_DEBUG_BATTLE")?;
+        if matches!(formation, 0x88 | 0x89) {
+            return Err("battle tape needs a live formation, not a probe fixture".into());
+        }
+        Ok(Self::Encounter { formation })
+    }
+
+    fn require_live(self, host: &PsivSessionResource, tick: u64) -> Result<(), String> {
+        let expected = match self {
+            Self::Encounter { formation } => BattleStart::Encounter(formation),
+            Self::Scene { event_battle, .. } => BattleStart::EventBattle(event_battle),
+        };
+        let session = host.session();
+        if !host.presenter().battle_active()
+            || session.runtime().battle_roster().is_none()
+            || session.battle_identity().map(|battle| battle.start) != Some(expected)
+        {
+            return Err(format!(
+                "expected live {expected:?} at completed tick {tick}"
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl CapturePlan {
@@ -75,22 +138,7 @@ impl BattleTape {
             .seed
             .as_ref()
             .ok_or("battle tape requires a source save and slot")?;
-        for key in DebugVar::ALL {
-            if !matches!(
-                key,
-                DebugVar::Battle | DebugVar::ShotSchedule | DebugVar::LoadSlot
-            ) && plan.selectors.present(key)
-            {
-                return Err(format!("{INPUT} conflicts with {}", key.name()));
-            }
-        }
-        let formation = plan
-            .selectors
-            .hex_u16(DebugVar::Battle)
-            .ok_or("battle tape requires a hexadecimal PSIV_DEBUG_BATTLE")?;
-        if matches!(formation, 0x88 | 0x89) {
-            return Err("battle tape needs a live formation, not a probe fixture".into());
-        }
+        let entry = Entry::parse(&plan.selectors)?;
         if plan
             .entries
             .iter()
@@ -132,7 +180,7 @@ impl BattleTape {
             path: canonical,
             file,
             sha256: sha256_hex(&bytes),
-            formation,
+            entry,
             pads,
         })
     }
@@ -153,11 +201,28 @@ impl BattleTape {
         pad
     }
 
+    /// A direct encounter starts at the debug hook and can later return
+    /// to the field. The Academy scene spends several ticks loading before
+    /// there is a battle. Never let a recorded input drive the scene itself.
+    pub fn check_step(&self, host: &PsivSessionResource, tick: u64) -> Result<(), String> {
+        let check = match self.entry {
+            Entry::Encounter { .. } => tick == DEFAULT_EVENT_FRAME,
+            Entry::Scene { .. } => self.pads.get(tick as usize).is_some_and(|&next| next != 0),
+        };
+        if check {
+            self.entry.require_live(host, tick)?;
+        }
+        Ok(())
+    }
+
     pub fn state(&self, host: &PsivSessionResource, tick: u64) -> Result<String, String> {
         let session = host.session();
         let presenter = host.presenter();
         if presenter.tick().checked_add(1) != Some(tick) {
             return Err(format!("battle state is out of sync at tick {tick}"));
+        }
+        if matches!(self.entry, Entry::Scene { .. }) {
+            self.entry.require_live(host, presenter.tick())?;
         }
         let state = observed_debug_state(session, presenter)
             .ok_or_else(|| format!("missing gameplay state before tick {tick}"))?;
@@ -168,6 +233,12 @@ impl BattleTape {
             "pad": self.pads[(tick - 2) as usize],
             "state": state,
             "battle": battle,
+            // A round can already have been resolved in the roster while
+            // the stage is still showing an earlier death or birth.
+            "visible_enemies": presenter.stage().enemies()
+                .filter(|enemy| enemy.visible)
+                .map(|enemy| enemy.fighter.get())
+                .collect::<Vec<_>>(),
         }))
         .map_err(|err| err.to_string())?;
         json.push('\n');
@@ -180,7 +251,8 @@ impl BattleTape {
         // reader must refuse it even if the inner save field is removed.
         #[derive(Serialize)]
         struct Recording<'a> {
-            formation: u16,
+            #[serde(flatten)]
+            entry: Entry,
             tape_sha256: &'a str,
             pack_sha256: &'a str,
             frames: usize,
@@ -189,7 +261,7 @@ impl BattleTape {
         runner::serialize_receipt(
             &plan.receipt_path,
             &Recording {
-                formation: self.formation,
+                entry: self.entry,
                 tape_sha256: &self.sha256,
                 pack_sha256: plan.mounted.sha256(),
                 frames: self.pads.len(),

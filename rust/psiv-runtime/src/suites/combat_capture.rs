@@ -1,4 +1,4 @@
-//! Ordinary button edges for the three save-backed command captures.
+//! Ordinary button edges for the four save-backed command captures.
 //! The fixture supplies the initial party. After the tick-30 battle hook,
 //! only Session::frame can change it. Export exactly the tested button tape.
 
@@ -12,6 +12,9 @@ use psiv_data::capture::ShotScheduleEntry;
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
+
+mod fission;
+pub(super) use fission::fission_commands;
 
 struct Recording {
     slot: Vec<u8>,
@@ -88,17 +91,23 @@ struct Round {
 }
 
 impl Round {
-    fn begin(runtime: &Runtime) -> Self {
+    fn at_hook(runtime: &Runtime, autoclose: bool) -> (Session, Recording) {
         let mut recording = Recording::new(runtime.slot_bytes(0).unwrap());
         let mut session = Session::start(game_data())
             .with_battles(battle_files().clone())
             .from_slot_bytes(&recording.slot, 0)
             .unwrap();
-        // PSIV_DEBUG_BATTLE runs before the thirtieth frame.
+        session.set_scene_dialogue_autoclose(autoclose);
+        // The battle and event hooks run before the thirtieth frame.
         for _ in 1..30 {
             recording.tape.pads.push(Pad::NEUTRAL.bits());
             assert!(session.frame(Pad::NEUTRAL).battle.is_none());
         }
+        (session, recording)
+    }
+
+    fn begin(runtime: &Runtime) -> Self {
+        let (mut session, recording) = Self::at_hook(runtime, false);
         let view = session.debug_battle(0x8a).view.unwrap();
         let mut round = Self {
             session,
@@ -120,7 +129,12 @@ impl Round {
     }
 
     fn wait_for_top(&mut self) {
+        self.observe_round(|_| {});
+    }
+
+    fn observe_round(&mut self, mut observe: impl FnMut(&mut Self)) {
         for _ in 0..3000 {
+            observe(self);
             if self.view.ready && matches!(self.view.menu, Some(MenuView::Top { width: None, .. }))
             {
                 assert_eq!(self.view.cursor, 0);
@@ -170,6 +184,9 @@ impl Round {
     fn select_action(&mut self, actor: u8, column: usize) {
         let start = self.menu(actor, MenuPage::Actions).cursor;
         // A returning party member remembers the last command.
+        for _ in column..start {
+            self.tap(Button::Left);
+        }
         for _ in start..column {
             self.tap(Button::Right);
         }

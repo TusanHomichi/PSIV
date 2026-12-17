@@ -45,7 +45,7 @@ struct Cli {
     /// Observe the isolated scene on every completed tick.
     #[arg(long, value_enum, conflicts_with_all = ["ending", "battle_tape"])]
     scene: Option<Scene>,
-    /// Replay a save-bound pad tape with PSIV_DEBUG_BATTLE and a shot schedule.
+    /// Replay a save-bound pad tape for a formation or the Academy event and a shot schedule.
     #[arg(long, value_name = "PATH", conflicts_with_all = ["ending", "scene"])]
     battle_tape: Option<PathBuf>,
 }

@@ -3,15 +3,9 @@ use crate::test_pack::{RuntimeFixture, fighter_id as id};
 use crate::{Runtime, RuntimeEvent};
 use psiv_core::battle::{BattleEvent, Command, ItemSource, Outcome, RoundOrders, Side};
 use psiv_core::{Cell, CharId, Direction, Input, StepFrames};
-use std::path::Path;
 
-#[test]
-fn igglanova_replaces_the_killed_neighbor_then_can_be_defeated_and_saved() {
-    if crate::test_pack::path("manifest.json").is_none() {
-        eprintln!("runtime pack absent; skipping");
-        return;
-    }
-    let mut runtime = RuntimeFixture::new(0x17)
+fn academy_battle() -> Runtime {
+    RuntimeFixture::new(0x17)
         .party([
             Some(CharId(0)),
             Some(CharId(1)),
@@ -21,10 +15,29 @@ fn igglanova_replaces_the_killed_neighbor_then_can_be_defeated_and_saved() {
         ])
         .build_with(|game| {
             game.inventory_mut().add(139).unwrap();
-        });
-    if let Some(dir) = std::env::var_os("PSIV_FISSION_SMOKE_SAVE_DIR") {
-        runtime.save_slot(Path::new(&dir), 0).unwrap();
+        })
+}
+
+#[test]
+fn igglanova_fission_through_the_live_command_windows() {
+    if crate::test_pack::path("manifest.json").is_none() {
+        eprintln!("runtime pack absent; skipping");
+        return;
     }
+    let mut runtime = academy_battle();
+    // Event_BasementContainers ($06BC62) sets this on arrival. Without
+    // it the map correctly starts that earlier scene before the boss hook.
+    runtime.game.set(psiv_core::Flag::event(0x0D)).unwrap();
+    super::combat_capture::fission_commands(&runtime);
+}
+
+#[test]
+fn igglanova_replaces_the_killed_neighbor_then_can_be_defeated_and_saved() {
+    if crate::test_pack::path("manifest.json").is_none() {
+        eprintln!("runtime pack absent; skipping");
+        return;
+    }
+    let mut runtime = academy_battle();
     assert!(runtime.start_event(0x6B));
     for _ in 0..100 {
         for event in runtime.tick(Input::Neutral) {
