@@ -76,9 +76,9 @@ Chapters are the 50 of `routes/main.json` at digest `40c7f505ecc5c357`
 
 `native_party_order` covered STATE and ORDER, including pick, undo, cancel,
 commit and SAVE. Chapter `bioplant-order` (10) commits the order and saves it.
-A [separate CONTINUE tape](../camp/PARTY_ORDER.md#validation) exercises the
-other choices on both hosts and checks the menu captures and save against
-the original game's frames and RAM.
+The [ORDER validation](../camp/PARTY_ORDER.md#validation) exercises the other
+choices on both hosts and checks the menu captures and save against the
+original game's frames and RAM.
 
 ### Kept: isolated fixtures, branches the route never presses, captures
 
@@ -326,7 +326,7 @@ need separate evidence.
 
 At `65750c25`, all 29 tracked `native_*.gd` drivers totaled 4,012 lines.
 The [inventory](#inventory) groups them by what they do. The table below
-counts the 19 remaining tracked `native_*.gd` drivers. To decide whether
+counts the 18 remaining tracked `native_*.gd` drivers. To decide whether
 another host could replace a driver, count each one by its remaining proof.
 
 | Count | Drivers | What still needs a client |
@@ -335,7 +335,7 @@ another host could replace a driver, count each one by its remaining proof.
 | 2 | Ending staff and credits | Read back the live viewport at the same event phases as the [software comparisons](../scenes/SOFTWARE_FRAME.md) |
 | 1 | Flash attack | Check the displayed battle, uploaded colors and the live orphan count |
 | 4 | Battle loading and the three palette drivers below | Inspect host textures, framing and viewport output |
-| 2 | CONTINUE and party order | Exercise the other save slots and the menu cancel, undo and commit paths, then compare saves and captures |
+| 1 | CONTINUE | Exercise the other save slots, then compare saves and captures |
 | 8 | Camp abilities and its six remaining subclasses, enemy attacks | Exercise alternate inputs, transitions, recovery and saves outside the route |
 | 1 | Fission | Preserve the Academy boss birth and replacement captures (`alone`, `first-birth`, `both-born`, `replacement-progress`) alongside the mechanics tests |
 
@@ -352,6 +352,10 @@ and Bevy live planes.
 Field status is replaced by [Defeat and CONTINUE](#defeat-and-continue).
 Battle rewards and party status are replaced by
 [Battle rewards and party status](#battle-rewards-and-party-status).
+
+Party order is replaced by the shared generic tape
+([ORDER validation](../camp/PARTY_ORDER.md#validation)); see
+[Retired through a separate input tape](#retired-through-a-separate-input-tape).
 
 Four checks inspect the layer uploads and camera directly. Keep each
 while its renderer ships.
