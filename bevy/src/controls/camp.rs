@@ -188,3 +188,185 @@ impl Run {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::isolation::sha256_hex;
+    use psiv_runtime::Runtime;
+    use serde_json::Value;
+    use std::fs;
+
+    fn temp_root(label: &str) -> PathBuf {
+        let root = fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!(
+                "psiv-camp-{label}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        fs::create_dir(&root).unwrap();
+        root
+    }
+
+    fn sandbox_slot0_bytes(pack: &Path) -> Vec<u8> {
+        let data = psiv_data::GameData::load(pack).unwrap();
+        let battles = psiv_data::BattleFiles::load(pack).unwrap();
+        let field = psiv_runtime::Session::start(data)
+            .with_battles(battles)
+            .field()
+            .unwrap();
+        field.snapshot_sram_bytes().unwrap()
+    }
+
+    #[test]
+    fn camp_fixture_names_and_tick_limits() {
+        assert_eq!(CampFixture::Progression.name(), "progression");
+        assert_eq!(CampFixture::Status.name(), "status");
+        assert_eq!(CampFixture::Progression.limit(), 18_000);
+        assert_eq!(CampFixture::Status.limit(), 16_000);
+    }
+
+    #[test]
+    fn press_waits_for_release_and_eight_cooldown_ticks() {
+        let mut run = Run::default();
+        assert_eq!(
+            run.next_action(|| Ok(Action::Press(Button::Speak)))
+                .unwrap(),
+            Action::Press(Button::Speak)
+        );
+        assert_eq!((run.release, run.cooldown), (true, 8));
+        for _ in 0..9 {
+            assert_eq!(
+                run.next_action(|| panic!("decided on release or during cooldown"))
+                    .unwrap(),
+                Action::Wait
+            );
+        }
+        assert_eq!((run.release, run.cooldown), (false, 0));
+        assert_eq!(
+            run.next_action(|| Ok(Action::Press(Button::Down))).unwrap(),
+            Action::Press(Button::Down)
+        );
+    }
+
+    #[test]
+    fn record_pauses_for_its_ticks_and_wait_or_finish_are_free() {
+        let mut run = Run::default();
+        assert_eq!(
+            run.next_action(|| Ok(Action::Record("learned-01".into(), 3)))
+                .unwrap(),
+            Action::Record("learned-01".into(), 3)
+        );
+        assert_eq!((run.release, run.cooldown), (false, 3));
+        for _ in 0..3 {
+            assert_eq!(
+                run.next_action(|| panic!("decided while paused for a capture"))
+                    .unwrap(),
+                Action::Wait
+            );
+        }
+        assert_eq!((run.release, run.cooldown), (false, 0));
+        assert_eq!(run.next_action(|| Ok(Action::Wait)).unwrap(), Action::Wait);
+        assert_eq!((run.release, run.cooldown), (false, 0));
+        assert_eq!(
+            run.next_action(|| Ok(Action::Finish)).unwrap(),
+            Action::Finish
+        );
+        assert_eq!((run.release, run.cooldown), (false, 0));
+        assert_eq!(
+            run.next_action(|| Ok(Action::Press(Button::Speak)))
+                .unwrap(),
+            Action::Press(Button::Speak)
+        );
+    }
+
+    #[test]
+    #[ignore = "requires software Vulkan (lavapipe) ICD on warm host"]
+    fn observe_and_publish_check_the_destination_save_under_lavapipe() {
+        let root = temp_root("publish");
+        let pack = crate::controls::default_sandbox_pack();
+        let source_bytes = sandbox_slot0_bytes(&pack);
+        let source = root.join("slot0.sram");
+        fs::write(&source, &source_bytes).unwrap();
+        let scratch = root.join("run");
+        let paths = IsolatedPaths::create_for_continue(&pack, &scratch, &source, SOURCE).unwrap();
+        let (mut host, directories) =
+            open_host(paths, Some((SOURCE, battle_stepper(FORMATION).unwrap()))).unwrap();
+        check_saved_location(&host, SOURCE).unwrap();
+
+        let (state, rgb) = observe(&mut host).unwrap();
+        let draw_tick = host.presenter().tick();
+        let observations = vec![Observation {
+            shot: Shot::from_rgb("publish-field", state, &rgb).unwrap(),
+            draw_tick,
+        }];
+        let saved = host.session().runtime().slot_bytes(DESTINATION).unwrap();
+        let saved_path = Runtime::slot_path(host.paths().save_dir(), DESTINATION).unwrap();
+        fs::write(&saved_path, &saved).unwrap();
+
+        let details = json!({"mode": "status", "formation": FORMATION});
+        let receipt_path = publish(
+            &host,
+            &directories,
+            SOURCE,
+            Some((DESTINATION, &saved)),
+            &observations,
+            details.clone(),
+        )
+        .unwrap();
+        let receipt: Value = serde_json::from_slice(&fs::read(&receipt_path).unwrap()).unwrap();
+        assert_eq!(receipt["complete"], json!(true));
+        assert_eq!(receipt["source_slot"], json!(SOURCE));
+        assert_eq!(receipt["source_sha256"], json!(sha256_hex(&source_bytes)));
+        assert_eq!(receipt["destination_slot"], json!(DESTINATION));
+        assert_eq!(receipt["saved_sha256"], json!(sha256_hex(&saved)));
+        assert_eq!(receipt["mode"], json!("status"));
+        assert_eq!(receipt["formation"], json!(FORMATION));
+        let entry = &receipt["observations"][0];
+        assert_eq!(entry["label"], json!("publish-field"));
+        assert_eq!(entry["tick"], json!(draw_tick));
+        assert_eq!(entry["draw_tick"], json!(draw_tick));
+        let capture = host.paths().scratch_dir().join("publish-field.png");
+        assert_eq!(
+            entry["capture_file_sha256"],
+            json!(sha256_hex(&fs::read(capture).unwrap()))
+        );
+
+        let mut altered = saved.clone();
+        altered[0] ^= 0xff;
+        fs::write(&saved_path, altered).unwrap();
+        let error = publish(
+            &host,
+            &directories,
+            SOURCE,
+            Some((DESTINATION, &saved)),
+            &observations,
+            details.clone(),
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("Camp SAVE differs from the acknowledged session"),
+            "{error}"
+        );
+
+        fs::remove_file(&saved_path).unwrap();
+        let error = publish(
+            &host,
+            &directories,
+            SOURCE,
+            Some((DESTINATION, &saved)),
+            &observations,
+            details,
+        )
+        .unwrap_err();
+        assert!(error.contains("missing isolated save slot 1"), "{error}");
+
+        drop(directories);
+        drop(host);
+        fs::remove_dir_all(root).unwrap();
+    }
+}

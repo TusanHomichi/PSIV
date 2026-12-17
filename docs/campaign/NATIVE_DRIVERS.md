@@ -264,7 +264,7 @@ another host could replace a driver, count each one by its remaining proof.
 | 4 | Battle loading and the three palette drivers below | Inspect host textures, framing and viewport output |
 | 2 | CONTINUE and party order | Exercise the other save slots and the menu cancel, undo and commit paths, then compare saves and captures |
 | 1 | Opening | [Shared opening probe](#running-the-opening-capture) checks the first return to control and its input response in both hosts |
-| 10 | Camp abilities and its eight subclasses, enemy attacks | Exercise alternate inputs, transitions, recovery and saves outside the route |
+| 8 | Camp abilities and its six remaining subclasses, enemy attacks | Exercise alternate inputs, transitions, recovery and saves outside the route |
 | 7 | Combat, skills, items, fission, choices, dialogue and Rika | Preserve the named command, target and dialogue captures alongside the mechanics tests |
 
 Four checks inspect the layer uploads and camera directly. Keep each
@@ -277,7 +277,7 @@ while its renderer ships.
 | `native_vehicle_palette.gd` | Mounted vehicle full-sheet pixels, captured viewport pixels and line 3 change together in `FieldCanvas` while line 2, transparency and placement stay fixed |
 | `native_window_palette.gd` | Hiding or changing one CRAM line on `WindowPlane` affects only window layers bound to that line, with live GPU upload parity and unbind/rebind negative controls |
 
-The shared camp driver also provides the harness for eight other drivers.
+The shared camp driver also provides the harness for six other drivers.
 Move those callers before retiring it. Keep the generic tape driver until
 ordinary input and fresh-process CONTINUE reproduce the saves and named
 captures described in the [campaign runner](CAMPAIGN_RUNNER.md#native-tape-replay).
