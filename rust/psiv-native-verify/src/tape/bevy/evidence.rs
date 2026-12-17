@@ -93,7 +93,7 @@ impl Artifact {
         })
     }
 
-    fn matches(&self, file: &FileIdentity) -> bool {
+    pub(super) fn matches(&self, file: &FileIdentity) -> bool {
         self.bytes as u64 == file.size && self.sha256 == file.sha256
     }
 }

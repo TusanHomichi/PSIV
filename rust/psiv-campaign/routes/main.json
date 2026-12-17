@@ -299,7 +299,7 @@
     {
       "id": "bioplant-order",
       "title": "Put Gryz in front",
-      "source": "PLAYABILITY_ALSHLINE_ZEMA (commit 0faa91b^) \"STATE/ORDER and the Gryz-leading checkpoint\"; tools/native/native_party_order.gd",
+      "source": "PLAYABILITY_ALSHLINE_ZEMA (commit 0faa91b^) \"STATE/ORDER and the Gryz-leading checkpoint\"; native_party_order (commit 3abc8e74), now rust/psiv-native-verify/src/order/probe.rs",
       "random_battle_policy": "bioplant_survival",
       "objectives": [
         {"do": "reorder", "order": ["Gryz", "Alys", "Chaz", "Hahn"]},

@@ -1,5 +1,5 @@
 //! Zero-ROM Linux CLI integration tests for
-//! `psiv-native-verify alarm --backend bevy DIR` and
+//! `psiv-native-verify alarm --backend bevy DIR`, ORDER, and
 //! `psiv-native-verify zema --backend bevy DIR --pack PACK`.
 //!
 //! Each passing and bad-state test generates a genuine Bevy tape `--out`
@@ -15,6 +15,7 @@ mod presentation_helpers;
 
 mod alarm;
 mod cli;
+mod order;
 mod zema;
 
 use std::fs;

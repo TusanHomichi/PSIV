@@ -5,6 +5,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use psiv_native_verify::PresentationBackend;
 use psiv_native_verify::certification::{HandoffMode, PDEATHSIG_SUBCOMMAND};
 use psiv_native_verify::order::OrderPaths;
 use serde_json::{Value, json};
@@ -16,7 +17,9 @@ usage: psiv-native-verify
        psiv-native-verify ending <staff|credits> [OPTIONS]
        psiv-native-verify flash-attack [OPTIONS]
        psiv-native-verify godot [OPTIONS] [check | prepare | pin | run | exit-leaks]
-       psiv-native-verify order --source <FILE> --ordered <FILE> --route <FILE> --oracle-ram <FILE> --oracle-frames <DIR> --out <FILE>
+       psiv-native-verify order --source <FILE> --prepare <NEW_DIR>
+       psiv-native-verify order [--backend godot|bevy] --source <FILE> --replay <DIR> --oracle-ram <FILE> --oracle-frames <DIR> --out <NEW_FILE>
+       psiv-native-verify order [--backend godot] --source <FILE> --ordered <FILE> --route <FILE> --oracle-ram <FILE> --oracle-frames <DIR> --out <FILE>
        psiv-native-verify route [OPTIONS]
        psiv-native-verify tape [OPTIONS]
        psiv-native-verify zema [--backend godot|bevy] <DIRECTORY> --pack <DIR>";
@@ -59,34 +62,15 @@ fn usage_error(message: Option<&str>) -> ExitCode {
     ExitCode::from(2)
 }
 
-fn take_flag_value(
-    args: &[String],
-    index: &mut usize,
+fn take_flag_value<'a>(
+    args: &mut impl Iterator<Item = &'a str>,
     flag: &str,
-    inline: Option<&str>,
-    slot: &mut Option<PathBuf>,
-) -> Result<(), String> {
-    if slot.is_some() {
-        return Err(format!("duplicate option {flag}"));
-    }
-    let value = match inline {
-        Some(value) => value,
-        None => {
-            *index += 1;
-            args.get(*index)
-                .map(String::as_str)
-                .ok_or_else(|| format!("{flag} requires a value"))?
-        }
-    };
-    *slot = Some(PathBuf::from(value));
-    Ok(())
-}
-
-#[derive(Clone, Copy, Default)]
-enum PresentationBackend {
-    #[default]
-    Godot,
-    Bevy,
+    inline: Option<&'a str>,
+) -> Result<&'a str, String> {
+    inline
+        .or_else(|| args.next().filter(|v| !v.starts_with('-')))
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| format!("{flag} requires a value"))
 }
 
 #[derive(Default)]
@@ -112,22 +96,13 @@ fn presentation_args(
             let (flag, inline) = arg
                 .split_once('=')
                 .map_or((arg, None), |(k, v)| (k, Some(v)));
-            let mut value = || {
-                inline
-                    .or_else(|| args.next().filter(|v| !v.starts_with('-')))
-                    .filter(|v| !v.is_empty())
-                    .ok_or_else(|| format!("{flag} requires a value"))
-            };
+            let mut value = || take_flag_value(&mut args, flag, inline);
             match flag {
                 "--pack" if allow_pack && result.pack.is_none() => {
                     result.pack = Some(Path::new(value()?))
                 }
                 "--backend" if result.backend.is_none() => {
-                    result.backend = Some(match value()? {
-                        "godot" => PresentationBackend::Godot,
-                        "bevy" => PresentationBackend::Bevy,
-                        _ => return Err("--backend expects godot or bevy".into()),
-                    });
+                    result.backend = Some(PresentationBackend::parse(value()?)?);
                 }
                 "--backend" | "--pack" if flag == "--backend" || allow_pack => {
                     return Err(format!("duplicate option {flag}"));
@@ -216,53 +191,104 @@ fn run_order(args: &[String]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let mut source = None;
+    let mut prepare = None;
+    let mut replay = None;
+    let mut backend = None;
     let mut ordered = None;
     let mut route = None;
     let mut oracle_ram = None;
     let mut oracle_frames = None;
     let mut out = None;
-    let mut index = 0;
-    while index < args.len() {
-        let arg = &args[index];
-        let (flag, inline) = match arg.split_once('=') {
-            Some((name, value)) => (name, Some(value)),
-            None => (arg.as_str(), None),
+    let mut args = args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        let (flag, inline) = arg
+            .split_once('=')
+            .map_or((arg, None), |(k, v)| (k, Some(v)));
+        let value = match take_flag_value(&mut args, flag, inline) {
+            Ok(value) => value,
+            Err(error) => return usage_error(Some(&error)),
         };
+        if flag == "--backend" {
+            if backend.is_some() {
+                return usage_error(Some("duplicate option --backend"));
+            }
+            backend = match PresentationBackend::parse(value) {
+                Ok(value) => Some(value),
+                Err(error) => return usage_error(Some(&error)),
+            };
+            continue;
+        }
         let slot = match flag {
             "--source" => &mut source,
             "--ordered" => &mut ordered,
+            "--prepare" => &mut prepare,
+            "--replay" => &mut replay,
             "--route" => &mut route,
             "--oracle-ram" => &mut oracle_ram,
             "--oracle-frames" => &mut oracle_frames,
             "--out" => &mut out,
             _ => return usage_error(Some(&format!("unknown option {arg}"))),
         };
-        if let Err(error) = take_flag_value(args, &mut index, flag, inline, slot) {
-            return usage_error(Some(&error));
+        if slot.replace(PathBuf::from(value)).is_some() {
+            return usage_error(Some(&format!("duplicate option {flag}")));
         }
-        index += 1;
     }
-    let (
-        Some(source),
-        Some(ordered),
-        Some(route),
-        Some(oracle_ram),
-        Some(oracle_frames),
-        Some(out),
-    ) = (source, ordered, route, oracle_ram, oracle_frames, out)
+    let Some(source) = source else {
+        return usage_error(Some("order requires --source"));
+    };
+    if let Some(dir) = prepare {
+        if [ordered, route, oracle_ram, oracle_frames, replay, out]
+            .iter()
+            .any(Option::is_some)
+            || backend.is_some()
+        {
+            return usage_error(Some(
+                "order --prepare takes only --source and a new directory",
+            ));
+        }
+        return match psiv_native_verify::order::prepare(&source, &dir) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("psiv-native-verify order: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let (Some(oracle_ram), Some(oracle_frames), Some(out)) = (oracle_ram, oracle_frames, out)
     else {
         return usage_error(Some(
-            "order requires --source, --ordered, --route, --oracle-ram, --oracle-frames and --out",
+            "order requires --oracle-ram, --oracle-frames and --out",
         ));
     };
-    let paths = OrderPaths {
-        source,
-        ordered,
-        route,
-        oracle_ram,
-        oracle_frames,
+    let result = match (backend.unwrap_or_default(), ordered, route, replay) {
+        (PresentationBackend::Godot, Some(ordered), Some(route), None) => {
+            let paths = OrderPaths {
+                source,
+                ordered,
+                route,
+                oracle_ram,
+                oracle_frames,
+            };
+            psiv_native_verify::order::run(&paths, &out)
+        }
+        (backend, None, None, Some(replay)) => psiv_native_verify::order::run_replay(
+            backend,
+            &source,
+            &replay,
+            &oracle_ram,
+            &oracle_frames,
+            &out,
+        ),
+        (PresentationBackend::Godot, ..) => {
+            return usage_error(Some(
+                "Godot order takes either --replay or both --ordered and --route",
+            ));
+        }
+        (PresentationBackend::Bevy, ..) => {
+            return usage_error(Some("Bevy order takes --replay with the verified save"));
+        }
     };
-    match psiv_native_verify::order::run(&paths, &out) {
+    match result {
         Ok(verdict) => match serde_json::to_string(&verdict) {
             Ok(line) => {
                 println!("{line}");
