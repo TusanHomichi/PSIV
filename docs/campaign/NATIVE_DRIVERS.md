@@ -85,16 +85,16 @@ original game's frames and RAM.
 | Driver | What it proves | What the tape does not carry | Decision |
 | --- | --- | --- | --- |
 | `native_continue.gd` + `psiv-campaign verify-continue` | Fresh-process title CONTINUE from slot N, one field step, an ordinary SAVE into slot 2, and the exact bytes that may change between the two files | The tape reads and writes slot 1. The [Bevy resave check](../camp/SAVE_FORMAT.md#fresh-process-continue-and-resave) also exercises different source and destination slots and an optional inventory row | Kept for Godot input and viewport checks |
-| `native_camp_abilities.gd` | Field RES and RECOVER from the camp: target cancel leaves HP and TP unchanged, exact TP and use costs | The route casts RES in recovery but never cancels, and never uses RECOVER | Kept as the base for six other fixtures |
+| `native_camp_abilities.gd` | Field RES and RECOVER from the camp: target cancel leaves HP and TP unchanged, exact TP and use costs | The route casts RES in recovery but never cancels, and never uses RECOVER | Kept as the base for three other fixtures |
 | `native_chests.gd` | Meseta, item and full-pack chests: the discard, compact, return and necessary-item protections, the "already open" message | The route opens three chests with room in the pack | Kept |
 | `native_pipes.gd` | ESCAPIPE and TELEPIPE from ITEM: a blocked cast is not consumed, browsing and cancel are free, the right duplicate is spent | No route objective uses a pipe | Kept |
 | `native_travel.gd` | HINAS and RYUKA from TECH: destination, cancel, save | No route objective casts a travel spell | Kept |
 | [Party status](#battle-rewards-and-party-status) | A reordered five-member party in battle, three-digit summaries, every STATUS page, SAVE into slot 2 | The route never opens STATUS | `camp-fixture --mode status` |
 | [Defeat and CONTINUE](#defeat-and-continue) | Poison steps, defeat notices, the game-over title and CONTINUE again | A lost battle halts the runner. No tape contains a defeat. | `psiv-bevy-preview field-status` |
 | [Battle rewards](#battle-rewards-and-party-status) | Learned-ability messages (TSU, WAT), slots and spent uses after normal attacks, SAVE into slot 2 | The saves carry the learned state; the messages and slot 2 are not asserted | `camp-fixture --mode progression` |
-| `native_death_abilities.gd` | CRASH and BROSE through the command windows, spent uses and the presentation | The policies pick by estimated damage, never to test an instant-death rule | Kept |
-| `native_rimit.gd` | RIMIT on a group, sleep and paralysis, paid TP | No policy casts it | Kept |
-| `native_battle_recovery.gd` | ANTI, RIMPA, REVER and REGEN cast in battle by an injured original-record party | Policies cure with the camp after a fight and with the healing technique they choose | Kept |
+| [CRASH and BROSE](#battle-rewards-and-party-status) | Spend a skill use and TP through the two command windows | The policies choose by estimated damage | `camp-fixture --mode death-abilities` |
+| [RIMIT](#battle-rewards-and-party-status) | Put enemies to sleep and check the TP cost | No policy casts RIMIT | `camp-fixture --mode rimit` |
+| [Battle recovery](#battle-rewards-and-party-status) | Cast ANTI, RIMPA, REVER and REGEN and check status before and after victory | The policies choose different recovery actions | `camp-fixture --mode battle-recovery` |
 | `native_enemy_attacks.gd` | DEFEND through COMD until Acid Breath runs, then a win | No policy defends | Kept |
 | `native_flash_attack.gd` + `psiv-native-verify flash-attack` via `verify_native_flash_attack.py` | Formations `$12` (Locusta) and `$13` (Sand Newt), two enemies each whose attack art #214 defers, against the battle-window fixture's tape 07 party: at least three flash-only attacks under DEFEND until every body is at rest, with no orphan node and no node added to the battle display (#92) | No policy defends, and the tape reads no orphan count inside a battle | Kept |
 | `native_fission.gd` | The Academy boss: Defend twice for both births, Dynamite on one creature, the replacement, with captures | `academy` (0) fights the boss with the policy, not this order of commands | Kept (capture observer) |
@@ -136,7 +136,7 @@ the original-game evidence separately.
 
 Use the local runtime pack, a software Vulkan adapter and a
 [heavy-run reservation](../development/heavy-lock.md). Set `BEVY_PREVIEW`
-to the built `psiv-bevy-preview` executable. These two fixture producers
+to the built `psiv-bevy-preview` executable. The fixture producers
 export the party **before** combat. Each writer starts with a private copy
 of slot 1. The STATUS run uses the same five-member party as the RIMIT
 test. It selects ATTACK through the command menu.
@@ -150,12 +150,17 @@ pack=$(cd runtime-pack && pwd -P)
 mkdir "$work/saves"
 PSIV_SAVE_DIR="$work/saves" PSIV_SETTINGS="$work/settings.json" \
   PSIV_RUNTIME_PACK="$pack" PSIV_PROGRESSION_SMOKE_SAVE_DIR="$work/progression" \
-  PSIV_RIMIT_SMOKE_SAVE_DIR="$work/status" \
+  PSIV_RIMIT_SMOKE_SAVE_DIR="$work/rimit" \
+  PSIV_DEATH_SMOKE_SAVE_DIR="$work/death-abilities" \
+  PSIV_RECOVERY_SMOKE_SAVE_DIR="$work/battle-recovery" \
   cargo test --locked --manifest-path rust/Cargo.toml -p psiv-runtime --lib -- \
-  suites::progression::victory_teaches_chaz_tsu suites::combat_rimit::original_raja_rimit
-for mode in progression status; do
+  suites::progression::victory_teaches_chaz_tsu suites::combat_rimit::original_raja_rimit \
+  suites::combat_death::gryz_original_crash suites::combat_recovery::original_recovery_techniques
+for mode in progression status rimit death-abilities battle-recovery; do
+  source=$mode
+  if [ "$mode" = status ]; then source=rimit; fi
   env -u PSIV_SETTINGS "$BEVY_PREVIEW" --pack "$pack" --scratch "$work/$mode-writer" \
-    camp-fixture --mode "$mode" --source "$work/$mode/slot_1.sram"
+    camp-fixture --mode "$mode" --source "$work/$source/slot_1.sram"
   env -u PSIV_SETTINGS "$BEVY_PREVIEW" --pack "$pack" --scratch "$work/$mode-reader" \
     continue-resave --source "$work/$mode-writer/saves/slot_2.sram" \
     --source-slot 1 --destination-slot 2
@@ -164,8 +169,13 @@ done
 
 The writer starts formation `$8A` at tick 30. It records both learned
 techniques and the spent skill counts in `progression`, or the five-person
-battle menu, summary and five STATUS pages in `status`. Each observation
-pairs state at tick T with the following draw. The last capture shows
+battle menu, summary and five STATUS pages in `status`. The other three
+modes follow the active character, command list and target cursor. They
+record each round before its first press, the cast messages and the party
+after victory. The recovery run checks that Hahn revives with the seal and
+that [battle cleanup](../battle/BATTLE_RECOVERY.md) removes it before Camp.
+
+Each observation pairs state at tick T with the following draw. The last capture shows
 the result of saving to slot 2 through STATE. A separate reader uses title
 CONTINUE, walks down one cell and saves to slot 3. The CLI indices are
 zero-based. See [the save comparison](../camp/SAVE_FORMAT.md#fresh-process-continue-and-resave)
@@ -326,7 +336,7 @@ need separate evidence.
 
 At `65750c25`, all 29 tracked `native_*.gd` drivers totaled 4,012 lines.
 The [inventory](#inventory) groups them by what they do. The table below
-counts the 18 remaining tracked `native_*.gd` drivers. To decide whether
+counts the 15 remaining tracked `native_*.gd` drivers. To decide whether
 another host could replace a driver, count each one by its remaining proof.
 
 | Count | Drivers | What still needs a client |
@@ -336,7 +346,7 @@ another host could replace a driver, count each one by its remaining proof.
 | 1 | Flash attack | Check the displayed battle, uploaded colors and the live orphan count |
 | 4 | Battle loading and the three palette drivers below | Inspect host textures, framing and viewport output |
 | 1 | CONTINUE | Exercise the other save slots, then compare saves and captures |
-| 8 | Camp abilities and its six remaining subclasses, enemy attacks | Exercise alternate inputs, transitions, recovery and saves outside the route |
+| 5 | Camp abilities and its three remaining subclasses, enemy attacks | Exercise alternate inputs, transitions, recovery and saves outside the route |
 | 1 | Fission | Preserve the Academy boss birth and replacement captures (`alone`, `first-birth`, `both-born`, `replacement-progress`) alongside the mechanics tests |
 
 Opening is replaced by the [shared opening probe](#running-the-opening-capture),
@@ -350,8 +360,8 @@ and post-Igglanova dialogue is replaced by the
 Meeting Rika is replaced by the [shared scene observer](#capture-meeting-rika)
 and Bevy live planes.
 Field status is replaced by [Defeat and CONTINUE](#defeat-and-continue).
-Battle rewards and party status are replaced by
-[Battle rewards and party status](#battle-rewards-and-party-status).
+Battle rewards, party status, battle recovery, instant-death abilities and Rimit
+are replaced by [Battle rewards and party status](#battle-rewards-and-party-status).
 
 Party order is replaced by the shared generic tape
 ([ORDER validation](../camp/PARTY_ORDER.md#validation)); see
@@ -367,7 +377,7 @@ while its renderer ships.
 | `native_vehicle_palette.gd` | Mounted vehicle full-sheet pixels, captured viewport pixels and line 3 change together in `FieldCanvas` while line 2, transparency and placement stay fixed |
 | `native_window_palette.gd` | Hiding or changing one CRAM line on `WindowPlane` affects only window layers bound to that line, with live GPU upload parity and unbind/rebind negative controls |
 
-The shared camp driver also provides the harness for six other drivers.
+The shared camp driver also provides the harness for three other drivers.
 Move those callers before retiring it. Keep the generic tape driver until
 ordinary input and fresh-process CONTINUE reproduce the saves and named
 captures described in the [campaign runner](CAMPAIGN_RUNNER.md#native-tape-replay).

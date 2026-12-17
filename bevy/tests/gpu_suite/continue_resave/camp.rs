@@ -43,7 +43,15 @@ fn camp_fixture_help_lists_modes_and_required_flags() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    for expected in ["--mode", "--source", "progression", "status"] {
+    for expected in [
+        "--mode",
+        "--source",
+        "progression",
+        "status",
+        "rimit",
+        "battle-recovery",
+        "death-abilities",
+    ] {
         assert!(
             stdout.contains(expected),
             "camp-fixture --help missing {expected}:\n{stdout}"
@@ -72,6 +80,24 @@ fn camp_fixture_refuses_invalid_inputs_selectors_and_psiv_settings_before_creati
     fs::write(&s2, &s2_bytes).unwrap();
 
     for (label, mode, val) in [
+        ("rimit-empty-settings", "rimit", ""),
+        (
+            "rimit-path-settings",
+            "rimit",
+            "/tmp/psiv-disallowed-settings.json",
+        ),
+        ("battle-recovery-empty-settings", "battle-recovery", ""),
+        (
+            "battle-recovery-path-settings",
+            "battle-recovery",
+            "/tmp/psiv-disallowed-settings.json",
+        ),
+        ("death-abilities-empty-settings", "death-abilities", ""),
+        (
+            "death-abilities-path-settings",
+            "death-abilities",
+            "/tmp/psiv-disallowed-settings.json",
+        ),
         ("progression-empty-settings", "progression", ""),
         (
             "progression-path-settings",

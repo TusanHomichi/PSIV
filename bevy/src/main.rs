@@ -90,7 +90,7 @@ enum Command {
         #[arg(long, value_enum, default_value_t = CliContinueExpectation::LoadAndWalk)]
         expect: CliContinueExpectation,
     },
-    /// Inspect a battle reward or all STATUS pages, then SAVE in slot 2.
+    /// Check battle commands, rewards or STATUS pages, then SAVE in slot 2.
     CampFixture {
         #[arg(long, value_enum)]
         mode: CampFixture,

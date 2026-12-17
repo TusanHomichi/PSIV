@@ -26,13 +26,13 @@ Battle tests cover the original costs, no RNG, human and android boundaries,
 dead recipients, paid no-effect casts, partial and full revival, seal
 preservation, the AGI/DEX reset quirk and preservation of unrelated resources; a
 runtime test runs a real-record recovery battle and save.
-`tools/native/native_battle_recovery.gd` plays the isolated recovery fixture
+[The battle-recovery fixture](../campaign/NATIVE_DRIVERS.md#battle-rewards-and-party-status) drives an isolated party
 (level-31 Raja, level-eight Chaz and Hahn, injured and statused on purpose)
-through normal menus: Raja spends exactly 55 TP, Chaz is cured, Hahn revives and
-reaches full HP through REGEN and keeps the tech seal for the rest of the fight
+through normal menus. Raja spends exactly 55 TP. Chaz is cured. Hahn revives
+with nonzero HP through REGEN and keeps the tech seal for the rest of the fight
 (`Battle_LastMessage` clears bits 3 and 4 of every party slot on the way out,
 `andi.b #$E7, $16(a0)`, `ps4.asm:6366`). A fresh process loads its save through
-CONTINUE. It is not connected campaign progress.
+CONTINUE.
 
 Three-digit numbers and the party-status layout are
 [PARTY_STATUS.md](../camp/PARTY_STATUS.md)'s.

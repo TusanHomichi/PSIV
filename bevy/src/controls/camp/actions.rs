@@ -1,36 +1,42 @@
 //! The input policy reads the same stage and camp views used to draw the
 //! active windows. A decision never advances the simulation.
 
+mod abilities;
 #[cfg(test)]
 mod tests;
 
 use super::{CampFixture, DESTINATION};
 use crate::session_host::PsivSessionResource;
+use abilities::{Commands, Trial};
+use psiv_campaign::battle::{toward, toward_strip};
 use psiv_core::CharId;
 use psiv_runtime::{BattleView, Button, CampPage, CampView, MenuPage, MenuView, Runtime};
+use serde_json::{Value, json};
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Action {
     Wait,
     Press(Button),
     Record(String, u8),
+    // Observe before the press, including during window growth. The
+    // runtime decides whether the cursor can move on this tick.
+    RecordAndPress(String, Button),
     Finish,
 }
 
 fn choose(current: usize, target: usize) -> Action {
-    Action::Press(match current.cmp(&target) {
-        std::cmp::Ordering::Less => Button::Down,
-        std::cmp::Ordering::Equal => Button::Speak,
-        std::cmp::Ordering::Greater => Button::Up,
-    })
+    Action::Press(toward(current, target))
 }
 
-fn attack(view: &BattleView) -> Action {
-    if view.finishing
+fn confirming(view: &BattleView) -> bool {
+    view.finishing
         || view.message == "Victory!"
         || view.message.ends_with("LV increased!")
         || view.message.contains(" learned ")
-    {
+}
+
+fn attack(view: &BattleView) -> Action {
+    if confirming(view) {
         return Action::Press(Button::Speak);
     }
     if !view.ready {
@@ -39,13 +45,8 @@ fn attack(view: &BattleView) -> Action {
     // Return a remembered five-column command strip to ATTACK.
     if let Some(MenuView::Commands(menu)) = &view.menu
         && menu.page == MenuPage::Actions
-        && menu.cursor != 0
     {
-        return Action::Press(if menu.cursor <= 2 {
-            Button::Left
-        } else {
-            Button::Right
-        });
+        return Action::Press(toward_strip(menu.cursor, 0));
     }
     Action::Press(Button::Speak)
 }
@@ -58,22 +59,45 @@ enum Phase {
     Done,
 }
 
+enum Objective {
+    Progression(Vec<String>),
+    Status { seen: bool },
+    Abilities(Commands),
+}
+
 pub(super) struct Script {
-    fixture: CampFixture,
+    objective: Objective,
     phase: Phase,
     saw_battle: bool,
-    saw_party: bool,
-    pub(super) learned: Vec<String>,
 }
 
 impl Script {
-    pub(super) fn new(fixture: CampFixture) -> Self {
+    pub(super) fn new(fixture: CampFixture, rt: &Runtime) -> Result<Self, String> {
+        let objective = match fixture {
+            CampFixture::Progression => Objective::Progression(Vec::new()),
+            CampFixture::Status => Objective::Status { seen: false },
+            CampFixture::Rimit => Objective::Abilities(Commands::new(Trial::Rimit, rt)?),
+            CampFixture::BattleRecovery => {
+                Objective::Abilities(Commands::new(Trial::Recovery, rt)?)
+            }
+            CampFixture::DeathAbilities => Objective::Abilities(Commands::new(Trial::Death, rt)?),
+        };
+        Ok(Self::start(objective))
+    }
+
+    fn start(objective: Objective) -> Self {
         Self {
-            fixture,
+            objective,
             phase: Phase::Battle,
             saw_battle: false,
-            saw_party: false,
-            learned: Vec::new(),
+        }
+    }
+
+    pub(super) fn describe(&self, details: &mut Value) {
+        match &self.objective {
+            Objective::Progression(learned) => details["learned"] = json!(learned),
+            Objective::Status { .. } => {}
+            Objective::Abilities(commands) => commands.describe(details),
         }
     }
 
@@ -90,7 +114,7 @@ impl Script {
                 return Err("unexpected second battle".into());
             }
             self.saw_battle = true;
-            if self.fixture == CampFixture::Status && transition {
+            if matches!(self.objective, Objective::Status { .. }) && transition {
                 return Ok(Action::Wait);
             }
             return match presenter.stage().view() {
@@ -118,22 +142,20 @@ impl Script {
     }
 
     fn battle(&mut self, view: &BattleView) -> Result<Action, String> {
-        match self.fixture {
-            CampFixture::Progression
-                if view.message.contains(" learned ") && !self.learned.contains(&view.message) =>
+        match &mut self.objective {
+            Objective::Abilities(commands) => return commands.battle(view),
+            Objective::Progression(learned)
+                if view.message.contains(" learned ") && !learned.contains(&view.message) =>
             {
-                self.learned.push(view.message.clone());
-                return Ok(Action::Record(
-                    format!("learned-{:02}", self.learned.len()),
-                    20,
-                ));
+                learned.push(view.message.clone());
+                return Ok(Action::Record(format!("learned-{:02}", learned.len()), 20));
             }
-            CampFixture::Status if view.ready && !self.saw_party => {
+            Objective::Status { seen } if view.ready && !*seen => {
                 if let Some(MenuView::Commands(menu)) = &view.menu {
                     if menu.party.len() != 5 {
                         return Err("five battle members missing".into());
                     }
-                    self.saw_party = true;
+                    *seen = true;
                     return Ok(Action::Record("five-party-battle".into(), 30));
                 }
             }
@@ -143,13 +165,18 @@ impl Script {
     }
 
     fn check_reward(&mut self, rt: &Runtime, camp: &CampView) -> Result<Action, String> {
-        match self.fixture {
-            CampFixture::Progression => {
+        match &mut self.objective {
+            Objective::Abilities(commands) => {
+                let action = commands.after_victory(rt, camp)?;
+                self.phase = Phase::Save;
+                Ok(action)
+            }
+            Objective::Progression(learned) => {
                 for (id, level, ability, text) in [
                     (0, 4, 7, "Chaz learned TSU!"),
                     (2, 3, 4, "Hahn learned WAT!"),
                 ] {
-                    if !self.learned.iter().any(|message| message == text) {
+                    if !learned.iter().any(|message| message == text) {
                         return Err(format!(
                             "missing learned-ability message for character {id}"
                         ));
@@ -174,9 +201,9 @@ impl Script {
                 self.phase = Phase::Save;
                 Ok(Action::Record("earned-abilities".into(), 0))
             }
-            CampFixture::Status => {
+            Objective::Status { seen } => {
                 let party = &camp.snapshot.party;
-                if !self.saw_party
+                if !*seen
                     || !party.iter().map(|m| m.id).eq([8, 0, 2, 4, 3])
                     || !party
                         .iter()

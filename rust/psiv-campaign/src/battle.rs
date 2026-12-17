@@ -109,7 +109,9 @@ fn menu_settling(menu: &MenuView) -> bool {
     }
 }
 
-fn toward(current: usize, wanted: usize) -> Button {
+/// Move one row without wrapping, or confirm the selected row.
+#[must_use]
+pub fn toward(current: usize, wanted: usize) -> Button {
     match current.cmp(&wanted) {
         std::cmp::Ordering::Less => Button::Down,
         std::cmp::Ordering::Greater => Button::Up,
@@ -117,13 +119,15 @@ fn toward(current: usize, wanted: usize) -> Button {
     }
 }
 
-/// The per-character strip: Left/Right over its five icons, wrapping.
-fn toward_strip(current: usize, wanted: usize) -> Button {
+/// Move to an icon by the shorter route around the five-column
+/// character strip, or confirm. Both indices refer to visible columns.
+#[must_use]
+pub fn toward_strip(current: usize, wanted: usize) -> Button {
     const ICONS: usize = 5;
     if current == wanted {
         return Button::Speak;
     }
-    if (wanted + ICONS - current) % ICONS <= ICONS / 2 {
+    if (wanted % ICONS + ICONS - current % ICONS) % ICONS <= ICONS / 2 {
         Button::Right
     } else {
         Button::Left
@@ -134,20 +138,27 @@ fn toward_strip(current: usize, wanted: usize) -> Button {
 /// `wanted` counted across all pages. Left/Right flip a page; Up/Down wrap
 /// inside the page, the shorter way round.
 fn toward_list(current: usize, wanted: usize) -> Button {
+    list_step(current, wanted, toward_wrapping)
+}
+
+/// Flip between pages, then go directly up or down to the requested row.
+/// The recorded camp fixtures use this cadence even when wrapping would
+/// reach the same item sooner. Both indices count across pages.
+#[must_use]
+pub fn toward_list_row(current: usize, wanted: usize) -> Button {
+    list_step(current, wanted, |row, target, _| toward(row, target))
+}
+
+fn list_step(
+    current: usize,
+    wanted: usize,
+    within_page: fn(usize, usize, usize) -> Button,
+) -> Button {
     const PAGE: usize = 4;
     match (current / PAGE).cmp(&(wanted / PAGE)) {
         std::cmp::Ordering::Less => Button::Right,
         std::cmp::Ordering::Greater => Button::Left,
-        std::cmp::Ordering::Equal => {
-            let (row, wanted_row) = (current % PAGE, wanted % PAGE);
-            if row == wanted_row {
-                Button::Speak
-            } else if (wanted_row + PAGE - row) % PAGE <= PAGE / 2 {
-                Button::Down
-            } else {
-                Button::Up
-            }
-        }
+        std::cmp::Ordering::Equal => within_page(current % PAGE, wanted % PAGE, PAGE),
     }
 }
 
@@ -322,6 +333,16 @@ mod tests {
         assert_eq!(toward_list(4, 7), Button::Up);
         assert_eq!(toward_list(5, 6), Button::Down);
         assert_eq!(toward_list(6, 6), Button::Speak);
+    }
+
+    #[test]
+    fn recorded_battle_inputs_flip_pages_but_walk_rows_in_order() {
+        assert_eq!(toward_list_row(1, 6), Button::Right);
+        assert_eq!(toward_list_row(6, 1), Button::Left);
+        assert_eq!(toward_list_row(4, 7), Button::Down);
+        assert_eq!(toward_list_row(7, 4), Button::Up);
+        assert_eq!(toward_list_row(6, 4), Button::Up);
+        assert_eq!(toward_list_row(9, 9), Button::Speak);
     }
 
     #[test]
