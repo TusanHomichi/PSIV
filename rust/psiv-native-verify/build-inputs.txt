@@ -201,6 +201,7 @@ rust/psiv-data/src/game_data/sprites.rs
 rust/psiv-data/src/guild.rs
 rust/psiv-data/src/hex.rs
 rust/psiv-data/src/ids.rs
+rust/psiv-data/src/json_objects.rs
 rust/psiv-data/src/lib.rs
 rust/psiv-data/src/manifest.rs
 rust/psiv-data/src/map.rs
@@ -250,6 +251,7 @@ rust/psiv-data/src/sound/schema.rs
 rust/psiv-data/src/sound_test.rs
 rust/psiv-data/src/sprites.rs
 rust/psiv-data/src/tape_replay.rs
+rust/psiv-data/src/tape_replay/graphics.rs
 rust/psiv-data/src/tiled/export.rs
 rust/psiv-data/src/tiled/import.rs
 rust/psiv-data/src/tiled/mod.rs

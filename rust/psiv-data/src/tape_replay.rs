@@ -5,8 +5,7 @@
 //! chapter checkpoints, frame-addressed observations, and non-RSS `native.json`
 //! replay reports.
 //!
-//! Godot-only lifetime/RSS fields (`rss_samples`, `rss_probes`, rendered
-//! `capture`) and `/proc`/run-root provenance stay outside this module so
+//! Godot-only lifetime/RSS fields and run-root provenance stay outside this module so
 //! portable hosts cannot emit or forge Godot-specific claims.
 
 use std::collections::BTreeSet;
@@ -15,36 +14,9 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-// Serde's derived struct decoder also accepts positional arrays. Replay
-// evidence requires named fields at every level. Route only map input to the
-// derive, preserving its duplicate, unknown and missing field diagnostics.
-macro_rules! json_objects {
-    ($($record:ident),+ $(,)?) => {$(
-        impl Serialize for $record {
-            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                $record::serialize(self, serializer)
-            }
-        }
-
-        impl<'de> Deserialize<'de> for $record {
-            fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
-                struct Object;
-                impl<'de> serde::de::Visitor<'de> for Object {
-                    type Value = $record;
-
-                    fn expecting(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                        out.write_str(concat!(stringify!($record), " object"))
-                    }
-
-                    fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-                        $record::deserialize(serde::de::value::MapAccessDeserializer::new(map))
-                    }
-                }
-                input.deserialize_map(Object)
-            }
-        }
-    )+};
-}
+mod graphics;
+use crate::capture::{BevyAdapterReceipt, CaptureReceipt};
+use crate::json_objects::json_objects;
 
 json_objects!(
     TapeReplayRequest,
@@ -75,7 +47,7 @@ pub struct TapeReplayRequest {
     pub require_save_slot: Option<usize>,
     /// Ordered snapshots taken immediately after their numbered frames.
     pub checkpoints: Vec<CheckpointSpec>,
-    /// State observations. A CPU host refuses requests for rendered images.
+    /// State observations with an optional image at the same completed frame.
     pub observations: Vec<ObservationRequest>,
 }
 
@@ -199,19 +171,33 @@ fn requested_capture<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Optio
 }
 
 /// Validate that `requests` is non-empty, has positive non-decreasing frames,
-/// and has unique safe artifact labels.
+/// and has unique safe artifact labels. PNGs must also fit a 255-byte
+/// filename, avoid reserved Windows device names, and remain unique on
+/// case-insensitive filesystems.
 pub fn validate_observation_requests(requests: &[ObservationRequest]) -> Result<(), String> {
     if requests.is_empty() {
         return Err("observations must be a non-empty JSON array".to_owned());
     }
     let mut previous_frame = 0u64;
     let mut labels = BTreeSet::new();
+    let mut captures = BTreeSet::new();
     for request in requests {
         if request.frame == 0 || request.frame < previous_frame {
             return Err("observation frames must be positive ascending integers".to_owned());
         }
         if !is_safe_observation_label(&request.label) || !labels.insert(request.label.as_str()) {
             return Err("observation labels must be unique safe artifact names".to_owned());
+        }
+        if request.capture == Some(true) {
+            if request.label.len() > 255 - ".png".len() {
+                return Err("graphics capture filename exceeds 255 bytes".into());
+            }
+            if is_reserved_windows_device_name(&request.label) {
+                return Err("graphics capture filename is a reserved Windows device name".into());
+            }
+            if !captures.insert(request.label.to_ascii_lowercase()) {
+                return Err("graphics capture filenames must differ even ignoring case".into());
+            }
         }
         previous_frame = request.frame;
     }
@@ -265,7 +251,7 @@ pub struct ReplayEndpoint {
 
 /// Strict, non-RSS `native.json` wire contract emitted by portable replay hosts.
 ///
-/// Godot-only fields (`rss_samples`, `rss_probes`, rendered `capture`) are
+/// Godot-only fields (`rss_samples`, `rss_probes`) are
 /// intentionally omitted and rejected by `#[serde(deny_unknown_fields)]`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self", deny_unknown_fields)]
@@ -351,6 +337,9 @@ pub struct TapeReplayReport {
     /// Recorded frame-addressed observations in request order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observations: Option<Vec<ObservationOutcome>>,
+    /// Live-plane readbacks for capture requests only, in observation order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graphics: Option<CaptureReceipt<BevyAdapterReceipt>>,
     /// Negative-control pad index overridden to `0x00` when `--drop-pad-at` fired.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dropped_pad_at: Option<u64>,
@@ -463,6 +452,7 @@ impl TapeReplayReport {
         self.validate_save_and_endpoint(expected)?;
         self.validate_checkpoints(expected, target_frames)?;
         self.validate_observations(expected, target_frames)?;
+        self.validate_graphics()?;
         Ok(())
     }
 
@@ -899,6 +889,17 @@ fn is_safe_observation_label(label: &str) -> bool {
         && label
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+fn is_reserved_windows_device_name(label: &str) -> bool {
+    let upper = label.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || matches!(
+            upper
+                .strip_prefix("COM")
+                .or_else(|| upper.strip_prefix("LPT")),
+            Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
+        )
 }
 
 /// True when `text` is exactly `expected_len` lowercase ASCII hex characters.

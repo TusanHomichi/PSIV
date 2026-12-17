@@ -12,9 +12,9 @@ use crate::scan::Scan;
 use psiv_data::capture::DebugState;
 
 use super::{
-    BEVY_BACKEND_NAME, BEVY_LIVE_PLANES_PATH, BevyHostReceipt, ExecutionError, LaunchGroup,
-    RETAIL_HEIGHT, RETAIL_WIDTH, ScheduleEntry, ValidatedBevyCapture, ValidatedBevyReceipt,
-    ensure_direct_child, path_utf8, validate_adapter, validate_sha256_hex,
+    BevyHostReceipt, ExecutionError, LaunchGroup, RETAIL_HEIGHT, RETAIL_WIDTH, ScheduleEntry,
+    ValidatedBevyCapture, ValidatedBevyReceipt, ensure_direct_child, path_utf8,
+    validate_sha256_hex,
 };
 
 // A linked development worktree has a shared build directory. Resolve
@@ -359,18 +359,7 @@ pub(crate) fn read_host_receipt(body: &[u8], scan: Scan<'_>) -> Result<BevyHostR
     let parsed: BevyHostReceipt = scan
         .json(body)
         .map_err(|error| format!("invalid Bevy host receipt JSON: {error}"))?;
-    if parsed.source_save.is_some() {
-        return Err(
-            "Bevy certification and ending capture cannot start from a source save".to_owned(),
-        );
-    }
-    if parsed.backend != BEVY_BACKEND_NAME || parsed.path != BEVY_LIVE_PLANES_PATH {
-        return Err(format!(
-            "unexpected Bevy host backend or display path {:?} / {:?}",
-            parsed.backend, parsed.path
-        ));
-    }
-    validate_adapter(&parsed.adapter)?;
+    parsed.validate_live_replay()?;
     Ok(parsed)
 }
 

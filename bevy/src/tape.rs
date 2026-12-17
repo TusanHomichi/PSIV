@@ -1,4 +1,4 @@
-//! Minimal CPU-only scheduled Bevy 0.20.1 tape replay host over
+//! Scheduled Bevy tape replay host over
 //! [`PsivSessionResource`], `step_session_system`, `kit_bevy_host::KeyboardEdgeFeeder`,
 //! [`crate::keymap`], `TimePlugin`, `InputPlugin`, [`HarnessStepper`], and
 //! [`TapeSequencer`].
@@ -9,8 +9,9 @@
 //!   `PreUpdate` -> `ButtonInput<KeyCode>` -> `keymap::pad_from_keys` ->
 //!   `FixedUpdate` (`step_session_system`), including `Button::Start`,
 //!   `Button::Down`, opposing d-pad bits, and neutral releases.
-//! - **Zero GPU draws**: registers only `TimePlugin` + `InputPlugin` +
-//!   `FixedUpdate` (no `RenderPlugin`, `WindowPlugin`, or GPU readback).
+//! - **Paused readbacks**: the input app stays CPU-only. Only a request for
+//!   rendered observations creates a separate live-planes display. It borrows
+//!   the session after the requested pad and before the next one.
 //! - **Shared boot, isolation, and save I/O**: reuses
 //!   [`psiv_frame::harness::boot_session`] (via `boot_tape_resource` and
 //!   [`PsivSessionResource::from_headless_parts`]),
@@ -23,6 +24,7 @@
 //!   [`TapeFinish`] views without committing to CLI flags, JSON/serde wire
 //!   schemas, or external runner/verifier policy.
 
+mod graphics;
 mod inputs;
 mod report;
 #[cfg(test)]
@@ -340,7 +342,7 @@ struct TapeHostFailure {
 /// error, sequencing violation, snapshot failure, or callback error.
 pub fn run_tape_replay<C, F>(
     config: &TapeHostConfig,
-    on_checkpoint: C,
+    mut on_checkpoint: C,
     on_finish: F,
 ) -> Result<TapeReplayOutcome, TapeHostError>
 where
@@ -356,23 +358,31 @@ where
     let inputs = PreparedIsolation::from_config(config)?;
     run_tape_replay_detailed(
         sequencer,
-        &config.checkpoint_frames,
+        Watches {
+            frames: &config.checkpoint_frames,
+            observations: &[],
+        },
         Ok(inputs),
-        on_checkpoint,
+        |cp, _| on_checkpoint(cp),
         on_finish,
     )
     .map_err(|failure| failure.error)
 }
 
+struct Watches<'a> {
+    frames: &'a [u64],
+    observations: &'a [psiv_data::tape_replay::ObservationRequest],
+}
+
 fn run_tape_replay_detailed<C, F>(
     mut sequencer: TapeSequencer,
-    frames: &[u64],
+    watches: Watches<'_>,
     inputs: Result<PreparedIsolation, TapeHostError>,
     on_checkpoint: C,
     on_finish: F,
 ) -> Result<TapeReplayOutcome, Box<TapeHostFailure>>
 where
-    C: FnMut(&TapeCheckpoint<'_>) -> Result<(), String>,
+    C: FnMut(&TapeCheckpoint<'_>, Option<&graphics::Readback>) -> Result<(), String>,
     F: FnOnce(&TapeFinish<'_>) -> Result<(), String>,
 {
     let prepared = inputs.map_err(|error| {
@@ -388,7 +398,7 @@ where
     run_prepared_replay(
         prepared,
         &mut sequencer,
-        frames,
+        watches,
         on_checkpoint,
         on_finish,
         &mut last_endpoint,
@@ -406,13 +416,13 @@ where
 fn run_prepared_replay<C, F>(
     prepared: PreparedIsolation,
     sequencer: &mut TapeSequencer,
-    checkpoint_frames: &[u64],
+    watches: Watches<'_>,
     mut on_checkpoint: C,
     on_finish: F,
     last_endpoint: &mut Option<ReplayEndpoint>,
 ) -> Result<TapeReplayOutcome, TapeHostError>
 where
-    C: FnMut(&TapeCheckpoint<'_>) -> Result<(), String>,
+    C: FnMut(&TapeCheckpoint<'_>, Option<&graphics::Readback>) -> Result<(), String>,
     F: FnOnce(&TapeFinish<'_>) -> Result<(), String>,
 {
     let stepper = HarnessStepper::new(LaunchSelectors::default(), ShotSchedule::default());
@@ -431,19 +441,29 @@ where
     check_session_errors(&resource)?;
 
     let mut app = build_tape_app(resource, stepper);
-    let checkpoints_visited =
-        drive_tape_app(&mut app, sequencer, checkpoint_frames, |checkpoint| {
-            prepared.inspect_saves(|| {
-                on_checkpoint(checkpoint).map_err(|error| TapeHostError::CheckpointCallback {
-                    index: checkpoint.checkpoint_index,
-                    frame: checkpoint.frame,
-                    error,
-                })
+    let mut display =
+        graphics::Display::prepare(&mut app, watches.observations).map_err(TapeHostError::Boot)?;
+    let checkpoints_visited = drive_tape_app(&mut app, sequencer, watches.frames, |point| {
+        prepared.inspect_saves(|| {
+            let frame = point.obs.gameplay_frames;
+            let index = point.checkpoint_index;
+            let failed = |error| TapeHostError::CheckpointCallback {
+                index,
+                frame,
+                error,
+            };
+            let pixels = match &mut display {
+                Some(display) => display.read_at(point.app, frame).map_err(failed)?,
+                None => None,
+            };
+            invoke_checkpoint(point, |cp| {
+                on_checkpoint(cp, pixels.as_ref()).map_err(failed)
             })
         })
-        .inspect_err(|_| {
-            *last_endpoint = app_endpoint(&app);
-        })?;
+    })
+    .inspect_err(|_| {
+        *last_endpoint = app_endpoint(&app);
+    })?;
     *last_endpoint = app_endpoint(&app);
     prepared.verify_all_untouched()?;
     let final_obs = observe_app(&app)?;
@@ -597,14 +617,14 @@ pub(crate) fn build_tape_app(resource: PsivSessionResource, stepper: HarnessStep
     app
 }
 
-pub(crate) fn drive_tape_app<C>(
+fn drive_tape_app<C>(
     app: &mut App,
     sequencer: &mut TapeSequencer,
     checkpoint_frames: &[u64],
     mut on_checkpoint: C,
 ) -> Result<usize, TapeHostError>
 where
-    C: FnMut(&TapeCheckpoint<'_>) -> Result<(), TapeHostError>,
+    C: FnMut(WatchPoint<'_>) -> Result<(), TapeHostError>,
 {
     let mut feeder = KeyboardEdgeFeeder::new();
     let mut next_checkpoint: usize = 0;
@@ -654,15 +674,17 @@ where
                     let elapsed_ms = handoff_at.map_or(0, |started| {
                         u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
                     });
-                    invoke_checkpoint(
+                    on_checkpoint(WatchPoint {
                         app,
-                        sequencer,
+                        summary: sequencer.summary(),
                         checkpoint_index,
                         obs,
                         actual_pad,
                         elapsed_ms,
-                        &mut on_checkpoint,
-                    )?;
+                    })?;
+                    sequencer
+                        .verify_paused(observe_app(app)?)
+                        .map_err(TapeHostError::Sequence)?;
                 }
                 execute_next(app, &mut feeder, next)?;
             }
@@ -696,18 +718,27 @@ fn execute_next(
     }
 }
 
-fn invoke_checkpoint<C>(
-    app: &App,
-    sequencer: &mut TapeSequencer,
+struct WatchPoint<'a> {
+    app: &'a mut App,
+    summary: TapeSummary,
     checkpoint_index: usize,
     obs: TapeObservation,
     actual_pad: Pad,
     elapsed_ms: u64,
-    on_checkpoint: &mut C,
-) -> Result<(), TapeHostError>
-where
-    C: FnMut(&TapeCheckpoint<'_>) -> Result<(), TapeHostError>,
-{
+}
+
+fn invoke_checkpoint(
+    point: WatchPoint<'_>,
+    on_checkpoint: impl FnOnce(&TapeCheckpoint<'_>) -> Result<(), TapeHostError>,
+) -> Result<(), TapeHostError> {
+    let WatchPoint {
+        app,
+        summary,
+        checkpoint_index,
+        obs,
+        actual_pad,
+        elapsed_ms,
+    } = point;
     let state = app.world().resource::<PsivSessionResource>();
     let session = state.session();
     let presenter = state.presenter();
@@ -728,16 +759,11 @@ where
         endpoint,
         slot_0_bytes: &slot_0_bytes,
         slot_0_sha256: &slot_0_sha256,
-        summary: sequencer.summary(),
+        summary,
         session,
         presenter,
     };
-    on_checkpoint(&checkpoint)?;
-    let post_obs = observe_app(app)?;
-    sequencer
-        .verify_paused(post_obs)
-        .map_err(TapeHostError::Sequence)?;
-    Ok(())
+    on_checkpoint(&checkpoint)
 }
 
 pub(crate) fn keys_for_pad_checked(pad: Pad) -> Result<Vec<KeyCode>, TapeHostError> {

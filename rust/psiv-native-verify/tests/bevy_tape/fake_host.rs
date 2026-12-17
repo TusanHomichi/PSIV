@@ -441,6 +441,7 @@ pub(crate) fn run_if_requested() {
             .then_some(request.checkpoints.len()),
         checkpoints: (!checkpoint_outcomes.is_empty()).then_some(checkpoint_outcomes),
         observations: (!observation_outcomes.is_empty()).then_some(observation_outcomes),
+        graphics: None,
         dropped_pad_at: None,
     };
 

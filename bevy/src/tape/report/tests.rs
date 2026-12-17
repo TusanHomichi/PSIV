@@ -620,7 +620,7 @@ fn negative_preflight_refusals_leave_out_and_save_dirs_untouched() {
     );
     assert!(dir_is_empty(&out_dir));
 
-    // 4. Graphics capture requested in observation -> refused before any writes.
+    // 4. Case-insensitive PNG filename collision -> refused before any writes.
     let gfx_req = root.join("gfx-obs.json");
     write_request(
         &gfx_req,
@@ -632,15 +632,22 @@ fn negative_preflight_refusals_leave_out_and_save_dirs_untouched() {
             drop_pad_at: None,
             require_save_slot: None,
             checkpoints: Vec::new(),
-            observations: vec![ObservationRequest {
-                frame: 1,
-                label: "wants_png".to_owned(),
-                capture: Some(true),
-            }],
+            observations: vec![
+                ObservationRequest {
+                    frame: 1,
+                    label: "wants_png".to_owned(),
+                    capture: Some(true),
+                },
+                ObservationRequest {
+                    frame: 2,
+                    label: "WANTS_PNG".to_owned(),
+                    capture: Some(true),
+                },
+            ],
         },
     );
     let gfx_err = run_tape_replay_request(&gfx_req, &out_dir, make_env(&pack, &save_dir, None))
-        .expect_err("graphics capture observation must be rejected");
+        .expect_err("graphics capture collision must be rejected");
     assert!(gfx_err.contains("graphics capture"), "got: {gfx_err}");
     assert!(dir_is_empty(&out_dir) && dir_is_empty(&save_dir));
 
@@ -838,4 +845,58 @@ fn dropping_a_neutral_pad_is_refused_before_saves_or_reports() {
     fs::remove_dir_all(&root).unwrap();
     assert!(result.unwrap_err().contains("neutral"));
     assert!(clean);
+}
+
+#[test]
+fn cpu_observation_replay_fits_inside_one_mib_stack() {
+    use std::mem::size_of;
+
+    assert!(
+        size_of::<crate::session_host::PsivSessionResource>() <= 4096,
+        "PsivSessionResource grew to {} bytes",
+        size_of::<crate::session_host::PsivSessionResource>()
+    );
+
+    // Guard the CPU observation replay path (matching Windows's 1 MiB main stack).
+    let pack = default_sandbox_pack();
+    let root = create_temp_root("one-mib-stack");
+    let synth = build_synthetic_sandbox_tape();
+    let tape_path = root.join("sandbox.tape");
+    fs::write(&tape_path, synth.tape.render()).unwrap();
+    let req_path = root.join("request.json");
+    write_request(
+        &req_path,
+        &TapeReplayRequest {
+            tape: tape_path,
+            from_save: None,
+            expect_save: None,
+            stop_at: Some(synth.cp_walk),
+            drop_pad_at: None,
+            require_save_slot: None,
+            checkpoints: Vec::new(),
+            observations: vec![ObservationRequest {
+                frame: synth.cp_walk,
+                label: "at_walk".to_owned(),
+                capture: Some(false),
+            }],
+        },
+    );
+    let out_dir = create_private_dir(&root.join("out"));
+    let save_dir = create_private_dir(&root.join("saves"));
+
+    let req_clone = req_path.clone();
+    let out_clone = out_dir.clone();
+    let handle = std::thread::Builder::new()
+        .name("one-mib-tape-replay".to_owned())
+        .stack_size(1024 * 1024)
+        .spawn(move || {
+            run_tape_replay_request(&req_clone, &out_clone, make_env(&pack, &save_dir, None))
+        })
+        .expect("spawn 1 MiB stack thread");
+    let joined = handle.join();
+    let _ = fs::remove_dir_all(&root);
+    let report = joined
+        .expect("1 MiB replay thread must not overflow its stack")
+        .expect("CPU observation replay succeeds on 1 MiB stack");
+    assert_eq!(report.observations.as_ref().map(Vec::len), Some(1));
 }

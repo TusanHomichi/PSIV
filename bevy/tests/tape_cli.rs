@@ -1,4 +1,4 @@
-//! Zero-ROM process integration tests for the CPU-only `psiv-bevy-tape` binary
+//! Zero-ROM process integration tests for the `psiv-bevy-tape` binary
 //! (`CARGO_BIN_EXE_psiv-bevy-tape`) over the committed MIT `packs/sandbox` pack.
 
 use std::ffi::OsStr;
