@@ -4,24 +4,20 @@
 
 use std::path::{Path, PathBuf};
 
-use psiv_core::{Cell, Direction, RETAIL_SLOT_COUNT, RetailLocation, RetailSlot, battle::status};
-use psiv_frame::harness::{
-    BATTLE_ARGUMENT, HarnessStepper, LaunchSelectors, ShotSchedule, observed_battle_menu,
-    observed_play_state,
-};
+use psiv_core::{Cell, Direction, RETAIL_SLOT_COUNT, battle::status};
+use psiv_frame::harness::HarnessStepper;
 use psiv_runtime::{Button, FieldNotice, MenuPage, MenuView, TitlePhase, TitleWindow};
 use serde_json::{Value, json};
 
 use super::{
-    assert_flat_telemetry, assert_idempotent_exact_readback,
-    receipt::write_json_receipt,
-    seeded::{Shot, check_saves, open_host},
+    assert_flat_telemetry,
+    seeded::{
+        Shot,
+        observation::{Observation, battle_stepper, check_saved_location, observe, publish},
+        open_host,
+    },
 };
-use crate::{
-    isolation::{IsolatedPaths, read_regular_non_symlink_bytes, sha256_hex},
-    keymap::primary_key,
-    session_host::PsivPreviewHost,
-};
+use crate::{isolation::IsolatedPaths, keymap::primary_key, session_host::PsivPreviewHost};
 
 /// Initial conditions for the two save-backed defeat probes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -53,17 +49,7 @@ impl StatusFixture {
     fn battle(self, slot: usize) -> Result<Option<(usize, HarnessStepper)>, String> {
         match self {
             Self::Poison => Ok(None),
-            Self::Battle(0x88 | 0x89) => {
-                Err("choose a live formation, not a static battle probe".into())
-            }
-            Self::Battle(id) => {
-                let args = [format!("{BATTLE_ARGUMENT}{id:x}").into()];
-                let selectors = LaunchSelectors::from_lookup(|_| None, args);
-                Ok(Some((
-                    slot,
-                    HarnessStepper::new(selectors, ShotSchedule::Unset),
-                )))
-            }
+            Self::Battle(id) => Ok(Some((slot, battle_stepper(id)?))),
         }
     }
 }
@@ -91,100 +77,18 @@ pub fn run_field_status(
     let mut run = Run::new(fixture, slot);
     run.drive(&mut host)?;
     assert_flat_telemetry(baseline, host.telemetry())?;
-    let paths = host.paths();
-    let seed = &paths.seeded_slots()[&slot];
-    let verify = || -> Result<(), String> {
-        directories.verify(paths)?;
-        check_saves(paths, &[slot])?;
-        if sha256_hex(&read_regular_non_symlink_bytes(
-            &seed.dest,
-            "staged source",
-        )?) != seed.sha256
-        {
-            return Err("staged save changed during defeat or CONTINUE".into());
-        }
-        paths.verify_all_untouched()
-    };
-    verify()?;
-    for observation in &run.observations {
-        observation.shot.write(paths, &directories)?;
-    }
-    verify()?;
-    for observation in &run.observations {
-        observation.shot.verify(paths)?;
-    }
-    let observations: Vec<_> = run.observations.iter().map(Observation::describe).collect();
     let (mode, formation) = match fixture {
         StatusFixture::Poison => ("poison", None),
         StatusFixture::Battle(id) => ("battle", Some(id)),
     };
-    let report = json!({
-        "complete": true, "fixture": true, "mode": mode, "formation": formation,
-        "adapter": host.adapter_receipt(), "path": psiv_data::capture::BEVY_LIVE_PLANES_PATH,
-        "pack_sha256": paths.pack_sha256(), "pid": std::process::id(),
-        "source_slot": slot, "source_sha256": seed.sha256,
-        "steps": run.steps, "observations": observations,
-    });
-    let receipt = paths.scratch_dir().join("receipt.json");
-    directories.verify(paths)?;
-    write_json_receipt(&receipt, &report)?;
-    Ok(receipt)
-}
-
-struct Observation {
-    shot: Shot,
-    draw_tick: u64,
-}
-
-impl Observation {
-    fn describe(&self) -> Value {
-        let mut item = self.shot.description();
-        item["tick"] = self.shot.state["tick"].clone();
-        item["draw_tick"] = self.draw_tick.into();
-        item
-    }
-}
-
-// Read actual synchronized texture visibility, including the single-frame
-// poison flash. Never infer a successful upload from a runtime event.
-fn observe(host: &mut PsivPreviewHost) -> Result<(Value, Vec<u8>), String> {
-    let rgb = assert_idempotent_exact_readback(host, "status observation", true)?;
-    let live = host.live_planes_snapshot().ok_or("missing live display")?;
-    let mut state = observed_play_state(host.session(), host.presenter())
-        .ok_or("unobserved field-status tick")?;
-    let battle = observed_battle_menu(host.session(), host.presenter(), None);
-    for (name, value) in [
-        ("battle", json!(battle)),
-        ("poison_flash", json!(live.poison_flash_visible)),
-        ("text_plane_visible", json!(live.text_visible)),
-    ] {
-        if state.insert(name.into(), value).is_some() {
-            return Err(format!("duplicate status field {name}"));
-        }
-    }
-    Ok((Value::Object(state), rgb))
-}
-
-// Compare the runtime's read-only slot encoding with the original location.
-// Comparing only the two loads would miss a repeatable wrong spawn.
-fn check_saved_location(host: &PsivPreviewHost, slot: usize) -> Result<(), String> {
-    let location = |bytes: &[u8]| -> Result<RetailLocation, String> {
-        RetailSlot::from_bytes(bytes, slot)
-            .and_then(|save| save.decode())
-            .map(|save| save.location)
-            .map_err(|error| error.to_string())
-    };
-    let seed = &host.paths().seeded_slots()[&slot];
-    let original = read_regular_non_symlink_bytes(&seed.dest, "staged source")?;
-    let current = host
-        .session()
-        .runtime()
-        .slot_bytes(slot)
-        .map_err(|error| error.to_string())?;
-    if sha256_hex(&original) != seed.sha256 || location(&original)? != location(&current)? {
-        return Err("loaded field location differs from the original slot".into());
-    }
-    Ok(())
+    publish(
+        &host,
+        &directories,
+        slot,
+        None,
+        &run.observations,
+        json!({"mode":mode, "formation":formation,"steps":run.steps}),
+    )
 }
 
 #[derive(Default)]

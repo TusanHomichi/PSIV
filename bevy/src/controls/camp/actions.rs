@@ -1,0 +1,241 @@
+//! The input policy reads the same stage and camp views used to draw the
+//! active windows. A decision never advances the simulation.
+
+#[cfg(test)]
+mod tests;
+
+use super::{CampFixture, DESTINATION};
+use crate::session_host::PsivSessionResource;
+use psiv_core::CharId;
+use psiv_runtime::{BattleView, Button, CampPage, CampView, MenuPage, MenuView, Runtime};
+
+#[derive(Debug, PartialEq)]
+pub(super) enum Action {
+    Wait,
+    Press(Button),
+    Record(String, u8),
+    Finish,
+}
+
+fn choose(current: usize, target: usize) -> Action {
+    Action::Press(match current.cmp(&target) {
+        std::cmp::Ordering::Less => Button::Down,
+        std::cmp::Ordering::Equal => Button::Speak,
+        std::cmp::Ordering::Greater => Button::Up,
+    })
+}
+
+fn attack(view: &BattleView) -> Action {
+    if view.finishing
+        || view.message == "Victory!"
+        || view.message.ends_with("LV increased!")
+        || view.message.contains(" learned ")
+    {
+        return Action::Press(Button::Speak);
+    }
+    if !view.ready {
+        return Action::Wait;
+    }
+    // Return a remembered five-column command strip to ATTACK.
+    if let Some(MenuView::Commands(menu)) = &view.menu
+        && menu.page == MenuPage::Actions
+        && menu.cursor != 0
+    {
+        return Action::Press(if menu.cursor <= 2 {
+            Button::Left
+        } else {
+            Button::Right
+        });
+    }
+    Action::Press(Button::Speak)
+}
+
+enum Phase {
+    Battle,
+    Status(usize),
+    Close,
+    Save,
+    Done,
+}
+
+pub(super) struct Script {
+    fixture: CampFixture,
+    phase: Phase,
+    saw_battle: bool,
+    saw_party: bool,
+    pub(super) learned: Vec<String>,
+}
+
+impl Script {
+    pub(super) fn new(fixture: CampFixture) -> Self {
+        Self {
+            fixture,
+            phase: Phase::Battle,
+            saw_battle: false,
+            saw_party: false,
+            learned: Vec::new(),
+        }
+    }
+
+    pub(super) fn decide(&mut self, host: &PsivSessionResource) -> Result<Action, String> {
+        let session = host.session();
+        let rt = session.runtime();
+        let presenter = host.presenter();
+        let transition = presenter.display().transition().is_some();
+        if session.title().is_some() || rt.game_over() {
+            return Err("camp fixture was defeated or returned to the title".into());
+        }
+        if presenter.battle_active() {
+            if !matches!(self.phase, Phase::Battle) {
+                return Err("unexpected second battle".into());
+            }
+            self.saw_battle = true;
+            if self.fixture == CampFixture::Status && transition {
+                return Ok(Action::Wait);
+            }
+            return match presenter.stage().view() {
+                Some(view) => self.battle(view),
+                None => Ok(Action::Wait),
+            };
+        }
+        if !self.saw_battle || rt.scene_active() || rt.dialogue_open() || transition {
+            return Ok(Action::Wait);
+        }
+        let Some(camp) = session.camp_view() else {
+            return Ok(Action::Press(Button::Camp));
+        };
+        match self.phase {
+            Phase::Battle => self.check_reward(rt, camp),
+            Phase::Status(index) => self.status(camp, index),
+            Phase::Close if camp.page == CampPage::Root => {
+                self.phase = Phase::Save;
+                Ok(Action::Wait)
+            }
+            Phase::Close => Ok(Action::Press(Button::Cancel)),
+            Phase::Save => self.save(camp),
+            Phase::Done => Ok(Action::Finish),
+        }
+    }
+
+    fn battle(&mut self, view: &BattleView) -> Result<Action, String> {
+        match self.fixture {
+            CampFixture::Progression
+                if view.message.contains(" learned ") && !self.learned.contains(&view.message) =>
+            {
+                self.learned.push(view.message.clone());
+                return Ok(Action::Record(
+                    format!("learned-{:02}", self.learned.len()),
+                    20,
+                ));
+            }
+            CampFixture::Status if view.ready && !self.saw_party => {
+                if let Some(MenuView::Commands(menu)) = &view.menu {
+                    if menu.party.len() != 5 {
+                        return Err("five battle members missing".into());
+                    }
+                    self.saw_party = true;
+                    return Ok(Action::Record("five-party-battle".into(), 30));
+                }
+            }
+            _ => {}
+        }
+        Ok(attack(view))
+    }
+
+    fn check_reward(&mut self, rt: &Runtime, camp: &CampView) -> Result<Action, String> {
+        match self.fixture {
+            CampFixture::Progression => {
+                for (id, level, ability, text) in [
+                    (0, 4, 7, "Chaz learned TSU!"),
+                    (2, 3, 4, "Hahn learned WAT!"),
+                ] {
+                    if !self.learned.iter().any(|message| message == text) {
+                        return Err(format!(
+                            "missing learned-ability message for character {id}"
+                        ));
+                    }
+                    if !rt.game().party().contains(&Some(CharId(id))) {
+                        return Err(format!("missing party member {id}"));
+                    }
+                    let stats = rt
+                        .game()
+                        .roster()
+                        .get(CharId(id))
+                        .ok_or("missing roster record")?;
+                    if stats.level != level
+                        || !stats.techniques.contains(&ability)
+                        || stats.curr_skill_uses[0] != 1
+                    {
+                        return Err(format!(
+                            "level, technique or spent skill use wrong for {id}"
+                        ));
+                    }
+                }
+                self.phase = Phase::Save;
+                Ok(Action::Record("earned-abilities".into(), 0))
+            }
+            CampFixture::Status => {
+                let party = &camp.snapshot.party;
+                if !self.saw_party
+                    || !party.iter().map(|m| m.id).eq([8, 0, 2, 4, 3])
+                    || !party
+                        .iter()
+                        .any(|m| m.current_hp >= 100 || m.current_tp >= 100)
+                {
+                    return Err(
+                        "expected the reordered five-person party and a three-digit value".into(),
+                    );
+                }
+                self.phase = Phase::Status(0);
+                Ok(Action::Record("three-digit-summary".into(), 30))
+            }
+        }
+    }
+
+    fn status(&mut self, camp: &CampView, index: usize) -> Result<Action, String> {
+        Ok(match camp.page {
+            CampPage::Root => choose(camp.root_selection, 4),
+            CampPage::State => choose(camp.state_selection, 0),
+            CampPage::Status if index == 5 => {
+                self.phase = Phase::Close;
+                Action::Wait
+            }
+            CampPage::Status if camp.status_selection != index => Action::Press(Button::Down),
+            CampPage::Status => {
+                let member = camp
+                    .snapshot
+                    .party
+                    .get(index)
+                    .ok_or("missing STATUS member")?;
+                if member.profession.is_empty()
+                    || member.profession == "UNKNOWN"
+                    || member.name.is_empty()
+                    || !member.name.bytes().all(|b| b.is_ascii_alphanumeric())
+                {
+                    return Err(format!(
+                        "missing profession or invalid STATUS name at {index}"
+                    ));
+                }
+                self.phase = Phase::Status(index + 1);
+                Action::Record(format!("status-{}", member.name), 30)
+            }
+            _ => Action::Wait,
+        })
+    }
+
+    fn save(&mut self, camp: &CampView) -> Result<Action, String> {
+        Ok(match camp.page {
+            CampPage::Root => choose(camp.root_selection, 4),
+            CampPage::State => choose(camp.state_selection, 2),
+            CampPage::SaveSlots => choose(camp.save_selection, DESTINATION),
+            CampPage::SaveResult => {
+                if camp.message != "FILE SAVED" {
+                    return Err("Camp did not confirm FILE SAVED".into());
+                }
+                self.phase = Phase::Done;
+                Action::Record("saved".into(), 30)
+            }
+            _ => Action::Wait,
+        })
+    }
+}

@@ -1,6 +1,8 @@
 //! Shared boot, recording and directory checks for controls that start
 //! from an isolated copy of one occupied slot.
 
+pub(super) mod observation;
+
 use psiv_frame::{HEIGHT, WIDTH, harness::HarnessStepper};
 use psiv_runtime::Runtime;
 use same_file::Handle;

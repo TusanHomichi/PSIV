@@ -59,10 +59,11 @@ retains both through save/load. Separate tests bound the explicit repair
 and verify that a full learned-slot array leaves the entire roster intact
 on failure.
 
-`tools/native/native_progression.gd` fights an isolated battle with normal
-commands from just below the level thresholds, shows both learned-ability
-messages and saves; a fresh process loads it through CONTINUE and verifies the
-learned slots. It is not connected campaign progress. The results window's
+[The Bevy progression check](../campaign/NATIVE_DRIVERS.md#battle-rewards-and-party-status)
+starts Chaz and Hahn just below their level thresholds. It uses normal
+attacks, checks the TSU and WAT messages and learned slots, and saves in
+camp. A fresh process loads the save through CONTINUE and verifies that
+the learned slots persist. This is an isolated fixture. The results window's
 exact wording, layout and sound timing are presentation work.
 
 ## Measured on the cartridge
