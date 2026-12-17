@@ -61,14 +61,12 @@ pub fn run_battle_capture_from_env(receipt: &Path, path: &Path) -> Result<Captur
     runner::execute_gpu_capture(&plan)
 }
 
-fn read_tape(pack: &MountedPack, path: &Path, file: &Handle) -> Result<Vec<u8>, String> {
-    let current = pack.validate_existing_regular_file(path, INPUT, "mounted pack")?;
-    if current.as_os_str() != path.as_os_str()
-        || Handle::from_path(&current).map_err(|e| e.to_string())? != *file
-    {
+fn read_tape(pack: &MountedPack, canonical: &Path, file: &Handle) -> Result<Vec<u8>, String> {
+    let current = pack.validate_existing_regular_file(canonical, INPUT, "mounted pack")?;
+    if current != canonical || Handle::from_path(&current).map_err(|e| e.to_string())? != *file {
         return Err(format!("{INPUT} changed identity"));
     }
-    read_bounded_input(path, INPUT, 1024 * 1024)
+    read_bounded_input(canonical, INPUT, 1024 * 1024)
 }
 
 impl BattleTape {
@@ -102,18 +100,18 @@ impl BattleTape {
                 "each battle shot needs a state and a tick after {DEFAULT_EVENT_FRAME}"
             ));
         }
+        let normalized: PathBuf = path.components().collect();
+        if !path.is_absolute() || normalized.as_os_str() != path.as_os_str() {
+            return Err(format!("{INPUT} must name an absolute, normalized path"));
+        }
         let canonical = plan
             .mounted
             .validate_existing_regular_file(path, INPUT, "mounted pack")?;
-        if canonical.as_os_str() != path.as_os_str()
-            || paths_overlap(&canonical, &plan.receipt_parent)
-        {
-            return Err(format!(
-                "{INPUT} must be a canonical path outside capture output"
-            ));
+        if paths_overlap(&canonical, &plan.receipt_parent) {
+            return Err(format!("{INPUT} must be outside capture output"));
         }
-        let file = Arc::new(Handle::from_path(path).map_err(|e| e.to_string())?);
-        let bytes = read_tape(&plan.mounted, path, &file)?;
+        let file = Arc::new(Handle::from_path(&canonical).map_err(|e| e.to_string())?);
+        let bytes = read_tape(&plan.mounted, &canonical, &file)?;
         let text = std::str::from_utf8(&bytes).map_err(|err| err.to_string())?;
         let info = Tape::metadata(text).map_err(|e| e.to_string())?;
         seed.verify_tape_start(&info.start)?;
