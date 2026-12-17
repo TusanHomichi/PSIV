@@ -196,8 +196,8 @@
       # The Rust checks over the whole tree: fmt, clippy on all targets with
       # warnings as errors, the workspace tests, and cargo-deny's licence and
       # source allowlist (rust/deny.toml) over the dependency graph, read
-      # offline from the vendored crates. Both opn2 and reborn-kit are vendored
-      # at the commits Cargo.lock pins. The tests run in the test profile,
+      # offline from the vendored crates. reborn-kit is vendored at the commit
+      # Cargo.lock pins; opn2 and sn76489 come from crates.io. The tests run in the test profile,
       # as `cargo test` builds them (rust/Cargo.toml states its overflow
       # checks and debug assertions), from the whole tree because some read
       # files outside rust/. psiv-check's tests make throwaway Git

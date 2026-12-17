@@ -19,7 +19,8 @@ The interpreter in `psiv-sound` uses
 - FM, PSG, and shared-subroutine track bytes;
 - the extracted DAC bank/sample bytes;
 - the YM2612 and SN76489 PSG cores: the standalone
-  [`opn2`](https://github.com/TusanHomichi/opn2) crate and `psg.rs`.
+  [`opn2`](https://github.com/TusanHomichi/opn2) (`fm.rs`) and
+  [`sn76489`](https://github.com/TusanHomichi/sn76489) (`psg.rs`) crates.
 
 DAC playback is live. `EE` sample commands select the extracted sample bank;
 the driver renders PCM through YM `$2A`, enables DAC mode through `$2B`, and

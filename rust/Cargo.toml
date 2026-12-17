@@ -13,7 +13,7 @@ publish = false
 [workspace.dependencies]
 flate2 = "1"
 jsonschema = { version = "0.61", default-features = false }
-# Keep the reborn-kit crates pinned together. Pin opn2 independently.
+# Keep the reborn-kit crates pinned together.
 # The URL matches deny.toml's allow-git entry exactly.
 kit-diag = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3" }
 kit-oracle = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3" }
@@ -24,7 +24,7 @@ kit-viewport = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "c0c6
 kit-watch = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3" }
 notify = "9"
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
-opn2 = { git = "https://github.com/TusanHomichi/opn2", rev = "7049696430e0f26a0db5adc6fb00cd7450212724" }
+opn2 = "0.2"
 psiv-core = { path = "psiv-core" }
 psiv-compare = { path = "psiv-compare" }
 psiv-data = { path = "psiv-data" }
@@ -40,6 +40,7 @@ schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"
+sn76489 = "0.2"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -105,7 +106,7 @@ debug = 0
 
 # The sound machine renders every frame, debug builds included (certify and the
 # native tape driver load the dev-profile extension), so the driver and the
-# opn2 chip model it clocks are optimized in both profiles.
+# opn2 and sn76489 chip models it clocks are optimized in both profiles.
 [profile.dev.package.psiv-sound]
 opt-level = 3
 
@@ -116,6 +117,12 @@ opt-level = 3
 opt-level = 3
 
 [profile.test.package.opn2]
+opt-level = 3
+
+[profile.dev.package.sn76489]
+opt-level = 3
+
+[profile.test.package.sn76489]
 opt-level = 3
 
 # psiv-check runs in every gate through `cargo run`, a dev build: its

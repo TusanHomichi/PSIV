@@ -62,9 +62,10 @@ can live anywhere.
 applies `oracle/patches/`, and builds the oracle's core (it needs `git`, GNU
 `patch`, `make`, and a C toolchain). Only the oracle uses it: the game's Rust
 build uses the standalone [`opn2`](https://github.com/TusanHomichi/opn2)
-crate for the YM2612. Cargo fetches the pinned Rust source. Chip changes,
+and [`sn76489`](https://github.com/TusanHomichi/sn76489) crates from crates.io
+for the YM2612 and SN76489 PSG. Chip changes,
 examples and signal tests live [upstream](https://github.com/TusanHomichi/opn2/blob/main/CONTRIBUTING.md).
-Run the [mixer tests](../FEATURE_MAP.md) in PSIV after changing the pin.
+Run the [mixer tests](../FEATURE_MAP.md) in PSIV after updating the crates.
 
 The oracle host is separate and needs no preparation step: `./oracle/verify.sh`
 and every entry point that runs the host compile `oracle/host/` themselves

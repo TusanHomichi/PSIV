@@ -192,8 +192,10 @@ Third-party code is fetched at build time, never committed:
 - **Genesis Plus GX** (`oracle/build_core.sh`, pinned commit
   `2d7131c5efa606f649d36e1685a8ca47c24f31b3`) is under a non-commercial license.
   Its emulator core is test tooling for the oracle and is never part of the
-  game. The game's sound chip is the MIT-licensed
-  [`opn2`](https://github.com/TusanHomichi/opn2) crate, a clean-room YM2612 model.
+  game. The game's sound chips are the MIT-licensed
+  [`opn2`](https://github.com/TusanHomichi/opn2) and
+  [`sn76489`](https://github.com/TusanHomichi/sn76489) crates (clean-room
+  YM2612 and SN76489/Sega VDP models).
   [`rust/deny.toml`](rust/deny.toml) lists the only licenses a Rust
   dependency may carry, and none of them is the GPL, LGPL or AGPL.
 - **The `ps4disasm` disassembly**
