@@ -404,8 +404,9 @@ mod tests {
             shot: Shot::from_rgb("publish-field", state, &rgb).unwrap(),
             draw_tick,
         }];
-        let saved = host.session().runtime().slot_bytes(DESTINATION).unwrap();
-        let saved_path = Runtime::slot_path(host.paths().save_dir(), DESTINATION).unwrap();
+        let destination = CampFixture::Status.destination();
+        let saved = host.session().runtime().slot_bytes(destination).unwrap();
+        let saved_path = Runtime::slot_path(host.paths().save_dir(), destination).unwrap();
         fs::write(&saved_path, &saved).unwrap();
 
         let details = json!({"mode": "status", "formation": FORMATION});
@@ -413,7 +414,7 @@ mod tests {
             &host,
             &directories,
             SOURCE,
-            Some((DESTINATION, &saved)),
+            SaveProof::NewSlot(destination, &saved),
             &observations,
             details.clone(),
         )
@@ -422,7 +423,7 @@ mod tests {
         assert_eq!(receipt["complete"], json!(true));
         assert_eq!(receipt["source_slot"], json!(SOURCE));
         assert_eq!(receipt["source_sha256"], json!(sha256_hex(&source_bytes)));
-        assert_eq!(receipt["destination_slot"], json!(DESTINATION));
+        assert_eq!(receipt["destination_slot"], json!(destination));
         assert_eq!(receipt["saved_sha256"], json!(sha256_hex(&saved)));
         assert_eq!(receipt["mode"], json!("status"));
         assert_eq!(receipt["formation"], json!(FORMATION));
@@ -443,7 +444,7 @@ mod tests {
             &host,
             &directories,
             SOURCE,
-            Some((DESTINATION, &saved)),
+            SaveProof::NewSlot(destination, &saved),
             &observations,
             details.clone(),
         )
@@ -458,7 +459,7 @@ mod tests {
             &host,
             &directories,
             SOURCE,
-            Some((DESTINATION, &saved)),
+            SaveProof::NewSlot(destination, &saved),
             &observations,
             details,
         )
