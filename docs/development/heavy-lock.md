@@ -9,15 +9,17 @@ of the two gate locks, see [gate verification](verification.md). The
 [peak-RSS table](../DEVELOPMENT.md#heavy-run-lock) gives the measurements
 behind the classes.
 
-When a Python verifier needs a reservation for part of its run,
-`tools/heavy_lock.py` asks the command for a grant. A private Unix
-`SOCK_SEQPACKET` pair carries the grant record and the locked descriptors
-via `SCM_RIGHTS`. The client checks the record and descriptor count,
-keeps the descriptors open for the scope of the reservation and closes
-them on exit. The helper closes its copies without unlocking the shared
-open file descriptions. Nested requests inherit the outer reservation
-and receive no new descriptors. Only the CLI and the Python verifiers
-use this transport. Lane commands never receive the descriptors.
+The checkout launcher replaces itself with the Rust command. For
+`lock run`, that process holds the reservation and supervises the child
+until it exits. Nested commands verify the inherited reservation.
+Python callers do not receive lock descriptors.
+
+The Rust grant protocol uses a private Unix `SOCK_SEQPACKET` pair.
+`SCM_RIGHTS` transfers the locked descriptors alongside the grant
+record. The receiver checks the record and count and keeps its
+descriptors open for the reservation. The sender closes its copies
+without unlocking the shared open file descriptions. Nested grants
+transfer no new descriptors. Lane commands never receive them.
 
 ## Classes and memory budget
 
