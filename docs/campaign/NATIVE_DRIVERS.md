@@ -85,8 +85,8 @@ original game's frames and RAM.
 | Driver | What it proves | What the tape does not carry | Decision |
 | --- | --- | --- | --- |
 | `native_continue.gd` + `psiv-campaign verify-continue` | Fresh-process title CONTINUE from slot N, one field step, an ordinary SAVE into slot 2, and the exact bytes that may change between the two files | The tape reads and writes slot 1. The [Bevy resave check](../camp/SAVE_FORMAT.md#fresh-process-continue-and-resave) also exercises different source and destination slots and an optional inventory row | Kept for Godot input and viewport checks |
-| `native_camp_abilities.gd` | Field RES and RECOVER from the camp: target cancel leaves HP and TP unchanged, exact TP and use costs | The route casts RES in recovery but never cancels, and never uses RECOVER | Kept as the base for one other fixture |
-| `native_chests.gd` | Meseta, item and full-pack chests: the discard, compact, return and necessary-item protections, the "already open" message | The route opens three chests with room in the pack | Kept |
+| [Field abilities](#field-abilities-and-chests) | Field RES and RECOVER from the camp: target cancel leaves HP and TP unchanged, exact TP and use costs | The route casts RES in recovery but never cancels, and never uses RECOVER | `camp-fixture --mode camp-abilities` |
+| [Chests](#field-abilities-and-chests) | Meseta, item and full-pack chests: the discard, compact, return and necessary-item protections, the "already open" message | The route opens three chests with room in the pack | `camp-fixture --mode chest\|chest-white\|chest-meseta\|chest-full` |
 | [Using pipes](../field/TRAVEL.md#record-both-journeys) | ESCAPIPE and TELEPIPE from ITEM: a blocked cast is not consumed, browsing and cancel are free, the right duplicate is spent | No route objective uses a pipe | `camp-fixture --mode pipes` |
 | [Travel techniques](../field/TRAVEL.md#record-both-journeys) | HINAS and RYUKA from TECH: destination, cancel, save | No route objective casts a travel spell | `camp-fixture --mode travel` |
 | [Party status](#battle-rewards-and-party-status) | A reordered five-member party in battle, three-digit summaries, every STATUS page, SAVE into slot 2 | The route never opens STATUS | `camp-fixture --mode status` |
@@ -180,6 +180,60 @@ the result of saving to slot 2 through STATE. A separate reader uses title
 CONTINUE, walks down one cell and saves to slot 3. The CLI indices are
 zero-based. See [the save comparison](../camp/SAVE_FORMAT.md#fresh-process-continue-and-resave)
 for the allowed differences.
+
+### Field abilities and chests
+
+Set `campaign` to a [campaign save directory](CAMPAIGN_RUNNER.md)
+with the four-member `02-rune-dorin` checkpoint, and set `BEVY_PREVIEW` to
+the built `psiv-bevy-preview` binary. Use the local runtime pack and a
+software Vulkan adapter inside a [heavy-run reservation](../development/heavy-lock.md).
+The ability test needs no source save and exports slot 1 to
+`PSIV_CAMP_ABILITY_SAVE_DIR`. The chest test reads `PSIV_CHEST_SOURCE_SAVE`
+and writes its four seeds to `PSIV_CHEST_SMOKE_SAVE_DIR`. Each writer
+starts with a private copy of slot 1 and each reader uses a fresh scratch
+directory.
+
+```sh
+set -eu
+umask 077
+work=$(mktemp -d)
+work=$(cd "$work" && pwd -P)
+pack=$(cd runtime-pack && pwd -P)
+mkdir "$work/saves"
+PSIV_SAVE_DIR="$work/saves" PSIV_SETTINGS="$work/settings.json" \
+  PSIV_RUNTIME_PACK="$pack" \
+  PSIV_CAMP_ABILITY_SAVE_DIR="$work/camp-abilities" \
+  PSIV_CHEST_SOURCE_SAVE="$campaign/02-rune-dorin/slot_1.sram" \
+  PSIV_CHEST_SMOKE_SAVE_DIR="$work/chests" \
+  cargo test --locked --manifest-path rust/Cargo.toml -p psiv-runtime --lib -- \
+  suites::camp_abilities::field_techniques_use_learned_order_confirmation_costs_and_caster_mental \
+  loot_tests::recording::tonoe_chest_fixtures
+env -u PSIV_SETTINGS "$BEVY_PREVIEW" --pack "$pack" --scratch "$work/ability-writer" \
+  camp-fixture --mode camp-abilities --source "$work/camp-abilities/slot_1.sram"
+env -u PSIV_SETTINGS "$BEVY_PREVIEW" --pack "$pack" --scratch "$work/ability-reader" \
+  continue-resave --source "$work/ability-writer/saves/slot_1.sram" \
+  --source-slot 0 --destination-slot 1
+for mode in chest chest-white chest-meseta chest-full; do
+  case "$mode" in
+    chest) seed=normal ;;
+    chest-white) seed=white ;;
+    chest-meseta) seed=meseta ;;
+    chest-full) seed=full ;;
+  esac
+  env -u PSIV_SETTINGS "$BEVY_PREVIEW" --pack "$pack" --scratch "$work/$mode-writer" \
+    camp-fixture --mode "$mode" --source "$work/chests/$seed/slot_1.sram"
+  env -u PSIV_SETTINGS "$BEVY_PREVIEW" --pack "$pack" --scratch "$work/$mode-reader" \
+    continue-resave --source "$work/$mode-writer/saves/slot_2.sram" \
+    --source-slot 1 --destination-slot 2
+done
+```
+
+The ability writer cancels RES on its target, casts it on Chaz with the
+exact 3 TP cost, repairs Demi with RECOVER and saves over the private slot 1
+copy. The chest writers check ordinary and white items, meseta with a full
+pack, and the full-pack return, necessary-item protection, duplicate discard
+and Alshline scene before saving to slot 2. Each fresh reader loads the
+written slot through CONTINUE, walks down one cell and saves to the next.
 
 ### Defeat and CONTINUE
 
@@ -336,7 +390,7 @@ need separate evidence.
 
 At `65750c25`, all 29 tracked `native_*.gd` drivers totaled 4,012 lines.
 The [inventory](#inventory) groups them by what they do. The table below
-counts the 13 remaining tracked `native_*.gd` drivers. To decide whether
+counts the 11 remaining tracked `native_*.gd` drivers. To decide whether
 another host could replace a driver, count each one by its remaining proof.
 
 | Count | Drivers | What still needs a client |
@@ -346,7 +400,7 @@ another host could replace a driver, count each one by its remaining proof.
 | 1 | Flash attack | Check the displayed battle, uploaded colors and the live orphan count |
 | 4 | Battle loading and the three palette drivers below | Inspect host textures, framing and viewport output |
 | 1 | CONTINUE | Exercise the other save slots, then compare saves and captures |
-| 3 | Camp abilities and its remaining subclass, enemy attacks | Exercise alternate inputs, transitions, recovery and saves outside the route |
+| 1 | Enemy attacks | Exercise DEFEND and enemy ability turns outside the route |
 | 1 | Fission | Preserve the Academy boss birth and replacement captures (`alone`, `first-birth`, `both-born`, `replacement-progress`) alongside the mechanics tests |
 
 Opening is replaced by the [shared opening probe](#running-the-opening-capture),
@@ -364,6 +418,9 @@ Battle rewards, party status, battle recovery, instant-death abilities and Rimit
 are replaced by [Battle rewards and party status](#battle-rewards-and-party-status).
 Pipes and travel techniques are replaced by the camp fixture's `pipes` and
 `travel` modes ([record both journeys](../field/TRAVEL.md#record-both-journeys)).
+Field abilities and chests are replaced by the camp fixture's `camp-abilities`,
+`chest`, `chest-white`, `chest-meseta` and `chest-full` modes
+([field abilities and chests](#field-abilities-and-chests)).
 
 Party order is replaced by the shared generic tape
 ([ORDER validation](../camp/PARTY_ORDER.md#validation)); see
@@ -379,10 +436,9 @@ while its renderer ships.
 | `native_vehicle_palette.gd` | Mounted vehicle full-sheet pixels, captured viewport pixels and line 3 change together in `FieldCanvas` while line 2, transparency and placement stay fixed |
 | `native_window_palette.gd` | Hiding or changing one CRAM line on `WindowPlane` affects only window layers bound to that line, with live GPU upload parity and unbind/rebind negative controls |
 
-The shared camp driver also provides the harness for one other driver.
-Move those callers before retiring it. Keep the generic tape driver until
-ordinary input and fresh-process CONTINUE reproduce the saves and named
-captures described in the [campaign runner](CAMPAIGN_RUNNER.md#native-tape-replay).
+Keep the generic tape driver until ordinary input and fresh-process CONTINUE
+reproduce the saves and named captures described in the
+[campaign runner](CAMPAIGN_RUNNER.md#native-tape-replay).
 
 ## What the retirement leaves uncovered
 

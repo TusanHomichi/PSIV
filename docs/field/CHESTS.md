@@ -70,12 +70,13 @@ marker. The root keeps its separate red selection marker.
   battle refresh and save reload. A core regression verifies that invalid
   chest or slot data cannot remove an inventory item before failure.
 - The extraction tests cover chest records and sheets.
-- `tools/native/native_chests.gd` opens a normal, a meseta, a white and a
-  full-pack chest with ordinary input from isolated fixtures and saves; a fresh
-  process loads the save through the title's CONTINUE
-  (`psiv-campaign verify-continue`). The fixtures are transaction
-  proof, not a campaign playthrough; the campaign route opens the Tonoe
-  basement chest with ordinary input.
+- The Bevy `camp-fixture` opens a normal (`chest`), white (`chest-white`),
+  meseta (`chest-meseta`) and full-pack (`chest-full`) chest from isolated
+  fixtures with ordinary field and menu input and saves; a fresh process
+  loads each saved slot through `continue-resave`
+  ([field abilities and chests](../campaign/NATIVE_DRIVERS.md#field-abilities-and-chests)).
+  The fixtures are transaction proof, not a campaign playthrough; the campaign
+  route opens the Tonoe basement chest with ordinary input.
 
 ## Remaining fidelity work
 
