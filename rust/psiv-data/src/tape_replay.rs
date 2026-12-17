@@ -451,9 +451,7 @@ impl TapeReplayReport {
         self.validate_frames_and_pads(expected, target_frames)?;
         self.validate_save_and_endpoint(expected)?;
         self.validate_checkpoints(expected, target_frames)?;
-        self.validate_observations(expected, target_frames)?;
-        self.validate_graphics()?;
-        Ok(())
+        self.validate_observation_evidence(&expected.observations)
     }
 
     fn validate_start_and_source(&self, expected: &ReplayReportExpectation) -> Result<(), String> {
@@ -788,19 +786,26 @@ impl TapeReplayReport {
         Ok(())
     }
 
-    fn validate_observations(
+    /// Check the requested observations against the completed replay clock,
+    /// endpoint, and any live-plane readback records. Presentation comparators
+    /// can repeat this check on the verified report without reopening saves.
+    /// This alone does not certify the underlying replay.
+    ///
+    /// # Errors
+    /// Returns an error if state, captures or frame addresses disagree.
+    pub fn validate_observation_evidence(
         &self,
-        expected: &ReplayReportExpectation,
-        target_frames: u64,
+        requests: &[ObservationRequest],
     ) -> Result<(), String> {
-        if expected.observations.is_empty() {
+        let target_frames = self.frames_consumed.ok_or("missing replay frame count")?;
+        if requests.is_empty() {
             if self.observations.is_some() {
                 return Err("report recorded unexpected observations".to_owned());
             }
-            return Ok(());
+            return self.validate_graphics();
         }
-        validate_observation_requests(&expected.observations)?;
-        if let Some(last) = expected.observations.last()
+        validate_observation_requests(requests)?;
+        if let Some(last) = requests.last()
             && last.frame > target_frames
         {
             return Err(format!(
@@ -812,11 +817,11 @@ impl TapeReplayReport {
             .observations
             .as_ref()
             .ok_or_else(|| "report missing observations array".to_owned())?;
-        if actual.len() != expected.observations.len() {
+        if actual.len() != requests.len() {
             return Err(format!(
                 "report observations length {} != expected {}",
                 actual.len(),
-                expected.observations.len()
+                requests.len()
             ));
         }
         for pair in actual.windows(2) {
@@ -824,7 +829,7 @@ impl TapeReplayReport {
                 return Err(format!("observations disagree at frame {}", pair[0].frame));
             }
         }
-        for (got, want) in actual.iter().zip(&expected.observations) {
+        for (got, want) in actual.iter().zip(requests) {
             if got.label != want.label || got.frame != want.frame {
                 return Err(format!(
                     "observation mismatch or reordering: got ({:?}, {}), expected ({:?}, {})",
@@ -880,7 +885,7 @@ impl TapeReplayReport {
                 ));
             }
         }
-        Ok(())
+        self.validate_graphics()
     }
 }
 

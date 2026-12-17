@@ -96,6 +96,8 @@ pub(crate) struct HostBehavior {
     pub duplicate_last_graphics_capture: bool,
     #[serde(default)]
     pub report_pointer_patches: Vec<(String, Value)>,
+    #[serde(default)]
+    pub observation_state_extras: BTreeMap<String, Map<String, Value>>,
     pub exit_code: i32,
 }
 
@@ -137,6 +139,7 @@ impl Default for HostBehavior {
             drop_last_graphics_capture: false,
             duplicate_last_graphics_capture: false,
             report_pointer_patches: Vec::new(),
+            observation_state_extras: BTreeMap::new(),
             exit_code: 0,
         }
     }
@@ -399,6 +402,11 @@ pub(crate) fn run_if_requested() {
         state.insert("cell".to_owned(), json!(behavior.endpoint_cell));
         state.insert("tick".to_owned(), json!(tick));
         state.insert("scene_active".to_owned(), json!(behavior.endpoint_scene));
+        if let Some(extras) = behavior.observation_state_extras.get(&obs.label) {
+            for (key, value) in extras {
+                state.insert(key.clone(), value.clone());
+            }
+        }
 
         let (capture, capture_file_sha256) = if obs.capture == Some(true) {
             let idx = capture_index;

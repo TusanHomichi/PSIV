@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 const USAGE: &str = "\
 usage: psiv-native-verify
-       psiv-native-verify alarm <DIRECTORY>
+       psiv-native-verify alarm [--backend godot|bevy] <DIRECTORY>
        psiv-native-verify certify [OPTIONS]
        psiv-native-verify ending <staff|credits> [OPTIONS]
        psiv-native-verify flash-attack [OPTIONS]
@@ -19,7 +19,7 @@ usage: psiv-native-verify
        psiv-native-verify order --source <FILE> --ordered <FILE> --route <FILE> --oracle-ram <FILE> --oracle-frames <DIR> --out <FILE>
        psiv-native-verify route [OPTIONS]
        psiv-native-verify tape [OPTIONS]
-       psiv-native-verify zema <DIRECTORY> --pack <DIR>";
+       psiv-native-verify zema [--backend godot|bevy] <DIRECTORY> --pack <DIR>";
 
 fn read_stdin() -> Result<String, String> {
     let mut text = String::new();
@@ -82,17 +82,82 @@ fn take_flag_value(
     Ok(())
 }
 
+#[derive(Clone, Copy, Default)]
+enum PresentationBackend {
+    #[default]
+    Godot,
+    Bevy,
+}
+
+#[derive(Default)]
+struct PresentationArgs<'a> {
+    backend: Option<PresentationBackend>,
+    directory: Option<&'a Path>,
+    pack: Option<&'a Path>,
+}
+
+fn presentation_args(
+    args: &[String],
+    allow_pack: bool,
+) -> Result<Option<PresentationArgs<'_>>, String> {
+    let mut result = PresentationArgs::default();
+    let mut options = true;
+    let mut args = args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        if options && arg == "--" {
+            options = false;
+        } else if options && matches!(arg, "-h" | "--help") {
+            return Ok(None);
+        } else if options && arg.starts_with('-') {
+            let (flag, inline) = arg
+                .split_once('=')
+                .map_or((arg, None), |(k, v)| (k, Some(v)));
+            let mut value = || {
+                inline
+                    .or_else(|| args.next().filter(|v| !v.starts_with('-')))
+                    .filter(|v| !v.is_empty())
+                    .ok_or_else(|| format!("{flag} requires a value"))
+            };
+            match flag {
+                "--pack" if allow_pack && result.pack.is_none() => {
+                    result.pack = Some(Path::new(value()?))
+                }
+                "--backend" if result.backend.is_none() => {
+                    result.backend = Some(match value()? {
+                        "godot" => PresentationBackend::Godot,
+                        "bevy" => PresentationBackend::Bevy,
+                        _ => return Err("--backend expects godot or bevy".into()),
+                    });
+                }
+                "--backend" | "--pack" if flag == "--backend" || allow_pack => {
+                    return Err(format!("duplicate option {flag}"));
+                }
+                _ => return Err(format!("unknown option {flag}")),
+            }
+        } else if arg.is_empty() || result.directory.replace(Path::new(arg)).is_some() {
+            return Err(format!("unexpected argument {arg}"));
+        }
+    }
+    Ok(Some(result))
+}
+
 fn run_alarm(args: &[String]) -> ExitCode {
-    let directory = match args {
-        [flag] if flag == "-h" || flag == "--help" => {
+    let opts = match presentation_args(args, false) {
+        Ok(Some(opts)) => opts,
+        Ok(None) => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
         }
-        [sep, dir] if sep == "--" => Path::new(dir),
-        [dir] if !dir.starts_with('-') => Path::new(dir),
-        _ => return usage_error(Some("alarm expects <DIRECTORY>")),
+        Err(error) => return usage_error(Some(&error)),
     };
-    match psiv_native_verify::alarm::run_directory(directory) {
+    let Some(directory) = opts.directory else {
+        return usage_error(Some("alarm expects <DIRECTORY>"));
+    };
+    let result = match opts.backend.unwrap_or_default() {
+        PresentationBackend::Godot => psiv_native_verify::alarm::run_directory(directory),
+        PresentationBackend::Bevy => psiv_native_verify::alarm::run_bevy_directory(directory),
+    };
+    match result {
         Ok((verdict, output)) => {
             let status = if verdict.complete { "PASS" } else { "FAIL" };
             println!("Alarm pixels and cadence: {status} ({})", output.display());
@@ -110,43 +175,22 @@ fn run_alarm(args: &[String]) -> ExitCode {
 }
 
 fn run_zema(args: &[String]) -> ExitCode {
-    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
-        println!("{USAGE}");
-        return ExitCode::SUCCESS;
-    }
-    let mut directory: Option<PathBuf> = None;
-    let mut pack: Option<PathBuf> = None;
-    let mut positional_only = false;
-    let mut index = 0;
-    while index < args.len() {
-        let arg = &args[index];
-        if !positional_only && arg == "--" {
-            positional_only = true;
-            index += 1;
-            continue;
+    let opts = match presentation_args(args, true) {
+        Ok(Some(opts)) => opts,
+        Ok(None) => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
         }
-        if !positional_only && arg == "--pack" {
-            if let Err(error) = take_flag_value(args, &mut index, "--pack", None, &mut pack) {
-                return usage_error(Some(&error));
-            }
-        } else if !positional_only && let Some(value) = arg.strip_prefix("--pack=") {
-            if let Err(error) = take_flag_value(args, &mut index, "--pack", Some(value), &mut pack)
-            {
-                return usage_error(Some(&error));
-            }
-        } else if !positional_only && arg.starts_with('-') {
-            return usage_error(Some(&format!("unknown option {arg}")));
-        } else if directory.is_none() {
-            directory = Some(PathBuf::from(arg));
-        } else {
-            return usage_error(Some(&format!("unexpected argument {arg}")));
-        }
-        index += 1;
-    }
-    let (Some(directory), Some(pack)) = (directory, pack) else {
+        Err(error) => return usage_error(Some(&error)),
+    };
+    let (Some(directory), Some(pack)) = (opts.directory, opts.pack) else {
         return usage_error(Some("zema requires <DIRECTORY> and --pack <DIR>"));
     };
-    match psiv_native_verify::zema::run_directory(&directory, &pack) {
+    let result = match opts.backend.unwrap_or_default() {
+        PresentationBackend::Godot => psiv_native_verify::zema::run_directory(directory, pack),
+        PresentationBackend::Bevy => psiv_native_verify::zema::run_bevy_directory(directory, pack),
+    };
+    match result {
         Ok((report, output)) => {
             let status = if report.passed() { "PASS" } else { "FAIL" };
             println!(

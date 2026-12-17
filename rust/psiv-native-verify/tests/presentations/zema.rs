@@ -97,8 +97,30 @@ fn pages_entrance_and_resident_palette_with_negative_controls() {
     assert_eq!(verdict.frames, (1..=50).collect::<Vec<u64>>());
 
     type ObservationMutation = (&'static str, fn(&mut Vec<Value>));
-    // Exact 8 mutation controls from the retired Python suite.
-    let mutations: [ObservationMutation; 8] = [
+    // Keep the eight original mutation controls and check the page data itself.
+    let mutations: [ObservationMutation; 15] = [
+        ("duplicate page with floating-point tree", |rows| {
+            rows[0]["state"]["dialogue_page"] = rows[1]["state"]["dialogue_page"].clone();
+            rows[0]["state"]["dialogue_page"]["tree"] = json!(105.0);
+        }),
+        ("blank lines", |rows| {
+            rows[0]["state"]["dialogue_page"]["lines"] = json!([" ", ""]);
+        }),
+        ("invalid tree", |rows| {
+            rows[0]["state"]["dialogue_page"]["tree"] = json!(-1);
+        }),
+        ("nonnumeric tree", |rows| {
+            rows[0]["state"]["dialogue_page"]["tree"] = json!("tree");
+        }),
+        ("missing lines", |rows| {
+            rows[0]["state"]["dialogue_page"]["lines"] = Value::Null;
+        }),
+        ("empty lines", |rows| {
+            rows[0]["state"]["dialogue_page"]["lines"] = json!([]);
+        }),
+        ("non-text line", |rows| {
+            rows[0]["state"]["dialogue_page"]["lines"] = json!(["first", false]);
+        }),
         ("missing page", |rows| {
             rows.remove(0);
         }),
@@ -189,6 +211,20 @@ fn replacement_mapping_covers_every_active_resident_with_negative_controls() {
     let mut wrong = native.clone();
     wrong["observations"][52]["state"]["npc_sheets"][0]["index"] = json!(7);
     assert!(zema::verify(&wrong, &root).is_err());
+}
+
+#[test]
+fn verifying_a_missing_godot_replay_does_not_create_it() {
+    let root = psiv_testkit::scratch_dir("missing-replay");
+    let missing = root.join("missing").join("replay");
+    let output = run_cli(&[
+        "zema",
+        missing.to_str().unwrap(),
+        "--pack",
+        root.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!root.join("missing").exists());
 }
 
 #[test]

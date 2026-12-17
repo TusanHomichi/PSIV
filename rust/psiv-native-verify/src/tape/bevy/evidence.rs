@@ -4,13 +4,13 @@ use std::{collections::BTreeMap, path::Path};
 
 use psiv_data::capture::{BevyAdapterReceipt, CaptureReceipt};
 use psiv_data::tape_replay::TapeReplayReport;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Directories, graphics, inputs::Inputs};
 use crate::scan::Scan;
 use crate::tape::evidence::{FileIdentity, source_identity_for_run};
 
-fn digest(value: &impl Serialize, scan: Scan<'_>) -> Result<String, String> {
+pub(super) fn digest(value: &impl Serialize, scan: Scan<'_>) -> Result<String, String> {
     scan.check()?;
     let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
     scan.sha256_bytes(&bytes)
@@ -18,7 +18,8 @@ fn digest(value: &impl Serialize, scan: Scan<'_>) -> Result<String, String> {
 
 /// Record a compact digest of every pack entry and tracked/dirty source,
 /// retaining the Git revision and manifest digest separately for lookup.
-#[derive(Serialize, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Identity {
     pub(crate) host: FileIdentity,
     verifier: FileIdentity,
@@ -77,30 +78,39 @@ pub(super) fn check_inputs(inputs: &Inputs, errors: &mut Vec<String>, scan: Scan
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Artifact {
     bytes: usize,
-    sha256: String,
+    pub(super) sha256: String,
 }
 
 impl Artifact {
+    pub(super) fn new(bytes: &[u8], scan: Scan<'_>) -> Result<Self, String> {
+        Ok(Self {
+            bytes: bytes.len(),
+            sha256: scan.sha256_bytes(bytes)?,
+        })
+    }
+
     fn matches(&self, file: &FileIdentity) -> bool {
         self.bytes as u64 == file.size && self.sha256 == file.sha256
     }
 }
 
-#[derive(Default, Serialize)]
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Evidence {
-    files: BTreeMap<String, Artifact>,
+    pub(super) files: BTreeMap<String, Artifact>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    graphics: Option<CaptureReceipt<BevyAdapterReceipt>>,
+    pub(super) graphics: Option<CaptureReceipt<BevyAdapterReceipt>>,
     #[serde(skip)]
     captures_requested: bool,
     #[serde(skip)]
     shots: Option<graphics::Shots>,
     #[serde(skip)]
     pub(super) report: Option<TapeReplayReport>,
-    frames_consumed: Option<u64>,
+    pub(super) frames_consumed: Option<u64>,
     endpoint: Option<String>,
     pub(super) ordinary_save_acknowledged: bool,
 }
@@ -108,13 +118,8 @@ pub(super) struct Evidence {
 impl Evidence {
     fn read(&mut self, scan: Scan<'_>, root: &Path, name: &str) -> Result<Vec<u8>, String> {
         let bytes = scan.read_artifact(&root.join(name), name)?;
-        self.files.insert(
-            name.to_owned(),
-            Artifact {
-                bytes: bytes.len(),
-                sha256: scan.sha256_bytes(&bytes)?,
-            },
-        );
+        self.files
+            .insert(name.to_owned(), Artifact::new(&bytes, scan)?);
         Ok(bytes)
     }
 
@@ -195,12 +200,8 @@ impl Evidence {
             return Err("a dropped-input control cannot certify replay".into());
         }
         report.validate_pass(&inputs.expected)?;
-        self.shots = graphics::verify(dirs, report, scan, |name, expected| {
-            let bytes = self.read(scan, root, name)?;
-            if self.sha(name) != expected {
-                return Err(format!("PNG hash differs for observation {name}"));
-            }
-            Ok(bytes)
+        self.shots = graphics::verify(&dirs.native.path, report, scan, |name, artifact, _, _| {
+            self.files.insert(name, artifact);
         })?;
         self.graphics.clone_from(&report.graphics);
         if Some(report.tape.as_str()) != inputs.request.tape.to_str() {

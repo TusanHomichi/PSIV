@@ -552,14 +552,30 @@ pad or extra Session frame is inserted. The receipt checks every requested
 label/frame, state result and capture file SHA-256. Captures therefore address the
 gameplay state after pad byte `frame - 1`, including at the final tape frame.
 
-The presentation comparators read the tape output, once a request list has
-captured their required labels:
+### Compare the campaign presentations
+
+The presentation comparators read a completed tape replay. Godot is the
+default and records a 1280×800 viewport.
 
 ```sh
 python3 tools/verify_native_route.py --run-dir RUN --out OUT \
   --observations REQUESTS.json --pack runtime-pack
 rust/target/debug/psiv-native-verify alarm OUT/native-tape
 rust/target/debug/psiv-native-verify zema OUT/native-tape --pack runtime-pack
+```
+
+For Bevy, run the same request list through the verifier with its prebuilt
+tape host. Pass both comparators the directory containing the verifier’s
+receipt. They check the original request, completed ticks, adapter, readback
+count, file digests and decoded 320×224 RGB pixels. Zema also checks the
+replay’s pack fingerprint and the exact map bytes used in the comparison.
+
+```sh
+verifier=rust/target/debug/psiv-native-verify
+"$verifier" route --backend bevy --bevy-host "$BEVY_TAPE" \
+  --run-dir RUN --out BEVY_OUT --observations REQUESTS.json --pack runtime-pack
+"$verifier" alarm --backend bevy BEVY_OUT/native-tape
+"$verifier" zema --backend bevy BEVY_OUT/native-tape --pack runtime-pack
 ```
 
 The alarm comparator needs `alarm-out-1` through `alarm-out-8` and

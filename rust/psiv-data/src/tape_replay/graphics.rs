@@ -7,7 +7,7 @@ use std::path::Path;
 
 impl TapeReplayReport {
     pub(super) fn validate_graphics(&self) -> Result<(), String> {
-        // validate_observations already checked requested labels, order, state
+        // validate_observation_evidence already checked requested labels, order, state
         // equality, completed ticks, and which rows should include a file.
         let mut rows = self
             .observations
