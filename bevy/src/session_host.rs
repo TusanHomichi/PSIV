@@ -694,10 +694,14 @@ impl PsivSessionResource {
     pub fn return_to_title(&mut self) -> bool {
         self.finish_battle_observation();
         self.session.start_title();
-        let effects = self
+        let mut effects = self
             .presenter
             .take_down_for_title_for_session(&self.session);
         let restored = effects.title_restored;
+        if restored {
+            // Stop active field/battle music across the Sega front door until the title theme starts.
+            effects.audio.push(HostAudio::Play(0xFB));
+        }
         self.record_observed_effects(effects, false);
         restored
     }

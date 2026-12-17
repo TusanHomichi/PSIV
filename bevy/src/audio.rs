@@ -46,11 +46,19 @@ impl Output {
 
     fn observe(&mut self, state: &mut PsivSessionResource) {
         let tick = state.clock().steps;
-        if self.last_tick == Some(tick) {
+        let events = state.take_pending_audio();
+        if self.last_tick == Some(tick) && events.is_empty() {
             return;
         }
+        self.last_tick = Some(tick);
+        self.dispatch_events(&events, state.pack());
+    }
+
+    fn observe_pending(&mut self, state: &mut PsivSessionResource) {
         let events = state.take_pending_audio();
-        self.dispatch(tick, &events, state.pack());
+        if !events.is_empty() {
+            self.dispatch_events(&events, state.pack());
+        }
     }
 
     fn dispatch(&mut self, tick: u64, events: &[HostAudio], pack: &PackOverlay) {
@@ -58,6 +66,10 @@ impl Output {
             return;
         }
         self.last_tick = Some(tick);
+        self.dispatch_events(events, pack);
+    }
+
+    fn dispatch_events(&mut self, events: &[HostAudio], pack: &PackOverlay) {
         for event in events {
             match event.action(false) {
                 Some(AudioAction::Play(id) | AudioAction::StartTitle(id)) => {
@@ -138,10 +150,12 @@ fn dispatch_tick(mut state: ResMut<PsivSessionResource>, mut output: ResMut<Outp
 
 fn update_players(
     mut commands: Commands,
+    mut state: ResMut<PsivSessionResource>,
     mut output: ResMut<Output>,
     mut clips: ResMut<Assets<Clip>>,
     window: Query<&Window, With<PrimaryWindow>>,
 ) {
+    output.observe_pending(&mut state);
     if let Ok(window) = window.single() {
         output.focus(window.focused);
     }

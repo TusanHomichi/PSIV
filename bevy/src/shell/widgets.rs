@@ -11,6 +11,47 @@ use super::theme::{
     scaled_border_width, scaled_font, scaled_radius,
 };
 
+/// Stores un-faded base colors for overlay widgets so [`PanelTransition`](super::theme::PanelTransition)
+/// alpha fades modulate backgrounds, borders, and labels uniformly without losing focus colors.
+#[derive(Component, Debug, Clone, Copy, Default, PartialEq)]
+pub struct ShellFadeColor {
+    pub bg: Option<Color>,
+    pub border: Option<Color>,
+    pub text: Option<Color>,
+}
+
+impl ShellFadeColor {
+    /// Stores only a base background color.
+    #[must_use]
+    pub const fn bg(color: Color) -> Self {
+        Self {
+            bg: Some(color),
+            border: None,
+            text: None,
+        }
+    }
+
+    /// Stores base background and border colors.
+    #[must_use]
+    pub const fn surface(bg: Color, border: Color) -> Self {
+        Self {
+            bg: Some(bg),
+            border: Some(border),
+            text: None,
+        }
+    }
+
+    /// Stores only a base text color.
+    #[must_use]
+    pub const fn text(color: Color) -> Self {
+        Self {
+            bg: None,
+            border: None,
+            text: Some(color),
+        }
+    }
+}
+
 /// Full-viewport modal/drawer backdrop scrim node.
 #[must_use]
 pub fn scrim_node(tint: Color, z_index: i32) -> impl Bundle {
@@ -50,6 +91,7 @@ pub fn drawer_panel_node(bounds: OverlayBounds, scale: f32) -> impl Bundle {
         },
         BackgroundColor(bounds.panel_bg),
         BorderColor::all(BORDER_GLASS),
+        ShellFadeColor::surface(bounds.panel_bg, BORDER_GLASS),
     )
 }
 
@@ -77,6 +119,7 @@ pub fn modal_panel_node(bounds: OverlayBounds, scale: f32) -> impl Bundle {
         },
         BackgroundColor(GLASS_PANEL_BG),
         BorderColor::all(BORDER_GLASS),
+        ShellFadeColor::surface(GLASS_PANEL_BG, BORDER_GLASS),
     )
 }
 
@@ -90,6 +133,7 @@ pub fn divider_node(scale: f32) -> impl Bundle {
             ..default()
         },
         BackgroundColor(DIVIDER_COLOR),
+        ShellFadeColor::bg(DIVIDER_COLOR),
     )
 }
 
@@ -101,7 +145,12 @@ pub fn text_bundle(
     size_px: f32,
     color: Color,
 ) -> impl Bundle {
-    (Text::new(text), font.text_font(size_px), TextColor(color))
+    (
+        Text::new(text),
+        font.text_font(size_px),
+        TextColor(color),
+        ShellFadeColor::text(color),
+    )
 }
 
 /// Returns Slate-Indigo Glass button card styling for focused vs resting menu rows.
@@ -152,6 +201,7 @@ pub fn description_box_node(scale: f32) -> impl Bundle {
         },
         BackgroundColor(GLASS_SURFACE),
         BorderColor::all(BORDER_GLASS),
+        ShellFadeColor::surface(GLASS_SURFACE, BORDER_GLASS),
     )
 }
 
@@ -184,6 +234,7 @@ pub fn spawn_section_header(
                     ..default()
                 },
                 BackgroundColor(BORDER_GLASS),
+                ShellFadeColor::bg(BORDER_GLASS),
             ));
         });
 }
@@ -229,6 +280,7 @@ pub fn spawn_prompt_footer(
                         },
                         BackgroundColor(BADGE_BG),
                         BorderColor::all(BORDER_GLASS),
+                        ShellFadeColor::surface(BADGE_BG, BORDER_GLASS),
                     ))
                     .with_child(text_bundle(
                         prompt_keycap(glyphs, action),

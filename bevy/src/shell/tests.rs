@@ -6,10 +6,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bevy::camera::visibility::RenderLayers;
-use bevy::input::InputPlugin;
+use bevy::input::mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel};
+use bevy::input::touch::TouchPhase;
+use bevy::input::{ButtonState, InputPlugin};
 use bevy::prelude::*;
 use bevy::time::{TimePlugin, TimeUpdateStrategy};
-use bevy::window::{PrimaryWindow, WindowResolution};
+use bevy::ui::RelativeCursorPosition;
+use bevy::window::{CursorMoved, PrimaryWindow, WindowResolution};
 use kit_bevy_host::{AdapterPolicy, DEFAULT_FIXED_HZ, KeyboardEdgeFeeder};
 use psiv_runtime::{Button, Pad, Session, TitlePhase};
 use psiv_shell::pause_model::{PauseItem, PauseView};
@@ -343,6 +346,14 @@ fn pause_drawer_pauses_fixed_steps_navigates_returns_to_title_and_quits() {
             .title()
             .is_some()
     );
+    assert_eq!(
+        app.world()
+            .resource::<PsivSessionResource>()
+            .last_effects()
+            .expect("return_to_title effects")
+            .audio,
+        vec![psiv_frame::presenter::HostAudio::Play(0xFB)]
+    );
 
     // Wait out 2-frame grace, re-open with F10, move up to Quit, press Enter -> ShellQuit.
     app.update();
@@ -363,6 +374,267 @@ fn pause_drawer_pauses_fixed_steps_navigates_returns_to_title_and_quits() {
         Some(WindowedExitReason::ShellQuit)
     );
     assert_eq!(app.should_exit(), Some(AppExit::Success));
+
+    fs::remove_dir_all(&root).unwrap();
+}
+
+fn sorted_menu_buttons(world: &mut World) -> Vec<(usize, Entity, BackgroundColor, BorderColor)> {
+    let mut rows = world
+        .query::<(Entity, &PauseMenuButton, &BackgroundColor, &BorderColor)>()
+        .iter(world)
+        .map(|(entity, btn, bg, border)| (btn.0, entity, *bg, *border))
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|row| row.0);
+    rows
+}
+
+#[test]
+fn stationary_cursor_does_not_hijack_keyboard_nav_or_respawn_buttons() {
+    let (mut app, root, _) = build_shell_test_app("hover-nav", false, true, None);
+    let mut feeder = KeyboardEdgeFeeder::new();
+    app.update();
+
+    let initial_rows = sorted_menu_buttons(app.world_mut());
+    assert_eq!(initial_rows.len(), 7);
+    let initial_entities: Vec<(usize, Entity)> =
+        initial_rows.iter().map(|(i, e, _, _)| (*i, *e)).collect();
+
+    // Simulate a mouse pointer sitting over row 0 (Resume) without emitting CursorMoved.
+    let resume_entity = initial_rows[0].1;
+    app.world_mut()
+        .entity_mut(resume_entity)
+        .get_mut::<RelativeCursorPosition>()
+        .expect("cursor component")
+        .cursor_over = true;
+
+    // Keyboard ArrowDown moves to Options and preserves existing row entities (in-place focus).
+    press_key_once(&mut feeder, &mut app, KeyCode::ArrowDown);
+    feeder.step(&mut app, &[]).unwrap();
+    assert_eq!(
+        app.world()
+            .resource::<ShellState>()
+            .pause_state()
+            .selected_item(),
+        PauseItem::Options
+    );
+    let after_down = sorted_menu_buttons(app.world_mut());
+    let after_down_entities: Vec<(usize, Entity)> =
+        after_down.iter().map(|(i, e, _, _)| (*i, *e)).collect();
+    assert_eq!(after_down_entities, initial_entities);
+    assert_eq!(after_down[0].2.0, GLASS_SURFACE);
+    assert_eq!(after_down[0].3, BorderColor::all(BORDER_GLASS));
+    assert_eq!(after_down[1].2.0, GLASS_SURFACE_FOCUS);
+    assert_eq!(after_down[1].3, BorderColor::all(BORDER_FOCUS));
+    let desc_text = app
+        .world_mut()
+        .query_filtered::<&Text, With<PauseDescriptionText>>()
+        .single(app.world())
+        .expect("description text")
+        .0
+        .clone();
+    assert_eq!(desc_text, PauseItem::Options.description());
+
+    // Confirm via NumpadEnter sets status_notice; stationary pointer on row 0 must not wipe it.
+    press_key_once(&mut feeder, &mut app, KeyCode::NumpadEnter);
+    feeder.step(&mut app, &[]).unwrap();
+    assert!(
+        app.world()
+            .resource::<ShellState>()
+            .status_notice()
+            .is_some()
+    );
+    let after_notice = sorted_menu_buttons(app.world_mut());
+    assert_eq!(
+        after_notice
+            .iter()
+            .map(|(i, e, _, _)| (*i, *e))
+            .collect::<Vec<_>>(),
+        initial_entities
+    );
+
+    // An actual pointer motion event selects the hovered row in place.
+    let win = app
+        .world_mut()
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(app.world())
+        .expect("primary window");
+    app.world_mut().write_message(CursorMoved {
+        window: win,
+        position: Vec2::new(40.0, 40.0),
+        delta: Some(Vec2::new(2.0, 0.0)),
+    });
+    feeder.step(&mut app, &[]).unwrap();
+    assert_eq!(
+        app.world()
+            .resource::<ShellState>()
+            .pause_state()
+            .selected_item(),
+        PauseItem::Resume
+    );
+    assert!(
+        app.world()
+            .resource::<ShellState>()
+            .status_notice()
+            .is_none()
+    );
+    let after_move = sorted_menu_buttons(app.world_mut());
+    assert_eq!(
+        after_move
+            .iter()
+            .map(|(i, e, _, _)| (*i, *e))
+            .collect::<Vec<_>>(),
+        initial_entities
+    );
+
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn controls_legend_scrolls_and_mouse_back_button_returns_to_menu() {
+    let (mut app, root, _) = build_shell_test_app("legend-scroll", false, true, None);
+    let mut feeder = KeyboardEdgeFeeder::new();
+    app.update();
+
+    // Navigate to ControlsLegend (row 3) and enter it.
+    for _ in 0..3 {
+        press_key_once(&mut feeder, &mut app, KeyCode::ArrowDown);
+    }
+    assert_eq!(
+        app.world()
+            .resource::<ShellState>()
+            .pause_state()
+            .selected_item(),
+        PauseItem::ControlsLegend
+    );
+    press_key_once(&mut feeder, &mut app, KeyCode::Enter);
+    assert_eq!(
+        app.world().resource::<ShellState>().pause_state().view,
+        PauseView::ControlsLegend
+    );
+    assert_eq!(app.world().resource::<ShellState>().legend_scroll_y(), 0.0);
+
+    // ArrowDown and MouseWheel down increase vertical ScrollPosition; ArrowUp scrolls back.
+    press_key_once(&mut feeder, &mut app, KeyCode::ArrowDown);
+    assert!(
+        (app.world().resource::<ShellState>().legend_scroll_y() - LEGEND_SCROLL_STEP_PX).abs()
+            < 1e-4
+    );
+    let win = app
+        .world_mut()
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(app.world())
+        .expect("primary window");
+    app.world_mut().write_message(MouseWheel {
+        unit: MouseScrollUnit::Line,
+        x: 0.0,
+        y: -1.0,
+        window: win,
+        phase: TouchPhase::Moved,
+    });
+    feeder.step(&mut app, &[]).unwrap();
+    let expected_two_steps = LEGEND_SCROLL_STEP_PX * 2.0;
+    assert!(
+        (app.world().resource::<ShellState>().legend_scroll_y() - expected_two_steps).abs() < 1e-4
+    );
+    let scroll_y = app
+        .world_mut()
+        .query_filtered::<&ScrollPosition, With<PauseLegendScroll>>()
+        .single(app.world())
+        .expect("legend scroll node")
+        .y;
+    assert!((scroll_y - expected_two_steps).abs() < 1e-4);
+
+    press_key_once(&mut feeder, &mut app, KeyCode::ArrowUp);
+    assert!(
+        (app.world().resource::<ShellState>().legend_scroll_y() - LEGEND_SCROLL_STEP_PX).abs()
+            < 1e-4
+    );
+
+    // Clicking PauseBackButton returns to the Pause menu even without keyboard input.
+    let back_entity = app
+        .world_mut()
+        .query_filtered::<Entity, With<PauseBackButton>>()
+        .single(app.world())
+        .expect("back button");
+    app.world_mut()
+        .entity_mut(back_entity)
+        .get_mut::<RelativeCursorPosition>()
+        .expect("back cursor")
+        .cursor_over = true;
+    app.world_mut().write_message(MouseButtonInput {
+        button: MouseButton::Left,
+        state: ButtonState::Pressed,
+        window: win,
+    });
+    feeder.step(&mut app, &[]).unwrap();
+    assert_eq!(
+        app.world().resource::<ShellState>().pause_state().view,
+        PauseView::Menu
+    );
+    app.world_mut().write_message(MouseButtonInput {
+        button: MouseButton::Left,
+        state: ButtonState::Released,
+        window: win,
+    });
+    feeder.step(&mut app, &[]).unwrap();
+
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn animated_close_preserves_entities_and_fades_descendants() {
+    let (mut app, root, _) = build_shell_test_app("fade-close", false, true, None);
+    app.update();
+
+    let before_entities: Vec<(usize, Entity)> = sorted_menu_buttons(app.world_mut())
+        .into_iter()
+        .map(|(i, e, _, _)| (i, e))
+        .collect();
+    assert_eq!(before_entities.len(), 7);
+
+    app.world_mut()
+        .resource_mut::<ShellState>()
+        .close_pause(false);
+    // Step ~68 ms out of CLOSE_DURATION_SECS (120 ms) so alpha sits well inside (0, 1).
+    for _ in 0..4 {
+        app.update();
+    }
+
+    let shell = app.world().resource::<ShellState>();
+    assert!(shell.pause_drawer_visible());
+    let alpha = shell.transition().eased_alpha();
+    assert!(
+        alpha > 0.05 && alpha < 0.95,
+        "unexpected close alpha {alpha}"
+    );
+
+    let after_entities: Vec<(usize, Entity)> = sorted_menu_buttons(app.world_mut())
+        .into_iter()
+        .map(|(i, e, _, _)| (i, e))
+        .collect();
+    assert_eq!(after_entities, before_entities);
+
+    let (panel_bg, panel_border) = app
+        .world_mut()
+        .query_filtered::<(&BackgroundColor, &BorderColor), With<PauseDrawerPanel>>()
+        .single(app.world())
+        .expect("panel");
+    assert!(panel_bg.0.alpha() < GLASS_DRAWER_BG.alpha());
+    assert!(panel_border.right.alpha() < BORDER_GLASS.alpha());
+
+    let after_rows = sorted_menu_buttons(app.world_mut());
+    assert!(after_rows[0].2.0.alpha() < GLASS_SURFACE_FOCUS.alpha());
+    assert!(after_rows[0].3.top.alpha() < BORDER_FOCUS.alpha());
+
+    let label_alpha = app
+        .world_mut()
+        .query_filtered::<&TextColor, With<PauseRowLabel>>()
+        .iter(app.world())
+        .next()
+        .expect("row label")
+        .0
+        .alpha();
+    assert!(label_alpha < 1.0);
 
     fs::remove_dir_all(&root).unwrap();
 }

@@ -15,9 +15,10 @@ pub use nav::{
     gamepad_button_prompt_action, prompt_keycap,
 };
 pub use pause_drawer::{
-    PauseConfirmButton, PauseDrawerBody, PauseDrawerFooter, PauseDrawerPanel, PauseDrawerRoot,
-    PauseMenuButton, SHELL_PAUSE_Z_INDEX, SHELL_UI_CAMERA_ORDER, SHELL_UI_RENDER_LAYER, ShellState,
-    ShellUiCamera, install_shell,
+    LEGEND_SCROLL_STEP_PX, PauseBackButton, PauseConfirmButton, PauseDescriptionText,
+    PauseDrawerBody, PauseDrawerFooter, PauseDrawerPanel, PauseDrawerRoot, PauseLegendScroll,
+    PauseMenuButton, PauseRowLabel, SHELL_PAUSE_Z_INDEX, SHELL_UI_CAMERA_ORDER,
+    SHELL_UI_RENDER_LAYER, ShellState, ShellUiCamera, install_shell,
 };
 pub use theme::{
     BADGE_BG, BORDER_FOCUS, BORDER_GLASS, BORDER_SUBTLE, CLOSE_DURATION_SECS, DIVIDER_COLOR,
@@ -29,6 +30,6 @@ pub use theme::{
     ui_scale_factor,
 };
 pub use widgets::{
-    description_box_node, divider_node, drawer_panel_node, menu_row_style, modal_panel_node,
-    scrim_node, spawn_prompt_footer, spawn_section_header, text_bundle,
+    ShellFadeColor, description_box_node, divider_node, drawer_panel_node, menu_row_style,
+    modal_panel_node, scrim_node, spawn_prompt_footer, spawn_section_header, text_bundle,
 };
