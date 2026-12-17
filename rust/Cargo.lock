@@ -885,8 +885,9 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "opn2"
-version = "0.1.0"
-source = "git+https://github.com/TusanHomichi/opn2?rev=7049696430e0f26a0db5adc6fb00cd7450212724#7049696430e0f26a0db5adc6fb00cd7450212724"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "97e19eff44cf5692c38b49b8b87b8d985fff456351122ef934d5b55cc32f34d5"
 
 [[package]]
 name = "outref"
@@ -1170,6 +1171,7 @@ dependencies = [
  "opn2",
  "psiv-data",
  "psiv-testkit",
+ "sn76489",
 ]
 
 [[package]]
@@ -1504,6 +1506,12 @@ name = "smallvec"
 version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+
+[[package]]
+name = "sn76489"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "14101791ee1cec762db0bbf6b7f4c71f4eda661bde3a80e9d44427f14da13e64"
 
 [[package]]
 name = "strum"

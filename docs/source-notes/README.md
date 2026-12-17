@@ -800,6 +800,16 @@ agility and dexterity, and enemy paralysis clearing each turn.
     Synthetic tests still show mismatches on sustain-level changes and
     on 10 of 3,000 complete voice rewrites in discrete mode (9 in CMOS).
 
+- **Crates.io `opn2` `0.2` and `sn76489` `0.2` cutover (2026-12-17).** Both chip
+  dependencies in `psiv-sound` use crates.io caret specs (`0.2`) without git
+  pins (`rust/deny.toml` and `bevy/deny.toml` retain only `reborn-kit` in
+  `allow-git`), and [`psg.rs`](../../rust/psiv-sound/src/psg.rs) moves from the
+  prior in-tree 15-bit LFSR point-sampled model onto
+  [`sn76489`](https://github.com/TusanHomichi/sn76489) (`ChipVariant::SegaVdp`):
+  Mega Drive VDP 16-bit XOR LFSR (`0x0009` taps, `0x8000` seed), hardware
+  period-0 constant-high behavior, 16-tap BLEP band-limited resampling, and
+  `PSG_GAIN = 4 × 0.18 / π` to preserve the previous FM/PSG loudness balance.
+
 - **Mods on reborn-kit, pack format 5 (2026-12-11, #885).** Mod loading, the
   load order, where saves go and `settings.json` persistence run on
   [reborn-kit](https://github.com/TusanHomichi/reborn-kit)

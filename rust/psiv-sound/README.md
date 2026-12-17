@@ -30,24 +30,23 @@ runs would compare equal. A DAC sample alone writes YM `$2A` up to about 10,000
 times a second, so an always-on trace grew without bound for the life of the process
 (#92). Tracing never changes the PCM; `trace_tests.rs` checks that.
 
-## YM core decision
+## FM and PSG core decisions
 
-PSIV pins the standalone [`opn2`](https://github.com/TusanHomichi/opn2)
-crate to a Git revision in the [workspace manifest](../Cargo.toml).
-It models the chip using public hardware documentation and black-box
-measurements. It uses only safe Rust and the standard library. `fm.rs`
-holds one `opn2::Opn2` in its discrete YM2612 mode. It writes registers by bank
-and number, which land on a native 53.267 kHz sample boundary, and renders
-through `opn2`'s exact linear resampler at 44.1 kHz. `FM_GAIN` (33/16) keeps
-the loudness of the C core it replaced, and each side is clamped to signed
-16-bit full scale. `tests/fm_pcm.rs` pins the PCM of synthetic sequences bit
-for bit, and the cutover's evidence is in
+PSIV depends on the standalone [`opn2`](https://github.com/TusanHomichi/opn2)
+and [`sn76489`](https://github.com/TusanHomichi/sn76489) crates from crates.io in
+the [workspace manifest](../Cargo.toml). Both model their chips using public
+hardware documentation in safe Rust. `fm.rs` holds one `opn2::Opn2` in its
+discrete YM2612 mode, writing registers by bank and number on native 53.267 kHz
+sample boundaries and rendering through `opn2`'s exact linear resampler at
+44.1 kHz; `FM_GAIN` (`33/16`) keeps the loudness of the C core it replaced,
+clamped to signed 16-bit full scale. `psg.rs` holds one `sn76489::Sn76489` in
+its Sega VDP mode (`ChipVariant::SegaVdp`), using the 16-bit XOR LFSR, period-0
+constant-high behavior, and 16-tap Blackman-windowed-sinc BLEP resampling;
+`PSG_GAIN` (`4 × 0.18 / π`) preserves the previous FM/PSG loudness balance.
+`tests/fm_pcm.rs` and `tests/psg_pcm.rs` pin synthetic FM and PSG output bit
+for bit, and the cutover notes are in
 [the source notes](../../docs/source-notes/README.md#other-recorded-deviations).
-Each machine owns its chip outright, so no state is shared between threads.
-
-The SN76489 is implemented directly in `psg.rs`: latch/data writes, three
-tone counters, attenuation, noise control, and the 15-bit LFSR are all native
-Rust. Its model is intentionally an independently oracle-checkable seam.
+Each machine owns its chips outright, so no state is shared between threads.
 
 ## Interpreter boundary
 
