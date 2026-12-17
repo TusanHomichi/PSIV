@@ -1,11 +1,11 @@
-//! After a battle driven by ordinary keyboard input, inspect party resources
-//! and rewards, then SAVE through Camp. The diagnostics use
-//! the original drivers' observation ticks and deferred draws.
+//! Drive battles and Camp travel by keyboard, then SAVE through Camp.
+//! The observations precede input and each draw follows that step.
 
 mod actions;
 
 use std::path::{Path, PathBuf};
 
+use psiv_frame::harness::{HarnessStepper, LaunchSelectors, ShotSchedule};
 use psiv_runtime::Button;
 use serde_json::json;
 
@@ -38,6 +38,10 @@ pub enum CampFixture {
     BattleRecovery,
     /// Use Gryz's CRASH and BROSE and check the remaining resources.
     DeathAbilities,
+    /// Use HINAS and RYUKA to reach MILE from the Tonoe basement.
+    Travel,
+    /// Take the same route with ESCAPIPE and two TELEPIPEs.
+    Pipes,
 }
 
 impl CampFixture {
@@ -48,6 +52,15 @@ impl CampFixture {
             Self::Rimit => "rimit",
             Self::BattleRecovery => "battle-recovery",
             Self::DeathAbilities => "death-abilities",
+            Self::Travel => "travel",
+            Self::Pipes => "pipes",
+        }
+    }
+
+    fn formation(self) -> Option<u16> {
+        match self {
+            Self::Travel | Self::Pipes => None,
+            _ => Some(FORMATION),
         }
     }
 
@@ -55,6 +68,7 @@ impl CampFixture {
         match self {
             Self::Progression | Self::Rimit | Self::BattleRecovery => 18_000,
             Self::Status | Self::DeathAbilities => 16_000,
+            Self::Travel | Self::Pipes => 6_000,
         }
     }
 }
@@ -75,7 +89,10 @@ pub fn run_camp_fixture(
     if std::env::var_os("PSIV_SETTINGS").is_some() {
         return Err("unset PSIV_SETTINGS for the camp fixture".into());
     }
-    let stepper = battle_stepper(FORMATION)?;
+    let stepper = match fixture.formation() {
+        Some(id) => battle_stepper(id)?,
+        None => HarnessStepper::new(LaunchSelectors::default(), ShotSchedule::Unset),
+    };
     let paths = IsolatedPaths::create_for_continue(pack, scratch, source, SOURCE)?;
     let (mut host, directories) = open_host(paths, Some((SOURCE, stepper)))?;
     check_saved_location(&host, SOURCE)?;
@@ -84,7 +101,7 @@ pub fn run_camp_fixture(
     let mut run = Run::default();
     let saved = run.drive(&mut host, &mut script, fixture)?;
     assert_flat_telemetry(baseline, host.telemetry())?;
-    let mut details = json!({"mode":fixture.name(), "formation":FORMATION});
+    let mut details = json!({"mode":fixture.name(), "formation":fixture.formation()});
     script.describe(&mut details);
     publish(
         &host,
@@ -162,6 +179,7 @@ impl Run {
                 return Err(format!("camp step {}: {error}", tick + 1));
             }
             if tick + 1 == 30
+                && fixture.formation().is_some()
                 && (!host.session().battle_active()
                     || host.session().runtime().battle_roster().is_none())
             {
@@ -240,6 +258,8 @@ mod tests {
             (CampFixture::Rimit, "rimit", 18_000),
             (CampFixture::BattleRecovery, "battle-recovery", 18_000),
             (CampFixture::DeathAbilities, "death-abilities", 16_000),
+            (CampFixture::Travel, "travel", 6_000),
+            (CampFixture::Pipes, "pipes", 6_000),
         ] {
             assert_eq!(fixture.name(), name);
             assert_eq!(fixture.limit(), limit);

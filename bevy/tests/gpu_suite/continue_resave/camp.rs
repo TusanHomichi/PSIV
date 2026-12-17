@@ -5,6 +5,16 @@
 
 use super::*;
 
+const MODES: [&str; 7] = [
+    "progression",
+    "status",
+    "battle-recovery",
+    "death-abilities",
+    "rimit",
+    "travel",
+    "pipes",
+];
+
 fn camp_cmd(pack: &Path, scratch: &Path, mode: &str, source: &Path) -> Command {
     let mut cmd = base_cmd(pack, scratch);
     cmd.args(["camp-fixture", "--mode", mode, "--source"])
@@ -51,6 +61,8 @@ fn camp_fixture_help_lists_modes_and_required_flags() {
         "rimit",
         "battle-recovery",
         "death-abilities",
+        "travel",
+        "pipes",
     ] {
         assert!(
             stdout.contains(expected),
@@ -80,6 +92,8 @@ fn camp_fixture_refuses_invalid_inputs_selectors_and_psiv_settings_before_creati
     fs::write(&s2, &s2_bytes).unwrap();
 
     for (label, mode, val) in [
+        ("travel-empty-settings", "travel", ""),
+        ("pipes-empty-settings", "pipes", ""),
         ("rimit-empty-settings", "rimit", ""),
         (
             "rimit-path-settings",
@@ -257,7 +271,7 @@ fn camp_fixture_refuses_invalid_inputs_selectors_and_psiv_settings_before_creati
         );
     };
 
-    for mode in ["progression", "status"] {
+    for mode in MODES {
         for (label, src) in [
             ("slot1-as-slot0", &s1),
             ("slot2-as-slot0", &s2),
@@ -300,7 +314,7 @@ fn camp_fixture_refuses_symlinks_existing_scratch_and_pack_overlap_before_writes
     fs::create_dir(&existing).unwrap();
     let sentinel = existing.join("sentinel.sram");
     fs::write(&sentinel, b"must-not-change").unwrap();
-    for mode in ["progression", "status"] {
+    for mode in MODES {
         assert_runtime_refusal(
             &format!("existing-scratch-{mode}"),
             camp_cmd(&pack, &existing, mode, &s0),
@@ -318,7 +332,7 @@ fn camp_fixture_refuses_symlinks_existing_scratch_and_pack_overlap_before_writes
     assert_eq!(fs::read(existing_file).unwrap(), b"keep-file");
 
     let inside_pack = pack.join("illegal-camp-fixture-scratch");
-    for mode in ["progression", "status"] {
+    for mode in MODES {
         assert_runtime_refusal_before_scratch(
             &format!("in-pack-{mode}"),
             camp_cmd(&pack, &inside_pack, mode, &s0),

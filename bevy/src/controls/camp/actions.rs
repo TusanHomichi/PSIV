@@ -4,6 +4,7 @@
 mod abilities;
 #[cfg(test)]
 mod tests;
+mod travel;
 
 use super::{CampFixture, DESTINATION};
 use crate::session_host::PsivSessionResource;
@@ -12,6 +13,7 @@ use psiv_campaign::battle::{toward, toward_strip};
 use psiv_core::CharId;
 use psiv_runtime::{BattleView, Button, CampPage, CampView, MenuPage, MenuView, Runtime};
 use serde_json::{Value, json};
+use travel::{Journey, Way};
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Action {
@@ -63,6 +65,7 @@ enum Objective {
     Progression(Vec<String>),
     Status { seen: bool },
     Abilities(Commands),
+    Travel(Journey),
 }
 
 pub(super) struct Script {
@@ -81,6 +84,8 @@ impl Script {
                 Objective::Abilities(Commands::new(Trial::Recovery, rt)?)
             }
             CampFixture::DeathAbilities => Objective::Abilities(Commands::new(Trial::Death, rt)?),
+            CampFixture::Travel => Objective::Travel(Journey::new(Way::Techniques)),
+            CampFixture::Pipes => Objective::Travel(Journey::new(Way::Pipes)),
         };
         Ok(Self::start(objective))
     }
@@ -96,7 +101,7 @@ impl Script {
     pub(super) fn describe(&self, details: &mut Value) {
         match &self.objective {
             Objective::Progression(learned) => details["learned"] = json!(learned),
-            Objective::Status { .. } => {}
+            Objective::Status { .. } | Objective::Travel(_) => {}
             Objective::Abilities(commands) => commands.describe(details),
         }
     }
@@ -109,7 +114,20 @@ impl Script {
         if session.title().is_some() || rt.game_over() {
             return Err("camp fixture was defeated or returned to the title".into());
         }
-        if presenter.battle_active() {
+        if let Objective::Travel(journey) = &mut self.objective {
+            if presenter.battle_active() {
+                return Err("unexpected battle during travel".into());
+            }
+            if rt.scene_active() || rt.dialogue_open() || transition {
+                return Ok(Action::Wait);
+            }
+            if let Some(action) = journey.next(rt, session.camp_view())? {
+                return Ok(action);
+            }
+            if !matches!(self.phase, Phase::Done) {
+                self.phase = Phase::Save;
+            }
+        } else if presenter.battle_active() {
             if !matches!(self.phase, Phase::Battle) {
                 return Err("unexpected second battle".into());
             }
@@ -121,8 +139,7 @@ impl Script {
                 Some(view) => self.battle(view),
                 None => Ok(Action::Wait),
             };
-        }
-        if !self.saw_battle || rt.scene_active() || rt.dialogue_open() || transition {
+        } else if !self.saw_battle || rt.scene_active() || rt.dialogue_open() || transition {
             return Ok(Action::Wait);
         }
         let Some(camp) = session.camp_view() else {
@@ -166,6 +183,7 @@ impl Script {
 
     fn check_reward(&mut self, rt: &Runtime, camp: &CampView) -> Result<Action, String> {
         match &mut self.objective {
+            Objective::Travel(_) => Err("travel cannot earn a battle reward".into()),
             Objective::Abilities(commands) => {
                 let action = commands.after_victory(rt, camp)?;
                 self.phase = Phase::Save;

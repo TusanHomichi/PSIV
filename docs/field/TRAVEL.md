@@ -214,8 +214,46 @@ registration, previous-map save words, free cancellation, once-only costs,
 status/TP/world gating, Passageway's X-dependent exit, both Valley Maze exits,
 fresh save reload of inherited exits, selected-duplicate pipe consumption,
 blocked and rejected pipe use, and revalidation after the inventory changes.
-Native input for HINAS, RYUKA, TELEPIPE and ESCAPIPE was checked from isolated
-ability fixtures with SAVE and a fresh-process CONTINUE.
+The two isolated keyboard runs below check the effects on the menu, field
+and saved game.
+
+### Record both journeys
+
+Set `campaign` to a [campaign save directory](../campaign/CAMPAIGN_RUNNER.md)
+with the four-member `02-rune-dorin` checkpoint and `BEVY_PREVIEW` to the
+built `psiv-bevy-preview` binary. Use the local runtime pack and software
+Vulkan inside a [heavy-run reservation](../development/heavy-lock.md).
+The test reads slot 1 and creates a fresh directory with two new fixtures.
+Both start in the Tonoe basement with MILE visited. One gives Chaz HINAS,
+RYUKA and 50 TP. The other gives the party an ESCAPIPE between two TELEPIPEs.
+
+```sh
+set -eu
+umask 077
+work=$(mktemp -d)
+work=$(cd "$work" && pwd -P)
+pack=$(cd runtime-pack && pwd -P)
+mkdir "$work/saves"
+PSIV_SAVE_DIR="$work/saves" PSIV_SETTINGS="$work/settings.json" \
+  PSIV_RUNTIME_PACK="$pack" PSIV_TRAVEL_SMOKE_SAVE_DIR="$work/seeds" \
+  PSIV_TRAVEL_SOURCE_SAVE="$campaign/02-rune-dorin/slot_1.sram" \
+  cargo test --locked --manifest-path rust/Cargo.toml -p psiv-runtime --lib -- \
+  travel_tests::recording::tonoe_travel_fixtures --exact
+for mode in travel pipes; do
+  env -u PSIV_SETTINGS "$BEVY_PREVIEW" --pack "$pack" --scratch "$work/$mode-writer" \
+    camp-fixture --mode "$mode" --source "$work/seeds/$mode/slot_1.sram"
+  env -u PSIV_SETTINGS "$BEVY_PREVIEW" --pack "$pack" --scratch "$work/$mode-reader" \
+    continue-resave --source "$work/$mode-writer/saves/slot_2.sram" \
+    --source-slot 1 --destination-slot 2
+done
+```
+
+The writer records the escape message before moving, the arrival back in
+Tonoe, a cancelled town selection, the paid confirmation, arrival at MILE
+and the slot 2 SAVE. The item run first checks that the basement blocks
+TELEPIPE without consuming it. Each state precedes its input and the
+associated draw follows it. A fresh process uses CONTINUE to read slot 2,
+walks down one cell and saves to slot 3.
 
 ## The northern bridge after Rika joins
 
