@@ -102,33 +102,8 @@ fn after_igglanova_waits_for_both_resumed_chunks_before_releasing_the_field() {
 // The retired dialogue observer recorded the viewport at these shell ticks.
 // The shared schedule also records state and never drives a page advance.
 fn write_dialogue_schedule(dir: &Path) -> std::io::Result<()> {
-    use std::io::{Error, ErrorKind, Write};
-
-    let dir = dir.canonicalize()?;
-    if dir.read_dir()?.next().transpose()?.is_some() {
-        return Err(Error::new(
-            ErrorKind::AlreadyExists,
-            "capture directory must be empty",
-        ));
-    }
-    let name = |tick, ext| {
-        dir.join(format!("page-{tick:04}.{ext}"))
-            .into_os_string()
-            .into_string()
-            .map_err(|_| Error::new(ErrorKind::InvalidInput, "capture path is not UTF-8"))
-    };
-    let mut entries = Vec::new();
-    for tick in [210, 450, 620, 1000, 1500, 2500, 3600] {
-        let shot = name(tick, "png")?;
-        let state = name(tick, "json")?;
-        entries.push(psiv_data::capture::ShotScheduleEntry {
-            tick,
-            shot,
-            state: Some(state),
-        });
-    }
-    let bytes = serde_json::to_vec_pretty(&entries)?;
-    std::fs::File::create_new(dir.join("schedule.json"))?.write_all(&bytes)
+    let ticks = [210, 450, 620, 1000, 1500, 2500, 3600];
+    super::dialogue_schedule::write(dir, ticks.map(|tick| (tick, format!("page-{tick:04}"))))
 }
 
 #[test]

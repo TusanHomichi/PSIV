@@ -19,9 +19,8 @@ use psiv_core::{BattleRngMode, StepFrames};
 use psiv_data::{DataSceneProgram, GameData};
 use psiv_runtime::{BootSessionConfig, SaveStore, Session};
 
-use super::selectors::{
-    CampFixture, DebugVar, LaunchSelectors, OpeningInputConflict, RequestedSaveSlot,
-};
+use super::InputProbeError;
+use super::selectors::{CampFixture, DebugVar, LaunchSelectors, RequestedSaveSlot};
 
 /// Non-selector host inputs for [`boot_session`].
 ///
@@ -101,8 +100,8 @@ pub enum BootError {
     Start(String),
     /// Tier 6 `Session::debug_mount_vehicle` failed.
     VehicleMount { index: u16, error: String },
-    /// Opt-in opening input probe conflicts with the other launch selectors.
-    OpeningInput(OpeningInputConflict),
+    /// Host input probe conflicts with the other launch selectors.
+    InputProbe(InputProbeError),
 }
 
 impl fmt::Display for BootError {
@@ -116,8 +115,8 @@ impl fmt::Display for BootError {
             Self::VehicleMount { index, error } => {
                 write!(formatter, "debug vehicle selector {index} failed: {error}")
             }
-            Self::OpeningInput(conflict) => {
-                write!(formatter, "opening input probe refused: {conflict}")
+            Self::InputProbe(conflict) => {
+                write!(formatter, "input probe refused: {conflict}")
             }
         }
     }
@@ -131,8 +130,8 @@ pub fn boot_session(
     selectors: &LaunchSelectors,
     options: &BootOptions<'_>,
 ) -> Result<BootOutcome, BootError> {
-    if let Err(conflict) = selectors.opening_input_probe() {
-        return Err(BootError::OpeningInput(conflict));
+    if let Err(conflict) = selectors.input_probe() {
+        return Err(BootError::InputProbe(conflict));
     }
     let config = options.session_config(selectors);
     let (mut session, source, slot_issue) = boot_core_session(data, selectors, &config)?;
@@ -215,6 +214,12 @@ fn boot_core_session(
             }
         }
     };
+
+    if selectors.present(DebugVar::HouseAnswer) {
+        return Err(BootError::InputProbe(InputProbeError::House(
+            "requires a successfully loaded save",
+        )));
+    }
 
     let start = Session::start(data).with_config(config);
     if !selectors.title_bypassed() {

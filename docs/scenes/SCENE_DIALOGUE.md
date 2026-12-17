@@ -243,6 +243,79 @@ positive values count subsequent `$FF` delimiters. Cancel selects NO.
 closes: both branches set its temporary visit flag, and only YES calls the
 recovery ([what a rest restores](../camp/SHOPS.md#what-a-night-restores)).
 
+### Capture the house answers
+
+The house probe sends ordinary host input while the scene runs at retail
+text speed. Choose `yes`, `no` or `cancel`. Only No presses Down at shell
+tick 449. At 499, Cancel sends Cancel and the other branches send Speak.
+Each press lasts one tick. The harness checks the button that reached the
+simulation and the selected cursor.
+
+The [fixture](../../rust/psiv-runtime/src/suites/dialogue_choice.rs) writes
+a save and a paired schedule in fresh directories. The pre-step labels
+400, 480 and 620 reproduce the original prompt, cursor and answer draws
+at 60 fixed frames per second. Yes still has a recovery scene to finish
+at 620. The extra pair at 1200 checks the settled result. Both party
+members start at one HP and one TP. Only Yes restores them.
+
+Use a development shell with the local pack, gate and both hosts built.
+Select software Vulkan for [Bevy captures](../development/verification.md#compare-bevy-captures).
+Run this function again for each host and answer. It prints the private
+directory where you can compare the states and images.
+
+```bash
+set -eu
+umask 077
+gate=rust/target/debug/psiv-gate
+export PSIV_RUNTIME_PACK="$(realpath runtime-pack)"
+prepare_house_shots() {
+  work=$(mktemp -d)
+  work=$(cd "$work" && pwd -P)
+  mkdir "$work/input" "$work/shots"
+  unset PSIV_SAVE_DIR PSIV_DEBUG_HOUSE_ANSWER PSIV_DEBUG_SHOT_SCHEDULE
+  unset PSIV_SETTINGS PSIV_CAPTURE_SOURCE_SAVE PSIV_CAPTURE_X11
+  PSIV_SAVE_DIR="$work/input" PSIV_CHOICE_SMOKE_SAVE_DIR="$work/input" \
+    PSIV_CHOICE_SHOTS="$work/shots" \
+    "$gate" lock run --class build -- cargo test --locked \
+    --manifest-path rust/Cargo.toml -p psiv-runtime --lib \
+    suites::dialogue_choice::house_yes_recovers_the_party -- --exact
+  test -s "$work/input/slot_1.sram"
+  test -s "$work/shots/schedule.json"
+  export PSIV_SAVE_DIR="$work/shots/saves" PSIV_LOAD_SLOT=1
+  mkdir "$PSIV_SAVE_DIR"
+  export PSIV_DEBUG_HOUSE_ANSWER="$1" PSIV_DEBUG_EVENT=3B
+  export PSIV_DEBUG_AUTOCLOSE_SCENE=1 PSIV_DEBUG_RETAIL_PACE=1
+  export PSIV_DEBUG_SHOT_SCHEDULE="$work/shots/schedule.json"
+  printf '%s\n' "$work"
+}
+```
+
+Bevy stages its own copy of the slot, checks the source again after
+capture and includes its hash in the receipt.
+
+```bash
+prepare_house_shots yes
+PSIV_CAPTURE_SOURCE_SAVE="$work/input/slot_1.sram" \
+  "$gate" lock run --class godot --slots 1 -- \
+  bevy/target/debug/psiv-bevy-capture --receipt "$work/shots/receipt.json"
+```
+
+For Godot the optional `PSIV_CAPTURE_X11=1` also saves the entire X11
+screen. Use it only on a private virtual display like this one.
+
+```bash
+prepare_house_shots yes
+cp "$work/input/slot_1.sram" "$PSIV_SAVE_DIR/slot_1.sram"
+"$gate" lock run --class godot --slots 1 -- xvfb-run -a \
+  -s "-screen 0 1280x960x24 -nolisten tcp" env PSIV_CAPTURE_X11=1 \
+  PSIV_DEBUG_ROUTE=1 LIBGL_ALWAYS_SOFTWARE=1 \
+  rust/target/debug/psiv-native-verify godot run --dir "$work/run-root" \
+  --library "$PWD/rust/target/debug/libpsiv_godot.so" -- \
+  --display-driver x11 --rendering-method gl_compatibility \
+  --audio-driver Dummy --fixed-fps 60 --quit-after 1240 --log-file "$work/godot.log"
+cmp "$work/input/slot_1.sram" "$PSIV_SAVE_DIR/slot_1.sram"
+```
+
 ## Measured on the cartridge
 
 Measured on the cartridge with the [oracle](../../oracle/README.md); frame numbers cite marks in

@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use bevy::time::{TimePlugin, TimeUpdateStrategy};
 use kit_bevy_host::{AdapterBackend, AdapterDeviceType, AdapterReceipt};
 use psiv_frame::animation::DebugCampReceiptPin;
-use psiv_frame::harness::{HarnessStepper, OpeningInputProbe};
+use psiv_frame::harness::{HarnessStepper, InputProbe};
 use psiv_frame::{HEIGHT, WIDTH};
 use serde_json::{Value, json};
 
@@ -482,14 +482,14 @@ fn opening_probe_conflicts_are_refused_before_capture_side_effects() {
     let plan = CapturePlan::prepare(&receipt_path, env_lookup_from(&valid))
         .expect("valid opening probe capture plan");
     assert_eq!(
-        plan.selectors.opening_input_probe(),
-        Ok(Some(OpeningInputProbe::Up))
+        plan.selectors.input_probe(),
+        Ok(Some(InputProbe::OpeningUp))
     );
 
     let mut invalid = base_env(&[]);
     invalid.insert("PSIV_DEBUG_OPENING_INPUT".into(), "sideways".into());
     let error = CapturePlan::prepare(&receipt_path, env_lookup_from(&invalid)).unwrap_err();
-    assert!(error.contains("opening input probe refused"), "{error}");
+    assert!(error.contains("input probe refused"), "{error}");
 
     let mut missing_autostart = base_env(&[("PSIV_DEBUG_OPENING_INPUT", "up")]);
     missing_autostart.remove("PSIV_DEBUG_TITLE_AUTOSTART");
@@ -554,9 +554,9 @@ fn opening_probe_plan_loop_delivers_up_to_the_field_and_idle_control_stays() {
             .expect("opening capture plan prepares");
         let probe = plan
             .selectors
-            .opening_input_probe()
+            .input_probe()
             .expect("opening selectors validate");
-        assert_eq!(probe, enable_probe.then_some(OpeningInputProbe::Up));
+        assert_eq!(probe, enable_probe.then_some(InputProbe::OpeningUp));
         let mut stepper = HarnessStepper::new(plan.selectors.clone(), plan.schedule.clone());
         let mut app = build_non_gpu_capture_app(&plan, &stepper);
         let receipt = run_plan_loop(

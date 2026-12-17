@@ -852,8 +852,8 @@ fn opening_input_probe_requires_ordinary_up_at_3344_to_3352_and_tick_3360_state_
     probe_env.push(("PSIV_DEBUG_OPENING_INPUT", "up"));
     let probe_selectors = selectors_from(&probe_env, &[]);
     assert_eq!(
-        probe_selectors.opening_input_probe(),
-        Ok(Some(psiv_frame::harness::OpeningInputProbe::Up))
+        probe_selectors.input_probe(),
+        Ok(Some(psiv_frame::harness::InputProbe::OpeningUp))
     );
     // A disconnected host must not be rescued by a second Up injection
     // inside the harness. A missing input is visible in both pad and hooks.
@@ -871,7 +871,7 @@ fn opening_input_probe_requires_ordinary_up_at_3344_to_3352_and_tick_3360_state_
     );
 
     let (assets, mut session, mut presenter) = sandbox_host(&probe_selectors, None);
-    let probe = probe_selectors.opening_input_probe().unwrap().unwrap();
+    let probe = probe_selectors.input_probe().unwrap().unwrap();
     let mut stepper = HarnessStepper::new(probe_selectors, ShotSchedule::Unset);
     let mut host_pad = Pad::NEUTRAL;
     for tick in 1..=3359 {
@@ -903,7 +903,7 @@ fn opening_input_probe_requires_ordinary_up_at_3344_to_3352_and_tick_3360_state_
     // Negative control: the same startup without the opt-in probe stays
     // neutral through the probe window and tick 3360, so the cell does not move.
     let control_selectors = selectors_from(&base_env, &[]);
-    assert_eq!(control_selectors.opening_input_probe(), Ok(None));
+    assert_eq!(control_selectors.input_probe(), Ok(None));
     let (assets, mut session, mut presenter) = sandbox_host(&control_selectors, None);
     let mut stepper = HarnessStepper::new(control_selectors, ShotSchedule::Unset);
     for tick in 1..=3359 {
@@ -929,7 +929,7 @@ fn opening_input_probe_reports_up_left_held_at_release_tick_3352() {
         &[],
     );
     let probe = selectors
-        .opening_input_probe()
+        .input_probe()
         .expect("valid opening selectors")
         .expect("probe enabled");
     let (assets, mut session, mut presenter) = sandbox_host(&selectors, None);

@@ -21,7 +21,7 @@ impl Field {
         let edge = self
             .harness
             .selectors()
-            .opening_input_probe()
+            .input_probe()
             .ok()
             .flatten()
             .and_then(|probe| probe.edge_at(self.presenter.borrow().tick().saturating_add(1)));
@@ -67,8 +67,8 @@ impl Field {
     }
 
     /// Applies one tick's hook logs and effects. Returns `true` after requesting
-    /// a non-zero exit on a hook error while the opening input probe is active,
-    /// so stepping stops before any later tick can write captures or state.
+    /// a non-zero exit on a hook error while a host input probe is active, so
+    /// stepping stops before any later tick can write captures or state.
     fn apply_hook_outcome(&mut self, hooks: HookOutcome) -> bool {
         for line in &hooks.logs {
             godot_print!("{line}");
@@ -80,7 +80,7 @@ impl Field {
             && self
                 .harness
                 .selectors()
-                .opening_input_probe()
+                .input_probe()
                 .ok()
                 .flatten()
                 .is_some()

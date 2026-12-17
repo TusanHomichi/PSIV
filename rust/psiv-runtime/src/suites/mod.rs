@@ -37,6 +37,7 @@ mod data_scenes_modding;
 mod dezo_dismounts;
 mod dialogue_choice;
 mod dialogue_resume;
+mod dialogue_schedule;
 mod dorin_dialogue;
 mod encounters;
 mod enemy_dispatch_census;

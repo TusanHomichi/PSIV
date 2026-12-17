@@ -41,11 +41,11 @@ fn action_for(button: Button) -> &'static str {
 /// (`Pad::field_input`, in the cartridge's own order), reads the menus' presses
 /// as edges and hands the byte to the dialogue runner, whose presses are its
 /// own edges.
-pub(crate) fn read_pad(opening_edge: Option<(Button, bool)>) -> Pad {
+pub(crate) fn read_pad(probe_edge: Option<(Button, bool)>) -> Pad {
     let mut input = Input::singleton();
-    // Exercise the same Godot action as the original opening driver. The
-    // pad below is the only input the harness receives.
-    if let Some((button, pressed)) = opening_edge {
+    // Exercise the same Godot actions as the probes. The pad below is the
+    // only input the harness receives.
+    if let Some((button, pressed)) = probe_edge {
         let action = action_for(button);
         if pressed {
             input.action_press(action);

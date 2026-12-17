@@ -3,7 +3,7 @@
 //! When an automated verifier or screenshot harness runs (`--script`,
 //! `PSIV_DEBUG_SHOT`, `PSIV_DEBUG_SHOT_SCHEDULE`, `PSIV_DEBUG_ROUTE`,
 //! `PSIV_NATIVE_TAPE`, `PSIV_DEBUG_STATE`, `PSIV_DEBUG_TITLE_SHOT`,
-//! `PSIV_DEBUG_OPENING_INPUT`, `PSIV_DEBUG_BATTLE_RECEIPT`, `PSIV_DEBUG_TAPE`)
+//! `PSIV_DEBUG_OPENING_INPUT`, `PSIV_DEBUG_HOUSE_ANSWER`, `PSIV_DEBUG_BATTLE_RECEIPT`, `PSIV_DEBUG_TAPE`)
 //! and `PSIV_SETTINGS` is
 //! unset, settings stay ephemeral in memory with `verification_neutral = true`
 //! so existing 3x oracle captures and deterministic verification runs never
@@ -65,6 +65,7 @@ fn verification_env_active() -> bool {
         DebugVar::Route,
         DebugVar::NativeTape,
         DebugVar::OpeningInput,
+        DebugVar::HouseAnswer,
         DebugVar::State,
         DebugVar::TitleShot,
     ];

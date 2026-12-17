@@ -6,7 +6,7 @@
 //! folder; any pack that changes game data isolates its saves into
 //! `<user_data>/saves/mods/<profile>/` (keyed by the save-affecting pack ids
 //! in load order, not versions) so modded runs can never overwrite vanilla
-//! saves. Scripted runs and opening input probes must name a separate directory with
+//! saves. Scripted runs and host input probes must name a separate directory with
 //! `PSIV_SAVE_DIR` before any save access; an explicit `PSIV_SAVE_DIR` also
 //! overrides both vanilla and modded interactive paths.
 
@@ -19,7 +19,7 @@ use psiv_runtime::SaveStore;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use crate::debug_config::{DebugVar, LaunchSelectors};
+use crate::debug_config::LaunchSelectors;
 use godot::classes::Os;
 use godot::obj::Singleton;
 
@@ -46,13 +46,13 @@ impl std::fmt::Display for SaveDirError {
 
 impl std::error::Error for SaveDirError {}
 
-/// Check the opening probe before even loading settings or scanning slots.
+/// Check the input probe before even loading settings or scanning slots.
 /// Unlike a native script, the probe enters through the playable main scene.
-pub(crate) fn check_opening_directory(
+pub(crate) fn check_probe_directory(
     selectors: &LaunchSelectors,
     save_dir: Option<&OsStr>,
 ) -> Result<(), SaveDirError> {
-    require_run_directory(selectors.present(DebugVar::OpeningInput), save_dir)
+    require_run_directory(selectors.requests_input_probe(), save_dir)
 }
 
 fn require_run_directory(automated: bool, save_dir: Option<&OsStr>) -> Result<(), SaveDirError> {
@@ -337,19 +337,19 @@ mod tests {
             },
             [],
         );
-        assert!(selectors.opening_input_probe().unwrap().is_some());
+        assert!(selectors.input_probe().unwrap().is_some());
         for omitted in [None, Some(OsStr::new(""))] {
             assert_eq!(
-                check_opening_directory(&selectors, omitted),
+                check_probe_directory(&selectors, omitted),
                 Err(SaveDirError)
             );
             assert_eq!(
-                check_opening_directory(&LaunchSelectors::default(), omitted),
+                check_probe_directory(&LaunchSelectors::default(), omitted),
                 Ok(())
             );
         }
         assert_eq!(
-            check_opening_directory(&selectors, Some(OsStr::new(RUN_DIR))),
+            check_probe_directory(&selectors, Some(OsStr::new(RUN_DIR))),
             Ok(())
         );
     }

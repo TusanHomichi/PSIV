@@ -9,10 +9,7 @@
 //! [`LaunchSelectors::is_one`] matches `Some("1")`.
 
 use std::ffi::{OsStr, OsString};
-use std::fmt;
 use std::path::Path;
-
-use psiv_runtime::Button;
 
 /// Command-line prefix selecting a debug battle formation.
 pub const BATTLE_ARGUMENT: &str = "--psiv-debug-battle=";
@@ -28,12 +25,6 @@ pub const DEFAULT_SINGLE_SHOT_FRAME: u64 = 180;
 /// Default formation for `PSIV_DEBUG_BATTLE_FORMATION` (`$008A`).
 pub const DEFAULT_BATTLE_FORMATION: u16 = 0x008A;
 
-/// First shell tick of the opening input probe's ordinary Up hold (inclusive).
-pub const OPENING_UP_FIRST_TICK: u64 = 3344;
-
-/// Shell tick the opening input probe releases Up (exclusive).
-pub const OPENING_UP_RELEASE_TICK: u64 = 3352;
-
 /// A selector variable read by a native host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DebugVar {
@@ -47,6 +38,7 @@ pub enum DebugVar {
     EncounterEntry,
     Event,
     EventFrame,
+    HouseAnswer,
     Input,
     LoadSlot,
     NativeTape,
@@ -71,7 +63,7 @@ pub enum DebugVar {
 
 impl DebugVar {
     /// Every variable, in declaration order: the snapshot's index.
-    pub const ALL: [DebugVar; 30] = [
+    pub const ALL: [DebugVar; 31] = [
         DebugVar::AutocloseScene,
         DebugVar::Battle,
         DebugVar::BattleFormation,
@@ -82,6 +74,7 @@ impl DebugVar {
         DebugVar::EncounterEntry,
         DebugVar::Event,
         DebugVar::EventFrame,
+        DebugVar::HouseAnswer,
         DebugVar::Input,
         DebugVar::LoadSlot,
         DebugVar::NativeTape,
@@ -118,6 +111,7 @@ impl DebugVar {
             DebugVar::EncounterEntry => "PSIV_DEBUG_ENCOUNTER_ENTRY",
             DebugVar::Event => "PSIV_DEBUG_EVENT",
             DebugVar::EventFrame => "PSIV_DEBUG_EVENT_FRAME",
+            DebugVar::HouseAnswer => "PSIV_DEBUG_HOUSE_ANSWER",
             DebugVar::Input => "PSIV_DEBUG_INPUT",
             DebugVar::LoadSlot => "PSIV_LOAD_SLOT",
             DebugVar::NativeTape => "PSIV_NATIVE_TAPE",
@@ -196,87 +190,6 @@ impl RequestedSaveSlot<'_> {
         }
     }
 }
-
-/// Opt-in synthetic input probe for the opening's return to first control.
-///
-/// The host supplies the ordinary press and release on shell ticks
-/// 3344 and 3352. The former script's press at 3300 landed during the
-/// auto-acknowledged opening, before the field accepted movement.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OpeningInputProbe {
-    /// Hold ordinary [`Button::Up`] on shell ticks `3344..3352`.
-    Up,
-}
-
-impl OpeningInputProbe {
-    /// Button held on shell tick `tick`, if the probe window covers it.
-    #[must_use]
-    pub fn button_at(self, tick: u64) -> Option<Button> {
-        match self {
-            Self::Up => (OPENING_UP_FIRST_TICK..OPENING_UP_RELEASE_TICK)
-                .contains(&tick)
-                .then_some(Button::Up),
-        }
-    }
-
-    /// One host input change (button, pressed) before this simulation tick.
-    /// The host must sample its normal input path after delivering the edge.
-    #[must_use]
-    pub fn edge_at(self, tick: u64) -> Option<(Button, bool)> {
-        let before = self.button_at(tick.saturating_sub(1));
-        match (before, self.button_at(tick)) {
-            (None, Some(button)) => Some((button, true)),
-            (Some(button), None) => Some((button, false)),
-            _ => None,
-        }
-    }
-}
-
-/// Why the opt-in opening input probe was refused under the current selectors.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum OpeningInputConflict {
-    /// `PSIV_DEBUG_OPENING_INPUT` held a value other than `1` or `up`.
-    InvalidValue(String),
-    /// A startup selector bypasses or replaces the retail title/opening.
-    Startup,
-    /// `PSIV_DEBUG_TITLE_AUTOSTART=1` is required so the title reaches START.
-    TitleAutostartRequired,
-    /// `PSIV_DEBUG_AUTOCLOSE_SCENE=1` is required so the opening reaches first control.
-    DialogueAutocloseRequired,
-    /// `PSIV_DEBUG_RETAIL_PACE=1` injects its own synthetic Speak edges.
-    RetailPace,
-}
-
-impl fmt::Display for OpeningInputConflict {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidValue(value) => write!(
-                formatter,
-                "PSIV_DEBUG_OPENING_INPUT must be `1` or `up`, got {value:?}"
-            ),
-            Self::Startup => write!(
-                formatter,
-                "opening input probe needs the retail title/opening path without a save slot, fixture, or title-bypassing capture selector"
-            ),
-            Self::TitleAutostartRequired => {
-                write!(
-                    formatter,
-                    "PSIV_DEBUG_OPENING_INPUT requires PSIV_DEBUG_TITLE_AUTOSTART=1"
-                )
-            }
-            Self::DialogueAutocloseRequired => write!(
-                formatter,
-                "PSIV_DEBUG_OPENING_INPUT requires PSIV_DEBUG_AUTOCLOSE_SCENE=1"
-            ),
-            Self::RetailPace => write!(
-                formatter,
-                "PSIV_DEBUG_OPENING_INPUT conflicts with PSIV_DEBUG_RETAIL_PACE=1"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for OpeningInputConflict {}
 
 /// Snapshot of launch selectors and arguments supplied to a host.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -426,54 +339,6 @@ impl LaunchSelectors {
         self.is_one(DebugVar::TitleAutostart)
     }
 
-    /// Resolves the opt-in opening input probe and validates its launch context.
-    ///
-    /// `PSIV_NATIVE_TAPE=1` clears the probe selector with the other debug
-    /// commands in [`Self::from_lookup`], so it answers `Ok(None)`. Otherwise
-    /// `1` or `up` selects [`OpeningInputProbe::Up`], which requires the retail
-    /// autostarted title and unseen scene-dialogue autoclose, and conflicts
-    /// with bypassed/fixture startup selectors and retail pace.
-    ///
-    /// # Errors
-    ///
-    /// Returns the typed [`OpeningInputConflict`] when the selector is invalid
-    /// or conflicts with the rest of the launch configuration.
-    pub fn opening_input_probe(&self) -> Result<Option<OpeningInputProbe>, OpeningInputConflict> {
-        if !self.present(DebugVar::OpeningInput) {
-            return Ok(None);
-        }
-        let Some(value) = self.value(DebugVar::OpeningInput) else {
-            let raw = self
-                .raw_os(DebugVar::OpeningInput)
-                .map(|value| value.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            return Err(OpeningInputConflict::InvalidValue(raw));
-        };
-        let probe = match value {
-            "1" | "up" => OpeningInputProbe::Up,
-            other => {
-                return Err(OpeningInputConflict::InvalidValue(other.to_owned()));
-            }
-        };
-        if self.present(DebugVar::LoadSlot)
-            || self.load_slot_argument().is_some()
-            || self.present(DebugVar::VehicleIndex)
-            || self.title_bypassed()
-        {
-            return Err(OpeningInputConflict::Startup);
-        }
-        if !self.title_autostart() {
-            return Err(OpeningInputConflict::TitleAutostartRequired);
-        }
-        if self.retail_pace_enabled() {
-            return Err(OpeningInputConflict::RetailPace);
-        }
-        if !self.scene_dialogue_autoclose() {
-            return Err(OpeningInputConflict::DialogueAutocloseRequired);
-        }
-        Ok(Some(probe))
-    }
-
     /// Whether both `PSIV_DEBUG_AUTOCLOSE_SCENE=1` and `PSIV_DEBUG_RETAIL_PACE=1`
     /// are enabled (ordinary retail-cadence `Speak` presses instead of unseen autoclose).
     #[must_use]
@@ -574,9 +439,9 @@ pub fn parse_event_frame(value: Option<&str>) -> Option<u64> {
 mod tests {
     use std::ffi::OsString;
 
-    use super::{
-        DebugVar, LaunchSelectors, OPENING_UP_FIRST_TICK, OPENING_UP_RELEASE_TICK,
-        OpeningInputConflict, OpeningInputProbe, parse_event_frame, parse_hex_u16,
+    use super::{DebugVar, LaunchSelectors, parse_event_frame, parse_hex_u16};
+    use crate::harness::{
+        InputProbe, InputProbeError, OPENING_UP_FIRST_TICK, OPENING_UP_RELEASE_TICK,
     };
     use psiv_runtime::Button;
 
@@ -711,13 +576,13 @@ mod tests {
                 ("PSIV_DEBUG_SCENE_TICKS", "1"),
             ]);
             assert_eq!(
-                selectors.opening_input_probe(),
-                Ok(Some(OpeningInputProbe::Up)),
+                selectors.input_probe(),
+                Ok(Some(InputProbe::OpeningUp)),
                 "{value}"
             );
         }
 
-        let probe = OpeningInputProbe::Up;
+        let probe = InputProbe::OpeningUp;
         assert_eq!(probe.button_at(OPENING_UP_FIRST_TICK - 1), None);
         assert_eq!(probe.button_at(OPENING_UP_FIRST_TICK), Some(Button::Up));
         assert_eq!(
@@ -733,12 +598,12 @@ mod tests {
             [(3344, (Button::Up, true)), (3352, (Button::Up, false))]
         );
 
-        assert_eq!(LaunchSelectors::default().opening_input_probe(), Ok(None));
+        assert_eq!(LaunchSelectors::default().input_probe(), Ok(None));
         for bad in ["", "0", "yes", "Up", "down"] {
             let selectors = lookup(&[("PSIV_DEBUG_OPENING_INPUT", bad)]);
             assert_eq!(
-                selectors.opening_input_probe(),
-                Err(OpeningInputConflict::InvalidValue(bad.to_owned())),
+                selectors.input_probe(),
+                Err(InputProbeError::InvalidValue(bad.to_owned())),
                 "{bad:?}"
             );
         }
@@ -753,16 +618,16 @@ mod tests {
                 ("PSIV_DEBUG_OPENING_INPUT", "1"),
                 ("PSIV_DEBUG_AUTOCLOSE_SCENE", "1"),
             ])
-            .opening_input_probe(),
-            Err(OpeningInputConflict::TitleAutostartRequired)
+            .input_probe(),
+            Err(InputProbeError::TitleAutostartRequired)
         );
         assert_eq!(
             lookup(&[
                 ("PSIV_DEBUG_OPENING_INPUT", "1"),
                 ("PSIV_DEBUG_TITLE_AUTOSTART", "1"),
             ])
-            .opening_input_probe(),
-            Err(OpeningInputConflict::DialogueAutocloseRequired)
+            .input_probe(),
+            Err(InputProbeError::DialogueAutocloseRequired)
         );
         assert_eq!(
             lookup(&[
@@ -771,8 +636,8 @@ mod tests {
                 ("PSIV_DEBUG_AUTOCLOSE_SCENE", "1"),
                 ("PSIV_DEBUG_RETAIL_PACE", "1"),
             ])
-            .opening_input_probe(),
-            Err(OpeningInputConflict::RetailPace)
+            .input_probe(),
+            Err(InputProbeError::RetailPace)
         );
         assert_eq!(
             lookup(&[
@@ -781,8 +646,8 @@ mod tests {
                 ("PSIV_DEBUG_AUTOCLOSE_SCENE", "1"),
                 ("PSIV_DEBUG_SHOT", "/r/opening.png"),
             ])
-            .opening_input_probe(),
-            Err(OpeningInputConflict::Startup),
+            .input_probe(),
+            Err(InputProbeError::Startup),
             "PSIV_DEBUG_SHOT without PSIV_DEBUG_TITLE_SHOT bypasses the title"
         );
         for conflict in [
@@ -798,8 +663,8 @@ mod tests {
             env.push(("PSIV_DEBUG_TITLE_SHOT", "1"));
             env.push(conflict);
             assert_eq!(
-                lookup(&env).opening_input_probe(),
-                Err(OpeningInputConflict::Startup),
+                lookup(&env).input_probe(),
+                Err(InputProbeError::Startup),
                 "{conflict:?}"
             );
         }
@@ -817,7 +682,7 @@ mod tests {
         assert!(tape.present(DebugVar::NativeTape));
         assert!(!tape.present(DebugVar::OpeningInput));
         assert_eq!(
-            tape.opening_input_probe(),
+            tape.input_probe(),
             Ok(None),
             "the native tape owns input and clears the opening probe"
         );

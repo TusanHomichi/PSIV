@@ -11,7 +11,7 @@
 //!   tick-preserving TELEPIPE lead-in, and `Shop`) and `PSIV_DEBUG_EVENT` at
 //!   `PSIV_DEBUG_EVENT_FRAME` (`>= 30`);
 //! - ordinary `Title` / [`BattleDriver`] stepping with [`RetailPace`], the
-//!   host-delivered opening input probe (`PSIV_DEBUG_OPENING_INPUT`),
+//!   host-delivered opening and house dialogue input probes,
 //!   and [`DebugCampReceiptPin::tape_22`]
 //!   derivation.
 
@@ -410,21 +410,37 @@ impl HarnessStepper {
             );
             // Only observe the probe here. Synthesizing the missing press
             // would make a disconnected host input path pass verification.
-            if let Ok(Some(probe)) = self.selectors.opening_input_probe() {
+            if let Ok(Some(probe)) = self.selectors.input_probe() {
                 let missing = probe
                     .button_at(tick)
                     .is_some_and(|button| !host_pad.held(button));
                 let stuck = probe
                     .edge_at(tick)
                     .is_some_and(|(button, down)| !down && host_pad.held(button));
+                let name = if probe == super::InputProbe::OpeningUp {
+                    "opening"
+                } else {
+                    "house"
+                };
                 if missing {
                     hooks
                         .errors
-                        .push(format!("host missed opening input at tick {tick}"));
+                        .push(format!("host missed {name} input at tick {tick}"));
                 } else if stuck {
                     hooks
                         .errors
-                        .push(format!("host left opening input stuck at tick {tick}"));
+                        .push(format!("host left {name} input stuck at tick {tick}"));
+                }
+                if let Some(cursor) = probe.expected_choice(tick)
+                    && !session
+                        .runtime()
+                        .dialogue_view()
+                        .and_then(|view| view.choice)
+                        .is_some_and(|choice| choice.ready && choice.cursor == cursor)
+                {
+                    hooks.errors.push(format!(
+                        "expected ready house choice {cursor} before tick {tick}"
+                    ));
                 }
             }
             let pad = self.resolve_pad(session, host_pad, reset_if_closed);

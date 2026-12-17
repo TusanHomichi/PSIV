@@ -44,6 +44,28 @@ pub enum ShotSchedule {
 }
 
 impl ShotSchedule {
+    /// Check that a house probe will see the prompt, selected cursor and
+    /// answer. These are pre-step labels for the original deferred shots.
+    /// Later pairs can follow the scene through the recovery and fade-in.
+    ///
+    /// # Errors
+    ///
+    /// Rejects missing or unexpected frames and shots without paired state.
+    pub fn check_input_schedule(&self, selectors: &LaunchSelectors) -> Result<(), String> {
+        if selectors.present(DebugVar::HouseAnswer)
+            && !self.as_slice().is_some_and(|entries| {
+                entries.iter().take(3).map(|e| e.tick).eq([400, 480, 620])
+                    && entries.windows(2).all(|pair| pair[0].tick < pair[1].tick)
+                    && entries.iter().all(|e| e.state.is_some())
+            })
+        {
+            return Err(
+                "house answer requires paired shots and states at ticks 400, 480 and 620".into(),
+            );
+        }
+        Ok(())
+    }
+
     /// Resolves `PSIV_DEBUG_SHOT_SCHEDULE` using an explicit file reader.
     #[must_use]
     pub fn from_selector(

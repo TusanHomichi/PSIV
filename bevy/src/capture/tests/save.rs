@@ -396,3 +396,44 @@ fn edits_after_boot_prevent_receipt_publication() {
         assert!(!f.receipt.exists());
     }
 }
+
+#[test]
+fn house_input_checks_every_capture_before_staging_the_source() {
+    let mut f = Fixture::new(1);
+    for (name, value) in [
+        ("PSIV_DEBUG_HOUSE_ANSWER", "yes"),
+        ("PSIV_DEBUG_EVENT", "3B"),
+        ("PSIV_DEBUG_RETAIL_PACE", "1"),
+        ("PSIV_DEBUG_AUTOCLOSE_SCENE", "1"),
+    ] {
+        f.env.insert(name.into(), value.into());
+    }
+    let err = CapturePlan::prepare(&f.receipt, env_lookup_from(&f.env)).unwrap_err();
+    assert!(err.contains("400, 480 and 620"), "{err}");
+    f.assert_empty();
+
+    f.schedule = serde_json::to_vec(&[400, 480, 620].map(|tick| {
+        json!({
+            "tick":tick,"shot":f.output.join(format!("{tick}.png")),
+            "state":f.output.join(format!("{tick}.json")),
+        })
+    }))
+    .unwrap();
+    fs::write(f.output.join("schedule.json"), &f.schedule).unwrap();
+    for answer in ["yes", "no", "cancel"] {
+        f.env
+            .insert("PSIV_DEBUG_HOUSE_ANSWER".into(), answer.into());
+        let (plan, _) = f.plan();
+        assert_eq!(plan.entries.len(), 3);
+        assert!(plan.seed.is_some());
+    }
+    f.refuse("PSIV_DEBUG_RETAIL_PACE", "0");
+    f.refuse("PSIV_DEBUG_HOUSE_ANSWER", "later");
+    f.refuse("PSIV_DEBUG_OPENING_INPUT", "up");
+    let mut no_save = f.env.clone();
+    no_save.remove(SOURCE_ENV);
+    assert!(CapturePlan::prepare(&f.receipt, env_lookup_from(&no_save)).is_err());
+    f.assert_empty();
+    f.assert_inputs();
+    assert_eq!(fs::read_dir(&f.output).unwrap().count(), 2);
+}
