@@ -9,6 +9,8 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use crate::certification::bevy::CaptureBackendKind;
+
 use super::verdict::FlashAttackCase;
 use super::{DEFAULT_CASE_TIMEOUT_SECS, DEFAULT_CASES};
 
@@ -16,9 +18,11 @@ use super::{DEFAULT_CASE_TIMEOUT_SECS, DEFAULT_CASES};
 pub const FLASH_ATTACK_USAGE: &str = "\
 usage: psiv-native-verify flash-attack [OPTIONS]
 
-Run the flash-only enemy attack check natively through headless Godot.
+Run the flash-only enemy attack check natively through headless Godot or Bevy.
 
 Options:
+  --backend NAME            godot (default) or bevy (prebuilt psiv-bevy-preview host)
+  --bevy-host PATH          psiv-bevy-preview for --backend bevy (or PSIV_BEVY_HOST)
   --no-build                skip `cargo build -p psiv-godot -p psiv-native-verify`
   --case NAME=FORMATION     run this formation (hex) instead of the default cases (repeatable)
   --case-timeout SECS       wall-clock timeout in seconds per case (default: 300)
@@ -32,6 +36,8 @@ Options:
 /// Parsed arguments for running `psiv-native-verify flash-attack`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlashAttackArgs {
+    pub backend: CaptureBackendKind,
+    pub bevy_host: Option<PathBuf>,
     pub no_build: bool,
     pub cases: Vec<FlashAttackCase>,
     pub case_timeout_secs: u64,
@@ -47,6 +53,8 @@ pub struct FlashAttackArgs {
 impl Default for FlashAttackArgs {
     fn default() -> Self {
         Self {
+            backend: CaptureBackendKind::Godot,
+            bevy_host: None,
             no_build: false,
             cases: Vec::new(),
             case_timeout_secs: DEFAULT_CASE_TIMEOUT_SECS,
@@ -74,12 +82,30 @@ impl FlashAttackArgs {
         }
     }
 
-    /// Validate pure argument invariants (positive timeout, valid & unique case names).
+    /// Validate pure argument invariants (backend combinations, positive timeout, valid & unique case names).
     pub fn validate_options(&self) -> Result<(), String> {
+        let effective = self.effective_cases();
+        match self.backend {
+            CaptureBackendKind::Godot if self.bevy_host.is_some() => {
+                return Err("--bevy-host requires --backend bevy".into());
+            }
+            CaptureBackendKind::Bevy => {
+                for (flag, present) in [
+                    ("--cargo-bin", self.cargo_bin.is_some()),
+                    ("--exit-leaks-bin", self.exit_leaks_bin.is_some()),
+                ] {
+                    if present {
+                        return Err(format!("{flag} is incompatible with --backend bevy"));
+                    }
+                }
+                validate_bevy_cases(&effective)?;
+            }
+            CaptureBackendKind::Godot => {}
+        }
         if self.case_timeout_secs == 0 {
             return Err("--case-timeout must be positive".to_owned());
         }
-        validate_cases(&self.effective_cases())
+        validate_cases(&effective)
     }
 
     /// Absolutize all caller-supplied paths relative to the current working
@@ -87,6 +113,7 @@ impl FlashAttackArgs {
     /// to `root`).
     pub fn absolutize(&self) -> Result<Self, String> {
         let mut out = self.clone();
+        out.bevy_host = absolutize_opt(self.bevy_host.as_deref())?;
         out.root = absolutize_opt(self.root.as_deref())?;
         out.receipt_dir = absolutize_opt(self.receipt_dir.as_deref())?;
         out.gate_bin = absolutize_opt(self.gate_bin.as_deref())?;
@@ -108,6 +135,10 @@ impl FlashAttackArgs {
             OsString::from("--case-timeout"),
             OsString::from(self.case_timeout_secs.to_string()),
         ];
+        if self.backend == CaptureBackendKind::Bevy {
+            out.push(OsString::from("--backend=bevy"));
+            push_opt_path(&mut out, "--bevy-host", self.bevy_host.as_deref());
+        }
         for case in &self.cases {
             out.push(OsString::from("--case"));
             out.push(OsString::from(format!(
@@ -157,6 +188,21 @@ pub(super) fn validate_cases(cases: &[FlashAttackCase]) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn validate_bevy_cases(cases: &[FlashAttackCase]) -> Result<(), String> {
+    for case in cases {
+        if matches!(
+            case.name.as_str(),
+            "receipt.json" | crate::certification::bevy::ReceiptClaim::MARKER
+        ) {
+            return Err(format!(
+                "reserved case name {:?} is not allowed with --backend bevy",
+                case.name
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Parse one `--case NAME=FORMATION` value where `FORMATION` is hexadecimal
 /// with an optional `0x` / `0X` prefix (matching `tools/verify_native_flash_attack.py`).
 pub fn parse_case(text: &str) -> Result<FlashAttackCase, String> {
@@ -184,6 +230,7 @@ pub fn parse_case(text: &str) -> Result<FlashAttackCase, String> {
 /// Handling `-h` / `--help` never invokes `godot`, `psiv-gate`, or `cargo`.
 pub fn parse_flash_attack_args(args: &[String]) -> Result<FlashAttackAction, String> {
     let mut parsed = FlashAttackArgs::default();
+    let mut backend = None;
     let mut case_timeout_set = false;
     let mut index = 0;
     while index < args.len() {
@@ -199,6 +246,11 @@ pub fn parse_flash_attack_args(args: &[String]) -> Result<FlashAttackAction, Str
             None => (arg.as_str(), None),
         };
         match flag {
+            "--backend" => {
+                let name = take_str_once(args, &mut index, flag, inline, backend.is_some())?;
+                backend = Some(CaptureBackendKind::parse(name)?);
+            }
+            "--bevy-host" => take_path(args, &mut index, flag, inline, &mut parsed.bevy_host)?,
             "--no-build" => {
                 reject_inline(flag, inline)?;
                 parsed.no_build = true;
@@ -234,6 +286,9 @@ pub fn parse_flash_attack_args(args: &[String]) -> Result<FlashAttackAction, Str
         index += 1;
     }
 
+    if let Some(kind) = backend {
+        parsed.backend = kind;
+    }
     parsed.validate_options()?;
     Ok(FlashAttackAction::Run(Box::new(parsed)))
 }

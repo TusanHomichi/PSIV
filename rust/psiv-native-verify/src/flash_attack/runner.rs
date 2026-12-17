@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use crate::certification::bevy::CaptureBackendKind;
 use crate::certification::orchestrate::{RunRootGuard, reap_descendants};
 use crate::certification::provenance::{GitProvenance, publish_cancellable};
 use crate::certification::runner::{ExitLeakBackend, round_tenths, scan_exit_leaks_cancellable};
@@ -283,8 +284,10 @@ where
                 case: case.name.clone(),
                 formation: case.formation_hex(),
                 godot_exit: None,
+                host_exit: None,
                 seconds: 0.0,
                 flash_attacks: 0,
+                captures_sha256: None,
                 pass: false,
                 failures: vec![failure],
             };
@@ -365,8 +368,10 @@ where
             case: case.name.clone(),
             formation: case.formation_hex(),
             godot_exit: Some(exit_code),
+            host_exit: None,
             seconds: round_tenths(exec.elapsed),
             flash_attacks: flashes,
+            captures_sha256: None,
             pass: case_interrupted.is_none() && failures.is_empty(),
             failures,
         };
@@ -395,10 +400,12 @@ where
     }
 
     let mut receipt = FlashAttackReceipt {
+        backend: CaptureBackendKind::Godot,
         git: provenance,
         attacks: config.attacks,
         interrupted,
-        run_root: run_root.record.clone(),
+        run_root: Some(run_root.record.clone()),
+        bevy: None,
         cases: results,
     };
     let receipt_path = publish_cancellable(

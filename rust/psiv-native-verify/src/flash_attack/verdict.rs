@@ -9,6 +9,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::certification::bevy::CaptureBackendKind;
 use crate::certification::provenance::{GitProvenance, display_path, utc_stamp, write_json_atomic};
 use crate::native_rss::json_int_or_whole_float as json_whole_i64;
 use crate::run_root::RunRootRecord;
@@ -500,10 +501,16 @@ pub fn default_receipt_dir(root: &Path, provenance: &GitProvenance, when: System
 pub struct CaseVerdict {
     pub case: String,
     pub formation: String,
-    /// Absent if the case was refused before launch.
+    /// Absent if the case was refused before launch or executed on Bevy.
     pub godot_exit: Option<i32>,
+    /// Exit code from `psiv-bevy-preview flash-attack`, absent on Godot runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_exit: Option<i32>,
     pub seconds: f64,
     pub flash_attacks: usize,
+    /// SHA-256 digests of verified PNG capture files on Bevy runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captures_sha256: Option<BTreeMap<String, String>>,
     pub failures: Vec<String>,
     pub pass: bool,
 }
@@ -511,10 +518,12 @@ pub struct CaseVerdict {
 /// Complete receipt serialized to `<receipt_dir>/receipt.json`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FlashAttackReceipt {
+    pub backend: CaptureBackendKind,
     pub git: GitProvenance,
     pub attacks: usize,
     pub interrupted: Option<String>,
-    pub run_root: RunRootRecord,
+    pub run_root: Option<RunRootRecord>,
+    pub bevy: Option<Value>,
     pub cases: Vec<CaseVerdict>,
 }
 
@@ -537,8 +546,9 @@ impl FlashAttackReceipt {
         self.cases.iter().filter(|case| case.pass).count()
     }
 
-    /// Encode to the exact JSON object shape emitted by `tools/verify_native_flash_attack.py`
-    /// (adding `interrupted` only when the run was stopped by a signal/cancellation).
+    /// Encode to the JSON object shape emitted by `tools/verify_native_flash_attack.py`
+    /// for Godot (adding `interrupted` only on signal/cancellation), or the Bevy
+    /// extension with `backend: "bevy"`, `bevy` provenance, and omitted `run_root`.
     pub fn to_json(&self) -> Result<Value, String> {
         for case in &self.cases {
             if !case.seconds.is_finite() || case.seconds < 0.0 {
@@ -548,7 +558,38 @@ impl FlashAttackReceipt {
                 ));
             }
         }
+        match self.backend {
+            CaptureBackendKind::Godot => {
+                if self.run_root.is_none() {
+                    return Err(
+                        "godot flash-attack receipt requires run_root provenance".to_owned()
+                    );
+                }
+                if self.bevy.is_some() {
+                    return Err(
+                        "godot flash-attack receipt must not carry bevy provenance".to_owned()
+                    );
+                }
+            }
+            CaptureBackendKind::Bevy => {
+                if self.bevy.is_none() {
+                    return Err("bevy flash-attack receipt requires bevy provenance".to_owned());
+                }
+                if self.run_root.is_some() {
+                    return Err(
+                        "bevy flash-attack receipt must not carry godot run_root provenance"
+                            .to_owned(),
+                    );
+                }
+            }
+        }
         let mut object = Map::new();
+        if self.backend == CaptureBackendKind::Bevy {
+            object.insert(
+                "backend".into(),
+                Value::String(self.backend.as_str().to_owned()),
+            );
+        }
         object.insert(
             "candidate_sha".into(),
             self.git
@@ -582,11 +623,15 @@ impl FlashAttackReceipt {
         if let Some(reason) = &self.interrupted {
             object.insert("interrupted".into(), Value::String(reason.clone()));
         }
-        let run_root_json = self
-            .run_root
-            .to_json()
-            .map_err(|error| format!("cannot encode run_root record: {error}"))?;
-        object.insert("run_root".into(), run_root_json);
+        if let Some(run_root) = &self.run_root {
+            let run_root_json = run_root
+                .to_json()
+                .map_err(|error| format!("cannot encode run_root record: {error}"))?;
+            object.insert("run_root".into(), run_root_json);
+        }
+        if let Some(bevy) = &self.bevy {
+            object.insert("bevy".into(), bevy.clone());
+        }
         let cases_json = serde_json::to_value(&self.cases)
             .map_err(|error| format!("cannot encode cases: {error}"))?;
         object.insert("cases".into(), cases_json);

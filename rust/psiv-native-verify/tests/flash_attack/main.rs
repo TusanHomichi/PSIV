@@ -15,6 +15,7 @@ mod replay;
 #[path = "../run_root_common/mod.rs"]
 mod run_root_common;
 
+mod bevy;
 mod command_and_controls;
 mod fake_godot;
 #[cfg(target_os = "linux")]
@@ -362,6 +363,11 @@ pub(crate) fn wait_for_pid_gone(pid: u32, limit: Duration) -> bool {
 #[test]
 fn fake_godot_helper() {
     fake_godot::run_fake_godot_helper_if_requested();
+}
+
+#[test]
+fn fake_bevy_helper() {
+    bevy::run_fake_bevy_helper_if_requested();
 }
 
 #[cfg(target_os = "linux")]

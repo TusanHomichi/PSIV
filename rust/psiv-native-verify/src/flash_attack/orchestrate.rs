@@ -6,6 +6,7 @@
 //! `PR_SET_PDEATHSIG`-armed process execution, and summary output matching
 //! `tools/verify_native_flash_attack.py`.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -15,14 +16,16 @@ use crate::certification::admission::{
     require_executable_path, resolve_gate_admission, resolve_repo_root, resolve_tool,
     run_admitted_extension_build, run_admitted_godot_handoff, verifier_path,
 };
+use crate::certification::bevy::{self, CaptureBackendKind};
 use crate::certification::orchestrate::{
     HandoffMode, capture_environment, format_stop_signal, install_supervision, reap_descendants,
     signal_exit_code, stopped_signal,
 };
 use crate::certification::provenance::collect_git_provenance;
 use crate::certification::runner::ExitLeakBackend;
-use crate::godot::{GodotEnv, VERSION_FILE, resolve};
+use crate::godot::{GodotEnv, GodotExecutable, VERSION_FILE, resolve};
 
+use super::bevy::{BevyFlashConfig, run_bevy_flash_attack_cases};
 use super::cli::{FLASH_ATTACK_USAGE, FlashAttackAction, FlashAttackArgs, parse_flash_attack_args};
 use super::runner::{FlashAttackError, FlashAttackRunConfig, run_flash_attack_cases};
 use super::verdict::{
@@ -38,6 +41,11 @@ const EXIT_REFUSED: u8 = 2;
 const EXIT_INTERRUPTED: u8 = 130;
 
 const BUILD_PACKAGES: &[&str] = &["psiv-godot", "psiv-native-verify"];
+
+enum FlashHost {
+    Godot(GodotExecutable),
+    Bevy { program: PathBuf, pack: PathBuf },
+}
 
 fn refuse(message: &str) -> u8 {
     let mut err = crate::output::stderr();
@@ -56,14 +64,32 @@ fn validate_exit_leaks_backend(args: &FlashAttackArgs) -> Result<ExitLeakBackend
     }
 }
 
-fn preflight_inputs(args: &FlashAttackArgs, root: &Path) -> Result<(), String> {
+fn resolve_host(
+    args: &FlashAttackArgs,
+    root: &Path,
+    env: &BTreeMap<String, String>,
+) -> Result<FlashHost, String> {
     args.validate_options()?;
-    let _ = read_regular_driver(&root.join(DRIVER_RELATIVE_PATH))?;
     let _ = load_receipt_enemy_ids(&root.join(RECEIPTS_RELATIVE_PATH))?;
     if let Some(receipt_dir) = args.receipt_dir.as_deref() {
         validate_receipt_dir_available(receipt_dir)?;
     }
-    Ok(())
+    match args.backend {
+        CaptureBackendKind::Godot => {
+            let _ = read_regular_driver(&root.join(DRIVER_RELATIVE_PATH))?;
+            resolve(&GodotEnv::from_process(), &root.join(VERSION_FILE))
+                .map(FlashHost::Godot)
+                .map_err(|error| error.to_string())
+        }
+        CaptureBackendKind::Bevy => {
+            let program = bevy::resolve_bevy_host(args.bevy_host.as_deref(), env)?;
+            let pack = bevy::resolve_runtime_pack(root)?;
+            if let Some(dir) = &args.receipt_dir {
+                bevy::check_destination(dir, &pack).map_err(|error| error.to_string())?;
+            }
+            Ok(FlashHost::Bevy { program, pack })
+        }
+    }
 }
 
 fn run_outer(args: &FlashAttackArgs, handoff: HandoffMode) -> u8 {
@@ -88,16 +114,21 @@ fn run_outer(args: &FlashAttackArgs, handoff: HandoffMode) -> u8 {
         Err(error) => return refuse(&error),
     };
 
-    // Preflight arguments, inputs, Godot, and tool overrides before running any
+    // Preflight arguments, inputs, host, and tool overrides before running any
     // build or acquiring any heavy-lock slot so refusals exit 2 cleanly.
-    if let Err(error) = preflight_inputs(&args, &root) {
-        return refuse(&error);
+    let mut extra_env = Vec::new();
+    let mut resolved_pack = None;
+    match resolve_host(&args, &root, &env) {
+        Ok(FlashHost::Godot(godot)) => extra_env.push((
+            crate::godot::ENV.to_owned(),
+            godot.path().as_os_str().to_owned(),
+        )),
+        Ok(FlashHost::Bevy { program, pack }) => {
+            args.bevy_host = Some(program);
+            resolved_pack = Some(pack);
+        }
+        Err(error) => return refuse(&error),
     }
-    let godot_env = GodotEnv::from_process();
-    let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
-        Ok(godot) => godot,
-        Err(error) => return refuse(&error.to_string()),
-    };
     if let Err(error) = validate_exit_leaks_backend(&args) {
         return refuse(&error);
     }
@@ -110,7 +141,8 @@ fn run_outer(args: &FlashAttackArgs, handoff: HandoffMode) -> u8 {
     if let GateAdmission::External(path) = &gate {
         args.gate_bin = Some(path.clone());
     }
-    let cargo_bin: Option<PathBuf> = if !args.no_build {
+    let cargo_bin: Option<PathBuf> = if args.backend == CaptureBackendKind::Godot && !args.no_build
+    {
         let manifest = root.join("rust/Cargo.toml");
         if !manifest.is_file() {
             return refuse(&format!(
@@ -151,29 +183,40 @@ fn run_outer(args: &FlashAttackArgs, handoff: HandoffMode) -> u8 {
         return signal_exit_code(sig);
     }
 
-    let destination = match ReceiptDirectory::select(&mut args.receipt_dir, || {
-        default_receipt_dir(&root, &collect_git_provenance(&root), SystemTime::now())
+    let destination = match ReceiptDirectory::try_select(&mut args.receipt_dir, || {
+        let path = default_receipt_dir(&root, &collect_git_provenance(&root), SystemTime::now());
+        match args.backend {
+            CaptureBackendKind::Godot => Ok(path),
+            CaptureBackendKind::Bevy => {
+                let pack = resolved_pack.as_deref().ok_or_else(|| {
+                    "missing resolved runtime pack for Bevy default receipt".to_owned()
+                })?;
+                bevy::default_destination(&root, pack, &path)
+            }
+        }
     }) {
         Ok(destination) => destination,
         Err(error) => return refuse(&error),
     };
     let path = destination.file("receipt.json");
     let cases = args.effective_cases();
-    let worker_receipt = WorkerReceipt::new(path, |report| {
-        report["cases"].as_array().is_some_and(|rows| {
-            rows.len() == cases.len()
-                && rows.iter().zip(&cases).all(|(row, case)| {
-                    row["case"] == case.name
-                        && row["formation"] == case.formation_hex()
-                        && row["pass"] == true
-                })
-        })
+    let expected_backend = args.backend;
+    let worker_receipt = WorkerReceipt::new(path, move |report| {
+        let backend_matches = match expected_backend {
+            CaptureBackendKind::Godot => report.get("backend").is_none(),
+            CaptureBackendKind::Bevy => report["backend"] == "bevy",
+        };
+        backend_matches
+            && report["cases"].as_array().is_some_and(|rows| {
+                rows.len() == cases.len()
+                    && rows.iter().zip(&cases).all(|(row, case)| {
+                        row["case"] == case.name
+                            && row["formation"] == case.formation_hex()
+                            && row["pass"] == true
+                    })
+            })
     });
     let inner_args = args.to_internal_args(&root);
-    let extra_env = [(
-        crate::godot::ENV.to_owned(),
-        godot.path().as_os_str().to_owned(),
-    )];
     match run_admitted_godot_handoff(
         &gate,
         &self_exe,
@@ -221,15 +264,6 @@ fn run_locked_flash_attack(args: &FlashAttackArgs) -> u8 {
     {
         return stopped_signal().map_or_else(|| refuse(&error), signal_exit_code);
     }
-    let godot_env = GodotEnv::from_process();
-    let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
-        Ok(godot) => godot,
-        Err(error) => return refuse(&error.to_string()),
-    };
-    let exit_leaks = match validate_exit_leaks_backend(args) {
-        Ok(backend) => backend,
-        Err(error) => return refuse(&error),
-    };
     let self_exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(error) => return refuse(&format!("cannot resolve current executable: {error}")),
@@ -246,20 +280,53 @@ fn run_locked_flash_attack(args: &FlashAttackArgs) -> u8 {
         .unwrap_or_else(|| default_receipt_dir(&root, &provenance, SystemTime::now()));
     let cases = args.effective_cases();
 
-    let mut config = FlashAttackRunConfig::new(&root, godot)
-        .with_case_timeout(Duration::from_secs(args.case_timeout_secs))
-        .with_exit_leaks(exit_leaks)
-        .with_inherited_env(env)
-        .with_pdeathsig_self_exe(&self_exe);
-    if let Some(flag) = cancel {
-        config = config.with_cancel(flag);
-    }
-
-    let result = run_flash_attack_cases(&cases, &receipt_dir, provenance, &config, |verdict| {
-        let mut out = crate::output::stdout();
-        let _ = writeln!(out, "{}", format_case_line(verdict));
-        let _ = out.flush();
-    });
+    let result = match args.backend {
+        CaptureBackendKind::Godot => {
+            let godot = match resolve(&GodotEnv::from_process(), &root.join(VERSION_FILE)) {
+                Ok(godot) => godot,
+                Err(error) => return refuse(&error.to_string()),
+            };
+            let exit_leaks = match validate_exit_leaks_backend(args) {
+                Ok(backend) => backend,
+                Err(error) => return refuse(&error),
+            };
+            let mut config = FlashAttackRunConfig::new(&root, godot)
+                .with_case_timeout(Duration::from_secs(args.case_timeout_secs))
+                .with_exit_leaks(exit_leaks)
+                .with_inherited_env(env)
+                .with_pdeathsig_self_exe(&self_exe);
+            if let Some(flag) = cancel {
+                config = config.with_cancel(flag);
+            }
+            run_flash_attack_cases(&cases, &receipt_dir, provenance, &config, |verdict| {
+                let mut out = crate::output::stdout();
+                let _ = writeln!(out, "{}", format_case_line(verdict));
+                let _ = out.flush();
+            })
+        }
+        CaptureBackendKind::Bevy => {
+            let bevy_host = match bevy::resolve_bevy_host(args.bevy_host.as_deref(), &env) {
+                Ok(path) => path,
+                Err(error) => return refuse(&error),
+            };
+            let runtime_pack = match bevy::resolve_runtime_pack(&root) {
+                Ok(pack) => pack,
+                Err(error) => return refuse(&error),
+            };
+            let mut config = BevyFlashConfig::new(&root, bevy_host, runtime_pack)
+                .with_case_timeout(Duration::from_secs(args.case_timeout_secs))
+                .with_inherited_env(env)
+                .with_pdeathsig_self_exe(&self_exe);
+            if let Some(flag) = cancel {
+                config = config.with_cancel(flag);
+            }
+            run_bevy_flash_attack_cases(&cases, &receipt_dir, provenance, &config, |verdict| {
+                let mut out = crate::output::stdout();
+                let _ = writeln!(out, "{}", format_case_line(verdict));
+                let _ = out.flush();
+            })
+        }
+    };
     // Ensure zero Godot or detached descendants outlive this process before
     // returning control to `psiv-gate lock run`.
     reap_descendants();

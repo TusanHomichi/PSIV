@@ -128,8 +128,9 @@ at rest, and fails on an incorrect final tint, an orphan or an added node
 (#92). Each run writes `receipt.json` in a fresh directory under
 `build/flash-attack/`. Use `--no-build` with an existing extension.
 The Bevy host checks the same formations through
-`psiv-bevy-preview flash-attack` (`--formation 0x12` and `0x13`), evaluated by
-`psiv_native_verify::flash_attack::bevy_verdict`.
+`psiv-native-verify flash-attack --backend bevy --bevy-host <psiv-bevy-preview>`
+(wrapping `psiv-bevy-preview flash-attack` on `--formation 0x12` and `0x13`),
+evaluated by `psiv_native_verify::flash_attack::bevy_verdict`.
 
 ### Movement fields
 

@@ -545,13 +545,6 @@ pub(crate) struct ReceiptDirectory {
 }
 
 impl ReceiptDirectory {
-    pub(crate) fn select(
-        requested: &mut Option<PathBuf>,
-        default: impl FnOnce() -> PathBuf,
-    ) -> Result<Self, String> {
-        Self::try_select(requested, || Ok(default()))
-    }
-
     pub(crate) fn try_select(
         requested: &mut Option<PathBuf>,
         default: impl FnOnce() -> Result<PathBuf, String>,
@@ -831,12 +824,12 @@ mod tests {
     #[test]
     fn queued_default_receipts_are_distinct_even_with_an_identical_timestamp() {
         let root = psiv_testkit::scratch_dir("receipt-collision");
-        let default = || root.path().join("build/check/20260101T120000Z-8abd0123");
+        let default = || Ok(root.path().join("build/check/20260101T120000Z-8abd0123"));
         let (mut first, mut other) = (None, None);
-        let a = ReceiptDirectory::select(&mut first, default).unwrap();
-        let b = ReceiptDirectory::select(&mut other, default).unwrap();
+        let a = ReceiptDirectory::try_select(&mut first, default).unwrap();
+        let b = ReceiptDirectory::try_select(&mut other, default).unwrap();
         assert_ne!(first, other);
-        assert_eq!(a.path, default());
+        assert_eq!(a.path, default().unwrap());
         assert_eq!(first.as_ref(), Some(&a.path));
         assert_eq!(other.as_ref(), Some(&b.path));
         assert!(a.path.is_dir() && b.path.is_dir());
@@ -845,13 +838,13 @@ mod tests {
         drop(b);
         assert!(first.as_ref().unwrap().join("receipt.json").is_file());
         assert!(!other.unwrap().exists());
-        let next = ReceiptDirectory::select(&mut None, default).unwrap();
-        assert_ne!(next.path, default());
+        let next = ReceiptDirectory::try_select(&mut None, default).unwrap();
+        assert_ne!(next.path, default().unwrap());
 
         // Caller-supplied paths are neither renamed nor removed.
         let mut explicit = Some(root.path().join("empty"));
         fs::create_dir(explicit.as_ref().unwrap()).unwrap();
-        let selected = ReceiptDirectory::select(&mut explicit, || unreachable!()).unwrap();
+        let selected = ReceiptDirectory::try_select(&mut explicit, || unreachable!()).unwrap();
         assert_eq!(selected.path, explicit.clone().unwrap());
         drop(selected);
         assert!(explicit.unwrap().is_dir());

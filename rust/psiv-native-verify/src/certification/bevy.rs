@@ -14,7 +14,8 @@ pub(crate) use evidence::default_destination;
 pub use evidence::validate_bevy_host_receipt;
 pub(super) use evidence::validate_launch;
 pub(crate) use evidence::{
-    ReceiptClaim, checked_shot, native_pixels, read_host_receipt, receipt_directory,
+    ReceiptClaim, checked_labeled_shot, checked_shot, native_pixels, read_host_receipt,
+    receipt_directory,
 };
 
 use std::collections::BTreeMap;

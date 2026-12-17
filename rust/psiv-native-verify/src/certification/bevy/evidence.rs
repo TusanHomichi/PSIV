@@ -369,12 +369,21 @@ pub(crate) fn checked_shot(
     tick: u64,
     scan: Scan<'_>,
 ) -> Result<String, String> {
+    checked_labeled_shot(path, rgb_sha256, &format!("at tick {tick}"), scan)
+}
+
+pub(crate) fn checked_labeled_shot(
+    path: &Path,
+    rgb_sha256: &str,
+    subject: &str,
+    scan: Scan<'_>,
+) -> Result<String, String> {
     validate_sha256_hex(rgb_sha256)?;
     let bytes = scan.read_artifact(path, "capture shot artifact")?;
     let pixels = native_pixels(&bytes, path)?;
     if crate::sha256(&pixels) != rgb_sha256 {
         return Err(format!(
-            "capture shot RGB24 hash disagrees with receipt at tick {tick}"
+            "capture shot RGB24 hash disagrees with receipt {subject}"
         ));
     }
     scan.sha256_bytes(&bytes)
