@@ -4,6 +4,7 @@
 //! [`crate::run_root`], [`crate::godot`], [`crate::certification`], and
 //! [`crate::tape`].
 
+pub mod bevy;
 pub mod cli;
 pub mod orchestrate;
 pub mod runner;
@@ -28,6 +29,7 @@ pub const WHITE: [i64; 4] = [255, 255, 255, 255];
 /// Default wall-clock budget per case in seconds.
 pub const DEFAULT_CASE_TIMEOUT_SECS: u64 = 300;
 
+pub use bevy::{BevyFlashConfig, run_bevy_flash_attack_cases};
 pub use cli::{
     FLASH_ATTACK_USAGE, FlashAttackAction, FlashAttackArgs, parse_case, parse_flash_attack_args,
     validate_case_name,
