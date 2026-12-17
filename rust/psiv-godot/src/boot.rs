@@ -52,7 +52,7 @@ mod new_game_tests {
     #[test]
     fn continue_requested_slot_registers_mod_scenes() {
         let (scratch, _install, pack_dir, _mods_dir) =
-            crate::test_support::sandbox_with_mods("boot-slot-mod-scenes", &[]);
+            psiv_shell::test_support::sandbox_with_mods("boot-slot-mod-scenes", &[]);
         let data = GameData::load(&pack_dir).expect("sandbox pack loads");
         let store = SaveStore::new(scratch.join("saves"));
 

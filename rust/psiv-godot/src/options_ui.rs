@@ -29,15 +29,15 @@ use godot::prelude::*;
 use psiv_data::settings::{ControllerGlyphs, MONITOR_INDEX_RANGE, PlayerSettings};
 
 use crate::input_remap::active_controller_glyphs;
-use crate::options_model::{
-    AudioPreviewKind, OptionRow, OptionsTab, RowControl, RowEffect, activate_row,
-    audio_preview_for_row, reset_one, reset_tab, rows_for_tab, start_rebind,
-};
 use crate::shell_ui::{
     BlurBackdrop, DescriptionPane, LAYER_OPTIONS, OverlayBounds, PanelTransition, PromptAction,
     TEXT_CYAN, TEXT_GOLD, TEXT_MUTED, ToastTone, UiChime, apply_window_style, build_prompt_footer,
     clear_children, divider, scaled_font, style_primary_button_scaled, styled_label,
     styled_label_aligned, ui_scale_factor,
+};
+use psiv_shell::options_model::{
+    AudioPreviewKind, OptionRow, OptionsTab, RowControl, RowEffect, activate_row,
+    audio_preview_for_row, reset_one, reset_tab, rows_for_tab, start_rebind,
 };
 
 pub(crate) use nav::StickAxisState;

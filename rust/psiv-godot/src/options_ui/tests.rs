@@ -15,8 +15,8 @@ use super::rebind::{
     deadzone_threshold, stick_exceeds_deadzone, stick_magnitude,
 };
 use super::rows::{BindingButtonState, OptionsStyleCache, StyleCacheKey};
-use crate::options_model::OptionsTab;
 use crate::shell_ui::ToastTone;
+use psiv_shell::options_model::OptionsTab;
 
 #[test]
 fn nav_state_remembers_per_tab_row_wraps_clamps_and_switches_binding_slots() {

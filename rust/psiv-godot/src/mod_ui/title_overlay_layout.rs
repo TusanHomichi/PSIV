@@ -11,21 +11,14 @@ use godot::classes::{
 use godot::global::HorizontalAlignment;
 use godot::prelude::*;
 
-use crate::mod_ui::{ModListRow, ModRowStatus};
+use psiv_shell::mod_ui::{ModListRow, ModRowStatus, RowFocusKind, RowKey};
+
 use crate::shell_ui::{
     BORDER_FOCUS, BORDER_GLASS, BlurBackdrop, GLASS_SURFACE, OverlayBounds, TEXT_CYAN, TEXT_ERROR,
     TEXT_GOLD, TEXT_GREEN, TEXT_MUTED, TEXT_WHITE, apply_row_card_style, apply_window_style,
     compact_card, glass_box, scaled_border_width, scaled_font, scaled_radius, style_compact_button,
     style_primary_button_scaled, styled_label, styled_label_aligned, ui_scale_factor,
 };
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum RowFocusKind {
-    #[default]
-    Toggle,
-    MoveUp,
-    MoveDown,
-}
 
 /// Resolved responsive geometry for `TitleModsOverlay` across `640x448`..=`3840x2160`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -72,7 +65,7 @@ impl ModModalLayout {
 }
 
 pub(super) struct ModRowEntry {
-    pub(super) key: super::RowKey,
+    pub(super) key: RowKey,
     pub(super) id: String,
     pub(super) panel: Gd<PanelContainer>,
     pub(super) up_btn: Option<Gd<Button>>,

@@ -282,7 +282,7 @@ pub struct SaveSlotSummary {
 /// The one save store a session owns: the run directory the shell resolved.
 ///
 /// Every slot read, write and erase a session performs goes through this
-/// store, so the shell's policy (`rust/psiv-godot/src/save_dir.rs`) is the only
+/// store, so the shell's policy (`rust/psiv-shell/src/save_dir.rs`) is the only
 /// place a directory can come from: a run that named none gets no store, and
 /// the session refuses the operation instead of touching a default path.
 #[derive(Debug, Clone)]
@@ -494,7 +494,7 @@ impl Runtime {
     ///
     /// `directory` is the caller's run directory, never a repository default:
     /// the Godot shell resolves `PSIV_SAVE_DIR` for it and refuses a scripted
-    /// run without that variable (`rust/psiv-godot/src/save_dir.rs`), while
+    /// run without that variable (`rust/psiv-shell/src/save_dir.rs`), while
     /// tests pass a temporary directory without changing runtime state.
     ///
     /// Read-only on the runtime (`&self`), which is why it is public under the
@@ -544,7 +544,7 @@ impl Runtime {
     /// The selected file's interleaved common header survives; only its
     /// physical payload is zeroed, matching `loc_64DC0` on the shared SRAM
     /// device. The directory is the caller's run directory — the Godot shell
-    /// resolves `PSIV_SAVE_DIR` for it (`rust/psiv-godot/src/save_dir.rs`) and
+    /// resolves `PSIV_SAVE_DIR` for it (`rust/psiv-shell/src/save_dir.rs`) and
     /// refuses a scripted run without that variable — so an erase never falls
     /// back to a repository default.
     pub(crate) fn erase_slot(directory: &Path, slot: usize) -> Result<PathBuf, RuntimeSaveError> {

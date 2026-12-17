@@ -1077,7 +1077,6 @@ version = "0.1.0"
 dependencies = [
  "godot",
  "kit-pack",
- "kit-settings",
  "kit-watch",
  "memory-stats",
  "notify",
@@ -1086,6 +1085,7 @@ dependencies = [
  "psiv-frame",
  "psiv-pack",
  "psiv-runtime",
+ "psiv-shell",
  "psiv-sound",
  "psiv-testkit",
  "serde",
@@ -1160,6 +1160,20 @@ version = "0.1.0"
 dependencies = [
  "psiv-core",
  "psiv-data",
+ "psiv-testkit",
+ "serde_json",
+]
+
+[[package]]
+name = "psiv-shell"
+version = "0.1.0"
+dependencies = [
+ "kit-pack",
+ "kit-settings",
+ "psiv-data",
+ "psiv-frame",
+ "psiv-pack",
+ "psiv-runtime",
  "psiv-testkit",
  "serde_json",
 ]

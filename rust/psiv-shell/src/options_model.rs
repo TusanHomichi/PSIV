@@ -11,7 +11,7 @@ use psiv_data::settings::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OptionsTab {
+pub enum OptionsTab {
     Graphics,
     Audio,
     Gameplay,
@@ -19,10 +19,9 @@ pub(crate) enum OptionsTab {
 }
 
 impl OptionsTab {
-    pub(crate) const ALL: &'static [Self] =
-        &[Self::Graphics, Self::Audio, Self::Gameplay, Self::Controls];
+    pub const ALL: &'static [Self] = &[Self::Graphics, Self::Audio, Self::Gameplay, Self::Controls];
 
-    pub(crate) const fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::Graphics => "Graphics",
             Self::Audio => "Audio",
@@ -31,7 +30,7 @@ impl OptionsTab {
         }
     }
 
-    pub(crate) const fn next(self) -> Self {
+    pub const fn next(self) -> Self {
         match self {
             Self::Graphics => Self::Audio,
             Self::Audio => Self::Gameplay,
@@ -40,7 +39,7 @@ impl OptionsTab {
         }
     }
 
-    pub(crate) const fn prev(self) -> Self {
+    pub const fn prev(self) -> Self {
         match self {
             Self::Graphics => Self::Controls,
             Self::Audio => Self::Graphics,
@@ -51,7 +50,7 @@ impl OptionsTab {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RowControl {
+pub enum RowControl {
     Slider {
         min: u8,
         max: u8,
@@ -71,29 +70,29 @@ pub(crate) enum RowControl {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct OptionRow {
-    pub(crate) section: &'static str,
-    pub(crate) label: String,
-    pub(crate) value: String,
-    pub(crate) description: &'static str,
-    pub(crate) is_default: bool,
-    pub(crate) control: RowControl,
+pub struct OptionRow {
+    pub section: &'static str,
+    pub label: String,
+    pub value: String,
+    pub description: &'static str,
+    pub is_default: bool,
+    pub control: RowControl,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct OptionSection {
-    pub(crate) title: &'static str,
-    pub(crate) start_row: usize,
-    pub(crate) row_count: usize,
+pub struct OptionSection {
+    pub title: &'static str,
+    pub start_row: usize,
+    pub row_count: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AudioPreviewKind {
+pub enum AudioPreviewKind {
     Fm,
     Psg,
 }
 
-pub(crate) fn audio_preview_for_row(tab: OptionsTab, row: usize) -> Option<AudioPreviewKind> {
+pub fn audio_preview_for_row(tab: OptionsTab, row: usize) -> Option<AudioPreviewKind> {
     if tab != OptionsTab::Audio {
         return None;
     }
@@ -105,7 +104,7 @@ pub(crate) fn audio_preview_for_row(tab: OptionsTab, row: usize) -> Option<Audio
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum RowEffect {
+pub enum RowEffect {
     GraphicsChanged,
     WindowLayoutChanged,
     VsyncChanged,
@@ -116,7 +115,7 @@ pub(crate) enum RowEffect {
     StartRebind { action: String, slot: BindingSlot },
 }
 
-pub(crate) fn action_display_name(action: &str) -> &'static str {
+pub fn action_display_name(action: &str) -> &'static str {
     match action {
         "ui_up" => "D-Pad Up",
         "ui_down" => "D-Pad Down",
@@ -148,11 +147,7 @@ fn action_description(action: &str) -> &'static str {
     }
 }
 
-pub(crate) fn format_binding_slot(
-    settings: &PlayerSettings,
-    action: &str,
-    slot: BindingSlot,
-) -> String {
+pub fn format_binding_slot(settings: &PlayerSettings, action: &str, slot: BindingSlot) -> String {
     let Some(binding) = settings.input.bindings.get(action) else {
         return "—".to_owned();
     };
@@ -177,7 +172,7 @@ pub(crate) fn format_binding_slot(
     }
 }
 
-pub(crate) fn format_joy_button_label(glyphs: ControllerGlyphs, btn: u8) -> String {
+pub fn format_joy_button_label(glyphs: ControllerGlyphs, btn: u8) -> String {
     match (glyphs, btn) {
         (ControllerGlyphs::PlayStation, 0) => "Cross".to_owned(),
         (ControllerGlyphs::PlayStation, 1) => "Circle".to_owned(),
@@ -746,7 +741,7 @@ fn static_rows(tab: OptionsTab) -> &'static [RowSpec] {
     }
 }
 
-pub(crate) fn rows_for_tab(
+pub fn rows_for_tab(
     settings: &PlayerSettings,
     tab: OptionsTab,
     monitor_count: u8,
@@ -788,7 +783,7 @@ pub(crate) fn rows_for_tab(
     rows
 }
 
-pub(crate) fn sections_for_tab(rows: &[OptionRow]) -> Vec<OptionSection> {
+pub fn sections_for_tab(rows: &[OptionRow]) -> Vec<OptionSection> {
     let mut sections: Vec<OptionSection> = Vec::new();
     for (idx, row) in rows.iter().enumerate() {
         if let Some(last) = sections.last_mut()
@@ -807,7 +802,7 @@ pub(crate) fn sections_for_tab(rows: &[OptionRow]) -> Vec<OptionSection> {
 }
 
 /// Applies a step (`delta` in `{-1, 1}`) or confirm (`delta == 0`) on `(tab, row)`.
-pub(crate) fn activate_row(
+pub fn activate_row(
     settings: &mut PlayerSettings,
     tab: OptionsTab,
     row: usize,
@@ -848,7 +843,7 @@ pub(crate) fn activate_row(
 }
 
 /// Initiates key/gamepad capture for either Primary or Secondary slot on a Controls binding row.
-pub(crate) fn start_rebind(tab: OptionsTab, row: usize, slot: BindingSlot) -> Option<RowEffect> {
+pub fn start_rebind(tab: OptionsTab, row: usize, slot: BindingSlot) -> Option<RowEffect> {
     if tab != OptionsTab::Controls || row < CONTROLS_HEADER_ROWS.len() {
         return None;
     }
@@ -862,11 +857,7 @@ pub(crate) fn start_rebind(tab: OptionsTab, row: usize, slot: BindingSlot) -> Op
 }
 
 /// Resets one setting (or one action binding to its active layout preset) to defaults.
-pub(crate) fn reset_one(
-    settings: &mut PlayerSettings,
-    tab: OptionsTab,
-    row: usize,
-) -> Option<RowEffect> {
+pub fn reset_one(settings: &mut PlayerSettings, tab: OptionsTab, row: usize) -> Option<RowEffect> {
     if let Some(spec) = static_rows(tab).get(row) {
         return spec.reset.map(|reset_fn| reset_fn(settings));
     }
@@ -888,7 +879,7 @@ pub(crate) fn reset_one(
 }
 
 /// Resets every setting owned by `tab` back to defaults.
-pub(crate) fn reset_tab(settings: &mut PlayerSettings, tab: OptionsTab) -> RowEffect {
+pub fn reset_tab(settings: &mut PlayerSettings, tab: OptionsTab) -> RowEffect {
     match tab {
         OptionsTab::Graphics => {
             settings.graphics = GraphicsSettings::default();

@@ -16,20 +16,19 @@ use godot::prelude::*;
 use kit_pack::PackId;
 use psiv_data::settings::ControllerGlyphs;
 use psiv_runtime::TitlePhase;
+use psiv_shell::mod_ui::manager_state::{ManagerModel, ModsRequest};
+use psiv_shell::mod_ui::{
+    ModListNav, ModTitleState, RowFocusKind, RowKey, TitleHudVisibility, format_active_mods_banner,
+    format_mods_button_label, format_save_profile_notice, title_hud_visibility,
+};
+use psiv_shell::save_dir::SaveProfileNotice;
 
-use super::RowKey;
 use crate::input_remap::{active_controller_glyphs, record_joypad_input, record_keyboard_input};
-use crate::mod_ui::manager_state::{ManagerModel, ModsRequest};
 use crate::mod_ui::title_overlay_layout::{
     ModModalLayout, ModRowEntry, OverlayNodes, build_mod_row_card, left_label, make_hbox,
     make_row_btn, make_vbox, set_margins, set_vis,
 };
-use crate::mod_ui::{
-    ModTitleState, format_active_mods_banner, format_mods_button_label, format_save_profile_notice,
-    title_hud_visibility,
-};
 use crate::options_ui::StickAxisState;
-use crate::save_dir::SaveProfileNotice;
 use crate::shell_ui::{
     BORDER_FOCUS, BORDER_GLASS, BlurBackdrop, LAYER_TITLE_MODS, OverlayBounds, PanelTransition,
     PromptAction, TEXT_BODY, TEXT_CYAN, TEXT_ERROR, TEXT_GOLD, TEXT_MUTED, ToastTone,
@@ -37,65 +36,6 @@ use crate::shell_ui::{
     divider, joy_button_prompt_action, scaled_font, style_compact_button,
     style_primary_button_scaled, styled_label, styled_label_aligned,
 };
-
-pub(crate) use crate::mod_ui::title_overlay_layout::RowFocusKind;
-
-/// Pure focus and selection tracker for `TitleModsOverlay` so rebuilding rows
-/// on enable/disable or load-order moves restores focus onto the same mod row.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ModListNav {
-    selected_index: usize,
-    tracked: Option<RowKey>,
-    focus_kind: RowFocusKind,
-}
-
-impl ModListNav {
-    pub(crate) const fn selected_index(&self) -> usize {
-        self.selected_index
-    }
-
-    pub(crate) const fn focus_kind(&self) -> RowFocusKind {
-        self.focus_kind
-    }
-
-    pub(crate) fn track_action(&mut self, mod_id: &str, focus_kind: RowFocusKind) {
-        self.tracked = Some(RowKey::Pack(mod_id.to_owned()));
-        self.focus_kind = focus_kind;
-    }
-
-    /// Reconciles selection against rebuilt `keys`, following the tracked
-    /// pack or folder to its new index when reordered.
-    pub(crate) fn sync_rows(&mut self, keys: &[RowKey]) -> Option<usize> {
-        if keys.is_empty() {
-            self.selected_index = 0;
-            self.tracked = None;
-            return None;
-        }
-        if let Some(tracked) = self.tracked.as_ref()
-            && let Some(idx) = keys.iter().position(|key| key == tracked)
-        {
-            self.selected_index = idx;
-            return Some(idx);
-        }
-        self.selected_index = self.selected_index.min(keys.len() - 1);
-        self.tracked = Some(keys[self.selected_index].clone());
-        Some(self.selected_index)
-    }
-
-    /// Moves selection up or down with wrap-around across `keys`.
-    pub(crate) fn move_selection(&mut self, delta: i32, keys: &[RowKey]) -> bool {
-        if keys.is_empty() || delta == 0 {
-            return false;
-        }
-        let prev = self.selected_index.min(keys.len() - 1);
-        let next =
-            (prev as isize + delta.signum() as isize).rem_euclid(keys.len() as isize) as usize;
-        self.selected_index = next;
-        self.tracked = Some(keys[next].clone());
-        self.focus_kind = RowFocusKind::Toggle;
-        next != prev
-    }
-}
 
 /// Controller command dispatched while the Installed Mods modal is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,7 +175,7 @@ impl TitleModsOverlay {
         self.refresh_visibility();
     }
 
-    fn hud_visibility(&self) -> crate::mod_ui::TitleHudVisibility {
+    fn hud_visibility(&self) -> TitleHudVisibility {
         title_hud_visibility(
             self.phase,
             &self.state.active,
@@ -897,30 +837,6 @@ impl ICanvasLayer for TitleModsOverlay {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn mod_list_nav_restores_focus_and_follows_reordered_mod_rows() {
-        let mut nav = ModListNav::default();
-        let pack = |id: &str| RowKey::Pack(id.to_owned());
-        let rows = ["alpha", "beta", "gamma"].map(pack);
-        assert_eq!(nav.sync_rows(&rows), Some(0));
-        assert!(nav.move_selection(1, &rows) && nav.selected_index() == 1);
-        assert!(nav.move_selection(-1, &rows) && nav.selected_index() == 0);
-        assert!(nav.move_selection(-1, &rows) && nav.selected_index() == 2);
-
-        nav.track_action("gamma", RowFocusKind::MoveUp);
-        let moved = ["alpha", "gamma", "beta"].map(pack);
-        assert_eq!(nav.sync_rows(&moved), Some(1));
-        assert_eq!(nav.focus_kind(), RowFocusKind::MoveUp);
-
-        nav.track_action("gamma", RowFocusKind::Toggle);
-        assert_eq!(nav.sync_rows(&moved), Some(1));
-        assert_eq!(nav.focus_kind(), RowFocusKind::Toggle);
-
-        assert_eq!(nav.sync_rows(&[pack("alpha")]), Some(0));
-        assert_eq!(nav.sync_rows(&[]), None);
-        assert_eq!(nav.selected_index(), 0);
-    }
 
     #[test]
     fn mod_modal_joy_command_maps_controller_layout_and_load_order_controls() {

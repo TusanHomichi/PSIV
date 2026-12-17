@@ -27,10 +27,8 @@ mod hot_reload;
 mod input;
 mod input_remap;
 mod install;
-mod mod_boot;
 mod mod_ui;
 mod named_caches;
-mod options_model;
 mod options_ui;
 mod pack_assets;
 mod pack_setup;
@@ -152,7 +150,7 @@ pub(crate) struct Field {
     /// loops until the final step (unless a step-0 capture is armed).
     defer_stage_upload: bool,
     camera: Option<Gd<Camera2D>>,
-    mod_title_state: Option<mod_ui::ModTitleState>,
+    mod_title_state: Option<psiv_shell::mod_ui::ModTitleState>,
     title_mods: Option<Gd<mod_ui::TitleModsOverlay>>,
     mod_error_screen: Option<Gd<mod_ui::ModErrorScreen>>,
     title_slot_details: Option<title_bridge::TitleSlotDetailPanel>,
@@ -167,7 +165,7 @@ pub(crate) struct Field {
     /// frame spends the press. The session's own presses are the runtime's.
     dialogue_pad: Pad,
     audio: Option<audio::AudioOutput>,
-    settings_store: settings_store::SettingsStore,
+    settings_store: psiv_shell::settings_store::SettingsStore,
     viewport_mask: Vec<Gd<ColorRect>>,
     pillarbox: Option<Gd<pillarbox::PillarboxLayer>>,
     post_process: Option<Gd<post_process::PostProcessLayer>>,
@@ -275,7 +273,7 @@ impl INode2D for Field {
             dialogue_pad: Pad::NEUTRAL,
             game_overlays: Default::default(),
             audio: None,
-            settings_store: settings_store::SettingsStore::default(),
+            settings_store: psiv_shell::settings_store::SettingsStore::default(),
             viewport_mask: Vec::new(),
             pillarbox: None,
             post_process: None,
@@ -315,9 +313,9 @@ impl INode2D for Field {
             self.base().get_tree().quit_ex().exit_code(2).done();
             return;
         }
-        if let Err(error) = save_dir::check_probe_directory(
+        if let Err(error) = psiv_shell::save_dir::check_probe_directory(
             selectors,
-            std::env::var_os(save_dir::SAVE_DIR_ENV).as_deref(),
+            std::env::var_os(psiv_shell::save_dir::SAVE_DIR_ENV).as_deref(),
         ) {
             godot_error!("host input refused: {error}");
             self.base().get_tree().quit_ex().exit_code(2).done();
@@ -340,17 +338,17 @@ impl INode2D for Field {
         // One pack selects every loader below, including battle art: an
         // installed game's in its user data folder, a checkout's own, or the
         // one PSIV_RUNTIME_PACK names (`install.rs`).
-        let install = install::Install::current();
-        let (selected, overridden) = install::pack_directory(&install);
-        let paths = install::PackPaths::of(selected);
+        let install = install::current_install();
+        let (selected, overridden) = psiv_shell::install::pack_directory(&install);
+        let paths = psiv_shell::install::PackPaths::of(selected);
         let base_pack = paths.read;
         if overridden {
             godot_print!("runtime pack override: {}", base_pack.display());
         }
-        let source = install::current_mod_source(&install);
-        let folder = mod_boot::folder_catalog(&install, &base_pack);
-        let scan = mod_boot::migration_scan(&folder);
-        self.settings_store = settings_store::SettingsStore::load(&install, &scan);
+        let source = psiv_shell::install::current_mod_source(&install);
+        let folder = psiv_shell::mod_boot::folder_catalog(&install, &base_pack);
+        let scan = psiv_shell::mod_boot::migration_scan(&folder);
+        self.settings_store = settings_store::load(&install, &scan);
         input_remap::sync_input_map(
             &self.settings_store.settings().input,
             self.settings_store.is_verification_neutral(),
@@ -363,14 +361,14 @@ impl INode2D for Field {
         // title: a pack an older release built goes to setup, not to a
         // failure at the first battle (`install::StartupPack`).
         let validated = mod_boot.validated.take();
-        let install::StartupPack {
+        let psiv_shell::install::StartupPack {
             data,
             battle: validated_battle,
             command_art,
-        } = match install::StartupPack::load(self.pack_assets.overlay(), validated) {
+        } = match psiv_shell::install::StartupPack::load(self.pack_assets.overlay(), validated) {
             Ok(pack) => pack,
             Err(e) => {
-                let problem = install::pack_load_problem(&base_pack, &e);
+                let problem = psiv_shell::install::pack_load_problem(&base_pack, &e);
                 if let Some(problem) = &problem {
                     godot_error!(
                         "runtime pack failed to load from {}: {problem}",
@@ -397,7 +395,7 @@ impl INode2D for Field {
         let resolved_save = session_store(&mod_boot.overlay);
         let store = resolved_save.store;
         self.mod_title_state = Some(
-            mod_ui::ModTitleState::from_store(
+            psiv_shell::mod_ui::ModTitleState::from_store(
                 mod_boot.source.clone(),
                 &base_pack,
                 &mod_boot.overlay,

@@ -16,10 +16,10 @@ use godot::global::HorizontalAlignment;
 use godot::prelude::*;
 use psiv_data::ModSettings;
 use psiv_data::settings::ControllerGlyphs;
+use psiv_shell::install::set_session_ignore_mods;
+use psiv_shell::mod_ui::ModErrorView;
 
 use crate::input_remap::{active_controller_glyphs, record_joypad_input, record_keyboard_input};
-use crate::install::set_session_ignore_mods;
-use crate::mod_ui::ModErrorView;
 use crate::shell_ui::{
     BORDER_GLASS, GLASS_SURFACE, PromptAction, SetupBackdrop, TEXT_BODY, TEXT_CYAN, TEXT_ERROR,
     TEXT_GOLD, TEXT_MUTED, TEXT_WHITE, apply_window_style, build_prompt_footer, clear_children,

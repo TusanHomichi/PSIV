@@ -20,11 +20,11 @@ use notify::event::ModifyKind;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher, recommended_watcher};
 
 use crate::Field;
-use crate::install::{self, Install, ModSourceMode, PackPaths, StartupPack};
-use crate::mod_ui::ModTitleState;
 use crate::pack_assets::PackAssets;
 use crate::shell_hud::take_trigger_down;
 use crate::shell_ui::ToastTone;
+use psiv_shell::install::{self, ModSourceMode, PackPaths, StartupPack};
+use psiv_shell::mod_ui::ModTitleState;
 
 /// CLI flag enabling event-driven dev hot-reload.
 pub(crate) const DEV_FLAG: &str = "--dev";
@@ -348,15 +348,15 @@ impl Field {
     }
 
     fn try_hot_reload_swap(&mut self) -> Result<(usize, bool), String> {
-        let install = Install::current();
+        let install = crate::install::current_install();
         let (selected, _) = install::pack_directory(&install);
         let base_pack = PackPaths::of(selected).read;
         let saved = self.settings_store.mods().clone();
 
         // Phase 1: Validate & build everything off to the side before mutating live state.
         let source = install::current_mod_source(&install);
-        let folder = crate::mod_boot::folder_catalog(&install, &base_pack);
-        let mut mod_boot = crate::mod_boot::boot(source, folder, &base_pack, &saved)
+        let folder = psiv_shell::mod_boot::folder_catalog(&install, &base_pack);
+        let mut mod_boot = psiv_shell::mod_boot::boot(source, folder, &base_pack, &saved)
             .map_err(|failure| failure.error.to_string())?;
         let validated = mod_boot.validated.take();
         let startup =

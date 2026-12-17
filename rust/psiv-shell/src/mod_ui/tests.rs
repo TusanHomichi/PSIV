@@ -5,7 +5,7 @@ use crate::mod_boot::{ModBootFailure, boot, folder_catalog};
 use crate::settings_store::{SettingsLocation, SettingsStore};
 use crate::test_support::{install_mod, install_mod_with, sandbox_with_mods};
 use kit_pack::ModEntry;
-use psiv_data::mods::{LegacyProfile, ModProfileDiff, PsivExt};
+use psiv_data::mods::{LegacyProfile, ModError, ModProfileDiff, PsivExt};
 use serde_json::json;
 use std::fs;
 
@@ -633,14 +633,14 @@ fn a_broken_copy_has_its_own_label_and_never_borrows_a_siblings_requirements() {
     assert_eq!(bad.load_slot, None);
     assert_eq!(bad.toggle, None);
 
-    let mut nav = title_overlay::ModListNav::default();
+    let mut nav = ModListNav::default();
     let mut keys = vec![good.key.clone(), bad.key.clone()];
     assert_eq!(nav.sync_rows(&keys), Some(0));
     assert!(nav.move_selection(1, &keys));
     assert_eq!(nav.sync_rows(&keys), Some(1));
     keys.reverse();
     assert_eq!(nav.sync_rows(&keys), Some(0));
-    nav.track_action("sample", title_overlay::RowFocusKind::Toggle);
+    nav.track_action("sample", RowFocusKind::Toggle);
     assert_eq!(nav.sync_rows(&keys), Some(1));
 }
 
@@ -681,7 +681,7 @@ fn folders_claiming_a_reserved_id_keep_their_own_records_and_focus() {
     assert_eq!(b.name, "Second");
     assert_eq!(b.description.as_deref(), Some("copy"));
     assert_eq!(b.requires, ["other"]);
-    let mut nav = title_overlay::ModListNav::default();
+    let mut nav = ModListNav::default();
     let mut keys = vec![a.key.clone(), b.key.clone()];
     assert_eq!(nav.sync_rows(&keys), Some(0));
     keys.reverse();
@@ -715,4 +715,28 @@ fn invalid_folder_does_not_inherit_the_valid_packs_dependency_errors() {
         bad.problems.is_empty(),
         "a broken copy inherited a valid copy's dependency error"
     );
+}
+
+#[test]
+fn mod_list_nav_restores_focus_and_follows_reordered_mod_rows() {
+    let mut nav = ModListNav::default();
+    let pack = |id: &str| RowKey::Pack(id.to_owned());
+    let rows = ["alpha", "beta", "gamma"].map(pack);
+    assert_eq!(nav.sync_rows(&rows), Some(0));
+    assert!(nav.move_selection(1, &rows) && nav.selected_index() == 1);
+    assert!(nav.move_selection(-1, &rows) && nav.selected_index() == 0);
+    assert!(nav.move_selection(-1, &rows) && nav.selected_index() == 2);
+
+    nav.track_action("gamma", RowFocusKind::MoveUp);
+    let moved = ["alpha", "gamma", "beta"].map(pack);
+    assert_eq!(nav.sync_rows(&moved), Some(1));
+    assert_eq!(nav.focus_kind(), RowFocusKind::MoveUp);
+
+    nav.track_action("gamma", RowFocusKind::Toggle);
+    assert_eq!(nav.sync_rows(&moved), Some(1));
+    assert_eq!(nav.focus_kind(), RowFocusKind::Toggle);
+
+    assert_eq!(nav.sync_rows(&[pack("alpha")]), Some(0));
+    assert_eq!(nav.sync_rows(&[]), None);
+    assert_eq!(nav.selected_index(), 0);
 }

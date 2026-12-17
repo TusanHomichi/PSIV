@@ -11,8 +11,8 @@ use psiv_data::settings::{
 };
 
 use crate::input_remap::key_to_name;
-use crate::options_model::{action_display_name, format_joy_button_label};
 use crate::shell_ui::ToastTone;
+use psiv_shell::options_model::{action_display_name, format_joy_button_label};
 
 /// Auto-cancel timeout (in seconds) while listening for a rebind input so
 /// controller users can never become soft-locked waiting for Esc.

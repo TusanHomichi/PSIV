@@ -28,25 +28,25 @@ use crate::install::{Install, ModSourceMode, StartupPack};
 /// A run that boots: its source, the composed overlay, and what validation
 /// already loaded.
 #[derive(Debug)]
-pub(crate) struct ModBoot {
-    pub(crate) source: ModSourceMode,
-    pub(crate) overlay: PackOverlay,
-    pub(crate) validated: Option<ValidatedPack>,
+pub struct ModBoot {
+    pub source: ModSourceMode,
+    pub overlay: PackOverlay,
+    pub validated: Option<ValidatedPack>,
     /// Packs in the mods folder whose `mod.json` failed: never loaded,
     /// never blocking the others.
-    pub(crate) skipped: Vec<ModError>,
+    pub skipped: Vec<ModError>,
 }
 
 /// A run whose mods cannot load, with the fixes the error screen offers.
 #[derive(Debug)]
-pub(crate) struct ModBootFailure {
-    pub(crate) source: ModSourceMode,
-    pub(crate) error: ModError,
+pub struct ModBootFailure {
+    pub source: ModSourceMode,
+    pub error: ModError,
     /// The resolver's one-click order, when the order alone is the problem.
-    pub(crate) suggestion: Option<ModSettings>,
+    pub suggestion: Option<ModSettings>,
     /// The mod the error names and the entries with it switched off, when
     /// it is an enabled mod of the folder.
-    pub(crate) disable: Option<(PackId, ModSettings)>,
+    pub disable: Option<(PackId, ModSettings)>,
 }
 
 /// Every pack the install's mods folder holds, over the root at `base_pack`.
@@ -55,14 +55,14 @@ pub(crate) struct ModBootFailure {
 ///
 /// The root's `mod.json` is missing or invalid (the pack is absent, or an
 /// older release built it).
-pub(crate) fn folder_catalog(install: &Install, base_pack: &Path) -> Result<ModCatalog, ModError> {
+pub fn folder_catalog(install: &Install, base_pack: &Path) -> Result<ModCatalog, ModError> {
     ModCatalog::scan(base_pack, &Selection::Folder(install.mods_dir()))
 }
 
 /// What a `settings.json` migration may consult: the folder's packs, or,
 /// when the game's own pack cannot be read, no scan at all, so an older
 /// file waits for one rather than migrating blind.
-pub(crate) fn migration_scan(folder: &Result<ModCatalog, ModError>) -> MigrationScan {
+pub fn migration_scan(folder: &Result<ModCatalog, ModError>) -> MigrationScan {
     match folder {
         Ok(catalog) => catalog.migration_scan(),
         Err(error) => {
@@ -78,7 +78,7 @@ pub(crate) fn migration_scan(folder: &Result<ModCatalog, ModError>) -> Migration
 ///
 /// The mods cannot load; the failure names the first problem and the fixes
 /// the error screen may offer.
-pub(crate) fn boot(
+pub fn boot(
     source: ModSourceMode,
     folder: Result<ModCatalog, ModError>,
     base_pack: &Path,
@@ -201,7 +201,7 @@ fn failure(
 
 /// The entries with `mod_id` switched off, when it names an enabled mod
 /// row of `plan` (never the game's own root, nor an unnamed problem).
-pub(crate) fn disable_entries(
+pub fn disable_entries(
     plan: &ResolvedPlan,
     saved: &ModSettings,
     mod_id: &str,

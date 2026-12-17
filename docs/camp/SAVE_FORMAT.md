@@ -7,7 +7,7 @@ STATE screen's SAVE row and slot chooser. Every slot operation — the title's
 slot list, CONTINUE, ERASE DATA and the camp's SAVE — runs inside the session
 through one `SaveStore` (`rust/psiv-runtime/src/session/saves.rs`), which the
 shell constructs with the directory its policy resolved
-(`rust/psiv-godot/src/save_dir.rs`, `PSIV_SAVE_DIR`).
+(`rust/psiv-shell/src/save_dir.rs`, bridged via `rust/psiv-godot/src/save_dir.rs`, `PSIV_SAVE_DIR`).
 
 ## Evidence and menu flow
 
@@ -286,7 +286,7 @@ divergence is the disk representation:
   are `saves/slot_1.sram` through `saves/slot_3.sram` under Godot's
   [per-user data folder](../PLAYING.md#where-your-pack-and-saves-live). `PSIV_SAVE_DIR` overrides that directory for a run or test,
   and a scripted run (`--script`, every native driver) refuses to touch saves
-  without it (`rust/psiv-godot/src/save_dir.rs`).
+  without it (`rust/psiv-shell/src/save_dir.rs`).
 
 The following are runtime-surface notes, not save-payload divergences: the
 current runtime has one active map namespace and therefore consumes the
@@ -384,7 +384,7 @@ Saves written by PSIV 1.0.0 and later are guaranteed to remain loadable:
   replace art or audio, save to `<user_data>/saves/`; runs with a mod that can
   change game state (a data patch, scene, new map or `entry_map`) or a root
   other than the retail pack (the sandbox saves in `saves/mods/sandbox/`) save
-  to `<user_data>/saves/mods/<profile>/` (`rust/psiv-godot/src/save_dir.rs`,
+  to `<user_data>/saves/mods/<profile>/` (`rust/psiv-shell/src/save_dir.rs`,
   `rust/psiv-data/src/mods/saves.rs`) unless `PSIV_SAVE_DIR` overrides the
   directory. `<profile>` is derived from those packs' IDs in load order (never
   versions, so updating a mod preserves progress). A `mod_profile.json` sidecar

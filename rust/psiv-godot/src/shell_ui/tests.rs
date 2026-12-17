@@ -186,7 +186,7 @@ fn joypad_prompt_actions_match_face_labels_for_every_controller_family() {
             let btn = prompt_joy_button(family, action).expect("face action maps to joy button");
             assert_eq!(joy_button_prompt_action(family, btn), Some(action));
             assert_eq!(
-                crate::options_model::format_joy_button_label(family, btn.ord() as u8),
+                psiv_shell::options_model::format_joy_button_label(family, btn.ord() as u8),
                 prompt_keycap(family, action)
             );
         }

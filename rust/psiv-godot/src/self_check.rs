@@ -14,9 +14,8 @@ use psiv_pack::rom::sha256;
 use psiv_runtime::{Pad, Session};
 use psiv_sound::{SAMPLE_RATE, SoundBank, SoundMachine};
 
-use crate::install::{self, Install};
-use crate::save_dir;
-use crate::settings_store::SettingsStore;
+use psiv_shell::install::{self, Install};
+use psiv_shell::save_dir;
 
 /// CLI flag that triggers built-in deterministic self-check mode.
 pub(crate) const SELF_CHECK_FLAG: &str = "--self-check";
@@ -238,7 +237,7 @@ pub(crate) fn check_sound_synth(data: &GameData) -> Result<String, String> {
 /// process exit code `0` (PASS) or `1` (FAIL).
 pub(crate) fn run_and_report() -> i32 {
     let mut items = Vec::new();
-    let install = Install::current();
+    let install = crate::install::current_install();
     let (selected_pack, _) = install::pack_directory(&install);
     let os = Os::singleton();
     let executable = PathBuf::from(os.get_executable_path().to_string());
@@ -313,8 +312,9 @@ pub(crate) fn run_and_report() -> i32 {
     }
 
     // 3. Settings load and JSON round-trip.
-    let folder = crate::mod_boot::folder_catalog(&install, &selected_pack);
-    let store = SettingsStore::load(&install, &crate::mod_boot::migration_scan(&folder));
+    let folder = psiv_shell::mod_boot::folder_catalog(&install, &selected_pack);
+    let store =
+        crate::settings_store::load(&install, &psiv_shell::mod_boot::migration_scan(&folder));
     match check_settings_round_trip(store.all()) {
         Ok(detail) => {
             let origin = store
