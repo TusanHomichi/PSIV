@@ -5,6 +5,7 @@
 mod tests;
 
 use super::{Action, choose};
+use psiv_campaign::battle::toward_paged_list_row;
 use psiv_core::{Cell, MapId};
 use psiv_runtime::{
     Button, CampCharacter, CampPage, CampView, ESCAPIPE, HINAS, RYUKA, Runtime, TELEPIPE,
@@ -234,9 +235,5 @@ impl Journey {
 }
 
 fn select_town(current: usize, target: usize) -> Action {
-    match (current / TOWN_PAGE_ROWS).cmp(&(target / TOWN_PAGE_ROWS)) {
-        std::cmp::Ordering::Less => Action::Press(Button::Right),
-        std::cmp::Ordering::Greater => Action::Press(Button::Left),
-        std::cmp::Ordering::Equal => choose(current, target),
-    }
+    Action::Press(toward_paged_list_row(current, target, TOWN_PAGE_ROWS))
 }

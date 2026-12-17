@@ -138,7 +138,7 @@ pub fn toward_strip(current: usize, wanted: usize) -> Button {
 /// `wanted` counted across all pages. Left/Right flip a page; Up/Down wrap
 /// inside the page, the shorter way round.
 fn toward_list(current: usize, wanted: usize) -> Button {
-    list_step(current, wanted, toward_wrapping)
+    list_step(current, wanted, 4, toward_wrapping)
 }
 
 /// Flip between pages, then go directly up or down to the requested row.
@@ -146,19 +146,31 @@ fn toward_list(current: usize, wanted: usize) -> Button {
 /// reach the same item sooner. Both indices count across pages.
 #[must_use]
 pub fn toward_list_row(current: usize, wanted: usize) -> Button {
-    list_step(current, wanted, |row, target, _| toward(row, target))
+    toward_paged_list_row(current, wanted, 4)
+}
+
+/// Flip between pages of `page_rows` rows, then go directly up or down to
+/// the requested row. Both indices count across pages.
+#[must_use]
+pub fn toward_paged_list_row(current: usize, wanted: usize, page_rows: usize) -> Button {
+    list_step(current, wanted, page_rows, |row, target, _| {
+        toward(row, target)
+    })
 }
 
 fn list_step(
     current: usize,
     wanted: usize,
+    page_rows: usize,
     within_page: fn(usize, usize, usize) -> Button,
 ) -> Button {
-    const PAGE: usize = 4;
-    match (current / PAGE).cmp(&(wanted / PAGE)) {
+    assert!(page_rows > 0);
+    match (current / page_rows).cmp(&(wanted / page_rows)) {
         std::cmp::Ordering::Less => Button::Right,
         std::cmp::Ordering::Greater => Button::Left,
-        std::cmp::Ordering::Equal => within_page(current % PAGE, wanted % PAGE, PAGE),
+        std::cmp::Ordering::Equal => {
+            within_page(current % page_rows, wanted % page_rows, page_rows)
+        }
     }
 }
 
@@ -343,6 +355,17 @@ mod tests {
         assert_eq!(toward_list_row(7, 4), Button::Up);
         assert_eq!(toward_list_row(6, 4), Button::Up);
         assert_eq!(toward_list_row(9, 9), Button::Speak);
+    }
+
+    #[test]
+    fn a_paged_list_uses_the_page_rows_it_is_given() {
+        assert_eq!(toward_paged_list_row(1, 8, 6), Button::Right);
+        assert_eq!(toward_paged_list_row(8, 1, 6), Button::Left);
+        assert_eq!(toward_paged_list_row(6, 9, 6), Button::Down);
+        assert_eq!(toward_paged_list_row(9, 6, 6), Button::Up);
+        assert_eq!(toward_paged_list_row(6, 6, 6), Button::Speak);
+        assert_eq!(toward_paged_list_row(0, 5, 5), Button::Right);
+        assert_eq!(toward_paged_list_row(5, 0, 5), Button::Left);
     }
 
     #[test]

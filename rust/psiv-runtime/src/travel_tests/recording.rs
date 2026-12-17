@@ -4,7 +4,7 @@
 use super::*;
 use psiv_core::{GameState, RetailSlot};
 use std::{
-    fs,
+    fs::{self, OpenOptions},
     io::{Read, Write},
     path::PathBuf,
 };
@@ -104,10 +104,16 @@ fn tonoe_travel_fixtures() {
         for (name, bytes) in [("travel", spell_slot), ("pipes", pipe_slot)] {
             let dir = root.join(name);
             fs::create_dir(&dir).unwrap();
-            fs::File::create_new(dir.join("slot_1.sram"))
-                .unwrap()
-                .write_all(&bytes)
+            let tmp = dir.join(".slot_1.sram.tmp");
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)
                 .unwrap();
+            file.write_all(&bytes).unwrap();
+            file.sync_all().unwrap();
+            drop(file);
+            fs::rename(&tmp, dir.join("slot_1.sram")).unwrap();
         }
     }
 }
