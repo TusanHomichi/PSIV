@@ -3,7 +3,6 @@ use crate::Runtime;
 use crate::test_pack::{RuntimeFixture, fighter_id as id};
 use psiv_core::battle::{BattleEvent, Command, ItemSource, Outcome, RoundOrders, status};
 use psiv_core::{CharId, StepFrames};
-use std::path::Path;
 
 #[test]
 fn healing_cure_and_damage_items_persist_through_victory_and_continue() {
@@ -27,9 +26,7 @@ fn healing_cure_and_damage_items_persist_through_victory_and_continue() {
                 game.inventory_mut().add(item).unwrap();
             }
         });
-    if let Some(directory) = std::env::var_os("PSIV_ITEM_SMOKE_SAVE_DIR") {
-        runtime.save_slot(Path::new(&directory), 0).unwrap();
-    }
+    super::combat_capture::item_commands(&runtime);
     assert_eq!(runtime.battle_items().count(), 160);
     assert_eq!(
         runtime

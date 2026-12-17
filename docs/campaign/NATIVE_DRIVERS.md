@@ -90,9 +90,6 @@ Chapters are the 50 of `routes/main.json` at digest `40c7f505ecc5c357`
 | `native_battle_recovery.gd` | ANTI, RIMPA, REVER and REGEN cast in battle by an injured original-record party | Policies cure with the camp after a fight and with the healing technique they choose | Kept |
 | `native_enemy_attacks.gd` | DEFEND through COMD until Acid Breath runs, then a win | No policy defends | Kept |
 | `native_flash_attack.gd` + `psiv-native-verify flash-attack` via `verify_native_flash_attack.py` | Formations `$12` (Locusta) and `$13` (Sand Newt), two enemies each whose attack art #214 defers, against the battle-window fixture's tape 07 party: at least three flash-only attacks under DEFEND until every body is at rest, with no orphan node and no node added to the battle display (#92) | No policy defends, and the tape reads no orphan count inside a battle | Kept |
-| `native_combat.gd` | A real battle from the debug selector: RES, FOI on a second enemy, GELUN, with captures of the technique list and target page | Policy choices only; no capture | Kept (capture observer) |
-| `native_skills.gd` | EARTH, VORTEX and VISION through the skill window, uses re-read after the round, with captures | As above | Kept (capture observer) |
-| `native_items.gd` | Dynamite on an enemy, Monomate on an ally, poison cure, item reservation, with captures | As above | Kept (capture observer) |
 | `native_fission.gd` | The Academy boss: Defend twice for both births, Dynamite on one creature, the replacement, with captures | `academy` (0) fights the boss with the policy, not this order of commands | Kept (capture observer) |
 | House dialogue | Yes, No and Cancel under retail-paced text, with viewport, state and optional X11 captures | `aiedo-chaz-house` (14) answers the prompt at its own pace | Replaced by a [shared input probe and shot schedule](../scenes/SCENE_DIALOGUE.md#capture-the-house-answers) |
 | `native_ending_staff.gd` + `psiv-native-verify ending staff` via `verify_ending_staff.py` | All four staff text entries at their retail plane destinations, six CRAM/clear observations against tape 47 | Isolated Ending fixture; pauses rendering between observations, without changing scene frames | Kept (capture observer) |
@@ -227,6 +224,49 @@ receipt wraps the scheduled capture in `capture` alongside the formation,
 frame count, tape digest and pack digest. It describes a debug battle.
 The ordinary presentation certifier rejects this receipt format.
 
+### Command captures from an isolated save
+
+The [command suites](../../rust/psiv-runtime/src/suites/combat_capture.rs)
+replace the three fixed-delay capture drivers. Each starts formation
+`8A` from its own slot, waits for windows to finish growing and records
+the button edges it actually used. This matters when an actor returns
+to the command strip with a remembered cursor.
+
+| Suite | Capture and state checks |
+| --- | --- |
+| `combat_techniques` | RES on Chaz, FOI on enemy 7 and GELUN. Inspect the technique list, the selected recipients, healing and the remaining TP. |
+| `combat_skills` | EARTH, VORTEX and VISION. Reopen the list to check remaining uses after the round. |
+| `combat_items` | Inspect an enemy target, an ally target and two dimmed reservations. Check the cure, healing and the two items left after use. |
+
+Run in a clean development shell with the local pack and a software
+Vulkan adapter. Each export needs a fresh directory. Use the same
+physical path in the schedule and the capture command.
+
+```bash
+cargo build --locked --manifest-path rust/Cargo.toml -p psiv-gate
+gate=rust/target/debug/psiv-gate
+"$gate" lock run --class build -- cargo build --locked \
+  --manifest-path bevy/Cargo.toml --bin psiv-bevy-capture
+work=$(realpath "$(mktemp -d)")
+"$gate" lock run --class build -- env \
+  PSIV_COMBAT_SMOKE_SAVE_DIR="$work/techniques" \
+  PSIV_SKILL_SMOKE_SAVE_DIR="$work/skills" \
+  PSIV_ITEM_SMOKE_SAVE_DIR="$work/items" \
+  cargo test --locked --manifest-path rust/Cargo.toml -p psiv-runtime --lib -- \
+  suites::combat_techniques:: suites::combat_skills:: suites::combat_items::
+for suite in techniques skills items; do
+  dir="$work/$suite"
+  mkdir -m 700 "$dir/shots/saves"
+  "$gate" lock run --class godot --slots 1 -- env \
+    PSIV_RUNTIME_PACK="$(realpath runtime-pack)" \
+    PSIV_CAPTURE_SOURCE_SAVE="$dir/slot_1.sram" PSIV_LOAD_SLOT=1 \
+    PSIV_SAVE_DIR="$dir/shots/saves" PSIV_DEBUG_BATTLE=8A \
+    PSIV_DEBUG_SHOT_SCHEDULE="$dir/shots/schedule.json" \
+    bevy/target/debug/psiv-bevy-capture --receipt "$dir/shots/receipt.json" \
+    --battle-tape "$dir/commands.tape"
+done
+```
+
 ### Running the opening capture
 
 The shared opening probe replaces the `native_opening` driver. The `academy`
@@ -277,8 +317,9 @@ need separate evidence.
 
 ## Engine-specific checks
 
-At `65750c25`, the 29 tracked `native_*.gd` drivers total 4,012 lines.
-The [inventory](#inventory) groups them by what they do. To decide whether
+At `65750c25`, all 29 tracked `native_*.gd` drivers totaled 4,012 lines.
+The [inventory](#inventory) groups them by what they do. The table below
+counts the 19 remaining tracked `native_*.gd` drivers. To decide whether
 another host could replace a driver, count each one by its remaining proof.
 
 | Count | Drivers | What still needs a client |
@@ -288,9 +329,22 @@ another host could replace a driver, count each one by its remaining proof.
 | 1 | Flash attack | Check the displayed battle, uploaded colors and the live orphan count |
 | 4 | Battle loading and the three palette drivers below | Inspect host textures, framing and viewport output |
 | 2 | CONTINUE and party order | Exercise the other save slots and the menu cancel, undo and commit paths, then compare saves and captures |
-| 1 | Opening | [Shared opening probe](#running-the-opening-capture) checks the first return to control and its input response in both hosts |
 | 8 | Camp abilities and its six remaining subclasses, enemy attacks | Exercise alternate inputs, transitions, recovery and saves outside the route |
-| 7 | Combat, skills, items, fission, choices, dialogue and Rika | Preserve the named command, target and dialogue captures alongside the mechanics tests |
+| 1 | Fission | Preserve the Academy boss birth and replacement captures (`alone`, `first-birth`, `both-born`, `replacement-progress`) alongside the mechanics tests |
+
+Opening is replaced by the [shared opening probe](#running-the-opening-capture),
+which checks the first return to control and its input response in both hosts.
+Combat, skills and items are replaced by
+[Command captures from an isolated save](#command-captures-from-an-isolated-save).
+House dialogue is replaced by the
+[shared input probe and shot schedule](../scenes/SCENE_DIALOGUE.md#capture-the-house-answers),
+and post-Igglanova dialogue is replaced by the
+[shared shot schedule](../scenes/SCENE_DIALOGUE.md#capture-the-resumed-dialogue).
+Meeting Rika is replaced by the [shared scene observer](#capture-meeting-rika)
+and Bevy live planes.
+Field status is replaced by [Defeat and CONTINUE](#defeat-and-continue).
+Battle rewards and party status are replaced by
+[Battle rewards and party status](#battle-rewards-and-party-status).
 
 Four checks inspect the layer uploads and camera directly. Keep each
 while its renderer ships.

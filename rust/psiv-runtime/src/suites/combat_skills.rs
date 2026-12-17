@@ -3,7 +3,6 @@ use crate::Runtime;
 use crate::test_pack::{RuntimeFixture, fighter_id as id};
 use psiv_core::battle::{BattleEvent, Command, Outcome, RoundOrders};
 use psiv_core::{CharId, StepFrames};
-use std::path::Path;
 
 #[test]
 fn opening_skills_survive_victory_and_save_continue() {
@@ -20,9 +19,7 @@ fn opening_skills_survive_victory_and_save_continue() {
             None,
         ])
         .build_with(|_| {});
-    if let Some(directory) = std::env::var_os("PSIV_SKILL_SMOKE_SAVE_DIR") {
-        runtime.save_slot(Path::new(&directory), 0).unwrap();
-    }
+    super::combat_capture::skill_commands(&runtime);
     assert!(runtime.battle_skills().any(|s| s.id == 1 && s.supported()));
     for skill in runtime
         .battle_party()
