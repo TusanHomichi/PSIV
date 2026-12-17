@@ -2,13 +2,17 @@
 //! active windows. A decision never advances the simulation.
 
 mod abilities;
+mod chest;
+mod healing;
 #[cfg(test)]
 mod tests;
 mod travel;
 
-use super::{CampFixture, DESTINATION};
+use super::CampFixture;
 use crate::session_host::PsivSessionResource;
 use abilities::{Commands, Trial};
+use chest::{Chest, Reward};
+use healing::Healing;
 use psiv_campaign::battle::{toward, toward_strip};
 use psiv_core::CharId;
 use psiv_runtime::{BattleView, Button, CampPage, CampView, MenuPage, MenuView, Runtime};
@@ -28,6 +32,15 @@ pub(super) enum Action {
 
 fn choose(current: usize, target: usize) -> Action {
     Action::Press(toward(current, target))
+}
+
+fn choose_ability(camp: &CampView, id: u8, kind: &str) -> Result<Action, String> {
+    let row = camp
+        .ability_options
+        .iter()
+        .position(|a| a.id == id)
+        .ok_or_else(|| format!("missing {kind} {id}"))?;
+    Ok(choose(camp.ability_selection, row))
 }
 
 fn confirming(view: &BattleView) -> bool {
@@ -65,13 +78,30 @@ enum Objective {
     Progression(Vec<String>),
     Status { seen: bool },
     Abilities(Commands),
+    Field(Field),
+}
+
+enum Field {
     Travel(Journey),
+    Chest(Chest),
+    Healing(Healing),
+}
+
+impl Field {
+    fn next(&mut self, rt: &Runtime, camp: Option<&CampView>) -> Result<Option<Action>, String> {
+        match self {
+            Self::Travel(journey) => journey.next(rt, camp),
+            Self::Chest(chest) => chest.next(rt, camp),
+            Self::Healing(healing) => healing.next(camp),
+        }
+    }
 }
 
 pub(super) struct Script {
     objective: Objective,
     phase: Phase,
     saw_battle: bool,
+    destination: usize,
 }
 
 impl Script {
@@ -84,24 +114,30 @@ impl Script {
                 Objective::Abilities(Commands::new(Trial::Recovery, rt)?)
             }
             CampFixture::DeathAbilities => Objective::Abilities(Commands::new(Trial::Death, rt)?),
-            CampFixture::Travel => Objective::Travel(Journey::new(Way::Techniques)),
-            CampFixture::Pipes => Objective::Travel(Journey::new(Way::Pipes)),
+            CampFixture::Travel => Objective::Field(Field::Travel(Journey::new(Way::Techniques))),
+            CampFixture::Pipes => Objective::Field(Field::Travel(Journey::new(Way::Pipes))),
+            CampFixture::CampAbilities => Objective::Field(Field::Healing(Healing::default())),
+            CampFixture::Chest => Objective::Field(Field::Chest(Chest::new(Reward::Normal))),
+            CampFixture::ChestWhite => Objective::Field(Field::Chest(Chest::new(Reward::White))),
+            CampFixture::ChestMeseta => Objective::Field(Field::Chest(Chest::new(Reward::Meseta))),
+            CampFixture::ChestFull => Objective::Field(Field::Chest(Chest::new(Reward::Full))),
         };
-        Ok(Self::start(objective))
+        Ok(Self::start(objective, fixture.destination()))
     }
 
-    fn start(objective: Objective) -> Self {
+    fn start(objective: Objective, destination: usize) -> Self {
         Self {
             objective,
             phase: Phase::Battle,
             saw_battle: false,
+            destination,
         }
     }
 
     pub(super) fn describe(&self, details: &mut Value) {
         match &self.objective {
             Objective::Progression(learned) => details["learned"] = json!(learned),
-            Objective::Status { .. } | Objective::Travel(_) => {}
+            Objective::Status { .. } | Objective::Field(_) => {}
             Objective::Abilities(commands) => commands.describe(details),
         }
     }
@@ -114,14 +150,14 @@ impl Script {
         if session.title().is_some() || rt.game_over() {
             return Err("camp fixture was defeated or returned to the title".into());
         }
-        if let Objective::Travel(journey) = &mut self.objective {
+        if let Objective::Field(field) = &mut self.objective {
             if presenter.battle_active() {
-                return Err("unexpected battle during travel".into());
+                return Err("unexpected battle during the field fixture".into());
             }
             if rt.scene_active() || rt.dialogue_open() || transition {
                 return Ok(Action::Wait);
             }
-            if let Some(action) = journey.next(rt, session.camp_view())? {
+            if let Some(action) = field.next(rt, session.camp_view())? {
                 return Ok(action);
             }
             if !matches!(self.phase, Phase::Done) {
@@ -183,7 +219,7 @@ impl Script {
 
     fn check_reward(&mut self, rt: &Runtime, camp: &CampView) -> Result<Action, String> {
         match &mut self.objective {
-            Objective::Travel(_) => Err("travel cannot earn a battle reward".into()),
+            Objective::Field(_) => Err("a field fixture cannot earn a battle reward".into()),
             Objective::Abilities(commands) => {
                 let action = commands.after_victory(rt, camp)?;
                 self.phase = Phase::Save;
@@ -272,7 +308,7 @@ impl Script {
         Ok(match camp.page {
             CampPage::Root => choose(camp.root_selection, 4),
             CampPage::State => choose(camp.state_selection, 2),
-            CampPage::SaveSlots => choose(camp.save_selection, DESTINATION),
+            CampPage::SaveSlots => choose(camp.save_selection, self.destination),
             CampPage::SaveResult => {
                 if camp.message != "FILE SAVED" {
                     return Err("Camp did not confirm FILE SAVED".into());

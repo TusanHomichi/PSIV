@@ -258,7 +258,7 @@ impl PsivSessionResource {
     fn load_with_slot(
         config: &BootConfig,
         paths: &IsolatedPaths,
-        slot: Option<usize>,
+        fixture: Option<&(usize, HarnessStepper)>,
     ) -> Result<Self, String> {
         let pack = PackOverlay::base(paths.pack_dir());
         let data =
@@ -279,8 +279,10 @@ impl PsivSessionResource {
         if config.attach_save_store {
             start = start.with_saves(SaveStore::new(paths.save_dir()));
         }
-        let session = Box::new(if let Some(slot) = slot {
-            start.continue_slot(slot)?
+        let session = Box::new(if let Some((slot, stepper)) = fixture {
+            start
+                .with_scene_dialogue_autoclose(stepper.selectors().scene_dialogue_autoclose())
+                .continue_slot(*slot)?
         } else if config.start_at_title {
             start.power_on()?
         } else {

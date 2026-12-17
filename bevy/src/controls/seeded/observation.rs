@@ -86,31 +86,54 @@ pub(in crate::controls) fn check_saved_location(
     Ok(())
 }
 
-/// Only a Camp SAVE can introduce a second slot. Check it against the bytes
-/// from the acknowledged session, including after publishing the images.
+/// The original source is always read-only. Only the isolated copy may be
+/// replaced, and only by an acknowledged save to that same slot.
+pub(in crate::controls) enum SaveProof<'a> {
+    Unchanged,
+    NewSlot(usize, &'a [u8]),
+    UpdatedCopy(&'a [u8]),
+}
+
+pub(in crate::controls) fn check_staged(host: &PsivPreviewHost, slot: usize) -> Result<(), String> {
+    let seed = &host.paths().seeded_slots()[&slot];
+    if sha256_hex(&read_regular_non_symlink_bytes(
+        &seed.dest,
+        "staged source",
+    )?) != seed.sha256
+    {
+        return Err("the staged source save changed".into());
+    }
+    Ok(())
+}
+
+/// Check the acknowledged bytes before and after publishing the images.
 pub(in crate::controls) fn publish(
     host: &PsivPreviewHost,
     directories: &Directories,
     slot: usize,
-    saved: Option<(usize, &[u8])>,
+    proof: SaveProof<'_>,
     observations: &[Observation],
     details: Value,
 ) -> Result<PathBuf, String> {
     let paths = host.paths();
     let seed = &paths.seeded_slots()[&slot];
     let mut slots = vec![slot];
-    if let Some((destination, _)) = saved {
-        slots.push(destination);
-    }
+    let saved = match proof {
+        SaveProof::Unchanged => None,
+        SaveProof::NewSlot(destination, bytes) => {
+            if slot == destination {
+                return Err("expected a separate Camp SAVE destination".into());
+            }
+            slots.push(destination);
+            Some((destination, bytes))
+        }
+        SaveProof::UpdatedCopy(bytes) => Some((slot, bytes)),
+    };
     let verify = || -> Result<(), String> {
         directories.verify(paths)?;
         check_saves(paths, &slots)?;
-        if sha256_hex(&read_regular_non_symlink_bytes(
-            &seed.dest,
-            "staged source",
-        )?) != seed.sha256
-        {
-            return Err("the staged source save changed".into());
+        if !matches!(proof, SaveProof::UpdatedCopy(_)) {
+            check_staged(host, slot)?;
         }
         if let Some((destination, bytes)) = saved {
             let path =

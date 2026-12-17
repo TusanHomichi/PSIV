@@ -1,4 +1,6 @@
 //! Real-pack field input and transaction boundaries, including story loot.
+mod recording;
+
 use super::*;
 use psiv_core::Input;
 use psiv_core::{ChestOutcome, Inventory};

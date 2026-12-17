@@ -5,7 +5,7 @@
 
 use super::*;
 
-const MODES: [&str; 7] = [
+const MODES: [&str; 12] = [
     "progression",
     "status",
     "battle-recovery",
@@ -13,6 +13,11 @@ const MODES: [&str; 7] = [
     "rimit",
     "travel",
     "pipes",
+    "camp-abilities",
+    "chest",
+    "chest-white",
+    "chest-meseta",
+    "chest-full",
 ];
 
 fn camp_cmd(pack: &Path, scratch: &Path, mode: &str, source: &Path) -> Command {
@@ -63,6 +68,11 @@ fn camp_fixture_help_lists_modes_and_required_flags() {
         "death-abilities",
         "travel",
         "pipes",
+        "camp-abilities",
+        "chest",
+        "chest-white",
+        "chest-meseta",
+        "chest-full",
     ] {
         assert!(
             stdout.contains(expected),
@@ -92,6 +102,11 @@ fn camp_fixture_refuses_invalid_inputs_selectors_and_psiv_settings_before_creati
     fs::write(&s2, &s2_bytes).unwrap();
 
     for (label, mode, val) in [
+        ("healing-empty-settings", "camp-abilities", ""),
+        ("normal-empty-settings", "chest", ""),
+        ("white-empty-settings", "chest-white", ""),
+        ("meseta-empty-settings", "chest-meseta", ""),
+        ("full-empty-settings", "chest-full", ""),
         ("travel-empty-settings", "travel", ""),
         ("pipes-empty-settings", "pipes", ""),
         ("rimit-empty-settings", "rimit", ""),

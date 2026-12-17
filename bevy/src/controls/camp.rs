@@ -1,11 +1,11 @@
-//! Drive battles and Camp travel by keyboard, then SAVE through Camp.
+//! Drive battles, Camp commands and chests by keyboard, then SAVE through Camp.
 //! The observations precede input and each draw follows that step.
 
 mod actions;
 
 use std::path::{Path, PathBuf};
 
-use psiv_frame::harness::{HarnessStepper, LaunchSelectors, ShotSchedule};
+use psiv_frame::harness::{DebugVar, HarnessStepper, LaunchSelectors, ShotSchedule};
 use psiv_runtime::Button;
 use serde_json::json;
 
@@ -13,7 +13,10 @@ use super::{
     assert_flat_telemetry,
     seeded::{
         Shot,
-        observation::{Observation, battle_stepper, check_saved_location, observe, publish},
+        observation::{
+            Observation, SaveProof, battle_stepper, check_saved_location, check_staged, observe,
+            publish,
+        },
         open_host,
     },
 };
@@ -21,11 +24,10 @@ use crate::{isolation::IsolatedPaths, keymap::primary_key, session_host::PsivPre
 use actions::{Action, Script};
 
 const SOURCE: usize = 0;
-const DESTINATION: usize = 1;
 // The same normal encounter as the post-victory save fixtures in psiv-runtime.
 const FORMATION: u16 = 0x8a;
 
-/// Isolated test scenarios. Each reads slot 1 and writes slot 2.
+/// Diagnostics always start from a private copy of slot 1.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, clap::ValueEnum)]
 pub enum CampFixture {
     /// Chaz and Hahn earn techniques with their first skill already spent.
@@ -42,6 +44,16 @@ pub enum CampFixture {
     Travel,
     /// Take the same route with ESCAPIPE and two TELEPIPEs.
     Pipes,
+    /// Cancel RES, heal the caster, then repair Demi and save over the private copy.
+    CampAbilities,
+    /// Obtain the item inside an ordinary chest and try to reopen it.
+    Chest,
+    /// Obtain the item inside a white chest and try to reopen it.
+    ChestWhite,
+    /// Collect meseta despite a full inventory.
+    ChestMeseta,
+    /// Protect a key item, return the contents, then discard a duplicate.
+    ChestFull,
 }
 
 impl CampFixture {
@@ -54,14 +66,46 @@ impl CampFixture {
             Self::DeathAbilities => "death-abilities",
             Self::Travel => "travel",
             Self::Pipes => "pipes",
+            Self::CampAbilities => "camp-abilities",
+            Self::Chest => "chest",
+            Self::ChestWhite => "chest-white",
+            Self::ChestMeseta => "chest-meseta",
+            Self::ChestFull => "chest-full",
         }
     }
 
     fn formation(self) -> Option<u16> {
         match self {
-            Self::Travel | Self::Pipes => None,
-            _ => Some(FORMATION),
+            Self::Progression
+            | Self::Status
+            | Self::Rimit
+            | Self::BattleRecovery
+            | Self::DeathAbilities => Some(FORMATION),
+            _ => None,
         }
+    }
+
+    fn destination(self) -> usize {
+        if self == Self::CampAbilities {
+            SOURCE
+        } else {
+            1
+        }
+    }
+
+    fn stepper(self) -> Result<HarnessStepper, String> {
+        if let Some(id) = self.formation() {
+            return battle_stepper(id);
+        }
+        // Only Finding Alshline needs scene dialogue to advance unattended.
+        let selectors = LaunchSelectors::from_lookup(
+            |name| {
+                (self == Self::ChestFull && name == DebugVar::AutocloseScene.name())
+                    .then(|| "1".into())
+            },
+            [],
+        );
+        Ok(HarnessStepper::new(selectors, ShotSchedule::Unset))
     }
 
     fn limit(self) -> u64 {
@@ -69,6 +113,11 @@ impl CampFixture {
             Self::Progression | Self::Rimit | Self::BattleRecovery => 18_000,
             Self::Status | Self::DeathAbilities => 16_000,
             Self::Travel | Self::Pipes => 6_000,
+            Self::CampAbilities
+            | Self::Chest
+            | Self::ChestWhite
+            | Self::ChestMeseta
+            | Self::ChestFull => 8_000,
         }
     }
 }
@@ -89,10 +138,7 @@ pub fn run_camp_fixture(
     if std::env::var_os("PSIV_SETTINGS").is_some() {
         return Err("unset PSIV_SETTINGS for the camp fixture".into());
     }
-    let stepper = match fixture.formation() {
-        Some(id) => battle_stepper(id)?,
-        None => HarnessStepper::new(LaunchSelectors::default(), ShotSchedule::Unset),
-    };
+    let stepper = fixture.stepper()?;
     let paths = IsolatedPaths::create_for_continue(pack, scratch, source, SOURCE)?;
     let (mut host, directories) = open_host(paths, Some((SOURCE, stepper)))?;
     check_saved_location(&host, SOURCE)?;
@@ -107,7 +153,11 @@ pub fn run_camp_fixture(
         &host,
         &directories,
         SOURCE,
-        Some((DESTINATION, &saved)),
+        if fixture == CampFixture::CampAbilities {
+            SaveProof::UpdatedCopy(&saved)
+        } else {
+            SaveProof::NewSlot(fixture.destination(), &saved)
+        },
         &run.observations,
         details,
     )
@@ -163,10 +213,14 @@ impl Run {
                 Action::Wait => {}
                 Action::Press(button) => key = Some(primary_key(button)),
                 Action::Record(label, _) => {
-                    capture = Some((label, observe(host)?.0));
+                    let (state, _) =
+                        observe(host).map_err(|e| format!("{label} at {tick}: {e}"))?;
+                    capture = Some((label, state));
                 }
                 Action::RecordAndPress(label, button) => {
-                    capture = Some((label, observe(host)?.0));
+                    let (state, _) =
+                        observe(host).map_err(|e| format!("{label} at {tick}: {e}"))?;
+                    capture = Some((label, state));
                     key = Some(primary_key(button));
                 }
                 Action::Finish => {
@@ -174,6 +228,14 @@ impl Run {
                 }
             }
 
+            let saving = key == Some(primary_key(Button::Speak))
+                && host.session().camp_view().is_some_and(|view| {
+                    view.page == psiv_runtime::CampPage::SaveSlots
+                        && view.save_selection == fixture.destination()
+                });
+            if saving {
+                check_staged(host, SOURCE)?;
+            }
             host.fast_step(key.as_slice())?;
             if let Some(error) = host.state().latched_step_error() {
                 return Err(format!("camp step {}: {error}", tick + 1));
@@ -189,16 +251,13 @@ impl Run {
                 return Err(format!("Camp SAVE: {error}"));
             }
             if let Some(slot) = host.state().last_camp_save_written() {
-                if slot != DESTINATION
-                    || self.saved.is_some()
-                    || key != Some(primary_key(Button::Speak))
-                {
+                if slot != fixture.destination() || self.saved.is_some() || !saving {
                     return Err("unexpected Camp SAVE acknowledgement".into());
                 }
                 self.saved = Some(
                     host.session()
                         .runtime()
-                        .slot_bytes(DESTINATION)
+                        .slot_bytes(slot)
                         .map_err(|e| e.to_string())?,
                 );
             }
@@ -260,6 +319,11 @@ mod tests {
             (CampFixture::DeathAbilities, "death-abilities", 16_000),
             (CampFixture::Travel, "travel", 6_000),
             (CampFixture::Pipes, "pipes", 6_000),
+            (CampFixture::CampAbilities, "camp-abilities", 8_000),
+            (CampFixture::Chest, "chest", 8_000),
+            (CampFixture::ChestWhite, "chest-white", 8_000),
+            (CampFixture::ChestMeseta, "chest-meseta", 8_000),
+            (CampFixture::ChestFull, "chest-full", 8_000),
         ] {
             assert_eq!(fixture.name(), name);
             assert_eq!(fixture.limit(), limit);
@@ -340,8 +404,9 @@ mod tests {
             shot: Shot::from_rgb("publish-field", state, &rgb).unwrap(),
             draw_tick,
         }];
-        let saved = host.session().runtime().slot_bytes(DESTINATION).unwrap();
-        let saved_path = Runtime::slot_path(host.paths().save_dir(), DESTINATION).unwrap();
+        let destination = CampFixture::Status.destination();
+        let saved = host.session().runtime().slot_bytes(destination).unwrap();
+        let saved_path = Runtime::slot_path(host.paths().save_dir(), destination).unwrap();
         fs::write(&saved_path, &saved).unwrap();
 
         let details = json!({"mode": "status", "formation": FORMATION});
@@ -349,7 +414,7 @@ mod tests {
             &host,
             &directories,
             SOURCE,
-            Some((DESTINATION, &saved)),
+            SaveProof::NewSlot(destination, &saved),
             &observations,
             details.clone(),
         )
@@ -358,7 +423,7 @@ mod tests {
         assert_eq!(receipt["complete"], json!(true));
         assert_eq!(receipt["source_slot"], json!(SOURCE));
         assert_eq!(receipt["source_sha256"], json!(sha256_hex(&source_bytes)));
-        assert_eq!(receipt["destination_slot"], json!(DESTINATION));
+        assert_eq!(receipt["destination_slot"], json!(destination));
         assert_eq!(receipt["saved_sha256"], json!(sha256_hex(&saved)));
         assert_eq!(receipt["mode"], json!("status"));
         assert_eq!(receipt["formation"], json!(FORMATION));
@@ -379,7 +444,7 @@ mod tests {
             &host,
             &directories,
             SOURCE,
-            Some((DESTINATION, &saved)),
+            SaveProof::NewSlot(destination, &saved),
             &observations,
             details.clone(),
         )
@@ -394,7 +459,7 @@ mod tests {
             &host,
             &directories,
             SOURCE,
-            Some((DESTINATION, &saved)),
+            SaveProof::NewSlot(destination, &saved),
             &observations,
             details,
         )

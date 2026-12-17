@@ -57,6 +57,10 @@ fn amount(result: CampUseResult) -> u16 {
 #[test]
 fn field_techniques_use_learned_order_confirmation_costs_and_caster_mental() {
     let Some(mut rt) = fixture(0x10, 300) else {
+        assert!(
+            std::env::var_os("PSIV_CAMP_ABILITY_SAVE_DIR").is_none(),
+            "ability export needs a runtime pack"
+        );
         return;
     };
     assert_eq!(
@@ -125,7 +129,7 @@ fn field_techniques_use_learned_order_confirmation_costs_and_caster_mental() {
     );
 
     if let Some(dir) = std::env::var_os("PSIV_CAMP_ABILITY_SAVE_DIR") {
-        rt.save_slot(Path::new(&dir), 0).unwrap();
+        crate::test_pack::recording::write_seed(Path::new(&dir), &bytes);
     }
 }
 
