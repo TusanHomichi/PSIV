@@ -130,13 +130,13 @@ fn data_and_scene_mods_isolate_saves_seed_profile_and_preserve_inputs() {
     let prepared =
         PreparedWindowMods::prepare(&pack, &WindowMods::Folder(mods_dir.clone()), &scratch)
             .unwrap();
-    let loaded_settings = settings::load_explicit_settings_with_scan(
-        &settings_path,
+    let loaded_settings = settings::SettingsState::open_for_window(
+        Some(&settings_path),
         prepared.migration_scan(),
         prepared.settings_mod_policy(),
     )
     .unwrap();
-    let resolved = prepared.resolve(&pack, &loaded_settings.mods).unwrap();
+    let resolved = prepared.resolve(&pack, loaded_settings.mods()).unwrap();
     assert_eq!(resolved.active_mod_ids, vec!["beta", "alpha"]);
 
     let paths = IsolatedPaths::create_seeded_for_overlay(
@@ -185,7 +185,8 @@ fn data_and_scene_mods_isolate_saves_seed_profile_and_preserve_inputs() {
     assert!(resource.pack().mod_scenes().contains_key(&0x0001));
 
     paths.verify_all_untouched().unwrap();
-    loaded_settings.pinned.verify_untouched().unwrap();
+    assert!(!loaded_settings.is_dirty());
+    assert_eq!(fs::read(&settings_path).unwrap(), settings_bytes);
     for pin in resolved.pinned_dirs {
         pin.verify_untouched().unwrap();
     }
@@ -300,13 +301,13 @@ fn entry_override_from_mod_manifest_and_v2_migration_work_read_only() {
     let scratch = root.join("scratch");
     let prepared =
         PreparedWindowMods::prepare(&pack, &WindowMods::Folder(mods_dir), &scratch).unwrap();
-    let loaded = settings::load_explicit_settings_with_scan(
-        &v2_path,
+    let loaded = settings::SettingsState::open_for_window(
+        Some(&v2_path),
         prepared.migration_scan(),
         prepared.settings_mod_policy(),
     )
     .unwrap();
-    let resolved = prepared.resolve(&pack, &loaded.mods).unwrap();
+    let resolved = prepared.resolve(&pack, loaded.mods()).unwrap();
     assert_eq!(resolved.active_mod_ids, vec!["one"]);
     assert_eq!(
         fs::read(&v2_path).unwrap(),
@@ -357,7 +358,8 @@ fn entry_override_from_mod_manifest_and_v2_migration_work_read_only() {
     assert!(resource.session().title().is_none());
     assert_eq!(resource.session().runtime().state().map().0, 0x011);
 
-    loaded.pinned.verify_untouched().unwrap();
+    assert!(!loaded.is_dirty());
+    assert_eq!(fs::read(&v2_path).unwrap(), v2_bytes);
     for pin in resolved.pinned_dirs {
         pin.verify_untouched().unwrap();
     }
@@ -380,16 +382,16 @@ fn explicit_mod_paths_accept_mod_free_v2_settings_and_reject_v2_enabled_mods() {
     let prepared =
         PreparedWindowMods::prepare(&pack, &WindowMods::Paths(vec![alpha.clone()]), &scratch)
             .unwrap();
-    let loaded = settings::load_explicit_settings_with_scan(
-        &v2_mod_free,
+    let loaded = settings::SettingsState::open_for_window(
+        Some(&v2_mod_free),
         prepared.migration_scan(),
         prepared.settings_mod_policy(),
     )
     .expect("mod-free v2 settings must compose cleanly with explicit --mod");
-    assert_eq!(loaded.settings.graphics.window_scale, 2);
+    assert_eq!(loaded.settings().graphics.window_scale, 2);
     assert_eq!(fs::read(&v2_mod_free).unwrap(), v2_free_bytes);
 
-    let resolved = prepared.resolve(&pack, &loaded.mods).unwrap();
+    let resolved = prepared.resolve(&pack, loaded.mods()).unwrap();
     assert_eq!(resolved.active_mod_ids, vec!["alpha"]);
     for pin in resolved.pinned_dirs {
         pin.verify_untouched().unwrap();
@@ -410,8 +412,8 @@ fn explicit_mod_paths_accept_mod_free_v2_settings_and_reject_v2_enabled_mods() {
         let conflict_prepared =
             PreparedWindowMods::prepare(&pack, &WindowMods::Paths(vec![alpha.clone()]), &scratch)
                 .unwrap();
-        let err = settings::load_explicit_settings_with_scan(
-            &conflict_path,
+        let err = settings::SettingsState::open_for_window(
+            Some(&conflict_path),
             conflict_prepared.migration_scan(),
             conflict_prepared.settings_mod_policy(),
         )
@@ -465,30 +467,27 @@ fn total_conversion_replaces_root_and_revalidates_base_pack_header() {
     .unwrap();
 
     let settings_path = root.join("settings.json");
-    fs::write(
-        &settings_path,
-        serde_json::to_vec_pretty(&json!({
-            "format_version": 3,
-            "mods": {
-                "root": null,
-                "entries": [{ "id": "conv", "enabled": true }]
-            },
-            "game": {}
-        }))
-        .unwrap(),
-    )
+    let settings_bytes = serde_json::to_vec_pretty(&json!({
+        "format_version": 3,
+        "mods": {
+            "root": null,
+            "entries": [{ "id": "conv", "enabled": true }]
+        },
+        "game": {}
+    }))
     .unwrap();
+    fs::write(&settings_path, &settings_bytes).unwrap();
 
     let scratch = root.join("scratch");
     let prepared =
         PreparedWindowMods::prepare(&pack, &WindowMods::Folder(mods_dir), &scratch).unwrap();
-    let loaded = settings::load_explicit_settings_with_scan(
-        &settings_path,
+    let loaded = settings::SettingsState::open_for_window(
+        Some(&settings_path),
         prepared.migration_scan(),
         prepared.settings_mod_policy(),
     )
     .unwrap();
-    let resolved = prepared.resolve(&pack, &loaded.mods).unwrap();
+    let resolved = prepared.resolve(&pack, loaded.mods()).unwrap();
     assert_eq!(resolved.active_mod_ids, vec!["conv"]);
 
     let paths =
@@ -530,7 +529,8 @@ fn total_conversion_replaces_root_and_revalidates_base_pack_header() {
         .expect("base pack header check must still pass when a total conversion replaces the root");
 
     paths.verify_all_untouched().unwrap();
-    loaded.pinned.verify_untouched().unwrap();
+    assert!(!loaded.is_dirty());
+    assert_eq!(fs::read(&settings_path).unwrap(), settings_bytes);
     for pin in resolved.pinned_dirs {
         pin.verify_untouched().unwrap();
     }

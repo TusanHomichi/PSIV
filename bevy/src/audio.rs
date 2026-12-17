@@ -14,10 +14,10 @@ use psiv_sound::playback::{Channel, CueRouter, OutputLevels};
 use psiv_sound::{SoundBank, SoundMachine};
 
 use self::source::{Change, Chip, Clip, External};
-use crate::session_host::{PsivSessionResource, step_session_system};
+use crate::session_host::{HostUpdateSet, PsivSessionResource, step_session_system};
 
 #[derive(Resource)]
-struct Output {
+pub(crate) struct Output {
     chip: Chip,
     external: External,
     router: CueRouter,
@@ -91,6 +91,14 @@ impl Output {
             self.levels = levels;
         }
     }
+
+    pub(crate) fn apply_settings(&mut self, settings: AudioSettings, focused: bool) {
+        if self.settings == settings {
+            return;
+        }
+        self.settings = settings;
+        self.focus(focused);
+    }
 }
 
 #[derive(Component, Clone, Copy)]
@@ -133,7 +141,12 @@ pub(crate) fn install(app: &mut App, audio_settings: AudioSettings) -> Result<()
         // One render can cover multiple ticks. Consume each tick before the
         // next call replaces last_effects, including during catch-up.
         .add_systems(FixedUpdate, dispatch_tick.after(step_session_system))
-        .add_systems(Update, (update_players, sync_controls).chain());
+        .add_systems(
+            Update,
+            (update_players, sync_controls)
+                .chain()
+                .after(HostUpdateSet::SyncSettings),
+        );
     Ok(())
 }
 

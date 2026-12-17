@@ -425,3 +425,56 @@ fn return_to_title_enqueues_fade_out_and_stops_external_music_without_stepping()
             .is_empty()
     );
 }
+
+#[test]
+fn apply_settings_updates_live_chip_mix_and_external_volumes() {
+    let root = Scratch::new("live-settings");
+    let pack = fixture(&root);
+    let mut app = sandbox(&root);
+    let world = app.world_mut();
+    world.spawn((
+        Window {
+            focused: true,
+            ..default()
+        },
+        PrimaryWindow,
+    ));
+
+    send(
+        world,
+        &pack,
+        1,
+        &[HostAudio::PlayMapMusic(0x81), HostAudio::CampSfx(0xB5)],
+    );
+    let (music, effect) = handles(world);
+    check(world, music, 1.0, false);
+    check(world, effect, 1.0, false);
+
+    let updated = AudioSettings {
+        master_pct: 50,
+        fm_pct: 40,
+        psg_pct: 30,
+        bgm_pct: 60,
+        sfx_pct: 80,
+        mono: true,
+        mute_on_unfocus: false,
+        ..AudioSettings::default()
+    };
+    world
+        .resource_mut::<Output>()
+        .apply_settings(updated.clone(), true);
+    world.run_schedule(Update);
+
+    assert_eq!(world.resource::<Output>().settings, updated);
+    let expected = OutputLevels::new(&updated, false);
+    assert_eq!(world.resource::<Output>().levels, expected);
+    check(world, music, f32::from(expected.music_pct) / 100.0, false);
+    check(world, effect, f32::from(expected.effect_pct) / 100.0, false);
+
+    let mut muted = updated;
+    muted.muted = true;
+    world.resource_mut::<Output>().apply_settings(muted, true);
+    world.run_schedule(Update);
+    check(world, music, 0.0, false);
+    check(world, effect, 0.0, false);
+}
