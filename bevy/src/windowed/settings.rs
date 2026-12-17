@@ -12,9 +12,11 @@ use bevy::window::{
     WindowResizeConstraints, WindowResolution,
 };
 use kit_diag::{FileId, JsonKind, JsonNode, strip_bom};
-use kit_settings::{GameSettings, MigrationContext, MigrationError, RunError, VERSION_KEY};
+use kit_settings::{GameSettings, MigrationError, RunError, VERSION_KEY};
+use psiv_data::mods::MigrationScan;
 use psiv_data::{
-    AspectMode, GameplaySettings, GraphicsSettings, PlayerSettings, ScalingMode, WindowMode,
+    AspectMode, GameplaySettings, GraphicsSettings, ModSettings, PlayerSettings, ScalingMode,
+    WindowMode,
 };
 use psiv_frame::viewport::{BASE_HEIGHT, BASE_WIDTH, ViewportInput, compute_viewport};
 use psiv_frame::{HEIGHT, WIDTH};
@@ -74,11 +76,23 @@ impl PinnedSettingsFile {
     }
 }
 
-/// Verified [`PlayerSettings`] and read-only pin loaded from `--settings`.
+/// Verified [`PlayerSettings`], [`ModSettings`], and read-only pin loaded from `--settings`.
 #[derive(Debug, Clone)]
 pub struct LoadedWindowSettings {
     pub settings: PlayerSettings,
+    pub mods: ModSettings,
     pub pinned: PinnedSettingsFile,
+}
+
+/// How enabled `mods.entries` in `--settings` interact with CLI mod flags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SettingsModPolicy {
+    /// Reject enabled `mods.entries` unless `--mods-dir` was provided.
+    RefuseEnabled,
+    /// Reject enabled `mods.entries` when explicit `--mod` paths were supplied.
+    RefuseEnabledConflictWithExplicitPaths,
+    /// Permit `mods.entries` when `--mods-dir` drives overlay selection and order.
+    AllowEntries,
 }
 
 fn probe_settings_version(root: &JsonNode) -> Result<u32, String> {
@@ -113,8 +127,20 @@ fn probe_settings_version(root: &JsonNode) -> Result<u32, String> {
 /// Returns an error if `path` is empty, missing, a symlink, invalid UTF-8,
 /// invalid JSON (including duplicate keys), has an unsupported/out-of-range
 /// version or field, drops unrecognized fields during migration, or enables mod
-/// overlays / custom mod roots (which `psiv-bevy-window` does not mount yet).
+/// overlays / custom mod roots without `--mods-dir`.
 pub fn load_explicit_settings(path: &Path) -> Result<LoadedWindowSettings, String> {
+    load_explicit_settings_with_scan(
+        path,
+        &MigrationScan::default(),
+        SettingsModPolicy::RefuseEnabled,
+    )
+}
+
+pub(crate) fn load_explicit_settings_with_scan(
+    path: &Path,
+    scan: &MigrationScan,
+    mod_policy: SettingsModPolicy,
+) -> Result<LoadedWindowSettings, String> {
     if path.as_os_str().is_empty() {
         return Err("an explicit settings file path is required".to_owned());
     }
@@ -132,9 +158,15 @@ pub fn load_explicit_settings(path: &Path) -> Result<LoadedWindowSettings, Strin
         .map_err(|e| format!("cannot parse settings file {}: {e}", path.display()))?;
     let version = probe_settings_version(&root)?;
     let chain = PlayerSettings::migrations();
-    let (decoded, dropped) = chain
-        .run(version, &root, &MigrationContext::default())
-        .map_err(|err| match err {
+    if version < chain.current()
+        && let Some(gap) = scan.gap()
+    {
+        return Err(format!(
+            "cannot migrate settings file version {version} with incomplete mod scan: {gap}"
+        ));
+    }
+    let (decoded, dropped) = chain.run(version, &root, scan.context()).map_err(
+        |err| match err {
             RunError::TooOld { found, oldest } => format!(
                 "settings file version {found} is older than earliest supported version {oldest}"
             ),
@@ -157,7 +189,8 @@ pub fn load_explicit_settings(path: &Path) -> Result<LoadedWindowSettings, Strin
                 _ => format!("settings file migration failed: {e:?}"),
             },
             other => format!("settings file validation failed: {other:?}"),
-        })?;
+        },
+    )?;
     if !dropped.is_empty() {
         let pointers: Vec<String> = dropped.iter().map(ToString::to_string).collect();
         return Err(format!(
@@ -165,15 +198,33 @@ pub fn load_explicit_settings(path: &Path) -> Result<LoadedWindowSettings, Strin
             pointers.join(", ")
         ));
     }
-    if decoded.mods.root.is_some() || decoded.mods.entries.iter().any(|entry| entry.enabled) {
+    if decoded.mods.root.is_some() {
         return Err(
-            "--settings enables mod overlays or a custom mod root, which psiv-bevy-window does not mount yet"
+            "settings file sets mods.root, which psiv-bevy-window does not support yet (enable total conversions via mods.entries)"
                 .to_owned(),
         );
+    }
+    if decoded.mods.entries.iter().any(|entry| entry.enabled) {
+        match mod_policy {
+            SettingsModPolicy::RefuseEnabled => {
+                return Err(
+                    "--settings enables mod overlays; pass --mods-dir <DIR> to mount them"
+                        .to_owned(),
+                );
+            }
+            SettingsModPolicy::RefuseEnabledConflictWithExplicitPaths => {
+                return Err(
+                    "--settings enables mod overlays, which conflicts with explicit --mod paths"
+                        .to_owned(),
+                );
+            }
+            SettingsModPolicy::AllowEntries => {}
+        }
     }
 
     Ok(LoadedWindowSettings {
         settings: decoded.game,
+        mods: decoded.mods,
         pinned,
     })
 }
@@ -471,6 +522,41 @@ mod tests {
             std::os::unix::fs::symlink(&v3_path, &link_path).unwrap();
             assert!(load_explicit_settings(&link_path).is_err());
         }
+
+        // SettingsModPolicy variants: AllowEntries permits entries and migrates v2 with scan context,
+        // while RefuseEnabledConflictWithExplicitPaths rejects enabled entries alongside --mod.
+        let enabled_path = root.join("enabled_mod.json");
+        let empty_scan = MigrationScan::default();
+        let conflict_err = load_explicit_settings_with_scan(
+            &enabled_path,
+            &empty_scan,
+            SettingsModPolicy::RefuseEnabledConflictWithExplicitPaths,
+        )
+        .unwrap_err();
+        assert!(conflict_err.contains("--mod"), "{conflict_err}");
+
+        let allowed = load_explicit_settings_with_scan(
+            &enabled_path,
+            &empty_scan,
+            SettingsModPolicy::AllowEntries,
+        )
+        .unwrap();
+        assert_eq!(allowed.mods.entries.len(), 1);
+        assert!(allowed.mods.entries[0].enabled);
+
+        let custom_root_err = load_explicit_settings_with_scan(
+            &root.join("custom_root.json"),
+            &empty_scan,
+            SettingsModPolicy::AllowEntries,
+        )
+        .unwrap_err();
+        assert!(custom_root_err.contains("mods.root"), "{custom_root_err}");
+
+        let gap_scan = MigrationScan::unscanned("broken base pack");
+        let gap_err =
+            load_explicit_settings_with_scan(&v2_path, &gap_scan, SettingsModPolicy::AllowEntries)
+                .unwrap_err();
+        assert!(gap_err.contains("incomplete mod scan"), "{gap_err}");
 
         fs::remove_dir_all(&root).unwrap();
     }

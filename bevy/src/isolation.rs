@@ -22,7 +22,7 @@ pub(crate) use save::SaveInput;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Read as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use psiv_core::RETAIL_SLOT_COUNT;
 use sha2::{Digest, Sha256};
@@ -128,19 +128,108 @@ impl IsolatedPaths {
         })
     }
 
-    /// Read the optional input before claiming a fresh output directory.
-    /// The copied bytes and their digest come from the same open file.
     pub(crate) fn create_seeded(
         pack_dir: &Path,
         scratch_dir: &Path,
         seed: Option<&Path>,
     ) -> Result<Self, String> {
+        Self::create_seeded_for_overlay(
+            pack_dir,
+            scratch_dir,
+            seed,
+            &psiv_data::PackOverlay::base(pack_dir),
+        )
+    }
+
+    /// Validates `pack_dir` and optional `seed` before creating `scratch_dir`,
+    /// then isolates saves into `<scratch>/saves/mods/<profile>/` with
+    /// `mod_profile.json` whenever [`psiv_data::mods::SavePlacement`] requires
+    /// a profile directory.
+    pub(crate) fn create_seeded_for_overlay(
+        pack_dir: &Path,
+        scratch_dir: &Path,
+        seed: Option<&Path>,
+        overlay: &psiv_data::PackOverlay,
+    ) -> Result<Self, String> {
         let input = seed.map(Self::read_seed).transpose()?;
         let mut paths = Self::create(pack_dir, scratch_dir)?;
+        let placement = psiv_data::mods::SavePlacement::of(overlay, &paths.save_dir);
+        if placement.dir != paths.save_dir {
+            paths.prepare_profile_save_dir(&placement)?;
+            paths.save_dir = placement.dir;
+        }
         if let Some((source, bytes)) = input {
             paths.copy_seed(source, &bytes, 0)?;
         }
         Ok(paths)
+    }
+
+    fn prepare_profile_save_dir(
+        &self,
+        placement: &psiv_data::mods::SavePlacement,
+    ) -> Result<(), String> {
+        let rel = placement.dir.strip_prefix(&self.save_dir).map_err(|_| {
+            format!(
+                "mod save profile {} escaped isolated save root {}",
+                placement.dir.display(),
+                self.save_dir.display()
+            )
+        })?;
+        let mut cursor = self.save_dir.clone();
+        for comp in rel.components() {
+            let Component::Normal(segment) = comp else {
+                return Err(format!(
+                    "invalid mod save profile component in {}",
+                    placement.dir.display()
+                ));
+            };
+            cursor.push(segment);
+            match fs::symlink_metadata(&cursor) {
+                Ok(meta) if meta.file_type().is_dir() && !meta.file_type().is_symlink() => {}
+                Ok(_) => {
+                    return Err(format!(
+                        "unexpected non-directory entry in mod save path: {}",
+                        cursor.display()
+                    ));
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    kit_io::create_private_dir(&cursor).map_err(|e| {
+                        format!(
+                            "cannot create private mod save dir {}: {e}",
+                            cursor.display()
+                        )
+                    })?;
+                }
+                Err(err) => {
+                    return Err(format!(
+                        "cannot inspect mod save dir {}: {err}",
+                        cursor.display()
+                    ));
+                }
+            }
+        }
+        let canonical = fs::canonicalize(&placement.dir).map_err(|e| {
+            format!(
+                "cannot inspect mod save dir {}: {e}",
+                placement.dir.display()
+            )
+        })?;
+        if canonical != placement.dir {
+            return Err(format!(
+                "mod save directory resolved unexpectedly from {} to {}",
+                placement.dir.display(),
+                canonical.display()
+            ));
+        }
+        self.boundary
+            .pack()
+            .reject_overlap(&canonical, "mod save directory", "mounted pack")?;
+        if let Some(profile) = &placement.profile {
+            profile.write_to_dir(&canonical).map_err(|e| {
+                format!("cannot write mod save profile {}: {e}", canonical.display())
+            })?;
+        }
+        Ok(())
     }
 
     /// Validate the exact input before creating a CONTINUE scratch directory.
@@ -525,11 +614,11 @@ fn hash_relative_path(hasher: &mut Sha256, rel: &Path) {
     }
 }
 
-fn verify_pack_hash(pack_dir: &Path, expected: &str) -> Result<(), String> {
+fn verify_pack_hash(pack_dir: &Path, expected: &str, label: &str) -> Result<(), String> {
     let actual = hash_directory_tree(pack_dir)?;
     if actual != expected {
         return Err(format!(
-            "mounted pack {} was modified during run: expected sha256 {expected}, got {actual}",
+            "{label} {} was modified during run: expected sha256 {expected}, got {actual}",
             pack_dir.display()
         ));
     }

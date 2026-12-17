@@ -103,6 +103,7 @@ fn bounded_windowed_runs_disable_audio_plugin_and_skip_device_install() {
             seed_slot_0: None,
             window_scale: scale,
             settings_file: None,
+            mods: WindowMods::None,
             adapter: AdapterPolicy::Auto,
             max_frames: max_frames.and_then(NonZeroU64::new),
             max_steps: max_steps.and_then(NonZeroU64::new),

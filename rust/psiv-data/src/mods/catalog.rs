@@ -91,6 +91,12 @@ impl MigrationScan {
         }
     }
 
+    /// The discovered pack context for read-only migration runners.
+    #[must_use]
+    pub const fn context(&self) -> &MigrationContext {
+        &self.context
+    }
+
     /// Why the scan is incomplete, if it is.
     #[must_use]
     pub fn gap(&self) -> Option<&str> {

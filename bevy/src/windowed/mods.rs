@@ -1,0 +1,480 @@
+//! Explicit read-only mod overlay resolution and directory pinning for `psiv-bevy-window`.
+//!
+//! `psiv-bevy-window` never discovers or loads ambient `PSIV_MODS` or user
+//! `mods/` folders on its own. Callers must pass explicit `--mod <DIR>` or
+//! `--mods-dir <DIR>` sources, each of which is validated against symlinks,
+//! pack/scratch overlaps, and duplicates before any scratch directory is
+//! created, then re-hashed after exit so read-only mod trees cannot be altered.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use psiv_data::mods::{MigrationScan, ModCatalog, ModError, Selection, plan_problem};
+use psiv_data::{ModSettings, PackOverlay, ValidatedPack};
+
+use crate::isolation::MountedPack;
+use crate::windowed::settings::SettingsModPolicy;
+
+/// Explicit mod overlay source configured for one windowed launch.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum WindowMods {
+    /// Unmodified base or sandbox pack (no overlays mounted).
+    #[default]
+    None,
+    /// Explicit ordered mod directories (`--mod <DIR>`), all enabled in order.
+    Paths(Vec<PathBuf>),
+    /// Explicit mods directory (`--mods-dir <DIR>`), filtered/ordered by `--settings`.
+    Folder(PathBuf),
+}
+
+/// Canonical read-only mod or mods directory pinned with a pre-run tree digest.
+#[derive(Debug, Clone)]
+pub(crate) struct PinnedModDir {
+    label: &'static str,
+    mount: MountedPack,
+}
+
+impl PinnedModDir {
+    fn pin(
+        path: &Path,
+        label: &'static str,
+        base_mount: &MountedPack,
+        scratch_dir: &Path,
+    ) -> Result<Self, String> {
+        let raw = path.as_os_str();
+        if raw.is_empty() {
+            return Err(format!("{label} must not be empty"));
+        }
+        if raw.as_encoded_bytes().contains(&0) {
+            return Err(format!("{label} must not contain NUL bytes"));
+        }
+        let normalized: PathBuf = path.components().collect();
+        let meta = fs::symlink_metadata(&normalized)
+            .map_err(|e| format!("cannot inspect {label} {}: {e}", path.display()))?;
+        if meta.file_type().is_symlink() {
+            return Err(format!("{label} must not be a symlink: {}", path.display()));
+        }
+        if !meta.file_type().is_dir() {
+            return Err(format!("{label} must be a directory: {}", path.display()));
+        }
+
+        let mount = MountedPack::open(&normalized, label)?;
+        for root in mount.overlap_roots() {
+            base_mount.reject_overlap(root, label, "mounted pack")?;
+        }
+        for base_root in base_mount.overlap_roots() {
+            mount.reject_overlap(base_root, "mounted pack", label)?;
+        }
+        let _ = mount.check_fresh_dir(scratch_dir, "scratch directory", label)?;
+
+        Ok(Self { label, mount })
+    }
+
+    pub(crate) fn canonical(&self) -> &Path {
+        self.mount.canonical()
+    }
+
+    pub(crate) fn reject_file_overlap(&self, file_path: &Path, label: &str) -> Result<(), String> {
+        self.mount.reject_overlap(file_path, label, self.label)
+    }
+
+    pub(crate) fn reject_scratch_overlap(&self, canonical_scratch: &Path) -> Result<(), String> {
+        self.mount
+            .reject_overlap(canonical_scratch, "scratch directory", self.label)
+    }
+
+    pub(crate) fn verify_untouched(&self) -> Result<(), String> {
+        self.mount.verify_untouched_labeled(self.label)
+    }
+}
+
+/// Scanned mod catalog and migration context built before `--settings` and
+/// scratch creation.
+pub(crate) struct PreparedWindowMods {
+    policy: SettingsModPolicy,
+    pins: Vec<PinnedModDir>,
+    catalog: Option<ModCatalog>,
+    migration_scan: MigrationScan,
+}
+
+impl PreparedWindowMods {
+    pub(crate) fn prepare(
+        base_pack: &Path,
+        mods: &WindowMods,
+        scratch_dir: &Path,
+    ) -> Result<Self, String> {
+        match mods {
+            WindowMods::None => Ok(Self {
+                policy: SettingsModPolicy::RefuseEnabled,
+                pins: Vec::new(),
+                catalog: None,
+                migration_scan: MigrationScan::default(),
+            }),
+            WindowMods::Paths(dirs) => {
+                if dirs.is_empty() {
+                    return Err("explicit --mod list must not be empty".to_owned());
+                }
+                let base_mount = MountedPack::open(base_pack, "pack directory")?;
+                let mut pins: Vec<PinnedModDir> = Vec::with_capacity(dirs.len());
+                for dir in dirs {
+                    let pinned =
+                        PinnedModDir::pin(dir, "--mod directory", &base_mount, scratch_dir)?;
+                    for prev in &pins {
+                        if prev.canonical() == pinned.canonical() {
+                            return Err(format!("duplicate --mod directory: {}", dir.display()));
+                        }
+                        for root in pinned.mount.overlap_roots() {
+                            prev.mount
+                                .reject_overlap(root, "--mod directory", prev.label)?;
+                        }
+                        for prev_root in prev.mount.overlap_roots() {
+                            pinned.mount.reject_overlap(
+                                prev_root,
+                                prev.label,
+                                "--mod directory",
+                            )?;
+                        }
+                    }
+                    pins.push(pinned);
+                }
+                let paths: Vec<PathBuf> =
+                    pins.iter().map(|p| p.canonical().to_path_buf()).collect();
+                let catalog = ModCatalog::scan(base_mount.canonical(), &Selection::Paths(paths))
+                    .map_err(|e| format!("failed to scan --mod overlays: {e}"))?;
+                if let Some(bad) = catalog.unreadable().first() {
+                    return Err(bad.error.to_string());
+                }
+                // Explicit --mod lists ignore ModSettings ordering/toggles, so leave
+                // migration_scan empty to prevent mod-free v1/v2 settings from
+                // synthesizing enabled_by_default entries during in-memory migration.
+                Ok(Self {
+                    policy: SettingsModPolicy::RefuseEnabledConflictWithExplicitPaths,
+                    pins,
+                    catalog: Some(catalog),
+                    migration_scan: MigrationScan::default(),
+                })
+            }
+            WindowMods::Folder(dir) => {
+                let base_mount = MountedPack::open(base_pack, "pack directory")?;
+                let pinned =
+                    PinnedModDir::pin(dir, "--mods-dir directory", &base_mount, scratch_dir)?;
+                let catalog = ModCatalog::scan(
+                    base_mount.canonical(),
+                    &Selection::Folder(pinned.canonical().to_path_buf()),
+                )
+                .map_err(|e| format!("failed to scan --mods-dir directory: {e}"))?;
+                let migration_scan = catalog.migration_scan();
+                Ok(Self {
+                    policy: SettingsModPolicy::AllowEntries,
+                    pins: vec![pinned],
+                    catalog: Some(catalog),
+                    migration_scan,
+                })
+            }
+        }
+    }
+
+    pub(crate) const fn settings_mod_policy(&self) -> SettingsModPolicy {
+        self.policy
+    }
+
+    pub(crate) const fn migration_scan(&self) -> &MigrationScan {
+        &self.migration_scan
+    }
+
+    pub(crate) fn reject_file_overlap(&self, file_path: &Path, label: &str) -> Result<(), String> {
+        for pin in &self.pins {
+            pin.reject_file_overlap(file_path, label)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn resolve(
+        self,
+        base_pack: &Path,
+        mod_settings: &ModSettings,
+    ) -> Result<ResolvedWindowMods, String> {
+        let Some(catalog) = self.catalog else {
+            return Ok(ResolvedWindowMods {
+                overlay: PackOverlay::base(base_pack),
+                validated: None,
+                pinned_dirs: Vec::new(),
+                active_mod_ids: Vec::new(),
+            });
+        };
+
+        let plan = catalog.plan(mod_settings);
+        if let Some(problem) = plan_problem(&plan) {
+            return Err(problem.to_string());
+        }
+        let (packs, sources) = catalog.activate(&plan).map_err(|e| e.to_string())?;
+        let (overlay, validated) =
+            PackOverlay::load_validated(packs, sources).map_err(|e| e.to_string())?;
+        compile_mod_scenes(&overlay, &validated)?;
+
+        let mut active_mod_ids = Vec::new();
+        if overlay.has_total_conversion()
+            && let Some(root) = overlay.root()
+        {
+            active_mod_ids.push(root.id.as_str().to_owned());
+        }
+        active_mod_ids.extend(
+            overlay
+                .active_packs()
+                .iter()
+                .map(|p| p.id.as_str().to_owned()),
+        );
+
+        Ok(ResolvedWindowMods {
+            overlay,
+            validated: Some(validated),
+            pinned_dirs: self.pins,
+            active_mod_ids,
+        })
+    }
+}
+
+/// Resolved read-only overlay, validated records, and pinned mod directories.
+pub(crate) struct ResolvedWindowMods {
+    pub(crate) overlay: PackOverlay,
+    pub(crate) validated: Option<ValidatedPack>,
+    pub(crate) pinned_dirs: Vec<PinnedModDir>,
+    pub(crate) active_mod_ids: Vec<String>,
+}
+
+fn compile_mod_scenes(overlay: &PackOverlay, validated: &ValidatedPack) -> Result<(), String> {
+    for (&event_id, program) in overlay.mod_scenes() {
+        if let Err(err) = psiv_runtime::compile_data_scene(program, &validated.game_data) {
+            let (mod_id, file) = overlay
+                .mod_scene_source(event_id)
+                .unwrap_or(("unknown", "scenes"));
+            return Err(ModError::new(
+                mod_id,
+                file,
+                format!("scene 0x{event_id:04X} ({}): {err}", program.name),
+            )
+            .to_string());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::controls::default_sandbox_pack;
+    use serde_json::json;
+
+    fn unique_temp(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "psiv-window-mods-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("system clock")
+                .as_nanos()
+        ))
+    }
+
+    fn write_overlay(dir: &Path, id: &str, extra: &serde_json::Value) {
+        let mut manifest = json!({
+            "schema_version": 1,
+            "id": id,
+            "name": id,
+            "version": "1.0.0",
+            "kind": "overlay"
+        });
+        if let (Some(out), Some(more)) = (manifest.as_object_mut(), extra.as_object()) {
+            out.extend(more.clone());
+        }
+        fs::create_dir_all(dir).unwrap();
+        fs::write(
+            dir.join("mod.json"),
+            serde_json::to_vec_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn explicit_paths_and_folder_validate_pin_compile_and_reject_violations() {
+        let root = unique_temp("resolve");
+        fs::create_dir_all(&root).unwrap();
+        let pack = default_sandbox_pack();
+        let scratch = root.join("scratch");
+
+        // Data-patching mod with a compilable scene over the sandbox pack.
+        let mod_a = root.join("mods-src/alpha");
+        write_overlay(&mod_a, "alpha", &json!({}));
+        fs::create_dir_all(mod_a.join("patches/battle")).unwrap();
+        fs::write(
+            mod_a.join("patches/battle/enemies.json"),
+            serde_json::to_vec(&json!({"enemies": {"10": {"hp": 77}}})).unwrap(),
+        )
+        .unwrap();
+        fs::create_dir_all(mod_a.join("scenes")).unwrap();
+        fs::write(
+            mod_a.join("scenes/0001_hello.script"),
+            b"scene 0x0001\nname \"alpha_scene\"\nend\n",
+        )
+        .unwrap();
+
+        let prepared =
+            PreparedWindowMods::prepare(&pack, &WindowMods::Paths(vec![mod_a.clone()]), &scratch)
+                .expect("prepare alpha");
+        assert_eq!(
+            prepared.settings_mod_policy(),
+            SettingsModPolicy::RefuseEnabledConflictWithExplicitPaths
+        );
+        let resolved = prepared
+            .resolve(&pack, &ModSettings::default())
+            .expect("resolve alpha");
+        assert_eq!(resolved.active_mod_ids, vec!["alpha".to_owned()]);
+        let validated = resolved.validated.as_ref().unwrap();
+        assert_eq!(
+            validated
+                .battle_files
+                .as_ref()
+                .unwrap()
+                .enemies
+                .enemies
+                .iter()
+                .find(|e| e.id == 10)
+                .unwrap()
+                .hp,
+            77
+        );
+        assert!(resolved.overlay.mod_scenes().contains_key(&0x0001));
+        assert!(
+            resolved
+                .pinned_dirs
+                .iter()
+                .all(|p| p.verify_untouched().is_ok())
+        );
+
+        // Duplicate --mod directory is refused before resolve.
+        let dup = PreparedWindowMods::prepare(
+            &pack,
+            &WindowMods::Paths(vec![mod_a.clone(), mod_a.clone()]),
+            &scratch,
+        );
+        assert!(matches!(dup, Err(e) if e.contains("duplicate --mod directory")));
+
+        // Overlap with base pack and overlap with scratch are refused.
+        let overlap_pack =
+            PreparedWindowMods::prepare(&pack, &WindowMods::Paths(vec![pack.clone()]), &scratch);
+        assert!(matches!(overlap_pack, Err(e) if e.contains("overlaps")));
+
+        let scratch_inside_mod = mod_a.join("inside-scratch");
+        let overlap_scratch = PreparedWindowMods::prepare(
+            &pack,
+            &WindowMods::Paths(vec![mod_a.clone()]),
+            &scratch_inside_mod,
+        );
+        assert!(matches!(overlap_scratch, Err(e) if e.contains("overlaps")));
+
+        // Post-pin mutation of a mod file fails verify_untouched.
+        let mutable_mod = root.join("mods-src/mutable");
+        write_overlay(&mutable_mod, "mutable-mod", &json!({}));
+        let mut_prepared = PreparedWindowMods::prepare(
+            &pack,
+            &WindowMods::Paths(vec![mutable_mod.clone()]),
+            &scratch,
+        )
+        .unwrap();
+        let mut_resolved = mut_prepared
+            .resolve(&pack, &ModSettings::default())
+            .unwrap();
+        fs::write(mutable_mod.join("extra.txt"), b"tampered").unwrap();
+        let tamper_err = mut_resolved
+            .pinned_dirs
+            .iter()
+            .find_map(|pin| pin.verify_untouched().err())
+            .expect("mutated mod directory must fail tamper check");
+        assert!(tamper_err.contains("--mod directory"), "{tamper_err}");
+
+        // Broken mod scene fails compile with pack/file details.
+        let bad_scene = root.join("mods-src/bad-scene");
+        write_overlay(&bad_scene, "bad-scene", &json!({}));
+        fs::create_dir_all(bad_scene.join("scenes")).unwrap();
+        fs::write(
+            bad_scene.join("scenes/bad.script"),
+            b"scene 0x0001\nname \"bad_npc\"\ntarget_map 0x010\nset_npc_dialogue 99 0\nend\n",
+        )
+        .unwrap();
+        let bad_prepared =
+            PreparedWindowMods::prepare(&pack, &WindowMods::Paths(vec![bad_scene]), &scratch)
+                .unwrap();
+        let bad_err = bad_prepared
+            .resolve(&pack, &ModSettings::default())
+            .err()
+            .expect("bad mod scene must fail");
+        assert!(bad_err.contains("bad-scene"), "{bad_err}");
+        assert!(bad_err.contains("bad.script"), "{bad_err}");
+
+        // Broken dependency order under --mod fails plan_problem.
+        let dep_mod = root.join("mods-src/dep");
+        write_overlay(
+            &dep_mod,
+            "dep",
+            &json!({"requires": {"missing-base": "^1"}}),
+        );
+        let dep_prepared =
+            PreparedWindowMods::prepare(&pack, &WindowMods::Paths(vec![dep_mod]), &scratch)
+                .unwrap();
+        let dep_err = dep_prepared
+            .resolve(&pack, &ModSettings::default())
+            .err()
+            .expect("missing dependency must fail");
+        assert!(dep_err.contains("missing-base"), "{dep_err}");
+
+        #[cfg(unix)]
+        {
+            let link_mod = root.join("mods-src/link");
+            std::os::unix::fs::symlink(&mod_a, &link_mod).unwrap();
+            let link_err = PreparedWindowMods::prepare(
+                &pack,
+                &WindowMods::Paths(vec![link_mod.clone()]),
+                &scratch,
+            );
+            assert!(matches!(link_err, Err(e) if e.contains("must not be a symlink")));
+
+            let trailing_link = PathBuf::from(format!("{}/", link_mod.display()));
+            let trailing_err = PreparedWindowMods::prepare(
+                &pack,
+                &WindowMods::Paths(vec![trailing_link]),
+                &scratch,
+            );
+            assert!(matches!(trailing_err, Err(e) if e.contains("must not be a symlink")));
+
+            let escaping_mod = root.join("mods-src/escaping");
+            let outside_secret = root.join("outside-secret.txt");
+            fs::write(&outside_secret, b"outside").unwrap();
+            write_overlay(&escaping_mod, "escaping-mod", &json!({}));
+            fs::create_dir_all(escaping_mod.join("assets")).unwrap();
+            std::os::unix::fs::symlink(&outside_secret, escaping_mod.join("assets/escape.txt"))
+                .unwrap();
+            let escape_err = PreparedWindowMods::prepare(
+                &pack,
+                &WindowMods::Paths(vec![escaping_mod]),
+                &scratch,
+            );
+            assert!(matches!(escape_err, Err(e) if e.contains("symlink leaves mounted pack")));
+        }
+
+        // Empty list / empty directory path are refused before resolve.
+        assert!(matches!(
+            PreparedWindowMods::prepare(&pack, &WindowMods::Paths(vec![]), &scratch),
+            Err(e) if e.contains("must not be empty")
+        ));
+        assert!(matches!(
+            PreparedWindowMods::prepare(&pack, &WindowMods::Paths(vec![PathBuf::new()]), &scratch),
+            Err(e) if e.contains("must not be empty")
+        ));
+        assert!(matches!(
+            PreparedWindowMods::prepare(&pack, &WindowMods::Folder(PathBuf::new()), &scratch),
+            Err(e) if e.contains("must not be empty")
+        ));
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+}
