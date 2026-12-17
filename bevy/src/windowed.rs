@@ -20,8 +20,14 @@
 //!   `Ctrl+Q`, `Alt+F4`, or finite `--max-frames`/`--max-steps` bounds emit
 //!   `AppExit::Success` and verify pack/save isolation on exit.
 
+mod settings;
 #[cfg(test)]
 mod tests;
+
+pub use settings::{
+    LoadedWindowSettings, PinnedSettingsFile, WindowStepControl, WindowViewportPolicy,
+    compute_window_viewport, load_explicit_settings, preview_default_settings,
+};
 
 use std::fmt;
 use std::num::NonZeroU64;
@@ -35,13 +41,15 @@ use bevy::prelude::*;
 use bevy::render::RenderPlugin;
 use bevy::render::pipelined_rendering::PipelinedRenderingPlugin;
 use bevy::render::renderer::RenderAdapterInfo;
-use bevy::window::{ExitCondition, PresentMode, PrimaryWindow, WindowResolution};
+use bevy::window::{ExitCondition, PrimaryWindow};
 use bevy::winit::WinitSettings;
 use kit_bevy_host::{AdapterPolicy, AdapterReceipt, DEFAULT_FIXED_HZ};
-use kit_viewport::{Scaling, Size, fit_scale};
+use psiv_data::{AspectMode, PlayerSettings, ScalingMode};
+use psiv_frame::display::PresentationStyle;
 use psiv_frame::{HEIGHT, WIDTH};
 
-use crate::isolation::{IsolatedPaths, read_regular_non_symlink_bytes};
+use crate::isolation::{IsolatedPaths, paths_overlap, read_regular_non_symlink_bytes};
+use crate::keymap::InputBindings;
 use crate::live_planes::{LivePlanesCamera, LivePlanesResource, clear_live_planes_on_error};
 use crate::session_host::{
     BootConfig, DisplayPath, HostUpdateSet, PsivSessionResource, build_display_app,
@@ -197,8 +205,11 @@ pub struct WindowedConfig {
     pub scratch_dir: PathBuf,
     /// Optional read-only source `.sram` file copied into `<scratch>/saves/slot_1.sram`.
     pub seed_slot_0: Option<PathBuf>,
-    /// Initial integer window scale (`1..=8` multiple of `320x224`).
-    pub window_scale: u8,
+    /// Optional initial integer window scale (`1..=8` multiple of `320x224`),
+    /// overriding `settings.graphics.window_scale` (defaults to `3`).
+    pub window_scale: Option<u8>,
+    /// Optional explicit read-only `settings.json` path (ambient settings are never read).
+    pub settings_file: Option<PathBuf>,
     /// GPU adapter selection and verification policy (`Auto` for desktop,
     /// `SoftwareVulkan` for deterministic Xvfb/lavapipe verification,
     /// or `PlatformFallback` for the platform software adapter).
@@ -216,19 +227,27 @@ impl WindowedConfig {
     ///
     /// Returns an error if `window_scale` is outside `1..=8`.
     pub fn validate(&self) -> Result<(), String> {
-        if !(MIN_WINDOW_SCALE..=MAX_WINDOW_SCALE).contains(&self.window_scale) {
+        if let Some(scale) = self.window_scale
+            && !(MIN_WINDOW_SCALE..=MAX_WINDOW_SCALE).contains(&scale)
+        {
             return Err(format!(
-                "window scale {} out of range ({MIN_WINDOW_SCALE}..={MAX_WINDOW_SCALE})",
-                self.window_scale
+                "window scale {scale} out of range ({MIN_WINDOW_SCALE}..={MAX_WINDOW_SCALE})"
             ));
         }
         Ok(())
     }
 
+    /// Finite verification bounds disable host audio and gamepad hardware
+    /// plugins; interactive runs enable both normally.
+    pub(crate) fn is_interactive(&self) -> bool {
+        self.max_frames.is_none() && self.max_steps.is_none()
+    }
+
     /// Finite verification bounds disable audio output so they never open a
     /// host audio device. Interactive runs install audio normally.
+    #[cfg(test)]
     fn installs_audio(&self) -> bool {
-        self.max_frames.is_none() && self.max_steps.is_none()
+        self.is_interactive()
     }
 }
 
@@ -373,42 +392,19 @@ pub const fn window_pixel_size(scale: u8) -> (u32, u32) {
 /// `physical_size` for PSIV's native `320x224` surface using `kit_viewport`.
 ///
 /// - Returns `None` when the window has zero extent (e.g. minimized).
-/// - Uses [`Scaling::Integer`] whenever the window is at least `320x224` so
+/// - Uses [`ScalingMode::Integer`] whenever the window is at least `320x224` so
 ///   every native pixel maps to an exact `k x k` physical pixel block, centered
 ///   inside pure black letterbox/pillarbox bars.
-/// - Falls back to aspect-preserving [`Scaling::Fit`] clamped inside
+/// - Falls back to aspect-preserving [`ScalingMode::Fit`] clamped inside
 ///   `physical_size` if a window manager shrinks the window below `320x224` so
 ///   wgpu viewport bounds are never exceeded.
 #[must_use]
 pub fn compute_integer_viewport(physical_size: UVec2) -> Option<Viewport> {
-    if physical_size.x == 0 || physical_size.y == 0 {
-        return None;
-    }
-    let native_w = WIDTH as u32;
-    let native_h = HEIGHT as u32;
-    let window = Size::new(physical_size.x as f32, physical_size.y as f32);
-    let reference = Size::new(native_w as f32, native_h as f32);
-
-    let (vp_w, vp_h) = if physical_size.x >= native_w && physical_size.y >= native_h {
-        let scale = (fit_scale(window, reference, Scaling::Integer) as u32).max(1);
-        (
-            (native_w * scale).min(physical_size.x),
-            (native_h * scale).min(physical_size.y),
-        )
-    } else {
-        let scale = fit_scale(window, reference, Scaling::Fit { min_scale: 1e-4 });
-        let w = ((reference.width * scale).floor() as u32).clamp(1, physical_size.x);
-        let h = ((reference.height * scale).floor() as u32).clamp(1, physical_size.y);
-        (w, h)
-    };
-
-    let pos_x = (physical_size.x - vp_w) / 2;
-    let pos_y = (physical_size.y - vp_h) / 2;
-    Some(Viewport {
-        physical_position: UVec2::new(pos_x, pos_y),
-        physical_size: UVec2::new(vp_w, vp_h),
-        depth: 0.0..1.0,
-    })
+    compute_window_viewport(
+        physical_size,
+        AspectMode::SquarePixels,
+        ScalingMode::Integer,
+    )
 }
 
 /// Returns `true` when an explicit clean-exit keyboard shortcut (`Ctrl+Q` or
@@ -436,6 +432,7 @@ fn viewport_matches(current: Option<&Viewport>, next: Option<&Viewport>) -> bool
 fn sync_window_viewport_system(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut cameras: Query<&mut Camera, With<LivePlanesCamera>>,
+    policy: Option<Res<WindowViewportPolicy>>,
 ) {
     let Ok(window) = windows.single() else {
         return;
@@ -443,7 +440,12 @@ fn sync_window_viewport_system(
     let Ok(mut camera) = cameras.single_mut() else {
         return;
     };
-    let next = compute_integer_viewport(window.resolution.physical_size());
+    let policy = policy.as_deref().copied().unwrap_or_default();
+    let next = compute_window_viewport(
+        window.resolution.physical_size(),
+        policy.aspect,
+        policy.scaling,
+    );
     if !viewport_matches(camera.viewport.as_ref(), next.as_ref()) {
         camera.viewport = next;
     }
@@ -544,47 +546,80 @@ pub(crate) fn install_windowed_present_systems(app: &mut App, runtime: WindowedR
     );
 }
 
-/// Validates pack identity and isolation constraints and builds the windowed
-/// Bevy 0.20.1 [`App`] sharing `PsivSessionResource`, `LivePlanes`,
-/// `HostUpdateSet`, `step_session_system`, and `keymap::pad_from_keys`.
-///
-/// # Errors
-///
-/// Returns an error before any filesystem write or window creation if `config`
-/// is invalid or the manifest does not match the requested start. Subsequent
-/// isolation, session and display failures can leave a private scratch tree.
-pub fn build_windowed_app(
-    config: &WindowedConfig,
-) -> Result<(App, IsolatedPaths, Arc<Mutex<WindowedOutcome>>), String> {
+pub(crate) fn apply_window_settings_to_session(
+    resource: &mut PsivSessionResource,
+    settings: &PlayerSettings,
+) {
+    let mut render_options = resource.render_options();
+    render_options.style = PresentationStyle::for_host(settings.graphics.reduce_flashes, false);
+    resource.set_render_options(render_options);
+    resource.apply_gameplay_settings(&settings.gameplay);
+}
+
+pub(crate) fn install_window_policies(
+    app: &mut App,
+    settings: &PlayerSettings,
+    max_steps: Option<NonZeroU64>,
+) {
+    app.insert_resource(InputBindings::from_settings(&settings.input));
+    app.insert_resource(WindowStepControl::from_settings(
+        &settings.gameplay,
+        max_steps,
+    ));
+    app.insert_resource(WindowViewportPolicy {
+        aspect: settings.graphics.aspect_mode,
+        scaling: settings.graphics.scaling_mode,
+    });
+}
+
+struct BuiltWindowedSession {
+    app: App,
+    paths: IsolatedPaths,
+    pinned_settings: Option<PinnedSettingsFile>,
+    outcome: Arc<Mutex<WindowedOutcome>>,
+}
+
+fn build_windowed_session(config: &WindowedConfig) -> Result<BuiltWindowedSession, String> {
     config.validate()?;
     let pack_dir = config.start.pack_dir();
     config.start.validate_header(&PackHeader::read(pack_dir)?)?;
+    let loaded_settings = config
+        .settings_file
+        .as_deref()
+        .map(load_explicit_settings)
+        .transpose()?;
 
     let paths =
         IsolatedPaths::create_seeded(pack_dir, &config.scratch_dir, config.seed_slot_0.as_deref())?;
+    if let Some(loaded) = &loaded_settings
+        && paths_overlap(loaded.pinned.path(), paths.scratch_dir())
+    {
+        return Err(format!(
+            "settings file {} must not overlap scratch directory {}",
+            loaded.pinned.path().display(),
+            paths.scratch_dir().display()
+        ));
+    }
 
-    let resource = config.start.load(&paths, config.seed_slot_0.as_deref())?;
-
-    let (win_w, win_h) = window_pixel_size(config.window_scale);
-    let primary_window = Window {
-        title: config.start.window_title().to_owned(),
-        resolution: WindowResolution::new(win_w, win_h),
-        present_mode: PresentMode::AutoVsync,
-        resizable: true,
-        resize_constraints: WindowResizeConstraints {
-            min_width: WIDTH as f32,
-            min_height: HEIGHT as f32,
-            ..default()
-        },
-        ..default()
+    let (effective, pinned) = match loaded_settings {
+        Some(loaded) => (loaded.settings, Some(loaded.pinned)),
+        None => (preview_default_settings(), None),
     };
 
-    let installs_audio = config.installs_audio();
+    let mut resource = config.start.load(&paths, config.seed_slot_0.as_deref())?;
+    apply_window_settings_to_session(&mut resource, &effective);
+
+    let primary_window = settings::primary_window_from_settings(
+        config.start.window_title().to_owned(),
+        &effective.graphics,
+        config.window_scale,
+    );
+
+    let interactive = config.is_interactive();
     let mut app = build_display_app(resource, DisplayPath::LivePlanes, |app, _, _| {
         let mut plugins = DefaultPlugins
             .build()
             .disable::<LogPlugin>()
-            .disable::<GilrsPlugin>()
             .disable::<PipelinedRenderingPlugin>()
             .set(WindowPlugin {
                 primary_window: Some(primary_window),
@@ -597,7 +632,8 @@ pub fn build_windowed_app(
                 synchronous_pipeline_compilation: true,
                 ..default()
             });
-        if !installs_audio {
+        if !interactive {
+            plugins = plugins.disable::<GilrsPlugin>();
             plugins = plugins.disable::<bevy::audio::AudioPlugin>();
         }
         app.add_plugins(plugins);
@@ -607,8 +643,9 @@ pub fn build_windowed_app(
         Ok(())
     })?;
     install_session_schedules(&mut app, DisplayPath::LivePlanes);
-    if installs_audio {
-        crate::audio::install(&mut app)?;
+    install_window_policies(&mut app, &effective, config.max_steps);
+    if interactive {
+        crate::audio::install(&mut app, effective.audio.clone())?;
     } else {
         crate::audio::validate(&app)?;
     }
@@ -622,23 +659,50 @@ pub fn build_windowed_app(
     );
     install_windowed_present_systems(&mut app, runtime);
 
-    Ok((app, paths, outcome))
+    Ok(BuiltWindowedSession {
+        app,
+        paths,
+        pinned_settings: pinned,
+        outcome,
+    })
+}
+
+/// Validates pack identity, optional explicit `--settings`, and isolation
+/// constraints and builds the windowed Bevy 0.20.1 [`App`] sharing
+/// `PsivSessionResource`, `LivePlanes`, `HostUpdateSet`, `step_session_system`,
+/// and `InputBindings`.
+///
+/// # Errors
+///
+/// Returns an error before any filesystem write or window creation if `config`,
+/// explicit `--settings`, or the manifest is invalid. Subsequent isolation,
+/// session and display failures can leave a private scratch tree.
+pub fn build_windowed_app(
+    config: &WindowedConfig,
+) -> Result<(App, IsolatedPaths, Arc<Mutex<WindowedOutcome>>), String> {
+    let built = build_windowed_session(config)?;
+    Ok((built.app, built.paths, built.outcome))
 }
 
 /// Runs one opt-in windowed session until window
 /// close, `Ctrl+Q`/`Alt+F4`, finite `--max-frames`/`--max-steps` completion, or
-/// a fail-closed error, then verifies pack and seeded-save integrity on exit.
+/// a fail-closed error, then verifies pack, settings, and seeded-save
+/// integrity on exit.
 ///
 /// # Errors
 ///
 /// Returns an error if validation, isolation, session/display boot, adapter
 /// verification, runtime stepping/rendering, or post-run integrity checks fail.
 pub fn run_windowed(config: WindowedConfig) -> Result<WindowedOutcome, String> {
-    let (mut app, paths, outcome) = build_windowed_app(&config)?;
-    let exit = app.run();
-    paths.verify_all_untouched()?;
+    let mut built = build_windowed_session(&config)?;
+    let exit = built.app.run();
+    built.paths.verify_all_untouched()?;
+    if let Some(pinned) = built.pinned_settings {
+        pinned.verify_untouched()?;
+    }
 
-    let mut final_outcome = outcome
+    let mut final_outcome = built
+        .outcome
         .lock()
         .map(|guard| guard.clone())
         .unwrap_or_default();

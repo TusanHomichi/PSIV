@@ -4623,6 +4623,7 @@ dependencies = [
  "kit-diag",
  "kit-io",
  "kit-oracle",
+ "kit-settings",
  "kit-viewport",
  "psiv-campaign",
  "psiv-core",

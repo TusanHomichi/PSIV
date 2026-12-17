@@ -21,6 +21,8 @@
 
 mod offscreen;
 #[cfg(test)]
+mod test_helpers;
+#[cfg(test)]
 mod tests;
 
 pub use offscreen::PsivPreviewHost;
@@ -37,7 +39,7 @@ use psiv_frame::animation::FieldAnimation;
 use psiv_frame::battle::art::Pictures as BattlePictures;
 use psiv_frame::battle::stage::Stage;
 use psiv_frame::harness::{BattleFixtureOutcome, HarnessStepper, StepDriver, StepOutcome};
-use psiv_frame::presenter::{CameraTarget, HostEffects, PresentationState, TickToken};
+use psiv_frame::presenter::{CameraTarget, HostAudio, HostEffects, PresentationState};
 use psiv_frame::software::{RenderCaches, RenderOptions, RenderResidency, Renderer, Unsupported};
 use psiv_frame::surface::Sheet;
 use psiv_frame::{Frame as PixelFrame, HEIGHT, Rect, WIDTH};
@@ -230,6 +232,7 @@ pub struct PsivSessionResource {
     presenter: Box<PresentationState>,
     render_options: RenderOptions,
     last_effects: Option<HostEffects>,
+    audio_queue: Option<Vec<HostAudio>>,
     last_camera_target: CameraTarget,
     pending_title_teardown: bool,
     steps: u64,
@@ -319,6 +322,7 @@ impl PsivSessionResource {
             presenter,
             render_options: RenderOptions::default(),
             last_effects: Some(boot_effects),
+            audio_queue: None,
             last_camera_target,
             pending_title_teardown: false,
             steps: 0,
@@ -388,6 +392,7 @@ impl PsivSessionResource {
             presenter: Box::new(presenter),
             render_options,
             last_effects: Some(boot_effects),
+            audio_queue: None,
             last_camera_target,
             pending_title_teardown: false,
             steps: 0,
@@ -575,6 +580,33 @@ impl PsivSessionResource {
         }
     }
 
+    pub(crate) fn apply_gameplay_settings(&mut self, gameplay: &psiv_data::GameplaySettings) {
+        let mode = match gameplay.battle_rng_mode {
+            psiv_data::settings::BattleRngMode::RetailFeel => psiv_core::BattleRngMode::RetailFeel,
+            psiv_data::settings::BattleRngMode::Fair => psiv_core::BattleRngMode::Fair,
+            psiv_data::settings::BattleRngMode::Seeded => {
+                psiv_core::BattleRngMode::Seeded(gameplay.battle_rng_seed)
+            }
+        };
+        self.session.set_battle_rng(mode);
+        self.session.set_text_speed(gameplay.text_speed);
+    }
+
+    pub(crate) fn enable_audio_queue(&mut self) -> Vec<HostAudio> {
+        self.audio_queue = Some(Vec::new());
+        self.last_effects
+            .as_ref()
+            .map(|effects| effects.audio.clone())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn take_pending_audio(&mut self) -> Vec<HostAudio> {
+        self.audio_queue
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
     // The unmounted-stage diagnostic can inspect the failed start until
     // the next input. Its recovery stamp is valid only on that observation.
     fn finish_battle_observation(&mut self) {
@@ -677,6 +709,9 @@ impl PsivSessionResource {
     fn apply_step_effects(&mut self, effects: HostEffects) {
         self.apply_effect_side_effects(&effects);
         self.last_camera_target = effects.camera_target;
+        if let Some(queue) = &mut self.audio_queue {
+            queue.extend(effects.audio.iter().cloned());
+        }
         self.last_effects = Some(effects);
         self.steps = self.steps.saturating_add(1);
         self.mark_frame_dirty();
@@ -738,81 +773,10 @@ impl PsivSessionResource {
         }
         result
     }
-    #[cfg(test)]
-    pub(crate) fn set_defer_upload_for_test(&mut self, defer: bool) {
-        self.defer_upload = defer;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn begin_mid_tick_for_test(&mut self) -> TickToken {
-        let activity = self.session.activity();
-        self.presenter.begin_tick(Some(activity))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn finish_mid_tick_for_test(&mut self, token: TickToken, pad: Pad) {
-        let frame = self.session.frame(pad);
-        let effects =
-            self.presenter
-                .observe_frame(token, &self.session, frame, &self.battle_assets);
-        self.apply_step_effects(effects);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn unobserved_session_step_for_test(&mut self, pad: Pad) {
-        let _ = self.session.frame(pad);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn start_debug_battle_and_step_for_test(&mut self, formation: u16) {
-        let _ = self.session.debug_battle(formation);
-        self.step_with_pad(Pad::NEUTRAL);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn start_mounted_debug_battle_for_test(&mut self, formation: u16) {
-        let battle = self.session.debug_battle(formation);
-        let mut effects =
-            self.presenter
-                .observe_battle_frame(&self.battle_assets, &self.session, battle);
-        self.presenter
-            .recover_failed_battle(&mut self.session, &mut effects);
-        self.apply_effect_side_effects(&effects);
-        self.step_with_pad(Pad::NEUTRAL);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn observe_synthetic_frame_for_test(&mut self, frame: psiv_runtime::Frame) {
-        let token = self.presenter.begin_tick(Some(self.session.activity()));
-        let effects = self.presenter.observe_synthetic_frame(
-            token,
-            &self.session,
-            frame,
-            &self.battle_assets,
-        );
-        self.apply_step_effects(effects);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn clear_latched_step_error_for_test(&mut self) {
-        self.latched_step_error = None;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn presenter_mut_for_test(&mut self) -> &mut PresentationState {
-        &mut self.presenter
-    }
 }
 
 /// Optional ECS resource installing PSIV's shared [`HarnessStepper`] and an
 /// explicit stepping pause gate into [`step_session_system`].
-///
-/// When absent, [`step_session_system`] continues to call
-/// [`PsivSessionResource::step_with_pad`] directly so existing sandbox and
-/// windowed display paths stay unchanged. When present, [`step_session_system`]
-/// routes each unpaused `FixedUpdate` tick through
-/// [`PsivSessionResource::step_harness`] (updating `HarnessStepper`'s
-/// `TapeBoundaryCounters`) and holds simulation stationary while paused.
 #[derive(Resource)]
 pub(crate) struct HarnessStepperResource {
     stepper: HarnessStepper,
@@ -840,10 +804,17 @@ impl HarnessStepperResource {
 
 pub(crate) fn step_session_system(
     keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
+    bindings: Option<Res<keymap::InputBindings>>,
+    window_control: Option<Res<crate::windowed::WindowStepControl>>,
+    windows: Query<&bevy::window::Window, With<bevy::window::PrimaryWindow>>,
     mut state: ResMut<PsivSessionResource>,
     stepper: Option<ResMut<HarnessStepperResource>>,
 ) {
-    let pad = keymap::pad_from_keys(&keys);
+    let pad = bindings.as_deref().map_or_else(
+        || keymap::pad_from_keys(&keys),
+        |b| b.read_pad(&keys, gamepads.iter()),
+    );
     match stepper {
         Some(mut stepper) => {
             if stepper.paused {
@@ -851,7 +822,30 @@ pub(crate) fn step_session_system(
             }
             let _ = state.step_harness(&mut stepper.stepper, pad);
         }
-        None => state.step_with_pad(pad),
+        None => {
+            if window_control
+                .as_deref()
+                .is_some_and(|c| c.pause_on_unfocus)
+                && windows.single().is_ok_and(|w| !w.focused)
+            {
+                return;
+            }
+            let turbo_held = bindings
+                .as_deref()
+                .is_some_and(|b| b.turbo_held(&keys, gamepads.iter()));
+            let started_at_title = state.session().title().is_some();
+            let steps = window_control.as_deref().map_or(1, |c| {
+                c.steps_for_tick(started_at_title, turbo_held, state.clock().steps)
+            });
+            for _ in 0..steps {
+                state.step_with_pad(pad);
+                if state.latched_step_error().is_some()
+                    || (!started_at_title && state.session().title().is_some())
+                {
+                    break;
+                }
+            }
+        }
     }
 }
 

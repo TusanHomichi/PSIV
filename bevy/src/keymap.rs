@@ -1,6 +1,10 @@
 //! PSIV keyboard-to-`Pad` mapping matching `godot/project.godot` and
 //! `rust/psiv-godot/src/input.rs`, with zero extra ticks or latches.
 
+mod bindings;
+
+pub use bindings::{InputBindings, gamepad_button_from_index, key_codes_from_name};
+
 use bevy::prelude::{ButtonInput, KeyCode};
 use psiv_runtime::{Button, Pad};
 

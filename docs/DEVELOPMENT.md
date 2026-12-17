@@ -147,6 +147,19 @@ The preview ignores ambient pack, save and settings paths. The window
 plays the mounted pack's sound bank at the default mix. It supports
 [external music and effects](sound/SOUND_INTEGRATION.md#desktop-preview)
 and remains playable if no output device is available.
+Pass `--settings path/to/settings.json` to apply a validated player config
+read-only while still ignoring ambient `PSIV_SETTINGS` / `settings.json` paths.
+Supported options cover graphics (`aspect_mode`, `scaling_mode`,
+`window_scale` unless overridden by `--scale`, `window_mode`, `monitor_index`,
+`frame_pacing`, and `reduce_flashes`), audio mix/mute/mono/source mode,
+gameplay (`battle_rng_mode`/`battle_rng_seed`, `text_speed`,
+`turbo_multiplier`/`always_turbo`, `pause_on_unfocus`), and keyboard/gamepad
+`input` bindings + `deadzone_pct`. `WidescreenField` stays at the 320×224
+native aperture until `LivePlanes` widens, and `--settings` files that enable
+mod overlays or a custom mod root fail closed before creating scratch.
+Interactive runs also enable controller input alongside keyboard input;
+bounded runs (`--max-frames` / `--max-steps`) disable both host audio and
+gamepad plugins.
 Both modes keep saves in the new scratch directory. `--seed-slot-0`
 copies a regular save for a title-screen CONTINUE. The source stays
 untouched.
