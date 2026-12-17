@@ -252,6 +252,14 @@ impl PsivSessionResource {
     /// Returns an error if pack loading, renderer loading, render cache setup,
     /// battle loading, presentation manifest loading, or session boot fails.
     pub fn load(config: &BootConfig, paths: &IsolatedPaths) -> Result<Self, String> {
+        Self::load_with_slot(config, paths, None)
+    }
+
+    fn load_with_slot(
+        config: &BootConfig,
+        paths: &IsolatedPaths,
+        slot: Option<usize>,
+    ) -> Result<Self, String> {
         let pack = PackOverlay::base(paths.pack_dir());
         let data =
             GameData::load(paths.pack_dir()).map_err(|e| format!("GameData::load failed: {e}"))?;
@@ -271,7 +279,9 @@ impl PsivSessionResource {
         if config.attach_save_store {
             start = start.with_saves(SaveStore::new(paths.save_dir()));
         }
-        let session = Box::new(if config.start_at_title {
+        let session = Box::new(if let Some(slot) = slot {
+            start.continue_slot(slot)?
+        } else if config.start_at_title {
             start.power_on()?
         } else {
             start.field()?

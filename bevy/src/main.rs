@@ -5,13 +5,13 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use psiv_bevy_preview::controls::{
-    ContinueExpectation, ControlVerdict, READER_RECEIPT_FILE, ResaveOptions, WRITER_RECEIPT_FILE,
-    default_sandbox_pack, run_cache_lifecycle, run_continue_reader, run_continue_resave,
-    run_fast_vs_dense_equivalence, run_live_planes_flow, run_neg_corrupted_readback,
-    run_neg_existing_scratch, run_neg_live_planes_errors, run_neg_no_store_save,
-    run_neg_save_mutations, run_neg_scratch_in_pack, run_neg_stale_observation,
-    run_neg_unsupported_battle, run_save_continue_roundtrip, run_save_writer,
-    run_title_field_dialogue, run_verify_all,
+    ContinueExpectation, ControlVerdict, READER_RECEIPT_FILE, ResaveOptions, StatusFixture,
+    WRITER_RECEIPT_FILE, default_sandbox_pack, run_cache_lifecycle, run_continue_reader,
+    run_continue_resave, run_fast_vs_dense_equivalence, run_field_status, run_live_planes_flow,
+    run_neg_corrupted_readback, run_neg_existing_scratch, run_neg_live_planes_errors,
+    run_neg_no_store_save, run_neg_save_mutations, run_neg_scratch_in_pack,
+    run_neg_stale_observation, run_neg_unsupported_battle, run_save_continue_roundtrip,
+    run_save_writer, run_title_field_dialogue, run_verify_all,
 };
 
 #[derive(Parser)]
@@ -30,6 +30,17 @@ struct Cli {
 
     #[command(subcommand)]
     command: Command,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum StatusMode {
+    Poison,
+    Battle,
+}
+
+fn battle_formation(value: &str) -> Result<u16, String> {
+    psiv_frame::harness::parse_hex_u16(value)
+        .ok_or_else(|| "expected a hexadecimal formation".into())
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -78,6 +89,20 @@ enum Command {
         /// Expected outcome at Title.
         #[arg(long, value_enum, default_value_t = CliContinueExpectation::LoadAndWalk)]
         expect: CliContinueExpectation,
+    },
+    /// Exercise poison or a scripted defeat, then CONTINUE the same save.
+    FieldStatus {
+        #[arg(long, value_enum)]
+        mode: StatusMode,
+        /// Read-only slot file to stage before boot.
+        #[arg(long)]
+        source: PathBuf,
+        /// Zero-based slot recorded in the source header.
+        #[arg(long, default_value_t = 0)]
+        source_slot: usize,
+        /// Hexadecimal formation to enter at tick 30. Required for battle only.
+        #[arg(long, value_parser = battle_formation)]
+        formation: Option<u16>,
     },
     /// Title CONTINUE, one downward step and a Camp SAVE into a different slot.
     ContinueResave {
@@ -170,6 +195,26 @@ fn main() -> ExitCode {
                 );
                 true
             })
+        }
+        Command::FieldStatus {
+            mode,
+            source,
+            source_slot,
+            formation,
+        } => {
+            let fixture = match (mode, formation) {
+                (StatusMode::Poison, None) => Ok(StatusFixture::Poison),
+                (StatusMode::Battle, Some(id)) => Ok(StatusFixture::Battle(id)),
+                _ => Err("provide --formation for battle only".to_owned()),
+            };
+            fixture
+                .and_then(|fixture| {
+                    run_field_status(&cli.pack, &cli.scratch, &source, source_slot, fixture)
+                })
+                .map(|receipt| {
+                    println!("field-status receipt={}", receipt.display());
+                    true
+                })
         }
         Command::ContinueResave {
             source,
