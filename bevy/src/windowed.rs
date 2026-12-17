@@ -20,10 +20,15 @@
 //!   `Ctrl+Q`, `Alt+F4`, or finite `--max-frames`/`--max-steps` bounds emit
 //!   `AppExit::Success` and verify pack/save isolation on exit.
 
+#[cfg(test)]
+mod mod_tests;
+mod mods;
 mod settings;
 #[cfg(test)]
 mod tests;
 
+pub use mods::WindowMods;
+use mods::{PinnedModDir, PreparedWindowMods};
 pub use settings::{
     LoadedWindowSettings, PinnedSettingsFile, WindowStepControl, WindowViewportPolicy,
     compute_window_viewport, load_explicit_settings, preview_default_settings,
@@ -101,16 +106,26 @@ impl WindowStart {
         }
     }
 
+    pub(crate) fn validate_loaded_pack_header(
+        &self,
+        resource: &PsivSessionResource,
+        paths: &IsolatedPaths,
+    ) -> Result<(), String> {
+        if resource.pack().has_total_conversion() {
+            self.validate_header(&PackHeader::read(paths.pack_dir())?)
+        } else {
+            let mounted = resource.session().runtime().data().manifest();
+            self.validate_header(&PackHeader::from(mounted))
+        }
+    }
+
     fn at_title(&self) -> bool {
         !matches!(self, Self::Sandbox { field: true, .. })
     }
 
-    fn load(
-        &self,
-        paths: &IsolatedPaths,
-        seed: Option<&Path>,
-    ) -> Result<PsivSessionResource, String> {
-        let boot = BootConfig {
+    /// Boot with an already-resolved overlay (used by [`build_windowed_session`]).
+    fn boot_config(&self, paths: &IsolatedPaths, seed: Option<&Path>) -> BootConfig {
+        BootConfig {
             pack_dir: paths.pack_dir().to_path_buf(),
             scratch_dir: paths.scratch_dir().to_path_buf(),
             start_at_title: self.at_title(),
@@ -119,8 +134,16 @@ impl WindowStart {
             attach_save_store: true,
             seed_slot_0: seed.map(Path::to_owned),
             display_path: DisplayPath::LivePlanes,
-        };
-        let resource = PsivSessionResource::load(&boot, paths)?;
+        }
+    }
+
+    #[cfg(test)]
+    fn load(
+        &self,
+        paths: &IsolatedPaths,
+        seed: Option<&Path>,
+    ) -> Result<PsivSessionResource, String> {
+        let resource = PsivSessionResource::load(&self.boot_config(paths, seed), paths)?;
         let mounted = resource.session().runtime().data().manifest();
         self.validate_header(&PackHeader::from(mounted))?;
         Ok(resource)
@@ -210,6 +233,8 @@ pub struct WindowedConfig {
     pub window_scale: Option<u8>,
     /// Optional explicit read-only `settings.json` path (ambient settings are never read).
     pub settings_file: Option<PathBuf>,
+    /// Optional explicit read-only mod overlays (`--mod` or `--mods-dir`; ambient mods are never read).
+    pub mods: WindowMods,
     /// GPU adapter selection and verification policy (`Auto` for desktop,
     /// `SoftwareVulkan` for deterministic Xvfb/lavapipe verification,
     /// or `PlatformFallback` for the platform software adapter).
@@ -225,7 +250,7 @@ impl WindowedConfig {
     ///
     /// # Errors
     ///
-    /// Returns an error if `window_scale` is outside `1..=8`.
+    /// Returns an error if `window_scale` is outside `1..=8` or explicit mod paths are empty.
     pub fn validate(&self) -> Result<(), String> {
         if let Some(scale) = self.window_scale
             && !(MIN_WINDOW_SCALE..=MAX_WINDOW_SCALE).contains(&scale)
@@ -233,6 +258,19 @@ impl WindowedConfig {
             return Err(format!(
                 "window scale {scale} out of range ({MIN_WINDOW_SCALE}..={MAX_WINDOW_SCALE})"
             ));
+        }
+        match &self.mods {
+            WindowMods::None => {}
+            WindowMods::Paths(paths) => {
+                if paths.is_empty() || paths.iter().any(|p| p.as_os_str().is_empty()) {
+                    return Err("--mod requires a non-empty directory path".to_owned());
+                }
+            }
+            WindowMods::Folder(dir) => {
+                if dir.as_os_str().is_empty() {
+                    return Err("--mods-dir requires a non-empty directory path".to_owned());
+                }
+            }
         }
         Ok(())
     }
@@ -293,6 +331,8 @@ pub struct WindowedOutcome {
     pub presented_frames: u64,
     pub sim_steps: u64,
     pub adapter: Option<AdapterReceipt>,
+    pub active_mods: Vec<String>,
+    pub save_dir: Option<PathBuf>,
     pub fatal_error: Option<String>,
 }
 
@@ -576,6 +616,7 @@ struct BuiltWindowedSession {
     app: App,
     paths: IsolatedPaths,
     pinned_settings: Option<PinnedSettingsFile>,
+    pinned_mods: Vec<PinnedModDir>,
     outcome: Arc<Mutex<WindowedOutcome>>,
 }
 
@@ -583,30 +624,63 @@ fn build_windowed_session(config: &WindowedConfig) -> Result<BuiltWindowedSessio
     config.validate()?;
     let pack_dir = config.start.pack_dir();
     config.start.validate_header(&PackHeader::read(pack_dir)?)?;
+    let prepared_mods = PreparedWindowMods::prepare(pack_dir, &config.mods, &config.scratch_dir)?;
+
     let loaded_settings = config
         .settings_file
         .as_deref()
-        .map(load_explicit_settings)
+        .map(|path| {
+            settings::load_explicit_settings_with_scan(
+                path,
+                prepared_mods.migration_scan(),
+                prepared_mods.settings_mod_policy(),
+            )
+        })
         .transpose()?;
+    if let Some(loaded) = &loaded_settings {
+        prepared_mods.reject_file_overlap(loaded.pinned.path(), "settings file")?;
+    }
 
-    let paths =
-        IsolatedPaths::create_seeded(pack_dir, &config.scratch_dir, config.seed_slot_0.as_deref())?;
-    if let Some(loaded) = &loaded_settings
-        && paths_overlap(loaded.pinned.path(), paths.scratch_dir())
+    let (effective, effective_mods, pinned) = match loaded_settings {
+        Some(loaded) => (loaded.settings, loaded.mods, Some(loaded.pinned)),
+        None => (
+            preview_default_settings(),
+            psiv_data::ModSettings::default(),
+            None,
+        ),
+    };
+    let resolved_mods = prepared_mods.resolve(pack_dir, &effective_mods)?;
+
+    let paths = IsolatedPaths::create_seeded_for_overlay(
+        pack_dir,
+        &config.scratch_dir,
+        config.seed_slot_0.as_deref(),
+        &resolved_mods.overlay,
+    )?;
+    if let Some(pinned_settings) = &pinned
+        && paths_overlap(pinned_settings.path(), paths.scratch_dir())
     {
         return Err(format!(
             "settings file {} must not overlap scratch directory {}",
-            loaded.pinned.path().display(),
+            pinned_settings.path().display(),
             paths.scratch_dir().display()
         ));
     }
+    for pin in &resolved_mods.pinned_dirs {
+        pin.reject_scratch_overlap(paths.scratch_dir())?;
+    }
 
-    let (effective, pinned) = match loaded_settings {
-        Some(loaded) => (loaded.settings, Some(loaded.pinned)),
-        None => (preview_default_settings(), None),
-    };
-
-    let mut resource = config.start.load(&paths, config.seed_slot_0.as_deref())?;
+    let mut resource = PsivSessionResource::load_overlay(
+        &config
+            .start
+            .boot_config(&paths, config.seed_slot_0.as_deref()),
+        &paths,
+        resolved_mods.overlay,
+        resolved_mods.validated,
+    )?;
+    config
+        .start
+        .validate_loaded_pack_header(&resource, &paths)?;
     apply_window_settings_to_session(&mut resource, &effective);
 
     let primary_window = settings::primary_window_from_settings(
@@ -650,7 +724,11 @@ fn build_windowed_session(config: &WindowedConfig) -> Result<BuiltWindowedSessio
         crate::audio::validate(&app)?;
     }
 
-    let outcome = Arc::new(Mutex::new(WindowedOutcome::default()));
+    let outcome = Arc::new(Mutex::new(WindowedOutcome {
+        active_mods: resolved_mods.active_mod_ids,
+        save_dir: Some(paths.save_dir().to_path_buf()),
+        ..WindowedOutcome::default()
+    }));
     let runtime = WindowedRuntimeState::new(
         config.adapter,
         config.max_frames,
@@ -663,6 +741,7 @@ fn build_windowed_session(config: &WindowedConfig) -> Result<BuiltWindowedSessio
         app,
         paths,
         pinned_settings: pinned,
+        pinned_mods: resolved_mods.pinned_dirs,
         outcome,
     })
 }
@@ -699,6 +778,9 @@ pub fn run_windowed(config: WindowedConfig) -> Result<WindowedOutcome, String> {
     built.paths.verify_all_untouched()?;
     if let Some(pinned) = built.pinned_settings {
         pinned.verify_untouched()?;
+    }
+    for pin in built.pinned_mods {
+        pin.verify_untouched()?;
     }
 
     let mut final_outcome = built

@@ -10,7 +10,9 @@ use std::process::ExitCode;
 use clap::Parser;
 use kit_bevy_host::AdapterPolicy;
 use psiv_bevy_preview::controls::default_sandbox_pack;
-use psiv_bevy_preview::windowed::{WindowStart, WindowedConfig, WindowedExitReason, run_windowed};
+use psiv_bevy_preview::windowed::{
+    WindowMods, WindowStart, WindowedConfig, WindowedExitReason, run_windowed,
+};
 
 #[derive(Parser)]
 #[command(
@@ -40,6 +42,14 @@ struct Cli {
     /// Explicit read-only settings.json file (ambient settings are never read).
     #[arg(long)]
     settings: Option<PathBuf>,
+
+    /// Explicit read-only mod overlay directory, enabled in order (repeatable; ambient PSIV_MODS is never read).
+    #[arg(long = "mod", value_name = "DIR", conflicts_with = "mods_dir")]
+    mod_paths: Vec<PathBuf>,
+
+    /// Explicit read-only mods directory scanned for overlays controlled by --settings (ambient mods/ is never read).
+    #[arg(long, value_name = "DIR", conflicts_with = "mod_paths")]
+    mods_dir: Option<PathBuf>,
 
     /// Boot directly onto SandboxTown field instead of Title.
     #[arg(long)]
@@ -88,12 +98,20 @@ fn main() -> ExitCode {
             field: cli.field,
         },
     };
+    let mods = if !cli.mod_paths.is_empty() {
+        WindowMods::Paths(cli.mod_paths)
+    } else if let Some(dir) = cli.mods_dir {
+        WindowMods::Folder(dir)
+    } else {
+        WindowMods::None
+    };
     let config = WindowedConfig {
         start,
         scratch_dir: cli.scratch,
         seed_slot_0: cli.seed_slot_0,
         window_scale: cli.scale,
         settings_file: cli.settings,
+        mods,
         adapter,
         max_frames: cli.max_frames,
         max_steps: cli.max_steps,
@@ -102,9 +120,14 @@ fn main() -> ExitCode {
     match run_windowed(config) {
         Ok(outcome) => {
             let reason = outcome.exit_reason.unwrap_or(WindowedExitReason::Closed);
+            let mods_part = if outcome.active_mods.is_empty() {
+                String::new()
+            } else {
+                format!(" mods={}", outcome.active_mods.join(","))
+            };
             match &outcome.adapter {
                 Some(adapter) => println!(
-                    "windowed-exit reason={reason} frames={} steps={} adapter={} backend={} device_type={} scratch={scratch_display}",
+                    "windowed-exit reason={reason} frames={} steps={} adapter={} backend={} device_type={}{mods_part} scratch={scratch_display}",
                     outcome.presented_frames,
                     outcome.sim_steps,
                     adapter.name,
@@ -112,7 +135,7 @@ fn main() -> ExitCode {
                     adapter.device_type,
                 ),
                 None => println!(
-                    "windowed-exit reason={reason} frames={} steps={} scratch={scratch_display}",
+                    "windowed-exit reason={reason} frames={} steps={}{mods_part} scratch={scratch_display}",
                     outcome.presented_frames, outcome.sim_steps,
                 ),
             }

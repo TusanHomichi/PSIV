@@ -19,29 +19,28 @@
 //!   `psiv_frame::software::Unsupported` verbatim, invalidate warm caches, and
 //!   clear `FrameTexture` without leaving stale pixels visible.
 
+mod battle_assets;
 mod offscreen;
 #[cfg(test)]
 mod test_helpers;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use battle_assets::HostBattleAssets;
 pub use offscreen::PsivPreviewHost;
 pub(crate) use offscreen::display_app;
 
 use std::num::NonZeroU32;
 use std::path::PathBuf;
-use std::sync::Mutex;
 
 use bevy::prelude::*;
 use kit_bevy_host::{clear_rgba8_image, gpu_image_ready, upload_rgb24_to_rgba8_image};
-use psiv_data::{BattleFiles, GameData, PackOverlay};
+use psiv_data::{BattleFiles, GameData, PackOverlay, ValidatedPack};
 use psiv_frame::animation::FieldAnimation;
-use psiv_frame::battle::art::Pictures as BattlePictures;
 use psiv_frame::battle::stage::Stage;
 use psiv_frame::harness::{BattleFixtureOutcome, HarnessStepper, StepDriver, StepOutcome};
 use psiv_frame::presenter::{CameraTarget, HostAudio, HostEffects, PresentationState};
 use psiv_frame::software::{RenderCaches, RenderOptions, RenderResidency, Renderer, Unsupported};
-use psiv_frame::surface::Sheet;
 use psiv_frame::{Frame as PixelFrame, HEIGHT, Rect, WIDTH};
 use psiv_runtime::{FrameMode, Pad, SaveStore, Session};
 
@@ -87,79 +86,6 @@ pub enum DisplayPath {
     /// Nearest-filtered sprites for the shared field, stage, picture and
     /// window planes, with a final camera pass for screen-wide effects.
     LivePlanes,
-}
-
-/// Interactive-style battle asset source over `PackOverlay`, matching
-/// `psiv-godot`'s `PackAssets` policy so sandbox battles with 320x160
-/// backgrounds and non-CRAM enemy pixels render cleanly while recording art
-/// diagnostics, yet failing closed whenever a referenced battle art sheet
-/// cannot be read or decoded.
-pub(crate) struct HostBattleAssets {
-    overlay: PackOverlay,
-    diagnostics: Mutex<Vec<String>>,
-    sheet_errors: Mutex<Vec<String>>,
-}
-
-impl HostBattleAssets {
-    pub(crate) fn new(overlay: PackOverlay) -> Self {
-        Self {
-            overlay,
-            diagnostics: Mutex::new(Vec::new()),
-            sheet_errors: Mutex::new(Vec::new()),
-        }
-    }
-
-    fn diagnostics(&self) -> Vec<String> {
-        self.diagnostics
-            .lock()
-            .map(|guard| guard.clone())
-            .unwrap_or_default()
-    }
-
-    fn take_sheet_errors(&self) -> Vec<String> {
-        self.sheet_errors
-            .lock()
-            .map(|mut guard| std::mem::take(&mut *guard))
-            .unwrap_or_default()
-    }
-
-    fn has_sheet_errors(&self) -> bool {
-        self.sheet_errors
-            .lock()
-            .is_ok_and(|guard| !guard.is_empty())
-    }
-}
-
-impl BattlePictures for HostBattleAssets {
-    fn sheet(&self, path: &str) -> Result<Sheet, String> {
-        match self.overlay.sheet(path) {
-            Ok(sheet) => Ok(sheet),
-            Err(err) => {
-                let message = format!("battle art sheet {path}: {err}");
-                if let Ok(mut guard) = self.sheet_errors.lock() {
-                    guard.push(message.clone());
-                }
-                Err(message)
-            }
-        }
-    }
-
-    fn invalid_art(&self, error: String) -> Result<(), String> {
-        if let Ok(mut guard) = self.diagnostics.lock() {
-            guard.push(error.clone());
-        }
-        if self.has_sheet_errors() {
-            return Err(error);
-        }
-        Ok(())
-    }
-
-    fn unknown_colour(&self, path: &str) -> Result<(), String> {
-        if let Ok(mut guard) = self.diagnostics.lock() {
-            guard.push(format!("unknown_colour:{path}"));
-        }
-        Ok(())
-    }
 }
 
 fn collect_effects_error(effects: &HostEffects, battle_stage_mounted: bool) -> Option<String> {
@@ -258,6 +184,23 @@ impl PsivSessionResource {
         Self::load_with_slot(config, paths, None, None)
     }
 
+    /// Builds the resource over a composed [`PackOverlay`] (reusing any
+    /// already-validated pack records), wiring active mod scenes and total
+    /// conversion entry overrides onto the session.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if overlay record loading, renderer/cache setup,
+    /// presentation manifest loading, or session boot fails.
+    pub(crate) fn load_overlay(
+        config: &BootConfig,
+        paths: &IsolatedPaths,
+        pack: PackOverlay,
+        validated: Option<ValidatedPack>,
+    ) -> Result<Self, String> {
+        Self::load_inner(config, paths, pack, validated, None, None)
+    }
+
     fn load_with_slot(
         config: &BootConfig,
         paths: &IsolatedPaths,
@@ -265,8 +208,24 @@ impl PsivSessionResource {
         stepper: Option<&HarnessStepper>,
     ) -> Result<Self, String> {
         let pack = PackOverlay::base(paths.pack_dir());
-        let data =
-            GameData::load(paths.pack_dir()).map_err(|e| format!("GameData::load failed: {e}"))?;
+        Self::load_inner(config, paths, pack, None, slot, stepper)
+    }
+
+    fn load_inner(
+        config: &BootConfig,
+        paths: &IsolatedPaths,
+        pack: PackOverlay,
+        validated: Option<ValidatedPack>,
+        slot: Option<usize>,
+        stepper: Option<&HarnessStepper>,
+    ) -> Result<Self, String> {
+        let (data, validated_battles) = match validated {
+            Some(v) => (v.game_data, v.battle_files),
+            None => (
+                GameData::load_overlay(&pack).map_err(|e| format!("GameData::load failed: {e}"))?,
+                None,
+            ),
+        };
         let renderer = Box::new(
             Renderer::load(&data, &pack).map_err(|e| format!("Renderer::load failed: {e}"))?,
         );
@@ -276,13 +235,20 @@ impl PsivSessionResource {
         );
         let mut start = Session::start(data);
         if config.enable_battles {
-            let battles = BattleFiles::load(paths.pack_dir())
-                .map_err(|e| format!("BattleFiles::load failed: {e}"))?;
+            let battles = match validated_battles {
+                Some(b) => b,
+                None => BattleFiles::load_overlay(&pack)
+                    .map_err(|e| format!("BattleFiles::load failed: {e}"))?,
+            };
             start = start.with_battles(battles);
         }
         if config.attach_save_store {
             start = start.with_saves(SaveStore::new(paths.save_dir()));
         }
+        if !pack.mod_scenes().is_empty() {
+            start = start.with_mod_scenes(pack.mod_scenes().clone());
+        }
+        start = start.with_entry_override(pack.entry_override());
         if let Some(stepper) = stepper {
             start =
                 start.with_scene_dialogue_autoclose(stepper.selectors().scene_dialogue_autoclose());

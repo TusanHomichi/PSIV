@@ -37,7 +37,11 @@ impl MountedPack {
     }
 
     pub(crate) fn verify_untouched(&self) -> Result<(), String> {
-        super::verify_pack_hash(self.canonical(), &self.sha256)
+        self.verify_untouched_labeled("mounted pack")
+    }
+
+    pub(crate) fn verify_untouched_labeled(&self, label: &str) -> Result<(), String> {
+        super::verify_pack_hash(self.canonical(), &self.sha256, label)
     }
 
     #[must_use]
@@ -70,6 +74,22 @@ impl MountedPack {
             ));
         }
         Ok(())
+    }
+
+    /// Checks that a new directory `dir` can be created without overlapping this
+    /// mount (including symlinked mount aliases) or already existing.
+    pub(crate) fn check_fresh_dir(
+        &self,
+        dir: &Path,
+        dir_label: &str,
+        pack_label: &str,
+    ) -> Result<PathBuf, String> {
+        fresh_dir_path(dir, std::slice::from_ref(&self.mount)).map_err(|e| {
+            format!(
+                "cannot use {dir_label} {} with {pack_label}: {e}",
+                dir.display()
+            )
+        })
     }
 
     /// Validates that `file_path` is an existing regular non-symlink file with
@@ -159,12 +179,7 @@ impl PathBoundary {
         dir_label: &str,
         pack_label: &'static str,
     ) -> Result<Self, String> {
-        let output = fresh_dir_path(dir, std::slice::from_ref(&pack.mount)).map_err(|e| {
-            format!(
-                "cannot use {dir_label} {} with {pack_label}: {e}",
-                dir.display()
-            )
-        })?;
+        let output = pack.check_fresh_dir(dir, dir_label, pack_label)?;
         create_private_dir(&output)
             .map_err(|e| format!("cannot create fresh {dir_label} {}: {e}", dir.display()))?;
         let canonical_dir = fs::canonicalize(dir)

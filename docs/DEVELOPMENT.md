@@ -155,14 +155,21 @@ Supported options cover graphics (`aspect_mode`, `scaling_mode`,
 gameplay (`battle_rng_mode`/`battle_rng_seed`, `text_speed`,
 `turbo_multiplier`/`always_turbo`, `pause_on_unfocus`), and keyboard/gamepad
 `input` bindings + `deadzone_pct`. `WidescreenField` stays at the 320×224
-native aperture until `LivePlanes` widens, and `--settings` files that enable
-mod overlays or a custom mod root fail closed before creating scratch.
+native aperture until `LivePlanes` widens.
+Pass `--mod <DIR>` (repeatable, all enabled in order) or `--mods-dir <DIR>`
+(ordered and toggled by `--settings`'s `mods.entries`) to compose mod overlays,
+`.script` scenes, `entry_map`/`entry_spawn` overrides, and external audio read-only
+while still ignoring ambient `PSIV_MODS` and user `mods/` directories. `--settings`
+files that enable overlays require `--mods-dir` and conflict with explicit `--mod`
+lists, and `mods.root` remains rejected in favor of enabling total conversions in
+`mods.entries`. Save-affecting overlays (and sandbox packs loaded with mod resolution)
+isolate saves into `<scratch>/saves/mods/<profile>/` with `mod_profile.json`, where
+`--seed-slot-0` seeds slot 1 while leaving `<scratch>/saves/` clean.
 Interactive runs also enable controller input alongside keyboard input;
 bounded runs (`--max-frames` / `--max-steps`) disable both host audio and
 gamepad plugins.
-Both modes keep saves in the new scratch directory. `--seed-slot-0`
-copies a regular save for a title-screen CONTINUE. The source stays
-untouched.
+Otherwise saves stay in `<scratch>/saves/`. `--seed-slot-0` copies a regular save for a
+title-screen CONTINUE without modifying the source.
 
 The window chooses an available native adapter by default. On macOS the
 platform tests use the default Metal adapter. Windows and Linux also offer
