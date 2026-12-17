@@ -529,9 +529,10 @@ shell tick. For example:
 
 Frames ascend and multiple labels may share a frame. Use unique labels
 made of ASCII letters, digits, underscores or hyphens. For captures, keep
-labels within 251 bytes and distinct even when case is ignored. Every
-request records the state after the addressed input. Requests past the end
-of a replay prefix fail.
+labels within 251 bytes, avoid reserved Windows device names (`CON`, `PRN`,
+`AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`), and make them distinct even
+when case is ignored. Every request records the state after the addressed
+input. Requests past the end of a replay prefix fail.
 
 Godot writes the state under `observations` in `native-tape/native.json`.
 With `capture: true` it uses Xvfb and the Compatibility renderer to write

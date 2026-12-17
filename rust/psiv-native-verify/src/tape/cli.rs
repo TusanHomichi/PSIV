@@ -16,7 +16,7 @@ pub const TAPE_USAGE: &str = "\
 usage: psiv-native-verify tape --tape PATH --out DIR [OPTIONS]
 
 Replay one campaign tape and compare saves. Godot is the default.
-The Bevy host verifies CPU state and saves only. Linux is required.
+The Bevy host verifies CPU state, saves, and captured live-plane observations. Linux is required.
 
 Options:
   --backend NAME                 godot (default) or bevy
@@ -44,7 +44,7 @@ Options:
   --drop-pad-at INDEX            negative control: replace one pad byte with neutral
   --root DIR                     repository root directory (default: discover from working directory)
   --gate-bin PATH                override the psiv-gate lock helper (default: PSIV_GATE_BINARY or built-in)
-  --xvfb-run-bin PATH            override the xvfb-run executable when rendered capture is enabled
+  --xvfb-run-bin PATH            Godot only: override xvfb-run for rendered capture
   --exit-leaks-bin PATH          use an external psiv-exit-leaks binary instead of in-process scan
   -h, --help                     show this help message and exit";
 

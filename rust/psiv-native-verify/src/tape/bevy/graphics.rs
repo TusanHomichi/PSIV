@@ -72,6 +72,13 @@ pub(super) fn verify(
     let dir = Directory { path, owner };
     let mut names = BTreeSet::new();
     dir.check()?;
+    let canonical = dir
+        .path
+        .canonicalize()
+        .map_err(|e| format!("cannot canonicalize observation directory: {e}"))?;
+    if Handle::from_path(&canonical).map_err(|e| e.to_string())? != dir.owner {
+        return Err("observations directory changed identity".into());
+    }
     let mut captures = graphics.captures.iter();
     for row in report
         .observations
@@ -82,17 +89,18 @@ pub(super) fn verify(
         scan.check()?;
         let entry = captures.next().ok_or("missing capture entry")?;
         let name = format!("{}.png", row.label);
-        let path = dir.path.join(&name);
-        // The host canonicalizes the output root. Compare path components
-        // so redundant separators in the CLI path do not change its identity.
-        if path != Path::new(&entry.shot) || !names.insert(name.clone()) {
+        let canonical_shot = canonical.join(&name);
+        // The host publishes paths below its canonical output root. Match the
+        // canonical path as an exact string; component equality would accept
+        // redundant separators or `.` segments in the reported path.
+        if canonical_shot.to_str() != Some(entry.shot.as_str()) || !names.insert(name.clone()) {
             return Err(format!("wrong path or repeated observation {}", row.label));
         }
         let bytes = read(
             &format!("native/observations/{name}"),
             row.capture_file_sha256.as_deref(),
         )?;
-        if scan.sha256_bytes(&native_pixels(&bytes, &path)?)? != entry.rgb_sha256 {
+        if scan.sha256_bytes(&native_pixels(&bytes, &canonical_shot)?)? != entry.rgb_sha256 {
             return Err(format!("RGB24 hash differs for observation {}", row.label));
         }
     }

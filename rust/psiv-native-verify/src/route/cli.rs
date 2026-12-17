@@ -22,7 +22,7 @@ usage: psiv-native-verify route --run-dir DIR --out DIR [OPTIONS]
 Replay a whole campaign run natively and compare every chapter save.
 
 Options:
-  --backend NAME                 godot (default) or bevy (CPU replay)
+  --backend NAME                 godot (default) or bevy
   --bevy-host PATH               required with bevy: the psiv-bevy-tape executable
   --run-dir DIR                  completed `psiv-campaign run --save-dir` (required)
   --out DIR                      fresh directory for receipts and summary (required)

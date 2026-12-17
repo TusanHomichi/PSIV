@@ -848,6 +848,113 @@ fn redirected_paths_and_wrong_same_frame_evidence_fail_despite_host_pass() {
     fixture.assert_no_decoys_invoked();
 }
 
+fn assert_observations_dir_0700(dir: &Path) {
+    let meta = fs::symlink_metadata(dir).unwrap_or_else(|e| panic!("stat {}: {e}", dir.display()));
+    assert!(!meta.file_type().is_symlink());
+    assert!(meta.is_dir());
+    assert_eq!(meta.permissions().mode() & 0o777, 0o700);
+}
+
+#[test]
+fn noncanonical_and_redirected_observation_paths_fail_with_existing_observations_dir() {
+    let fixture = BevyTapeFixture::new("bevy-tape-graphics-path-canonicality");
+    let capture_obs = write_observations_file(
+        &fixture.checkout.dir,
+        "obs-path-canonicality.json",
+        &json!([{"frame": OBS0_FRAME, "label": "shot_a", "capture": true}]),
+    );
+    let obs_args = ["--observations", capture_obs.to_str().unwrap()];
+    let checkout = fixture
+        .checkout
+        .dir
+        .canonicalize()
+        .expect("canonicalize fixture root");
+    let redirected_root = checkout.join("redirected-observations");
+    let styles = ["double-slash", "dot-segment", "redirected"];
+
+    // A host that consistently rewrites all three reported paths reaches the
+    // verifier's exact canonical path comparison instead of failing upstream.
+    for style in styles {
+        let out_name = format!("out-paths-{style}-all");
+        let out = fixture.checkout.dir.join(&out_name);
+        let native = checkout.join(&out_name).join("native");
+        let base = native.parent().unwrap().to_str().unwrap().to_owned();
+        let root = match style {
+            "double-slash" => format!("{base}//native"),
+            "dot-segment" => format!("{base}/./native"),
+            "redirected" => redirected_root.to_str().unwrap().to_owned(),
+            _ => unreachable!(),
+        };
+        let shot = json!(format!("{root}/observations/shot_a.png"));
+        let state = json!(format!("{root}/native.json"));
+        let behavior = HostBehavior {
+            report_pointer_patches: vec![
+                ("/graphics/captures/0/shot".to_owned(), shot.clone()),
+                ("/observations/0/capture".to_owned(), shot),
+                ("/graphics/captures/0/state".to_owned(), state),
+            ],
+            ..HostBehavior::default()
+        };
+        let (host, _) = fixture.write_host(&format!("paths-{style}-all"), &behavior);
+        let (output, run_out) = fixture.run_bevy(&out_name, &host, &obs_args, &[]);
+        assert_eq!(run_out, out);
+        let receipt = assert_failed_evidence_receipt(&output, &run_out, &out_name);
+        let errors = receipt["evidence_errors"].to_string();
+        assert!(
+            errors.contains("wrong path or repeated observation shot_a"),
+            "{style}: expected canonical path mismatch, got {receipt}"
+        );
+        assert!(
+            !errors.contains("missing observation directory"),
+            "{style}: {receipt}"
+        );
+        assert_observations_dir_0700(&run_out.join("native/observations"));
+        assert_lock_released(&fixture.lock_file);
+    }
+
+    // Tampering with only one reported field is rejected as well, with the
+    // real observations directory present rather than missing.
+    for (field, pointer) in [
+        ("shot", "/graphics/captures/0/shot"),
+        ("capture", "/observations/0/capture"),
+        ("state", "/graphics/captures/0/state"),
+    ] {
+        for style in styles {
+            let out_name = format!("out-paths-{style}-{field}");
+            let out = fixture.checkout.dir.join(&out_name);
+            let native = checkout.join(&out_name).join("native");
+            let base = native.parent().unwrap().to_str().unwrap().to_owned();
+            let root = match style {
+                "double-slash" => format!("{base}//native"),
+                "dot-segment" => format!("{base}/./native"),
+                "redirected" => redirected_root.to_str().unwrap().to_owned(),
+                _ => unreachable!(),
+            };
+            let value = if field == "state" {
+                json!(format!("{root}/native.json"))
+            } else {
+                json!(format!("{root}/observations/shot_a.png"))
+            };
+            let behavior = HostBehavior {
+                report_pointer_patches: vec![(pointer.to_owned(), value)],
+                ..HostBehavior::default()
+            };
+            let (host, _) = fixture.write_host(&format!("paths-{style}-{field}"), &behavior);
+            let (output, run_out) = fixture.run_bevy(&out_name, &host, &obs_args, &[]);
+            assert_eq!(run_out, out);
+            let receipt = assert_failed_evidence_receipt(&output, &run_out, &out_name);
+            let errors = receipt["evidence_errors"].to_string();
+            assert!(
+                !errors.contains("missing observation directory"),
+                "{style}/{field}: {receipt}"
+            );
+            assert_observations_dir_0700(&run_out.join("native/observations"));
+            assert_lock_released(&fixture.lock_file);
+        }
+    }
+    fixture.assert_no_decoys_invoked();
+}
+
 #[test]
 fn the_host_can_normalize_two_leading_slashes_in_an_absolute_output() {
     let fixture = BevyTapeFixture::new("bevy-tape-double-root");

@@ -95,6 +95,8 @@ pub(super) struct Evidence {
     #[serde(skip_serializing_if = "Option::is_none")]
     graphics: Option<CaptureReceipt<BevyAdapterReceipt>>,
     #[serde(skip)]
+    captures_requested: bool,
+    #[serde(skip)]
     shots: Option<graphics::Shots>,
     #[serde(skip)]
     pub(super) report: Option<TapeReplayReport>,
@@ -123,6 +125,11 @@ impl Evidence {
         request: &[u8],
         scan: Scan<'_>,
     ) -> Result<(), String> {
+        self.captures_requested = inputs
+            .expected
+            .observations
+            .iter()
+            .any(|observation| observation.capture == Some(true));
         dirs.check_all()?;
         let root = &dirs.out.path;
         if self.read(scan, root, "request.json")? != request {
@@ -151,7 +158,7 @@ impl Evidence {
         dirs.check_all()?;
         if let Some(shots) = &self.shots {
             shots.check(scan)?;
-        } else {
+        } else if !self.captures_requested {
             graphics::require_absent(&dirs.native.path)?;
         }
         for (name, artifact) in &self.files {

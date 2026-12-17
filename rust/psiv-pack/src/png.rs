@@ -421,8 +421,8 @@ fn parse_chunks(data: &[u8]) -> Result<ParsedChunks<'_>, PngError> {
     }
     let mut pos = 8;
     let mut header: Option<&[u8]> = None;
-    let mut plte: &[u8] = b"";
-    let mut trns: &[u8] = b"";
+    let mut plte: Option<&[u8]> = None;
+    let mut trns: Option<&[u8]> = None;
     let mut idat_slices = Vec::new();
     loop {
         if pos + 12 > data.len() {
@@ -449,8 +449,10 @@ fn parse_chunks(data: &[u8]) -> Result<ParsedChunks<'_>, PngError> {
             b"IHDR" => header = Some(payload),
             _ if header.is_none() => return Err(PngError("IHDR must be the first chunk".into())),
             b"IDAT" => idat_slices.push((payload_start, payload_end)),
-            b"PLTE" => plte = payload,
-            b"tRNS" => trns = payload,
+            b"PLTE" if plte.is_some() => return Err(PngError("duplicate PLTE".into())),
+            b"PLTE" => plte = Some(payload),
+            b"tRNS" if trns.is_some() => return Err(PngError("duplicate tRNS".into())),
+            b"tRNS" => trns = Some(payload),
             b"IEND" if payload.is_empty() && pos == data.len() => break,
             b"IEND" => return Err(PngError("malformed or non-final IEND".into())),
             _ => {}
@@ -479,8 +481,8 @@ fn parse_chunks(data: &[u8]) -> Result<ParsedChunks<'_>, PngError> {
             width,
             height,
             colour,
-            plte,
-            trns,
+            plte: plte.unwrap_or(&[]),
+            trns: trns.unwrap_or(&[]),
         },
         bpp,
         stride,
@@ -842,6 +844,47 @@ mod tests {
             assert!(parse_header(&bad).is_err());
             assert!(decode(&bad).is_err());
         }
+    }
+
+    #[test]
+    fn png_requires_unique_palette_and_transparency_chunks() {
+        let header = ihdr(1, 1, COLOR_TYPE_RGB).unwrap();
+        let mut duplicate_plte = SIGNATURE.to_vec();
+        chunk(&mut duplicate_plte, b"IHDR", &header);
+        chunk(&mut duplicate_plte, b"PLTE", &[1, 2, 3]);
+        chunk(&mut duplicate_plte, b"PLTE", &[1, 2, 3]);
+        idat(&mut duplicate_plte, &[1, 2, 3], 3);
+        chunk(&mut duplicate_plte, b"IEND", b"");
+        assert_eq!(
+            parse_header(&duplicate_plte).unwrap_err().0,
+            "duplicate PLTE"
+        );
+        assert_eq!(
+            decode(&duplicate_plte).err().expect("duplicate PLTE").0,
+            "duplicate PLTE"
+        );
+
+        let mut single_trns = SIGNATURE.to_vec();
+        chunk(&mut single_trns, b"IHDR", &header);
+        chunk(&mut single_trns, b"tRNS", &[0, 0, 0, 0, 0, 0]);
+        idat(&mut single_trns, &[1, 2, 3], 3);
+        chunk(&mut single_trns, b"IEND", b"");
+        assert!(decode(&single_trns).is_ok());
+
+        let mut duplicate_trns = SIGNATURE.to_vec();
+        chunk(&mut duplicate_trns, b"IHDR", &header);
+        chunk(&mut duplicate_trns, b"tRNS", &[0, 0, 0, 0, 0, 0]);
+        chunk(&mut duplicate_trns, b"tRNS", b"");
+        idat(&mut duplicate_trns, &[1, 2, 3], 3);
+        chunk(&mut duplicate_trns, b"IEND", b"");
+        assert_eq!(
+            parse_header(&duplicate_trns).unwrap_err().0,
+            "duplicate tRNS"
+        );
+        assert_eq!(
+            decode(&duplicate_trns).err().expect("duplicate tRNS").0,
+            "duplicate tRNS"
+        );
     }
 
     #[test]
