@@ -13,10 +13,10 @@ use crate::Field;
 use crate::input_remap::{
     active_controller_glyphs, record_joypad_input, record_keyboard_input, sync_input_map,
 };
-use crate::options_model::{RowControl, action_display_name};
 use crate::shell_hud::effective_audio_muted;
 use crate::shell_ui::{PromptAction, ToastTone, UiChime, joy_button_prompt_action};
 use crate::viewport;
+use psiv_shell::options_model::{RowControl, action_display_name};
 
 use super::rebind::{
     CapturedInput, RebindCaptureDecision, apply_rebind_with_swap, classify_rebind_joy_button,

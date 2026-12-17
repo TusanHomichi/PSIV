@@ -51,7 +51,7 @@ pub const SINGLE_SHOT_ENV_KEYS: [&str; 4] = [
 /// `XAUTHORITY` (launches target their own Xvfb display), `PSIV_SETTINGS`
 /// (scheduled captures must stay verification-neutral so caller viewport/audio
 /// preferences never affect certified pixels; see
-/// `rust/psiv-godot/src/settings_store.rs`), save inputs and single-shot selectors.
+/// `rust/psiv-shell/src/settings_store.rs`), save inputs and single-shot selectors.
 /// A certified pair always starts from its declared fixture in a fresh session.
 pub const STRIPPED_INHERITED_ENV_KEYS: [&str; 8] = [
     "XAUTHORITY",

@@ -4,7 +4,7 @@
 //!
 //! Pure (no Godot), so tests cover it directly. Nothing here writes: Apply
 //! validates the draft exactly as the next boot will ([`crate::mod_boot::boot`])
-//! and hands `Field` the entries to save in `settings.json`.
+//! and hands the host the entries to save in `settings.json`.
 
 use std::path::Path;
 
@@ -19,9 +19,9 @@ use psiv_data::mods::{
 use crate::install::{IgnoredModSource, ModSourceMode};
 use crate::mod_ui::{ModListRow, ModListView, ModRowStatus, ModTitleState, RowKey};
 
-/// What Apply asks `Field` to do.
+/// What Apply asks the host to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ModsRequest {
+pub enum ModsRequest {
     /// Save these entries, then reload with mods on.
     Save(ModSettings),
     /// Reload with mods on, saving nothing (lifting a session bypass of a
@@ -31,7 +31,7 @@ pub(crate) enum ModsRequest {
 
 /// Where the Mods screen reads packs from: the folder or the `PSIV_MODS`
 /// list the run uses (or bypasses); nothing when `PSIV_MODS` disables mods.
-pub(crate) fn ui_selection(source: &ModSourceMode) -> Option<Selection> {
+pub fn ui_selection(source: &ModSourceMode) -> Option<Selection> {
     match source {
         ModSourceMode::Directory { mods_dir }
         | ModSourceMode::IgnoredForSession {
@@ -55,7 +55,7 @@ fn bypassed(source: &ModSourceMode) -> bool {
 }
 
 /// How many mods the source holds, readable or not.
-pub(crate) fn count_discovered_mods(source: &ModSourceMode, base_pack: &Path) -> usize {
+pub fn count_discovered_mods(source: &ModSourceMode, base_pack: &Path) -> usize {
     match ui_selection(source) {
         Some(Selection::Paths(paths)) => paths.len(),
         Some(selection) => ModCatalog::scan(base_pack, &selection)
@@ -66,19 +66,19 @@ pub(crate) fn count_discovered_mods(source: &ModSourceMode, base_pack: &Path) ->
 
 /// The Mods screen's state while it is open.
 #[derive(Debug)]
-pub(crate) struct ManagerModel {
+pub struct ManagerModel {
     state: ModTitleState,
     catalog: Option<Result<ModCatalog, ModError>>,
     /// The saved entries as the resolver keeps them: what loads now.
     baseline: ModSettings,
     /// The entries the player is editing.
-    pub(crate) draft: ModSettings,
+    pub draft: ModSettings,
 }
 
 impl ManagerModel {
     /// Scans `state`'s source and starts the draft from the saved entries
     /// as the resolver keeps them (new mods added, stale ones dropped).
-    pub(crate) fn scan(state: &ModTitleState) -> Self {
+    pub fn scan(state: &ModTitleState) -> Self {
         let catalog = ui_selection(&state.source)
             .map(|selection| ModCatalog::scan(&state.base_pack, &selection));
         let draft = match &catalog {
@@ -95,14 +95,14 @@ impl ManagerModel {
 
     /// Carries `draft` (the entries edited before a rescan) over to what
     /// the new scan found.
-    pub(crate) fn rebase(&mut self, draft: ModSettings) {
+    pub fn rebase(&mut self, draft: ModSettings) {
         if let Some(Ok(catalog)) = &self.catalog {
             self.draft = effective_entries(&draft, &catalog.plan(&draft));
         }
     }
 
     /// How many mods the scan found, readable or not.
-    pub(crate) fn discovered_count(&self) -> usize {
+    pub fn discovered_count(&self) -> usize {
         match &self.catalog {
             Some(Ok(catalog)) => catalog.mods().count() + catalog.unreadable().len(),
             _ => 0,
@@ -124,7 +124,7 @@ impl ManagerModel {
     }
 
     /// Switches `id` on or off in the draft.
-    pub(crate) fn toggle(&mut self, id: &PackId, enabled: bool) {
+    pub fn toggle(&mut self, id: &PackId, enabled: bool) {
         match self.draft.entries.iter_mut().find(|e| &e.id == id) {
             Some(entry) => entry.enabled = enabled,
             None => self.draft.entries.push(kit_pack::ModEntry {
@@ -135,7 +135,7 @@ impl ManagerModel {
     }
 
     /// Moves `id` one place up (`-1`) or down (`+1`) among the draft entries.
-    pub(crate) fn move_entry(&mut self, id: &PackId, delta: isize) -> bool {
+    pub fn move_entry(&mut self, id: &PackId, delta: isize) -> bool {
         let entries = &mut self.draft.entries;
         let Some(at) = entries.iter().position(|e| &e.id == id) else {
             return false;
@@ -151,7 +151,7 @@ impl ManagerModel {
     }
 
     /// Replaces the draft with the resolver's one-click order.
-    pub(crate) fn apply_suggestion(&mut self) -> bool {
+    pub fn apply_suggestion(&mut self) -> bool {
         let Some(suggestion) = self.plan().and_then(|(_, plan)| plan.suggestion) else {
             return false;
         };
@@ -166,7 +166,7 @@ impl ManagerModel {
     ///
     /// The draft cannot be saved (a pack could not be read) or would not
     /// load; the error names the first problem.
-    pub(crate) fn prevalidate(&self) -> Result<ModsRequest, ModError> {
+    pub fn prevalidate(&self) -> Result<ModsRequest, ModError> {
         if !edits_settings(&self.state.source) {
             return Ok(ModsRequest::Reload);
         }
@@ -199,7 +199,7 @@ impl ManagerModel {
     }
 
     /// The rows and actions to draw.
-    pub(crate) fn view(&self) -> ModListView {
+    pub fn view(&self) -> ModListView {
         let source_summary = source_summary(&self.state.source);
         let save_profile_label = self.save_label();
         let Some((catalog, plan)) = self.plan() else {

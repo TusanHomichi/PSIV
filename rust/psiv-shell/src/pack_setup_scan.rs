@@ -1,5 +1,5 @@
 //! Pure ROM candidate scanning, Steam Deck / Game Mode dialog policy, and
-//! responsive layout metrics for [`super::PackSetup`].
+//! responsive layout metrics for the first-run pack setup screen.
 
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -8,18 +8,18 @@ use std::path::{Path, PathBuf};
 use psiv_pack::rom::{EXPECTED_SHA256, RETAIL_ROM_BYTES, sha256};
 
 /// Case-insensitive file extensions scanned for Genesis / Mega Drive ROMs.
-pub(crate) const ROM_EXTENSIONS: [&str; 5] = ["bin", "md", "gen", "rom", "smd"];
+pub const ROM_EXTENSIONS: [&str; 5] = ["bin", "md", "gen", "rom", "smd"];
 
 /// A verified US retail ROM image discovered on disk.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RomCandidate {
-    pub(crate) path: PathBuf,
-    pub(crate) file_name: String,
+pub struct RomCandidate {
+    pub path: PathBuf,
+    pub file_name: String,
 }
 
 /// Ordered, deduplicated directories searched for a retail ROM on first run:
 /// `<exe_dir>/roms/`, `<exe_dir>/`, and `<data_root>/roms/`.
-pub(crate) fn rom_search_dirs(exe_dir: Option<&Path>, data_root: &Path) -> Vec<PathBuf> {
+pub fn rom_search_dirs(exe_dir: Option<&Path>, data_root: &Path) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     let mut seen = BTreeSet::new();
     let mut push_unique = |dir: PathBuf| {
@@ -37,7 +37,7 @@ pub(crate) fn rom_search_dirs(exe_dir: Option<&Path>, data_root: &Path) -> Vec<P
 }
 
 /// Returns true if `path` ends in one of [`ROM_EXTENSIONS`] (case-insensitive).
-pub(crate) fn has_rom_extension(path: &Path) -> bool {
+pub fn has_rom_extension(path: &Path) -> bool {
     path.extension().and_then(OsStr::to_str).is_some_and(|ext| {
         ROM_EXTENSIONS
             .iter()
@@ -47,13 +47,13 @@ pub(crate) fn has_rom_extension(path: &Path) -> bool {
 
 /// Scans `dirs` for verified US retail ROM images using a fast byte-size check
 /// (`3_145_728` bytes) before hashing with SHA-256.
-pub(crate) fn scan_rom_candidates(dirs: &[PathBuf]) -> Vec<RomCandidate> {
+pub fn scan_rom_candidates(dirs: &[PathBuf]) -> Vec<RomCandidate> {
     scan_rom_candidates_with(dirs, RETAIL_ROM_BYTES, EXPECTED_SHA256)
 }
 
 /// Parameterized scanner so unit tests can exercise size filtering, SHA-256
 /// verification, extension matching, and deduplication without retail ROM bytes.
-pub(crate) fn scan_rom_candidates_with(
+pub fn scan_rom_candidates_with(
     dirs: &[PathBuf],
     expected_size: u64,
     expected_sha256: &str,
@@ -113,7 +113,7 @@ fn env_flag_enabled(value: Option<&OsStr>) -> bool {
 /// Forces Godot's in-app `FileDialog` under Steam Deck / Steam Gamepad UI
 /// (`SteamDeck=1` or `SteamGamepadUI=1`) or whenever the display server does
 /// not support native file dialogs.
-pub(crate) fn should_use_native_dialog(
+pub fn should_use_native_dialog(
     steam_deck: Option<&OsStr>,
     steam_gamepad_ui: Option<&OsStr>,
     platform_supports_native: bool,
@@ -124,17 +124,17 @@ pub(crate) fn should_use_native_dialog(
 /// Responsive layout dimensions keeping `PackSetup` inside `640x448` without
 /// horizontal overflow while still expanding comfortably on larger viewports.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct SetupLayoutMetrics {
-    pub(crate) outer_margin: i32,
-    pub(crate) panel_pad_x: f32,
-    pub(crate) panel_pad_y: f32,
-    pub(crate) column_width: f32,
-    pub(crate) progress_width: f32,
-    pub(crate) compact: bool,
+pub struct SetupLayoutMetrics {
+    pub outer_margin: i32,
+    pub panel_pad_x: f32,
+    pub panel_pad_y: f32,
+    pub column_width: f32,
+    pub progress_width: f32,
+    pub compact: bool,
 }
 
 impl SetupLayoutMetrics {
-    pub(crate) fn for_viewport(viewport_w: f32, viewport_h: f32) -> Self {
+    pub fn for_viewport(viewport_w: f32, viewport_h: f32) -> Self {
         let vw = viewport_w.max(320.0);
         let vh = viewport_h.max(240.0);
         let compact = vw <= 760.0 || vh <= 520.0;
@@ -155,7 +155,7 @@ impl SetupLayoutMetrics {
     }
 
     #[cfg(test)]
-    pub(crate) fn total_width(self) -> f32 {
+    pub fn total_width(self) -> f32 {
         self.column_width + 2.0 * self.panel_pad_x + 2.0 * self.outer_margin as f32
     }
 }

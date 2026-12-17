@@ -4,7 +4,7 @@
 use godot::prelude::{Rect2, Vector2};
 use psiv_data::settings::BindingSlot;
 
-use crate::options_model::OptionsTab;
+use psiv_shell::options_model::OptionsTab;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct OptionsNavState {

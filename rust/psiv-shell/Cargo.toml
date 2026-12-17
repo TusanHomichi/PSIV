@@ -1,0 +1,28 @@
+[package]
+name = "psiv-shell"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[features]
+test-support = ["dep:psiv-testkit", "dep:serde_json"]
+
+[dependencies]
+kit-pack.workspace = true
+kit-settings.workspace = true
+psiv-data.workspace = true
+psiv-frame.workspace = true
+psiv-pack.workspace = true
+psiv-runtime.workspace = true
+psiv-testkit = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+
+[dev-dependencies]
+psiv-testkit.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

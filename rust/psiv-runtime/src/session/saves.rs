@@ -1,6 +1,6 @@
 //! The session's save surface: one store, every slot operation.
 //!
-//! The directory is the shell's decision (`rust/psiv-godot/src/save_dir.rs`
+//! The directory is the shell's decision (`rust/psiv-shell/src/save_dir.rs`
 //! resolves `PSIV_SAVE_DIR` and refuses a scripted run that names none) and it
 //! reaches the runtime only through [`SaveStore`], which a session keeps for
 //! its whole life — including across the START and CONTINUE that build a fresh

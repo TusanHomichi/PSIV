@@ -36,20 +36,19 @@ use godot::signal::ConnectHandle;
 use psiv_data::settings::ControllerGlyphs;
 use psiv_pack::{Rom, SECTIONS, build_pack_cancelable, default_workers, install as pack_install};
 
-#[path = "pack_setup_scan.rs"]
-mod scan;
+use psiv_shell::install::{
+    Install, checkout_instructions, prepare_sandbox_pack, set_session_pack_override,
+};
+use psiv_shell::pack_setup_scan::{
+    RomCandidate, SetupLayoutMetrics, rom_search_dirs, scan_rom_candidates,
+    should_use_native_dialog,
+};
 
 use crate::input_remap::{active_controller_glyphs, record_joypad_input, record_keyboard_input};
-use crate::install::checkout_instructions;
-use crate::install::{Install, prepare_sandbox_pack, set_session_pack_override};
 use crate::shell_ui::{
     PromptAction, SetupBackdrop, TEXT_BODY, TEXT_CYAN, TEXT_GOLD, TEXT_MUTED, TEXT_WHITE,
     build_prompt_footer, clear_children, divider, glass_window, progress_bar, style_compact_button,
     style_primary_button, styled_label,
-};
-use scan::{
-    RomCandidate, SetupLayoutMetrics, rom_search_dirs, scan_rom_candidates,
-    should_use_native_dialog,
 };
 
 /// The builder's last lines a failed build shows when it named no error.

@@ -166,7 +166,7 @@ mod tests {
     /// loads before building it (`LoadPalette` at word 48).
     #[test]
     fn the_packed_temporary_objects_name_their_lines() {
-        let Some(pack) = crate::test_support::runtime_pack() else {
+        let Some(pack) = psiv_shell::test_support::runtime_pack() else {
             return;
         };
         let raw = std::fs::read_to_string(pack.join("presentation/panels.json"))

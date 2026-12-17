@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["psiv-data", "psiv-core", "psiv-runtime", "psiv-sound", "psiv-godot", "psiv-campaign", "psiv-pack", "psiv-compare", "psiv-oracle", "psiv-frame", "psiv-exit-leaks", "psiv-native-verify", "psiv-check", "psiv-testkit", "psiv-release", "psiv-gate"]
+members = ["psiv-data", "psiv-core", "psiv-runtime", "psiv-sound", "psiv-shell", "psiv-godot", "psiv-campaign", "psiv-pack", "psiv-compare", "psiv-oracle", "psiv-frame", "psiv-exit-leaks", "psiv-native-verify", "psiv-check", "psiv-testkit", "psiv-release", "psiv-gate"]
 
 [workspace.package]
 version = "0.1.0"
@@ -34,6 +34,7 @@ psiv-oracle = { path = "psiv-oracle" }
 psiv-pack = { path = "psiv-pack" }
 psiv-release = { path = "psiv-release" }
 psiv-runtime = { path = "psiv-runtime" }
+psiv-shell = { path = "psiv-shell" }
 psiv-sound = { path = "psiv-sound" }
 psiv-testkit = { path = "psiv-testkit" }
 schemars = "1"

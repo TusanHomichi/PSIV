@@ -2,9 +2,6 @@
 //! supporting Resume, Options, Mods, Controls Legend, Screenshot, Return to Title
 //! (when in-game), and Quit to Desktop.
 
-#[path = "pause_ui/model.rs"]
-pub(crate) mod model;
-
 use std::collections::VecDeque;
 
 use godot::classes::control::{FocusMode, LayoutPreset, SizeFlags};
@@ -18,6 +15,10 @@ use godot::global::{HorizontalAlignment, JoyAxis, JoyButton, Key};
 use godot::prelude::*;
 use psiv_data::settings::PlayerSettings;
 use psiv_runtime::Activity;
+use psiv_shell::pause_model::{
+    PauseItem, PauseMenuState, PauseView, any_joypad_pressed, can_escape_open_pause,
+    format_controls_legend,
+};
 
 use crate::Field;
 use crate::input_remap::active_controller_glyphs;
@@ -29,11 +30,6 @@ use crate::shell_ui::{
     UiChime, apply_window_style, build_prompt_footer, clear_children, compact_card, divider,
     joy_button_prompt_action, scaled_font, style_compact_button, style_menu_button,
     styled_label_aligned, ui_scale_factor,
-};
-
-use model::{
-    PauseItem, PauseMenuState, PauseView, any_joypad_pressed, can_escape_open_pause,
-    format_controls_legend,
 };
 
 fn is_guide_button_pressed(input: &Input) -> bool {

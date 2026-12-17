@@ -501,7 +501,7 @@ fn the_builder_is_the_one_the_setup_screen_runs() {
         .expect("bin name line");
     let name = name_line.split('"').nth(1).expect("quoted bin name");
     assert_eq!(name, BUILDER_PACKAGE);
-    let install = fs::read_to_string(repo_root().join("rust/psiv-godot/src/install.rs")).unwrap();
+    let install = fs::read_to_string(repo_root().join("rust/psiv-shell/src/install.rs")).unwrap();
     assert!(install.contains(&format!("-p {name} --")));
     for platform in PLATFORMS {
         let expected = if platform.id == PlatformId::Windows {

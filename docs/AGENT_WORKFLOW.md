@@ -33,7 +33,7 @@ in [DEVELOPMENT.md](DEVELOPMENT.md#run-checks), and oracle lanes are in
 | ROM decoding / pack | Relevant `psiv-pack` Rust tests (`--test sandbox` zero-ROM) | Full gate and Rust pack consumers if pack schema changes |
 | Battle / field rules | Relevant `psiv-core` tests | Runtime integration, `psiv-runtime --test sandbox_pack`, original-game comparison, native input |
 | Camp / persistence | Relevant `psiv-runtime/tests/` target | Ordinary input, SAVE, fresh process, CONTINUE |
-| Godot UI / scenes | Build extension, shell unit modules (`settings_store::`, `viewport::`, `post_process::`, `audio::`, `input_remap::`, `options_model::`), run affected interaction | Inspected original/native captures (name viewport and region) |
+| Godot UI / scenes | Build extension, shell unit modules (`psiv-shell`: `settings_store::`, `options_model::`, `pause_model::`, `mod_ui::`, `install::`, `save_dir::`; `psiv-godot`: `viewport::`, `post_process::`, `audio::`, `input_remap::`), run affected interaction | Inspected original/native captures (name viewport and region) |
 | Sound | Relevant `psiv-sound` tests (`AudioMix`, `playback::`), `psiv-godot --lib audio::` | Register/timing and playback checks |
 | Documentation | `cargo run --manifest-path rust/Cargo.toml -p psiv-check -- docs` and `git diff --check` | `psiv-pack mod schema docs/schemas --check` and code tests if source also changes |
 

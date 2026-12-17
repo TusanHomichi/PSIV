@@ -9,14 +9,14 @@ use godot::global::HorizontalAlignment;
 use godot::prelude::*;
 use psiv_data::settings::{BindingSlot, PlayerSettings};
 
-use crate::options_model::{
-    OptionRow, OptionsTab, RowControl, format_binding_slot, sections_for_tab,
-};
 use crate::options_ui::rebind::{RebindListenState, deadzone_threshold, stick_exceeds_deadzone};
 use crate::shell_ui::{
     BORDER_FOCUS, BORDER_GLASS, ChoicePill, PILL_OFF_BG, SliderWidget, TEXT_CYAN, TEXT_GOLD,
     TEXT_MUTED, TEXT_WHITE, TRACK_BG, TogglePill, clear_children, compact_card, scaled_font,
     section_header, styled_label_aligned,
+};
+use psiv_shell::options_model::{
+    OptionRow, OptionsTab, RowControl, format_binding_slot, sections_for_tab,
 };
 
 pub(crate) use super::style_cache::{

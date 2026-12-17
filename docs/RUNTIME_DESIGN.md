@@ -19,7 +19,8 @@ these crates:
 | [psiv-sound](../rust/psiv-sound/) | Live PSIV driver, FM/PSG/DAC playback, chip and mod cue routing (`playback.rs`), `AudioMix` gain/balance/mute/mono mix controls, and register traces |
 | [opn2](https://github.com/TusanHomichi/opn2) | Standalone MIT YM2612/YM3438 FM synthesizer. `psiv-sound` uses its discrete YM2612 mode from crates.io in [Cargo.toml](../rust/Cargo.toml). |
 | [sn76489](https://github.com/TusanHomichi/sn76489) | Standalone MIT SN76489/Sega VDP PSG synthesizer. `psiv-sound` uses its Sega VDP mode from crates.io in [Cargo.toml](../rust/Cargo.toml). |
-| [psiv-godot](../rust/psiv-godot/) and [godot](../godot/) | Desktop bridge: rendering, viewport/aspect scaling (`viewport.rs`), CRT/shader post-processing (`post_process.rs`), stream decoding and device output (`audio.rs`), remappable pad/key input (`input_remap.rs`), `F1` 4-tab Options overlay (`options_ui.rs`) & `settings.json` store (`settings_store.rs`), in-process ROM & MIT sandbox setup (`pack_setup.rs`), `--dev` hot reload (`hot_reload.rs` using `kit-watch`), per-mod save isolation, and the title Mods manager. The runtime `Session` owns every game mode — field, scenes, dialogue, shops, camp, battle, title and game over |
+| [psiv-shell](../rust/psiv-shell/) | Engine-free desktop shell view models (`options_model`, `pause_model`, `mod_ui`), `settings.json` store (`settings_store`), mod boot/prevalidation (`mod_boot`), install/ROM candidate scanning (`install`, `pack_setup_scan`), and save-directory isolation policy (`save_dir`) shared cleanly below host bridges |
+| [psiv-godot](../rust/psiv-godot/) and [godot](../godot/) | Desktop bridge over [psiv-shell](../rust/psiv-shell/): rendering, viewport/aspect scaling (`viewport.rs`), CRT/shader post-processing (`post_process.rs`), stream decoding and device output (`audio.rs`), remappable pad/key input (`input_remap.rs`), `F1` 4-tab Options overlay (`options_ui.rs`) & `settings.json` host adapter (`settings_store.rs`), in-process ROM & MIT sandbox setup (`pack_setup.rs`), `--dev` hot reload (`hot_reload.rs` using `kit-watch`), per-mod save-store logging (`save_dir.rs`), and the title Mods manager (`mod_ui/`). The runtime `Session` owns every game mode — field, scenes, dialogue, shops, camp, battle, title and game over |
 | [psiv-campaign](../rust/psiv-campaign/) | The headless campaign runner: plays a route file through `Session::frame(pad)` with ordinary pad input and writes a replayable tape ([campaign runner](campaign/CAMPAIGN_RUNNER.md)) |
 | [psiv-compare](../rust/psiv-compare/) | Presentation comparison (`presentation-rmse`) and cartridge scene-load work/registry analysis (`psiv-scene-loads`) |
 | [psiv-oracle](../rust/psiv-oracle/) | Development-only [paired cartridge diagnostics](#paired-cartridge-diagnostics). The game defines the clock, memory layout and stop condition. The shared kit advances each emulator independently. |
@@ -140,9 +141,10 @@ repair a copied slot in and a repaired slot out — and neither hands out a
 `&mut Runtime`.
 
 What remains of the shell is pictures, input mapping and the directory policy:
-`rust/psiv-godot/src/save_dir.rs` resolves `PSIV_SAVE_DIR` (refusing a scripted
-run that names none) and hands `psiv_runtime::SaveStore` to the constructor,
-which owns every slot read, write and erase from then on.
+`rust/psiv-shell/src/save_dir.rs` (bridged via `rust/psiv-godot/src/save_dir.rs`)
+resolves `PSIV_SAVE_DIR` (refusing a scripted run that names none) and hands
+`psiv_runtime::SaveStore` to the constructor, which owns every slot read, write
+and erase from then on.
 
 ## The session frame
 

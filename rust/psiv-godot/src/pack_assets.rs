@@ -103,21 +103,22 @@ mod tests {
         fs::write(base.join("maps/a.png"), b"base-a").unwrap();
         fs::write(base.join("maps/b.png"), b"base-b").unwrap();
 
-        crate::test_support::install_mod(&mods_dir, "one", &[("assets/maps/a.png", b"one-a")]);
-        crate::test_support::install_mod(&mods_dir, "two", &[("assets/maps/a.png", b"two-a")]);
+        psiv_shell::test_support::install_mod(&mods_dir, "one", &[("assets/maps/a.png", b"one-a")]);
+        psiv_shell::test_support::install_mod(&mods_dir, "two", &[("assets/maps/a.png", b"two-a")]);
 
         // A base without full tables (or its `mod.json`) is the pack's
         // problem, not the mods': it comes back unmodified, for
         // `Field::ready` to send to setup, and nothing is staged on disk.
-        let install = crate::install::Install::Checkout {
+        let install = psiv_shell::install::Install::Checkout {
             root: scratch.to_path_buf(),
         };
-        let source = crate::install::ModSourceMode::Directory {
+        let source = psiv_shell::install::ModSourceMode::Directory {
             mods_dir: mods_dir.clone(),
         };
-        let folder = crate::mod_boot::folder_catalog(&install, &base);
-        let boot = crate::mod_boot::boot(source, folder, &base, &psiv_data::ModSettings::default())
-            .expect("an incomplete base pack defers to setup instead of failing the mods");
+        let folder = psiv_shell::mod_boot::folder_catalog(&install, &base);
+        let boot =
+            psiv_shell::mod_boot::boot(source, folder, &base, &psiv_data::ModSettings::default())
+                .expect("an incomplete base pack defers to setup instead of failing the mods");
         assert!(boot.validated.is_none());
         assert!(boot.overlay.active_packs().is_empty());
         assert!(
