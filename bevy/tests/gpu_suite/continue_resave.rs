@@ -115,23 +115,29 @@ fn write_route_receipt(path: &Path, state: &Value) -> Vec<u8> {
     bytes
 }
 
-fn assert_refused(label: &str, mut cmd: Command) {
+fn assert_refused(label: &str, mut cmd: Command) -> String {
     let out = cmd.output().expect("spawn psiv-bevy-preview");
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(
         !out.status.success(),
-        "{label}: expected refusal:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+        "{label}: expected refusal:\nstdout:\n{}\nstderr:\n{stderr}",
+        String::from_utf8_lossy(&out.stdout)
     );
+    assert!(
+        !stderr.contains("unrecognized subcommand"),
+        "{label}: subcommand missing:\n{stderr}"
+    );
+    stderr
 }
 
-fn assert_refused_before_scratch(label: &str, cmd: Command, scratch: &Path) {
-    assert_refused(label, cmd);
+fn assert_refused_before_scratch(label: &str, cmd: Command, scratch: &Path) -> String {
+    let stderr = assert_refused(label, cmd);
     assert!(
         fs::symlink_metadata(scratch).is_err(),
         "{label}: scratch {} created on refusal",
         scratch.display()
     );
+    stderr
 }
 
 fn run_save_writer_cli(pack: &Path, scratch: &Path, slot: usize) -> WrittenSource {

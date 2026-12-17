@@ -12,6 +12,45 @@ fn camp_cmd(pack: &Path, scratch: &Path, mode: &str, source: &Path) -> Command {
     cmd
 }
 
+fn assert_runtime_refusal_stderr(label: &str, stderr: &str) {
+    assert!(
+        !stderr.contains("Usage:"),
+        "{label}: expected runtime refusal after CLI parsing:\n{stderr}"
+    );
+}
+
+fn assert_runtime_refusal(label: &str, cmd: Command) {
+    let stderr = assert_refused(label, cmd);
+    assert_runtime_refusal_stderr(label, &stderr);
+}
+
+fn assert_runtime_refusal_before_scratch(label: &str, cmd: Command, scratch: &Path) {
+    let stderr = assert_refused_before_scratch(label, cmd, scratch);
+    assert_runtime_refusal_stderr(label, &stderr);
+}
+
+#[test]
+fn camp_fixture_help_lists_modes_and_required_flags() {
+    let out = Command::new(env!("CARGO_BIN_EXE_psiv-bevy-preview"))
+        .env_remove("PSIV_SETTINGS")
+        .args(["camp-fixture", "--help"])
+        .output()
+        .expect("spawn psiv-bevy-preview");
+    assert!(
+        out.status.success(),
+        "camp-fixture --help failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for expected in ["--mode", "--source", "progression", "status"] {
+        assert!(
+            stdout.contains(expected),
+            "camp-fixture --help missing {expected}:\n{stdout}"
+        );
+    }
+}
+
 #[test]
 fn camp_fixture_refuses_invalid_inputs_selectors_and_psiv_settings_before_creating_scratch() {
     let pack = sandbox_pack();
@@ -49,7 +88,11 @@ fn camp_fixture_refuses_invalid_inputs_selectors_and_psiv_settings_before_creati
         let scratch = root.join(label);
         let mut cmd = camp_cmd(&pack, &scratch, mode, &s0);
         cmd.env("PSIV_SETTINGS", val);
-        assert_refused_before_scratch(label, cmd, &scratch);
+        let stderr = assert_refused_before_scratch(label, cmd, &scratch);
+        assert!(
+            stderr.contains("unset PSIV_SETTINGS for the camp fixture"),
+            "{label}: expected PSIV_SETTINGS refusal:\n{stderr}"
+        );
     }
 
     let missing_mode_scratch = root.join("missing-mode");
@@ -77,7 +120,7 @@ fn camp_fixture_refuses_invalid_inputs_selectors_and_psiv_settings_before_creati
     assert_refused_before_scratch("duplicate-source", dup_source, &dup_source_scratch);
 
     let missing_pack_scratch = root.join("missing-pack");
-    assert_refused_before_scratch(
+    assert_runtime_refusal_before_scratch(
         "missing-pack",
         camp_cmd(
             &root.join("no-such-pack"),
@@ -89,7 +132,7 @@ fn camp_fixture_refuses_invalid_inputs_selectors_and_psiv_settings_before_creati
     );
 
     let file_pack_scratch = root.join("file-pack");
-    assert_refused_before_scratch(
+    assert_runtime_refusal_before_scratch(
         "file-pack",
         camp_cmd(&s0, &file_pack_scratch, "status", &s0),
         &file_pack_scratch,
@@ -179,6 +222,15 @@ fn camp_fixture_refuses_invalid_inputs_selectors_and_psiv_settings_before_creati
         refuse(label, mode, &s0, extra);
     }
 
+    let refuse_runtime = |label: &str, mode: &str, src: &Path| {
+        let scratch = root.join(label);
+        assert_runtime_refusal_before_scratch(
+            label,
+            camp_cmd(&pack, &scratch, mode, src),
+            &scratch,
+        );
+    };
+
     for mode in ["progression", "status"] {
         for (label, src) in [
             ("slot1-as-slot0", &s1),
@@ -186,7 +238,7 @@ fn camp_fixture_refuses_invalid_inputs_selectors_and_psiv_settings_before_creati
             ("bad-slot-word", &bad_slot),
             ("corrupt-src", &corrupt),
         ] {
-            refuse(&format!("{mode}-{label}"), mode, src, &[]);
+            refuse_runtime(&format!("{mode}-{label}"), mode, src);
         }
     }
 
@@ -198,7 +250,7 @@ fn camp_fixture_refuses_invalid_inputs_selectors_and_psiv_settings_before_creati
         ("oversized-src", &oversized),
         ("bad-sig-src", &bad_sig),
     ] {
-        refuse(label, "progression", src, &[]);
+        refuse_runtime(label, "progression", src);
     }
 
     assert_eq!(fs::read(s0).unwrap(), s0_bytes);
@@ -223,7 +275,7 @@ fn camp_fixture_refuses_symlinks_existing_scratch_and_pack_overlap_before_writes
     let sentinel = existing.join("sentinel.sram");
     fs::write(&sentinel, b"must-not-change").unwrap();
     for mode in ["progression", "status"] {
-        assert_refused(
+        assert_runtime_refusal(
             &format!("existing-scratch-{mode}"),
             camp_cmd(&pack, &existing, mode, &s0),
         );
@@ -233,7 +285,7 @@ fn camp_fixture_refuses_symlinks_existing_scratch_and_pack_overlap_before_writes
 
     let existing_file = root.join("existing-scratch-file");
     fs::write(&existing_file, b"keep-file").unwrap();
-    assert_refused(
+    assert_runtime_refusal(
         "existing-file-scratch",
         camp_cmd(&pack, &existing_file, "progression", &s0),
     );
@@ -241,18 +293,18 @@ fn camp_fixture_refuses_symlinks_existing_scratch_and_pack_overlap_before_writes
 
     let inside_pack = pack.join("illegal-camp-fixture-scratch");
     for mode in ["progression", "status"] {
-        assert_refused_before_scratch(
+        assert_runtime_refusal_before_scratch(
             &format!("in-pack-{mode}"),
             camp_cmd(&pack, &inside_pack, mode, &s0),
             &inside_pack,
         );
-        assert_refused(
+        assert_runtime_refusal(
             &format!("equals-pack-{mode}"),
             camp_cmd(&pack, &pack, mode, &s0),
         );
     }
     let pack_parent = pack.parent().expect("sandbox pack parent");
-    assert_refused(
+    assert_runtime_refusal(
         "parent-of-pack",
         camp_cmd(&pack, pack_parent, "progression", &s0),
     );
@@ -268,7 +320,7 @@ fn camp_fixture_refuses_symlinks_existing_scratch_and_pack_overlap_before_writes
             let link = root.join(format!("{label}.sram"));
             symlink(target, &link).unwrap();
             let scratch = root.join(format!("run-{label}"));
-            assert_refused_before_scratch(
+            assert_runtime_refusal_before_scratch(
                 label,
                 camp_cmd(&pack, &scratch, "progression", &link),
                 &scratch,
@@ -279,7 +331,7 @@ fn camp_fixture_refuses_symlinks_existing_scratch_and_pack_overlap_before_writes
         fs::create_dir(&outside).unwrap();
         let live_link = root.join("live-scratch-link");
         symlink(&outside, &live_link).unwrap();
-        assert_refused(
+        assert_runtime_refusal(
             "live-scratch-link",
             camp_cmd(&pack, &live_link, "status", &s0),
         );
@@ -288,7 +340,7 @@ fn camp_fixture_refuses_symlinks_existing_scratch_and_pack_overlap_before_writes
         let dangling_target = root.join("dangling-scratch-target");
         let dangling_link = root.join("dangling-scratch-link");
         symlink(&dangling_target, &dangling_link).unwrap();
-        assert_refused(
+        assert_runtime_refusal(
             "dangling-scratch-link",
             camp_cmd(&pack, &dangling_link, "progression", &s0),
         );
@@ -297,7 +349,7 @@ fn camp_fixture_refuses_symlinks_existing_scratch_and_pack_overlap_before_writes
         let pack_link = root.join("pack-link");
         symlink(&pack, &pack_link).unwrap();
         let via_pack_link = pack_link.join("illegal-camp-sub");
-        assert_refused_before_scratch(
+        assert_runtime_refusal_before_scratch(
             "via-pack-link",
             camp_cmd(&pack, &via_pack_link, "status", &s0),
             &via_pack_link,
