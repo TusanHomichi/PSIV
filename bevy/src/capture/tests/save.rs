@@ -1,3 +1,5 @@
+mod battle;
+
 use super::*;
 use psiv_core::RetailSlot;
 use psiv_data::GameData;

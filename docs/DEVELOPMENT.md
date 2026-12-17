@@ -200,6 +200,9 @@ into the empty directory and records the visible slot and SHA-256 in
 `source_save` only after verifying the boot and both copies. Ordinary
 certification and ending captures exclude save inputs.
 
+Use [scheduled battle replay](campaign/NATIVE_DRIVERS.md#replay-battle-inputs-at-scheduled-ticks)
+to observe command menus on both sides of an ordinary pad press.
+
 To run the full comparison plan,
 use the [Bevy capture backend](development/verification.md#compare-bevy-captures).
 

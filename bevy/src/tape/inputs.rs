@@ -13,6 +13,14 @@ use crate::isolation::{
     MountedPack, PathBoundary, SaveInput, paths_overlap, read_regular_non_symlink_bytes, sha256_hex,
 };
 
+/// Check a save-start recording against the same source the host will stage.
+pub(crate) fn verify_save_start(
+    start: &TapeStart,
+    source: &SaveInput,
+) -> Result<(), TapeHostError> {
+    Seed::verify(start, Some(source)).map(|_| ())
+}
+
 /// A seed can only be staged after checking the exact tape start against
 /// the bytes that will be copied into slot 1.
 struct Seed<'a> {

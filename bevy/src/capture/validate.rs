@@ -195,6 +195,7 @@ where
 
     Ok(CapturePlan {
         seed,
+        battle: None,
         receipt_path: receipt_target.path().to_path_buf(),
         receipt_parent: boundary.dir().to_path_buf(),
         pack_dir: boundary.pack().canonical().to_path_buf(),

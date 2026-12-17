@@ -59,6 +59,7 @@ use crate::session_host::{
     HarnessStepperResource, HostBattleAssets, PsivSessionResource, step_session_system,
 };
 use inputs::PreparedIsolation;
+pub(crate) use inputs::verify_save_start;
 
 /// Maximum title ticks permitted before failing closed if the title screen
 /// never hands off to gameplay.
