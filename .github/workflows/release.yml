@@ -11,19 +11,34 @@ on:
     paths:
       - ".github/workflows/release.yml"
       - ".godot-version"
+      - "LICENSE"
       - "docs/PLAYING.md"
       - "godot/export_presets.cfg"
+      - "godot/field.tscn"
       - "godot/project.godot"
       - "godot/psiv.gdextension"
-      - "rust/**"
+      - "godot/psiv.gdextension.uid"
+      - "oracle/fixtures/battle_animation_remainder.json"
+      - "rust/Cargo.toml"
+      - "rust/Cargo.lock"
+      - "rust/psiv-core/**"
+      - "rust/psiv-data/**"
+      - "rust/psiv-frame/**"
+      - "rust/psiv-godot/**"
+      - "rust/psiv-pack/**"
+      - "rust/psiv-release/**"
+      - "rust/psiv-runtime/**"
+      - "rust/psiv-shell/**"
+      - "rust/psiv-sound/**"
+      - "rust/psiv-testkit/**"
       - "rust-toolchain.toml"
       - ".gitattributes"
       - "tools/godot-downloads.json"
       - "tools/godot.py"
   workflow_dispatch:
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  group: release-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 defaults:
@@ -41,10 +56,22 @@ jobs:
           - {platform: windows, os: windows-latest}
           - {platform: macos, os: macos-latest}
     runs-on: ${{ matrix.os }}
+    env:
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Cache Cargo registry and release build
+        if: github.ref_type != 'tag'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/target
+          key: release-build-${{ matrix.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock', 'rust-toolchain.toml') }}
       - name: Add both macOS targets
         if: matrix.platform == 'macos'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -61,10 +88,22 @@ jobs:
     needs: build
     timeout-minutes: 45
     runs-on: ubuntu-22.04
+    env:
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Restore Cargo registry and Linux build
+        if: github.ref_type != 'tag'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/target
+          key: release-build-linux-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock', 'rust-toolchain.toml') }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: build-*
@@ -119,10 +158,22 @@ jobs:
           - {platform: windows, os: windows-latest}
           - {platform: macos, os: macos-latest}
     runs-on: ${{ matrix.os }}
+    env:
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Restore Cargo registry and platform build
+        if: github.ref_type != 'tag'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/target
+          key: release-build-${{ matrix.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock', 'rust-toolchain.toml') }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build-${{ matrix.platform }}
