@@ -197,7 +197,7 @@ another host could replace a driver, count each one by its remaining proof.
 | 4 | Battle loading and the three palette drivers below | Inspect host textures, framing and viewport output |
 | 2 | CONTINUE and party order | Exercise the other save slots and the menu cancel, undo and commit paths, then compare saves and captures |
 | 1 | Opening | [Shared opening probe](#running-the-opening-capture) checks the first return to control and its input response in both hosts |
-| 11 | Camp abilities and its eight subclasses, field status, enemy attacks | Exercise alternate inputs, transitions, defeat, recovery and saves outside the route |
+| 10 | Camp abilities and its eight subclasses, enemy attacks | Exercise alternate inputs, transitions, recovery and saves outside the route |
 | 7 | Combat, skills, items, fission, choices, dialogue and Rika | Preserve the named command, target and dialogue captures alongside the mechanics tests |
 
 Four checks inspect the layer uploads and camera directly. Keep each

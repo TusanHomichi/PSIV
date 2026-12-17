@@ -45,16 +45,21 @@ fn status_replay_slots_start_on_the_motavia_walk() {
             (99 * cell, 84 * cell)
         );
         assert_eq!(rt.state().cell(), Cell::new(99, 84));
-        assert_eq!(
-            rt.map.collision_at(Cell::new(99, 85)),
-            Some(psiv_core::CollisionType::Normal)
-        );
+        assert!(rt.game.is_set(Flag::event(0x0C)));
+        for walk_cell in [Cell::new(99, 84), Cell::new(99, 85)] {
+            assert_eq!(
+                rt.map.collision_at(walk_cell),
+                Some(psiv_core::CollisionType::Normal)
+            );
+        }
         let leader = save.snapshot.characters[0].as_ref().unwrap();
         assert_eq!((leader.curr_hp, leader.status), (hp, ailment));
         let other = save.snapshot.characters[2].as_ref().unwrap();
         assert_eq!((other.curr_hp, other.status), (1, ailment));
+        let decoded = GameState::from_snapshot(&save.snapshot);
+        assert!(decoded.is_set(Flag::event(0x0C)));
         assert_eq!(
-            GameState::from_snapshot(&save.snapshot).party(),
+            decoded.party(),
             [Some(CharId(0)), partner, None, None, None]
         );
         if let Some(dir) = &export {
@@ -125,6 +130,11 @@ fn ordinary_steps_drive_poison_and_android_recovery_once() {
         assert_eq!(rt.game.roster().get(CharId(6)).unwrap().curr_hp, index + 1);
     }
     assert_eq!(rt.game.roster().get(CharId(0)).unwrap().curr_hp, 9);
+    assert_eq!(
+        rt.state().cell(),
+        Cell::new(99, 84),
+        "the alternating down/up walks return to the fixture start"
+    );
     let clock = rt.field_status.clock;
     rt.set_field_suspended(true);
     for _ in 0..120 {
