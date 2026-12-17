@@ -98,7 +98,35 @@ Chapters are the 50 of `routes/main.json` at digest `40c7f505ecc5c357`
 | `native_ending_staff.gd` + `psiv-native-verify ending staff` via `verify_ending_staff.py` | All four staff text entries at their retail plane destinations, six CRAM/clear observations against tape 47 | Isolated Ending fixture; pauses rendering between observations, without changing scene frames | Kept (capture observer) |
 | `native_ending_credits.gd` + `psiv-native-verify ending credits` via `verify_ending_credits.py` | All three credits stages, 2-cell column scroll, 14-step palette ramp and third tone rise against tape 48 (full 320×224 frame) | Isolated Ending fixture; pauses rendering between observations, without changing scene frames | Kept (capture observer) |
 | Post-Igglanova dialogue | Seven viewport captures from the isolated `dialogue_resume` save, without driver acknowledgements | State only | Replaced by a [shared shot schedule](../scenes/SCENE_DIALOGUE.md#capture-the-resumed-dialogue) on both hosts |
-| `native_rika_fixture.gd` | Rika's join scene from `PSIV_DEBUG_EVENT=8007`, every page and the Holt exit effect, no input | `bioplant-rika` (11) proves the join's state | Kept (capture observer) |
+| Meeting Rika | Every distinct ready page, Holt’s exit and the end of the isolated join scene without player input | `bioplant-rika` (11) proves the join’s state | Replaced by the [shared scene observer](#capture-meeting-rika) and Bevy live planes |
+
+### Capture Meeting Rika
+
+Build the [Bevy capture host](../development/verification.md#compare-bevy-captures)
+and use the same software Vulkan setup. Start with no launch overrides,
+including `PSIV_SETTINGS`. The host uses neutral settings and an empty save
+directory. Run from the repository root with the default Cargo target.
+
+```bash
+work=$(mktemp -d)
+work=$(cd "$work" && pwd -P)
+mkdir -m 700 "$work/saves"
+python3 tools/heavy_lock.py run --class godot --slots 1 -- env \
+  PSIV_RUNTIME_PACK="$(cd runtime-pack && pwd -P)" PSIV_SAVE_DIR="$work/saves" \
+  PSIV_DEBUG_EVENT=0x8007 PSIV_DEBUG_RETAIL_PACE=1 \
+  PSIV_DEBUG_AUTOCLOSE_SCENE=1 \
+  bevy/target/debug/psiv-bevy-capture --scene meeting-rika --receipt "$work/receipt.json"
+```
+
+The [observer](../../rust/psiv-frame/src/harness/meeting.rs) records the first
+dismissible appearance of each dialogue tree and line sequence. It must see
+the active Holt object at age 20 or later, then a settled field with event
+flag `$35` set. A missing dialogue sequence or exit fails the run.
+`fixture.json` holds the state at each observation. The PNG and its receipt
+tick come from the **next** completed draw, preserving the original deferred
+capture. The current isolated fixture produces 115 pages, `holt-exit` and
+`fixture-complete`. The [scene notes](../scenes/30_MeetingRika.md) describe
+the original-game evidence separately.
 
 ### Running the opening capture
 

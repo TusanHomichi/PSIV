@@ -574,3 +574,107 @@ fn ending_requires_an_isolated_event_and_all_fresh_targets_before_boot() {
     assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn meeting_rika_requires_isolated_event_pace_and_all_fresh_targets_before_boot() {
+    let root = unique_temp("meeting-rika-validation");
+    make_private_dir(&root);
+    let root = root.canonicalize().unwrap();
+    let pack = root.join("pack");
+    make_private_dir(&pack);
+    fs::write(pack.join("manifest.json"), b"{}").unwrap();
+    let digest = hash_directory_tree(&pack).unwrap();
+    let output = root.join("out");
+    let saves = output.join("saves");
+    make_private_dir(&saves);
+    let command = |filename: &str| {
+        let mut cmd = Command::new(bin());
+        cmd.env_clear()
+            .env("PSIV_SAVE_DIR", &saves)
+            .env("PSIV_RUNTIME_PACK", &pack)
+            .env("PSIV_DEBUG_EVENT", "0x8007")
+            .env("PSIV_DEBUG_AUTOCLOSE_SCENE", "1")
+            .env("PSIV_DEBUG_RETAIL_PACE", "1")
+            .arg("--scene")
+            .arg("meeting-rika")
+            .arg("--receipt")
+            .arg(output.join(filename));
+        cmd
+    };
+    let refuse = |cmd: &mut Command, reason: &str| {
+        let result = cmd.output().expect("run capture validator");
+        let err = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && err.contains(reason),
+            "expected {reason:?} in stderr: {result:?}"
+        );
+        assert_eq!(fs::read_dir(&saves).unwrap().count(), 0);
+        assert_eq!(hash_directory_tree(&pack).unwrap(), digest);
+        assert!(!output.join("receipt.json").exists());
+    };
+
+    // `--scene meeting-rika` cannot be combined with `--ending`.
+    refuse(
+        command("receipt.json").arg("--ending").arg("staff"),
+        "--ending",
+    );
+
+    // The fixture event and retail-pace dialogue flags are required exactly.
+    refuse(
+        command("receipt.json").env_remove("PSIV_DEBUG_EVENT"),
+        "PSIV_DEBUG_EVENT",
+    );
+    refuse(
+        command("receipt.json").env("PSIV_DEBUG_EVENT", "0x8021"),
+        "PSIV_DEBUG_EVENT",
+    );
+    for var in ["PSIV_DEBUG_AUTOCLOSE_SCENE", "PSIV_DEBUG_RETAIL_PACE"] {
+        refuse(command("receipt.json").env_remove(var), var);
+        refuse(command("receipt.json").env(var, "0"), var);
+    }
+
+    // Ambient fixture, startup, capture, load-slot, and settings selectors conflict.
+    for (var, value) in [
+        ("PSIV_DEBUG_SHOT_SCHEDULE", "unused.json"),
+        ("PSIV_DEBUG_BATTLE", "0"),
+        ("PSIV_DEBUG_CAMP", "1"),
+        ("PSIV_DEBUG_ENCOUNTER_ENTRY", "0x8007"),
+        ("PSIV_DEBUG_EVENT_FRAME", "31"),
+        ("PSIV_DEBUG_TITLE_AUTOSTART", "1"),
+        ("PSIV_SETTINGS", ""),
+        ("PSIV_LOAD_SLOT", "1"),
+    ] {
+        refuse(command("receipt.json").env(var, value), var);
+    }
+
+    // The same layout with the correct selectors must pass preflight.
+    // Our deliberately empty pack reaches the loader without needing a GPU.
+    refuse(&mut command("receipt.json"), "GameData::load failed");
+
+    // Existing scene outputs are refused with their name and left untouched.
+    for name in [
+        "fixture.json",
+        "holt-exit.png",
+        "fixture-complete.png",
+        "dialogue-002.png",
+    ] {
+        let path = output.join(name);
+        fs::write(&path, b"preserve").unwrap();
+        refuse(&mut command("receipt.json"), name);
+        assert_eq!(fs::read(&path).unwrap(), b"preserve");
+        fs::remove_file(path).unwrap();
+    }
+
+    // A receipt basename cannot alias any reserved scene output, regardless of case.
+    for conflict in [
+        "fixture.json",
+        "holt-exit.png",
+        "fixture-complete.png",
+        "dialogue-002.png",
+    ] {
+        refuse(&mut command(conflict), "collides");
+        refuse(&mut command(&conflict.to_ascii_uppercase()), "collides");
+    }
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
+    fs::remove_dir_all(&root).unwrap();
+}

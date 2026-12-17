@@ -303,6 +303,31 @@ fn ending_capture_refuses_a_save_before_staging() {
 }
 
 #[test]
+fn meeting_capture_refuses_a_save_before_staging() {
+    use crate::capture::meeting::MeetingPlan;
+    use psiv_frame::harness::MEETING_RIKA_EVENT;
+
+    let mut f = Fixture::new(1);
+    f.env.remove("PSIV_DEBUG_SHOT_SCHEDULE");
+    f.env.insert(
+        "PSIV_DEBUG_EVENT".into(),
+        format!("{MEETING_RIKA_EVENT:#06x}").into(),
+    );
+    for flag in ["PSIV_DEBUG_AUTOCLOSE_SCENE", "PSIV_DEBUG_RETAIL_PACE"] {
+        f.env.insert(flag.into(), "1".into());
+    }
+    let error = MeetingPlan::prepare(&f.receipt, env_lookup_from(&f.env))
+        .err()
+        .expect("meeting must start in a fresh session");
+    assert!(
+        error.contains("source save conflicts with meeting capture"),
+        "{error}"
+    );
+    f.assert_empty();
+    f.assert_inputs();
+}
+
+#[test]
 fn every_visible_slot_boots_the_verified_copy_and_binds_the_receipt() {
     for visible in 1..=3 {
         let f = Fixture::new(visible);

@@ -5,18 +5,15 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use bevy::prelude::App;
-use kit_bevy_host::{AdapterPolicy, AdapterReceipt};
-use psiv_frame::harness::{DebugVar, ENDING_EVENT, EndingProbe, HarnessStepper, ShotSchedule};
+use psiv_frame::harness::{DebugVar, ENDING_EVENT, EndingProbe, HarnessStepper};
 use psiv_frame::{HEIGHT, WIDTH};
 
-use super::runner::{
-    Readback, boot_capture_resource, encode_readback, serialize_receipt, step_capture,
-    with_live_planes,
-};
-use super::validate::{CaptureInputs, output_key, prepare_inputs};
-use super::{CAPTURE_BACKEND, CAPTURE_PATH, CaptureEntryReceipt, CaptureReceipt};
+use super::CaptureReceipt;
+use super::event::{EventCaptures, prepare_event, run_event};
+use super::runner::{Readback, step_capture};
+use super::validate::{CaptureInputs, output_key};
 use crate::isolation::{FreshFileTarget, path_utf8};
-use crate::session_host::{PsivSessionResource, read_sim_clock};
+use crate::session_host::PsivSessionResource;
 
 pub(super) struct EndingPlan {
     inputs: CaptureInputs,
@@ -30,10 +27,7 @@ impl EndingPlan {
         probe: &EndingProbe,
         lookup: impl FnMut(&str) -> Option<OsString>,
     ) -> Result<Self, String> {
-        let inputs = prepare_inputs(receipt, lookup)?;
-        if inputs.seed.is_some() {
-            return Err("a source save conflicts with ending capture".into());
-        }
+        let inputs = prepare_event(receipt, lookup, "ending")?;
         if inputs.selectors.hex_u16(DebugVar::Event) != Some(ENDING_EVENT) {
             return Err(format!(
                 "ending capture requires PSIV_DEBUG_EVENT={ENDING_EVENT:#06x}"
@@ -79,14 +73,10 @@ impl EndingPlan {
         probe: &mut EndingProbe,
         stepper: &mut HarnessStepper,
         app: &mut App,
-        adapter: AdapterReceipt,
         readback: &mut Readback<'_>,
-    ) -> Result<CaptureReceipt, String> {
-        adapter
-            .verify(AdapterPolicy::SoftwareVulkan)
-            .map_err(|e| e.to_string())?;
+    ) -> Result<EventCaptures, String> {
         let mut rows = Vec::with_capacity(self.images.len());
-        let mut captures = Vec::with_capacity(self.images.len());
+        let mut captures = EventCaptures::default();
         let state_path = path_utf8(self.observations.path(), "ending observations")?;
         for (label, image) in &self.images {
             let sample = loop {
@@ -102,36 +92,15 @@ impl EndingPlan {
                     sample.label()
                 ));
             }
-            let clock = read_sim_clock(app.world());
-            let pixels = readback(app)?;
-            if read_sim_clock(app.world()) != clock {
-                return Err(format!(
-                    "ending capture {label} advanced the presentation clock"
-                ));
-            }
-            let (rgb_sha256, png) = encode_readback(&pixels)?;
-            image.write_atomic_new(&png)?;
+            captures.draw(app, readback, sample.tick, [image], &state_path)?;
             rows.push(sample.row([WIDTH as u32, HEIGHT as u32]));
-            captures.push(CaptureEntryReceipt {
-                tick: sample.tick,
-                shot: path_utf8(image.path(), "ending screenshot")?,
-                state: Some(state_path.clone()),
-                rgb_sha256,
-            });
         }
         if !probe.complete() {
             return Err("ending capture finished before its final phase".to_owned());
         }
         let json = serde_json::to_vec_pretty(&rows).map_err(|error| error.to_string())?;
         self.observations.write_atomic_new(&json)?;
-        Ok(CaptureReceipt {
-            source_save: None,
-            backend: CAPTURE_BACKEND.to_owned(),
-            path: CAPTURE_PATH.to_owned(),
-            adapter,
-            readbacks: captures.len() as u64,
-            captures,
-        })
+        Ok(captures)
     }
 }
 
@@ -147,22 +116,7 @@ pub fn run_ending_capture_from_env(
     mut probe: EndingProbe,
 ) -> Result<CaptureReceipt, String> {
     let plan = EndingPlan::prepare(receipt, &probe, |key| std::env::var_os(key))?;
-    let inputs = &plan.inputs;
-    let mut stepper = HarnessStepper::new(inputs.selectors.clone(), ShotSchedule::Unset);
-    let resource = boot_capture_resource(
-        inputs.boundary.pack().canonical(),
-        &inputs.save_dir,
-        &stepper,
-        None,
-    )?;
-    let result = with_live_planes(resource, |app, adapter, readback| {
-        plan.capture(&mut probe, &mut stepper, app, adapter, readback)
-    })?;
-    inputs.boundary.pack().verify_untouched()?;
-    inputs
-        .boundary
-        .validate_private_empty_child_dir(&inputs.save_dir, "PSIV_SAVE_DIR")?;
-    let bytes = serialize_receipt(inputs.receipt_target.path(), &result)?;
-    inputs.receipt_target.write_atomic_new(&bytes)?;
-    Ok(result)
+    run_event(&plan.inputs, |stepper, app, readback| {
+        plan.capture(&mut probe, stepper, app, readback)
+    })
 }
