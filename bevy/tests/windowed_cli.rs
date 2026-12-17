@@ -432,3 +432,128 @@ fn seed_errors_leave_the_requested_scratch_path_available_for_retry() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn cli_refuses_invalid_or_modded_explicit_settings_before_creating_scratch() {
+    let root = unique_temp("bad-settings");
+    fs::create_dir_all(&root).unwrap();
+
+    refuse_before_window(
+        Command::new(bin())
+            .arg("--settings")
+            .arg(root.join("missing.json")),
+        &root,
+        &["settings file"],
+    );
+
+    for (name, body, marker) in [
+        ("bad_json", "{", "settings file"),
+        (
+            "out_of_range",
+            r#"{"format_version":3,"game":{"graphics":{"window_scale":99}}}"#,
+            "out of range",
+        ),
+        ("newer", r#"{"format_version":999,"game":{}}"#, "newer"),
+        (
+            "enabled_mod",
+            r#"{"format_version":3,"mods":{"entries":[{"id":"demo","enabled":true}]},"game":{}}"#,
+            "mod overlays",
+        ),
+    ] {
+        let path = root.join(format!("{name}.json"));
+        fs::write(&path, body).unwrap();
+        refuse_before_window(
+            Command::new(bin()).arg("--settings").arg(&path),
+            &root,
+            &[marker],
+        );
+        assert!(!root.join(format!("{name}.json.damaged")).exists());
+    }
+
+    #[cfg(unix)]
+    {
+        let real = root.join("real.json");
+        let link = root.join("link.json");
+        fs::write(&real, br#"{"format_version":3,"game":{}}"#).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        refuse_before_window(
+            Command::new(bin()).arg("--settings").arg(&link),
+            &root,
+            &["regular non-symlink file"],
+        );
+        assert_eq!(
+            fs::read(&real).unwrap(),
+            br#"{"format_version":3,"game":{}}"#
+        );
+    }
+
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+#[ignore = "requires Xvfb/display server and software Vulkan (lavapipe) ICD"]
+fn xvfb_lavapipe_explicit_settings_run_exits_cleanly_without_touching_settings() {
+    let pack = default_sandbox_pack();
+    let initial_pack_hash = hash_directory_tree(&pack).unwrap();
+    let root = unique_temp("xvfb-settings");
+    fs::create_dir_all(&root).unwrap();
+    let settings_path = root.join("player.json");
+    let scratch = root.join("scratch");
+    let settings_bytes = serde_json::to_vec_pretty(&json!({
+        "format_version": 3,
+        "mods": { "root": null, "entries": [] },
+        "game": {
+            "graphics": {
+                "aspect_mode": "retail4x3",
+                "scaling_mode": "fit",
+                "window_scale": 2,
+                "frame_pacing": "uncapped",
+                "reduce_flashes": true
+            },
+            "audio": { "muted": true },
+            "gameplay": {
+                "battle_rng_mode": "seeded",
+                "battle_rng_seed": 42,
+                "text_speed": "instant",
+                "always_turbo": true,
+                "turbo_multiplier": 3
+            },
+            "input": {
+                "layout_preset": "genesis_abc",
+                "deadzone_pct": 30
+            }
+        }
+    }))
+    .unwrap();
+    fs::write(&settings_path, &settings_bytes).unwrap();
+
+    let output = Command::new(bin())
+        .arg("--pack")
+        .arg(&pack)
+        .arg("--scratch")
+        .arg(&scratch)
+        .arg("--settings")
+        .arg(&settings_path)
+        .args(["--software-vulkan", "--max-steps", "6"])
+        .output()
+        .expect("spawn psiv-bevy-window");
+    assert!(
+        output.status.success(),
+        "psiv-bevy-window failed (status={}):\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let receipt = stdout
+        .lines()
+        .find(|line| line.starts_with("windowed-exit "))
+        .expect("window receipt");
+    assert!(receipt.contains("reason=max-steps"), "{receipt}");
+    assert!(receipt.contains(" backend=Vulkan "), "{receipt}");
+    assert!(receipt.contains(" device_type=Cpu "), "{receipt}");
+    assert!(receipt.contains(" steps=6 "), "{receipt}");
+    assert_eq!(fs::read(&settings_path).unwrap(), settings_bytes);
+    assert_eq!(hash_directory_tree(&pack).unwrap(), initial_pack_hash);
+    fs::remove_dir_all(&root).unwrap();
+}

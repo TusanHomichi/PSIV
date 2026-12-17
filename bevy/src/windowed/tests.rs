@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use bevy::input::InputPlugin;
 use bevy::time::{TimePlugin, TimeUpdateStrategy};
+use bevy::window::WindowResolution;
 use kit_bevy_host::{AdapterBackend, AdapterDeviceType, KeyboardEdgeFeeder};
+use psiv_frame::display::PresentationStyle;
 use psiv_runtime::{Button, Pad, TitlePhase};
 use serde_json::json;
 
@@ -24,12 +26,13 @@ fn unique_temp(label: &str) -> PathBuf {
     ))
 }
 
-fn build_non_gpu_windowed_app(
+fn build_non_gpu_windowed_app_with_settings(
     scratch: &Path,
     start_at_title: bool,
     adapter_policy: AdapterPolicy,
     max_frames: Option<NonZeroU64>,
     max_steps: Option<NonZeroU64>,
+    settings: PlayerSettings,
 ) -> (App, IsolatedPaths, Arc<Mutex<WindowedOutcome>>) {
     let pack = default_sandbox_pack();
     validate_sandbox_pack(&pack).expect("committed sandbox pack must validate");
@@ -38,9 +41,11 @@ fn build_non_gpu_windowed_app(
         pack_dir: pack,
         field: !start_at_title,
     };
-    let resource = start.load(&paths, None).expect("load sandbox session");
+    let mut resource = start.load(&paths, None).expect("load sandbox session");
     assert_eq!(resource.session().title().is_some(), start_at_title);
+    apply_window_settings_to_session(&mut resource, &settings);
 
+    let (win_w, win_h) = window_pixel_size(settings.graphics.window_scale);
     let mut app = build_display_app(resource, DisplayPath::LivePlanes, |app, _, _| {
         app.add_plugins((TimePlugin, InputPlugin))
             .insert_resource(ClearColor(Color::BLACK))
@@ -48,7 +53,6 @@ fn build_non_gpu_windowed_app(
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
             .init_resource::<Assets<Image>>();
 
-        let (win_w, win_h) = window_pixel_size(DEFAULT_WINDOW_SCALE);
         app.world_mut().spawn((
             Window {
                 resolution: WindowResolution::new(win_w, win_h),
@@ -60,6 +64,7 @@ fn build_non_gpu_windowed_app(
     })
     .expect("install live planes display");
     install_session_schedules(&mut app, DisplayPath::LivePlanes);
+    install_window_policies(&mut app, &settings, max_steps);
 
     let outcome = Arc::new(Mutex::new(WindowedOutcome::default()));
     let runtime =
@@ -69,29 +74,57 @@ fn build_non_gpu_windowed_app(
     (app, paths, outcome)
 }
 
+fn build_non_gpu_windowed_app(
+    scratch: &Path,
+    start_at_title: bool,
+    adapter_policy: AdapterPolicy,
+    max_frames: Option<NonZeroU64>,
+    max_steps: Option<NonZeroU64>,
+) -> (App, IsolatedPaths, Arc<Mutex<WindowedOutcome>>) {
+    build_non_gpu_windowed_app_with_settings(
+        scratch,
+        start_at_title,
+        adapter_policy,
+        max_frames,
+        max_steps,
+        preview_default_settings(),
+    )
+}
+
 #[test]
 fn bounded_windowed_runs_disable_audio_plugin_and_skip_device_install() {
-    let config = |max_frames: Option<u64>, max_steps: Option<u64>| WindowedConfig {
-        start: WindowStart::Sandbox {
-            pack_dir: default_sandbox_pack(),
-            field: false,
-        },
-        scratch_dir: PathBuf::from("unused"),
-        seed_slot_0: None,
-        window_scale: DEFAULT_WINDOW_SCALE,
-        adapter: AdapterPolicy::Auto,
-        max_frames: max_frames.and_then(NonZeroU64::new),
-        max_steps: max_steps.and_then(NonZeroU64::new),
-    };
+    let config =
+        |max_frames: Option<u64>, max_steps: Option<u64>, scale: Option<u8>| WindowedConfig {
+            start: WindowStart::Sandbox {
+                pack_dir: default_sandbox_pack(),
+                field: false,
+            },
+            scratch_dir: PathBuf::from("unused"),
+            seed_slot_0: None,
+            window_scale: scale,
+            settings_file: None,
+            adapter: AdapterPolicy::Auto,
+            max_frames: max_frames.and_then(NonZeroU64::new),
+            max_steps: max_steps.and_then(NonZeroU64::new),
+        };
 
-    // Unbounded interactive runs install the audio plugin and open the device.
-    assert!(config(None, None).installs_audio());
-    // Either finite bound disables AudioPlugin and skips audio::install.
+    // Unbounded interactive runs enable both AudioPlugin and GilrsPlugin.
+    let interactive = config(None, None, None);
+    assert!(interactive.is_interactive());
+    assert!(interactive.installs_audio());
+    assert!(interactive.validate().is_ok());
+    assert!(config(None, None, Some(1)).validate().is_ok());
+    assert!(config(None, None, Some(8)).validate().is_ok());
+    assert!(config(None, None, Some(0)).validate().is_err());
+    assert!(config(None, None, Some(9)).validate().is_err());
+
+    // Either finite bound disables AudioPlugin/GilrsPlugin and skips audio::install.
     for bounded in [
-        config(Some(1), None),
-        config(None, Some(1)),
-        config(Some(1), Some(1)),
+        config(Some(1), None, None),
+        config(None, Some(1), None),
+        config(Some(1), Some(1), None),
     ] {
+        assert!(!bounded.is_interactive());
         assert!(!bounded.installs_audio());
     }
 }
@@ -485,4 +518,329 @@ fn explicit_clean_exit_via_quit_shortcut_max_frames_and_max_steps() {
     }
     paths_s.verify_all_untouched().unwrap();
     fs::remove_dir_all(&scratch_s).unwrap();
+}
+
+#[test]
+fn explicit_player_settings_wire_flash_style_rng_text_speed_audio_and_viewport() {
+    use psiv_data::AudioSourceMode;
+    use psiv_data::settings::{BattleRngMode, TextSpeed};
+
+    let mut custom = PlayerSettings::default();
+    custom.graphics.aspect_mode = AspectMode::Retail4x3;
+    custom.graphics.scaling_mode = ScalingMode::Fit;
+    custom.graphics.window_scale = 3;
+    custom.graphics.reduce_flashes = true;
+    custom.audio.source_mode = AudioSourceMode::ChipOnly;
+    custom.audio.master_pct = 70;
+    custom.audio.muted = true;
+    custom.audio.mono = true;
+    custom.gameplay.battle_rng_mode = BattleRngMode::Seeded;
+    custom.gameplay.battle_rng_seed = 0x1357_2468;
+    custom.gameplay.text_speed = TextSpeed::Instant;
+
+    let scratch = unique_temp("custom-settings");
+    let (mut app, paths, _) = build_non_gpu_windowed_app_with_settings(
+        &scratch,
+        false,
+        AdapterPolicy::Auto,
+        None,
+        None,
+        custom.clone(),
+    );
+    app.update();
+    {
+        let world = app.world();
+        let res = world.resource::<PsivSessionResource>();
+        assert_eq!(res.render_options().style, PresentationStyle::ReduceFlashes);
+        assert_eq!(
+            res.session().battle_rng_mode(),
+            psiv_core::BattleRngMode::Seeded(0x1357_2468)
+        );
+        assert_eq!(res.session().text_speed(), TextSpeed::Instant);
+
+        let mut cams = app
+            .world_mut()
+            .query_filtered::<&Camera, With<LivePlanesCamera>>();
+        let vp = cams.single(app.world()).unwrap().viewport.as_ref().unwrap();
+        assert_eq!(vp.physical_position, UVec2::new(32, 0));
+        assert_eq!(vp.physical_size, UVec2::new(896, 672));
+    }
+
+    // Without AudioPlugin's PostUpdate output device, run Update directly as in audio::tests.
+    app.add_plugins(AssetPlugin::default());
+    crate::audio::install(&mut app, custom.audio.clone()).expect("install audio with settings");
+    app.world_mut().run_schedule(Update);
+    assert_eq!(crate::audio::installed_settings(&app), Some(&custom.audio));
+
+    paths.verify_all_untouched().unwrap();
+    fs::remove_dir_all(&scratch).unwrap();
+}
+
+#[test]
+fn gamepad_and_genesis_abc_input_advance_title_and_move_with_deadzone() {
+    use bevy::input::gamepad::{
+        GamepadConnection, GamepadConnectionEvent, RawGamepadAxisChangedEvent,
+        RawGamepadButtonChangedEvent, RawGamepadEvent,
+    };
+    use psiv_data::settings::ControlLayoutPreset;
+
+    let mut genesis = preview_default_settings();
+    genesis
+        .input
+        .apply_layout_preset(ControlLayoutPreset::GenesisAbc);
+    genesis.input.deadzone_pct = 30;
+
+    let connect_pad = |app: &mut App| -> Entity {
+        let pad_entity = app.world_mut().spawn_empty().id();
+        app.world_mut()
+            .resource_mut::<Messages<GamepadConnectionEvent>>()
+            .write(GamepadConnectionEvent::new(
+                pad_entity,
+                GamepadConnection::Connected {
+                    name: "Test Gamepad".to_owned(),
+                    vendor_id: None,
+                    product_id: None,
+                },
+            ));
+        app.update();
+        pad_entity
+    };
+
+    // 1. At Title with GenesisAbc: South (JoyButton 0) is Cancel, East (JoyButton 1) is Speak.
+    let scratch_title = unique_temp("gamepad-title");
+    let (mut app_title, paths_title, _) = build_non_gpu_windowed_app_with_settings(
+        &scratch_title,
+        true,
+        AdapterPolicy::Auto,
+        None,
+        None,
+        genesis.clone(),
+    );
+    let pad_title = connect_pad(&mut app_title);
+    app_title
+        .world_mut()
+        .resource_mut::<Messages<RawGamepadEvent>>()
+        .write(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
+            pad_title,
+            GamepadButton::South,
+            1.0,
+        )));
+    app_title.insert_resource(TimeUpdateStrategy::FixedTimesteps(1));
+    app_title.update();
+    assert_eq!(
+        app_title
+            .world()
+            .resource::<PsivSessionResource>()
+            .session()
+            .title()
+            .map(|t| t.phase),
+        Some(TitlePhase::Sega)
+    );
+
+    app_title
+        .world_mut()
+        .resource_mut::<Messages<RawGamepadEvent>>()
+        .write_batch([
+            RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
+                pad_title,
+                GamepadButton::South,
+                0.0,
+            )),
+            RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
+                pad_title,
+                GamepadButton::East,
+                1.0,
+            )),
+        ]);
+    app_title.update();
+    assert_eq!(
+        app_title
+            .world()
+            .resource::<PsivSessionResource>()
+            .session()
+            .title()
+            .map(|t| t.phase),
+        Some(TitlePhase::Reveal)
+    );
+    paths_title.verify_all_untouched().unwrap();
+    fs::remove_dir_all(&scratch_title).unwrap();
+
+    // 2. On Field: stick below 30% deadzone leaves party stationary; above deadzone walks Up.
+    let scratch_field = unique_temp("gamepad-field");
+    let (mut app_field, paths_field, _) = build_non_gpu_windowed_app_with_settings(
+        &scratch_field,
+        false,
+        AdapterPolicy::Auto,
+        None,
+        None,
+        genesis,
+    );
+    let pad_field = connect_pad(&mut app_field);
+    app_field.insert_resource(TimeUpdateStrategy::FixedTimesteps(24));
+    app_field.update();
+    let start_cell = app_field
+        .world()
+        .resource::<PsivSessionResource>()
+        .session()
+        .runtime()
+        .state()
+        .cell();
+
+    app_field
+        .world_mut()
+        .resource_mut::<Messages<RawGamepadEvent>>()
+        .write(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(
+            pad_field,
+            GamepadAxis::LeftStickY,
+            0.25,
+        )));
+    app_field.insert_resource(TimeUpdateStrategy::FixedTimesteps(16));
+    app_field.update();
+    assert_eq!(
+        app_field
+            .world()
+            .resource::<PsivSessionResource>()
+            .session()
+            .runtime()
+            .state()
+            .cell(),
+        start_cell
+    );
+
+    app_field
+        .world_mut()
+        .resource_mut::<Messages<RawGamepadEvent>>()
+        .write(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(
+            pad_field,
+            GamepadAxis::LeftStickY,
+            0.80,
+        )));
+    app_field.update();
+    let moved_cell = app_field
+        .world()
+        .resource::<PsivSessionResource>()
+        .session()
+        .runtime()
+        .state()
+        .cell();
+    assert!(
+        moved_cell.y < start_cell.y,
+        "expected Up walk from {start_cell:?}, got {moved_cell:?}"
+    );
+    paths_field.verify_all_untouched().unwrap();
+    fs::remove_dir_all(&scratch_field).unwrap();
+}
+
+#[test]
+fn turbo_and_unfocus_pause_control_simulation_steps() {
+    use bevy::input::gamepad::{
+        GamepadConnection, GamepadConnectionEvent, RawGamepadButtonChangedEvent, RawGamepadEvent,
+    };
+
+    // 1. Field turbo, pause_on_unfocus, and exact max_steps cap.
+    let mut cfg = preview_default_settings();
+    cfg.gameplay.turbo_multiplier = 3;
+    cfg.gameplay.always_turbo = false;
+    cfg.gameplay.pause_on_unfocus = true;
+
+    let scratch = unique_temp("turbo-unfocus");
+    let (mut app, paths, outcome) = build_non_gpu_windowed_app_with_settings(
+        &scratch,
+        false,
+        AdapterPolicy::Auto,
+        None,
+        NonZeroU64::new(5),
+        cfg,
+    );
+    let pad_entity = app.world_mut().spawn_empty().id();
+    app.world_mut()
+        .resource_mut::<Messages<GamepadConnectionEvent>>()
+        .write(GamepadConnectionEvent::new(
+            pad_entity,
+            GamepadConnection::Connected {
+                name: "Test Gamepad".to_owned(),
+                vendor_id: None,
+                product_id: None,
+            },
+        ));
+    app.update(); // frame 0 -> 0 steps
+    app.insert_resource(TimeUpdateStrategy::FixedTimesteps(1));
+    app.update();
+    assert_eq!(
+        app.world().resource::<PsivSessionResource>().clock().steps,
+        1
+    );
+
+    // Unfocused window pauses simulation steps completely.
+    {
+        let world = app.world_mut();
+        let mut q = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
+        q.single_mut(world).unwrap().focused = false;
+    }
+    app.update();
+    assert_eq!(
+        app.world().resource::<PsivSessionResource>().clock().steps,
+        1
+    );
+
+    // Refocusing + holding RightTrigger (psiv_turbo RB) steps 3x (`1 -> 4`), then caps cleanly at 5.
+    {
+        let world = app.world_mut();
+        let mut q = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
+        q.single_mut(world).unwrap().focused = true;
+    }
+    app.world_mut()
+        .resource_mut::<Messages<RawGamepadEvent>>()
+        .write(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
+            pad_entity,
+            GamepadButton::RightTrigger,
+            1.0,
+        )));
+    app.update();
+    assert_eq!(
+        app.world().resource::<PsivSessionResource>().clock().steps,
+        4
+    );
+    assert!(app.should_exit().is_none());
+
+    app.update();
+    assert_eq!(
+        app.world().resource::<PsivSessionResource>().clock().steps,
+        5
+    );
+    assert_eq!(app.should_exit(), Some(AppExit::Success));
+    {
+        let out = outcome.lock().unwrap();
+        assert_eq!(out.exit_reason, Some(WindowedExitReason::MaxStepsReached));
+        assert_eq!(out.sim_steps, 5);
+    }
+    paths.verify_all_untouched().unwrap();
+    fs::remove_dir_all(&scratch).unwrap();
+
+    // 2. Title stays 1x even with always_turbo = true.
+    let mut title_cfg = preview_default_settings();
+    title_cfg.gameplay.always_turbo = true;
+    title_cfg.gameplay.turbo_multiplier = 4;
+    let scratch_title = unique_temp("turbo-title");
+    let (mut app_title, paths_title, _) = build_non_gpu_windowed_app_with_settings(
+        &scratch_title,
+        true,
+        AdapterPolicy::Auto,
+        None,
+        None,
+        title_cfg,
+    );
+    app_title.update(); // frame 0 -> 0 steps
+    app_title.insert_resource(TimeUpdateStrategy::FixedTimesteps(1));
+    app_title.update();
+    assert_eq!(
+        app_title
+            .world()
+            .resource::<PsivSessionResource>()
+            .clock()
+            .steps,
+        1
+    );
+    paths_title.verify_all_untouched().unwrap();
+    fs::remove_dir_all(&scratch_title).unwrap();
 }

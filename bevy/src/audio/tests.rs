@@ -76,7 +76,7 @@ fn sandbox(root: &Scratch) -> App {
         .add_systems(FixedUpdate, step_session_system);
     // Exercise the real players without opening a device or running its
     // PostUpdate stage. Pending players must also work in a silent window.
-    install(&mut app).unwrap();
+    install(&mut app, AudioSettings::default()).unwrap();
     app
 }
 
@@ -225,4 +225,142 @@ fn silent_windows_bound_players_and_keep_effects_separate_from_music_pause() {
     send(world, &pack, 21, &[Play(psiv_sound::SOUND_STOP_ALL)]);
     assert_eq!(players(world), 1);
     drop(queues);
+}
+
+#[test]
+fn custom_audio_settings_and_multi_step_audio_queue_dispatch_all_cues_in_order() {
+    use crate::windowed::WindowStepControl;
+    use psiv_data::{AudioSourceMode, GameplaySettings};
+
+    let root = Scratch::new("custom-queued");
+    let custom = AudioSettings {
+        source_mode: AudioSourceMode::ChipOnly,
+        master_pct: 60,
+        fm_pct: 50,
+        psg_pct: 25,
+        bgm_pct: 40,
+        sfx_pct: 20,
+        muted: true,
+        mono: true,
+        ui_sfx_enabled: false,
+        mute_on_unfocus: true,
+    };
+
+    let pack_dir = default_sandbox_pack();
+    let scratch_dir = root.0.join("run");
+    let paths = IsolatedPaths::create(&pack_dir, &scratch_dir).unwrap();
+    let config = BootConfig {
+        pack_dir,
+        scratch_dir,
+        start_at_title: false,
+        enable_battles: true,
+        mount_battle_stage: true,
+        attach_save_store: true,
+        seed_slot_0: None,
+        display_path: DisplayPath::LivePlanes,
+    };
+    let state = PsivSessionResource::load(&config, &paths).unwrap();
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+        .init_resource::<ButtonInput<KeyCode>>()
+        .insert_resource(WindowStepControl::from_settings(
+            &GameplaySettings {
+                turbo_multiplier: 3,
+                always_turbo: true,
+                ..GameplaySettings::default()
+            },
+            None,
+        ))
+        .insert_resource(state)
+        .add_systems(FixedUpdate, step_session_system);
+    install(&mut app, custom.clone()).unwrap();
+
+    let world = app.world_mut();
+    assert_eq!(world.resource::<Output>().settings, custom);
+    assert_eq!(
+        world.resource::<Output>().levels,
+        OutputLevels::new(&custom, false)
+    );
+
+    // One FixedUpdate runs 3 steps on field; queued effects across steps must drain together.
+    world.run_schedule(FixedUpdate);
+    assert_eq!(world.resource::<PsivSessionResource>().clock().steps, 3);
+    assert_eq!(world.resource::<Output>().last_tick, Some(3));
+    assert!(
+        world
+            .resource_mut::<PsivSessionResource>()
+            .take_pending_audio()
+            .is_empty()
+    );
+
+    // Queueing preserves cues even when a subsequent step produces zero audio,
+    // and replays FIFO order across multiple steps before Output observes.
+    let signal_frame = |action: psiv_runtime::DialogueAction| {
+        let mut frame = psiv_runtime::Frame::default();
+        frame.mode = psiv_runtime::FrameMode::Field;
+        frame
+            .signals
+            .push(psiv_runtime::DialogueSignal::Action(action));
+        frame
+    };
+
+    assert!(!world.resource::<Output>().paused);
+    world
+        .resource_mut::<PsivSessionResource>()
+        .observe_synthetic_frame_for_test(signal_frame(psiv_runtime::DialogueAction::PauseMusic));
+    world
+        .resource_mut::<PsivSessionResource>()
+        .observe_synthetic_frame_for_test(psiv_runtime::Frame::default());
+    assert_eq!(world.resource::<PsivSessionResource>().clock().steps, 5);
+    assert!(
+        world
+            .resource::<PsivSessionResource>()
+            .last_effects()
+            .expect("step 5 effects")
+            .audio
+            .is_empty()
+    );
+    world.resource_scope::<Output, _>(|world, mut output| {
+        output.observe(&mut world.resource_mut::<PsivSessionResource>());
+    });
+    assert_eq!(world.resource::<Output>().last_tick, Some(5));
+    assert!(world.resource::<Output>().paused);
+    assert!(
+        world
+            .resource_mut::<PsivSessionResource>()
+            .take_pending_audio()
+            .is_empty()
+    );
+
+    // Step 6 queues PauseMusic, step 7 queues ResumeMusic, and step 8 overwrites
+    // last_effects with a silent frame; observing step 8 must execute ResumeMusic last.
+    world
+        .resource_mut::<PsivSessionResource>()
+        .observe_synthetic_frame_for_test(signal_frame(psiv_runtime::DialogueAction::PauseMusic));
+    world
+        .resource_mut::<PsivSessionResource>()
+        .observe_synthetic_frame_for_test(signal_frame(psiv_runtime::DialogueAction::ResumeMusic));
+    world
+        .resource_mut::<PsivSessionResource>()
+        .observe_synthetic_frame_for_test(psiv_runtime::Frame::default());
+    assert_eq!(world.resource::<PsivSessionResource>().clock().steps, 8);
+    assert!(
+        world
+            .resource::<PsivSessionResource>()
+            .last_effects()
+            .expect("step 8 effects")
+            .audio
+            .is_empty()
+    );
+    world.resource_scope::<Output, _>(|world, mut output| {
+        output.observe(&mut world.resource_mut::<PsivSessionResource>());
+    });
+    assert_eq!(world.resource::<Output>().last_tick, Some(8));
+    assert!(!world.resource::<Output>().paused);
+    assert!(
+        world
+            .resource_mut::<PsivSessionResource>()
+            .take_pending_audio()
+            .is_empty()
+    );
 }

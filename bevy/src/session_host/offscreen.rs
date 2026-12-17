@@ -8,6 +8,7 @@ use crate::live_planes::{
     snapshot_live_planes, sync_live_planes_in_world,
 };
 use kit_bevy_host::{AdapterPolicy, AdapterReceipt, HeadlessConfig, OffscreenDriver};
+use psiv_frame::presenter::TickToken;
 
 /// Install the same cameras, sprites, and textures for keyboard and scheduled
 /// input. The caller owns clock advancement and the timing of uploads.

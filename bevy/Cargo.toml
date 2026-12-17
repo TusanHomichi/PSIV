@@ -17,6 +17,7 @@ kit-bevy-host = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "c0c
 kit-diag = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3" }
 kit-io = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3" }
 kit-oracle = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3" }
+kit-settings = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3" }
 kit-viewport = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3" }
 psiv-campaign = { path = "../rust/psiv-campaign" }
 psiv-core = { path = "../rust/psiv-core" }

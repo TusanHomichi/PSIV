@@ -10,9 +10,7 @@ use std::process::ExitCode;
 use clap::Parser;
 use kit_bevy_host::AdapterPolicy;
 use psiv_bevy_preview::controls::default_sandbox_pack;
-use psiv_bevy_preview::windowed::{
-    DEFAULT_WINDOW_SCALE, WindowStart, WindowedConfig, WindowedExitReason, run_windowed,
-};
+use psiv_bevy_preview::windowed::{WindowStart, WindowedConfig, WindowedExitReason, run_windowed};
 
 #[derive(Parser)]
 #[command(
@@ -32,13 +30,16 @@ struct Cli {
     #[arg(long)]
     scratch: PathBuf,
 
-    /// Initial integer window scale (1..=8 multiple of 320x224; default 3 -> 960x672).
+    /// Initial integer window scale (1..=8 multiple of 320x224; overrides settings.graphics.window_scale, defaults to 3).
     #[arg(
         long,
-        default_value_t = DEFAULT_WINDOW_SCALE,
         value_parser = clap::value_parser!(u8).range(1..=8)
     )]
-    scale: u8,
+    scale: Option<u8>,
+
+    /// Explicit read-only settings.json file (ambient settings are never read).
+    #[arg(long)]
+    settings: Option<PathBuf>,
 
     /// Boot directly onto SandboxTown field instead of Title.
     #[arg(long)]
@@ -92,6 +93,7 @@ fn main() -> ExitCode {
         scratch_dir: cli.scratch,
         seed_slot_0: cli.seed_slot_0,
         window_scale: cli.scale,
+        settings_file: cli.settings,
         adapter,
         max_frames: cli.max_frames,
         max_steps: cli.max_steps,

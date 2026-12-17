@@ -44,10 +44,13 @@ impl Output {
         }
     }
 
-    fn observe(&mut self, state: &PsivSessionResource) {
-        if let Some(effects) = state.last_effects() {
-            self.dispatch(state.clock().steps, &effects.audio, state.pack());
+    fn observe(&mut self, state: &mut PsivSessionResource) {
+        let tick = state.clock().steps;
+        if self.last_tick == Some(tick) {
+            return;
         }
+        let events = state.take_pending_audio();
+        self.dispatch(tick, &events, state.pack());
     }
 
     fn dispatch(&mut self, tick: u64, events: &[HostAudio], pack: &PackOverlay) {
@@ -95,12 +98,18 @@ pub(crate) fn validate(app: &App) -> Result<(), String> {
     sound_bank(files).map(|_| ())
 }
 
-pub(crate) fn install(app: &mut App) -> Result<(), String> {
-    let state = app.world().resource::<PsivSessionResource>();
-    let files = state.session().runtime().data().sound();
-    let bank = sound_bank(files)?;
-    let mut output = Output::new(bank, files, AudioSettings::default());
-    output.observe(state);
+pub(crate) fn install(app: &mut App, audio_settings: AudioSettings) -> Result<(), String> {
+    let (mut output, tick, initial_events, pack) = {
+        let mut state = app.world_mut().resource_mut::<PsivSessionResource>();
+        let files = state.session().runtime().data().sound();
+        let bank = sound_bank(files)?;
+        let output = Output::new(bank, files, audio_settings);
+        let tick = state.clock().steps;
+        let initial_events = state.enable_audio_queue();
+        let pack = state.pack().clone();
+        (output, tick, initial_events, pack)
+    };
+    output.dispatch(tick, &initial_events, &pack);
     app.add_audio_source::<Chip>().add_audio_source::<Clip>();
     let chip = app
         .world_mut()
@@ -116,8 +125,15 @@ pub(crate) fn install(app: &mut App) -> Result<(), String> {
     Ok(())
 }
 
-fn dispatch_tick(state: Res<PsivSessionResource>, mut output: ResMut<Output>) {
-    output.observe(&state);
+#[cfg(test)]
+pub(crate) fn installed_settings(app: &App) -> Option<&AudioSettings> {
+    app.world()
+        .get_resource::<Output>()
+        .map(|out| &out.settings)
+}
+
+fn dispatch_tick(mut state: ResMut<PsivSessionResource>, mut output: ResMut<Output>) {
+    output.observe(&mut state);
 }
 
 fn update_players(
