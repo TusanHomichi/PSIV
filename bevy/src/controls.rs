@@ -12,6 +12,7 @@
 mod camp;
 mod continue_resave;
 mod field_status;
+mod flash_attack;
 mod live_planes;
 mod negative;
 mod receipt;
@@ -33,6 +34,7 @@ use crate::session_host::{BootConfig, DisplayPath, FULL_RECT, PsivPreviewHost, S
 pub use camp::{CampFixture, run_camp_fixture};
 pub use continue_resave::{ResaveOptions, run_continue_resave};
 pub use field_status::{StatusFixture, run_field_status};
+pub use flash_attack::run_flash_attack;
 pub use live_planes::{run_live_planes_flow, run_neg_live_planes_errors};
 pub use negative::{
     run_neg_corrupted_readback, run_neg_existing_scratch, run_neg_no_store_save,

@@ -252,13 +252,14 @@ impl PsivSessionResource {
     /// Returns an error if pack loading, renderer loading, render cache setup,
     /// battle loading, presentation manifest loading, or session boot fails.
     pub fn load(config: &BootConfig, paths: &IsolatedPaths) -> Result<Self, String> {
-        Self::load_with_slot(config, paths, None)
+        Self::load_with_slot(config, paths, None, None)
     }
 
     fn load_with_slot(
         config: &BootConfig,
         paths: &IsolatedPaths,
-        fixture: Option<&(usize, HarnessStepper)>,
+        slot: Option<usize>,
+        stepper: Option<&HarnessStepper>,
     ) -> Result<Self, String> {
         let pack = PackOverlay::base(paths.pack_dir());
         let data =
@@ -279,10 +280,12 @@ impl PsivSessionResource {
         if config.attach_save_store {
             start = start.with_saves(SaveStore::new(paths.save_dir()));
         }
-        let session = Box::new(if let Some((slot, stepper)) = fixture {
-            start
-                .with_scene_dialogue_autoclose(stepper.selectors().scene_dialogue_autoclose())
-                .continue_slot(*slot)?
+        if let Some(stepper) = stepper {
+            start =
+                start.with_scene_dialogue_autoclose(stepper.selectors().scene_dialogue_autoclose());
+        }
+        let session = Box::new(if let Some(slot) = slot {
+            start.continue_slot(slot)?
         } else if config.start_at_title {
             start.power_on()?
         } else {

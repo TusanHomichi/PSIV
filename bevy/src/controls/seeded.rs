@@ -70,6 +70,10 @@ impl Shot {
         })
     }
 
+    pub(super) fn rgb_sha256(&self) -> &str {
+        &self.rgb_sha256
+    }
+
     pub(super) fn description(&self) -> Value {
         json!({
             "label": self.label, "state": self.state,

@@ -41,7 +41,7 @@ fn status_cmd(pack: &Path, scratch: &Path, mode: &str, source: &Path) -> Command
     cmd
 }
 
-fn copy_dir_all(src: &Path, dst: &Path) {
+pub(super) fn copy_dir_all(src: &Path, dst: &Path) {
     fs::create_dir_all(dst).unwrap();
     for entry in fs::read_dir(src).unwrap() {
         let entry = entry.unwrap();

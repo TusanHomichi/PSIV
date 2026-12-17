@@ -95,7 +95,7 @@ original game's frames and RAM.
 | [CRASH and BROSE](#battle-rewards-and-party-status) | Spend a skill use and TP through the two command windows | The policies choose by estimated damage | `camp-fixture --mode death-abilities` |
 | [RIMIT](#battle-rewards-and-party-status) | Put enemies to sleep and check the TP cost | No policy casts RIMIT | `camp-fixture --mode rimit` |
 | [Battle recovery](#battle-rewards-and-party-status) | Cast ANTI, RIMPA, REVER and REGEN and check status before and after victory | The policies choose different recovery actions | `camp-fixture --mode battle-recovery` |
-| `native_flash_attack.gd` + `psiv-native-verify flash-attack` via `verify_native_flash_attack.py` | Formations `$12` (Locusta) and `$13` (Sand Newt), two enemies each whose attack art #214 defers, against the battle-window fixture's tape 07 party: at least three flash-only attacks under DEFEND until every body is at rest, with no orphan node and no node added to the battle display (#92) | No policy defends, and the tape reads no orphan count inside a battle | Kept |
+| `native_flash_attack.gd` + `psiv-native-verify flash-attack` via `verify_native_flash_attack.py` | Formations `$12` (Locusta) and `$13` (Sand Newt), two enemies each whose attack art #214 defers, against the battle-window fixture's tape 07 party: at least three flash-only attacks under DEFEND until every body is at rest, with no orphan node and no node added to the battle display (#92) | No policy defends, and the tape reads no orphan count inside a battle | Kept for Godot; Bevy checks the same formations via `psiv-bevy-preview flash-attack` |
 | House dialogue | Yes, No and Cancel under retail-paced text, with viewport, state and optional X11 captures | `aiedo-chaz-house` (14) answers the prompt at its own pace | Replaced by a [shared input probe and shot schedule](../scenes/SCENE_DIALOGUE.md#capture-the-house-answers) |
 | `native_ending_staff.gd` + `psiv-native-verify ending staff` via `verify_ending_staff.py` | All four staff text entries at their retail plane destinations, six CRAM/clear observations against tape 47 | Isolated Ending fixture; pauses rendering between observations, without changing scene frames | Kept (capture observer) |
 | `native_ending_credits.gd` + `psiv-native-verify ending credits` via `verify_ending_credits.py` | All three credits stages, 2-cell column scroll, 14-step palette ramp and third tone rise against tape 48 (full 320×224 frame) | Isolated Ending fixture; pauses rendering between observations, without changing scene frames | Kept (capture observer) |
@@ -420,7 +420,7 @@ another host could replace a driver, count each one by its remaining proof.
 |---:|---|---|
 | 1 | Generic tape | Deliver pads through client input, verify fresh CONTINUE, sample memory and capture the requested campaign frames |
 | 2 | Ending staff and credits | Read back the live viewport at the same event phases as the [software comparisons](../scenes/SOFTWARE_FRAME.md) |
-| 1 | Flash attack | Check the displayed battle, uploaded colors and the live orphan count |
+| 1 | Flash attack | Check the displayed battle, uploaded colors and the live orphan count in Godot (`psiv-bevy-preview flash-attack` checks the same formations in Bevy under flat host telemetry and `bevy_verdict`) |
 | 4 | Battle loading and the three palette drivers below | Inspect host textures, framing and viewport output |
 | 1 | CONTINUE | Exercise the other save slots, then compare saves and captures |
 

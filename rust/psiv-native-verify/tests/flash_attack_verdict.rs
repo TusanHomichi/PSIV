@@ -618,3 +618,148 @@ fn formation_matches_the_native_unsigned_word() {
     assert_eq!(parse_case("upper=FFFF").unwrap().formation, 0xffff);
     assert!(parse_case("overflow=0x10000").is_err());
 }
+
+fn bevy_attack_entry(
+    tick: i64,
+    fighter: i64,
+    enemy_id: i64,
+    attack: &str,
+    tint: [i64; 4],
+) -> Value {
+    json!({
+        "tick": tick,
+        "fighter": fighter,
+        "enemy_id": enemy_id,
+        "attack": attack,
+        "tint": tint,
+        "children": 0,
+    })
+}
+
+fn passing_bevy_report() -> Value {
+    let digest = |ch: &str| ch.repeat(64);
+    json!({
+        "host": "bevy",
+        "formation": "0x012",
+        "complete": true,
+        "reason": "",
+        "telemetry_flat": true,
+        "adapter": {"name": "llvmpipe", "backend": "Vulkan", "device_type": "Cpu"},
+        "idle": [
+            body_int(6, 14, Value::Null, WHITE, 0),
+            body_int(7, 14, Value::Null, WHITE, 0),
+        ],
+        "attacks": [
+            bevy_attack_entry(152, 6, 14, "flash", PINK),
+            bevy_attack_entry(224, 7, 14, "flash", PINK),
+            bevy_attack_entry(524, 7, 14, "flash", PINK),
+        ],
+        "final": [
+            body_int(6, 14, Value::Null, WHITE, 0),
+            body_int(7, 14, Value::Null, WHITE, 0),
+        ],
+        "captures": {
+            "idle": {"label": "idle", "rgb_sha256": digest("a")},
+            "flash": {"label": "flash", "rgb_sha256": digest("b")},
+            "final": {"label": "final", "rgb_sha256": digest("a")},
+        },
+    })
+}
+
+fn bevy_failures_after(mutate: impl FnOnce(&mut Value)) -> Vec<String> {
+    use psiv_native_verify::flash_attack::bevy_verdict;
+    let mut report = passing_bevy_report();
+    mutate(&mut report);
+    bevy_verdict(&report, &receipt_set(), DEFAULT_ATTACKS)
+}
+
+#[test]
+fn bevy_flash_verdict_enforces_host_telemetry_captures_and_flash_semantics() {
+    assert!(bevy_failures_after(|_| {}).is_empty());
+
+    let wrong_host = bevy_failures_after(|r| r["host"] = json!("godot"));
+    assert_eq!(wrong_host, vec!["report host is not bevy"]);
+
+    let drifted = bevy_failures_after(|r| r["telemetry_flat"] = json!(false));
+    assert_eq!(drifted, vec!["bevy host telemetry drifted across frames"]);
+
+    let spoofed = bevy_failures_after(|r| r["orphan_monitor_alive"] = json!(true));
+    assert_eq!(
+        spoofed,
+        vec!["bevy report must not spoof Godot orphan_monitor_alive"]
+    );
+
+    let missing_adapter = bevy_failures_after(|r| r["adapter"] = Value::Null);
+    assert_eq!(missing_adapter, vec!["missing Bevy GPU adapter receipt"]);
+
+    let identical_flash = bevy_failures_after(|r| {
+        r["captures"]["flash"]["rgb_sha256"] = r["captures"]["idle"]["rgb_sha256"].clone();
+    });
+    assert_eq!(
+        identical_flash,
+        vec!["flash capture rgb_sha256 matches idle capture"]
+    );
+
+    let bad_hash = bevy_failures_after(|r| {
+        r["captures"]["final"]["rgb_sha256"] = json!("not-a-sha256");
+    });
+    assert_eq!(
+        bad_hash,
+        vec!["missing or invalid final capture rgb_sha256"]
+    );
+
+    let sheet_attack = bevy_failures_after(|r| r["attacks"][0]["attack"] = json!("sheet"));
+    assert!(
+        sheet_attack
+            .iter()
+            .any(|f| f.contains("drew a sheet attack, not the flash branch"))
+    );
+
+    let white_flash = bevy_failures_after(|r| r["attacks"][0]["tint"] = json!(WHITE));
+    assert!(
+        white_flash
+            .iter()
+            .any(|f| f.contains("the flash attack left the body untinted"))
+    );
+
+    let bad_enemy = bevy_failures_after(|r| {
+        r["idle"][0]["enemy_id"] = json!(99);
+        r["attacks"][0]["enemy_id"] = json!(99);
+        r["final"][0]["enemy_id"] = json!(99);
+    });
+    assert!(
+        bad_enemy
+            .iter()
+            .any(|f| f.contains("enemy 99 is not a receipt enemy"))
+    );
+
+    let dirty_final = bevy_failures_after(|r| {
+        r["final"][0]["tint"] = json!(PINK);
+        r["final"][0]["attack"] = json!("flash");
+    });
+    assert!(
+        dirty_final
+            .iter()
+            .any(|f| f.contains("still in a flash attack"))
+    );
+    assert!(
+        dirty_final
+            .iter()
+            .any(|f| f.contains("tint [255, 224, 224, 255]"))
+    );
+
+    let dropped_enemy = bevy_failures_after(|r| {
+        r["final"].as_array_mut().unwrap().pop();
+    });
+    assert!(
+        dropped_enemy
+            .iter()
+            .any(|f| f == "enemy roster changed during cleanup")
+    );
+
+    let incomplete = bevy_failures_after(|r| {
+        r["complete"] = json!(false);
+        r["reason"] = json!("timed out");
+    });
+    assert!(incomplete.iter().any(|f| f == "incomplete: timed out"));
+}

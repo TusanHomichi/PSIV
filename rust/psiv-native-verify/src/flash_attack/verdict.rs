@@ -124,10 +124,37 @@ pub fn load_receipt_enemy_ids(path: &Path) -> Result<BTreeSet<i64>, String> {
     Ok(ids)
 }
 
-/// Evaluate the driver's JSON `report` against `expected` receipt enemy ids and
-/// `attacks` required flash-only attacks. Returns an empty list on pass.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FlashAttackHost {
+    Godot,
+    Bevy,
+}
+
+fn is_lower_sha256_hex(value: Option<&Value>) -> Option<&str> {
+    let hex = value.and_then(Value::as_str)?;
+    (hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then_some(hex)
+}
+
+/// Evaluate the Godot driver's JSON `report` against `expected` receipt enemy
+/// ids and `attacks` required flash-only attacks. Returns an empty list on pass.
 #[must_use]
 pub fn verdict(report: &Value, expected: &BTreeSet<i64>, attacks: usize) -> Vec<String> {
+    evaluate_verdict(report, expected, attacks, FlashAttackHost::Godot)
+}
+
+/// Evaluate the Bevy host's JSON `report` against `expected` receipt enemy ids
+/// and `attacks` required flash-only attacks. Returns an empty list on pass.
+#[must_use]
+pub fn bevy_verdict(report: &Value, expected: &BTreeSet<i64>, attacks: usize) -> Vec<String> {
+    evaluate_verdict(report, expected, attacks, FlashAttackHost::Bevy)
+}
+
+fn evaluate_verdict(
+    report: &Value,
+    expected: &BTreeSet<i64>,
+    attacks: usize,
+    host: FlashAttackHost,
+) -> Vec<String> {
     let mut failures = Vec::new();
     let Some(obj) = report.as_object() else {
         failures.push("report is not a JSON object".to_owned());
@@ -144,8 +171,26 @@ pub fn verdict(report: &Value, expected: &BTreeSet<i64>, attacks: usize) -> Vec<
         failures.push(format!("incomplete: {reason}"));
     }
 
-    if obj.get("orphan_monitor_alive").and_then(Value::as_bool) != Some(true) {
-        failures.push("the orphan-node monitor did not count a test orphan".to_owned());
+    match host {
+        FlashAttackHost::Godot => {
+            if obj.get("orphan_monitor_alive").and_then(Value::as_bool) != Some(true) {
+                failures.push("the orphan-node monitor did not count a test orphan".to_owned());
+            }
+        }
+        FlashAttackHost::Bevy => {
+            if obj.contains_key("orphan_monitor_alive") {
+                failures.push("bevy report must not spoof Godot orphan_monitor_alive".to_owned());
+            }
+            if obj.get("host").and_then(Value::as_str) != Some("bevy") {
+                failures.push("report host is not bevy".to_owned());
+            }
+            if obj.get("telemetry_flat").and_then(Value::as_bool) != Some(true) {
+                failures.push("bevy host telemetry drifted across frames".to_owned());
+            }
+            if !obj.get("adapter").is_some_and(Value::is_object) {
+                failures.push("missing Bevy GPU adapter receipt".to_owned());
+            }
+        }
     }
 
     let mut idle = BTreeMap::new();
@@ -239,7 +284,9 @@ pub fn verdict(report: &Value, expected: &BTreeSet<i64>, attacks: usize) -> Vec<
                 }
                 _ => failures.push(format!("{where_text}: invalid or repeated flash start")),
             }
-            if entry.get("orphans").and_then(json_whole_i64) != Some(0) {
+            if host == FlashAttackHost::Godot
+                && entry.get("orphans").and_then(json_whole_i64) != Some(0)
+            {
                 failures.push(format!("{where_text}: missing or nonzero orphan count"));
             }
             match entry.get("tint").and_then(parse_rgba) {
@@ -271,14 +318,43 @@ pub fn verdict(report: &Value, expected: &BTreeSet<i64>, attacks: usize) -> Vec<
         }
     }
 
-    for key in ["orphans_battle_start", "orphans_max", "orphans_end"] {
-        if !complete && key == "orphans_end" {
-            continue;
+    match host {
+        FlashAttackHost::Godot => {
+            for key in ["orphans_battle_start", "orphans_max", "orphans_end"] {
+                if !complete && key == "orphans_end" {
+                    continue;
+                }
+                let raw = obj.get(key);
+                if raw.and_then(json_whole_i64) != Some(0) {
+                    let actual = format_json_scalar(raw);
+                    failures.push(format!("{key} = {actual}, not 0"));
+                }
+            }
         }
-        let raw = obj.get(key);
-        if raw.and_then(json_whole_i64) != Some(0) {
-            let actual = format_json_scalar(raw);
-            failures.push(format!("{key} = {actual}, not 0"));
+        FlashAttackHost::Bevy => {
+            if complete {
+                let captures = obj.get("captures").and_then(Value::as_object);
+                let mut hashes = BTreeMap::new();
+                for label in ["idle", "flash", "final"] {
+                    let digest = captures
+                        .and_then(|c| c.get(label))
+                        .and_then(Value::as_object)
+                        .and_then(|entry| is_lower_sha256_hex(entry.get("rgb_sha256")));
+                    match digest {
+                        Some(hex) => {
+                            hashes.insert(label, hex);
+                        }
+                        None => {
+                            failures.push(format!("missing or invalid {label} capture rgb_sha256"))
+                        }
+                    }
+                }
+                if let (Some(idle), Some(flash)) = (hashes.get("idle"), hashes.get("flash"))
+                    && idle == flash
+                {
+                    failures.push("flash capture rgb_sha256 matches idle capture".to_owned());
+                }
+            }
         }
     }
 
