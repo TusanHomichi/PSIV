@@ -13,7 +13,9 @@ use super::{
     assert_flat_telemetry,
     seeded::{
         Shot,
-        observation::{Observation, battle_stepper, check_saved_location, observe, publish},
+        observation::{
+            Observation, SaveProof, battle_stepper, check_saved_location, observe, publish,
+        },
         open_host,
     },
 };
@@ -85,7 +87,7 @@ pub fn run_field_status(
         &host,
         &directories,
         slot,
-        None,
+        SaveProof::Unchanged,
         &run.observations,
         json!({"mode":mode, "formation":formation,"steps":run.steps}),
     )

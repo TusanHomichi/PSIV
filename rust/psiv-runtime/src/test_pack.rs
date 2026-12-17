@@ -1,5 +1,7 @@
 //! Cached retail-pack loaders and shared runtime fixture builder for unit tests.
 
+pub(crate) mod recording;
+
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 

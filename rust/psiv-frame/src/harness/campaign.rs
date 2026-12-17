@@ -2,6 +2,9 @@
 //!
 //! These fields are sampled on request. Scheduled screenshots keep their
 //! smaller debug-state format.
+#[cfg(test)]
+mod tests;
+
 use crate::presenter::PresentationState;
 use psiv_runtime::Session;
 use serde_json::{Map, Value, json};
@@ -208,10 +211,16 @@ pub fn play_observation(
 }
 
 fn camp_debug_menu(view: &psiv_runtime::CampView) -> Value {
+    use psiv_runtime::CampPage;
+    // The full-bag prompts draw a separate YES/NO cursor, initially NO.
+    let target = match view.page {
+        CampPage::LootDiscardConfirm | CampPage::LootReturnConfirm => view.confirm_selection,
+        _ => view.target_selection,
+    };
     json!({
         "mode": format!("{:?}", view.page), "root": view.root_selection,
         "state": view.state_selection, "save": view.save_selection,
-        "item": view.item_selection, "target": view.target_selection,
+        "item": view.item_selection, "target": target,
         "caster": view.ability_character_selection, "ability": view.ability_selection,
         "town": view.travel_selection,
         "status_selection": view.status_selection,

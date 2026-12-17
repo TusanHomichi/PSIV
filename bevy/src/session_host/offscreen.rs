@@ -100,8 +100,7 @@ impl PsivPreviewHost {
         adapter: AdapterPolicy,
         fixture: Option<(usize, HarnessStepper)>,
     ) -> Result<Self, String> {
-        let resource =
-            PsivSessionResource::load_with_slot(config, &paths, fixture.as_ref().map(|f| f.0))?;
+        let resource = PsivSessionResource::load_with_slot(config, &paths, fixture.as_ref())?;
         let mut app = display_app_with_adapter(resource, config.display_path, adapter)?;
         if let Some((_, stepper)) = fixture {
             app.insert_resource(HarnessStepperResource::new(stepper));

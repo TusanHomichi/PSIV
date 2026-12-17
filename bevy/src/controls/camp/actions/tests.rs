@@ -61,7 +61,10 @@ fn the_command_recording_observes_and_moves_before_releasing() {
 
 #[test]
 fn each_earned_technique_is_recorded_once_before_confirming() {
-    let mut script = Script::start(Objective::Progression(Vec::new()));
+    let mut script = Script::start(
+        Objective::Progression(Vec::new()),
+        CampFixture::Progression.destination(),
+    );
     let mut view = BattleView::default();
     assert_eq!(script.battle(&view).unwrap(), Action::Wait);
     for (message, label) in [

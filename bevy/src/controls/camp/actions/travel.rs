@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::{Action, choose};
+use super::{Action, choose, choose_ability};
 use psiv_campaign::battle::toward_paged_list_row;
 use psiv_core::{Cell, MapId};
 use psiv_runtime::{
@@ -103,12 +103,7 @@ impl Journey {
             }
             (Way::Techniques, CampPage::AbilityList) => {
                 let id = if escape { HINAS } else { RYUKA };
-                let row = camp
-                    .ability_options
-                    .iter()
-                    .position(|a| a.id == id)
-                    .ok_or_else(|| format!("missing travel technique {id}"))?;
-                choose(camp.ability_selection, row)
+                choose_ability(camp, id, "travel technique")?
             }
             _ => Action::Wait,
         })

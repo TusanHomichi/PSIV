@@ -2,51 +2,18 @@
 //! fixture changes Chaz's record. The pipe fixture keeps the entire roster.
 
 use super::*;
+use crate::test_pack::recording::{tonoe_party, write_seed};
 use psiv_core::{GameState, RetailSlot};
-use std::{
-    fs::{self, OpenOptions},
-    io::{Read, Write},
-    path::PathBuf,
-};
 
 #[test]
 fn tonoe_travel_fixtures() {
-    let source = std::env::var_os("PSIV_TRAVEL_SOURCE_SAVE").map(PathBuf::from);
-    let output = std::env::var_os("PSIV_TRAVEL_SMOKE_SAVE_DIR").map(PathBuf::from);
-    assert_eq!(
-        source.is_some(),
-        output.is_some(),
-        "pair the travel source and output"
-    );
-    let Some(mut rt) = fixture() else {
-        assert!(output.is_none(), "travel export needs a runtime pack");
+    let Some((mut rt, output)) = tonoe_party(
+        fixture(),
+        "PSIV_TRAVEL_SOURCE_SAVE",
+        "PSIV_TRAVEL_SMOKE_SAVE_DIR",
+    ) else {
         return;
     };
-    if let Some(path) = &source {
-        let meta = fs::symlink_metadata(path).unwrap();
-        assert!(meta.is_file(), "expected an ordinary campaign save");
-        assert_eq!(meta.len(), psiv_core::RETAIL_SLOT_FILE_BYTES as u64);
-        let mut bytes = [0; psiv_core::RETAIL_SLOT_FILE_BYTES];
-        fs::File::open(path)
-            .unwrap()
-            .read_exact(&mut bytes)
-            .unwrap();
-        let save = RetailSlot::from_bytes(&bytes, 0).unwrap().decode().unwrap();
-        rt.game = GameState::from_snapshot(&save.snapshot);
-        assert_eq!(
-            rt.game.party_members(),
-            [CharId(1), CharId(0), CharId(2), CharId(4)]
-        );
-    } else {
-        rt.game.set_party([
-            Some(CharId(1)),
-            Some(CharId(0)),
-            Some(CharId(2)),
-            Some(CharId(4)),
-            None,
-        ]);
-    }
-    rt.resize_party();
     rt.game.set(Flag::town(1)).unwrap();
     rt.change_map_from(MapId(0x47), Cell::new(30, 45), Direction::Down, 0x42)
         .unwrap();
@@ -100,20 +67,9 @@ fn tonoe_travel_fixtures() {
     }
 
     if let Some(root) = output {
-        fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&root).unwrap();
         for (name, bytes) in [("travel", spell_slot), ("pipes", pipe_slot)] {
-            let dir = root.join(name);
-            fs::create_dir(&dir).unwrap();
-            let tmp = dir.join(".slot_1.sram.tmp");
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&tmp)
-                .unwrap();
-            file.write_all(&bytes).unwrap();
-            file.sync_all().unwrap();
-            drop(file);
-            fs::rename(&tmp, dir.join("slot_1.sram")).unwrap();
+            write_seed(&root.join(name), &bytes);
         }
     }
 }
