@@ -498,6 +498,64 @@ fn zema_bevy_rejects_wrong_pack_and_post_replay_pack_mutation() {
 }
 
 #[test]
+fn zema_bevy_surfaces_pack_scan_failure_directly() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = BevyTapeFixture::new("bevy-zema-pack-scan-neg");
+    write_zema_pack_map(&fixture.pack);
+    let tape_sha = expand_tape(&fixture, ZEMA_TAPE_FRAMES);
+    let out = build_passing_zema_run(&fixture, &tape_sha, "pack-scan", 50, zema_state_extras(50));
+    let out_str = out.to_str().unwrap();
+
+    // Baseline passes with the untouched verified pack.
+    let baseline = run_cli(&[
+        "zema",
+        "--backend",
+        "bevy",
+        out_str,
+        "--pack",
+        fixture.pack.to_str().unwrap(),
+    ]);
+    assert_eq!(baseline.status.code(), Some(0));
+
+    // Add an irregular entry inside the pack. The pack scan must fail directly
+    // rather than being reported as a mismatch against the verified fingerprint.
+    let target = fixture.checkout.dir.join("pack-scan-target");
+    fs::write(&target, "outside the pack").expect("write symlink target");
+    let link = fixture.pack.join("unexpected-link");
+    symlink(&target, &link).expect("create symlink inside pack");
+    let _ = fs::remove_file(out.join(OUTPUT_FILE));
+
+    let res = run_cli(&[
+        "zema",
+        "--backend",
+        "bevy",
+        out_str,
+        "--pack",
+        fixture.pack.to_str().unwrap(),
+    ]);
+    let stdout = String::from_utf8_lossy(&res.stdout);
+    let stderr = String::from_utf8_lossy(&res.stderr);
+    assert_eq!(
+        res.status.code(),
+        Some(1),
+        "expected exit 1\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains("Zema pages, entrance and resident palette: FAIL"),
+        "stdout:\n{stdout}"
+    );
+    let report = read_json(&out.join(OUTPUT_FILE));
+    assert_eq!(report["pass"], json!(false), "report={report}");
+    let error = report["error"].as_str().expect("fail report error");
+    assert!(
+        error.contains("refusing symbolic link inside pack tree")
+            && error.contains("unexpected-link"),
+        "expected direct pack scan failure, got: {error}"
+    );
+}
+
+#[test]
 fn godot_default_zema_rejects_bevy_native_size_captures() {
     let fixture = BevyTapeFixture::new("bevy-zema-godot-default-neg");
     write_zema_pack_map(&fixture.pack);

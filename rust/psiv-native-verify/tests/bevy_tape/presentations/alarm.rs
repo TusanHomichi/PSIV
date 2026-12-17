@@ -434,7 +434,16 @@ fn alarm_rejects_replay_directory_links_with_or_without_trailing_separators() {
     for suffix in ["", "/", "/.", "/./"] {
         let path = format!("{}{suffix}", alias.display());
         let output = run_cli(&["alarm", "--backend", "bevy", &path]);
-        assert_eq!(output.status.code(), Some(1), "accepted {path}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "accepted {path}\nstderr:\n{stderr}"
+        );
+        assert!(
+            stderr.contains("expected a real replay directory"),
+            "path={path}: expected a real replay directory diagnostic\nstderr:\n{stderr}"
+        );
         assert!(!out.join(OUTPUT_FILE).exists());
     }
     let baseline = run_cli(&["alarm", "--backend", "bevy", out.to_str().unwrap()]);

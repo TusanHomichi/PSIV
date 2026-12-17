@@ -20,7 +20,8 @@ pub const GREEN: [u8; 8] = [0, 32, 68, 101, 137, 170, 206, 238];
 pub const BLUE: [u8; 8] = [0, 32, 65, 98, 139, 172, 205, 238];
 /// Restored native reference capture inside `observations/`.
 pub const REFERENCE_FILE: &str = "alarm-in-8.png";
-/// Output report written next to `native.json`.
+/// Output report written next to `receipt.json` in Bevy mode and next to
+/// `native.json` in Godot mode.
 pub const OUTPUT_FILE: &str = "alarm-pixels.json";
 /// Expected gameplay frames between consecutive alarm stages.
 pub const STAGE_CADENCE_FRAMES: i64 = 4;

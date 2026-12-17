@@ -55,6 +55,9 @@ impl Directory {
     }
 
     fn open_existing(path: PathBuf) -> Result<Self, String> {
+        // Remove a trailing slash or "/." before probing the final component.
+        // On Unix either suffix otherwise follows a directory symlink.
+        let path: PathBuf = path.components().collect();
         if !path
             .symlink_metadata()
             .map_err(|e| format!("{}: {e}", path.display()))?
