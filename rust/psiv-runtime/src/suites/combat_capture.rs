@@ -1,4 +1,4 @@
-//! Ordinary button edges for the three save-backed command captures.
+//! Ordinary button edges for the four save-backed command captures.
 //! The fixture supplies the initial party. After the tick-30 battle hook,
 //! only Session::frame can change it. Export exactly the tested button tape.
 

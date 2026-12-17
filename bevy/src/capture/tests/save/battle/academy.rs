@@ -225,7 +225,7 @@ fn run_entry(shot: u64, press: usize, expect_pass: bool) {
     let mut f = academy_fixture(1);
     let pack = f.base.root.join("sandbox");
     crate::test_support::copy_dir_all(&default_sandbox_pack(), &pack);
-    let path = pack.join("battle/formations.json");
+    let path = pack.join("battle").join("formations.json");
     let mut table: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let mut boss = table["formations"][0].clone();
     boss.as_object_mut().unwrap().remove("id");
@@ -265,7 +265,9 @@ fn run_entry(shot: u64, press: usize, expect_pass: bool) {
     if expect_pass {
         result.unwrap();
         assert_eq!(readbacks, 2);
-        let receipt: Value = serde_json::from_slice(&fs::read(&f.base.receipt).unwrap()).unwrap();
+        let wire = fs::read(&f.base.receipt).unwrap();
+        let receipt: Value = serde_json::from_slice(&wire).unwrap();
+        assert!(serde_json::from_slice::<CaptureReceipt>(&wire).is_err());
         assert_eq!(receipt["event"], 0x6B);
         assert_eq!(receipt["event_battle"], 0);
         assert!(receipt.get("formation").is_none());
