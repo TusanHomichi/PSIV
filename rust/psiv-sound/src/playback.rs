@@ -125,6 +125,23 @@ pub enum Channel {
     Effect,
 }
 
+/// The device thread may own the synthesizer. Only these commands need
+/// access to it, never file lookup or decoding.
+pub trait ChipOutput {
+    fn play(&mut self, id: u8);
+    fn stop_all(&mut self);
+}
+
+impl ChipOutput for SoundMachine {
+    fn play(&mut self, id: u8) {
+        SoundMachine::play(self, id);
+    }
+
+    fn stop_all(&mut self) {
+        SoundMachine::stop_all(self);
+    }
+}
+
 /// The host owns the codec, stream cache, output device and gain conversion.
 /// A missing player or undecodable file leaves the chip path available.
 pub trait ExternalAudio {
@@ -191,7 +208,7 @@ impl CueRouter {
         id: u8,
         settings: &AudioSettings,
         overlay: &PackOverlay,
-        machine: &mut SoundMachine,
+        machine: &mut impl ChipOutput,
         output: &mut impl ExternalAudio,
     ) -> Playback {
         let (kind, symbol) = match self.symbols.get(&id) {

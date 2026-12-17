@@ -447,6 +447,10 @@ fn lavapipe_all_hidden_first_capture_prepares_without_stall_and_renders_in_singl
     resource.set_defer_upload_for_test(true);
 
     let mut app = display_app(resource, DisplayPath::LivePlanes).unwrap();
+    assert!(
+        !app.is_plugin_added::<bevy::audio::AudioPlugin>(),
+        "offscreen renderer opened the sound device"
+    );
     app.init_resource::<UpdatePassCounter>();
     app.add_systems(Update, count_update_pass);
     let mut driver = OffscreenDriver::finish_app(&mut app).expect("finish headless app");

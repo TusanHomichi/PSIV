@@ -44,6 +44,29 @@ each presentation event to a device command in order. Auditioning a sound
 suppresses map-entry requests. Saving a music ID, retaining a track and
 restoring the zero word leave playback alone.
 
+### Desktop preview
+
+The [Bevy window](../../bevy/src/audio.rs) consumes the presenter's boot
+requests and every completed fixed tick, including multiple ticks before
+a redraw. It uses the same bank, cue router and default mix as Godot. A
+persistent stereo stream pulls the chip at 44,100 Hz. The device handles
+conversion to its own sample rate.
+
+The mounted pack can supply external WAV or Ogg Vorbis replacements.
+Music loops from one open file. Effects reuse decoded samples with a fresh
+cursor per play. Music pause suspends the chip and the external song. An
+external effect keeps playing. A failed override decode returns the cue
+to the chip. An unavailable output device leaves the window silent and
+bounds playback to one player per channel. Offscreen runs and bounded
+windowed verification runs (`--max-steps` or `--max-frames`) disable the
+audio plugin entirely; bounded runs still validate the packed sound bank
+without opening a host audio device.
+
+The device-free tests in [the desktop bridge](../../bevy/src/audio/tests.rs)
+exercise gain, pause, replacement and clock handling, including already
+running sinks. The [source tests](../../bevy/src/audio/source/tests.rs)
+compare the chip samples directly and check cached effects and file loops.
+
 ## Binding provenance
 
 No sound binding was invented and no extractor change was needed. The map

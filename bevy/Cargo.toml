@@ -10,8 +10,9 @@ publish = false
 description = "Isolated Bevy 0.20.1 development host for PSIV's psiv-runtime::Session and psiv-frame::software::Renderer::compose_frame"
 
 [dependencies]
-bevy = { version = "0.20.1", default-features = false, features = ["2d", "ui"] }
+bevy = { version = "0.20.1", default-features = false, features = ["2d", "ui", "bevy_audio"] }
 clap = { version = "4", features = ["derive"] }
+kit-audio = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3" }
 kit-bevy-host = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3" }
 kit-diag = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3" }
 kit-io = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "c0c6e59930c7b91e85d7c6c4fb6c0dc113ddcec3" }
@@ -23,13 +24,12 @@ psiv-data = { path = "../rust/psiv-data" }
 psiv-frame = { path = "../rust/psiv-frame" }
 psiv-pack = { path = "../rust/psiv-pack" }
 psiv-runtime = { path = "../rust/psiv-runtime" }
+psiv-sound = { path = "../rust/psiv-sound" }
+rodio = { version = "0.22.2", default-features = false }
 same-file = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
-
-[dev-dependencies]
-psiv-sound = { path = "../rust/psiv-sound" }
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -24,6 +24,7 @@
 //!   the same `PsivSessionResource`, `LivePlanes`, `HostUpdateSet`, and
 //!   `step_session_system`.
 
+mod audio;
 pub mod bevy_host;
 pub mod capture;
 pub mod controls;

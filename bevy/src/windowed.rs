@@ -224,6 +224,12 @@ impl WindowedConfig {
         }
         Ok(())
     }
+
+    /// Finite verification bounds disable audio output so they never open a
+    /// host audio device. Interactive runs install audio normally.
+    fn installs_audio(&self) -> bool {
+        self.max_frames.is_none() && self.max_steps.is_none()
+    }
 }
 
 /// Reason why a windowed session exited.
@@ -573,31 +579,39 @@ pub fn build_windowed_app(
         ..default()
     };
 
+    let installs_audio = config.installs_audio();
     let mut app = build_display_app(resource, DisplayPath::LivePlanes, |app, _, _| {
-        app.add_plugins(
-            DefaultPlugins
-                .build()
-                .disable::<LogPlugin>()
-                .disable::<GilrsPlugin>()
-                .disable::<PipelinedRenderingPlugin>()
-                .set(WindowPlugin {
-                    primary_window: Some(primary_window),
-                    exit_condition: ExitCondition::OnPrimaryClosed,
-                    close_when_requested: true,
-                    ..default()
-                })
-                .set(RenderPlugin {
-                    render_creation: config.adapter.wgpu_settings().into(),
-                    synchronous_pipeline_compilation: true,
-                    ..default()
-                }),
-        );
+        let mut plugins = DefaultPlugins
+            .build()
+            .disable::<LogPlugin>()
+            .disable::<GilrsPlugin>()
+            .disable::<PipelinedRenderingPlugin>()
+            .set(WindowPlugin {
+                primary_window: Some(primary_window),
+                exit_condition: ExitCondition::OnPrimaryClosed,
+                close_when_requested: true,
+                ..default()
+            })
+            .set(RenderPlugin {
+                render_creation: config.adapter.wgpu_settings().into(),
+                synchronous_pipeline_compilation: true,
+                ..default()
+            });
+        if !installs_audio {
+            plugins = plugins.disable::<bevy::audio::AudioPlugin>();
+        }
+        app.add_plugins(plugins);
         app.insert_resource(ClearColor(Color::BLACK));
         app.insert_resource(Time::<Fixed>::from_hz(DEFAULT_FIXED_HZ));
         app.insert_resource(WinitSettings::continuous());
         Ok(())
     })?;
     install_session_schedules(&mut app, DisplayPath::LivePlanes);
+    if installs_audio {
+        crate::audio::install(&mut app)?;
+    } else {
+        crate::audio::validate(&app)?;
+    }
 
     let outcome = Arc::new(Mutex::new(WindowedOutcome::default()));
     let runtime = WindowedRuntimeState::new(

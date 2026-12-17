@@ -128,6 +128,8 @@ cargo run --locked --manifest-path bevy/Cargo.toml --bin psiv-bevy-window -- \
 ```
 
 Omit `--max-steps` for interactive use. The window defaults to the sandbox.
+Bounded verification runs (`--max-steps` or `--max-frames`) disable audio
+output so they never open a host device; omit the bound for sound.
 The optional `--pack` and direct field boot (`--field`) stay sandbox-only.
 To exercise a locally extracted pack from the title, use a fresh scratch
 path outside the pack.
@@ -141,7 +143,10 @@ The preview checks the declared extractor, format, US cartridge digest
 and size before creating scratch. It checks the loaded manifest again
 before opening the window. Use a pack you built locally, since these
 metadata checks cannot establish the authenticity of individual files.
-The preview ignores ambient pack, save and settings paths.
+The preview ignores ambient pack, save and settings paths. The window
+plays the mounted pack's sound bank at the default mix. It supports
+[external music and effects](sound/SOUND_INTEGRATION.md#desktop-preview)
+and remains playable if no output device is available.
 Both modes keep saves in the new scratch directory. `--seed-slot-0`
 copies a regular save for a title-screen CONTINUE. The source stays
 untouched.

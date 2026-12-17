@@ -70,6 +70,33 @@ fn build_non_gpu_windowed_app(
 }
 
 #[test]
+fn bounded_windowed_runs_disable_audio_plugin_and_skip_device_install() {
+    let config = |max_frames: Option<u64>, max_steps: Option<u64>| WindowedConfig {
+        start: WindowStart::Sandbox {
+            pack_dir: default_sandbox_pack(),
+            field: false,
+        },
+        scratch_dir: PathBuf::from("unused"),
+        seed_slot_0: None,
+        window_scale: DEFAULT_WINDOW_SCALE,
+        adapter: AdapterPolicy::Auto,
+        max_frames: max_frames.and_then(NonZeroU64::new),
+        max_steps: max_steps.and_then(NonZeroU64::new),
+    };
+
+    // Unbounded interactive runs install the audio plugin and open the device.
+    assert!(config(None, None).installs_audio());
+    // Either finite bound disables AudioPlugin and skips audio::install.
+    for bounded in [
+        config(Some(1), None),
+        config(None, Some(1)),
+        config(Some(1), Some(1)),
+    ] {
+        assert!(!bounded.installs_audio());
+    }
+}
+
+#[test]
 fn validate_sandbox_pack_accepts_committed_sandbox_and_rejects_retail_like_manifests() {
     let committed = default_sandbox_pack();
     validate_sandbox_pack(&committed).expect("committed zero-ROM sandbox pack must pass");
