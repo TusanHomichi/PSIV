@@ -26,7 +26,7 @@ fn unique_temp(label: &str) -> PathBuf {
     ))
 }
 
-fn build_non_gpu_windowed_app_with_settings(
+pub(super) fn build_non_gpu_windowed_app_with_settings(
     scratch: &Path,
     start_at_title: bool,
     adapter_policy: AdapterPolicy,

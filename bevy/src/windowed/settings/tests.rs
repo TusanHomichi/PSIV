@@ -338,8 +338,68 @@ fn settings_boundary_validation_blocks_pack_mod_scratch_and_escaping_symlinks() 
         PreparedWindowMods::prepare(&pack, &WindowMods::Folder(mods_dir.clone()), &scratch)
             .unwrap();
 
-    // Empty path, NUL byte, directory, inside pack, inside mods_dir, inside scratch (not created yet).
+    // Empty path, NUL byte, trailing separator/., directory, inside pack, inside mods_dir, inside scratch.
     assert!(validate_settings_path_boundaries(Path::new(""), &pack, &prepared, &scratch).is_err());
+    #[cfg(unix)]
+    {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        assert!(
+            validate_settings_path_boundaries(
+                Path::new(OsStr::from_bytes(b"bad\0.json")),
+                &pack,
+                &prepared,
+                &scratch
+            )
+            .is_err()
+        );
+    }
+    let trailing_base = root.join("trailing.json");
+    assert!(
+        validate_settings_path_boundaries(
+            Path::new(&format!("{}/", trailing_base.display())),
+            &pack,
+            &prepared,
+            &scratch
+        )
+        .is_err()
+    );
+    assert!(
+        validate_settings_path_boundaries(
+            Path::new(&format!("{}/.", trailing_base.display())),
+            &pack,
+            &prepared,
+            &scratch
+        )
+        .is_err()
+    );
+    assert!(
+        validate_settings_path_boundaries(
+            &pack.join("missing/../../outside/settings.json"),
+            &pack,
+            &prepared,
+            &scratch
+        )
+        .is_err()
+    );
+    assert!(
+        validate_settings_path_boundaries(
+            &mods_dir.join("missing/../../outside/settings.json"),
+            &pack,
+            &prepared,
+            &scratch
+        )
+        .is_err()
+    );
+    assert!(
+        validate_settings_path_boundaries(
+            &scratch.join("missing/../../outside/settings.json"),
+            &pack,
+            &prepared,
+            &scratch
+        )
+        .is_err()
+    );
     assert!(validate_settings_path_boundaries(&root, &pack, &prepared, &scratch).is_err());
     assert!(
         validate_settings_path_boundaries(&pack.join("settings.json"), &pack, &prepared, &scratch)
@@ -357,29 +417,162 @@ fn settings_boundary_validation_blocks_pack_mod_scratch_and_escaping_symlinks() 
 
     #[cfg(unix)]
     {
-        // Dangling symlink pointing into pack or scratch is rejected before Store::open.
+        use std::os::unix::fs::symlink;
+
+        // Dangling symlink pointing into pack or scratch (including trailing `/` and `/.`) is rejected.
         let into_pack = root.join("link-to-pack.json");
-        std::os::unix::fs::symlink(pack.join("inside.json"), &into_pack).unwrap();
+        symlink(pack.join("inside.json"), &into_pack).unwrap();
         assert!(validate_settings_path_boundaries(&into_pack, &pack, &prepared, &scratch).is_err());
+        assert!(
+            validate_settings_path_boundaries(
+                Path::new(&format!("{}/", into_pack.display())),
+                &pack,
+                &prepared,
+                &scratch
+            )
+            .is_err()
+        );
+        assert!(
+            validate_settings_path_boundaries(
+                Path::new(&format!("{}/.", into_pack.display())),
+                &pack,
+                &prepared,
+                &scratch
+            )
+            .is_err()
+        );
 
         let into_scratch = root.join("link-to-scratch.json");
-        std::os::unix::fs::symlink(scratch.join("inside.json"), &into_scratch).unwrap();
+        symlink(scratch.join("inside.json"), &into_scratch).unwrap();
         assert!(
             validate_settings_path_boundaries(&into_scratch, &pack, &prepared, &scratch).is_err()
+        );
+
+        // Dangling intermediate directory symlinks targeting non-existent scratch/saves are rejected.
+        let dir_to_scratch = root.join("dir-to-scratch");
+        symlink(&scratch, &dir_to_scratch).unwrap();
+        assert!(
+            validate_settings_path_boundaries(
+                &dir_to_scratch.join("settings.json"),
+                &pack,
+                &prepared,
+                &scratch
+            )
+            .is_err()
+        );
+        let dir_to_saves = root.join("dir-to-saves");
+        symlink(scratch.join("saves"), &dir_to_saves).unwrap();
+        assert!(
+            validate_settings_path_boundaries(
+                &dir_to_saves.join("slot_1.sram"),
+                &pack,
+                &prepared,
+                &scratch
+            )
+            .is_err()
+        );
+        let hop_a = root.join("hop-a");
+        let hop_b = root.join("hop-b");
+        symlink(&scratch, &hop_b).unwrap();
+        symlink(&hop_b, &hop_a).unwrap();
+        assert!(
+            validate_settings_path_boundaries(
+                &hop_a.join("nested/settings.json"),
+                &pack,
+                &prepared,
+                &scratch
+            )
+            .is_err()
+        );
+
+        // Leaf symlink inside pack or existing scratch pointing outside is rejected without quarantine.
+        let damaged_outside = root.join("damaged-outside.json");
+        fs::write(&damaged_outside, b"{not-json").unwrap();
+        let pack_leaf_link = pack.join("link.json");
+        symlink(&damaged_outside, &pack_leaf_link).unwrap();
+        assert!(
+            validate_settings_path_boundaries(&pack_leaf_link, &pack, &prepared, &scratch).is_err()
+        );
+        let existing_scratch = root.join("existing-scratch");
+        fs::create_dir_all(&existing_scratch).unwrap();
+        let scratch_leaf_link = existing_scratch.join("link.json");
+        symlink(&damaged_outside, &scratch_leaf_link).unwrap();
+        assert!(
+            validate_settings_path_boundaries(
+                &scratch_leaf_link,
+                &pack,
+                &prepared,
+                &existing_scratch
+            )
+            .is_err()
+        );
+        assert!(damaged_outside.exists());
+        assert!(!root.join("damaged-outside.json.damaged").exists());
+
+        // Shared ancestor symlink (macOS `/var -> /private/var` pattern) allows sibling settings.json.
+        let alias_root = root.join("alias-root");
+        let alias_parent = root.join("alias-target");
+        let alias_pack = alias_parent.join("pack");
+        let alias_mods = alias_parent.join("mods");
+        let alias_mod_alpha = alias_mods.join("alpha");
+        fs::create_dir_all(&alias_pack).unwrap();
+        fs::create_dir_all(&alias_mod_alpha).unwrap();
+        fs::copy(
+            sandbox.join("manifest.json"),
+            alias_pack.join("manifest.json"),
+        )
+        .unwrap();
+        fs::copy(sandbox.join("mod.json"), alias_pack.join("mod.json")).unwrap();
+        fs::copy(mod_dir.join("mod.json"), alias_mod_alpha.join("mod.json")).unwrap();
+        symlink(&alias_parent, &alias_root).unwrap();
+        let alias_prepared = PreparedWindowMods::prepare(
+            &alias_root.join("pack"),
+            &WindowMods::Folder(alias_root.join("mods")),
+            &alias_root.join("scratch"),
+        )
+        .unwrap();
+        validate_settings_path_boundaries(
+            &alias_root.join("settings.json"),
+            &alias_root.join("pack"),
+            &alias_prepared,
+            &alias_root.join("scratch"),
+        )
+        .expect("shared ancestor symlink allows sibling settings.json");
+        let escape_dir = alias_pack.join("escape-dir");
+        symlink(&root, &escape_dir).unwrap();
+        assert!(
+            validate_settings_path_boundaries(
+                &alias_root.join("pack/escape-dir/settings.json"),
+                &alias_root.join("pack"),
+                &alias_prepared,
+                &alias_root.join("scratch"),
+            )
+            .is_err()
+        );
+        let escape_leaf = alias_pack.join("escape-leaf.json");
+        symlink(&damaged_outside, &escape_leaf).unwrap();
+        assert!(
+            validate_settings_path_boundaries(
+                &alias_root.join("pack/escape-leaf.json"),
+                &alias_root.join("pack"),
+                &alias_prepared,
+                &alias_root.join("scratch"),
+            )
+            .is_err()
         );
 
         // Symlink loop is refused before Store::open.
         let loop_a = root.join("loop-a.json");
         let loop_b = root.join("loop-b.json");
-        std::os::unix::fs::symlink(&loop_b, &loop_a).unwrap();
-        std::os::unix::fs::symlink(&loop_a, &loop_b).unwrap();
+        symlink(&loop_b, &loop_a).unwrap();
+        symlink(&loop_a, &loop_b).unwrap();
         assert!(validate_settings_path_boundaries(&loop_a, &pack, &prepared, &scratch).is_err());
 
         // Symlink targeting a valid regular file outside pack/mod/scratch succeeds and keeps link on save.
         let target = root.join("real-settings.json");
         fs::write(&target, br#"{"format_version":3,"game":{}}"#).unwrap();
         let link = root.join("link-settings.json");
-        std::os::unix::fs::symlink(&target, &link).unwrap();
+        symlink(&target, &link).unwrap();
         validate_settings_path_boundaries(&link, &pack, &prepared, &scratch)
             .expect("sibling symlink outside boundaries allowed");
         let mut state = SettingsState::open_for_window(
@@ -406,6 +599,129 @@ fn settings_boundary_validation_blocks_pack_mod_scratch_and_escaping_symlinks() 
         assert!(reread.settings().audio.muted);
     }
 
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn fullscreen_scale_edit_applies_on_return_to_windowed_and_lifecycle_flushes_dirty_edits() {
+    use crate::windowed::WindowedExitReason;
+    use crate::windowed::tests::build_non_gpu_windowed_app_with_settings;
+
+    let root = unique_temp("fullscreen-scale-and-flush");
+    fs::create_dir_all(&root).unwrap();
+    let settings_path = root.join("settings.json");
+    let mut initial = preview_default_settings();
+    initial.graphics.window_scale = 2;
+
+    let mut live_store = SettingsState::open_for_window(
+        Some(&settings_path),
+        &MigrationScan::default(),
+        SettingsModPolicy::RefuseEnabled,
+    )
+    .unwrap();
+    live_store.replace_game(initial.clone()).unwrap();
+
+    let scratch = root.join("scratch");
+    let max_frames = NonZeroU64::new(4);
+    let max_steps = NonZeroU64::new(9);
+    let (mut app, paths, outcome) = build_non_gpu_windowed_app_with_settings(
+        &scratch,
+        false,
+        kit_bevy_host::AdapterPolicy::Auto,
+        max_frames,
+        max_steps,
+        initial.clone(),
+    );
+    app.insert_resource(live_store);
+    // Simulate startup `--scale 4` override while settings store `window_scale = 2`.
+    app.world_mut()
+        .query_filtered::<&mut Window, With<PrimaryWindow>>()
+        .single_mut(app.world_mut())
+        .unwrap()
+        .resolution
+        .set_physical_resolution(1280, 896);
+
+    // 1. Unrelated edits preserve `--scale 4` and `max_steps = 9` while syncing monitor position.
+    let mut updated = initial.clone();
+    updated.gameplay.turbo_multiplier = 3;
+    updated.graphics.monitor_index = Some(1);
+    app.world_mut()
+        .resource_mut::<SettingsState>()
+        .edit_game(updated.clone());
+    app.update();
+
+    let step_ctrl = *app.world().resource::<WindowStepControl>();
+    assert_eq!(step_ctrl.max_steps, max_steps);
+    assert_eq!(step_ctrl.turbo_multiplier, 3);
+    {
+        let mut win_q = app
+            .world_mut()
+            .query_filtered::<&Window, With<PrimaryWindow>>();
+        let win = win_q.single(app.world()).unwrap();
+        assert_eq!(win.mode, BevyWindowMode::Windowed);
+        assert_eq!(
+            win.position,
+            WindowPosition::Centered(MonitorSelection::Index(1))
+        );
+        assert_eq!(win.resolution.physical_size(), UVec2::new(1280, 896));
+    }
+
+    // 2. Changing window_scale while in BorderlessFullscreen defers the resize cleanly.
+    updated.graphics.window_mode = WindowMode::BorderlessFullscreen;
+    updated.graphics.window_scale = 3;
+    app.world_mut()
+        .resource_mut::<SettingsState>()
+        .edit_game(updated.clone());
+    app.update();
+    {
+        let mut win_q = app
+            .world_mut()
+            .query_filtered::<&Window, With<PrimaryWindow>>();
+        let win = win_q.single(app.world()).unwrap();
+        assert_eq!(
+            win.mode,
+            BevyWindowMode::BorderlessFullscreen(MonitorSelection::Index(1))
+        );
+        assert_eq!(win.resolution.physical_size(), UVec2::new(1280, 896));
+    }
+
+    // 3. Returning to Windowed applies the deferred `3x` (`960x672`) scale.
+    updated.graphics.window_mode = WindowMode::Windowed;
+    app.world_mut()
+        .resource_mut::<SettingsState>()
+        .edit_game(updated.clone());
+    app.update();
+    {
+        let mut win_q = app
+            .world_mut()
+            .query_filtered::<&Window, With<PrimaryWindow>>();
+        let win = win_q.single(app.world()).unwrap();
+        assert_eq!(win.mode, BevyWindowMode::Windowed);
+        assert_eq!(win.resolution.physical_size(), UVec2::new(960, 672));
+    }
+
+    // 4. Deferred `edit_game` stays dirty in memory until `windowed_lifecycle_system` hits max_frames.
+    updated.gameplay.turbo_multiplier = 4;
+    app.world_mut()
+        .resource_mut::<SettingsState>()
+        .edit_game(updated.clone());
+    assert!(app.world().resource::<SettingsState>().is_dirty());
+    app.update();
+
+    assert!(!app.world().resource::<SettingsState>().is_dirty());
+    assert_eq!(
+        outcome.lock().unwrap().exit_reason,
+        Some(WindowedExitReason::MaxFramesReached)
+    );
+    let reopened = SettingsState::open_for_window(
+        Some(&settings_path),
+        &MigrationScan::default(),
+        SettingsModPolicy::RefuseEnabled,
+    )
+    .unwrap();
+    assert_eq!(*reopened.settings(), updated);
+
+    paths.verify_all_untouched().unwrap();
     fs::remove_dir_all(&root).unwrap();
 }
 

@@ -144,3 +144,45 @@ fn xvfb_lavapipe_v2_newer_missing_and_damaged_settings_preserve_invariants() {
     assert_eq!(hash_directory_tree(&pack).unwrap(), initial_pack_hash);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn cli_fails_existing_scratch_or_bad_seed_before_quarantining_damaged_settings() {
+    let root = unique_temp("pre-open-guards");
+    fs::create_dir_all(&root).unwrap();
+
+    let damaged_path = root.join("damaged.json");
+    let damaged_bytes = b"{not-json";
+    fs::write(&damaged_path, damaged_bytes).unwrap();
+
+    // 1. Existing --scratch fails before Store::open quarantines damaged settings.
+    let existing_scratch = root.join("existing-scratch");
+    fs::create_dir_all(&existing_scratch).unwrap();
+    let scratch_out = Command::new(bin())
+        .arg("--scratch")
+        .arg(&existing_scratch)
+        .arg("--settings")
+        .arg(&damaged_path)
+        .output()
+        .expect("spawn psiv-bevy-window");
+    assert!(!scratch_out.status.success());
+    assert_eq!(fs::read(&damaged_path).unwrap(), damaged_bytes);
+    assert!(!root.join("damaged.json.damaged").exists());
+
+    // 2. Missing --seed-slot-0 fails before creating scratch or quarantining damaged settings.
+    let fresh_scratch = root.join("fresh-scratch");
+    let seed_out = Command::new(bin())
+        .arg("--scratch")
+        .arg(&fresh_scratch)
+        .arg("--seed-slot-0")
+        .arg(root.join("missing.sram"))
+        .arg("--settings")
+        .arg(&damaged_path)
+        .output()
+        .expect("spawn psiv-bevy-window");
+    assert!(!seed_out.status.success());
+    assert!(!fresh_scratch.exists());
+    assert_eq!(fs::read(&damaged_path).unwrap(), damaged_bytes);
+    assert!(!root.join("damaged.json.damaged").exists());
+
+    fs::remove_dir_all(&root).unwrap();
+}

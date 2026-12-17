@@ -147,8 +147,12 @@ The preview ignores ambient pack, save and settings paths. The window
 plays the mounted pack's sound bank at the default mix. It supports
 [external music and effects](sound/SOUND_INTEGRATION.md#desktop-preview)
 and remains playable if no output device is available.
-Pass `--settings path/to/settings.json` to apply a validated player config
-read-only while still ignoring ambient `PSIV_SETTINGS` / `settings.json` paths.
+Pass `--settings path/to/settings.json` to open an explicit player config via
+the shared `kit-settings` store (persisting edits across sessions, migrating
+v1/v2 files on save with `.vN.bak` backups, locking newer format versions
+read-only, quarantining damaged files to `.damaged`, and leaving unmodified
+files untouched on no-op runs) while still ignoring ambient `PSIV_SETTINGS` /
+`settings.json` paths.
 Supported options cover graphics (`aspect_mode`, `scaling_mode`,
 `window_scale` unless overridden by `--scale`, `window_mode`, `monitor_index`,
 `frame_pacing`, and `reduce_flashes`), audio mix/mute/mono/source mode,

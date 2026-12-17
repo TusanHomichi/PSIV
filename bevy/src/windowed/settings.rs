@@ -57,7 +57,52 @@ pub(crate) enum SettingsModPolicy {
     AllowEntries,
 }
 
-fn resolve_ancestor_path(path: &Path) -> Result<PathBuf, String> {
+fn validate_settings_leaf_syntax(path: &Path) -> Result<(), String> {
+    let raw = path.as_os_str();
+    if raw.is_empty() {
+        return Err("an explicit settings file path is required".to_owned());
+    }
+    let bytes = raw.as_encoded_bytes();
+    if bytes.contains(&0) {
+        return Err("settings file path must not contain NUL bytes".to_owned());
+    }
+    if matches!(bytes.last(), Some(b'/' | b'\\')) {
+        return Err(format!(
+            "settings file {} must not end with a path separator",
+            path.display()
+        ));
+    }
+    if matches!(
+        bytes.rsplit(|&b| b == b'/' || b == b'\\').next(),
+        Some(b"" | b"." | b"..")
+    ) {
+        return Err(format!("settings file {} must name a file", path.display()));
+    }
+    if !matches!(
+        path.components().next_back(),
+        Some(Component::Normal(name)) if !name.is_empty()
+    ) {
+        return Err(format!("settings file {} must name a file", path.display()));
+    }
+    Ok(())
+}
+
+fn walk_path_and_collect(
+    path: &Path,
+    label: &str,
+    enforce_file_leaf: bool,
+    candidates: &mut Vec<PathBuf>,
+    intermediate_symlinks: &mut Vec<PathBuf>,
+    hops_left: &mut usize,
+) -> Result<PathBuf, String> {
+    let raw = path.as_os_str();
+    if raw.is_empty() {
+        return Err(format!("{label} must not be empty"));
+    }
+    if raw.as_encoded_bytes().contains(&0) {
+        return Err(format!("{label} must not contain NUL bytes"));
+    }
+
     let mut probe = if path.is_absolute() {
         PathBuf::new()
     } else {
@@ -70,8 +115,11 @@ fn resolve_ancestor_path(path: &Path) -> Result<PathBuf, String> {
             )
         })?
     };
+
+    let comps: Vec<Component<'_>> = path.components().collect();
     let mut missing = false;
-    for comp in path.components() {
+
+    for (idx, comp) in comps.iter().enumerate() {
         match comp {
             Component::Prefix(_) | Component::RootDir => {
                 probe.push(comp.as_os_str());
@@ -79,83 +127,94 @@ fn resolve_ancestor_path(path: &Path) -> Result<PathBuf, String> {
             }
             Component::CurDir => {}
             Component::ParentDir => {
+                if missing {
+                    return Err(format!(
+                        "{label} {} must not traverse '..' across non-existent directories",
+                        path.display()
+                    ));
+                }
                 probe.pop();
-                if missing && let Ok(canonical) = fs::canonicalize(&probe) {
+                if let Ok(canonical) = fs::canonicalize(&probe) {
                     probe = canonical;
-                    missing = false;
                 }
             }
             Component::Normal(part) => {
                 probe.push(part);
-                if !missing {
-                    match fs::canonicalize(&probe) {
-                        Ok(canonical) => probe = canonical,
-                        Err(e) if e.kind() == ErrorKind::NotFound => missing = true,
-                        Err(e) => return Err(format!("cannot inspect {}: {e}", path.display())),
+                let is_leaf = idx + 1 == comps.len();
+                if missing {
+                    continue;
+                }
+                match fs::symlink_metadata(&probe) {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        if is_leaf {
+                            candidates.push(probe.clone());
+                        } else {
+                            intermediate_symlinks.push(probe.clone());
+                        }
+
+                        if *hops_left == 0 {
+                            return Err(format!(
+                                "too many symlink levels inspecting {label} {}",
+                                path.display()
+                            ));
+                        }
+                        *hops_left -= 1;
+
+                        let link_target = fs::read_link(&probe)
+                            .map_err(|e| format!("cannot read symlink {}: {e}", probe.display()))?;
+                        if link_target.as_os_str().is_empty() {
+                            return Err(format!("symlink {} has an empty target", probe.display()));
+                        }
+                        let mut redirected = if link_target.is_absolute() {
+                            link_target
+                        } else {
+                            probe
+                                .parent()
+                                .filter(|p| !p.as_os_str().is_empty())
+                                .unwrap_or_else(|| Path::new("."))
+                                .join(link_target)
+                        };
+                        for rest in &comps[idx + 1..] {
+                            redirected.push(rest.as_os_str());
+                        }
+                        if enforce_file_leaf && is_leaf {
+                            validate_settings_leaf_syntax(&redirected)?;
+                        }
+                        return walk_path_and_collect(
+                            &redirected,
+                            label,
+                            enforce_file_leaf,
+                            candidates,
+                            intermediate_symlinks,
+                            hops_left,
+                        );
+                    }
+                    Ok(meta) => {
+                        if enforce_file_leaf && is_leaf && meta.is_dir() {
+                            return Err(format!("{label} {} is a directory", path.display()));
+                        }
+                        if !is_leaf && !meta.is_dir() {
+                            return Err(format!(
+                                "{label} {} traverses non-directory {}",
+                                path.display(),
+                                probe.display()
+                            ));
+                        }
+                        probe = fs::canonicalize(&probe).map_err(|e| {
+                            format!("cannot inspect {label} {}: {e}", path.display())
+                        })?;
+                    }
+                    Err(e) if e.kind() == ErrorKind::NotFound => missing = true,
+                    Err(e) => {
+                        return Err(format!("cannot inspect {label} {}: {e}", path.display()));
                     }
                 }
             }
         }
     }
+
+    candidates.push(probe.clone());
     Ok(probe)
-}
-
-fn collect_settings_path_candidates(path: &Path) -> Result<Vec<PathBuf>, String> {
-    let raw = path.as_os_str();
-    if raw.is_empty() {
-        return Err("an explicit settings file path is required".to_owned());
-    }
-    if raw.as_encoded_bytes().contains(&0) {
-        return Err("settings file path must not contain NUL bytes".to_owned());
-    }
-    if path.file_name().is_none() {
-        return Err(format!("settings file {} must name a file", path.display()));
-    }
-    if let Ok(meta) = fs::metadata(path)
-        && meta.is_dir()
-    {
-        return Err(format!("settings file {} is a directory", path.display()));
-    }
-
-    let mut candidates = vec![resolve_ancestor_path(path)?];
-    let mut current = path.to_path_buf();
-    for hop in 0..MAX_SYMLINK_HOPS {
-        match fs::symlink_metadata(&current) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                let link_target = fs::read_link(&current)
-                    .map_err(|e| format!("cannot read symlink {}: {e}", current.display()))?;
-                let next = if link_target.is_absolute() {
-                    link_target
-                } else {
-                    let parent = current
-                        .parent()
-                        .filter(|p| !p.as_os_str().is_empty())
-                        .unwrap_or_else(|| Path::new("."));
-                    resolve_ancestor_path(parent)?.join(link_target)
-                };
-                candidates.push(resolve_ancestor_path(&next)?);
-                current = next;
-                if hop + 1 == MAX_SYMLINK_HOPS {
-                    return Err(format!(
-                        "too many symlink levels inspecting settings file {}",
-                        path.display()
-                    ));
-                }
-            }
-            Ok(meta) if meta.is_dir() => {
-                return Err(format!("settings file {} is a directory", path.display()));
-            }
-            Ok(_) => break,
-            Err(e) if e.kind() == ErrorKind::NotFound => break,
-            Err(e) => {
-                return Err(format!(
-                    "cannot inspect settings file {}: {e}",
-                    path.display()
-                ));
-            }
-        }
-    }
-    Ok(candidates)
 }
 
 /// Verifies that `path` (and every symlink target it follows) is a valid file
@@ -167,10 +226,34 @@ pub(crate) fn validate_settings_path_boundaries(
     prepared_mods: &PreparedWindowMods,
     scratch_dir: &Path,
 ) -> Result<(), String> {
-    let candidates = collect_settings_path_candidates(path)?;
+    validate_settings_leaf_syntax(path)?;
+
+    let mut candidates = Vec::new();
+    let mut intermediate_symlinks = Vec::new();
+    let mut hops = MAX_SYMLINK_HOPS;
+    walk_path_and_collect(
+        path,
+        "settings file",
+        true,
+        &mut candidates,
+        &mut intermediate_symlinks,
+        &mut hops,
+    )?;
+
     let pack_mount = MountedDir::open(pack_dir)
         .map_err(|e| format!("cannot open pack directory {}: {e}", pack_dir.display()))?;
-    let resolved_scratch = resolve_ancestor_path(scratch_dir)?;
+
+    let mut scratch_candidates = Vec::new();
+    let mut scratch_intermediate_symlinks = Vec::new();
+    let mut scratch_hops = MAX_SYMLINK_HOPS;
+    walk_path_and_collect(
+        scratch_dir,
+        "scratch directory",
+        false,
+        &mut scratch_candidates,
+        &mut scratch_intermediate_symlinks,
+        &mut scratch_hops,
+    )?;
 
     for candidate in &candidates {
         if let Some(root) = pack_mount.overlap(candidate) {
@@ -181,12 +264,34 @@ pub(crate) fn validate_settings_path_boundaries(
             ));
         }
         prepared_mods.reject_file_overlap(candidate, "settings file")?;
-        if paths_overlap(candidate, &resolved_scratch) {
+        for scratch_candidate in &scratch_candidates {
+            if paths_overlap(candidate, scratch_candidate) {
+                return Err(format!(
+                    "settings file {} must not overlap scratch directory {}",
+                    candidate.display(),
+                    scratch_candidate.display()
+                ));
+            }
+        }
+    }
+
+    for link in &intermediate_symlinks {
+        if link.starts_with(pack_mount.canonical()) {
             return Err(format!(
-                "settings file {} must not overlap scratch directory {}",
-                candidate.display(),
-                resolved_scratch.display()
+                "settings file traverses symlink {} inside mounted pack {}",
+                link.display(),
+                pack_mount.canonical().display()
             ));
+        }
+        prepared_mods.reject_symlink_inside(link, "settings file")?;
+        for scratch_candidate in &scratch_candidates {
+            if link.starts_with(scratch_candidate) {
+                return Err(format!(
+                    "settings file traverses symlink {} inside scratch directory {}",
+                    link.display(),
+                    scratch_candidate.display()
+                ));
+            }
         }
     }
     Ok(())
@@ -227,9 +332,7 @@ impl SettingsState {
         let Some(path) = path else {
             return Ok(Self::neutral(preview_default_settings()));
         };
-        if path.as_os_str().is_empty() {
-            return Err("an explicit settings file path is required".to_owned());
-        }
+        validate_settings_leaf_syntax(path)?;
         if let Ok(meta) = fs::metadata(path)
             && meta.is_dir()
         {
@@ -373,12 +476,14 @@ impl SettingsState {
 #[derive(Resource, Debug, Clone)]
 pub(crate) struct LiveSettingsSync {
     last_applied: PlayerSettings,
+    pending_window_scale: Option<u8>,
 }
 
 impl LiveSettingsSync {
     pub(crate) fn new(initial: PlayerSettings) -> Self {
         Self {
             last_applied: initial,
+            pending_window_scale: None,
         }
     }
 }
@@ -408,7 +513,10 @@ pub(crate) fn sync_live_settings_system(
         return;
     }
     let next = settings_state.settings();
-    let prev = &sync.last_applied;
+    let LiveSettingsSync {
+        last_applied: prev,
+        pending_window_scale,
+    } = &mut *sync;
     if next == prev {
         return;
     }
@@ -439,11 +547,18 @@ pub(crate) fn sync_live_settings_system(
     let window_mode_changed = next.graphics.window_mode != prev.graphics.window_mode
         || next.graphics.monitor_index != prev.graphics.monitor_index;
     let pacing_changed = next.graphics.frame_pacing != prev.graphics.frame_pacing;
-    let scale_changed = next.graphics.window_scale != prev.graphics.window_scale;
+    if next.graphics.window_scale != prev.graphics.window_scale {
+        *pending_window_scale = Some(next.graphics.window_scale);
+    }
+    let scale_to_apply = if next.graphics.window_mode == WindowMode::Windowed {
+        *pending_window_scale
+    } else {
+        None
+    };
     let mut window_focused = true;
     if let Ok(mut window) = targets.windows.single_mut() {
         window_focused = window.focused;
-        if window_mode_changed || pacing_changed || scale_changed {
+        if window_mode_changed || pacing_changed || scale_to_apply.is_some() {
             let desired = primary_window_from_settings(window.title.clone(), &next.graphics, None);
             if window_mode_changed {
                 window.mode = desired.mode;
@@ -452,9 +567,10 @@ pub(crate) fn sync_live_settings_system(
             if pacing_changed {
                 window.present_mode = desired.present_mode;
             }
-            if scale_changed && next.graphics.window_mode == WindowMode::Windowed {
-                let (w, h) = window_pixel_size(next.graphics.window_scale);
+            if let Some(scale) = scale_to_apply {
+                let (w, h) = window_pixel_size(scale);
                 window.resolution.set_physical_resolution(w, h);
+                *pending_window_scale = None;
             }
         }
     }
@@ -475,7 +591,7 @@ pub(crate) fn sync_live_settings_system(
         audio.apply_settings(next.audio.clone(), window_focused);
     }
 
-    sync.last_applied = next.clone();
+    *prev = next.clone();
 }
 
 /// Active viewport aspect and scaling mode synced to [`crate::live_planes::LivePlanesCamera`].

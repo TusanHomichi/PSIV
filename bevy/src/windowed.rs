@@ -231,7 +231,7 @@ pub struct WindowedConfig {
     /// Optional initial integer window scale (`1..=8` multiple of `320x224`),
     /// overriding `settings.graphics.window_scale` (defaults to `3`).
     pub window_scale: Option<u8>,
-    /// Optional explicit read-only `settings.json` path (ambient settings are never read).
+    /// Optional explicit `settings.json` path (ambient settings are never read).
     pub settings_file: Option<PathBuf>,
     /// Optional explicit read-only mod overlays (`--mod` or `--mods-dir`; ambient mods are never read).
     pub mods: WindowMods,
@@ -536,6 +536,27 @@ fn verify_windowed_adapter_system(world: &mut World) {
     check_adapter_receipt(world, receipt);
 }
 
+fn flush_settings_on_exit(settings: &mut SettingsState) {
+    if let psiv_shell::settings_store::SaveOutcome::Failed(err) = settings.save_if_dirty() {
+        eprintln!("psiv-bevy-window: failed to flush settings on exit: {err}");
+    }
+}
+
+fn finish_windowed_exit(
+    settings_state: Option<&mut SettingsState>,
+    runtime: &mut WindowedRuntimeState,
+    reason: WindowedExitReason,
+    sim_steps: u64,
+    app_exit: &mut MessageWriter<AppExit>,
+) {
+    if let Some(settings) = settings_state {
+        flush_settings_on_exit(settings);
+    }
+    runtime.record_clean_exit(reason, sim_steps);
+    runtime.exit_sent = true;
+    app_exit.write(AppExit::Success);
+}
+
 fn windowed_lifecycle_system(
     keys: Res<ButtonInput<KeyCode>>,
     state: Res<PsivSessionResource>,
@@ -570,23 +591,25 @@ fn windowed_lifecycle_system(
             runtime.record_shell_drawer_frame();
         }
         if shell.take_pending_quit() {
-            if let Some(settings) = settings_state.as_deref_mut() {
-                let _ = settings.save_if_dirty();
-            }
-            runtime.record_clean_exit(WindowedExitReason::ShellQuit, sim_steps);
-            runtime.exit_sent = true;
-            app_exit.write(AppExit::Success);
+            finish_windowed_exit(
+                settings_state.as_deref_mut(),
+                &mut runtime,
+                WindowedExitReason::ShellQuit,
+                sim_steps,
+                &mut app_exit,
+            );
             return;
         }
     }
 
     if quit_shortcut_pressed(&keys) {
-        if let Some(settings) = settings_state.as_deref_mut() {
-            let _ = settings.save_if_dirty();
-        }
-        runtime.record_clean_exit(WindowedExitReason::QuitShortcut, sim_steps);
-        runtime.exit_sent = true;
-        app_exit.write(AppExit::Success);
+        finish_windowed_exit(
+            settings_state.as_deref_mut(),
+            &mut runtime,
+            WindowedExitReason::QuitShortcut,
+            sim_steps,
+            &mut app_exit,
+        );
         return;
     }
 
@@ -594,12 +617,13 @@ fn windowed_lifecycle_system(
         .max_frames
         .is_some_and(|limit| runtime.presented_frames >= limit.get())
     {
-        if let Some(settings) = settings_state.as_deref_mut() {
-            let _ = settings.save_if_dirty();
-        }
-        runtime.record_clean_exit(WindowedExitReason::MaxFramesReached, sim_steps);
-        runtime.exit_sent = true;
-        app_exit.write(AppExit::Success);
+        finish_windowed_exit(
+            settings_state.as_deref_mut(),
+            &mut runtime,
+            WindowedExitReason::MaxFramesReached,
+            sim_steps,
+            &mut app_exit,
+        );
         return;
     }
 
@@ -607,12 +631,13 @@ fn windowed_lifecycle_system(
         .max_steps
         .is_some_and(|limit| sim_steps >= limit.get())
     {
-        if let Some(settings) = settings_state.as_deref_mut() {
-            let _ = settings.save_if_dirty();
-        }
-        runtime.record_clean_exit(WindowedExitReason::MaxStepsReached, sim_steps);
-        runtime.exit_sent = true;
-        app_exit.write(AppExit::Success);
+        finish_windowed_exit(
+            settings_state.as_deref_mut(),
+            &mut runtime,
+            WindowedExitReason::MaxStepsReached,
+            sim_steps,
+            &mut app_exit,
+        );
     }
 }
 
@@ -685,6 +710,22 @@ fn build_windowed_session(config: &WindowedConfig) -> Result<BuiltWindowedSessio
             &prepared_mods,
             &config.scratch_dir,
         )?;
+    }
+
+    // Verify scratch freshness and optional seed input before SettingsState::open_for_window
+    // can quarantine a damaged explicit settings file to `.damaged`.
+    let pack_mount = kit_io::MountedDir::open(pack_dir)
+        .map_err(|e| format!("cannot open pack directory {}: {e}", pack_dir.display()))?;
+    kit_io::fresh_dir_path(&config.scratch_dir, std::slice::from_ref(&pack_mount)).map_err(
+        |e| {
+            format!(
+                "cannot use scratch directory {} with mounted pack: {e}",
+                config.scratch_dir.display()
+            )
+        },
+    )?;
+    if let Some(seed_path) = config.seed_slot_0.as_deref() {
+        let _ = crate::isolation::read_regular_non_symlink_bytes(seed_path, "seed slot")?;
     }
 
     let settings_state = settings::SettingsState::open_for_window(
@@ -803,8 +844,8 @@ pub fn build_windowed_app(
 
 /// Runs one opt-in windowed session until window
 /// close, `Ctrl+Q`/`Alt+F4`, finite `--max-frames`/`--max-steps` completion, or
-/// a fail-closed error, then verifies pack, settings, and seeded-save
-/// integrity on exit.
+/// a fail-closed error, flushes any dirty explicit settings on clean exit, and
+/// verifies pack, mod, and seeded-save integrity on exit.
 ///
 /// # Errors
 ///
@@ -830,7 +871,7 @@ pub fn run_windowed(config: WindowedConfig) -> Result<WindowedOutcome, String> {
         return Err("windowed host exited with non-zero Bevy AppExit".to_owned());
     }
     if let Some(mut settings) = built.app.world_mut().get_resource_mut::<SettingsState>() {
-        let _ = settings.save_if_dirty();
+        flush_settings_on_exit(&mut settings);
     }
     if final_outcome.exit_reason.is_none() {
         final_outcome.exit_reason = Some(WindowedExitReason::Closed);
