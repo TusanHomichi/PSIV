@@ -3,7 +3,6 @@ use crate::Runtime;
 use crate::test_pack::RuntimeFixture;
 use psiv_core::battle::{BattleEvent, Command, FighterId, Outcome, RoundOrders};
 use psiv_core::{Cell, CharId, Direction, GameState, StepFrames};
-use std::path::Path;
 
 #[cfg(test)]
 #[path = "combat_enemy_attacks/zio.rs"]
@@ -37,9 +36,7 @@ fn flattrplnt_acid_breath_has_its_own_turn_sound_cues_and_save_handoff() {
             stats.curr_hp = 400;
         }
     });
-    if let Some(dir) = std::env::var_os("PSIV_ENEMY_ATTACK_SAVE_DIR") {
-        runtime.save_slot(Path::new(&dir), 0).unwrap();
-    }
+    super::combat_capture::enemy_commands(&runtime);
     runtime
         .start_battle_timeline(150, runtime.battle_party())
         .unwrap();
