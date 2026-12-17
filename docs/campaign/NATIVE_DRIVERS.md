@@ -317,8 +317,9 @@ need separate evidence.
 
 ## Engine-specific checks
 
-At `65750c25`, the 29 tracked `native_*.gd` drivers total 4,012 lines.
-The [inventory](#inventory) groups them by what they do. To decide whether
+At `65750c25`, all 29 tracked `native_*.gd` drivers totaled 4,012 lines.
+The [inventory](#inventory) groups them by what they do. The table below
+counts the 19 remaining tracked `native_*.gd` drivers. To decide whether
 another host could replace a driver, count each one by its remaining proof.
 
 | Count | Drivers | What still needs a client |
@@ -328,9 +329,22 @@ another host could replace a driver, count each one by its remaining proof.
 | 1 | Flash attack | Check the displayed battle, uploaded colors and the live orphan count |
 | 4 | Battle loading and the three palette drivers below | Inspect host textures, framing and viewport output |
 | 2 | CONTINUE and party order | Exercise the other save slots and the menu cancel, undo and commit paths, then compare saves and captures |
-| 1 | Opening | [Shared opening probe](#running-the-opening-capture) checks the first return to control and its input response in both hosts |
 | 8 | Camp abilities and its six remaining subclasses, enemy attacks | Exercise alternate inputs, transitions, recovery and saves outside the route |
-| 7 | Combat, skills, items, fission, choices, dialogue and Rika | Preserve the named command, target and dialogue captures alongside the mechanics tests |
+| 1 | Fission | Preserve the Academy boss birth and replacement captures (`alone`, `first-birth`, `both-born`, `replacement-progress`) alongside the mechanics tests |
+
+Opening is replaced by the [shared opening probe](#running-the-opening-capture),
+which checks the first return to control and its input response in both hosts.
+Combat, skills and items are replaced by
+[Command captures from an isolated save](#command-captures-from-an-isolated-save).
+House dialogue is replaced by the
+[shared input probe and shot schedule](../scenes/SCENE_DIALOGUE.md#capture-the-house-answers),
+and post-Igglanova dialogue is replaced by the
+[shared shot schedule](../scenes/SCENE_DIALOGUE.md#capture-the-resumed-dialogue).
+Meeting Rika is replaced by the [shared scene observer](#capture-meeting-rika)
+and Bevy live planes.
+Field status is replaced by [Defeat and CONTINUE](#defeat-and-continue).
+Battle rewards and party status are replaced by
+[Battle rewards and party status](#battle-rewards-and-party-status).
 
 Four checks inspect the layer uploads and camera directly. Keep each
 while its renderer ships.

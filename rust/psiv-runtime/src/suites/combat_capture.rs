@@ -75,8 +75,9 @@ impl Recording {
         fs::File::create_new(dir.join("slot_1.sram"))?.write_all(&self.slot)?;
         fs::File::create_new(dir.join("commands.tape"))?
             .write_all(self.tape.render().as_bytes())?;
-        fs::File::create_new(shots.join("schedule.json"))?
-            .write_all(&serde_json::to_vec_pretty(&schedule)?)
+        let mut json = serde_json::to_vec_pretty(&schedule)?;
+        json.push(b'\n');
+        fs::File::create_new(shots.join("schedule.json"))?.write_all(&json)
     }
 }
 
@@ -241,8 +242,9 @@ fn export_binds_the_original_slot_and_observes_completed_inputs_without_overwrit
     assert_eq!(&tape.pads[..30], &[0; 30]);
     assert_eq!(&tape.pads[30..], &[0x20, 0]);
     let shots = path.join("shots");
-    let entries: Vec<ShotScheduleEntry> =
-        serde_json::from_slice(&fs::read(shots.join("schedule.json")).unwrap()).unwrap();
+    let schedule_bytes = fs::read(shots.join("schedule.json")).unwrap();
+    assert!(schedule_bytes.ends_with(b"\n"));
+    let entries: Vec<ShotScheduleEntry> = serde_json::from_slice(&schedule_bytes).unwrap();
     assert_eq!(entries.len(), 2);
     for (row, (tick, name)) in entries.iter().zip([(31, "entry"), (33, "window")]) {
         assert_eq!(row.tick, tick);
