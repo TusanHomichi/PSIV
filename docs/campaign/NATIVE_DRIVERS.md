@@ -85,7 +85,7 @@ original game's frames and RAM.
 | Driver | What it proves | What the tape does not carry | Decision |
 | --- | --- | --- | --- |
 | `native_continue.gd` + `psiv-campaign verify-continue` | Fresh-process title CONTINUE from slot N, one field step, an ordinary SAVE into slot 2, and the exact bytes that may change between the two files | The tape reads and writes slot 1. The [Bevy resave check](../camp/SAVE_FORMAT.md#fresh-process-continue-and-resave) also exercises different source and destination slots and an optional inventory row | Kept for Godot input and viewport checks |
-| `native_camp_abilities.gd` | Field RES and RECOVER from the camp: target cancel leaves HP and TP unchanged, exact TP and use costs | The route casts RES in recovery but never cancels, and never uses RECOVER | Kept as the base for six other fixtures |
+| `native_camp_abilities.gd` | Field RES and RECOVER from the camp: target cancel leaves HP and TP unchanged, exact TP and use costs | The route casts RES in recovery but never cancels, and never uses RECOVER | Kept as the base for three other fixtures |
 | `native_chests.gd` | Meseta, item and full-pack chests: the discard, compact, return and necessary-item protections, the "already open" message | The route opens three chests with room in the pack | Kept |
 | `native_pipes.gd` | ESCAPIPE and TELEPIPE from ITEM: a blocked cast is not consumed, browsing and cancel are free, the right duplicate is spent | No route objective uses a pipe | Kept |
 | `native_travel.gd` | HINAS and RYUKA from TECH: destination, cancel, save | No route objective casts a travel spell | Kept |
@@ -336,7 +336,7 @@ need separate evidence.
 
 At `65750c25`, all 29 tracked `native_*.gd` drivers totaled 4,012 lines.
 The [inventory](#inventory) groups them by what they do. The table below
-counts the 18 remaining tracked `native_*.gd` drivers. To decide whether
+counts the 15 remaining tracked `native_*.gd` drivers. To decide whether
 another host could replace a driver, count each one by its remaining proof.
 
 | Count | Drivers | What still needs a client |
@@ -346,7 +346,7 @@ another host could replace a driver, count each one by its remaining proof.
 | 1 | Flash attack | Check the displayed battle, uploaded colors and the live orphan count |
 | 4 | Battle loading and the three palette drivers below | Inspect host textures, framing and viewport output |
 | 1 | CONTINUE | Exercise the other save slots, then compare saves and captures |
-| 8 | Camp abilities and its six remaining subclasses, enemy attacks | Exercise alternate inputs, transitions, recovery and saves outside the route |
+| 5 | Camp abilities and its three remaining subclasses, enemy attacks | Exercise alternate inputs, transitions, recovery and saves outside the route |
 | 1 | Fission | Preserve the Academy boss birth and replacement captures (`alone`, `first-birth`, `both-born`, `replacement-progress`) alongside the mechanics tests |
 
 Opening is replaced by the [shared opening probe](#running-the-opening-capture),
@@ -360,8 +360,8 @@ and post-Igglanova dialogue is replaced by the
 Meeting Rika is replaced by the [shared scene observer](#capture-meeting-rika)
 and Bevy live planes.
 Field status is replaced by [Defeat and CONTINUE](#defeat-and-continue).
-Battle rewards and party status are replaced by
-[Battle rewards and party status](#battle-rewards-and-party-status).
+Battle rewards, party status, battle recovery, instant-death abilities and Rimit
+are replaced by [Battle rewards and party status](#battle-rewards-and-party-status).
 
 Party order is replaced by the shared generic tape
 ([ORDER validation](../camp/PARTY_ORDER.md#validation)); see
@@ -377,7 +377,7 @@ while its renderer ships.
 | `native_vehicle_palette.gd` | Mounted vehicle full-sheet pixels, captured viewport pixels and line 3 change together in `FieldCanvas` while line 2, transparency and placement stay fixed |
 | `native_window_palette.gd` | Hiding or changing one CRAM line on `WindowPlane` affects only window layers bound to that line, with live GPU upload parity and unbind/rebind negative controls |
 
-The shared camp driver also provides the harness for six other drivers.
+The shared camp driver also provides the harness for three other drivers.
 Move those callers before retiring it. Keep the generic tape driver until
 ordinary input and fresh-process CONTINUE reproduce the saves and named
 captures described in the [campaign runner](CAMPAIGN_RUNNER.md#native-tape-replay).

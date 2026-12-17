@@ -1,6 +1,8 @@
 use super::super::super::Run;
 use super::{Action::*, Button::*, MenuPage::*, *};
-use psiv_runtime::{PartyStatus, SkillEntry, TargetKind, TechniqueEntry};
+use psiv_core::battle::{StatPair, StatTriple, Stats};
+use psiv_core::{CharId, GameState, RetailLocation, RetailSave};
+use psiv_runtime::{CampCharacter, PartyStatus, Session, SkillEntry, TargetKind, TechniqueEntry};
 
 struct Probe(Commands, Run);
 
@@ -291,4 +293,266 @@ fn death_abilities_orders_crash_brose_repeat_crash_exhaustion_and_counts() {
     let mut shared = act(0, true);
     shared.message = "Actor: CRASH".into();
     Probe::new(Trial::Death).err(shared, "share an observation");
+}
+
+fn victory_stats(id: u8) -> Stats {
+    Stats {
+        name_bytes: [id + 1, 0xFE, 0, 0, 0, 0],
+        profession: 1,
+        level: 5,
+        experience: 0,
+        curr_hp: 50,
+        max_hp: 50,
+        curr_tp: 50,
+        max_tp: 50,
+        status: 0,
+        strength: StatTriple::uniform(10),
+        mental: StatTriple::uniform(10),
+        agility: StatTriple::uniform(10),
+        dexterity: StatTriple::uniform(10),
+        attack: StatPair::uniform(20),
+        defence: StatPair::uniform(20),
+        mental_defence: StatPair::uniform(20),
+        element_props: [0; 14],
+        element_shadow: [0; 14],
+        weapon_elements: [0; 2],
+        equipment: [0; 4],
+        techniques: [0; 16],
+        skills: [0; 8],
+        curr_skill_uses: [0; 8],
+        max_skill_uses: [0; 8],
+        physical_prop_save: 0,
+        enemy_id: 0,
+        gain_exp_flag: false,
+    }
+}
+
+fn victory_session(trial: Trial, edit: impl FnOnce(&mut GameState)) -> Session {
+    let pack = crate::controls::default_sandbox_pack();
+    let data = psiv_data::GameData::load(&pack).unwrap();
+    let battles = psiv_data::BattleFiles::load(&pack).unwrap();
+    let mut game = GameState::new();
+    game.set_money(106);
+    for id in 0..11u8 {
+        game.roster_mut()
+            .seat(CharId(id), victory_stats(id))
+            .unwrap();
+    }
+    game.set_party(match trial {
+        Trial::Death => [Some(CharId(4)), None, None, None, None],
+        Trial::Rimit | Trial::Recovery => [
+            Some(CharId(8)),
+            Some(CharId(0)),
+            Some(CharId(2)),
+            None,
+            None,
+        ],
+    });
+    match trial {
+        Trial::Rimit => {
+            game.roster_mut().get_mut(CharId(8)).unwrap().curr_tp = 10;
+        }
+        Trial::Recovery => {
+            game.roster_mut().get_mut(CharId(8)).unwrap().curr_tp = 5;
+        }
+        Trial::Death => {
+            let gryz = game.roster_mut().get_mut(CharId(4)).unwrap();
+            gryz.curr_tp = 4;
+            gryz.skills[0] = 34;
+            gryz.curr_skill_uses[0] = 5;
+        }
+    }
+    edit(&mut game);
+    let save = RetailSave {
+        snapshot: game.snapshot(),
+        location: RetailLocation {
+            map_index: 0x010,
+            char_x: 11 * 16,
+            char_y: 7 * 16,
+            ..RetailLocation::default()
+        },
+    };
+    let mut session = Session::start(data)
+        .with_battles(battles)
+        .from_save(save)
+        .expect("sandbox victory fixture");
+    assert!(session.open_camp_menu(), "camp opens for victory checks");
+    session
+}
+
+fn after_victory_commands(trial: Trial) -> Commands {
+    Commands {
+        trial,
+        money: 100,
+        tp: 0,
+        casts: Vec::new(),
+        saw_sleep: false,
+        saw_crash: false,
+        saw_brose: false,
+        rounds: 0,
+        crashes: 0,
+        current: None,
+    }
+}
+
+fn camp_member(camp: &mut CampView, id: u8) -> &mut CampCharacter {
+    camp.snapshot
+        .party
+        .iter_mut()
+        .find(|member| member.id == id)
+        .expect("camp member")
+}
+
+fn after_victory_err(cmd: &mut Commands, rt: &Runtime, camp: &CampView, want: &str) {
+    let got = cmd.after_victory(rt, camp).unwrap_err();
+    assert!(got.contains(want), "expected `{want}` in `{got}`");
+}
+
+#[test]
+fn after_victory_checks_rimit_sleep_cast_tp_and_reward() {
+    let session = victory_session(Trial::Rimit, |_| {});
+    let rt = session.runtime();
+    let camp = session.camp_view().unwrap().clone();
+    let happy = || {
+        let mut cmd = after_victory_commands(Trial::Rimit);
+        cmd.tp = 20;
+        cmd.saw_sleep = true;
+        cmd.casts = vec![23];
+        cmd
+    };
+
+    let mut ok = happy();
+    assert_eq!(
+        ok.after_victory(rt, &camp).unwrap(),
+        rec("after-RIMIT-victory", 20)
+    );
+
+    let mut wrong_reward = happy();
+    wrong_reward.money = 99;
+    after_victory_err(
+        &mut wrong_reward,
+        rt,
+        &camp,
+        "wrong victory reward for formation 8A",
+    );
+
+    let mut no_sleep = happy();
+    no_sleep.saw_sleep = false;
+    after_victory_err(
+        &mut no_sleep,
+        rt,
+        &camp,
+        "missing RIMIT, enemy sleep or paid TP",
+    );
+
+    let mut wrong_cast = happy();
+    wrong_cast.casts = vec![24];
+    after_victory_err(
+        &mut wrong_cast,
+        rt,
+        &camp,
+        "missing RIMIT, enemy sleep or paid TP",
+    );
+
+    let mut wrong_tp_camp = camp.clone();
+    camp_member(&mut wrong_tp_camp, 8).current_tp = 9;
+    let mut wrong_tp = happy();
+    after_victory_err(
+        &mut wrong_tp,
+        rt,
+        &wrong_tp_camp,
+        "missing RIMIT, enemy sleep or paid TP",
+    );
+}
+
+#[test]
+fn after_victory_checks_recovery_casts_tp_and_exit_status() {
+    let session = victory_session(Trial::Recovery, |_| {});
+    let rt = session.runtime();
+    let camp = session.camp_view().unwrap().clone();
+    let happy = || {
+        let mut cmd = after_victory_commands(Trial::Recovery);
+        cmd.tp = 60;
+        cmd.casts = vec![34, 35, 36, 37];
+        cmd
+    };
+    let mismatch = "recovery, paid TP or battle exit status mismatch";
+
+    let mut ok = happy();
+    assert_eq!(
+        ok.after_victory(rt, &camp).unwrap(),
+        rec("recovered-party", 20)
+    );
+
+    let mut wrong_cast = happy();
+    wrong_cast.casts = vec![34, 35, 36];
+    after_victory_err(&mut wrong_cast, rt, &camp, mismatch);
+
+    let mut wrong_tp_camp = camp.clone();
+    camp_member(&mut wrong_tp_camp, 8).current_tp = 6;
+    let mut wrong_tp = happy();
+    after_victory_err(&mut wrong_tp, rt, &wrong_tp_camp, mismatch);
+
+    let mut chaz_status = camp.clone();
+    camp_member(&mut chaz_status, 0).status = status::POISONED;
+    let mut cmd = happy();
+    after_victory_err(&mut cmd, rt, &chaz_status, mismatch);
+
+    let mut hahn_status = camp.clone();
+    camp_member(&mut hahn_status, 2).status = status::POISONED;
+    let mut cmd = happy();
+    after_victory_err(&mut cmd, rt, &hahn_status, mismatch);
+
+    let mut hahn_dead = camp.clone();
+    camp_member(&mut hahn_dead, 2).current_hp = 0;
+    let mut cmd = happy();
+    after_victory_err(&mut cmd, rt, &hahn_dead, mismatch);
+}
+
+#[test]
+fn after_victory_checks_death_flags_party_tp_and_spent_uses() {
+    let session = victory_session(Trial::Death, |_| {});
+    let rt = session.runtime();
+    let camp = session.camp_view().unwrap().clone();
+    let happy = || {
+        let mut cmd = after_victory_commands(Trial::Death);
+        cmd.saw_crash = true;
+        cmd.saw_brose = true;
+        cmd.crashes = 2;
+        cmd
+    };
+    let mismatch = "CRASH, BROSE or spent resources mismatch";
+
+    let mut ok = happy();
+    assert_eq!(ok.after_victory(rt, &camp).unwrap(), rec("spent-uses", 20));
+
+    let mut no_crash = happy();
+    no_crash.saw_crash = false;
+    after_victory_err(&mut no_crash, rt, &camp, mismatch);
+
+    let mut no_brose = happy();
+    no_brose.saw_brose = false;
+    after_victory_err(&mut no_brose, rt, &camp, mismatch);
+
+    let mut two_members = camp.clone();
+    let extra = two_members.snapshot.party[0].clone();
+    two_members.snapshot.party.push(extra);
+    let mut cmd = happy();
+    after_victory_err(&mut cmd, rt, &two_members, mismatch);
+
+    let mut wrong_tp = camp.clone();
+    camp_member(&mut wrong_tp, 4).current_tp = 5;
+    let mut cmd = happy();
+    after_victory_err(&mut cmd, rt, &wrong_tp, mismatch);
+
+    let wrong_uses_session = victory_session(Trial::Death, |game| {
+        game.roster_mut()
+            .get_mut(CharId(4))
+            .unwrap()
+            .curr_skill_uses[0] = 4;
+    });
+    let wrong_uses_rt = wrong_uses_session.runtime();
+    let wrong_uses_camp = wrong_uses_session.camp_view().unwrap().clone();
+    let mut cmd = happy();
+    after_victory_err(&mut cmd, wrong_uses_rt, &wrong_uses_camp, mismatch);
 }

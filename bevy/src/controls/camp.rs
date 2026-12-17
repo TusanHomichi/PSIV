@@ -234,10 +234,16 @@ mod tests {
 
     #[test]
     fn camp_fixture_names_and_tick_limits() {
-        assert_eq!(CampFixture::Progression.name(), "progression");
-        assert_eq!(CampFixture::Status.name(), "status");
-        assert_eq!(CampFixture::Progression.limit(), 18_000);
-        assert_eq!(CampFixture::Status.limit(), 16_000);
+        for (fixture, name, limit) in [
+            (CampFixture::Progression, "progression", 18_000),
+            (CampFixture::Status, "status", 16_000),
+            (CampFixture::Rimit, "rimit", 18_000),
+            (CampFixture::BattleRecovery, "battle-recovery", 18_000),
+            (CampFixture::DeathAbilities, "death-abilities", 16_000),
+        ] {
+            assert_eq!(fixture.name(), name);
+            assert_eq!(fixture.limit(), limit);
+        }
     }
 
     #[test]
