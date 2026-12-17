@@ -25,6 +25,7 @@ psiv-data = { path = "../rust/psiv-data" }
 psiv-frame = { path = "../rust/psiv-frame" }
 psiv-pack = { path = "../rust/psiv-pack" }
 psiv-runtime = { path = "../rust/psiv-runtime" }
+psiv-shell = { path = "../rust/psiv-shell" }
 psiv-sound = { path = "../rust/psiv-sound" }
 rodio = { version = "0.22.2", default-features = false }
 same-file = "1"

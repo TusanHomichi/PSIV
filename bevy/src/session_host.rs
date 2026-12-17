@@ -672,15 +672,34 @@ impl PsivSessionResource {
         self.mark_frame_dirty();
     }
 
-    fn apply_step_effects(&mut self, effects: HostEffects) {
+    fn record_observed_effects(&mut self, effects: HostEffects, count_step: bool) {
         self.apply_effect_side_effects(&effects);
         self.last_camera_target = effects.camera_target;
         if let Some(queue) = &mut self.audio_queue {
             queue.extend(effects.audio.iter().cloned());
         }
         self.last_effects = Some(effects);
-        self.steps = self.steps.saturating_add(1);
+        if count_step {
+            self.steps = self.steps.saturating_add(1);
+        }
         self.mark_frame_dirty();
+    }
+
+    fn apply_step_effects(&mut self, effects: HostEffects) {
+        self.record_observed_effects(effects, true);
+    }
+
+    /// Returns the running session to the Title screen, tearing down active
+    /// field/battle presentation state and marking the live display dirty.
+    pub fn return_to_title(&mut self) -> bool {
+        self.finish_battle_observation();
+        self.session.start_title();
+        let effects = self
+            .presenter
+            .take_down_for_title_for_session(&self.session);
+        let restored = effects.title_restored;
+        self.record_observed_effects(effects, false);
+        restored
     }
 
     /// Composes an independent cold expected frame through
@@ -768,16 +787,22 @@ impl HarnessStepperResource {
     }
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct WindowStepPolicies<'w, 's> {
+    bindings: Option<Res<'w, keymap::InputBindings>>,
+    window_control: Option<Res<'w, crate::windowed::WindowStepControl>>,
+    shell: Option<Res<'w, crate::shell::ShellState>>,
+    windows: Query<'w, 's, &'static bevy::window::Window, With<bevy::window::PrimaryWindow>>,
+}
+
 pub(crate) fn step_session_system(
     keys: Res<ButtonInput<KeyCode>>,
     gamepads: Query<&Gamepad>,
-    bindings: Option<Res<keymap::InputBindings>>,
-    window_control: Option<Res<crate::windowed::WindowStepControl>>,
-    windows: Query<&bevy::window::Window, With<bevy::window::PrimaryWindow>>,
+    policies: WindowStepPolicies<'_, '_>,
     mut state: ResMut<PsivSessionResource>,
     stepper: Option<ResMut<HarnessStepperResource>>,
 ) {
-    let pad = bindings.as_deref().map_or_else(
+    let pad = policies.bindings.as_deref().map_or_else(
         || keymap::pad_from_keys(&keys),
         |b| b.read_pad(&keys, gamepads.iter()),
     );
@@ -789,18 +814,27 @@ pub(crate) fn step_session_system(
             let _ = state.step_harness(&mut stepper.stepper, pad);
         }
         None => {
-            if window_control
+            if policies
+                .shell
                 .as_deref()
-                .is_some_and(|c| c.pause_on_unfocus)
-                && windows.single().is_ok_and(|w| !w.focused)
+                .is_some_and(crate::shell::ShellState::blocks_gameplay)
             {
                 return;
             }
-            let turbo_held = bindings
+            if policies
+                .window_control
+                .as_deref()
+                .is_some_and(|c| c.pause_on_unfocus)
+                && policies.windows.single().is_ok_and(|w| !w.focused)
+            {
+                return;
+            }
+            let turbo_held = policies
+                .bindings
                 .as_deref()
                 .is_some_and(|b| b.turbo_held(&keys, gamepads.iter()));
             let started_at_title = state.session().title().is_some();
-            let steps = window_control.as_deref().map_or(1, |c| {
+            let steps = policies.window_control.as_deref().map_or(1, |c| {
                 c.steps_for_tick(started_at_title, turbo_held, state.clock().steps)
             });
             for _ in 0..steps {

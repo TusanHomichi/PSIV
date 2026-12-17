@@ -4631,6 +4631,7 @@ dependencies = [
  "psiv-frame",
  "psiv-pack",
  "psiv-runtime",
+ "psiv-shell",
  "psiv-sound",
  "rodio",
  "same-file",
@@ -4701,6 +4702,18 @@ version = "0.1.0"
 dependencies = [
  "psiv-core",
  "psiv-data",
+]
+
+[[package]]
+name = "psiv-shell"
+version = "0.1.0"
+dependencies = [
+ "kit-pack",
+ "kit-settings",
+ "psiv-data",
+ "psiv-frame",
+ "psiv-pack",
+ "psiv-runtime",
 ]
 
 [[package]]
