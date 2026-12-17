@@ -58,6 +58,7 @@ allow_attributes_without_reason = "warn"
 # certify's software-rendered captures run optimized code.
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only"
 debug-assertions = true
 overflow-checks = true
 
@@ -68,6 +69,7 @@ overflow-checks = true
 # psiv-core/tests/build_profile.rs fails if either is turned off.
 [profile.test]
 opt-level = 1
+debug = "line-tables-only"
 debug-assertions = true
 overflow-checks = true
 
@@ -76,17 +78,30 @@ overflow-checks = true
 # The dev profile keeps them the same as the test profile, so both share them.
 # A profile-wide override (`CARGO_PROFILE_DEV_OPT_LEVEL`) does not reach these;
 # docs/campaign/CAMPAIGN_RUNNER.md's opt-level-3 build raises them by name.
+# External dependencies (Bevy, Godot bindings, wgpu) emit gigabytes of DWARF
+# per worktree target dir; drop their debuginfo while keeping line tables on
+# workspace crates for full file:line backtraces.
+[profile.dev.package."*"]
+debug = 0
+
+[profile.test.package."*"]
+debug = 0
+
 [profile.dev.package.godot-core]
 opt-level = 0
+debug = 0
 
 [profile.dev.package.godot-ffi]
 opt-level = 0
+debug = 0
 
 [profile.test.package.godot-core]
 opt-level = 0
+debug = 0
 
 [profile.test.package.godot-ffi]
 opt-level = 0
+debug = 0
 
 # The sound machine renders every frame, debug builds included (certify and the
 # native tape driver load the dev-profile extension), so the driver and the
