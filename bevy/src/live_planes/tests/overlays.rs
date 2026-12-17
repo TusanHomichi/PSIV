@@ -3,6 +3,7 @@ use super::*;
 use psiv_frame::display::{PresentationStyle, poison_flash_color};
 
 use crate::bevy_host::HostTelemetry;
+use crate::test_support::copy_dir_all;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Owner {
@@ -79,19 +80,6 @@ fn session_mut(app: &mut App) -> Mut<'_, PsivSessionResource> {
 
 fn defeat_frame(app: &App) -> Option<u16> {
     session(app).session().battle_game_over().map(|(_, f)| f)
-}
-
-fn copy_dir_all(src: &Path, dst: &Path) {
-    fs::create_dir_all(dst).unwrap();
-    for entry in fs::read_dir(src).unwrap() {
-        let entry = entry.unwrap();
-        let target = dst.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_dir_all(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
 }
 
 fn lethal_sandbox_pack(dst: &Path) {
