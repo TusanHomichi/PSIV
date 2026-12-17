@@ -762,6 +762,84 @@ fn cli_refuses_bad_mod_dirs_conflicts_and_mod_setting_mismatches_before_scratch(
     fs::remove_dir_all(&root).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn cli_allows_sibling_pack_and_mods_under_shared_ancestor_symlink() {
+    let root = unique_temp("shared-ancestor-mods");
+    let real = root.join("real");
+    let base_pack = real.join("base-pack");
+    fs::create_dir_all(&base_pack).unwrap();
+    let sandbox = default_sandbox_pack();
+    fs::copy(
+        sandbox.join("manifest.json"),
+        base_pack.join("manifest.json"),
+    )
+    .unwrap();
+    fs::copy(sandbox.join("mod.json"), base_pack.join("mod.json")).unwrap();
+
+    let mod_a = real.join("mod-a");
+    let mod_b = real.join("mod-b");
+    let mods_folder = real.join("mods-folder");
+    let mod_c = mods_folder.join("mod-c");
+    write_test_overlay(&mod_a, "mod-a", &json!({}));
+    write_test_overlay(
+        &mod_b,
+        "mod-b",
+        &json!({ "requires": { "missing-dep": "^1" } }),
+    );
+    write_test_overlay(&mod_c, "mod-c", &json!({}));
+
+    let alias = root.join("alias");
+    std::os::unix::fs::symlink(&real, &alias).unwrap();
+    let alias_pack = alias.join("base-pack");
+
+    // Sibling --mod directories sharing the ancestor symlink reach dependency resolution cleanly.
+    refuse_before_window(
+        Command::new(bin())
+            .arg("--pack")
+            .arg(&alias_pack)
+            .arg("--mod")
+            .arg(alias.join("mod-a"))
+            .arg("--mod")
+            .arg(alias.join("mod-b")),
+        &alias,
+        &["missing-dep"],
+    );
+
+    // Explicit --mods-dir under the shared ancestor symlink reaches settings validation cleanly.
+    let custom_root = real.join("custom-root.json");
+    fs::write(
+        &custom_root,
+        br#"{"format_version":3,"mods":{"root":"custom","entries":[]},"game":{}}"#,
+    )
+    .unwrap();
+    refuse_before_window(
+        Command::new(bin())
+            .arg("--pack")
+            .arg(&alias_pack)
+            .arg("--mods-dir")
+            .arg(alias.join("mods-folder"))
+            .arg("--settings")
+            .arg(&custom_root),
+        &alias,
+        &["mods.root"],
+    );
+
+    // A nested overlay inside the base pack under the shared ancestor symlink is still refused.
+    write_test_overlay(&base_pack.join("nested"), "nested-mod", &json!({}));
+    refuse_before_window(
+        Command::new(bin())
+            .arg("--pack")
+            .arg(&alias_pack)
+            .arg("--mod")
+            .arg(alias_pack.join("nested")),
+        &alias,
+        &["overlaps"],
+    );
+
+    fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 #[ignore = "requires Xvfb/display server and software Vulkan (lavapipe) ICD"]
 fn xvfb_lavapipe_explicit_mod_overlay_run_isolates_saves_and_keeps_mods_untouched() {

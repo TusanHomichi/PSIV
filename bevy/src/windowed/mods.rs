@@ -59,12 +59,8 @@ impl PinnedModDir {
         }
 
         let mount = MountedPack::open(&normalized, label)?;
-        for root in mount.overlap_roots() {
-            base_mount.reject_overlap(root, label, "mounted pack")?;
-        }
-        for base_root in base_mount.overlap_roots() {
-            mount.reject_overlap(base_root, "mounted pack", label)?;
-        }
+        base_mount.reject_overlap(mount.canonical(), label, "mounted pack")?;
+        mount.reject_overlap(base_mount.canonical(), "mounted pack", label)?;
         let _ = mount.check_fresh_dir(scratch_dir, "scratch directory", label)?;
 
         Ok(Self { label, mount })
@@ -123,17 +119,16 @@ impl PreparedWindowMods {
                         if prev.canonical() == pinned.canonical() {
                             return Err(format!("duplicate --mod directory: {}", dir.display()));
                         }
-                        for root in pinned.mount.overlap_roots() {
-                            prev.mount
-                                .reject_overlap(root, "--mod directory", prev.label)?;
-                        }
-                        for prev_root in prev.mount.overlap_roots() {
-                            pinned.mount.reject_overlap(
-                                prev_root,
-                                prev.label,
-                                "--mod directory",
-                            )?;
-                        }
+                        prev.mount.reject_overlap(
+                            pinned.canonical(),
+                            "--mod directory",
+                            prev.label,
+                        )?;
+                        pinned.mount.reject_overlap(
+                            prev.canonical(),
+                            prev.label,
+                            "--mod directory",
+                        )?;
                     }
                     pins.push(pinned);
                 }
@@ -474,6 +469,91 @@ mod tests {
             PreparedWindowMods::prepare(&pack, &WindowMods::Folder(PathBuf::new()), &scratch),
             Err(e) if e.contains("must not be empty")
         ));
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_ancestor_symlink_allows_sibling_overlays_but_still_rejects_nested_mount_links() {
+        let root = unique_temp("shared-ancestor-link");
+        let real = root.join("real");
+        let base_pack = real.join("base-pack");
+        let mod_a = real.join("mod-a");
+        let mod_b = real.join("mod-b");
+        let mods_folder = real.join("mods-folder");
+        let mod_c = mods_folder.join("mod-c");
+        fs::create_dir_all(&base_pack).unwrap();
+        let sandbox = default_sandbox_pack();
+        fs::copy(
+            sandbox.join("manifest.json"),
+            base_pack.join("manifest.json"),
+        )
+        .unwrap();
+        fs::copy(sandbox.join("mod.json"), base_pack.join("mod.json")).unwrap();
+        write_overlay(&mod_a, "mod-a", &json!({}));
+        write_overlay(&mod_b, "mod-b", &json!({}));
+        write_overlay(&mod_c, "mod-c", &json!({}));
+
+        let alias = root.join("alias");
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+
+        let alias_base = alias.join("base-pack");
+        let alias_a = alias.join("mod-a");
+        let alias_b = alias.join("mod-b");
+        let alias_folder = alias.join("mods-folder");
+        let scratch = alias.join("scratch");
+
+        let prepared = PreparedWindowMods::prepare(
+            &alias_base,
+            &WindowMods::Paths(vec![alias_a.clone(), alias_b.clone()]),
+            &scratch,
+        )
+        .expect("sibling paths under shared ancestor symlink should succeed");
+        assert_eq!(prepared.pins.len(), 2);
+
+        PreparedWindowMods::prepare(&alias_base, &WindowMods::Folder(alias_folder), &scratch)
+            .expect("mods folder under shared ancestor symlink should succeed");
+
+        let nested_in_base = base_pack.join("nested-mod");
+        write_overlay(&nested_in_base, "nested-mod", &json!({}));
+        let err = PreparedWindowMods::prepare(
+            &alias_base,
+            &WindowMods::Paths(vec![alias_base.join("nested-mod")]),
+            &scratch,
+        )
+        .err()
+        .expect("mod nested inside base pack via shared ancestor symlink must fail");
+        assert!(err.contains("overlaps"), "{err}");
+
+        let nested_in_mod = mod_a.join("child");
+        write_overlay(&nested_in_mod, "child-mod", &json!({}));
+        let err = PreparedWindowMods::prepare(
+            &alias_base,
+            &WindowMods::Paths(vec![alias_a.clone(), alias_a.join("child")]),
+            &scratch,
+        )
+        .err()
+        .expect("nested mod inside sibling --mod via shared ancestor symlink must fail");
+        assert!(err.contains("overlaps"), "{err}");
+
+        let err = PreparedWindowMods::prepare(
+            &alias_base,
+            &WindowMods::Paths(vec![alias_a.clone(), mod_a.clone()]),
+            &scratch,
+        )
+        .err()
+        .expect("duplicate --mod across alias and canonical path must fail");
+        assert!(err.contains("duplicate --mod directory"), "{err}");
+
+        let err = PreparedWindowMods::prepare(
+            &alias_base,
+            &WindowMods::Paths(vec![alias_a.clone()]),
+            &alias_a.join("scratch"),
+        )
+        .err()
+        .expect("scratch inside --mod via shared ancestor symlink must fail");
+        assert!(err.contains("overlaps"), "{err}");
 
         fs::remove_dir_all(&root).unwrap();
     }

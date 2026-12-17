@@ -249,20 +249,27 @@ pub(crate) fn run_fake_bevy_helper_if_requested() {
     }
 }
 
+fn canonical_dir(path: &Path) -> PathBuf {
+    fs::canonicalize(path).expect("canonicalize test directory")
+}
+
 fn bevy_base_command(fixture: &FlashAttackFixture) -> Command {
+    let source = canonical_dir(&fixture.checkout.source);
+    let home = canonical_dir(&fixture.checkout.home);
+    let dir = canonical_dir(&fixture.checkout.dir);
     let mut cmd = Command::new(crate::BIN);
     cmd.arg("flash-attack")
         .arg("--root")
-        .arg(&fixture.checkout.source)
+        .arg(&source)
         .arg("--gate-bin")
         .arg(&fixture.gate_bin)
         .arg("--backend")
         .arg("bevy")
         .env("PSIV_HEAVY_LOCK", &fixture.lock_file)
-        .env("HOME", &fixture.checkout.home)
+        .env("HOME", &home)
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", fixture.checkout.home.join("gitconfig"))
-        .env("GIT_CEILING_DIRECTORIES", &fixture.checkout.dir)
+        .env("GIT_CONFIG_GLOBAL", home.join("gitconfig"))
+        .env("GIT_CEILING_DIRECTORIES", &dir)
         .env_remove(HEAVY_LOCK_HELD_ENV)
         .env_remove(HEAVY_LOCK_CLASS_ENV)
         .env_remove(HEAVY_LOCK_SLOTS_ENV)
@@ -338,14 +345,15 @@ fn bevy_backend_cli_validation_enforces_flag_contracts() {
 #[test]
 fn bevy_backend_healthy_run_strips_host_env_ignores_godot_and_records_provenance() {
     let fixture = FlashAttackFixture::new("flash-bevy-healthy");
-    let fake_host = write_fake_bevy_host(&fixture.checkout.dir.join("bin/fake-bevy"));
+    let scratch = canonical_dir(&fixture.checkout.dir);
+    let fake_host = write_fake_bevy_host(&scratch.join("bin/fake-bevy"));
 
     // Remove Godot-only artifacts to prove --backend bevy never touches Godot or its driver.
     fs::remove_file(fixture.checkout.source.join(DRIVER_RELATIVE_PATH))
         .expect("remove native_flash_attack.gd");
 
-    let trace_dir = fixture.checkout.dir.join("bevy-traces");
-    let receipt_dir = fixture.checkout.dir.join("bevy-receipt");
+    let trace_dir = scratch.join("bevy-traces");
+    let receipt_dir = scratch.join("bevy-receipt");
 
     let mut cmd = bevy_command(&fixture, &fake_host);
     cmd.args(["--receipt-dir"])
@@ -405,7 +413,9 @@ fn bevy_backend_healthy_run_strips_host_env_ignores_godot_and_records_provenance
     assert_eq!(
         bevy.get("runtime_pack"),
         Some(&json!(
-            fixture.checkout.default_pack_target().to_str().unwrap()
+            canonical_dir(&fixture.checkout.default_pack_target())
+                .to_str()
+                .unwrap()
         ))
     );
 
@@ -422,7 +432,7 @@ fn bevy_backend_healthy_run_strips_host_env_ignores_godot_and_records_provenance
     }
 
     // Also verify PSIV_BEVY_HOST resolution works when --bevy-host is omitted.
-    let env_receipt = fixture.checkout.dir.join("bevy-env-receipt");
+    let env_receipt = scratch.join("bevy-env-receipt");
     let mut env_cmd = bevy_base_command(&fixture);
     env_cmd
         .args(["--case", "locusta=12", "--receipt-dir"])
@@ -435,7 +445,8 @@ fn bevy_backend_healthy_run_strips_host_env_ignores_godot_and_records_provenance
 #[test]
 fn bevy_backend_negative_controls_fail_closed() {
     let fixture = FlashAttackFixture::new("flash-bevy-negatives");
-    let fake_host = write_fake_bevy_host(&fixture.checkout.dir.join("bin/fake-bevy"));
+    let scratch = canonical_dir(&fixture.checkout.dir);
+    let fake_host = write_fake_bevy_host(&scratch.join("bin/fake-bevy"));
 
     for (mode, expected_substr) in [
         (
@@ -449,7 +460,7 @@ fn bevy_backend_negative_controls_fail_closed() {
         ("untinted-flash", "left the body untinted"),
         ("symlink-case-dir", "not a real directory"),
     ] {
-        let receipt_dir = fixture.checkout.dir.join(format!("neg-{mode}"));
+        let receipt_dir = scratch.join(format!("neg-{mode}"));
         let mut cmd = bevy_command(&fixture, &fake_host);
         cmd.args(["--case", "locusta=12", "--receipt-dir"])
             .arg(&receipt_dir)
@@ -473,7 +484,7 @@ fn bevy_backend_negative_controls_fail_closed() {
     }
 
     // Timeout case exits 1 and records 124 + timeout failure.
-    let timeout_receipt = fixture.checkout.dir.join("neg-timeout");
+    let timeout_receipt = scratch.join("neg-timeout");
     let mut t_cmd = bevy_command(&fixture, &fake_host);
     t_cmd
         .args([
@@ -499,7 +510,7 @@ fn bevy_backend_negative_controls_fail_closed() {
     );
 
     // Mid-run runtime-pack mutation fails closed before publishing a passing receipt.
-    let mut_receipt = fixture.checkout.dir.join("neg-mutate-pack");
+    let mut_receipt = scratch.join("neg-mutate-pack");
     let mut m_cmd = bevy_command(&fixture, &fake_host);
     m_cmd
         .args(["--case", "locusta=12", "--receipt-dir"])
@@ -513,6 +524,26 @@ fn bevy_backend_negative_controls_fail_closed() {
         String::from_utf8_lossy(&m_out.stderr)
     );
     assert!(!mut_receipt.join("receipt.json").exists());
+
+    // Symlinked ancestor in --receipt-dir is refused before touching disk.
+    let linked_parent = scratch.join("receipt-parent-link");
+    std::os::unix::fs::symlink(&scratch, &linked_parent).expect("symlink receipt parent");
+    let linked_receipt = linked_parent.join("linked-receipt");
+    let mut link_cmd = bevy_command(&fixture, &fake_host);
+    link_cmd
+        .args(["--case", "locusta=12", "--receipt-dir"])
+        .arg(&linked_receipt);
+    let link_out = link_cmd
+        .output()
+        .expect("run symlink receipt parent refusal");
+    assert_eq!(link_out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&link_out.stderr)
+            .contains("refusing symlink or non-directory in receipt path"),
+        "{}",
+        String::from_utf8_lossy(&link_out.stderr)
+    );
+    assert!(!scratch.join("linked-receipt").exists());
 }
 
 #[test]
@@ -526,8 +557,10 @@ fn bevy_backend_cancellation_preserves_partial_receipt() {
     };
 
     let fixture = FlashAttackFixture::new("flash-bevy-cancel");
-    let fake_host = write_fake_bevy_host(&fixture.checkout.dir.join("bin/fake-bevy"));
-    let receipt_dir = fixture.checkout.dir.join("cancel-receipt");
+    let scratch = canonical_dir(&fixture.checkout.dir);
+    let repo_root = canonical_dir(&fixture.checkout.source);
+    let fake_host = write_fake_bevy_host(&scratch.join("bin/fake-bevy"));
+    let receipt_dir = scratch.join("cancel-receipt");
     let cancel = Arc::new(AtomicBool::new(false));
     let cancel_after_first = Arc::clone(&cancel);
 
@@ -535,13 +568,9 @@ fn bevy_backend_cancellation_preserves_partial_receipt() {
         FlashAttackCase::new("locusta", 0x12),
         FlashAttackCase::new("sand-newt", 0x13),
     ];
-    let provenance = collect_git_provenance(&fixture.checkout.source);
-    let config = BevyFlashConfig::new(
-        &fixture.checkout.source,
-        &fake_host,
-        fixture.checkout.source.join("runtime-pack"),
-    )
-    .with_cancel(cancel);
+    let provenance = collect_git_provenance(&repo_root);
+    let config = BevyFlashConfig::new(&repo_root, &fake_host, repo_root.join("runtime-pack"))
+        .with_cancel(cancel);
 
     let outcome = run_bevy_flash_attack_cases(&cases, &receipt_dir, provenance, &config, |v| {
         if v.case == "locusta" {
