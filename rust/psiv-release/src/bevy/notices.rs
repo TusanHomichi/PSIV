@@ -108,7 +108,7 @@ pub fn write_bevy_notices(
     Ok(notices::FILES.iter().map(|name| out.join(name)).collect())
 }
 
-/// High-level `psiv-release bevy-notices` wrapper.
+/// High-level `psiv-release notices` wrapper.
 pub fn notices_cmd(out: &Path) -> Result<Vec<PathBuf>, ReleaseError> {
     Ok(write_bevy_notices(out, BevyNoticesOptions::default())?)
 }

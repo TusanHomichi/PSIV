@@ -285,12 +285,12 @@ macOS):
 ./psiv-pack mod init ~/.local/share/PSIV/mods/tough-zoran --id tough-zoran --name "Tough Zoran"
 # ... write ~/.local/share/PSIV/mods/tough-zoran/patches/battle/enemies.json ...
 ./psiv-pack mod check ~/.local/share/PSIV/runtime-pack ~/.local/share/PSIV/mods/tough-zoran
-./psiv.x86_64
+./psiv
 ```
 
 Any enabled mod inside your `mods/` folder loads automatically on launch, or you
 can test a single folder anywhere on disk with
-`PSIV_MODS=/path/to/tough-zoran ./psiv.x86_64`. Leave `PSIV_SAVE_DIR` unset so
+`PSIV_MODS=/path/to/tough-zoran ./psiv`. Leave `PSIV_SAVE_DIR` unset so
 automatic per-mod save isolation keeps your vanilla saves untouched.
 
 ## Example 2: change a line of dialogue

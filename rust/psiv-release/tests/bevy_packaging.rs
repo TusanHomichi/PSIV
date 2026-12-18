@@ -130,7 +130,7 @@ fn linux_builds_both_workspaces_with_symbol_debug_and_build_id() {
     }
     assert_eq!(made.len(), 2);
     assert_eq!(fs::read(&made[0]).unwrap(), b"x86_64-unknown-linux-gnu");
-    assert_eq!(made[0].file_name().unwrap().to_string_lossy(), "psiv-bevy");
+    assert_eq!(made[0].file_name().unwrap().to_string_lossy(), "psiv");
     assert_eq!(made[1].file_name().unwrap().to_string_lossy(), "psiv-pack");
 }
 
@@ -178,7 +178,7 @@ fn workspace_target_dirs_default_to_each_manifest_and_honor_cargo_target_dir() {
         made.iter()
             .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
             .collect::<Vec<_>>(),
-        ["psiv-bevy.exe", "psiv-pack.exe"]
+        ["PSIV.exe", "psiv-pack.exe"]
     );
 }
 
@@ -253,7 +253,7 @@ fn macos_builds_both_targets_and_lipo_joins_each_binary() {
     assert_eq!(made.len(), 2);
     for path in &made {
         let name = path.file_name().unwrap().to_string_lossy();
-        assert!(name == "psiv-bevy" || name == "psiv-pack");
+        assert!(name == "PSIV" || name == "psiv-pack");
         let bytes = fs::read(path).unwrap();
         assert!(
             bytes
@@ -273,7 +273,7 @@ fn linux_finalize_splits_symbols_and_enforces_glibc_ceiling() {
     let dir = scratch_dir("bevy-bld-final");
     let out = dir.path().join("out");
     fs::create_dir_all(&out).unwrap();
-    let binaries = vec![out.join("psiv-bevy"), out.join("psiv-pack")];
+    let binaries = vec![out.join("psiv"), out.join("psiv-pack")];
     for binary in &binaries {
         fs::write(binary, b"\x7fELFfake").unwrap();
     }
@@ -328,12 +328,12 @@ fn linux_finalize_splits_symbols_and_enforces_glibc_ceiling() {
     };
     let symbols = run("2.41").expect("symbols and glibc <= 2.41");
     assert_eq!(symbols.len(), 3, "{symbols:?}");
-    for name in ["psiv-bevy.debug", "psiv-pack.debug", "build-symbols.json"] {
+    for name in ["psiv.debug", "psiv-pack.debug", "build-symbols.json"] {
         assert!(out.join(name).is_file(), "missing {name}");
     }
     let manifest: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(out.join("build-symbols.json")).unwrap()).unwrap();
-    assert!(manifest["binaries"]["psiv-bevy"].is_object());
+    assert!(manifest["binaries"]["psiv"].is_object());
     assert!(manifest["binaries"]["psiv-pack"].is_object());
 
     let err = run("2.42").expect_err("GLIBC_2.42 must be rejected");
@@ -507,7 +507,7 @@ fn bevy_notices_combines_both_workspaces_without_godot() {
     let text = fs::read_to_string(&written[0]).unwrap();
     for present in [
         "1. Rust",
-        "psiv-bevy and psiv-pack",
+        "psiv and psiv-pack",
         "bevy-dep 1.0.0",
         "bevy-dep license",
         "shared 1.0.0",
@@ -555,7 +555,7 @@ fn live_bevy_notices_resolve_every_transitive_license() {
     assert!(text.len() > 10_000);
     for present in [
         "1. Rust",
-        "psiv-bevy and psiv-pack",
+        "psiv and psiv-pack",
         "bevy 0.20.1",
         "Boost Software License - Version 1.0",
         "MIT License",
@@ -577,8 +577,9 @@ fn write_build_dir(dir: &Path, platform: &BevyPlatform) -> PathBuf {
     let build_dir = dir.join("build");
     fs::create_dir_all(&build_dir).unwrap();
     let (bevy, pack) = match platform.name {
-        "windows" => ("psiv-bevy.exe", "psiv-pack.exe"),
-        _ => ("psiv-bevy", "psiv-pack"),
+        "linux" => ("psiv", "psiv-pack"),
+        "windows" => ("PSIV.exe", "psiv-pack.exe"),
+        _ => ("PSIV", "psiv-pack"),
     };
     fs::write(build_dir.join(bevy), b"bevy-binary").unwrap();
     fs::write(build_dir.join(pack), b"pack-binary").unwrap();
@@ -600,7 +601,7 @@ fn linux_and_windows_archives_assemble_and_pass_check() {
         assert_eq!(
             archive.file_name().unwrap().to_string_lossy(),
             format!(
-                "PSIV-bevy-{VERSION}-{}-{}{}",
+                "PSIV-{VERSION}-{}-{}{}",
                 platform.name, platform.arch, platform.suffix
             )
         );
@@ -695,12 +696,22 @@ fn check_rejects_wrong_names_extras_missing_files_and_bad_notices() {
     let good = write_synthetic_archive(dir.path(), &platform, &default_archive_files(&platform));
     assert_eq!(check(&good, &platform).unwrap(), Vec::<String>::new());
 
-    let wrong = dir.join(format!("PSIV-{VERSION}-linux-x86_64.tar.gz"));
-    fs::rename(&good, &wrong).unwrap();
-    let problems = check(&wrong, &platform).unwrap();
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].contains("not named"), "{problems:?}");
-    fs::rename(&wrong, &good).unwrap();
+    for bad_name in [
+        format!("PSIV-{VERSION}-linux-x86_64.zip"),
+        format!("PSIV-{VERSION}-windows-x86_64.tar.gz"),
+        format!("OTHER-{VERSION}-linux-x86_64.tar.gz"),
+        "PSIV--linux-x86_64.tar.gz".to_owned(),
+    ] {
+        let wrong = dir.join(&bad_name);
+        fs::rename(&good, &wrong).unwrap();
+        let problems = check(&wrong, &platform).unwrap();
+        assert_eq!(problems.len(), 1, "{bad_name}: {problems:?}");
+        assert!(
+            problems[0].contains("not named"),
+            "{bad_name}: {problems:?}"
+        );
+        fs::rename(&wrong, &good).unwrap();
+    }
 
     let mut extra = default_archive_files(&platform);
     extra.insert(
@@ -713,6 +724,19 @@ fn check_rejects_wrong_names_extras_missing_files_and_bad_notices() {
         vec![format!("unexpected: {stem}/runtime-pack/manifest.json")]
     );
 
+    let mut sound_core = default_archive_files(&platform);
+    for name in ["ym3438.c", "ym3438.h"] {
+        sound_core.insert(format!("{stem}/nuked-opn2/{name}"), (b"c".to_vec(), false));
+    }
+    let sound_arc = write_synthetic_archive(&dir.path().join("sound-core"), &platform, &sound_core);
+    assert_eq!(
+        check(&sound_arc, &platform).unwrap(),
+        vec![
+            format!("unexpected: {stem}/nuked-opn2/ym3438.c"),
+            format!("unexpected: {stem}/nuked-opn2/ym3438.h"),
+        ]
+    );
+
     let mut missing = default_archive_files(&platform);
     missing.remove(&format!("{stem}/LICENSE.txt"));
     let missing_arc = write_synthetic_archive(&dir.path().join("missing"), &platform, &missing);
@@ -722,7 +746,7 @@ fn check_rejects_wrong_names_extras_missing_files_and_bad_notices() {
     );
 
     let mut noexec = default_archive_files(&platform);
-    noexec.insert(format!("{stem}/psiv-bevy"), (b"x".to_vec(), false));
+    noexec.insert(format!("{stem}/psiv"), (b"x".to_vec(), false));
     let noexec_arc = write_synthetic_archive(&dir.path().join("noexec"), &platform, &noexec);
     let problem_text = check(&noexec_arc, &platform).unwrap().join("\n");
     assert!(problem_text.contains("not executable"), "{problem_text}");
@@ -811,21 +835,54 @@ fn macos_is_assembled_on_macos_only() {
 }
 
 #[test]
-fn bevy_check_cli_exits_one_on_a_refusal() {
+fn check_cli_exits_zero_on_valid_and_one_on_refusal_and_rejects_retired_commands() {
     let dir = scratch_dir("bevy-chk-cli");
     let platform = BEVY_LINUX;
     let stem = platform.archive_name(VERSION);
+    let bin = env!("CARGO_BIN_EXE_psiv-release");
+
+    let good = write_synthetic_archive(
+        &dir.path().join("good"),
+        &platform,
+        &default_archive_files(&platform),
+    );
+    let ok = Command::new(bin)
+        .args(["check", good.to_str().unwrap(), "--platform", "linux"])
+        .output()
+        .expect("run psiv-release check");
+    assert_eq!(ok.status.code(), Some(0));
+
     let mut files = default_archive_files(&platform);
     files.insert(format!("{stem}/saves/x"), (b"x".to_vec(), false));
     let arc = write_synthetic_archive(dir.path(), &platform, &files);
-    let bin = env!("CARGO_BIN_EXE_psiv-release");
     let fail = Command::new(bin)
-        .args(["bevy-check", arc.to_str().unwrap(), "--platform", "linux"])
+        .args(["check", arc.to_str().unwrap(), "--platform", "linux"])
         .output()
-        .expect("run psiv-release bevy-check");
+        .expect("run psiv-release check bad");
     assert_eq!(fail.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&fail.stderr);
     assert!(stderr.contains("unexpected:"), "{stderr}");
+
+    for retired in [
+        "bevy-build",
+        "bevy-notices",
+        "bevy-assemble",
+        "bevy-check",
+        "bevy-smoke",
+        "install-godot",
+        "export",
+        "linux-runtime",
+    ] {
+        let out = Command::new(bin)
+            .arg(retired)
+            .output()
+            .expect("run retired command");
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "retired subcommand {retired} must exit 2"
+        );
+    }
 }
 
 #[test]
@@ -838,5 +895,5 @@ fn every_platform_name_resolves_and_has_its_layout() {
         assert!(found.files().contains("LICENSE.txt"));
     }
     let err = psiv_release::bevy::platform_by_name("steamdeck").expect_err("unknown");
-    assert!(err.0.contains("unknown Bevy platform"), "{}", err.0);
+    assert!(err.0.contains("unknown platform"), "{}", err.0);
 }

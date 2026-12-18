@@ -281,9 +281,9 @@ fn headless_smoke_runs_only_help_and_self_checks() {
         assert_eq!(harness.specs.len(), 3);
         assert!(harness.specs.iter().all(|spec| spec.program != "xvfb-run"));
         let executable_name = if platform.id == psiv_release::PlatformId::Windows {
-            "psiv-bevy.exe"
+            "PSIV.exe"
         } else {
-            "psiv-bevy"
+            "psiv"
         };
         assert!(
             harness.specs[1].program.ends_with(executable_name),
@@ -314,7 +314,7 @@ fn sha_mismatch_retains_structured_failure_report_and_symbols() {
     let arc = smoke_archive(dir.path(), &BEVY_LINUX);
     let symbols = dir.path().join("symbols");
     fs::create_dir_all(&symbols).unwrap();
-    fs::write(symbols.join("psiv-bevy.debug"), b"dwarf").unwrap();
+    fs::write(symbols.join("psiv.debug"), b"dwarf").unwrap();
     fs::write(symbols.join("build-symbols.json"), b"{\"binaries\":{}}\n").unwrap();
     let failure_dir = dir.path().join("smoke-failure");
     let mut opts = default_opts();
@@ -348,11 +348,34 @@ fn sha_mismatch_retains_structured_failure_report_and_symbols() {
     );
     assert!(Path::new(report["executable"].as_str().unwrap()).is_file());
     assert!(Path::new(report["stdout_file"].as_str().unwrap()).is_file());
-    assert!(run_root.join("symbols/psiv-bevy.debug").is_file());
+    assert!(run_root.join("symbols/psiv.debug").is_file());
     assert!(run_root.join("symbols/build-symbols.json").is_file());
     assert_eq!(report["symbols"].as_array().unwrap().len(), 2);
     let logs = fs::read_to_string(report["stdout_file"].as_str().unwrap()).unwrap();
     assert!(logs.contains(SELF_CHECK_PASS), "{logs}");
+}
+
+#[test]
+fn non_empty_failure_dir_is_refused_without_overwriting_existing_files() {
+    let dir = scratch_dir("bevy-smk-nonempty");
+    let arc = smoke_archive(dir.path(), &BEVY_LINUX);
+    let existing = dir.path().join("prior-crash");
+    fs::create_dir_all(&existing).unwrap();
+    let kept_file = existing.join("earlier.log");
+    fs::write(&kept_file, "earlier evidence\n").unwrap();
+    let mut opts = default_opts();
+    opts.failure_dir = Some(existing);
+    let mut harness = SmokeHarness {
+        fail_pack_help: true,
+        ..SmokeHarness::default()
+    };
+    let err = smoke::smoke_with(&arc, &BEVY_LINUX, &opts, &mut harness.runner())
+        .expect_err("non-empty failure dir must fail");
+    assert!(err.0.contains("non-empty failure directory"), "{}", err.0);
+    assert_eq!(
+        fs::read_to_string(&kept_file).unwrap(),
+        "earlier evidence\n"
+    );
 }
 
 #[test]
@@ -397,6 +420,57 @@ fn spawn_failure_retains_report_and_can_clean_up() {
 }
 
 #[test]
+fn signal_and_timeout_failures_retain_structured_reports() {
+    let dir = scratch_dir("bevy-smk-signal-timeout");
+    let arc = smoke_archive(dir.path(), &BEVY_LINUX);
+
+    // Signal termination records returncode and human signal name.
+    let signal_dir = dir.path().join("signal-failure");
+    let mut opts = default_opts();
+    opts.failure_dir = Some(signal_dir.clone());
+    let mut signal_runner = |_spec: &CmdSpec| {
+        Ok(CmdOutput {
+            returncode: Some(-11),
+            stdout: String::new(),
+            stderr: "segmentation fault\n".to_owned(),
+        })
+    };
+    let err = smoke::smoke_with(&arc, &BEVY_LINUX, &opts, &mut signal_runner)
+        .expect_err("signal exit must fail");
+    assert!(err.0.contains("-11"), "{}", err.0);
+    let signal_report: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(
+            signal_dir
+                .join("first run (portabilité)")
+                .join(FAILURE_REPORT_FILE),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(signal_report["returncode"], -11);
+    assert_eq!(signal_report["signal"], "SIGSEGV");
+
+    // Timeout retains failure.json with a null returncode.
+    let timeout_dir = dir.path().join("timeout-failure");
+    let mut opts = default_opts();
+    opts.failure_dir = Some(timeout_dir.clone());
+    let mut timeout_runner = |_spec: &CmdSpec| Err(ExecError::Timeout);
+    let err = smoke::smoke_with(&arc, &BEVY_LINUX, &opts, &mut timeout_runner)
+        .expect_err("timeout must fail");
+    assert!(err.0.contains("did not end in 180 s"), "{}", err.0);
+    let timeout_report: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(
+            timeout_dir
+                .join("first run (portabilité)")
+                .join(FAILURE_REPORT_FILE),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(timeout_report["returncode"].is_null());
+}
+
+#[test]
 fn refusal_creating_runtime_pack_fails_and_retains_diagnostics() {
     let dir = scratch_dir("bevy-smk-pack");
     let arc = smoke_archive(dir.path(), &BEVY_LINUX);
@@ -422,6 +496,7 @@ fn refusal_creating_runtime_pack_fails_and_retains_diagnostics() {
     .unwrap();
     assert_eq!(report["step"], "refusal");
     assert!(report["reason"].as_str().unwrap().contains("runtime-pack"));
+    assert_eq!(report["runtime_env"]["LIBGL_ALWAYS_SOFTWARE"], "1");
 }
 
 #[test]

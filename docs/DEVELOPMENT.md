@@ -117,25 +117,25 @@ to launch against the MIT starter pack without building `runtime-pack/`.
 
 ### Bevy development host
 
-The separate [Bevy workspace](../bevy/) implements the shared display planes.
-Certification now defaults to the headless Bevy live-planes capture host
-(`psiv-bevy-capture`) over software Vulkan; Godot remains the shipped and
-published client and stays selectable as the legacy capture backend with
-`--backend godot` until Slice 12 retires it.
+The separate [Bevy workspace](../bevy/) implements the shared display planes
+and the published desktop client. Certification defaults to the headless Bevy
+live-planes capture host (`psiv-bevy-capture`) over software Vulkan; Godot
+remains selectable as the legacy capture backend with `--backend godot` until
+Slice 12b retires it.
 On Linux, `nix build .#checks.x86_64-linux.bevy-test` runs the zero-ROM
 suite, including software Vulkan readbacks and a window under Xvfb.
 
-The Bevy release artifacts are packaged and checked with `psiv-release`:
-`bevy-build --platform <linux|windows|macos> --out <dir>` builds `psiv-bevy`
-and `psiv-pack` (Linux symbols and glibc check included, macOS universal via
-`lipo`); `bevy-notices --out <dir>` writes the Rust-only notices;
-`bevy-assemble --platform <platform> --build <dir> --notices <dir> --version
-<version> --out <dir>` builds the archive; `bevy-check <archive> --platform
-<platform>` verifies its exact contents; and `bevy-smoke <archive> --platform
-<platform> --display headless|xvfb` runs the unpacked binaries in an isolated
-scratch data root. `.github/workflows/bevy-release.yml` runs the full
-build/notices/package/smoke pipeline on Linux, Windows and macOS without
-publishing; Godot remains the published release client until the cutover.
+The release archives are packaged and checked with `psiv-release`:
+`build --platform <linux|windows|macos> --out <dir>` builds `psiv` / `PSIV.exe`
+/ `PSIV` (from Cargo's `psiv-bevy`) and `psiv-pack` (Linux split symbols and
+glibc check included, macOS universal via `lipo`); `notices --out <dir>` writes
+the Rust-only notices; `assemble --platform <platform> --build <dir> --notices
+<dir> --version <version> --out <dir>` builds the archive; `check <archive>
+--platform <platform>` verifies its exact contents; and `smoke <archive>
+--platform <platform> --display headless|xvfb` runs the unpacked binaries in an
+isolated scratch data root. `.github/workflows/release.yml` runs the full
+build/notices/package/smoke pipeline on Linux, Windows and macOS and publishes
+on `v*` tags.
 
 On a desktop with the Bevy graphics dependencies, open the MIT sandbox
 from the repository root with a fresh save directory.

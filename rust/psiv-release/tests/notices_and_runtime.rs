@@ -2,13 +2,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use psiv_release::linux_runtime::{self, LinuxRuntimeOptions, RUNTIME_ENV_VAR};
+use psiv_release::bevy::notices::{BevyNoticesOptions, write_bevy_notices};
 use psiv_release::notices::{
-    self, CRATES_IO, CargoMetadata, CargoResolve, CopyrightComponent, CopyrightPart, DepKind,
-    GodotRecords, GodotVersionInfo, MetadataPackage, MetadataTarget, NodeDep, NoticeError,
-    ResolveNode, Texts, WriteNoticesOptions,
+    self, CRATES_IO, CargoMetadata, CargoResolve, DepKind, MetadataPackage, MetadataTarget,
+    NodeDep, ResolveNode, Texts,
 };
-use psiv_release::{LINUX, WINDOWS, flake_egl_runtime_problems, smoke};
+use psiv_release::{DIAGNOSTIC_ENV_KEYS, diagnostic_runtime_env, flake_egl_runtime_problems};
 use psiv_testkit::{repo_root, scratch_dir};
 
 fn make_pkg(
@@ -73,7 +72,7 @@ fn linked_fixture() -> CargoMetadata {
     make_metadata(
         vec![
             make_pkg(
-                "psiv-godot",
+                "psiv-bevy-preview",
                 &["lib"],
                 None,
                 "/x/Cargo.toml",
@@ -163,7 +162,7 @@ fn linked_fixture() -> CargoMetadata {
         ],
         &[
             (
-                "psiv-godot",
+                "psiv-bevy-preview",
                 vec![
                     make_dep("psiv-core", &[None]),
                     make_dep("linked", &[None]),
@@ -182,14 +181,14 @@ fn linked_fixture() -> CargoMetadata {
             ("psiv-campaign", vec![make_dep("campaign-only", &[None])]),
             ("derive", vec![make_dep("macro-helper", &[None])]),
         ],
-        &["psiv-godot", "psiv-core", "psiv-campaign"],
+        &["psiv-bevy-preview", "psiv-core", "psiv-campaign"],
     )
 }
 
 #[test]
 fn normal_dependencies_through_the_workspace_are_linked() {
     let md = linked_fixture();
-    let names: Vec<String> = notices::linked(&md, &["psiv-godot"])
+    let names: Vec<String> = notices::linked(&md, &["psiv-bevy-preview"])
         .unwrap()
         .into_iter()
         .map(|p| p.name)
@@ -200,7 +199,7 @@ fn normal_dependencies_through_the_workspace_are_linked() {
 #[test]
 fn a_root_missing_from_the_workspace_fails() {
     let md = linked_fixture();
-    let err = notices::linked(&md, &["psiv-godot", "psiv-pack"]).expect_err("missing root");
+    let err = notices::linked(&md, &["psiv-bevy-preview", "psiv-pack"]).expect_err("missing root");
     assert!(err.0.contains("psiv-pack"), "{}", err.0);
 }
 
@@ -364,14 +363,14 @@ fn identical_texts_are_written_once() {
     assert_eq!(texts.entries.len(), 2);
 }
 
-struct NoticesFixture {
+struct SoundCoreFixture {
     dir: psiv_testkit::TempDir,
     sysroot: PathBuf,
-    godot_json: PathBuf,
-    metadata: CargoMetadata,
+    bevy_metadata: CargoMetadata,
+    rust_metadata: CargoMetadata,
 }
 
-fn setup_notices_fixture() -> NoticesFixture {
+fn setup_sound_core_fixture() -> SoundCoreFixture {
     let dir = scratch_dir("ntc-fix");
     let sysroot = dir.join("sysroot");
     let licenses = sysroot.join("share/doc/rust/licenses");
@@ -384,10 +383,10 @@ fn setup_notices_fixture() -> NoticesFixture {
     let chip_dir = dir.join("chip");
     fs::create_dir(&chip_dir).unwrap();
     fs::write(chip_dir.join("LICENSE"), "opn2 MIT text\n").unwrap();
-    let metadata = make_metadata(
+    let bevy_metadata = make_metadata(
         vec![
             make_pkg(
-                "psiv-godot",
+                "psiv-bevy-preview",
                 &["lib"],
                 None,
                 "/x/Cargo.toml",
@@ -421,101 +420,30 @@ fn setup_notices_fixture() -> NoticesFixture {
         ],
         &[
             (
-                "psiv-godot",
+                "psiv-bevy-preview",
                 vec![make_dep("serde", &[None]), make_dep("psiv-sound", &[None])],
             ),
             ("psiv-sound", vec![make_dep("opn2", &[None])]),
         ],
-        &["psiv-godot", "psiv-sound"],
+        &["psiv-bevy-preview", "psiv-sound"],
     );
-    let records = GodotRecords {
-        version: Some(GodotVersionInfo {
-            major: Some(serde_json::json!(4)),
-            minor: Some(serde_json::json!(7)),
-            patch: Some(serde_json::json!(1)),
-            status: Some("stable".to_owned()),
-            string: Some("4.7.1-stable (official)".to_owned()),
-        }),
-        license: "Copyright (c) Godot Engine contributors.\nPermission is hereby granted"
-            .to_owned(),
-        copyright: vec![CopyrightComponent {
-            name: "Godot Engine".to_owned(),
-            parts: vec![CopyrightPart {
-                files: vec!["*".to_owned()],
-                copyright: vec!["2014-present, Godot Engine contributors".to_owned()],
-                license: "Expat".to_owned(),
-            }],
-        }],
-        licenses: [("Expat".to_owned(), "Expat text".to_owned())]
-            .into_iter()
-            .collect(),
-    };
-    let godot_val = serde_json::json!({
-        "version": {
-            "major": records.version.as_ref().unwrap().major,
-            "minor": records.version.as_ref().unwrap().minor,
-            "patch": records.version.as_ref().unwrap().patch,
-            "status": records.version.as_ref().unwrap().status,
-            "string": records.version.as_ref().unwrap().string,
-        },
-        "license": records.license,
-        "copyright": records.copyright.iter().map(|c| serde_json::json!({
-            "name": c.name,
-            "parts": c.parts.iter().map(|p| serde_json::json!({
-                "files": p.files, "copyright": p.copyright, "license": p.license,
-            })).collect::<Vec<_>>()
-        })).collect::<Vec<_>>(),
-        "licenses": records.licenses,
-    });
-    let godot_json = dir.join("godot.json");
-    fs::write(&godot_json, serde_json::to_string(&godot_val).unwrap()).unwrap();
-    NoticesFixture {
+    let rust_metadata = make_metadata(
+        vec![make_pkg(
+            "psiv-pack",
+            &["bin"],
+            None,
+            "/pack/Cargo.toml",
+            Some("MIT"),
+            None,
+        )],
+        &[],
+        &["psiv-pack"],
+    );
+    SoundCoreFixture {
         dir,
         sysroot,
-        godot_json,
-        metadata,
-    }
-}
-
-fn write_with_fix(
-    fix: &NoticesFixture,
-    pinned: &str,
-    psiv_commit: &str,
-) -> Result<Vec<PathBuf>, NoticeError> {
-    notices::write_notices(
-        &fix.godot_json,
-        &fix.dir.join("out"),
-        WriteNoticesOptions {
-            targets: &[],
-            roots: &["psiv-godot"],
-            pinned,
-            metadata: Some(fix.metadata.clone()),
-            rust_toolchain: Some(("rustc 9.9.9".to_owned(), fix.sysroot.clone())),
-            psiv_commit: Some(psiv_commit),
-            ..WriteNoticesOptions::default()
-        },
-    )
-}
-
-#[test]
-fn every_file_is_written_and_names_its_parts() {
-    let fix = setup_notices_fixture();
-    let d40 = "d".repeat(40);
-    let written = write_with_fix(&fix, "4.7.1", &d40).expect("write notices");
-    let out = fix.dir.join("out");
-    assert_eq!(written, vec![out.join("THIRD-PARTY-NOTICES.txt")]);
-    let text = fs::read_to_string(&written[0]).unwrap();
-    for part in [
-        "Godot Engine 4.7.1-stable (official)",
-        "Expat text",
-        "serde 1.0.0",
-        "https://crates.io/crates/serde/1.0.0",
-        "crate MIT text",
-        "rustc 9.9.9",
-        &format!("This build's complete source is PSIV commit {d40}"),
-        &format!("https://github.com/TusanHomichi/PSIV/tree/{d40}"),
-    ] {
-        assert!(text.contains(part), "missing {part}");
+        bevy_metadata,
+        rust_metadata,
     }
 }
 
@@ -523,9 +451,19 @@ fn every_file_is_written_and_names_its_parts() {
 fn the_notices_ship_no_copyleft_sound_core() {
     // The MIT synthesizer is linked through psiv-sound. Keep its actual
     // license and Git revision in the notices while excluding the old C core.
-    let fix = setup_notices_fixture();
-    write_with_fix(&fix, "4.7.1", &"d".repeat(40)).expect("write notices");
+    let fix = setup_sound_core_fixture();
+    let d40 = "d".repeat(40);
     let out = fix.dir.join("out");
+    write_bevy_notices(
+        &out,
+        BevyNoticesOptions {
+            metadata: Some((fix.bevy_metadata, fix.rust_metadata)),
+            rust_toolchain: Some(("rustc 9.9.9".to_owned(), fix.sysroot)),
+            psiv_commit: Some(&d40),
+            ..BevyNoticesOptions::default()
+        },
+    )
+    .expect("write notices");
     let names: Vec<String> = fs::read_dir(&out)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -536,6 +474,8 @@ fn the_notices_ship_no_copyleft_sound_core() {
         "opn2 1.0.0",
         "git+https://github.com/TusanHomichi/opn2?rev=abc#abc",
         "opn2 MIT text",
+        &format!("This build's complete source is PSIV commit {d40}"),
+        &format!("https://github.com/TusanHomichi/PSIV/tree/{d40}"),
     ] {
         assert!(text.contains(present), "missing {present}");
     }
@@ -557,17 +497,57 @@ fn the_notices_ship_no_copyleft_sound_core() {
 }
 
 #[test]
-fn another_godots_records_are_refused() {
-    let fix = setup_notices_fixture();
-    let err = write_with_fix(&fix, "4.7.2", &"d".repeat(40)).expect_err("wrong version");
-    assert!(err.0.contains("not the pinned 4.7.2-stable"), "{}", err.0);
+fn a_moving_source_reference_is_refused() {
+    let fix = setup_sound_core_fixture();
+    let err = write_bevy_notices(
+        &fix.dir.join("out"),
+        BevyNoticesOptions {
+            metadata: Some((fix.bevy_metadata, fix.rust_metadata)),
+            rust_toolchain: Some(("rustc 9.9.9".to_owned(), fix.sysroot)),
+            psiv_commit: Some("main"),
+            ..BevyNoticesOptions::default()
+        },
+    )
+    .expect_err("moving ref");
+    assert!(err.0.contains("full commit hash"), "{}", err.0);
 }
 
 #[test]
-fn a_moving_source_reference_is_refused() {
-    let fix = setup_notices_fixture();
-    let err = write_with_fix(&fix, "4.7.1", "main").expect_err("moving ref");
-    assert!(err.0.contains("full commit hash"), "{}", err.0);
+fn diagnostic_runtime_env_records_only_known_graphics_keys() {
+    let mut env = BTreeMap::new();
+    env.insert("DISPLAY".to_owned(), ":99".to_owned());
+    env.insert("LIBGL_ALWAYS_SOFTWARE".to_owned(), "1".to_owned());
+    env.insert(
+        "VK_DRIVER_FILES".to_owned(),
+        "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json".to_owned(),
+    );
+    env.insert(
+        "VK_ICD_FILENAMES".to_owned(),
+        "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json".to_owned(),
+    );
+    env.insert("GH_TOKEN".to_owned(), "super-secret".to_owned());
+    env.insert("HOME".to_owned(), "/home/dev".to_owned());
+
+    let snapshot = diagnostic_runtime_env(&env);
+    let obj = snapshot.as_object().expect("JSON object");
+    assert_eq!(obj.len(), DIAGNOSTIC_ENV_KEYS.len());
+    for key in DIAGNOSTIC_ENV_KEYS {
+        assert!(obj.contains_key(key), "missing key {key}");
+    }
+    assert_eq!(obj["DISPLAY"], ":99");
+    assert_eq!(obj["LIBGL_ALWAYS_SOFTWARE"], "1");
+    assert_eq!(
+        obj["VK_DRIVER_FILES"],
+        "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
+    );
+    assert_eq!(
+        obj["VK_ICD_FILENAMES"],
+        "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
+    );
+    assert!(obj["LD_LIBRARY_PATH"].is_null());
+    assert!(obj["NIX_LD"].is_null());
+    assert!(!obj.contains_key("GH_TOKEN"));
+    assert!(!obj.contains_key("HOME"));
 }
 
 #[test]
@@ -583,223 +563,7 @@ fn publish_step_combines_generated_notes_with_quick_start() {
     );
     assert!(step.contains("docs/PLAYING.md"));
     assert!(step.contains("docs/MODDING.md"));
-}
-
-struct MesaFixture {
-    _dir: psiv_testkit::TempDir,
-    mesa: PathBuf,
-    dri_dir: PathBuf,
-    egl_vendor_dir: PathBuf,
-    ld_so: PathBuf,
-    spec: PathBuf,
-    empty_sys_egl: Vec<PathBuf>,
-}
-
-fn setup_mesa() -> MesaFixture {
-    let dir = scratch_dir("mesa-env");
-    let mesa = dir.join("mesa");
-    let dri_dir = mesa.join("lib").join("dri");
-    fs::create_dir_all(&dri_dir).unwrap();
-    fs::write(dri_dir.join("libdril_dri.so"), b"").unwrap();
-    let egl_vendor_dir = mesa.join("share").join("glvnd").join("egl_vendor.d");
-    fs::create_dir_all(&egl_vendor_dir).unwrap();
-    fs::write(egl_vendor_dir.join("50_mesa.json"), "{}\n").unwrap();
-    let ld_so = dir.join("glibc/lib/ld-linux-x86-64.so.2");
-    fs::create_dir_all(ld_so.parent().unwrap()).unwrap();
-    fs::write(&ld_so, b"\x7fELF").unwrap();
-    let spec = dir.join("godot-runtime-env.json");
-    let spec_json = serde_json::json!({
-        "LD_LIBRARY_PATH": format!("{}:/nix/store/x11/lib", mesa.join("lib").display()),
-        "LIBGL_DRIVERS_PATH": dri_dir.to_string_lossy(),
-        "__GLX_VENDOR_LIBRARY_NAME": "mesa",
-        "__EGL_VENDOR_LIBRARY_DIRS": egl_vendor_dir.to_string_lossy(),
-        "NIX_LD": ld_so.to_string_lossy(),
-    });
-    fs::write(&spec, serde_json::to_string(&spec_json).unwrap()).unwrap();
-    let empty_sys_egl = vec![dir.join("no-egl-vendor.d")];
-    MesaFixture {
-        _dir: dir,
-        mesa,
-        dri_dir,
-        egl_vendor_dir,
-        ld_so,
-        spec,
-        empty_sys_egl,
-    }
-}
-
-#[test]
-fn runtime_env_json_prepends_mesa_sets_egl_and_aligns_nix_ld() {
-    let fx = setup_mesa();
-    let mut base = BTreeMap::new();
-    base.insert("LD_LIBRARY_PATH".to_owned(), "/custom/lib".to_owned());
-    base.insert(
-        "NIX_LD".to_owned(),
-        "/run/current-system/sw/share/nix-ld/lib/ld.so".to_owned(),
-    );
-    let mut source = base.clone();
-    source.insert(
-        RUNTIME_ENV_VAR.to_owned(),
-        fx.spec.to_string_lossy().into_owned(),
-    );
-    let out = linux_runtime::apply_linux_runtime_env(
-        &base,
-        &LinuxRuntimeOptions {
-            source_env: Some(source),
-            system_egl_dirs: Some(fx.empty_sys_egl),
-            runtime_env_file: None,
-            is_linux: Some(true),
-        },
-    );
-    assert_eq!(
-        out.get("LD_LIBRARY_PATH").map(String::as_str),
-        Some(
-            format!(
-                "{}:/nix/store/x11/lib:/custom/lib",
-                fx.mesa.join("lib").display()
-            )
-            .as_str()
-        )
-    );
-    assert_eq!(
-        out.get("LIBGL_DRIVERS_PATH").map(String::as_str),
-        Some(fx.dri_dir.to_string_lossy().as_ref())
-    );
-    assert_eq!(
-        out.get("__GLX_VENDOR_LIBRARY_NAME").map(String::as_str),
-        Some("mesa")
-    );
-    assert_eq!(
-        out.get("__EGL_VENDOR_LIBRARY_DIRS").map(String::as_str),
-        Some(fx.egl_vendor_dir.to_string_lossy().as_ref())
-    );
-    assert_eq!(
-        out.get("NIX_LD").map(String::as_str),
-        Some(fx.ld_so.to_string_lossy().as_ref())
-    );
-    assert!(!out.contains_key(RUNTIME_ENV_VAR));
-}
-
-#[test]
-fn standard_fhs_linux_without_nix_runtime_env_is_unchanged() {
-    let dir = scratch_dir("fhs-env");
-    let sys_egl = dir.join("usr/share/glvnd/egl_vendor.d");
-    fs::create_dir_all(&sys_egl).unwrap();
-    fs::write(sys_egl.join("50_mesa.json"), "{}\n").unwrap();
-    let mut base = BTreeMap::new();
-    base.insert("PATH".to_owned(), "/usr/bin".to_owned());
-    let out = linux_runtime::apply_linux_runtime_env(
-        &base,
-        &LinuxRuntimeOptions {
-            source_env: Some(base.clone()),
-            system_egl_dirs: Some(vec![sys_egl]),
-            runtime_env_file: Some(dir.join("missing.json")),
-            is_linux: Some(true),
-        },
-    );
-    assert_eq!(out, base);
-    assert!(!out.contains_key("NIX_LD"));
-}
-
-#[test]
-fn derives_mesa_egl_vendor_dir_from_manual_glx_env_when_system_lacks_glvnd() {
-    let fx = setup_mesa();
-    let mut base = BTreeMap::new();
-    base.insert(
-        "LD_LIBRARY_PATH".to_owned(),
-        fx.mesa.join("lib").to_string_lossy().into_owned(),
-    );
-    base.insert(
-        "LIBGL_DRIVERS_PATH".to_owned(),
-        fx.dri_dir.to_string_lossy().into_owned(),
-    );
-    base.insert("__GLX_VENDOR_LIBRARY_NAME".to_owned(), "mesa".to_owned());
-    assert!(!base.contains_key("__EGL_VENDOR_LIBRARY_DIRS"));
-    let out = linux_runtime::apply_linux_runtime_env(
-        &base,
-        &LinuxRuntimeOptions {
-            source_env: Some(base.clone()),
-            system_egl_dirs: Some(fx.empty_sys_egl),
-            runtime_env_file: Some(fx.mesa.join("missing.json")),
-            is_linux: Some(true),
-        },
-    );
-    assert_eq!(
-        out.get("__EGL_VENDOR_LIBRARY_DIRS").map(String::as_str),
-        Some(fx.egl_vendor_dir.to_string_lossy().as_ref())
-    );
-}
-
-#[test]
-fn negative_control_missing_egl_json_is_not_fabricated_and_non_linux_is_noop() {
-    let fx = setup_mesa();
-    fs::remove_file(fx.egl_vendor_dir.join("50_mesa.json")).unwrap();
-    let mut base = BTreeMap::new();
-    base.insert(
-        "LIBGL_DRIVERS_PATH".to_owned(),
-        fx.dri_dir.to_string_lossy().into_owned(),
-    );
-    let out = linux_runtime::apply_linux_runtime_env(
-        &base,
-        &LinuxRuntimeOptions {
-            source_env: Some(base.clone()),
-            system_egl_dirs: Some(fx.empty_sys_egl.clone()),
-            runtime_env_file: Some(fx.mesa.join("missing.json")),
-            is_linux: Some(true),
-        },
-    );
-    assert!(!out.contains_key("__EGL_VENDOR_LIBRARY_DIRS"));
-
-    let mut path_env = BTreeMap::new();
-    path_env.insert("PATH".to_owned(), "/bin".to_owned());
-    let mut spec_src = BTreeMap::new();
-    spec_src.insert(
-        RUNTIME_ENV_VAR.to_owned(),
-        fx.spec.to_string_lossy().into_owned(),
-    );
-    let non_linux = linux_runtime::apply_linux_runtime_env(
-        &path_env,
-        &LinuxRuntimeOptions {
-            source_env: Some(spec_src),
-            system_egl_dirs: Some(fx.empty_sys_egl),
-            runtime_env_file: None,
-            is_linux: Some(false),
-        },
-    );
-    assert_eq!(non_linux, path_env);
-}
-
-#[test]
-fn first_run_environment_applies_runtime_env_on_linux_only_and_strips_psiv_var() {
-    let fx = setup_mesa();
-    let dir = scratch_dir("first-env");
-    let mut src = BTreeMap::new();
-    src.insert(
-        RUNTIME_ENV_VAR.to_owned(),
-        fx.spec.to_string_lossy().into_owned(),
-    );
-    let linux_env = smoke::first_run_environment(
-        &dir.join("home"),
-        &dir.join("saves"),
-        Some(&LINUX),
-        &src,
-        Some(true),
-    );
-    let win_env = smoke::first_run_environment(
-        &dir.join("home"),
-        &dir.join("saves"),
-        Some(&WINDOWS),
-        &src,
-        Some(true),
-    );
-    assert_eq!(
-        linux_env
-            .get("__EGL_VENDOR_LIBRARY_DIRS")
-            .map(String::as_str),
-        Some(fx.egl_vendor_dir.to_string_lossy().as_ref())
-    );
-    assert!(!linux_env.contains_key(RUNTIME_ENV_VAR));
-    assert!(!win_env.contains_key("__EGL_VENDOR_LIBRARY_DIRS"));
+    assert!(step.contains("Launch \\`psiv\\`, \\`PSIV.exe\\`, or \\`PSIV.app\\`"));
 }
 
 #[test]

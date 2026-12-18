@@ -55,13 +55,6 @@ pub fn macos_info_plist(version: &str) -> String {
     )
 }
 
-fn cargo_artifact_names(platform: &BevyPlatform) -> (&'static str, &'static str) {
-    match platform.id {
-        PlatformId::Windows => ("psiv-bevy.exe", "psiv-pack.exe"),
-        PlatformId::Linux | PlatformId::MacOs => ("psiv-bevy", "psiv-pack"),
-    }
-}
-
 /// Package built binaries, builder CLI, papers, and notices into a Bevy archive.
 pub fn assemble(
     platform: &BevyPlatform,
@@ -97,7 +90,7 @@ pub fn assemble_with(
     let folder = scratch.path().join(&name);
     fs::create_dir_all(&folder)?;
 
-    let (bevy_src, pack_src) = cargo_artifact_names(platform);
+    let (bevy_src, pack_src) = platform.artifact_names();
     let bevy_dest = folder.join(platform.executable);
     let pack_dest = folder.join(platform.builder);
     for dest in [&bevy_dest, &pack_dest] {
@@ -178,23 +171,23 @@ pub fn assemble_with(
 fn archive_stem(fname: &str, platform: &BevyPlatform) -> Result<String, String> {
     let Some(stem) = fname.strip_suffix(platform.suffix) else {
         return Err(format!(
-            "{fname} is not named as {}'s Bevy archive",
+            "{fname} is not named as {}'s archive",
             platform.name
         ));
     };
     let expected_tail = format!("-{}-{}", platform.name, platform.arch);
     let Some(version) = stem
-        .strip_prefix("PSIV-bevy-")
+        .strip_prefix("PSIV-")
         .and_then(|rest| rest.strip_suffix(&expected_tail))
     else {
         return Err(format!(
-            "{fname} is not named as {}'s Bevy archive",
+            "{fname} is not named as {}'s archive",
             platform.name
         ));
     };
     if version.is_empty() || version.contains('/') || version.contains('\\') {
         return Err(format!(
-            "{fname} is not named as {}'s Bevy archive",
+            "{fname} is not named as {}'s archive",
             platform.name
         ));
     }

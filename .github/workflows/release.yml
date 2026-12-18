@@ -1,8 +1,8 @@
-# Builds PSIV's release archives for Linux, Windows and macOS with
-# rust/psiv-release, checks what each holds and starts each one's game on its
-# own system, and publishes them as a GitHub release when a version tag (v1.0.0)
-# is pushed. A pull request that touches the packaging runs the same steps
-# without publishing. Actions are pinned to commits.
+# Builds PSIV's Bevy desktop release archives for Linux, Windows and macOS with
+# rust/psiv-release, checks what each holds, runs each platform's smoke checks,
+# and publishes them as a GitHub release when a version tag (v1.0.0) is pushed.
+# A pull request that touches the packaging runs the same steps without
+# publishing. Actions are pinned to commits.
 name: release
 on:
   push:
@@ -10,21 +10,17 @@ on:
   pull_request:
     paths:
       - ".github/workflows/release.yml"
-      - ".godot-version"
-      - "LICENSE"
-      - "docs/PLAYING.md"
-      - "godot/export_presets.cfg"
-      - "godot/field.tscn"
-      - "godot/project.godot"
-      - "godot/psiv.gdextension"
-      - "godot/psiv.gdextension.uid"
+      - "bevy/Cargo.toml"
+      - "bevy/Cargo.lock"
+      - "bevy/**"
+      - "packs/sandbox/**"
       - "oracle/fixtures/battle_animation_remainder.json"
       - "rust/Cargo.toml"
       - "rust/Cargo.lock"
+      - "rust/psiv-campaign/**"
       - "rust/psiv-core/**"
       - "rust/psiv-data/**"
       - "rust/psiv-frame/**"
-      - "rust/psiv-godot/**"
       - "rust/psiv-pack/**"
       - "rust/psiv-release/**"
       - "rust/psiv-runtime/**"
@@ -32,9 +28,9 @@ on:
       - "rust/psiv-sound/**"
       - "rust/psiv-testkit/**"
       - "rust-toolchain.toml"
+      - "LICENSE"
+      - "docs/PLAYING.md"
       - ".gitattributes"
-      - "tools/godot-downloads.json"
-      - "tools/godot.py"
   workflow_dispatch:
 concurrency:
   group: release-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
@@ -46,7 +42,7 @@ defaults:
     shell: bash
 jobs:
   build:
-    timeout-minutes: 45
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -62,7 +58,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Cache Cargo registry and release build
+      - name: Install Linux Bevy build dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev libudev-dev libx11-dev libxcursor-dev libxi-dev \
+            libxrandr-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config xvfb \
+            mesa-vulkan-drivers
+      - name: Cache Cargo registry, Bevy build and release tools
         if: github.ref_type != 'tag'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -70,12 +74,13 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
+            bevy/target
             rust/target
-          key: release-build-${{ matrix.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock', 'rust-toolchain.toml') }}
+          key: release-build-${{ matrix.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bevy/Cargo.lock', 'rust/Cargo.lock', 'rust-toolchain.toml') }}
       - name: Add both macOS targets
         if: matrix.platform == 'macos'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - name: Build the extension and psiv-pack
+      - name: Build the Bevy host and psiv-pack
         run: cargo run --locked -q --manifest-path rust/Cargo.toml -p psiv-release -- build --platform ${{ matrix.platform }} --out build/release/build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -84,9 +89,9 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  export:
+  notices:
     needs: build
-    timeout-minutes: 45
+    timeout-minutes: 30
     runs-on: ubuntu-22.04
     env:
       CARGO_INCREMENTAL: "0"
@@ -94,7 +99,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Restore Cargo registry and Linux build
+      - name: Restore Cargo registry and release tools
         if: github.ref_type != 'tag'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -102,44 +107,11 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
+            bevy/target
             rust/target
-          key: release-build-linux-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock', 'rust-toolchain.toml') }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: build-*
-          path: build/release/build
-      - name: Gather each platform's extension
-        run: |
-          mkdir -p build/release/libraries
-          cp build/release/build/build-linux/libpsiv_godot.so \
-             build/release/build/build-windows/psiv_godot.dll \
-             build/release/build/build-macos/libpsiv_godot.dylib build/release/libraries/
-          cp build/release/build/build-linux/*.debug \
-             build/release/build/build-linux/build-symbols.json build/release/libraries/
-      - name: Install the pinned Godot and its export templates
-        run: |
-          godot=$(cargo run --locked -q --manifest-path rust/Cargo.toml -p psiv-release -- install-godot --dir "$RUNNER_TEMP/godot" --cache "$RUNNER_TEMP/godot-downloads")
-          echo "PSIV_GODOT=$godot" >> "$GITHUB_ENV"
-      - name: Export every platform
-        run: >-
-          cargo run --locked -q --manifest-path rust/Cargo.toml -p psiv-release -- export --libraries build/release/libraries
-          --out build/release/export --failure-dir build/release/export-failure
-      - name: Upload export failure artifacts
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: export-failure
-          path: build/release/export-failure
-          retention-days: 7
-          if-no-files-found: ignore
+          key: release-build-linux-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bevy/Cargo.lock', 'rust/Cargo.lock', 'rust-toolchain.toml') }}
       - name: Write the third-party notices
-        run: cargo run --locked -q --manifest-path rust/Cargo.toml -p psiv-release -- notices --godot build/release/export/godot.json --out build/release/notices
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: export
-          path: build/release/export
-          retention-days: 1
-          if-no-files-found: error
+        run: cargo run --locked -q --manifest-path rust/Cargo.toml -p psiv-release -- notices --out build/release/notices
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: notices
@@ -148,8 +120,8 @@ jobs:
           if-no-files-found: error
 
   package:
-    needs: export
-    timeout-minutes: 20
+    needs: [build, notices]
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -164,7 +136,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Restore Cargo registry and platform build
+      - name: Install Linux Bevy runtime dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev libudev-dev libx11-dev libxcursor-dev libxi-dev \
+            libxrandr-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config xvfb \
+            mesa-vulkan-drivers
+      - name: Restore Cargo registry and release tools
         if: github.ref_type != 'tag'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -172,16 +152,13 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
+            bevy/target
             rust/target
-          key: release-build-${{ matrix.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock', 'rust-toolchain.toml') }}
+          key: release-build-${{ matrix.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bevy/Cargo.lock', 'rust/Cargo.lock', 'rust-toolchain.toml') }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build-${{ matrix.platform }}
           path: build/release/build
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: export
-          path: build/release/export
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: notices
@@ -190,12 +167,11 @@ jobs:
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then version=${GITHUB_REF_NAME#v}; else version=dev-${GITHUB_SHA::12}; fi
           archive=$(cargo run --locked -q --manifest-path rust/Cargo.toml -p psiv-release -- assemble --platform ${{ matrix.platform }} \
-            --export build/release/export/${{ matrix.platform }} --build build/release/build \
-            --notices build/release/notices --version "$version" --out build/release/archives)
+            --build build/release/build --notices build/release/notices --version "$version" --out build/release/archives)
           echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
       - name: Check what it holds
         run: cargo run --locked -q --manifest-path rust/Cargo.toml -p psiv-release -- check "$ARCHIVE" --platform ${{ matrix.platform }}
-      - name: Upload Linux debug symbols and export metadata
+      - name: Upload Linux debug symbols
         if: matrix.platform == 'linux'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -203,13 +179,23 @@ jobs:
           path: |
             build/release/build/*.debug
             build/release/build/build-symbols.json
-            build/release/export/export-metadata.json
           retention-days: 7
           if-no-files-found: error
       - name: Start its game as a first run
-        run: >-
-          cargo run --locked -q --manifest-path rust/Cargo.toml -p psiv-release -- smoke "$ARCHIVE" --platform ${{ matrix.platform }}
-          --symbols build/release/build --failure-dir build/release/smoke-failure
+        run: |
+          display=headless
+          if [ "${{ matrix.platform }}" = linux ]; then
+            display=xvfb
+            if [ -f /usr/share/vulkan/icd.d/lvp_icd.x86_64.json ]; then
+              export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+              export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+            else
+              echo "release: missing Lavapipe ICD /usr/share/vulkan/icd.d/lvp_icd.x86_64.json" >&2
+              exit 1
+            fi
+          fi
+          cargo run --locked -q --manifest-path rust/Cargo.toml -p psiv-release -- smoke "$ARCHIVE" --platform ${{ matrix.platform }} \
+            --symbols build/release/build --failure-dir build/release/smoke-failure --display "$display"
       - name: Upload smoke failure artifacts
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -227,7 +213,7 @@ jobs:
 
   publish:
     needs: package
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     timeout-minutes: 20
     runs-on: ubuntu-latest
     permissions:
@@ -256,12 +242,12 @@ jobs:
             exit 1
           fi
           {
-            printf '%s\n\n' '**Phantasy Star IV, rebuilt natively in Rust + Godot.** Playable from New Game to the Ending with no emulator required.'
+            printf '%s\n\n' '**Phantasy Star IV, rebuilt natively in Rust + Bevy.** Playable from New Game to the Ending with no emulator required.'
             printf '%s\n\n' "$generated"
             cat <<EOF
           ## Quick start
           1. Download and extract the archive for your OS below (**Linux & Steam Deck**, **Windows**, or **macOS**).
-          2. Launch \`psiv.x86_64\`, \`PSIV.exe\`, or \`PSIV.app\`.
+          2. Launch \`psiv\`, \`PSIV.exe\`, or \`PSIV.app\`.
           3. Choose (or drag and drop) your own copy of the **US Phantasy Star IV ROM** on the first-run setup screen — or click **Play Sandbox (No ROM)** to explore PSIV's original MIT starter pack immediately.
           4. Press **F1** anytime to open the **Options** menu (aspect/widescreen/CRT shaders, audio mix, Turbo, Battle RNG, input remapping).
 

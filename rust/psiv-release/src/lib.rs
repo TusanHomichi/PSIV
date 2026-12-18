@@ -1,17 +1,16 @@
 //! Build, package, notice generation, and smoke testing for PSIV releases.
 
 pub mod archive;
-pub mod assemble;
 pub mod bevy;
 pub mod build;
+// Kept while `psiv-check` validates `.godot-version` and `tools/godot-downloads.json`
+// until Godot is retired in Slice 12b.
 pub mod godot;
-pub mod linux_runtime;
 pub mod notices;
 pub mod prune;
-pub mod smoke;
 pub mod symbols;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::{self, Display, Write as _};
 use std::fs::File;
@@ -19,10 +18,10 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256, Sha512};
 
-/// Workspace package names shipped by a release.
-pub const EXTENSION_PACKAGE: &str = "psiv-godot";
+/// Workspace package name of the pack builder shipped by a release.
 pub const BUILDER_PACKAGE: &str = "psiv-pack";
 
 /// Archive paperwork mapped as `(archive_path, repo_relative_source)`.
@@ -35,33 +34,46 @@ pub const PAPERS: [(&str, &str); 2] = [
 pub const APP: &str = "PSIV.app";
 pub const APP_EXECUTABLE: &str = "PSIV.app/Contents/MacOS/PSIV";
 pub const APP_BUILDER_DIRECTORY: &str = "PSIV.app/Contents/MacOS";
-pub const APP_FILES: [&str; 7] = [
-    "PSIV.app/Contents/Info.plist",
-    "PSIV.app/Contents/PkgInfo",
-    "PSIV.app/Contents/Resources/PSIV.pck",
-    "PSIV.app/Contents/Resources/icon.icns",
-    "PSIV.app/Contents/Resources/PrivacyInfo.xcprivacy",
-    "PSIV.app/Contents/Frameworks/libpsiv_godot.dylib",
-    "PSIV.app/Contents/_CodeSignature/CodeResources",
-];
 
-/// Smoke-test log markers (`rust/psiv-godot/src/pack_setup.rs` / `psiv-pack`).
+/// Smoke-test log markers (`bevy/src/launcher.rs`, `rust/psiv-shell/src/pack_setup.rs`, `psiv-pack`).
 pub const SETUP_SHOWN: &str = "pack setup: no usable runtime pack at ";
 pub const BUILD_STARTED: &str = "pack setup: building ";
 pub const NOT_THE_ROM: &str = "is not the US retail ROM PSIV builds from";
-pub const LOGGED_ERROR: &str = "ERROR:";
 pub const NOT_THE_ROM_NAME: &str = "not the game (portabilité).md";
 
-pub const SMOKE_SETUP_FRAMES: &str = "120";
-pub const SMOKE_REFUSAL_FRAMES: &str = "300";
 pub const SMOKE_TIMEOUT_SECS: u64 = 180;
 pub const SMOKE_DISPLAYS: [&str; 2] = ["headless", "xvfb"];
-pub const SMOKE_RENDERING_DRIVERS: [&str; 2] = ["opengl3", "opengl3_es"];
 pub const XVFB_SERVER_ARGS: &str = "-screen 0 640x480x24 -nolisten tcp";
 
 pub const DOWNLOAD_TIMEOUT_SECS: u64 = 120;
 pub const GLIBC_MAX: (u32, u32) = (2, 41);
-pub const RECORDS_MARK: &str = "PSIV-GODOT-RECORDS ";
+
+/// Runtime environment keys recorded in smoke `failure.json` diagnostics.
+pub const DIAGNOSTIC_ENV_KEYS: [&str; 10] = [
+    "DISPLAY",
+    "LD_LIBRARY_PATH",
+    "LIBGL_DRIVERS_PATH",
+    "LIBGL_ALWAYS_SOFTWARE",
+    "VK_DRIVER_FILES",
+    "VK_ICD_FILENAMES",
+    "__GLX_VENDOR_LIBRARY_NAME",
+    "__EGL_VENDOR_LIBRARY_DIRS",
+    "__EGL_VENDOR_LIBRARY_FILENAMES",
+    "NIX_LD",
+];
+
+/// Safe loader and graphics driver env snapshot for smoke failure reports.
+#[must_use]
+pub fn diagnostic_runtime_env(env: &BTreeMap<String, String>) -> Value {
+    let mut map = Map::new();
+    for key in DIAGNOSTIC_ENV_KEYS {
+        let val = env
+            .get(key)
+            .map_or(Value::Null, |s| Value::String(s.clone()));
+        map.insert(key.to_owned(), val);
+    }
+    Value::Object(map)
+}
 
 /// Error returned by release commands when a step fails.
 #[derive(Debug, Clone)]
@@ -87,128 +99,6 @@ pub enum PlatformId {
     Linux,
     Windows,
     MacOs,
-}
-
-/// Static configuration for one release target platform.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Platform {
-    pub id: PlatformId,
-    pub name: &'static str,
-    pub targets: &'static [&'static str],
-    pub library: &'static str,
-    pub builder: &'static str,
-    pub preset: &'static str,
-    pub export: &'static str,
-    pub template: &'static str,
-    pub executable: &'static str,
-    pub arch: &'static str,
-    pub suffix: &'static str,
-    pub rustflags: &'static [&'static str],
-}
-
-pub const LINUX: Platform = Platform {
-    id: PlatformId::Linux,
-    name: "linux",
-    targets: &["x86_64-unknown-linux-gnu"],
-    library: "libpsiv_godot.so",
-    builder: "psiv-pack",
-    preset: "Linux",
-    export: "psiv.x86_64",
-    template: "linux_release.x86_64",
-    executable: "psiv.x86_64",
-    arch: "x86_64",
-    suffix: ".tar.gz",
-    rustflags: &["-C", "link-arg=-Wl,--build-id=sha1"],
-};
-
-pub const WINDOWS: Platform = Platform {
-    id: PlatformId::Windows,
-    name: "windows",
-    targets: &["x86_64-pc-windows-msvc"],
-    library: "psiv_godot.dll",
-    builder: "psiv-pack.exe",
-    preset: "Windows",
-    export: "PSIV.exe",
-    template: "windows_release_x86_64.exe",
-    executable: "PSIV.exe",
-    arch: "x86_64",
-    suffix: ".zip",
-    rustflags: &["-C", "target-feature=+crt-static"],
-};
-
-pub const MACOS: Platform = Platform {
-    id: PlatformId::MacOs,
-    name: "macos",
-    targets: &["aarch64-apple-darwin", "x86_64-apple-darwin"],
-    library: "libpsiv_godot.dylib",
-    builder: "psiv-pack",
-    preset: "macOS",
-    export: "PSIV.zip",
-    template: "macos.zip",
-    executable: APP_EXECUTABLE,
-    arch: "universal",
-    suffix: ".zip",
-    rustflags: &[],
-};
-
-pub const PLATFORMS: [Platform; 3] = [LINUX, WINDOWS, MACOS];
-
-/// Look up a release platform by CLI name (`linux`, `windows`, `macos`).
-pub fn platform_by_name(name: &str) -> Result<&'static Platform, ReleaseError> {
-    PLATFORMS
-        .iter()
-        .find(|p| p.name == name)
-        .ok_or_else(|| ReleaseError(format!("unknown platform: {name}")))
-}
-
-impl Platform {
-    /// Archive folder stem: `PSIV-<version>-<platform>-<arch>`.
-    #[must_use]
-    pub fn archive_name(&self, version: &str) -> String {
-        format!("PSIV-{version}-{}-{}", self.name, self.arch)
-    }
-
-    /// Relative file paths expected below the archive's root folder.
-    #[must_use]
-    pub fn files(&self) -> BTreeSet<String> {
-        let mut set = BTreeSet::new();
-        for (name, _) in PAPERS {
-            set.insert(name.to_owned());
-        }
-        for name in notices::FILES {
-            set.insert(name.to_owned());
-        }
-        if self.id == PlatformId::MacOs {
-            for name in APP_FILES {
-                set.insert((*name).to_owned());
-            }
-            set.insert(APP_EXECUTABLE.to_owned());
-            set.insert(format!("{APP_BUILDER_DIRECTORY}/{}", self.builder));
-        } else {
-            set.insert(self.executable.to_owned());
-            set.insert(self.library.to_owned());
-            set.insert(self.builder.to_owned());
-        }
-        set
-    }
-
-    /// Relative file paths inside the archive that must have executable permissions.
-    #[must_use]
-    pub fn programs(&self) -> BTreeSet<String> {
-        let mut set = BTreeSet::new();
-        match self.id {
-            PlatformId::Windows => {}
-            PlatformId::MacOs => {
-                set.insert(APP_EXECUTABLE.to_owned());
-                set.insert(format!("{APP_BUILDER_DIRECTORY}/{}", self.builder));
-            }
-            PlatformId::Linux => {
-                set.insert(self.executable.to_owned());
-                set.insert(self.builder.to_owned());
-            }
-        }
-        set
-    }
 }
 
 /// Command specification passed to [`Runner`] / [`CaptureRunner`].
@@ -477,12 +367,6 @@ pub fn is_executable(path: &Path) -> bool {
 #[must_use]
 pub const fn host_is_linux() -> bool {
     cfg!(target_os = "linux")
-}
-
-/// Path to `rust/psiv-release/godot_records.gd`.
-#[must_use]
-pub fn godot_records_script() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("godot_records.gd")
 }
 
 /// Check that Linux release flags keep `-Wl,--build-id=` and Cargo `[profile.release]` does not strip.

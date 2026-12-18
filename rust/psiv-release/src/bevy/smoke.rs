@@ -9,8 +9,7 @@ use serde::Serialize;
 use crate::{
     BUILD_STARTED, CaptureRunner, CmdOutput, CmdSpec, ExecError, NOT_THE_ROM, NOT_THE_ROM_NAME,
     PlatformId, ReleaseError, SETUP_SHOWN, SMOKE_DISPLAYS, SMOKE_TIMEOUT_SECS, XVFB_SERVER_ARGS,
-    archive, host_is_linux, json_pretty_line, linux_runtime, sha256_file,
-    smoke::{self},
+    archive, diagnostic_runtime_env, host_is_linux, json_pretty_line, sha256_file,
     symbols::{self, FAILURE_REPORT_FILE, SidecarEntry},
     system_run,
 };
@@ -23,7 +22,7 @@ use super::{
 pub const BEVY_SMOKE_SETUP_FRAMES: &str = "4";
 pub const BEVY_SMOKE_REFUSAL_FRAMES: &str = "20";
 
-/// Options controlling `bevy-smoke`'s display mode and failure retention.
+/// Options controlling `smoke`'s display mode and failure retention.
 #[derive(Debug, Clone)]
 pub struct BevySmokeOptions {
     pub failure_dir: Option<PathBuf>,
@@ -123,7 +122,7 @@ impl SmokeContext<'_> {
             Some(retained_root.join(rel).to_string_lossy().into_owned())
         };
         let runtime_env = if self.platform.id == PlatformId::Linux {
-            input.env.map(linux_runtime::diagnostic_runtime_env)
+            input.env.map(diagnostic_runtime_env)
         } else {
             None
         };
@@ -314,16 +313,37 @@ fn self_check_wanted(require_fallback: bool) -> Vec<&'static str> {
     wanted
 }
 
+fn has_xvfb_on_path(env: &BTreeMap<String, String>) -> bool {
+    let Some(path_var) = env.get("PATH") else {
+        return false;
+    };
+    std::env::split_paths(path_var).any(|dir| dir.join("xvfb-run").is_file())
+}
+
 fn isolate_env(
     home: &Path,
     saves: &Path,
     data: &Path,
-    platform: &BevyPlatform,
     current_env: &BTreeMap<String, String>,
-    is_linux: Option<bool>,
 ) -> BTreeMap<String, String> {
-    let linux_platform = (platform.id == PlatformId::Linux).then_some(&crate::LINUX);
-    let mut env = smoke::first_run_environment(home, saves, linux_platform, current_env, is_linux);
+    let mut env: BTreeMap<String, String> = current_env
+        .iter()
+        .filter(|(k, _)| !k.starts_with("PSIV_"))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    env.insert(
+        "XDG_DATA_HOME".to_owned(),
+        home.join("data").to_string_lossy().into_owned(),
+    );
+    env.insert(
+        "APPDATA".to_owned(),
+        home.join("AppData").to_string_lossy().into_owned(),
+    );
+    env.insert("HOME".to_owned(), home.to_string_lossy().into_owned());
+    env.insert(
+        "PSIV_SAVE_DIR".to_owned(),
+        saves.to_string_lossy().into_owned(),
+    );
     env.insert(
         "PSIV_DATA_DIR".to_owned(),
         data.to_string_lossy().into_owned(),
@@ -382,7 +402,7 @@ pub fn smoke_with(
         }
         let available = opts
             .has_xvfb
-            .unwrap_or_else(|| smoke::has_xvfb_on_path(&current_env));
+            .unwrap_or_else(|| has_xvfb_on_path(&current_env));
         if !available {
             return Err(ReleaseError(
                 "--display xvfb requires `xvfb-run` on PATH".to_owned(),
@@ -446,7 +466,7 @@ pub fn smoke_with(
     for dir in [&home, &saves, &data, &first_run_data] {
         fs::create_dir_all(dir)?;
     }
-    let env = isolate_env(&home, &saves, &data, platform, &current_env, opts.is_linux);
+    let env = isolate_env(&home, &saves, &data, &current_env);
     let mut shown = Vec::new();
 
     // 1. Bundled psiv-pack --help.
