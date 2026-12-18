@@ -478,3 +478,84 @@ fn apply_settings_updates_live_chip_mix_and_external_volumes() {
     check(world, music, 0.0, false);
     check(world, effect, 0.0, false);
 }
+
+#[test]
+fn ui_chimes_play_in_standby_respect_toggles_and_replace_prior_entities() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+    let settings = AudioSettings {
+        master_pct: 80,
+        fm_pct: 60,
+        psg_pct: 50,
+        ui_sfx_enabled: true,
+        mute_on_unfocus: true,
+        ..AudioSettings::default()
+    };
+    install_standby(&mut app, settings.clone(), true);
+    let win = app
+        .world_mut()
+        .spawn((
+            Window {
+                focused: true,
+                ..default()
+            },
+            PrimaryWindow,
+        ))
+        .id();
+
+    app.world_mut()
+        .resource_mut::<Output>()
+        .play_ui_chime(UiChime::Confirm);
+    app.world_mut().run_schedule(Update);
+    let first_confirm = app.world().resource::<Output>().ui_voices[UiChime::Confirm.index()]
+        .expect("confirm voice spawned without session");
+    let expected_confirm = f32::from(chime_gain_pct(UiChime::Confirm, &settings).unwrap()) / 100.0;
+    check(app.world(), first_confirm, expected_confirm, false);
+
+    // Chimes continue playing even while gameplay music is paused, and re-triggers replace prior entity.
+    app.world_mut().resource_mut::<Output>().paused = true;
+    app.world_mut()
+        .resource_mut::<Output>()
+        .play_ui_chime(UiChime::Confirm);
+    app.world_mut().run_schedule(Update);
+    let second_confirm = app.world().resource::<Output>().ui_voices[UiChime::Confirm.index()]
+        .expect("replacement confirm voice");
+    assert_ne!(first_confirm, second_confirm);
+    assert!(app.world().get_entity(first_confirm).is_err());
+    check(app.world(), second_confirm, expected_confirm, false);
+
+    // Disabling ui_sfx_enabled suppresses Confirm/Move/Cancel while still allowing FM/PSG previews.
+    let mut no_ui_sfx = settings.clone();
+    no_ui_sfx.ui_sfx_enabled = false;
+    {
+        let world = app.world_mut();
+        let mut out = world.resource_mut::<Output>();
+        out.apply_settings(no_ui_sfx.clone(), true);
+        out.play_ui_chime(UiChime::Move);
+        assert!(out.pending_ui.is_empty());
+        out.play_ui_chime(UiChime::FmPreview);
+        assert_eq!(out.pending_ui.len(), 1);
+    }
+    app.world_mut().run_schedule(Update);
+    let fm_entity = app.world().resource::<Output>().ui_voices[UiChime::FmPreview.index()]
+        .expect("FM preview plays with ui_sfx_enabled=false");
+    let expected_fm = f32::from(chime_gain_pct(UiChime::FmPreview, &no_ui_sfx).unwrap()) / 100.0;
+    check(app.world(), fm_entity, expected_fm, false);
+    assert!(players(app.world_mut()) <= 1 + UiChime::COUNT);
+
+    // Window unfocus mutes active UI chime volume cleanly.
+    app.world_mut()
+        .entity_mut(win)
+        .get_mut::<Window>()
+        .unwrap()
+        .focused = false;
+    app.world_mut().run_schedule(Update);
+    check(app.world(), fm_entity, 0.0, false);
+}
+
+#[test]
+fn probe_host_audio_succeeds_without_hardware_device() {
+    let (ok, detail) = probe_host_audio(&AudioSettings::default());
+    assert!(ok, "{detail}");
+    assert!(detail.contains("bevy_audio"), "{detail}");
+}

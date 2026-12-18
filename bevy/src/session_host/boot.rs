@@ -14,6 +14,7 @@ struct SessionBootParams<'a> {
     validated: Option<ValidatedPack>,
     save_store: Option<SaveStore>,
     slot: Option<usize>,
+    snapshot_sram: Option<&'a [u8]>,
     start_at_title: bool,
     enable_battles: bool,
     mount_battle_stage: bool,
@@ -67,7 +68,29 @@ impl PsivSessionResource {
             validated,
             save_store,
             slot: None,
+            snapshot_sram: None,
             start_at_title,
+            enable_battles: true,
+            mount_battle_stage: true,
+            stepper: None,
+        })
+    }
+
+    /// Rebuilds the desktop launcher session from an in-memory SRAM snapshot
+    /// during `--dev` hot reload while preserving the active party and field/camp state.
+    pub(crate) fn load_desktop_overlay_from_snapshot(
+        pack: PackOverlay,
+        validated: Option<ValidatedPack>,
+        save_store: Option<SaveStore>,
+        snapshot_sram: &[u8],
+    ) -> Result<Self, String> {
+        Self::load_shared(SessionBootParams {
+            pack,
+            validated,
+            save_store,
+            slot: None,
+            snapshot_sram: Some(snapshot_sram),
+            start_at_title: false,
             enable_battles: true,
             mount_battle_stage: true,
             stepper: None,
@@ -100,6 +123,7 @@ impl PsivSessionResource {
             validated,
             save_store,
             slot,
+            snapshot_sram: None,
             start_at_title: config.start_at_title,
             enable_battles: config.enable_battles,
             mount_battle_stage: config.mount_battle_stage,
@@ -113,6 +137,7 @@ impl PsivSessionResource {
             validated,
             save_store,
             slot,
+            snapshot_sram,
             start_at_title,
             enable_battles,
             mount_battle_stage,
@@ -152,7 +177,11 @@ impl PsivSessionResource {
             start =
                 start.with_scene_dialogue_autoclose(stepper.selectors().scene_dialogue_autoclose());
         }
-        let session = Box::new(if let Some(slot) = slot {
+        let session = Box::new(if let Some(bytes) = snapshot_sram {
+            start
+                .from_slot_bytes(bytes, 0)
+                .map_err(|err| format!("could not preserve live state: {err}"))?
+        } else if let Some(slot) = slot {
             start.continue_slot(slot)?
         } else if start_at_title {
             start.power_on()?

@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use bevy::audio::Decodable;
 use bevy::prelude::*;
 use kit_audio::{DecodedPcm, ExternalMusicSource, PcmSampleSource, Source, StereoStream};
+use psiv_shell::sfx::{UI_CHIME_SAMPLE_RATE, UiChime, render_chime_pcm_f32};
 use psiv_sound::playback::{Channel, ChipOutput, ExternalAudio};
 use psiv_sound::{AudioMix, SAMPLE_RATE, SoundBank, SoundMachine, StereoFrame};
 
@@ -122,6 +123,27 @@ impl EffectCache {
     #[cfg(test)]
     fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+}
+
+#[derive(Default)]
+pub(super) struct UiChimeBank {
+    clips: [Option<Arc<DecodedPcm>>; UiChime::COUNT],
+}
+
+impl UiChimeBank {
+    pub(super) fn clip(
+        &mut self,
+        chime: UiChime,
+    ) -> Result<Arc<DecodedPcm>, kit_audio::AudioError> {
+        let slot = &mut self.clips[chime.index()];
+        if let Some(cached) = slot {
+            return Ok(Arc::clone(cached));
+        }
+        let samples = render_chime_pcm_f32(chime, UI_CHIME_SAMPLE_RATE);
+        let pcm = Arc::new(DecodedPcm::new(1, UI_CHIME_SAMPLE_RATE, samples)?);
+        *slot = Some(Arc::clone(&pcm));
+        Ok(pcm)
     }
 }
 

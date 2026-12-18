@@ -6,6 +6,7 @@
 //! without coupling UI state to an engine.
 
 pub mod backdrop;
+pub mod hot_reload;
 pub mod install;
 pub mod mod_boot;
 pub mod mod_ui;
@@ -17,6 +18,10 @@ pub mod pack_setup_scan;
 pub mod pause_model;
 pub mod presentation;
 pub mod save_dir;
+pub mod self_check;
 pub mod settings_store;
+pub mod sfx;
+pub mod shell_hud;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+pub mod toast;

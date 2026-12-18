@@ -15,6 +15,7 @@ use bevy::window::{CursorMoved, Monitor, PrimaryWindow};
 use kit_bevy_host::DisplayOutputTarget;
 use psiv_data::settings::PlayerSettings;
 use psiv_shell::pause_model::{PauseItem, PauseMenuState, PauseView};
+use psiv_shell::sfx::UiChime;
 
 use self::view::{sync_pause_drawer_system, sync_pause_fade_system};
 use super::font::ShellFont;
@@ -27,6 +28,7 @@ use super::nav::{
 };
 use super::options::{OptionsInputQueries, OptionsState, handle_open_options_input};
 use super::theme::{OverlayBounds, PanelTransition, SCRIM_DRAWER, pause_drawer_scale};
+use super::toast::{ToastState, ToastTone};
 use super::widgets::{drawer_panel_node, scrim_node};
 use crate::keymap::InputBindings;
 use crate::session_host::{HostUpdateSet, PsivSessionResource};
@@ -110,6 +112,9 @@ pub struct ShellState {
     close_grace_frames: u8,
     status_notice: Option<String>,
     pending_quit: bool,
+    pending_screenshot: Option<u8>,
+    pending_chime: Option<UiChime>,
+    pending_toast: Option<(ToastTone, String, String)>,
     options_axis_was_active: bool,
     drawer_rendered_frames: u64,
     legend_scroll_y: f32,
@@ -130,6 +135,9 @@ impl ShellState {
             close_grace_frames: 0,
             status_notice: None,
             pending_quit: false,
+            pending_screenshot: None,
+            pending_chime: None,
+            pending_toast: None,
             options_axis_was_active: false,
             drawer_rendered_frames: 0,
             legend_scroll_y: 0.0,
@@ -256,6 +264,11 @@ impl ShellState {
     /// Consumes and returns any pending Quit-to-Desktop request from the Pause menu.
     pub fn take_pending_quit(&mut self) -> bool {
         std::mem::take(&mut self.pending_quit)
+    }
+
+    /// Consumes and returns any deferred screenshot capture request from Pause.
+    pub fn take_pending_screenshot(&mut self) -> Option<u8> {
+        self.pending_screenshot.take()
     }
 
     /// Records one presented frame while the Pause drawer is visible.
@@ -455,6 +468,8 @@ pub fn install_shell(
         mod_title_state.unwrap_or_else(ModsState::default_title_state),
         initial_overlay == ShellInitialOverlay::Mods,
     );
+    super::hud::install_corner_hud_ui(app, ui_cam, &settings);
+    super::toast::install_toast_ui(app, ui_cam, &settings);
 
     app.add_systems(
         PreUpdate,
@@ -593,8 +608,12 @@ fn activate_pause_item(
 ) {
     let instant = shell.settings.graphics.reduce_flashes;
     match item {
-        PauseItem::Resume => shell.close_pause(instant),
+        PauseItem::Resume => {
+            shell.pending_chime = Some(UiChime::Cancel);
+            shell.close_pause(instant);
+        }
         PauseItem::Options => {
+            shell.pending_chime = Some(UiChime::Confirm);
             open_options_overlay(
                 shell,
                 targets.options,
@@ -603,25 +622,28 @@ fn activate_pause_item(
             );
         }
         PauseItem::Mods => {
+            shell.pending_chime = Some(UiChime::Confirm);
             open_mods_overlay(shell, targets.mods, targets.viewport);
         }
         PauseItem::ControlsLegend => {
+            shell.pending_chime = Some(UiChime::Confirm);
             shell.pause.enter_legend();
             shell.legend_scroll_y = 0.0;
             shell.status_notice = None;
             shell.dirty_layout = true;
         }
         PauseItem::Screenshot => {
-            shell.status_notice =
-                Some("F12 screenshots unlock in a later Bevy shell milestone.".to_owned());
-            shell.dirty_focus = true;
+            shell.close_pause(true);
+            shell.pending_screenshot = Some(2);
         }
         PauseItem::ReturnToTitle => {
+            shell.pending_chime = Some(UiChime::Confirm);
             shell.pause.enter_confirm_title();
             shell.status_notice = None;
             shell.dirty_layout = true;
         }
         PauseItem::Quit => {
+            shell.pending_chime = Some(UiChime::Confirm);
             shell.pending_quit = true;
         }
     }
@@ -634,12 +656,18 @@ fn activate_confirm_choice(
 ) {
     let instant = shell.settings.graphics.reduce_flashes;
     if choice == 0 {
+        shell.pending_chime = Some(UiChime::Cancel);
         shell.pause.back_to_menu();
         shell.status_notice = None;
         shell.dirty_layout = true;
     } else {
-        if let Some(session) = session {
-            session.return_to_title();
+        shell.pending_chime = Some(UiChime::Confirm);
+        if session.is_some_and(PsivSessionResource::return_to_title) {
+            shell.pending_toast = Some((
+                ToastTone::Info,
+                "Returned to Title".to_owned(),
+                "Title screen restored.".to_owned(),
+            ));
         }
         shell.close_pause(instant);
     }
@@ -695,6 +723,7 @@ fn handle_open_pause_input(
     }
 
     if cancel {
+        shell.pending_chime = Some(UiChime::Cancel);
         if shell.pause.view == PauseView::Menu {
             shell.close_pause(instant);
         } else {
@@ -729,6 +758,7 @@ fn handle_open_pause_input(
             }
             let delta = move_delta(&common.keys, &common.gamepads);
             if shell.pause.move_selection(delta) {
+                shell.pending_chime = Some(UiChime::Move);
                 shell.status_notice = None;
                 shell.dirty_focus = true;
             }
@@ -738,7 +768,8 @@ fn handle_open_pause_input(
             }
         }
         PauseView::ControlsLegend => {
-            if left_clicked && ui.back_buttons.iter().any(|c| c.cursor_over()) {
+            if (left_clicked && ui.back_buttons.iter().any(|c| c.cursor_over())) || confirm {
+                shell.pending_chime = Some(UiChime::Cancel);
                 shell.pause.back_to_menu();
                 shell.status_notice = None;
                 shell.dirty_layout = true;
@@ -748,11 +779,6 @@ fn handle_open_pause_input(
             let scroll_delta = (delta as f32 * LEGEND_SCROLL_STEP_PX) + wheel_scroll_y;
             if scroll_delta.abs() > f32::EPSILON {
                 shell.legend_scroll_y = (shell.legend_scroll_y + scroll_delta).max(0.0);
-            }
-            if confirm {
-                shell.pause.back_to_menu();
-                shell.status_notice = None;
-                shell.dirty_layout = true;
             }
         }
         PauseView::ConfirmReturnToTitle => {
@@ -778,6 +804,7 @@ fn handle_open_pause_input(
                 false
             };
             if moved {
+                shell.pending_chime = Some(UiChime::Move);
                 shell.dirty_focus = true;
             }
             if confirm {
@@ -802,11 +829,41 @@ struct ShellInputContext<'w, 's> {
     session: Option<ResMut<'w, PsivSessionResource>>,
     settings_state: Option<ResMut<'w, SettingsState>>,
     bindings: Option<Res<'w, InputBindings>>,
+    audio: Option<ResMut<'w, crate::audio::Output>>,
+    toast: Option<ResMut<'w, ToastState>>,
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     monitors: Query<'w, 's, (), With<Monitor>>,
 }
 
 fn shell_input_system(mut common: ShellInputCommon<'_, '_>, mut ctx: ShellInputContext<'_, '_>) {
+    shell_input_inner(&mut common, &mut ctx);
+    let ui_scale_pct = ctx.shell.settings.graphics.ui_scale_pct;
+    if let Some(toast) = ctx.toast.as_deref_mut() {
+        toast.set_ui_scale_pct(ui_scale_pct);
+        for req in [
+            ctx.options.take_pending_toast(),
+            ctx.shell.pending_toast.take(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            toast.push(req.0, &req.1, &req.2);
+        }
+    } else {
+        ctx.options.take_pending_toast();
+        ctx.shell.pending_toast = None;
+    }
+    if let Some(chime) = ctx
+        .options
+        .take_pending_chime()
+        .or_else(|| ctx.shell.pending_chime.take())
+        && let Some(audio) = ctx.audio.as_deref_mut()
+    {
+        audio.play_ui_chime(chime);
+    }
+}
+
+fn shell_input_inner(common: &mut ShellInputCommon<'_, '_>, ctx: &mut ShellInputContext<'_, '_>) {
     let viewport = ctx
         .windows
         .single()
@@ -822,13 +879,13 @@ fn shell_input_system(mut common: ShellInputCommon<'_, '_>, mut ctx: ShellInputC
     match ctx.shell.nav.top() {
         Some(ShellOverlay::Mods) => {
             ctx.shell.close_grace_frames = 2;
-            handle_open_mods_input(&mut common, &ctx.mods_ui, &mut ctx.shell, &mut ctx.mods);
+            handle_open_mods_input(common, &ctx.mods_ui, &mut ctx.shell, &mut ctx.mods);
             return;
         }
         Some(ShellOverlay::Options) => {
             ctx.shell.close_grace_frames = 2;
             handle_open_options_input(
-                &mut common,
+                common,
                 &ctx.options_ui,
                 &mut ctx.shell,
                 &mut ctx.options,
@@ -858,7 +915,7 @@ fn shell_input_system(mut common: ShellInputCommon<'_, '_>, mut ctx: ShellInputC
                 viewport,
             };
             handle_open_pause_input(
-                &mut common,
+                common,
                 &ctx.pause_ui,
                 &mut ctx.shell,
                 &mut targets,
@@ -891,7 +948,7 @@ fn shell_input_system(mut common: ShellInputCommon<'_, '_>, mut ctx: ShellInputC
         .and_then(|s| s.session().title())
         .map(|t| t.phase);
     if handle_title_mods_hud_input(
-        &mut common,
+        common,
         &ctx.mods_ui,
         &mut ctx.shell,
         &mut ctx.mods,
@@ -927,6 +984,7 @@ fn shell_input_system(mut common: ShellInputCommon<'_, '_>, mut ctx: ShellInputC
             .as_deref()
             .is_some_and(|s| s.session().title().is_some());
         let instant = ctx.shell.settings.graphics.reduce_flashes;
+        ctx.shell.pending_chime = Some(UiChime::Confirm);
         ctx.shell.open_pause(on_title, instant);
     }
 }

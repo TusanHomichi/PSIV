@@ -4,6 +4,7 @@ use bevy::prelude::*;
 use psiv_data::settings::JoyAxisBinding;
 use psiv_shell::options_model::OptionsTab;
 use psiv_shell::options_rebind::{CapturedInput, apply_rebind_with_swap, stick_magnitude};
+use psiv_shell::sfx::UiChime;
 
 use super::input::commit_settings;
 use super::{OptionsState, StatusTone};
@@ -137,6 +138,7 @@ pub(super) fn handle_listening_rebind(
         options.rebind_axis_latched = [false; 12];
         options.rebind_cooldown_s = 0.15;
         options.set_status(StatusTone::Info, "Rebind cancelled.");
+        options.queue_chime(UiChime::Cancel);
         options.dirty_values = true;
         return;
     }
@@ -174,6 +176,7 @@ pub(super) fn handle_listening_rebind(
         options.dirty_values = true;
         if commit_settings(shell, options, settings_state, updated) {
             options.set_status(StatusTone::Info, outcome.status_text);
+            options.queue_chime(UiChime::Confirm);
         }
         return;
     }
@@ -195,6 +198,7 @@ pub(super) fn handle_listening_rebind(
         options.rebind_axis_latched = [false; 12];
         options.rebind_cooldown_s = 0.15;
         options.set_status(StatusTone::Error, "Rebind timed out.");
+        options.queue_chime(UiChime::Cancel);
         options.dirty_values = true;
     } else if let Some(prompt) = updated_prompt {
         options.set_status(StatusTone::Prompt, prompt);

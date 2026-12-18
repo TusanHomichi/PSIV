@@ -5,15 +5,20 @@ mod source;
 #[cfg(test)]
 mod tests;
 
+use std::collections::VecDeque;
+use std::sync::Arc;
+
 use bevy::audio::{AddAudioSource, AudioSinkPlayback, Volume};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use kit_audio::DecodedPcm;
 use psiv_data::{AudioSettings, PackOverlay, SoundFiles};
 use psiv_frame::presenter::{AudioAction, HostAudio};
+use psiv_shell::sfx::{UiChime, chime_gain_pct};
 use psiv_sound::playback::{Channel, CueRouter, OutputLevels};
 use psiv_sound::{SoundBank, SoundMachine};
 
-use self::source::{Change, Chip, Clip, External};
+use self::source::{Change, Chip, Clip, External, UiChimeBank};
 use crate::session_host::{HostUpdateSet, PsivSessionResource, step_session_system};
 
 #[derive(Resource)]
@@ -21,6 +26,9 @@ pub(crate) struct Output {
     chip: Chip,
     external: External,
     router: CueRouter,
+    ui_chimes: UiChimeBank,
+    ui_voices: [Option<Entity>; UiChime::COUNT],
+    pending_ui: VecDeque<(UiChime, Arc<DecodedPcm>)>,
     settings: AudioSettings,
     levels: OutputLevels,
     paused: bool,
@@ -37,6 +45,9 @@ impl Output {
             chip: Chip::new(machine),
             external: External::default(),
             router: CueRouter::new(files),
+            ui_chimes: UiChimeBank::default(),
+            ui_voices: [None; UiChime::COUNT],
+            pending_ui: VecDeque::new(),
             settings,
             levels,
             paused: false,
@@ -116,6 +127,16 @@ impl Output {
         let initial_events = state.enable_audio_queue();
         self.dispatch(tick, &initial_events, state.pack());
     }
+
+    pub(crate) fn play_ui_chime(&mut self, chime: UiChime) {
+        if self.levels.chip.muted || chime_gain_pct(chime, &self.settings).is_none() {
+            return;
+        }
+        match self.ui_chimes.clip(chime) {
+            Ok(pcm) => self.pending_ui.push_back((chime, pcm)),
+            Err(err) => eprintln!("ui chime render failed ({chime:?}): {err}"),
+        }
+    }
 }
 
 fn sound_bank(files: &SoundFiles) -> Result<SoundBank, String> {
@@ -131,6 +152,7 @@ pub(crate) fn build_sound_bank(files: &SoundFiles) -> Result<SoundBank, String> 
 enum Voice {
     Chip,
     File(Channel),
+    Ui(UiChime),
 }
 
 /// Checks the mounted pack's sound bank without touching any audio device.
@@ -165,9 +187,56 @@ fn register_output_systems(app: &mut App, output: Output, register_audio_sources
             Update,
             (update_players, sync_controls)
                 .chain()
-                .after(HostUpdateSet::SyncSettings)
-                .run_if(resource_exists::<PsivSessionResource>),
+                .after(HostUpdateSet::SyncSettings),
         );
+}
+
+/// Probes host audio synthesis + Bevy `AudioPlugin` / standby mixer initialization
+/// safely on desktop or headless `--self-check` environments.
+#[must_use]
+pub fn probe_host_audio(audio_settings: &AudioSettings) -> (bool, String) {
+    let mut chimes = UiChimeBank::default();
+    for chime in [
+        UiChime::Move,
+        UiChime::Confirm,
+        UiChime::Cancel,
+        UiChime::FmPreview,
+        UiChime::PsgPreview,
+    ] {
+        if let Err(err) = chimes.clip(chime) {
+            return (false, format!("ui chime synthesis failed: {err}"));
+        }
+    }
+
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        AssetPlugin::default(),
+        bevy::audio::AudioPlugin::default(),
+    ));
+    install_standby(&mut app, audio_settings.clone(), true);
+    if let Some(mut output) = app.world_mut().get_resource_mut::<Output>() {
+        output.play_ui_chime(UiChime::Confirm);
+    } else {
+        return (
+            false,
+            "standby audio Output resource missing after install".to_owned(),
+        );
+    }
+    app.update();
+    if app.world().get_resource::<Output>().is_none() {
+        return (
+            false,
+            "audio Output resource missing after update".to_owned(),
+        );
+    }
+    (
+        true,
+        format!(
+            "engine=bevy_audio mix_rate={}Hz voices=chip,file,ui",
+            psiv_sound::SAMPLE_RATE
+        ),
+    )
 }
 
 pub(crate) fn install(app: &mut App, audio_settings: AudioSettings) -> Result<(), String> {
@@ -211,6 +280,13 @@ fn install_inner(
 }
 
 #[cfg(test)]
+impl Output {
+    pub(crate) fn active_ui_voices(&self) -> usize {
+        self.ui_voices.iter().filter(|v| v.is_some()).count()
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn installed_settings(app: &App) -> Option<&AudioSettings> {
     app.world()
         .get_resource::<Output>()
@@ -223,12 +299,14 @@ fn dispatch_tick(mut state: ResMut<PsivSessionResource>, mut output: ResMut<Outp
 
 fn update_players(
     mut commands: Commands,
-    mut state: ResMut<PsivSessionResource>,
+    mut state: Option<ResMut<PsivSessionResource>>,
     mut output: ResMut<Output>,
     mut clips: ResMut<Assets<Clip>>,
     window: Query<&Window, With<PrimaryWindow>>,
 ) {
-    output.observe_pending(&mut state);
+    if let Some(ref mut state) = state {
+        output.observe_pending(state);
+    }
     if let Ok(window) = window.single() {
         output.focus(window.focused);
     }
@@ -254,6 +332,21 @@ fn update_players(
             player.entity = Some(entity);
         }
     }
+    while let Some((chime, pcm)) = output.pending_ui.pop_front() {
+        if let Some(previous) = output.ui_voices[chime.index()].take()
+            && let Ok(mut ec) = commands.get_entity(previous)
+        {
+            ec.despawn();
+        }
+        let entity = commands
+            .spawn((
+                Voice::Ui(chime),
+                AudioPlayer(clips.add(Clip::Effect(pcm))),
+                PlaybackSettings::DESPAWN,
+            ))
+            .id();
+        output.ui_voices[chime.index()] = Some(entity);
+    }
 }
 
 fn sync_controls(
@@ -264,12 +357,13 @@ fn sync_controls(
         let gain = match voice {
             // The chip applies its own master, FM and PSG mix.
             Voice::Chip => 100,
-            Voice::File(_) if output.levels.chip.muted => 0,
+            Voice::File(_) | Voice::Ui(_) if output.levels.chip.muted => 0,
             Voice::File(Channel::Music) => output.levels.music_pct,
             Voice::File(Channel::Effect) => output.levels.effect_pct,
+            Voice::Ui(chime) => chime_gain_pct(chime, &output.settings).unwrap_or(0),
         };
         let volume = Volume::Linear(f32::from(gain) / 100.0);
-        let paused = output.paused && !matches!(voice, Voice::File(Channel::Effect));
+        let paused = output.paused && !matches!(voice, Voice::File(Channel::Effect) | Voice::Ui(_));
         // PlaybackSettings applies only when Bevy constructs the sink. Keep
         // existing players and players awaiting their first device in sync.
         if settings.volume != volume || settings.paused != paused {

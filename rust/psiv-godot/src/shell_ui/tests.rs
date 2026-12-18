@@ -5,7 +5,6 @@ use psiv_data::settings::ControllerGlyphs;
 
 use super::anim::{CLOSE_DURATION_SECS, OPEN_DURATION_SECS, PanelTransition, SLIDE_OFFSET_PX};
 use super::theme::{OverlayBounds, drawer_width_px, scaled_font, ui_scale_factor};
-use super::toast::{ToastQueue, ToastTone};
 use super::widgets::{
     PromptAction, joy_button_prompt_action, prompt_joy_button, prompt_keycap, slider_fill_ratio,
 };
@@ -144,28 +143,13 @@ fn prompt_keycaps_cover_every_glyph_family_and_action() {
 }
 
 #[test]
-fn slider_fill_ratio_and_toast_queue_respect_bounds_and_fifo_stack() {
+fn slider_fill_ratio_respects_bounds() {
     assert_eq!(slider_fill_ratio(0, 0, 100), 0.0);
     assert_eq!(slider_fill_ratio(50, 0, 100), 0.5);
     assert_eq!(slider_fill_ratio(100, 0, 100), 1.0);
     assert_eq!(slider_fill_ratio(5, 5, 60), 0.0);
     assert_eq!(slider_fill_ratio(60, 5, 60), 1.0);
     assert_eq!(slider_fill_ratio(10, 10, 10), 0.0);
-
-    let mut q = ToastQueue::default();
-    q.push(ToastTone::Info, "1", "");
-    q.push(ToastTone::Success, "2", "");
-    q.push(ToastTone::Warning, "3", "");
-    q.push(ToastTone::Info, "4", "");
-    assert_eq!(q.entries().len(), 3);
-    assert_eq!(q.entries()[0].title, "2");
-    assert_eq!(q.entries()[2].title, "4");
-
-    assert!(!q.tick(1.0));
-    assert!(q.tick(1.7)); // enters fade window
-    assert!(q.entries()[0].alpha() < 1.0);
-    assert!(q.tick(0.3));
-    assert!(q.entries().is_empty());
 }
 
 #[test]

@@ -12,7 +12,6 @@ crate-type = ["cdylib"]
 
 [dependencies]
 kit-pack.workspace = true
-kit-watch.workspace = true
 psiv-core.workspace = true
 psiv-data.workspace = true
 psiv-frame.workspace = true
@@ -24,7 +23,6 @@ godot = { version = "0.5", features = ["api-4-7"] }
 serde.workspace = true
 serde_json.workspace = true
 memory-stats = "1.2"
-notify.workspace = true
 
 [dev-dependencies]
 psiv-shell = { workspace = true, features = ["test-support"] }

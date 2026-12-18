@@ -885,6 +885,11 @@ fn build_windowed_session(config: &WindowedConfig) -> Result<BuiltWindowedSessio
         config.initial_overlay,
         Some(mod_title_state),
     );
+    crate::shell::install_screenshot_capture(
+        &mut app,
+        paths.scratch_dir().join("screenshots"),
+        false,
+    );
     if interactive {
         crate::audio::install(&mut app, effective.audio.clone())?;
     } else {
