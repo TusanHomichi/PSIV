@@ -153,10 +153,27 @@ fn execute_mod_reload(targets: &mut ReloadTargets<'_>, request: ModsRequest) -> 
 
     let new_bank = crate::audio::build_sound_bank(new_session.session().runtime().data().sound())?;
 
-    if let ModsRequest::Save(entries) = request {
-        settings_state.replace_mods(entries)?;
-    }
-    let (save_dir, save_notice) = ctx.paths.prepare_save_dir_for_overlay(new_session.pack())?;
+    let previous_mods = settings_state.mods().clone();
+    let saved_mods = if let ModsRequest::Save(entries) = request {
+        if let Err(err) = settings_state.replace_mods(entries) {
+            settings_state.edit_mods(previous_mods);
+            return Err(err);
+        }
+        true
+    } else {
+        false
+    };
+    let (save_dir, save_notice) = match ctx.paths.prepare_save_dir_for_overlay(new_session.pack()) {
+        Ok(prepared) => prepared,
+        Err(err) => {
+            if saved_mods && let Err(rollback_err) = settings_state.replace_mods(previous_mods) {
+                return Err(format!(
+                    "{err} (settings rollback also failed: {rollback_err})"
+                ));
+            }
+            return Err(err);
+        }
+    };
 
     // Commit validated state only after all pre-flight builds and persistence succeed.
     *session = new_session;
@@ -185,7 +202,7 @@ fn execute_mod_reload(targets: &mut ReloadTargets<'_>, request: ModsRequest) -> 
     .with_saves(Some(save_dir), save_notice);
     let instant = settings_state.settings().graphics.reduce_flashes;
     mods.apply_reloaded_state(new_title_state, instant);
-    shell.close_all_for_reload(instant);
+    shell.close_all_for_reload();
     Ok(())
 }
 
@@ -211,25 +228,31 @@ mod tests {
     use super::*;
 
     use std::fs;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::time::Duration;
 
+    use bevy::ecs::system::SystemState;
     use bevy::input::InputPlugin;
     use bevy::time::{TimePlugin, TimeUpdateStrategy};
     use bevy::window::WindowResolution;
     use kit_bevy_host::{AdapterPolicy, DEFAULT_FIXED_HZ, KeyboardEdgeFeeder};
-    use psiv_data::mods::ModProfile;
+    use psiv_data::ModSettings;
+    use psiv_data::mods::{ModCatalog, ModProfile, SavePlacement, Selection};
+    use psiv_shell::mod_ui::{ModRowStatus, PackId};
+    use psiv_shell::pause_model::PauseItem;
     use psiv_shell::save_dir::SaveProfileNotice;
     use serde_json::json;
 
     use crate::controls::default_sandbox_pack;
     use crate::session_host::{DisplayPath, build_display_app, install_session_schedules};
-    use crate::shell::{ModsStatusText, ShellInitialOverlay};
+    use crate::shell::{
+        ModsOverlayRoot, ModsStatusText, PauseDrawerRoot, ShellInitialOverlay, StatusTone,
+    };
     use crate::windowed::mods::PreparedWindowMods;
     use crate::windowed::settings::{SettingsModPolicy, SettingsState};
     use crate::windowed::{WindowMods, install_window_policies, preview_default_settings};
 
-    fn unique_temp(label: &str) -> std::path::PathBuf {
+    fn unique_temp(label: &str) -> PathBuf {
         fs::canonicalize(std::env::temp_dir())
             .unwrap()
             .join(format!(
@@ -261,10 +284,23 @@ mod tests {
         .unwrap();
     }
 
-    #[test]
-    fn live_mod_reload_persists_settings_swaps_session_updates_profile_notice_and_rolls_back_on_error()
-     {
-        let root = unique_temp("live");
+    struct ReloadHarness {
+        app: App,
+        feeder: KeyboardEdgeFeeder,
+        root: PathBuf,
+        pack: PathBuf,
+        mods_dir: PathBuf,
+        settings_path: PathBuf,
+        outcome: Arc<Mutex<WindowedOutcome>>,
+    }
+
+    fn setup_reload_harness(
+        label: &str,
+        with_broken: bool,
+        reduce_flashes: bool,
+        initial_overlay: ShellInitialOverlay,
+    ) -> ReloadHarness {
+        let root = unique_temp(label);
         fs::create_dir_all(&root).unwrap();
         let pack = default_sandbox_pack();
         let mods_dir = root.join("mods");
@@ -287,14 +323,21 @@ mod tests {
         )
         .unwrap();
 
-        let broken = mods_dir.join("broken");
-        write_overlay(&broken, "broken", &json!({}));
-        fs::create_dir_all(broken.join("scenes")).unwrap();
-        fs::write(
-            broken.join("scenes/bad.script"),
-            b"scene 0x0001\nname \"bad\"\ntarget_map 0x010\nset_npc_dialogue 99 0\nend\n",
-        )
-        .unwrap();
+        let mut entries = vec![
+            json!({ "id": "alpha", "enabled": true }),
+            json!({ "id": "beta", "enabled": false }),
+        ];
+        if with_broken {
+            let broken = mods_dir.join("broken");
+            write_overlay(&broken, "broken", &json!({}));
+            fs::create_dir_all(broken.join("scenes")).unwrap();
+            fs::write(
+                broken.join("scenes/bad.script"),
+                b"scene 0x0001\nname \"bad\"\ntarget_map 0x010\nset_npc_dialogue 99 0\nend\n",
+            )
+            .unwrap();
+            entries.push(json!({ "id": "broken", "enabled": false }));
+        }
 
         let settings_path = root.join("settings.json");
         fs::write(
@@ -303,13 +346,13 @@ mod tests {
                 "format_version": 3,
                 "mods": {
                     "root": null,
-                    "entries": [
-                        { "id": "alpha", "enabled": true },
-                        { "id": "beta", "enabled": false },
-                        { "id": "broken", "enabled": false }
-                    ]
+                    "entries": entries
                 },
-                "game": {}
+                "game": {
+                    "graphics": {
+                        "reduce_flashes": reduce_flashes
+                    }
+                }
             }))
             .unwrap(),
         )
@@ -371,12 +414,7 @@ mod tests {
         .with_saves(Some(paths.save_dir().to_path_buf()), None);
         install_window_policies(&mut app, settings_state, None);
         crate::audio::install_headless(&mut app, preview_default_settings().audio).unwrap();
-        crate::shell::install_shell(
-            &mut app,
-            effective,
-            ShellInitialOverlay::Mods,
-            Some(title_state),
-        );
+        crate::shell::install_shell(&mut app, effective, initial_overlay, Some(title_state));
         let outcome = Arc::new(Mutex::new(WindowedOutcome {
             active_mods: resolved.active_mod_ids,
             save_dir: Some(paths.save_dir().to_path_buf()),
@@ -404,35 +442,62 @@ mod tests {
             ),
         );
 
-        let mut feeder = KeyboardEdgeFeeder::new();
+        let feeder = KeyboardEdgeFeeder::new();
         app.update();
+        ReloadHarness {
+            app,
+            feeder,
+            root,
+            pack,
+            mods_dir,
+            settings_path,
+            outcome,
+        }
+    }
 
-        // Confirm initial loaded mod `alpha` active.
-        assert_eq!(
-            app.world()
-                .resource::<PsivSessionResource>()
-                .pack()
-                .active_packs()
-                .iter()
-                .map(|p| p.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["alpha"]
-        );
-
-        // 1. Toggle `beta` ON and Apply & Reload via keyboard (Down -> Enter -> R).
-        let beta_row = app
+    fn select_mod_row(app: &mut App, feeder: &mut KeyboardEdgeFeeder, id: &str) {
+        let target_row = app
             .world()
             .resource::<ModsState>()
             .cached_view()
             .unwrap()
             .rows
             .iter()
-            .position(|r| r.id == "beta")
+            .position(|r| r.id == id)
             .unwrap();
-        while app.world().resource::<ModsState>().selected_index() != Some(beta_row) {
-            feeder.step(&mut app, &[KeyCode::ArrowDown]).unwrap();
-            feeder.step(&mut app, &[]).unwrap();
+        while app.world().resource::<ModsState>().selected_index() != Some(target_row) {
+            feeder.step(app, &[KeyCode::ArrowDown]).unwrap();
+            feeder.step(app, &[]).unwrap();
         }
+    }
+
+    fn active_mod_ids(world: &World) -> Vec<&str> {
+        world
+            .resource::<PsivSessionResource>()
+            .pack()
+            .active_packs()
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn live_mod_reload_persists_settings_swaps_session_updates_profile_notice_and_rolls_back_on_error()
+     {
+        let ReloadHarness {
+            mut app,
+            mut feeder,
+            root,
+            settings_path,
+            outcome,
+            ..
+        } = setup_reload_harness("live", true, false, ShellInitialOverlay::Mods);
+
+        // Confirm initial loaded mod `alpha` active.
+        assert_eq!(active_mod_ids(app.world()), vec!["alpha"]);
+
+        // 1. Toggle `beta` ON and Apply & Reload via keyboard (Down -> Enter -> R).
+        select_mod_row(&mut app, &mut feeder, "beta");
         feeder.step(&mut app, &[KeyCode::Enter]).unwrap();
         feeder.step(&mut app, &[]).unwrap();
         feeder.step(&mut app, &[KeyCode::KeyR]).unwrap();
@@ -448,18 +513,20 @@ mod tests {
             .resource::<ModsState>()
             .cached_view()
             .map(|v| (v.can_reload, v.problem.clone(), v.read_only_note.clone()));
-        let res = app.world().resource::<PsivSessionResource>();
         assert_eq!(
-            res.pack()
-                .active_packs()
-                .iter()
-                .map(|p| p.id.as_str())
-                .collect::<Vec<_>>(),
+            active_mod_ids(app.world()),
             vec!["alpha", "beta"],
             "mods_status={mods_status:?}, view_info={mods_view_info:?}"
         );
         assert_eq!(
-            res.session().runtime().data().new_game().unwrap().money,
+            app.world()
+                .resource::<PsivSessionResource>()
+                .session()
+                .runtime()
+                .data()
+                .new_game()
+                .unwrap()
+                .money,
             888
         );
         let mods_res = app.world().resource::<ModsState>();
@@ -530,19 +597,12 @@ mod tests {
         assert!(app.world().resource::<ModsState>().is_open());
 
         // Toggle `broken` via UI and press KeyR: prevalidate catches the bad scene before mutation, keeping settings intact.
+        select_mod_row(&mut app, &mut feeder, "broken");
         let broken_idx = app
             .world()
             .resource::<ModsState>()
-            .cached_view()
-            .unwrap()
-            .rows
-            .iter()
-            .position(|r| r.id == "broken")
+            .selected_index()
             .unwrap();
-        while app.world().resource::<ModsState>().selected_index() != Some(broken_idx) {
-            feeder.step(&mut app, &[KeyCode::ArrowDown]).unwrap();
-            feeder.step(&mut app, &[]).unwrap();
-        }
         feeder.step(&mut app, &[KeyCode::Enter]).unwrap();
         feeder.step(&mut app, &[]).unwrap();
         feeder.step(&mut app, &[KeyCode::KeyR]).unwrap();
@@ -567,17 +627,14 @@ mod tests {
 
         // Now queue an unvalidated Save directly as if settings became locked mid-session, confirming execute_mod_reload rollback too.
         fs::write(&settings_path, r#"{"format_version": 999}"#).unwrap();
-        let mut bad_store = SettingsState::open_for_window(
+        let bad_store = SettingsState::open_for_window(
             Some(&settings_path),
             &psiv_data::mods::MigrationScan::default(),
             SettingsModPolicy::AllowEntries,
         )
         .unwrap();
         assert!(!bad_store.can_save());
-        app.world_mut().insert_resource(std::mem::replace(
-            &mut bad_store,
-            SettingsState::neutral(preview_default_settings()),
-        ));
+        app.world_mut().insert_resource(bad_store);
         {
             let mut mods_mut = app.world_mut().resource_mut::<ModsState>();
             mods_mut.toggle_row(broken_idx, false);
@@ -594,6 +651,291 @@ mod tests {
             app.world().resource::<ModsState>().reload_count(),
             1,
             "failed reload must leave session and reload_count untouched"
+        );
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn pause_to_mods_reload_with_animations_never_flashes_pause_drawer() {
+        let ReloadHarness {
+            mut app,
+            mut feeder,
+            root,
+            ..
+        } = setup_reload_harness("pause-fade", false, false, ShellInitialOverlay::Pause);
+
+        assert!(app.world().resource::<ShellState>().pause_drawer_visible());
+        let initial_pause_display = app
+            .world_mut()
+            .query_filtered::<&Node, With<PauseDrawerRoot>>()
+            .single(app.world())
+            .unwrap()
+            .display;
+        assert_eq!(initial_pause_display, Display::Flex);
+
+        while app
+            .world()
+            .resource::<ShellState>()
+            .pause_state()
+            .selected_item()
+            != PauseItem::Mods
+        {
+            feeder.step(&mut app, &[KeyCode::ArrowDown]).unwrap();
+            feeder.step(&mut app, &[]).unwrap();
+        }
+        feeder.step(&mut app, &[KeyCode::Enter]).unwrap();
+        feeder.step(&mut app, &[]).unwrap();
+
+        assert!(app.world().resource::<ShellState>().pause_drawer_open());
+        assert!(app.world().resource::<ShellState>().mods_open());
+        assert!(!app.world().resource::<ShellState>().pause_drawer_visible());
+        assert_eq!(
+            app.world_mut()
+                .query_filtered::<&Node, With<PauseDrawerRoot>>()
+                .single(app.world())
+                .unwrap()
+                .display,
+            Display::None
+        );
+        assert_eq!(
+            app.world_mut()
+                .query_filtered::<&Node, With<ModsOverlayRoot>>()
+                .single(app.world())
+                .unwrap()
+                .display,
+            Display::Flex
+        );
+
+        select_mod_row(&mut app, &mut feeder, "beta");
+        feeder.step(&mut app, &[KeyCode::Enter]).unwrap();
+        feeder.step(&mut app, &[]).unwrap();
+        feeder.step(&mut app, &[KeyCode::KeyR]).unwrap();
+
+        assert_eq!(app.world().resource::<ModsState>().reload_count(), 1);
+        assert_eq!(active_mod_ids(app.world()), vec!["alpha", "beta"]);
+        assert!(app.world().resource::<ModsState>().is_visible());
+        assert!(!app.world().resource::<ShellState>().pause_drawer_visible());
+        assert_eq!(
+            app.world_mut()
+                .query_filtered::<&Node, With<PauseDrawerRoot>>()
+                .single(app.world())
+                .unwrap()
+                .display,
+            Display::None
+        );
+
+        for frame in 0..15 {
+            feeder.step(&mut app, &[]).unwrap();
+            assert!(
+                !app.world().resource::<ShellState>().pause_drawer_visible(),
+                "pause drawer must stay hidden on fade frame {frame}"
+            );
+            assert_eq!(
+                app.world_mut()
+                    .query_filtered::<&Node, With<PauseDrawerRoot>>()
+                    .single(app.world())
+                    .unwrap()
+                    .display,
+                Display::None,
+                "pause drawer DOM node must stay hidden on fade frame {frame}"
+            );
+        }
+        assert!(!app.world().resource::<ModsState>().is_visible());
+        assert_eq!(
+            app.world_mut()
+                .query_filtered::<&Node, With<ModsOverlayRoot>>()
+                .single(app.world())
+                .unwrap()
+                .display,
+            Display::None
+        );
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn reload_rolls_back_settings_on_write_failure_save_dir_failure_and_mods_root() {
+        let ReloadHarness {
+            mut app,
+            mut feeder,
+            root,
+            pack,
+            mods_dir,
+            settings_path,
+            ..
+        } = setup_reload_harness("rollback", false, true, ShellInitialOverlay::Mods);
+        let original_bytes = fs::read(&settings_path).unwrap();
+
+        // A. Direct execute_mod_reload call with mods.root fails closed without touching state or disk.
+        {
+            let mut sys_state = SystemState::<ReloadTargets>::new(app.world_mut());
+            let mut targets = sys_state.get_mut(app.world_mut()).expect("reload targets");
+            let err = execute_mod_reload(
+                &mut targets,
+                ModsRequest::Save(ModSettings {
+                    root: Some(PackId::new("tc").unwrap()),
+                    entries: Vec::new(),
+                }),
+            )
+            .unwrap_err();
+            assert!(err.contains("mods.root"), "{err}");
+        }
+        assert_eq!(active_mod_ids(app.world()), vec!["alpha"]);
+        assert_eq!(fs::read(&settings_path).unwrap(), original_bytes);
+
+        // B. Persistence failure (settings_path replaced by directory) rolls back in-memory SettingsState.
+        fs::remove_file(&settings_path).unwrap();
+        fs::create_dir(&settings_path).unwrap();
+
+        select_mod_row(&mut app, &mut feeder, "beta");
+        feeder.step(&mut app, &[KeyCode::Enter]).unwrap();
+        feeder.step(&mut app, &[]).unwrap();
+        feeder.step(&mut app, &[KeyCode::KeyR]).unwrap();
+        feeder.step(&mut app, &[]).unwrap();
+
+        assert_eq!(app.world().resource::<ModsState>().reload_count(), 0);
+        assert_eq!(active_mod_ids(app.world()), vec!["alpha"]);
+        assert_eq!(
+            app.world().resource::<ModsState>().status_tone(),
+            StatusTone::Error
+        );
+        assert!(
+            app.world()
+                .resource::<ModsState>()
+                .status_notice()
+                .is_some()
+        );
+        assert_eq!(
+            app.world()
+                .resource::<SettingsState>()
+                .mods()
+                .entries
+                .iter()
+                .map(|e| (e.id.as_str(), e.enabled))
+                .collect::<Vec<_>>(),
+            vec![("alpha", true), ("beta", false)],
+            "failed disk write must roll back in-memory mods list"
+        );
+
+        fs::remove_dir(&settings_path).unwrap();
+        fs::write(&settings_path, &original_bytes).unwrap();
+        {
+            let mut ss = app.world_mut().resource_mut::<SettingsState>();
+            let _ = ss.save_if_dirty();
+            let mut updated_game = ss.settings().clone();
+            updated_game.audio.master_pct = 50;
+            ss.replace_game(updated_game).unwrap();
+        }
+        let after_game_save = SettingsState::open_for_window(
+            Some(&settings_path),
+            &psiv_data::mods::MigrationScan::default(),
+            SettingsModPolicy::AllowEntries,
+        )
+        .unwrap();
+        assert_eq!(
+            after_game_save
+                .mods()
+                .entries
+                .iter()
+                .map(|e| (e.id.as_str(), e.enabled))
+                .collect::<Vec<_>>(),
+            vec![("alpha", true), ("beta", false)],
+            "subsequent save_if_dirty/replace_game must never flush unapplied mod entries"
+        );
+
+        // C. Save-profile dir setup failure after replace_mods rolls back both disk and memory.
+        assert!(
+            app.world()
+                .resource::<ModsState>()
+                .cached_view()
+                .unwrap()
+                .rows
+                .iter()
+                .any(|r| r.id == "beta" && r.status == ModRowStatus::EnabledPendingReload)
+        );
+        let both_enabled: ModSettings = serde_json::from_value(json!({
+            "root": null,
+            "entries": [
+                { "id": "alpha", "enabled": true },
+                { "id": "beta", "enabled": true }
+            ]
+        }))
+        .unwrap();
+        let expected_overlay = boot(
+            ModSourceMode::Directory {
+                mods_dir: mods_dir.clone(),
+            },
+            ModCatalog::scan(&pack, &Selection::Folder(mods_dir)),
+            &pack,
+            &both_enabled,
+        )
+        .unwrap()
+        .overlay;
+        let target_save_dir = {
+            let ctx = app.world().resource::<WindowedModReloadContext>();
+            SavePlacement::of(&expected_overlay, ctx.paths.base_save_root()).dir
+        };
+        fs::create_dir_all(target_save_dir.parent().unwrap()).unwrap();
+        fs::write(&target_save_dir, b"obstacle").unwrap();
+
+        feeder.step(&mut app, &[KeyCode::KeyR]).unwrap();
+        feeder.step(&mut app, &[]).unwrap();
+
+        assert_eq!(app.world().resource::<ModsState>().reload_count(), 0);
+        assert_eq!(active_mod_ids(app.world()), vec!["alpha"]);
+        assert!(
+            app.world()
+                .resource::<ModsState>()
+                .status_notice()
+                .is_some_and(|s| s.contains("unexpected non-directory entry"))
+        );
+        assert_eq!(
+            app.world()
+                .resource::<SettingsState>()
+                .mods()
+                .entries
+                .iter()
+                .map(|e| (e.id.as_str(), e.enabled))
+                .collect::<Vec<_>>(),
+            vec![("alpha", true), ("beta", false)]
+        );
+        let rolled_back_disk = SettingsState::open_for_window(
+            Some(&settings_path),
+            &psiv_data::mods::MigrationScan::default(),
+            SettingsModPolicy::AllowEntries,
+        )
+        .unwrap();
+        assert_eq!(
+            rolled_back_disk
+                .mods()
+                .entries
+                .iter()
+                .map(|e| (e.id.as_str(), e.enabled))
+                .collect::<Vec<_>>(),
+            vec![("alpha", true), ("beta", false)]
+        );
+
+        // Removing the save obstacle allows the pending draft to reload cleanly.
+        fs::remove_file(&target_save_dir).unwrap();
+        feeder.step(&mut app, &[KeyCode::KeyR]).unwrap();
+        feeder.step(&mut app, &[]).unwrap();
+        assert_eq!(app.world().resource::<ModsState>().reload_count(), 1);
+        assert_eq!(active_mod_ids(app.world()), vec!["alpha", "beta"]);
+        let committed_disk = SettingsState::open_for_window(
+            Some(&settings_path),
+            &psiv_data::mods::MigrationScan::default(),
+            SettingsModPolicy::AllowEntries,
+        )
+        .unwrap();
+        assert_eq!(
+            committed_disk
+                .mods()
+                .entries
+                .iter()
+                .map(|e| (e.id.as_str(), e.enabled))
+                .collect::<Vec<_>>(),
+            vec![("alpha", true), ("beta", true)]
         );
 
         fs::remove_dir_all(&root).unwrap();

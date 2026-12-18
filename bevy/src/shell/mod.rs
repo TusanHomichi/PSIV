@@ -26,6 +26,8 @@ pub use nav::{
     PromptAction, ShellNavStack, ShellOverlay, can_open_pause_from_session,
     gamepad_button_prompt_action, prompt_keycap,
 };
+#[cfg(test)]
+pub(crate) use options::StatusTone;
 pub use options::{
     OPTIONS_ROW_SCROLL_STEP_PX, OptionsBindingSlotButton, OptionsBindingSlotLabel,
     OptionsCloseButton, OptionsCloseLabel, OptionsDeadzoneFill, OptionsDeadzoneLabel,

@@ -196,9 +196,11 @@ impl ShellState {
     }
 
     /// Closes every active overlay after a live mod reload and arms close grace.
-    pub fn close_all_for_reload(&mut self, instant: bool) {
+    pub fn close_all_for_reload(&mut self) {
         self.nav.clear();
-        self.transition.set_open(false, instant);
+        // Pause was either already closed or occluded behind the Mods modal,
+        // so snap its transition closed instead of fading it back onto screen.
+        self.transition.set_open(false, true);
         self.close_grace_frames = 2;
         self.status_notice = None;
     }
