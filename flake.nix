@@ -488,6 +488,25 @@
         );
 
       g = godotFor pkgs;
+      bevyLibraries = with pkgs; [
+        alsa-lib
+        udev
+        libx11
+        libxcursor
+        libxext
+        libxi
+        libxkbcommon
+        libxrandr
+        libxrender
+        vulkan-loader
+        wayland
+      ];
+      bevyLibraryPath = lib.makeLibraryPath bevyLibraries;
+      bevyPkgConfigPath = lib.concatStringsSep ":" [
+        (lib.makeSearchPathOutput "dev" "lib/pkgconfig" bevyLibraries)
+        (lib.makeSearchPathOutput "dev" "share/pkgconfig" bevyLibraries)
+      ];
+      lavapipeIcd = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
       checksSet = rustChecks pkgs // bevyChecks pkgs // docsCheck pkgs // glCheck pkgs;
     in
     {
@@ -511,10 +530,16 @@
           pkgs.git
           pkgs.pkg-config
           pkgs.ruff
-        ];
+        ] ++ bevyLibraries;
         shellHook = ''
           export PSIV_GODOT=${g.godot}/bin/godot
           export PSIV_LINUX_RUNTIME_ENV=${g.godot}/share/godot-runtime-env.json
+          export PKG_CONFIG_PATH="${bevyPkgConfigPath}''${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          export LD_LIBRARY_PATH="${bevyLibraryPath}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          if [ -z "''${VK_DRIVER_FILES:-}" ] && [ -z "''${VK_ICD_FILENAMES:-}" ]; then
+            export VK_DRIVER_FILES="${lavapipeIcd}"
+            export VK_ICD_FILENAMES="${lavapipeIcd}"
+          fi
         '';
       };
     };

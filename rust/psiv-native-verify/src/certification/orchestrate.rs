@@ -27,9 +27,13 @@ use super::admission::{
     build_certify_frame_dump, build_xvfb_config_with_trampoline, ensure_oracle_host_lazy,
     is_heavy_lock_already_held, query_godot_slots, require_executable_path,
     resolve_explicit_oracle_host, resolve_gate_admission, resolve_repo_root, resolve_tool,
-    run_admitted_extension_build, run_admitted_godot_handoff, verifier_path,
+    run_admitted_bevy_capture_build, run_admitted_extension_build, run_admitted_godot_handoff,
+    verifier_path,
 };
-use super::bevy::{BEVY_HOST_ENV, CaptureBackendKind, resolve_bevy_host, resolve_runtime_pack};
+use super::bevy::{
+    BEVY_CAPTURE_BINARY, BEVY_HOST_ENV, CaptureBackendKind, default_bevy_host_path,
+    has_explicit_bevy_host, resolve_bevy_host, resolve_bevy_target_dir, resolve_runtime_pack,
+};
 use super::bevy_execute::run_locked_bevy_capture;
 use super::cli::{
     CERTIFY_USAGE, CertifyAction, CertifyArgs, OracleOption, ProgressMode, parse_certify_args,
@@ -277,6 +281,12 @@ struct ResolvedBackends {
     xvfb_bin: Option<PathBuf>,
 }
 
+struct BevyBuildPlan {
+    cargo_bin: PathBuf,
+    target_dir: PathBuf,
+    manifest: PathBuf,
+}
+
 pub(super) fn validate_common_backends(
     args: &CertifyArgs,
     env: &BTreeMap<String, String>,
@@ -396,6 +406,8 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
     };
 
     // Pin the executable in the caller's directory before the worker changes cwd.
+    let mut bevy_build: Option<BevyBuildPlan> = None;
+    let mut resolved_bevy_host: Option<PathBuf> = None;
     let pinned_host = match args.backend {
         CaptureBackendKind::Godot => {
             let godot_env = GodotEnv::from_process();
@@ -412,16 +424,47 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
             )
         }
         CaptureBackendKind::Bevy => {
-            let host = match resolve_bevy_host(args.bevy_host.as_deref(), &env) {
-                Ok(host) => host,
+            let resolve_host = || -> Result<(PathBuf, Option<BevyBuildPlan>), String> {
+                if has_explicit_bevy_host(args.bevy_host.as_deref(), &env) {
+                    return Ok((resolve_bevy_host(args.bevy_host.as_deref(), &env)?, None));
+                }
+                let default_host = default_bevy_host_path(&root, &env)?;
+                if args.no_build {
+                    return require_executable_path(&default_host, "--bevy-host")
+                        .map(|host| (host, None))
+                        .map_err(|_| format!("missing Bevy capture host {} (pass --bevy-host PATH or set {BEVY_HOST_ENV}, or omit --no-build to build it)", default_host.display()));
+                }
+                let manifest = root.join("bevy/Cargo.toml");
+                if !manifest.is_file() {
+                    return Err(format!(
+                        "missing Cargo manifest {} (pass --bevy-host, --no-build, or --root)",
+                        manifest.display()
+                    ));
+                }
+                let cargo_bin =
+                    resolve_tool(None, "cargo", "cargo", env.get("PATH").map(String::as_str))?;
+                let target_dir = resolve_bevy_target_dir(&root, &env)?;
+                Ok((
+                    default_host,
+                    Some(BevyBuildPlan {
+                        cargo_bin,
+                        target_dir,
+                        manifest,
+                    }),
+                ))
+            };
+            let (host, plan_build) = match resolve_host() {
+                Ok(value) => value,
                 Err(error) => return refuse(&error),
             };
+            bevy_build = plan_build;
             if let Err(error) = resolve_runtime_pack(&root) {
                 return refuse(&error);
             }
             if let Err(error) = validate_common_backends(args, &env) {
                 return refuse(&error);
             }
+            resolved_bevy_host = Some(host.clone());
             (BEVY_HOST_ENV.to_owned(), host.into_os_string())
         }
     };
@@ -468,6 +511,34 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
             "{jobs} workers need {jobs} distinct --display values, not {}",
             args.displays.len()
         ));
+    }
+
+    if let Some(build) = &bevy_build {
+        let host_path = PathBuf::from(&pinned_host.1);
+        emit_line(
+            args.progress,
+            true,
+            &format!(
+                "certify: [build] cargo build --locked --manifest-path {} --bin {BEVY_CAPTURE_BINARY} --target-dir {}",
+                build.manifest.display(),
+                build.target_dir.display()
+            ),
+        );
+        match run_admitted_bevy_capture_build(
+            &gate,
+            &build.cargo_bin,
+            &root,
+            &build.target_dir,
+            &host_path,
+        ) {
+            AdmissionOutcome::Exit(0) => {}
+            AdmissionOutcome::Exit(code) => return code,
+            AdmissionOutcome::Refused(error) => return refuse(&error),
+        }
+        emit_line(args.progress, true, "certify: [build] finished");
+        if let Err(error) = require_executable_path(&host_path, "built Bevy capture host") {
+            return refuse(&error);
+        }
     }
 
     let cargo_bin = if args.backend == CaptureBackendKind::Godot && !args.no_build {
@@ -522,6 +593,9 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
     }
 
     let mut args = (*args).clone();
+    if let Some(host) = resolved_bevy_host {
+        args.bevy_host = Some(host);
+    }
     if let super::admission::GateAdmission::External(path) = &gate {
         args.gate_bin = Some(path.clone());
     }

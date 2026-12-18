@@ -299,9 +299,10 @@ lifetimes.
 The full gate (`python3 tools/gate.py`) runs its six commands in three lanes
 side by side (`GATE_LANES`), each running its commands one at a time in order:
 cargo test and clippy in one, the Python checks and the repository checks in
-another, and cargo fmt followed by certify in the third. Certify's `psiv-godot`
-build shares the debug target with the test lane, but only waits on it, and the
-test lane never waits back, so the lanes cannot deadlock; the run takes its
+another, and cargo fmt followed by certify in the third. Certify builds the
+Bevy `psiv-bevy-capture` host in its own target directory (or, with `--backend godot`, the Godot
+extension in `rust/target`) under the extension lock class; the
+test lane never waits back, so the lanes cannot deadlock and the run takes its
 longest lane rather than the sum of all six. The fast tier is one lane.
 
 It writes one log per command plus `receipt.json` under
@@ -338,40 +339,47 @@ file each for the whole repository, under the main checkout's `build/`
 (`build/gate/.lock` and `build/continuation-heavy.lock`).
 
 The gate's last step is presentation certification,
-`tools/certify.py [--jobs N]` (Godot, Xvfb, and the local oracle frames
-required, the first two from the dev shell, which is why the step enters it;
-pairs and doctrine in [scene presentation](../scenes/SCENE_PRESENTATION.md)).
+`tools/certify.py [--jobs N]`, which defaults to the Bevy live-planes capture
+host over software Vulkan (Lavapipe) and requires the local oracle frames; the
+Bevy build/runtime libraries and ICD come from the dev shell, which is why the
+step enters it. Pairs and doctrine are in
+[scene presentation](../scenes/SCENE_PRESENTATION.md). `--backend godot` keeps
+the legacy Godot/Xvfb capture available until Slice 12 retires it.
 The gate runs it with four capture workers (`--jobs 4`, `PSIV_GODOT_SLOTS=4`)
-because it holds the machine exclusively. Every pull request's gate runs every
+because it holds the machine exclusively; the capture-worker slot class is
+still named `godot` even for Bevy. Every pull request's gate runs every
 pair, so a pair that drifts fails that merge rather than the next person to run
 certify ([#269](https://github.com/TusanHomichi/PSIV/issues/269)). Run it alone
-for any change to Godot-visible paths while iterating, and report that apart
+for any change to presentation paths while iterating, and report that apart
 from the gate.
 
 The launcher runs `psiv-native-verify certify`. For a direct run on Linux,
 [build the verifier under the build lock](../DEVELOPMENT.md#memory-verdict-prerequisite)
 and run `rust/target/debug/psiv-native-verify certify --jobs 4` in the
-dev shell with `PSIV_GODOT_SLOTS=4`. Its default build verifies Cargo's
-reported extension and worker paths before handing off to the Godot lock.
-The runner uses the linked reservation code unless an explicit gate helper
-is selected. Each run needs a fresh output directory. To compare two runs,
-check the candidate, pack and library hashes, then each pair's capture and
-oracle hashes, region, metric, exit status and leak verdict. The two runs
-have separate timestamps, elapsed times and output paths.
+dev shell with `PSIV_GODOT_SLOTS=4`. By default it resolves and, unless
+`--no-build` is passed, builds `bevy/Cargo.toml`'s `psiv-bevy-capture` (under
+`PSIV_BEVY_TARGET_DIR`, `CARGO_TARGET_DIR`, or `<root>/bevy/target`) before
+handing off to the Godot capture-slot lock; `--bevy-host` or `PSIV_BEVY_HOST`
+uses an explicit prebuilt host and skips that Cargo build. An explicit
+`--backend godot` instead verifies and builds the extension prerequisites and
+hands off under the same lock class. The runner uses the linked reservation
+code unless an explicit gate helper is selected. Each run needs a fresh output
+directory. To compare two runs, check the candidate, pack and host/library
+hashes, then each pair's capture and oracle hashes, region, metric, exit status
+and verdict. The two runs have separate timestamps, elapsed times and output
+paths.
 
 ### Compare Bevy captures
 
-On Linux with a software Vulkan driver and the
-[Bevy development host](../DEVELOPMENT.md#bevy-development-host) dependencies,
-build both executables from the same checkout. These commands use the default
-Cargo target directories and existing local oracle frames.
+Bevy is the default certified presentation backend. On Linux with the
+[Bevy development host](../DEVELOPMENT.md#bevy-development-host) dependencies
+from `nix develop`, `tools/certify.py` builds `psiv-bevy-capture` and runs the
+whole 62-pair plan itself; for a direct verifier run with prebuilt binaries:
 
 ```bash
-python3 tools/heavy_lock.py run --class build -- \
-  cargo build --locked --manifest-path rust/Cargo.toml -p psiv-native-verify
-python3 tools/heavy_lock.py run --class build -- \
-  cargo build --locked --manifest-path bevy/Cargo.toml --bin psiv-bevy-capture
-rust/target/debug/psiv-native-verify certify --backend bevy \
+rust/target/debug/psiv-native-verify certify --no-oracle-regen
+# Or override the host explicitly:
+rust/target/debug/psiv-native-verify certify \
   --bevy-host "$PWD/bevy/target/debug/psiv-bevy-capture" --no-oracle-regen
 ```
 
@@ -379,7 +387,8 @@ The verifier uses the checkout's `runtime-pack` and reserves one `godot`
 slot per worker. It creates private saves for each group and launches
 the host directly, without Godot or Xvfb. Use `--only title` for one
 comparison. Omit `--no-oracle-regen` to allow regeneration from the
-existing recipes. Both backends use the same pairs, regions and pins.
+existing recipes. Explicit `--backend godot` uses the legacy Godot/Xvfb
+backend with the same pairs, regions and pins.
 
 Check `certify.json` for the host and pack manifest digests, the adapter
 reported by each group and each capture's RGB digest. The verifier checks

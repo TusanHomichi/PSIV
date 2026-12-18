@@ -49,6 +49,7 @@ pub fn capture(root: &Path, command: &mut Command) -> io::Result<File> {
 pub struct Product {
     package: &'static str,
     target: &'static str,
+    manifest: Option<PathBuf>,
     location: Location,
 }
 
@@ -65,6 +66,21 @@ impl Product {
         Self {
             package,
             target: package,
+            manifest: None,
+            location: Location::Binary(path),
+        }
+    }
+
+    pub fn binary_from_manifest(
+        package: &'static str,
+        target: &'static str,
+        manifest: PathBuf,
+        path: PathBuf,
+    ) -> Self {
+        Self {
+            package,
+            target,
+            manifest: Some(manifest),
             location: Location::Binary(path),
         }
     }
@@ -73,6 +89,7 @@ impl Product {
         Self {
             package,
             target,
+            manifest: None,
             location: Location::Library(path),
         }
     }
@@ -82,15 +99,22 @@ impl Product {
         Self {
             package,
             target,
+            manifest: None,
             location: Location::Helper(dir.to_owned()),
         }
     }
 
     fn artifact(&self, root: &Path, message: &Value) -> Option<PathBuf> {
         let manifest = message["manifest_path"].as_str()?;
-        let expected = root.join("rust").join(self.package).join("Cargo.toml");
-        if !paths_match(Path::new(manifest), &expected) || message["target"]["name"] != self.target
-        {
+        let default_manifest;
+        let expected = match self.manifest.as_deref() {
+            Some(path) => path,
+            None => {
+                default_manifest = root.join("rust").join(self.package).join("Cargo.toml");
+                &default_manifest
+            }
+        };
+        if !paths_match(Path::new(manifest), expected) || message["target"]["name"] != self.target {
             return None;
         }
         match &self.location {

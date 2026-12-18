@@ -42,9 +42,20 @@ use super::runner::{
 use super::schedule::{LaunchGroup, ScheduleEntry};
 use super::types::{validate_clone_env_entry, validate_sha256_hex};
 
-/// Environment override naming the prebuilt Bevy capture host binary when
-/// `--backend bevy` is explicitly selected.
+/// Environment override naming an explicit prebuilt Bevy capture host binary.
+/// When neither this nor `--bevy-host` is provided, `certify` resolves and
+/// builds the repository's `psiv-bevy-capture` binary by default.
 pub const BEVY_HOST_ENV: &str = "PSIV_BEVY_HOST";
+
+/// Environment override naming the Cargo target directory for the Bevy
+/// workspace's default `psiv-bevy-capture` binary.
+pub const BEVY_TARGET_DIR_ENV: &str = "PSIV_BEVY_TARGET_DIR";
+
+/// Cargo target directory override shared with the portable workspace.
+pub const CARGO_TARGET_DIR_ENV: &str = "CARGO_TARGET_DIR";
+
+/// Binary name of the headless Bevy certification capture host.
+pub const BEVY_CAPTURE_BINARY: &str = "psiv-bevy-capture";
 
 pub use psiv_data::capture::{
     BEVY_BACKEND_NAME, BEVY_LIVE_PLANES_PATH, BEVY_REQUIRED_ADAPTER_BACKEND,
@@ -62,13 +73,17 @@ pub const BEVY_STRIPPED_INHERITED_ENV_KEYS: [&str; 4] = [
 ];
 
 /// Capture backend selected by `psiv-native-verify certify`.
+///
+/// `certify` defaults to [`Bevy`](Self::Bevy); `Godot` remains the default
+/// for the other presentation commands and is selected on `certify` with
+/// `--backend godot`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CaptureBackendKind {
-    /// Default native Godot software-GL X11 capture under `psiv-gate`.
+    /// Legacy native Godot software-GL X11 capture under `psiv-gate`.
     #[default]
     Godot,
-    /// Opt-in prebuilt headless Bevy software-Vulkan `live_planes` capture host.
+    /// Headless Bevy software-Vulkan `live_planes` capture host.
     Bevy,
 }
 
@@ -182,6 +197,53 @@ pub struct BevyLaunchRequest<'a> {
     pub receipt: &'a Path,
     pub inherited_env: &'a BTreeMap<String, String>,
     pub timeout: LaunchTimeout,
+}
+
+/// Whether the caller supplied an explicit Bevy host (`--bevy-host` or
+/// `PSIV_BEVY_HOST`, including an invalid empty value that must fail closed).
+pub fn has_explicit_bevy_host(explicit: Option<&Path>, env: &BTreeMap<String, String>) -> bool {
+    explicit.is_some() || env.contains_key(BEVY_HOST_ENV)
+}
+
+/// Resolve the Bevy workspace target directory used for the default capture
+/// host, honoring `PSIV_BEVY_TARGET_DIR`, then `CARGO_TARGET_DIR`, then
+/// `<repo_root>/bevy/target`.
+pub fn resolve_bevy_target_dir(
+    repo_root: &Path,
+    env: &BTreeMap<String, String>,
+) -> Result<PathBuf, String> {
+    let raw = env
+        .get(BEVY_TARGET_DIR_ENV)
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            env.get(CARGO_TARGET_DIR_ENV)
+                .map(|value| value.trim())
+                .filter(|value| !value.is_empty())
+        });
+    let dir = match raw {
+        Some(value) => PathBuf::from(value),
+        None => repo_root.join("bevy").join("target"),
+    };
+    std::path::absolute(&dir).map_err(|error| {
+        format!(
+            "cannot resolve Bevy target directory {}: {error}",
+            dir.display()
+        )
+    })
+}
+
+/// Absolute path of the default `psiv-bevy-capture` binary under the
+/// resolved Bevy target directory.
+pub fn default_bevy_host_path(
+    repo_root: &Path,
+    env: &BTreeMap<String, String>,
+) -> Result<PathBuf, String> {
+    let target = resolve_bevy_target_dir(repo_root, env)?;
+    Ok(target.join("debug").join(format!(
+        "{BEVY_CAPTURE_BINARY}{}",
+        std::env::consts::EXE_SUFFIX
+    )))
 }
 
 /// Resolve and validate the explicit prebuilt Bevy host executable (`--bevy-host`

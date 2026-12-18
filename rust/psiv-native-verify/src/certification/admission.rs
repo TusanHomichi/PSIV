@@ -538,6 +538,64 @@ pub(crate) fn run_admitted_extension_build(
     result
 }
 
+fn configure_bevy_capture_build(mut cmd: Command, root: &Path, target_dir: &Path) -> Command {
+    cmd.arg("build")
+        .arg("--locked")
+        .arg("--manifest-path")
+        .arg(root.join("bevy/Cargo.toml"))
+        .arg("--bin")
+        .arg(super::bevy::BEVY_CAPTURE_BINARY)
+        .arg("--target-dir")
+        .arg(target_dir)
+        .current_dir(root)
+        .stdin(Stdio::null());
+    cmd
+}
+
+/// Build the Bevy workspace's `psiv-bevy-capture` host under an
+/// `extension`-class heavy-lock reservation (either explicit external helper
+/// or self-contained linked `psiv-gate` reservation).
+pub(crate) fn run_admitted_bevy_capture_build(
+    gate: &GateAdmission,
+    cargo_bin: &Path,
+    root: &Path,
+    target_dir: &Path,
+    expected_host: &Path,
+) -> AdmissionOutcome {
+    let mut command = match gate {
+        GateAdmission::External(bin) => {
+            let mut cmd = Command::new(bin);
+            cmd.args(["lock", "run", "--class", "extension", "--"])
+                .arg(cargo_bin);
+            configure_bevy_capture_build(cmd, root, target_dir)
+        }
+        GateAdmission::InProcess => {
+            configure_bevy_capture_build(Command::new(cargo_bin), root, target_dir)
+        }
+    };
+    command.arg(psiv_gate::cargo_artifacts::REPORT_FLAG);
+    let report = match psiv_gate::cargo_artifacts::capture(root, &mut command) {
+        Ok(report) => report,
+        Err(error) => {
+            return AdmissionOutcome::Refused(format!("cannot record Cargo artifacts: {error}"));
+        }
+    };
+    let result = match gate {
+        GateAdmission::External(gate_bin) => match run_supervised_child(&mut command, gate_bin) {
+            Ok(ChildOutcome::Stopped(sig)) => AdmissionOutcome::Exit(signal_exit_code(sig)),
+            Ok(ChildOutcome::Exited(status)) => AdmissionOutcome::Exit(exit_status_u8(status)),
+            Err(error) => AdmissionOutcome::Refused(error),
+        },
+        GateAdmission::InProcess => run_in_process_reservation(root, "extension", 1, &mut command),
+    };
+    if let AdmissionOutcome::Exit(0) = result
+        && let Err(error) = artifacts::verify_bevy_capture(report, root, expected_host)
+    {
+        return AdmissionOutcome::Refused(format!("cannot verify Cargo artifacts: {error}"));
+    }
+    result
+}
+
 /// Keep the same destination on both sides of the lock handoff.
 pub(crate) struct ReceiptDirectory {
     path: PathBuf,

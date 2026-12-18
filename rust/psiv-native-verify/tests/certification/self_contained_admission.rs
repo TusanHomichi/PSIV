@@ -114,6 +114,8 @@ fn cold_target_in_process_gate_ignores_path_decoy_with_native_verify_binary_set(
     .env("PSIV_NATIVE_VERIFY_BINARY", &verifier)
     .args([
         "certify",
+        "--backend",
+        "godot",
         "--no-build",
         "--only",
         "meeting-rika",
@@ -195,6 +197,8 @@ fn linked_admission_rejects_excess_slots_before_build_and_hands_off_under_godot(
             .env("PSIV_GODOT_SLOTS", "1")
             .args([
                 "certify",
+                "--backend",
+                "godot",
                 "--only",
                 "title",
                 "--no-oracle-regen",
@@ -269,6 +273,8 @@ fn successful_build_cannot_reuse_old_outputs_when_cargo_reports_other_paths() {
             .env("RAN", &ran)
             .args([
                 "certify",
+                "--backend",
+                "godot",
                 "--only",
                 "title",
                 "--no-oracle-regen",
@@ -326,6 +332,8 @@ fn relative_gate_binary_override_resolves_against_cwd_and_invalid_overrides_refu
     .env(GATE_BINARY_ENV, "bin/fake-psiv-gate")
     .args([
         "certify",
+        "--backend",
+        "godot",
         "--no-build",
         "--no-oracle-regen",
         "--only",
@@ -383,6 +391,8 @@ fn relative_gate_binary_override_resolves_against_cwd_and_invalid_overrides_refu
         .env(GATE_BINARY_ENV, bad_value)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--no-oracle-regen",
             "--only",
@@ -442,6 +452,8 @@ fn unrelated_non_utf8_env_survives_and_non_utf8_psiv_override_refuses() {
     )
     .args([
         "certify",
+        "--backend",
+        "godot",
         "--no-build",
         "--no-oracle-regen",
         "--only",
@@ -481,6 +493,8 @@ fn unrelated_non_utf8_env_survives_and_non_utf8_psiv_override_refuses() {
     )
     .args([
         "certify",
+        "--backend",
+        "godot",
         "--no-build",
         "--no-oracle-regen",
         "--only",
@@ -536,6 +550,8 @@ fn symlink_certify_json_receipt_is_rejected_without_touching_target() {
     )
     .args([
         "certify",
+        "--backend",
+        "godot",
         "--no-build",
         "--no-oracle-regen",
         "--only",

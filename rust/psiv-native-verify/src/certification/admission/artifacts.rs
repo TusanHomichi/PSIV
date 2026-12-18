@@ -26,3 +26,20 @@ pub(super) fn verify(report: File, root: &Path, packages: &[&str]) -> Result<(),
     }
     cargo_artifacts::verify(report, root, &products)
 }
+
+pub(super) fn verify_bevy_capture(
+    report: File,
+    root: &Path,
+    expected_host: &Path,
+) -> Result<(), String> {
+    cargo_artifacts::verify(
+        report,
+        root,
+        &[Product::binary_from_manifest(
+            "psiv-bevy-preview",
+            super::super::bevy::BEVY_CAPTURE_BINARY,
+            root.join("bevy/Cargo.toml"),
+            expected_host.to_path_buf(),
+        )],
+    )
+}

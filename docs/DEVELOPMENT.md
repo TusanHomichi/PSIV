@@ -16,8 +16,10 @@ This section owns the toolchain versions. The committed GDExtension library
 paths cover Linux x86-64, Windows x86-64, and macOS universal. The Steam Deck
 build is the same Linux target
 ([Steam Deck build](development/toolchains.md#a-build-for-the-steam-deck)).
-Every platform uses Godot's Compatibility renderer; certification captures use
-that renderer too. The supported Godot version is the one
+Godot's Compatibility renderer is the shipped client; presentation
+certification captures use the Bevy live-planes host over software Vulkan by
+default (`--backend godot` keeps the legacy Godot/Xvfb capture available until
+Slice 12 retires it). The supported Godot version is the one
 [`.godot-version`](../.godot-version) pins (a standard build), with a 1280×800
 viewport. Python 3.10 or newer. Rust is the toolchain
 [`rust-toolchain.toml`](../rust-toolchain.toml) pins, with edition 2024; rustup
@@ -34,9 +36,11 @@ CommonMark Rustdoc code blocks. Native automated checks on Linux use Xvfb.
 
 On x86-64 Linux with Nix flakes enabled, `nix develop` (or direnv reading
 `.envrc`) provides the pinned Rust toolchain, Python with Pillow/NumPy/ruff,
-shellcheck, Xvfb with Mesa llvmpipe, and the pinned Godot as `PSIV_GODOT`. For
-Godot upgrade checks, download pins (`tools/godot-downloads.json`), Steam Deck
-packaging, and release archives, see
+shellcheck, Xvfb with Mesa llvmpipe, the pinned Godot as `PSIV_GODOT`, and the
+Bevy Linux build/runtime libraries with Mesa's Lavapipe Vulkan ICD
+(`VK_DRIVER_FILES` / `VK_ICD_FILENAMES` when unset, plus `PKG_CONFIG_PATH` and
+`LD_LIBRARY_PATH`). For Godot upgrade checks, download pins
+(`tools/godot-downloads.json`), Steam Deck packaging, and release archives, see
 [toolchains and release builds](development/toolchains.md).
 
 ## Prepare the local pack
@@ -113,8 +117,11 @@ to launch against the MIT starter pack without building `runtime-pack/`.
 
 ### Bevy development host
 
-The separate [Bevy workspace](../bevy/) exercises the shared display planes.
-Godot remains the shipped client and runs every certified comparison.
+The separate [Bevy workspace](../bevy/) implements the shared display planes.
+Certification now defaults to the headless Bevy live-planes capture host
+(`psiv-bevy-capture`) over software Vulkan; Godot remains the shipped and
+published client and stays selectable as the legacy capture backend with
+`--backend godot` until Slice 12 retires it.
 On Linux, `nix build .#checks.x86_64-linux.bevy-test` runs the zero-ROM
 suite, including software Vulkan readbacks and a window under Xvfb.
 
@@ -255,8 +262,10 @@ certification and ending captures exclude save inputs.
 Use [scheduled battle replay](campaign/NATIVE_DRIVERS.md#replay-battle-inputs-at-scheduled-ticks)
 to observe command menus on both sides of an ordinary pad press.
 
-To run the full comparison plan,
-use the [Bevy capture backend](development/verification.md#compare-bevy-captures).
+To run the full comparison plan, use
+`python3 tools/certify.py`, which defaults to the [Bevy capture
+backend](development/verification.md#compare-bevy-captures); pass `--backend
+godot` only for the legacy Godot comparison.
 
 The [ending capture mode](scenes/89_Ending.md) reads back completed phases
 selected from the live plane and palette state.
@@ -322,7 +331,9 @@ PSIV_GODOT_SLOTS=4 nix develop --command python3 tools/certify.py --jobs 4
 ```
 
 `python3 tools/gate.py` runs this exact list from one entry point and writes a
-receipt ([Gate and coverage](#gate-and-coverage)).
+receipt ([Gate and coverage](#gate-and-coverage)). The `certify` command runs
+the Bevy capture backend by default; `PSIV_GODOT_SLOTS=4` still sizes the
+capture-worker slot budget (the lock class is named `godot`).
 
 The per-commit fast tier is `python3 tools/gate.py --fast`. It runs this list,
 in order, with the same receipt format (`tier: "fast"`, directory suffix

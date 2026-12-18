@@ -106,6 +106,8 @@ fn cancelling_a_gate_or_git_query_reaps_its_pipe_holders() {
         let mut cmd = Command::new(BIN);
         cmd.args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--no-oracle-regen",
             "--only",
@@ -190,6 +192,8 @@ fn certify_cli_through_real_psiv_gate_lock_cancels_oracle_reaps_detached_and_flu
         let mut child = Command::new(BIN)
             .args([
                 "certify",
+                "--backend",
+                "godot",
                 "--no-build",
                 "--jobs",
                 "1",
@@ -299,6 +303,8 @@ fn certify_cli_direct_admitted_worker_handles_sigterm_sigint_and_sighup() {
         let mut child = Command::new(BIN)
             .args([
                 "certify",
+                "--backend",
+                "godot",
                 "--internal-held-capture",
                 "--no-build",
                 "--jobs",
@@ -381,6 +387,8 @@ fn certify_cli_cancels_outer_build_under_real_psiv_gate_without_starting_capture
         let mut child = Command::new(BIN)
             .args([
                 "certify",
+                "--backend",
+                "godot",
                 "--jobs",
                 "1",
                 "--only",

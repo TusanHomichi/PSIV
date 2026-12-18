@@ -157,6 +157,8 @@ fn certify_default_auto_path_ensures_lazily_and_reuses_verified_host_without_pyt
     let output = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--quiet",
             "--only",
@@ -248,6 +250,8 @@ fn certify_default_auto_path_rebuilds_missing_host_without_python_or_cargo() {
     let output = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--quiet",
             "--only",
@@ -313,6 +317,8 @@ fn certify_no_regen_and_present_frame_never_touch_psiv_oracle() {
     let no_regen_out = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--no-oracle-regen",
             "--quiet",
@@ -355,6 +361,8 @@ fn certify_no_regen_and_present_frame_never_touch_psiv_oracle() {
     let present_out = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--quiet",
             "--only",
@@ -409,6 +417,8 @@ fn certify_deliberate_failing_controls_and_explicit_override_precedence() {
     let out_missing = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--quiet",
             "--only",
@@ -465,6 +475,8 @@ fn certify_deliberate_failing_controls_and_explicit_override_precedence() {
     let out_override = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--quiet",
             "--only",
@@ -507,6 +519,8 @@ fn certify_deliberate_failing_controls_and_explicit_override_precedence() {
     let out_refused = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--quiet",
             "--only",
@@ -551,6 +565,8 @@ fn certify_deliberate_failing_controls_and_explicit_override_precedence() {
     let out_compile_fail = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--quiet",
             "--only",

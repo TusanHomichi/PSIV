@@ -255,6 +255,8 @@ fn cli_parser_handles_typed_flags_and_rejects_invalid_combinations() {
     );
 
     let CertifyAction::Run(parsed) = parse_certify_args(&args(&[
+        "--backend",
+        "godot",
         "--no-build",
         "--jobs=2",
         "--only",
@@ -270,6 +272,10 @@ fn cli_parser_handles_typed_flags_and_rejects_invalid_combinations() {
     .expect("valid flags") else {
         panic!("expected Run");
     };
+    assert_eq!(
+        parsed.backend,
+        psiv_native_verify::certification::CaptureBackendKind::Godot
+    );
     assert!(parsed.no_build);
     assert_eq!(parsed.jobs, Some(2));
     assert_eq!(parsed.only, vec!["title", "camp-root"]);
@@ -281,9 +287,9 @@ fn cli_parser_handles_typed_flags_and_rejects_invalid_combinations() {
     assert_eq!(parsed.oracle_timeout, Some(Duration::from_secs(45)));
     assert_eq!(parsed.displays, vec![":10", ":11"]);
 
-    // Legacy `--build` still parses cleanly.
+    // Legacy `--build` still parses cleanly for the explicit Godot backend.
     let CertifyAction::Run(legacy) =
-        parse_certify_args(&args(&["--build"])).expect("legacy --build")
+        parse_certify_args(&args(&["--backend", "godot", "--build"])).expect("legacy --build")
     else {
         panic!("expected Run");
     };
@@ -299,6 +305,7 @@ fn cli_parser_handles_typed_flags_and_rejects_invalid_combinations() {
         &["--jobs", "1", "--jobs", "2"][..],
         &["--only"][..],
         &["--only", "--no-build"][..],
+        &["--build"][..],
         &["--no-build", "--build"][..],
         &["--progress=bogus"][..],
         &["--progress", "--quiet"][..],
@@ -335,6 +342,8 @@ fn missing_tools_and_slot_cap_violations_are_refused_before_any_lock() {
     let out = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--only",
             "title",
@@ -361,6 +370,8 @@ fn missing_tools_and_slot_cap_violations_are_refused_before_any_lock() {
     let out = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--only",
             "title",
@@ -383,6 +394,8 @@ fn missing_tools_and_slot_cap_violations_are_refused_before_any_lock() {
     let out = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--only",
             "title",
@@ -403,6 +416,8 @@ fn missing_tools_and_slot_cap_violations_are_refused_before_any_lock() {
     let out = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--only",
             "title",
@@ -424,6 +439,8 @@ fn missing_tools_and_slot_cap_violations_are_refused_before_any_lock() {
     let out = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--only",
             "title",
             "--root",
@@ -446,6 +463,8 @@ fn missing_tools_and_slot_cap_violations_are_refused_before_any_lock() {
         let out = Command::new(BIN)
             .args([
                 "certify",
+                "--backend",
+                "godot",
                 "--no-build",
                 "--only",
                 "title",
@@ -471,6 +490,8 @@ fn missing_tools_and_slot_cap_violations_are_refused_before_any_lock() {
     let out = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--jobs",
             "3",
@@ -500,6 +521,8 @@ fn missing_tools_and_slot_cap_violations_are_refused_before_any_lock() {
     let out = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--internal-held-capture",
             "--no-build",
             "--only",
@@ -539,6 +562,8 @@ fn outer_admission_builds_under_extension_lock_and_writes_certify_receipt() {
     let output = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--only",
             "title",
             "--progress",
@@ -681,6 +706,8 @@ fn no_build_quiet_and_oracle_host_override_verify_regeneration_and_hash_pin() {
     let output = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--quiet",
             "--only",
@@ -746,6 +773,8 @@ fn nested_godot_lock_prints_under_holder_and_clamps_default_jobs() {
     let output = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--no-oracle-regen",
             "--only",
