@@ -349,7 +349,10 @@ pub const EXEMPT: &[Exempt] = &[
     ),
     ("docs/campaign/CAMPAIGN_RUNNER.md", Some(&["summary.md"])),
     // The house blocks' source files, in FieldmouseWorks/burrow.
-    ("AGENTS.md", Some(&["house/prs.md", "house/rules.md"])),
+    (
+        "AGENTS.md",
+        Some(&["house/prs.md", "house/review.md", "house/rules.md"]),
+    ),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -6,9 +6,9 @@
   # below is the official build of the version .godot-version pins.
   description = "PSIV";
 
-  # Pinned by commit, so Renovate moves it with the workflows' pins on burrow
-  # (burrow's templates/project/flake.nix).
-  inputs.burrow.url = "git+https://github.com/FieldmouseWorks/burrow?ref=main&rev=18976c2adc38f19315d91b9f0113b35eecd9c075";
+  # Tracks burrow's main; `flake.lock` pins the commit (`nix flake update
+  # burrow`).
+  inputs.burrow.url = "git+https://github.com/FieldmouseWorks/burrow?shallow=1";
   # PSIV's Rust pin needs a newer manifest than burrow's own lock provides.
   # Own the revision here so lock maintenance cannot restore that older input.
   inputs.burrow.inputs.rust-overlay.url = "git+https://github.com/oxalica/rust-overlay?rev=0e754f122e4ba67a11066ca5e6c469e421a083cc&shallow=1";
