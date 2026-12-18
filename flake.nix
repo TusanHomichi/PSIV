@@ -6,17 +6,24 @@
   # below is the official build of the version .godot-version pins.
   description = "PSIV";
 
-  # Tracks burrow's main; `flake.lock` pins the commit (`nix flake update
-  # burrow`).
-  inputs.burrow.url = "git+https://github.com/FieldmouseWorks/burrow?shallow=1";
-  # PSIV's Rust pin needs a newer manifest than burrow's own lock provides.
-  # Own the revision here so lock maintenance cannot restore that older input.
-  inputs.burrow.inputs.rust-overlay.url = "git+https://github.com/oxalica/rust-overlay?rev=0e754f122e4ba67a11066ca5e6c469e421a083cc&shallow=1";
-  inputs.burrow.inputs.rust-overlay.inputs.nixpkgs.follows = "burrow/nixpkgs";
+  inputs = {
+    nixpkgs.url = "git+https://github.com/NixOS/nixpkgs?ref=nixos-26.05&shallow=1";
+    # PSIV's Rust pin owns its revision directly so lock maintenance keeps it pinned.
+    rust-overlay = {
+      url = "git+https://github.com/oxalica/rust-overlay?rev=0e754f122e4ba67a11066ca5e6c469e421a083cc&shallow=1";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    crane.url = "git+https://github.com/ipetkov/crane?shallow=1";
+  };
 
-  outputs = { self, burrow }:
+  outputs = { self, nixpkgs, rust-overlay, crane }:
     let
-      lib = burrow.inputs.nixpkgs.lib;
+      lib = nixpkgs.lib;
+      system = "x86_64-linux";
+      pkgs = import nixpkgs {
+        inherit system;
+        overlays = [ rust-overlay.overlays.default ];
+      };
 
       # Read as tools/godot.py reads it: the one token, whitespace stripped.
       godotVersion = lib.trim (builtins.readFile ./.godot-version);
@@ -167,7 +174,7 @@
       # development shell must keep building from the worktree under test.
       # The helpers' Rust tests run in rust-test with the rest of the workspace.
       helpersFor = pkgs:
-        let craneLib = (burrow.inputs.crane.mkLib pkgs).overrideToolchain (toolchainFor pkgs [ ]); in
+        let craneLib = (crane.mkLib pkgs).overrideToolchain (toolchainFor pkgs [ ]); in
         craneLib.buildPackage {
           src = lib.cleanSource self;
           pname = "psiv-helpers";
@@ -204,7 +211,7 @@
       # repositories, so git is there.
       rustChecks = pkgs:
         let
-          craneLib = (burrow.inputs.crane.mkLib pkgs).overrideToolchain (toolchainFor pkgs [ ]);
+          craneLib = (crane.mkLib pkgs).overrideToolchain (toolchainFor pkgs [ ]);
           common = {
             src = lib.cleanSource self;
             pname = "psiv";
@@ -474,53 +481,41 @@
       bevyChecks = pkgs:
         lib.optionalAttrs (builtins.pathExists (self + "/bevy/Cargo.toml")) (
           import ./nix/bevy.nix {
-            inherit self burrow pkgs startXvfb;
+            inherit self crane pkgs startXvfb;
             toolchain = toolchainFor pkgs [ ];
             xvfb = (godotFor pkgs).xvfb;
           }
         );
 
-      project = burrow.lib.project {
-        inherit self;
-        # The official Godot build is x86-64 Linux.
-        systems = [ "x86_64-linux" ];
-        python = { };
-        packages = pkgs:
-          let g = godotFor pkgs; in
-          [
-            (toolchainFor pkgs [ "rust-src" "rust-analyzer" ])
-            g.godot
-            g.xvfb
-            pkgs.cargo-deny
-            pkgs.shellcheck
-            pkgs.strace
-            pkgs.git
-            pkgs.pkg-config
-          ];
-        checks = pkgs: rustChecks pkgs // bevyChecks pkgs // docsCheck pkgs // glCheck pkgs;
-      };
+      g = godotFor pkgs;
+      checksSet = rustChecks pkgs // bevyChecks pkgs // docsCheck pkgs // glCheck pkgs;
     in
-    project // {
-      # Reuse the tested package, including the project's toolchain overlay.
-      packages = lib.mapAttrs (_: checks: {
-        psiv-gate = checks.gate-tests.gatePackage;
-      }) project.checks;
+    {
+      checks.${system} = checksSet;
 
-      devShells = lib.mapAttrs (system: shells: shells // {
-        default = shells.default.overrideAttrs (old:
-          let
-            pkgs = burrow.inputs.nixpkgs.legacyPackages.${system};
-            g = godotFor pkgs;
-          in
-          {
-            # The checks' Python goes first on PATH, ahead of the plain one
-            # burrow's shell brings with ruff and uv.
-            nativeBuildInputs = [ (pythonFor pkgs) pkgs.curl ] ++ old.nativeBuildInputs;
-            shellHook = (old.shellHook or "") + ''
-              export PSIV_GODOT=${g.godot}/bin/godot
-              export PSIV_LINUX_RUNTIME_ENV=${g.godot}/share/godot-runtime-env.json
-            '';
-          });
-      }) project.devShells;
+      # Reuse the tested package, including the project's toolchain overlay.
+      packages.${system} = {
+        psiv-gate = checksSet.gate-tests.gatePackage;
+      };
+
+      devShells.${system}.default = pkgs.mkShell {
+        packages = [
+          (pythonFor pkgs)
+          pkgs.curl
+          (toolchainFor pkgs [ "rust-src" "rust-analyzer" ])
+          g.godot
+          g.xvfb
+          pkgs.cargo-deny
+          pkgs.shellcheck
+          pkgs.strace
+          pkgs.git
+          pkgs.pkg-config
+          pkgs.ruff
+        ];
+        shellHook = ''
+          export PSIV_GODOT=${g.godot}/bin/godot
+          export PSIV_LINUX_RUNTIME_ENV=${g.godot}/share/godot-runtime-env.json
+        '';
+      };
     };
 }

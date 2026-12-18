@@ -2,7 +2,7 @@
 # Rust workspace. Activated by flake.nix only once bevy/Cargo.toml exists.
 {
   self,
-  burrow,
+  crane,
   pkgs,
   toolchain,
   startXvfb,
@@ -10,7 +10,7 @@
 }:
 let
   lib = pkgs.lib;
-  craneLib = (burrow.inputs.crane.mkLib pkgs).overrideToolchain toolchain;
+  craneLib = (crane.mkLib pkgs).overrideToolchain toolchain;
 
   bevyDir = self + "/bevy";
   bevyToml = builtins.path {

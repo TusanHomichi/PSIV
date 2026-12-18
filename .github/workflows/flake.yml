@@ -1,38 +1,21 @@
-# The gate is the flake: CI runs `nix flake check`, through burrow's shared
-# workflow, on a hosted runner (a public repo's PRs never reach the machine).
-# It covers the part of the gate that needs no ROM or other local input
-# (docs/DEVELOPMENT.md#gate-and-coverage). The shared workflow is pinned to a
-# commit (burrow main, 2026-10-26), and Renovate keeps the pin current.
+# Standalone Nix flake check on hosted Ubuntu runners (no burrow dependency).
 name: flake
 on:
-  # A PR retargeted onto another branch runs from flake-retarget.yml.
   pull_request:
   push:
     branches: [main]
-# A PR's new run (a push, or a retarget from flake-retarget.yml, which has this
-# name) cancels its last one the moment it's made, every job of it, so a
-# superseded head's legs never hold a runner its new head waits for. The shared
-# workflow's own job groups cancel a job only once its successor is queued,
-# after the new run's first job got a runner (burrow#815). The same key as
-# theirs: a push's run, and a title or body edit's, are their own.
-concurrency:
-  group: ${{ format('{0} {1}', github.workflow, (github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base)) && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id)) }}
-  cancel-in-progress: true
 permissions:
   contents: read
+concurrency:
+  group: psiv-flake-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: true
 jobs:
   check:
-    uses: FieldmouseWorks/burrow/.github/workflows/flake-check.yml@dcaef6c5a3811939c075f2ae4e4b11310ded8b9d # main
-    # What the shared workflow needs to attest its result.
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
-    with:
-      docs-paths: README.md AGENTS.md CLAUDE.md docs/**
-      docs-checks: docs secrets
-      # Names this gate in what it attests, so a later push of the same tree
-      # can be matched to it; only main's push asks remi's lookup
-      # (Conary's docs/gate-reuse.md) and, on a hit, builds nothing.
-      gate-reuse: true
-      gate-reuse-lookup: https://remi.fieldmouseworks.com/conary/gate-reuse
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: Run nix flake check
+        run: nix flake check -L
