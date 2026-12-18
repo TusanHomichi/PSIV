@@ -5,6 +5,7 @@
 //! Bevy desktop shell) can share view models and path/profile contracts
 //! without coupling UI state to an engine.
 
+pub mod backdrop;
 pub mod install;
 pub mod mod_boot;
 pub mod mod_ui;
@@ -13,6 +14,7 @@ pub mod options_nav;
 pub mod options_rebind;
 pub mod pack_setup_scan;
 pub mod pause_model;
+pub mod presentation;
 pub mod save_dir;
 pub mod settings_store;
 #[cfg(any(test, feature = "test-support"))]

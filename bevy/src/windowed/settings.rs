@@ -533,6 +533,7 @@ impl LiveSettingsSync {
 pub(crate) struct LiveSettingsTargets<'w, 's> {
     session: Option<ResMut<'w, PsivSessionResource>>,
     viewport_policy: Option<ResMut<'w, WindowViewportPolicy>>,
+    presentation: Option<ResMut<'w, super::presentation::DisplayPresentationSettings>>,
     step_control: Option<ResMut<'w, WindowStepControl>>,
     bindings: Option<ResMut<'w, InputBindings>>,
     shell: Option<ResMut<'w, crate::shell::ShellState>>,
@@ -583,6 +584,15 @@ pub(crate) fn sync_live_settings_system(
             aspect: next.graphics.aspect_mode,
             scaling: next.graphics.scaling_mode,
         };
+    }
+
+    if next.graphics != prev.graphics
+        && let Some(pres) = targets.presentation.as_deref_mut()
+    {
+        *pres = super::presentation::DisplayPresentationSettings::from_graphics(
+            &next.graphics,
+            pres.neutral,
+        );
     }
 
     let window_mode_changed = next.graphics.window_mode != prev.graphics.window_mode
