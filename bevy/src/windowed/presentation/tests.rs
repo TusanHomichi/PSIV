@@ -2,13 +2,17 @@ use super::*;
 
 use std::num::NonZeroU32;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bevy::camera::RenderTarget;
 use bevy::input::InputPlugin;
 use bevy::time::{TimePlugin, TimeUpdateStrategy};
 use bevy::window::WindowResolution;
-use kit_bevy_host::{HeadlessConfig, OffscreenDriver, gpu_image_ready};
+use kit_bevy_host::{
+    AdapterBackend, AdapterDeviceType, AdapterPolicy, AdapterReceipt, HeadlessConfig,
+    OffscreenDriver, gpu_image_ready,
+};
 use psiv_data::{AspectMode, PillarboxStyle, ScalingMode, ShaderPreset};
 use psiv_runtime::Pad;
 use psiv_shell::mod_ui::ModTitleState;
@@ -29,7 +33,10 @@ use crate::shell::{
     install_shell, pause_drawer_scale, ui_scale_factor,
 };
 use crate::windowed::settings::SettingsState;
-use crate::windowed::{install_window_policies, preview_default_settings};
+use crate::windowed::{
+    WindowedExitReason, WindowedOutcome, WindowedRuntimeState, install_window_policies,
+    install_windowed_present_systems, preview_default_settings,
+};
 
 fn unique_temp(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!(
@@ -216,6 +223,20 @@ fn uniform_presets_neutral_override_and_live_settings_propagation() {
         assert_eq!(neutral.modes.z, 1.0);
     }
 
+    let clamped = build_presentation_uniform(
+        UVec2::new(1280, 720),
+        &playfield,
+        DisplayPresentationSettings {
+            shader: ShaderPreset::CrtClassic,
+            pillarbox_style: PillarboxStyle::Black,
+            scanline_strength_pct: 250,
+            curvature_pct: 250,
+            vignette_pct: 250,
+            neutral: false,
+        },
+    );
+    assert_eq!(clamped.crt_tuning, Vec4::new(1.0, 1.0, 1.0, 0.0));
+
     // Live SettingsState edit propagates to DisplayPresentationMaterial + ShellState UI scale,
     // and live_planes.last_error forces neutral = 1.0.
     let pack = default_sandbox_pack();
@@ -258,6 +279,10 @@ fn uniform_presets_neutral_override_and_live_settings_propagation() {
         None::<ModTitleState>,
     );
     app.update();
+    let initial_state_tick = app
+        .world()
+        .resource_ref::<DisplayPresentationState>()
+        .last_changed();
 
     let mut updated = settings;
     updated.graphics.aspect_mode = AspectMode::Retail4x3;
@@ -306,6 +331,131 @@ fn uniform_presets_neutral_override_and_live_settings_propagation() {
             && ui_scale_factor(720.0, 125) < ui_scale_factor(720.0, 150)
     );
 
+    let dirty_state_tick = app
+        .world()
+        .resource_ref::<DisplayPresentationState>()
+        .last_changed();
+    assert_ne!(dirty_state_tick, initial_state_tick);
+
+    // Idle frame must not mark DisplayPresentationState changed.
+    app.update();
+    assert_eq!(
+        app.world()
+            .resource_ref::<DisplayPresentationState>()
+            .last_changed(),
+        dirty_state_tick
+    );
+
+    // Live AspectMode::Stretch update expands playfield to full 1280x720.
+    updated.graphics.aspect_mode = AspectMode::Stretch;
+    app.world_mut()
+        .resource_mut::<SettingsState>()
+        .edit_game(updated.clone());
+    app.update();
+    let stretch_rect = app
+        .world()
+        .resource::<Assets<DisplayPresentationMaterial>>()
+        .get(&app.world().resource::<DisplayPresentationState>().material)
+        .unwrap()
+        .uniform
+        .playfield_rect;
+    assert_eq!(stretch_rect, Vec4::new(0.0, 0.0, 1280.0, 720.0));
+
+    // Live AspectMode::SquarePixels + ScalingMode::Integer switch centers 3x (960x672).
+    updated.graphics.aspect_mode = AspectMode::SquarePixels;
+    updated.graphics.scaling_mode = ScalingMode::Integer;
+    app.world_mut()
+        .resource_mut::<SettingsState>()
+        .edit_game(updated.clone());
+    app.update();
+    let integer_rect = app
+        .world()
+        .resource::<Assets<DisplayPresentationMaterial>>()
+        .get(&app.world().resource::<DisplayPresentationState>().material)
+        .unwrap()
+        .uniform
+        .playfield_rect;
+    assert_eq!(integer_rect, Vec4::new(160.0, 24.0, 960.0, 672.0));
+
+    // Live window resize to 1920x1080 updates dims and 4x integer playfield (1280x896).
+    {
+        let mut win_q = app
+            .world_mut()
+            .query_filtered::<&mut Window, With<PrimaryWindow>>();
+        win_q
+            .single_mut(app.world_mut())
+            .unwrap()
+            .resolution
+            .set_physical_resolution(1920, 1080);
+    }
+    app.update();
+    let resized_uniform = app
+        .world()
+        .resource::<Assets<DisplayPresentationMaterial>>()
+        .get(&app.world().resource::<DisplayPresentationState>().material)
+        .unwrap()
+        .uniform;
+    assert_eq!(
+        resized_uniform.dims,
+        Vec4::new(1920.0, 1080.0, 320.0, 224.0)
+    );
+    assert_eq!(
+        resized_uniform.playfield_rect,
+        Vec4::new(320.0, 92.0, 1280.0, 896.0)
+    );
+
+    // Minimized 0x0 tick retains previous valid uniform and playfield without zeroing.
+    {
+        let mut win_q = app
+            .world_mut()
+            .query_filtered::<&mut Window, With<PrimaryWindow>>();
+        win_q
+            .single_mut(app.world_mut())
+            .unwrap()
+            .resolution
+            .set_physical_resolution(0, 0);
+    }
+    app.update();
+    let minimized_state = app.world().resource::<DisplayPresentationState>();
+    let minimized_mat = app
+        .world()
+        .resource::<Assets<DisplayPresentationMaterial>>()
+        .get(&minimized_state.material)
+        .unwrap();
+    assert_eq!(minimized_mat.uniform, resized_uniform);
+    let last_pf = minimized_state
+        .last_playfield
+        .as_ref()
+        .expect("retained playfield");
+    assert_eq!(last_pf.physical_size, UVec2::new(1280, 896));
+
+    // Restore from 0x0 to 1280x720 before verifying fatal-error neutral override.
+    {
+        let mut win_q = app
+            .world_mut()
+            .query_filtered::<&mut Window, With<PrimaryWindow>>();
+        win_q
+            .single_mut(app.world_mut())
+            .unwrap()
+            .resolution
+            .set_physical_resolution(1280, 720);
+    }
+    app.update();
+    let restored_uniform = app
+        .world()
+        .resource::<Assets<DisplayPresentationMaterial>>()
+        .get(&app.world().resource::<DisplayPresentationState>().material)
+        .unwrap()
+        .uniform;
+    assert_eq!(
+        restored_uniform.dims,
+        Vec4::new(1280.0, 720.0, 320.0, 224.0)
+    );
+    assert_eq!(
+        restored_uniform.playfield_rect,
+        Vec4::new(160.0, 24.0, 960.0, 672.0)
+    );
+
     // Latched LivePlanes error forces neutral presentation immediately.
     clear_live_planes_on_error(app.world_mut(), "simulated error".to_owned());
     app.update();
@@ -317,6 +467,119 @@ fn uniform_presets_neutral_override_and_live_settings_propagation() {
     assert_eq!(neutral_mat.uniform.modes.x, 0.0);
     assert_eq!(neutral_mat.uniform.modes.y, 0.0);
     assert_eq!(neutral_mat.uniform.modes.z, 1.0);
+
+    std::fs::remove_dir_all(&scratch).unwrap();
+}
+
+#[derive(Resource)]
+struct TriggerReject(bool);
+
+fn inject_bad_adapter_once(world: &mut World) {
+    if !world.resource::<TriggerReject>().0 {
+        return;
+    }
+    world.resource_mut::<TriggerReject>().0 = false;
+    crate::windowed::check_adapter_receipt(
+        world,
+        AdapterReceipt {
+            name: "Discrete GPU".to_owned(),
+            backend: AdapterBackend::Vulkan,
+            device_type: AdapterDeviceType::DiscreteGpu,
+            driver: "radv".to_owned(),
+            driver_info: String::new(),
+        },
+    );
+}
+
+#[test]
+fn adapter_rejection_forces_neutral_presentation_in_same_frame() {
+    let pack = default_sandbox_pack();
+    let scratch = unique_temp("adapter-neutral");
+    let paths = IsolatedPaths::create(&pack, &scratch).unwrap();
+    let cfg = BootConfig {
+        pack_dir: pack,
+        scratch_dir: scratch.clone(),
+        start_at_title: false,
+        enable_battles: false,
+        mount_battle_stage: false,
+        attach_save_store: false,
+        seed_slot_0: None,
+        display_path: DisplayPath::LivePlanes,
+    };
+    let resource = PsivSessionResource::load(&cfg, &paths).unwrap();
+    let mut settings = preview_default_settings();
+    settings.graphics.shader = ShaderPreset::CrtClassic;
+    settings.graphics.pillarbox_style = PillarboxStyle::AlgoStarfield;
+
+    let mut app = build_display_app(resource, DisplayPath::LivePlanes, |app, _, _| {
+        app.add_plugins((TimePlugin, InputPlugin))
+            .insert_resource(Time::<Fixed>::from_hz(60.0))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO))
+            .init_resource::<Assets<Image>>();
+        app.world_mut().spawn((
+            Window {
+                resolution: WindowResolution::new(1280, 720),
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        Ok(())
+    })
+    .unwrap();
+    install_session_schedules(&mut app, DisplayPath::LivePlanes);
+    install_window_policies(&mut app, SettingsState::neutral(settings.clone()), None);
+    // Register presentation BEFORE present systems to prove WindowedPresentSet ordering
+    // (not registration order) enforces Verify -> SyncPresentation -> Lifecycle.
+    install_windowed_presentation(&mut app, &settings.graphics, false).unwrap();
+
+    let outcome = Arc::new(Mutex::new(WindowedOutcome::default()));
+    let runtime = WindowedRuntimeState::new(
+        AdapterPolicy::SoftwareVulkan,
+        None,
+        None,
+        Arc::clone(&outcome),
+    );
+    install_windowed_present_systems(&mut app, runtime);
+    app.insert_resource(TriggerReject(false));
+    app.add_systems(
+        Update,
+        inject_bad_adapter_once
+            .after(crate::windowed::verify_windowed_adapter_system)
+            .in_set(crate::windowed::WindowedPresentSet::Verify),
+    );
+
+    // Frame 1: adapter not rejected yet -> active shader/pillarbox preserved.
+    app.update();
+    let modes_frame1 = app
+        .world()
+        .resource::<Assets<DisplayPresentationMaterial>>()
+        .get(&app.world().resource::<DisplayPresentationState>().material)
+        .unwrap()
+        .uniform
+        .modes;
+    assert_eq!(modes_frame1.x, 3.0);
+    assert_eq!(modes_frame1.y, 1.0);
+    assert_eq!(modes_frame1.z, 0.0);
+    assert!(app.should_exit().is_none());
+
+    // Frame 2: Verify rejects adapter; SyncPresentation must turn neutral on this SAME frame.
+    app.world_mut().resource_mut::<TriggerReject>().0 = true;
+    app.update();
+    let modes_frame2 = app
+        .world()
+        .resource::<Assets<DisplayPresentationMaterial>>()
+        .get(&app.world().resource::<DisplayPresentationState>().material)
+        .unwrap()
+        .uniform
+        .modes;
+    assert_eq!(modes_frame2.x, 0.0);
+    assert_eq!(modes_frame2.y, 0.0);
+    assert_eq!(modes_frame2.z, 1.0);
+    assert!(app.should_exit().is_some_and(|exit| exit.is_error()));
+    assert_eq!(
+        outcome.lock().unwrap().exit_reason,
+        Some(WindowedExitReason::Error)
+    );
 
     std::fs::remove_dir_all(&scratch).unwrap();
 }
@@ -497,6 +760,10 @@ fn gpu_shader_presets_pillarbox_and_crisp_raw_parity_under_lavapipe() {
     );
     assert_eq!(px(&sharp_black, 20, 360), [0, 0, 0]);
     assert_ne!(px(&sharp_black, 640, 360), [0, 0, 0]);
+    assert_ne!(
+        sharp_black, crisp_black,
+        "SharpBilinear must differ from CrispRaw on non-integer 3.214x vertical scale"
+    );
 
     let subtle_black = render_mode(ShaderPreset::CrtSubtle, PillarboxStyle::Black, 20, false);
     let classic_black = render_mode(ShaderPreset::CrtClassic, PillarboxStyle::Black, 20, false);

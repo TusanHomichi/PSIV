@@ -89,7 +89,7 @@ impl DisplayPresentationSettings {
     }
 }
 
-/// Marker for the final post-process & pillarbox camera (`order = 10`, layer `2`).
+/// Marker for the final post-process & pillarbox camera (`order = 5`, layer `2`).
 #[derive(Component)]
 pub struct DisplayPresentationCamera;
 
@@ -177,9 +177,9 @@ pub fn build_presentation_uniform(
             falloff_span,
         ),
         crt_tuning: Vec4::new(
-            f32::from(settings.scanline_strength_pct) / 100.0,
-            f32::from(settings.curvature_pct) / 100.0,
-            f32::from(settings.vignette_pct) / 100.0,
+            f32::from(settings.scanline_strength_pct.min(100)) / 100.0,
+            f32::from(settings.curvature_pct.min(100)) / 100.0,
+            f32::from(settings.vignette_pct.min(100)) / 100.0,
             0.0,
         ),
         glow_uv: Vec4::new(glow_min[0], glow_min[1], glow_max[0], glow_max[1]),
@@ -367,7 +367,9 @@ pub fn install_windowed_presentation(
     });
     app.add_systems(
         Update,
-        sync_presentation_system.in_set(HostUpdateSet::Present),
+        sync_presentation_system
+            .in_set(HostUpdateSet::Present)
+            .in_set(super::WindowedPresentSet::SyncPresentation),
     );
     Ok(())
 }
@@ -414,7 +416,6 @@ fn sync_presentation_system(mut inputs: PresentationSyncInputs<'_, '_>) {
     }
 
     let next_uniform = build_presentation_uniform(output_size, &playfield, effective_settings);
-    inputs.state.last_playfield = Some(playfield);
     if inputs.state.last_uniform == next_uniform {
         return;
     }
@@ -422,4 +423,5 @@ fn sync_presentation_system(mut inputs: PresentationSyncInputs<'_, '_>) {
         mat.uniform = next_uniform;
     }
     inputs.state.last_uniform = next_uniform;
+    inputs.state.last_playfield = Some(playfield);
 }

@@ -697,19 +697,38 @@ fn windowed_lifecycle_system(
     }
 }
 
+/// Ordering stages inside [`HostUpdateSet::Present`] so adapter verification
+/// finishes before presentation uniform sync (which applies `neutral` on fatal
+/// error) and before lifecycle shutdown.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum WindowedPresentSet {
+    Verify,
+    SyncPresentation,
+    Lifecycle,
+}
+
 /// Installs the windowed viewport, adapter-verification, error-exit, shortcut,
 /// and finite-run systems into [`HostUpdateSet::Present`].
 pub(crate) fn install_windowed_present_systems(app: &mut App, runtime: WindowedRuntimeState) {
     app.insert_resource(runtime);
-    app.add_systems(
+    app.configure_sets(
         Update,
         (
-            sync_window_viewport_system,
-            verify_windowed_adapter_system,
-            windowed_lifecycle_system,
+            WindowedPresentSet::Verify,
+            WindowedPresentSet::SyncPresentation,
+            WindowedPresentSet::Lifecycle,
         )
             .chain()
             .in_set(HostUpdateSet::Present),
+    );
+    app.add_systems(
+        Update,
+        (
+            (sync_window_viewport_system, verify_windowed_adapter_system)
+                .chain()
+                .in_set(WindowedPresentSet::Verify),
+            windowed_lifecycle_system.in_set(WindowedPresentSet::Lifecycle),
+        ),
     );
 }
 
