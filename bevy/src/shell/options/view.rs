@@ -12,20 +12,22 @@ use super::rows::{
     tab_colors,
 };
 use super::{
-    DEFAULT_VIEWPORT, OptionsBindingSlotButton, OptionsBindingSlotLabel, OptionsCloseLabel,
-    OptionsDeadzoneFill, OptionsDeadzoneLabel, OptionsDeadzoneMarker, OptionsDescriptionText,
-    OptionsFooter, OptionsHeaderBadge, OptionsOverlayRoot, OptionsPanel, OptionsRowButton,
-    OptionsRowLabel, OptionsRowModifiedDot, OptionsRowStepButton, OptionsRowValueText,
-    OptionsRowsList, OptionsRowsScroll, OptionsSliderFill, OptionsState, OptionsStatusText,
-    OptionsTabButton, OptionsTabLabel, OptionsTabsBar, OptionsTogglePill, OptionsToggleText,
-    StatusTone,
+    DEFAULT_VIEWPORT, OptionsActionsBar, OptionsBindingSlotButton, OptionsBindingSlotLabel,
+    OptionsCloseButton, OptionsCloseLabel, OptionsDeadzoneFill, OptionsDeadzoneLabel,
+    OptionsDeadzoneMarker, OptionsDescriptionBox, OptionsDescriptionText, OptionsFooter,
+    OptionsHeaderBadge, OptionsHeaderDivider, OptionsOverlayRoot, OptionsPanel,
+    OptionsResetTabButton, OptionsRowButton, OptionsRowLabel, OptionsRowModifiedDot,
+    OptionsRowStepButton, OptionsRowValueText, OptionsRowsList, OptionsRowsScroll,
+    OptionsScaledText, OptionsSliderFill, OptionsState, OptionsStatusText, OptionsTabButton,
+    OptionsTabLabel, OptionsTabsBar, OptionsTogglePill, OptionsToggleText, StatusTone,
 };
 use crate::shell::font::ShellFont;
 use crate::shell::nav::PromptAction;
 use crate::shell::pause_drawer::ShellState;
 use crate::shell::theme::{
     BORDER_GLASS, GLASS_DRAWER_BG, GLASS_PANEL_BG, PILL_OFF_BG, PILL_ON_BG, SCRIM_DRAWER,
-    SCRIM_MODAL, TEXT_CYAN, TEXT_ERROR, TEXT_GREEN, scaled_border_width, scaled_radius,
+    SCRIM_MODAL, TEXT_CYAN, TEXT_ERROR, TEXT_GREEN, scaled_border_width, scaled_font,
+    scaled_radius,
 };
 use crate::shell::widgets::{
     FadeTargetItem, ShellFadeColor, apply_subtree_fade, despawn_children, menu_row_style,
@@ -349,6 +351,7 @@ pub(super) fn sync_options_chrome_system(
     let rows = rows_for_tab(settings, tab, options.monitor_count());
     options.nav.clamp_row(rows.len());
 
+    options.layout_rebuilt_this_frame = options.dirty_layout;
     if options.dirty_layout {
         if let Ok((tabs_entity, mut tabs_node, tabs_children)) = ui.tabs_q.single_mut() {
             tabs_node.column_gap = Val::Px((6.0 * scale).round());
@@ -565,18 +568,26 @@ pub(super) fn sync_options_values_system(
         options.dirty_values = false;
     }
 
-    if options.scroll_to_focused && !rows.is_empty() {
-        let ratio = (focused_row as f32) / (rows.len().saturating_sub(1).max(1) as f32);
-        if let Ok((mut scroll_pos, computed)) = scroll_q.single_mut() {
-            if !computed.is_empty() && computed.inverse_scale_factor > 0.0 {
-                let max_scroll = ((computed.content_size.y - computed.size.y)
-                    * computed.inverse_scale_factor)
-                    .max(0.0);
-                options.scroll_y = (ratio * max_scroll).clamp(0.0, max_scroll);
-            }
+    let rebuilt_this_frame = std::mem::take(&mut options.layout_rebuilt_this_frame);
+    if rebuilt_this_frame {
+        // PostUpdate has not laid out rebuilt rows yet; keep `scroll_to_focused` armed
+        // until the next frame so `ComputedNode` reflects the new tab content.
+        if let Ok((mut scroll_pos, _)) = scroll_q.single_mut() {
             scroll_pos.y = options.scroll_y;
         }
-        options.scroll_to_focused = false;
+    } else if options.scroll_to_focused && !rows.is_empty() {
+        let ratio = (focused_row as f32) / (rows.len().saturating_sub(1).max(1) as f32);
+        if let Ok((mut scroll_pos, computed)) = scroll_q.single_mut()
+            && !computed.is_empty()
+            && computed.inverse_scale_factor > 0.0
+        {
+            let max_scroll = ((computed.content_size.y - computed.size.y)
+                * computed.inverse_scale_factor)
+                .max(0.0);
+            options.scroll_y = (ratio * max_scroll).clamp(0.0, max_scroll);
+            scroll_pos.y = options.scroll_y;
+            options.scroll_to_focused = false;
+        }
     } else if let Ok((mut scroll_pos, computed)) = scroll_q.single_mut() {
         if !computed.is_empty() && computed.inverse_scale_factor > 0.0 {
             let max_scroll = ((computed.content_size.y - computed.size.y)
@@ -585,6 +596,92 @@ pub(super) fn sync_options_values_system(
             options.scroll_y = options.scroll_y.clamp(0.0, max_scroll);
         }
         scroll_pos.y = options.scroll_y;
+    }
+}
+
+type DividerScaleFilter = (With<OptionsHeaderDivider>, Without<OptionsHeaderBadge>);
+type DescBoxScaleFilter = (
+    With<OptionsDescriptionBox>,
+    Without<OptionsHeaderBadge>,
+    Without<OptionsHeaderDivider>,
+);
+type ActionsBarScaleFilter = (
+    With<OptionsActionsBar>,
+    Without<OptionsHeaderBadge>,
+    Without<OptionsHeaderDivider>,
+    Without<OptionsDescriptionBox>,
+);
+type ActionButtonsScaleFilter = (
+    Or<(With<OptionsResetTabButton>, With<OptionsCloseButton>)>,
+    Without<OptionsHeaderBadge>,
+    Without<OptionsHeaderDivider>,
+    Without<OptionsDescriptionBox>,
+    Without<OptionsActionsBar>,
+);
+
+#[derive(SystemParam)]
+pub(super) struct OptionsChromeScaleUi<'w, 's> {
+    scaled_text_q: Query<'w, 's, (&'static OptionsScaledText, &'static mut TextFont)>,
+    badge_q: Query<'w, 's, &'static mut Node, With<OptionsHeaderBadge>>,
+    divider_q: Query<'w, 's, &'static mut Node, DividerScaleFilter>,
+    desc_box_q: Query<'w, 's, &'static mut Node, DescBoxScaleFilter>,
+    actions_bar_q: Query<'w, 's, &'static mut Node, ActionsBarScaleFilter>,
+    action_btns_q: Query<
+        'w,
+        's,
+        (&'static mut Node, Option<&'static OptionsCloseButton>),
+        ActionButtonsScaleFilter,
+    >,
+}
+
+pub(super) fn sync_options_chrome_scale_system(
+    shell: Res<ShellState>,
+    mut options: ResMut<OptionsState>,
+    mut ui: OptionsChromeScaleUi<'_, '_>,
+) {
+    if !options.is_visible() {
+        return;
+    }
+    let scale = effective_scale(options.last_viewport, shell.settings(), options.is_drawer());
+    if (options.last_chrome_scale - scale).abs() < 1e-4 {
+        return;
+    }
+    options.last_chrome_scale = scale;
+
+    for (base, mut font) in &mut ui.scaled_text_q {
+        font.font_size = FontSize::Px(scaled_font(base.0, scale));
+    }
+
+    let bw = scaled_border_width(1, scale);
+    for mut node in &mut ui.badge_q {
+        node.padding = UiRect::axes(
+            Val::Px((8.0 * scale).round()),
+            Val::Px((3.0 * scale).round()),
+        );
+        node.border = UiRect::all(Val::Px(bw));
+        node.border_radius = BorderRadius::all(Val::Px(scaled_radius(4.0, scale)));
+    }
+    for mut node in &mut ui.divider_q {
+        node.height = Val::Px((1.0 * scale).round().clamp(1.0, 2.0));
+    }
+    for mut node in &mut ui.desc_box_q {
+        node.padding = UiRect::axes(
+            Val::Px((12.0 * scale).round()),
+            Val::Px((8.0 * scale).round()),
+        );
+        node.border = UiRect::all(Val::Px(bw));
+        node.border_radius = BorderRadius::all(Val::Px(scaled_radius(6.0, scale)));
+    }
+    for mut node in &mut ui.actions_bar_q {
+        node.column_gap = Val::Px((8.0 * scale).round());
+    }
+    let (btn_style, _, _, _) = menu_row_style(false, scale);
+    for (mut node, is_close) in &mut ui.action_btns_q {
+        node.padding = btn_style.padding;
+        node.border = btn_style.border;
+        node.border_radius = btn_style.border_radius;
+        node.width = Val::Auto;
+        node.flex_grow = if is_close.is_some() { 1.0 } else { 0.0 };
     }
 }
 

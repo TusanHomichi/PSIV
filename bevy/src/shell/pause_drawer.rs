@@ -106,6 +106,7 @@ pub struct ShellState {
     close_grace_frames: u8,
     status_notice: Option<String>,
     pending_quit: bool,
+    options_axis_was_active: bool,
     drawer_rendered_frames: u64,
     legend_scroll_y: f32,
     dirty_layout: bool,
@@ -125,6 +126,7 @@ impl ShellState {
             close_grace_frames: 0,
             status_notice: None,
             pending_quit: false,
+            options_axis_was_active: false,
             drawer_rendered_frames: 0,
             legend_scroll_y: 0.0,
             dirty_layout: true,
@@ -234,7 +236,7 @@ impl ShellState {
     }
 
     /// Informational status note shown in the drawer footer card when an item
-    /// awaits a later shell milestone (`Options`, `Mods`, `Screenshot`).
+    /// awaits a later shell milestone (`Mods`, `Screenshot`).
     #[must_use]
     pub fn status_notice(&self) -> Option<&str> {
         self.status_notice.as_deref()
@@ -424,16 +426,17 @@ fn options_trigger_just_pressed(
     keys: &ButtonInput<KeyCode>,
     gamepads: &Query<&Gamepad>,
     bindings: Option<&InputBindings>,
+    prev_axis_active: &mut bool,
 ) -> bool {
-    bindings.map_or_else(
-        || {
-            keys.just_pressed(KeyCode::F1)
-                || gamepads
-                    .iter()
-                    .any(|gp| gp.just_pressed(GamepadButton::Select))
-        },
-        |b| b.options_just_pressed(keys, gamepads.iter()),
-    )
+    if let Some(b) = bindings {
+        b.options_triggered(keys, gamepads.iter(), prev_axis_active)
+    } else {
+        *prev_axis_active = false;
+        keys.just_pressed(KeyCode::F1)
+            || gamepads
+                .iter()
+                .any(|gp| gp.just_pressed(GamepadButton::Select))
+    }
 }
 
 fn pause_trigger_just_pressed(
@@ -719,6 +722,12 @@ fn shell_input_system(mut common: ShellInputCommon<'_, '_>, mut ctx: ShellInputC
         .single()
         .map_or(Vec2::new(960.0, 672.0), |w| w.resolution.size());
     let monitor_count = ctx.monitors.iter().count().clamp(1, 8) as u8;
+    let options_trigger = options_trigger_just_pressed(
+        &common.keys,
+        &common.gamepads,
+        ctx.bindings.as_deref(),
+        &mut ctx.shell.options_axis_was_active,
+    );
 
     match ctx.shell.nav.top() {
         Some(ShellOverlay::Options) => {
@@ -729,20 +738,14 @@ fn shell_input_system(mut common: ShellInputCommon<'_, '_>, mut ctx: ShellInputC
                 &mut ctx.shell,
                 &mut ctx.options,
                 ctx.settings_state.as_deref_mut(),
-                ctx.bindings.as_deref(),
+                options_trigger,
                 monitor_count,
             );
             return;
         }
         Some(ShellOverlay::Pause) => {
             ctx.shell.close_grace_frames = 2;
-            if ctx.shell.pause.view == PauseView::Menu
-                && options_trigger_just_pressed(
-                    &common.keys,
-                    &common.gamepads,
-                    ctx.bindings.as_deref(),
-                )
-            {
+            if ctx.shell.pause.view == PauseView::Menu && options_trigger {
                 common.cursor_moved.clear();
                 common.mouse_wheel.clear();
                 open_options_overlay(
@@ -783,7 +786,7 @@ fn shell_input_system(mut common: ShellInputCommon<'_, '_>, mut ctx: ShellInputC
         return;
     }
 
-    if options_trigger_just_pressed(&common.keys, &common.gamepads, ctx.bindings.as_deref()) {
+    if options_trigger {
         open_options_overlay(
             &mut ctx.shell,
             &mut ctx.options,

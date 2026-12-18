@@ -1,5 +1,7 @@
 use super::*;
 
+mod regression;
+
 use std::fs;
 use std::time::Duration;
 
@@ -814,6 +816,10 @@ fn stationary_cursor_step_buttons_and_close_button() {
         .expect("step button")
         .0;
     click_exact(&mut app, step_right);
+    assert!(
+        app.world().entities().contains(step_right),
+        "step button must update in place without respawning"
+    );
     assert_eq!(
         app.world()
             .resource::<ShellState>()

@@ -129,6 +129,18 @@ pub struct OptionsDeadzoneMarker;
 #[derive(Component)]
 pub struct OptionsDeadzoneLabel;
 
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OptionsScaledText(pub i32);
+
+#[derive(Component)]
+pub(crate) struct OptionsHeaderDivider;
+
+#[derive(Component)]
+pub(crate) struct OptionsDescriptionBox;
+
+#[derive(Component)]
+pub(crate) struct OptionsActionsBar;
+
 /// Read-only mouse hit-testing queries for the open Options overlay.
 #[derive(SystemParam)]
 pub(super) struct OptionsInputQueries<'w, 's> {
@@ -177,9 +189,11 @@ pub struct OptionsState {
     gamepad_connected: bool,
     options_rendered_frames: u64,
     pub(crate) dirty_layout: bool,
+    pub(crate) layout_rebuilt_this_frame: bool,
     pub(crate) dirty_values: bool,
     pub(crate) scroll_to_focused: bool,
     last_viewport: Vec2,
+    pub(crate) last_chrome_scale: f32,
     last_ui_scale_pct: u8,
     last_glyphs: ControllerGlyphs,
     last_bindings_snapshot: PlayerSettings,
@@ -212,9 +226,11 @@ impl OptionsState {
             gamepad_connected: false,
             options_rendered_frames: 0,
             dirty_layout: true,
+            layout_rebuilt_this_frame: false,
             dirty_values: true,
             scroll_to_focused: false,
             last_viewport: DEFAULT_VIEWPORT,
+            last_chrome_scale: -1.0,
             last_ui_scale_pct: settings.graphics.ui_scale_pct,
             last_glyphs: settings.input.controller_glyphs,
             last_bindings_snapshot: settings.clone(),
@@ -267,8 +283,10 @@ impl OptionsState {
             self.clear_status();
         }
         self.dirty_layout = true;
+        self.layout_rebuilt_this_frame = false;
         self.dirty_values = true;
         self.scroll_to_focused = true;
+        self.last_chrome_scale = -1.0;
     }
 
     /// Closes the Options overlay with optional animated fade.
@@ -276,6 +294,7 @@ impl OptionsState {
         self.listening_rebind = None;
         self.rebind_axis_latched = [false; 12];
         self.rebind_latch_seeded = false;
+        self.layout_rebuilt_this_frame = false;
         self.repeater.clear();
         self.stick.clear();
         self.transition.set_open(false, instant);
@@ -411,6 +430,13 @@ impl OptionsState {
                 || self.last_glyphs != settings.input.controller_glyphs
             {
                 self.dirty_layout = true;
+                if self.last_glyphs != settings.input.controller_glyphs
+                    && self.nav.tab() == OptionsTab::Controls
+                    && self.status_tone == StatusTone::Info
+                    && let Some(hint) = tab_hint(OptionsTab::Controls, settings)
+                {
+                    self.set_status(StatusTone::Info, hint);
+                }
                 self.last_ui_scale_pct = settings.graphics.ui_scale_pct;
                 self.last_glyphs = settings.input.controller_glyphs;
             }

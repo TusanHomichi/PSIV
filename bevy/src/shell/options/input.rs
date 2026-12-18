@@ -13,10 +13,38 @@ use psiv_shell::options_rebind::{RebindListenState, clear_secondary_slot};
 use super::{
     OPTIONS_ROW_SCROLL_STEP_PX, OptionsInputQueries, OptionsState, StatusTone, rebind, tab_hint,
 };
-use crate::keymap::InputBindings;
 use crate::shell::nav::{PromptAction, gamepad_button_prompt_action};
 use crate::shell::pause_drawer::{ShellInputCommon, ShellState};
 use crate::windowed::SettingsState;
+
+fn poll_primary_stick(
+    gamepads: &Query<&Gamepad>,
+    stick: &mut StickAxisState,
+) -> (Option<i8>, Option<i8>) {
+    let Some((lx, ly)) = gamepads
+        .iter()
+        .map(|gp| {
+            (
+                gp.get(GamepadAxis::LeftStickX).unwrap_or(0.0),
+                -gp.get(GamepadAxis::LeftStickY).unwrap_or(0.0),
+            )
+        })
+        .max_by(|(ax, ay), (bx, by)| (ax * ax + ay * ay).total_cmp(&(bx * bx + by * by)))
+    else {
+        stick.clear();
+        return (None, None);
+    };
+    stick.update(lx, ly)
+}
+
+fn held_direction(neg: bool, pos: bool, edge: Option<i8>) -> i8 {
+    match (neg, pos) {
+        (true, false) => -1,
+        (false, true) => 1,
+        (false, false) => 0,
+        (true, true) => edge.unwrap_or(0),
+    }
+}
 
 fn close_options(shell: &mut ShellState, options: &mut OptionsState) {
     let instant = shell.settings().graphics.reduce_flashes;
@@ -163,7 +191,7 @@ pub(in crate::shell) fn handle_open_options_input(
     shell: &mut ShellState,
     options: &mut OptionsState,
     mut settings_state: Option<&mut SettingsState>,
-    bindings: Option<&InputBindings>,
+    options_toggle: bool,
     monitor_count: u8,
 ) {
     let clamped_monitors = monitor_count.clamp(1, *MONITOR_INDEX_RANGE.end() + 1);
@@ -186,6 +214,7 @@ pub(in crate::shell) fn handle_open_options_input(
     }
 
     rebind::update_deadzone_meter(&common.gamepads, options);
+    let stick_edges = poll_primary_stick(&common.gamepads, &mut options.stick);
 
     if options.is_listening() {
         rebind::handle_listening_rebind(common, shell, options, &mut settings_state);
@@ -204,16 +233,6 @@ pub(in crate::shell) fn handle_open_options_input(
         .is_some_and(|m| m.just_pressed(MouseButton::Left));
     let glyphs = shell.settings().input.controller_glyphs;
 
-    let options_toggle = bindings.map_or_else(
-        || {
-            common.keys.just_pressed(KeyCode::F1)
-                || common
-                    .gamepads
-                    .iter()
-                    .any(|gp| gp.just_pressed(GamepadButton::Select))
-        },
-        |b| b.options_just_pressed(&common.keys, common.gamepads.iter()),
-    );
     let mut confirm = common.keys.just_pressed(KeyCode::Enter)
         || common.keys.just_pressed(KeyCode::NumpadEnter)
         || common.keys.just_pressed(KeyCode::Space)
@@ -416,20 +435,7 @@ pub(in crate::shell) fn handle_open_options_input(
             .iter()
             .any(|gp| gp.just_pressed(GamepadButton::DPadRight));
 
-    let (mut stick_dx, mut stick_dy) = (None, None);
-    if let Some((lx, ly)) = common
-        .gamepads
-        .iter()
-        .map(|gp| {
-            (
-                gp.get(GamepadAxis::LeftStickX).unwrap_or(0.0),
-                -gp.get(GamepadAxis::LeftStickY).unwrap_or(0.0),
-            )
-        })
-        .max_by(|(ax, ay), (bx, by)| (ax * ax + ay * ay).total_cmp(&(bx * bx + by * by)))
-    {
-        (stick_dx, stick_dy) = options.stick.update(lx, ly);
-    }
+    let (stick_dx, stick_dy) = stick_edges;
 
     let vert_edge = if up_edge || stick_dy == Some(-1) {
         Some(-1)
@@ -487,16 +493,12 @@ pub(in crate::shell) fn handle_open_options_input(
             .iter()
             .any(|gp| gp.get(GamepadAxis::LeftStickX).unwrap_or(0.0) >= StickAxisState::ENGAGE);
 
-    if !any_up && !any_down {
-        options.repeater.set_vertical(0);
-    } else if let Some(dir) = vert_edge {
-        options.repeater.set_vertical(dir);
-    }
-    if !any_left && !any_right {
-        options.repeater.set_horizontal(0);
-    } else if let Some(dir) = horiz_edge {
-        options.repeater.set_horizontal(dir);
-    }
+    options
+        .repeater
+        .set_vertical(held_direction(any_up, any_down, vert_edge));
+    options
+        .repeater
+        .set_horizontal(held_direction(any_left, any_right, horiz_edge));
 
     let tab = options.nav.tab();
     let row_count = rows_for_tab(shell.settings(), tab, options.monitor_count).len();

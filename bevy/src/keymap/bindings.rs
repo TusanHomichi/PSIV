@@ -167,7 +167,7 @@ impl InputBindings {
     }
 
     /// Returns `true` on the tick `psiv_options` is newly pressed on keyboard or
-    /// any connected gamepad.
+    /// any connected gamepad button.
     #[must_use]
     pub fn options_just_pressed<'a>(
         &self,
@@ -178,6 +178,47 @@ impl InputBindings {
             || gamepads
                 .into_iter()
                 .any(|gamepad| self.options.is_gamepad_just_pressed(gamepad))
+    }
+
+    /// Returns `true` while any gamepad axis bound to `psiv_options` exceeds `deadzone`.
+    #[must_use]
+    pub fn options_axis_active<'a>(&self, gamepads: impl IntoIterator<Item = &'a Gamepad>) -> bool {
+        gamepads.into_iter().any(|gamepad| {
+            self.options
+                .joy_axes
+                .iter()
+                .any(|axis| joy_axis_active(gamepad, axis, self.deadzone))
+        })
+    }
+
+    /// Returns `true` on the tick `psiv_options` is newly triggered via keyboard,
+    /// gamepad button, or a rising-edge deflection on a bound gamepad axis.
+    #[must_use]
+    pub fn options_triggered<'a>(
+        &self,
+        keys: &ButtonInput<KeyCode>,
+        gamepads: impl IntoIterator<Item = &'a Gamepad>,
+        prev_axis_active: &mut bool,
+    ) -> bool {
+        let mut button_or_key = self.options.is_key_just_pressed(keys);
+        let mut axis_now = false;
+        for gamepad in gamepads {
+            if !button_or_key && self.options.is_gamepad_just_pressed(gamepad) {
+                button_or_key = true;
+            }
+            if !axis_now
+                && self
+                    .options
+                    .joy_axes
+                    .iter()
+                    .any(|axis| joy_axis_active(gamepad, axis, self.deadzone))
+            {
+                axis_now = true;
+            }
+        }
+        let axis_edge = axis_now && !*prev_axis_active;
+        *prev_axis_active = axis_now;
+        button_or_key || axis_edge
     }
 }
 
@@ -852,7 +893,10 @@ mod tests {
             ActionBinding {
                 keys: vec!["F8".to_owned()],
                 joy_buttons: vec![],
-                joy_axes: vec![],
+                joy_axes: vec![JoyAxisBinding {
+                    axis: 4,
+                    positive: true,
+                }],
             },
         );
         let custom = InputBindings::from_settings(&settings);
@@ -861,5 +905,34 @@ mod tests {
         keys.clear();
         keys.press(KeyCode::F8);
         assert!(custom.options_just_pressed(&keys, []));
+
+        keys.clear();
+        let mut prev_axis = false;
+        app.world_mut()
+            .resource_mut::<Messages<RawGamepadEvent>>()
+            .write(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(
+                pad_entity,
+                GamepadAxis::LeftZ,
+                0.85,
+            )));
+        app.update();
+        let gp = app.world().get::<Gamepad>(pad_entity).unwrap();
+        assert!(custom.options_axis_active([gp]));
+        assert!(custom.options_triggered(&keys, [gp], &mut prev_axis));
+        assert!(prev_axis);
+        assert!(!custom.options_triggered(&keys, [gp], &mut prev_axis));
+
+        app.world_mut()
+            .resource_mut::<Messages<RawGamepadEvent>>()
+            .write(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(
+                pad_entity,
+                GamepadAxis::LeftZ,
+                0.0,
+            )));
+        app.update();
+        let gp = app.world().get::<Gamepad>(pad_entity).unwrap();
+        assert!(!custom.options_axis_active([gp]));
+        assert!(!custom.options_triggered(&keys, [gp], &mut prev_axis));
+        assert!(!prev_axis);
     }
 }
