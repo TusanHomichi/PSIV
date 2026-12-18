@@ -19,6 +19,80 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// The environment variable that names a runtime pack directory.
 const PACK_ENV: &str = "PSIV_RUNTIME_PACK";
 
+/// Per-user application directory name matching Godot's `custom_user_dir_name`.
+pub const APP_USER_DIR_NAME: &str = "PSIV";
+
+/// Target desktop OS family governing default per-user data directories.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostOs {
+    Linux,
+    MacOs,
+    Windows,
+}
+
+impl HostOs {
+    /// Returns the compiled host OS family.
+    #[must_use]
+    pub const fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else if cfg!(windows) {
+            Self::Windows
+        } else {
+            Self::Linux
+        }
+    }
+}
+
+fn non_empty_path(raw: Option<&OsStr>) -> Option<PathBuf> {
+    raw.filter(|value| !value.is_empty()).map(PathBuf::from)
+}
+
+/// Resolves the platform's per-user PSIV data directory:
+/// - Linux: `$XDG_DATA_HOME/PSIV`, else `$HOME/.local/share/PSIV`
+/// - macOS: `$HOME/Library/Application Support/PSIV`
+/// - Windows: `%APPDATA%\PSIV`, else `%USERPROFILE%\AppData\Roaming\PSIV`
+/// - Fallback: `<fallback_root>/PSIV` if all platform env vars are unset/empty
+#[must_use]
+pub fn resolve_os_user_data_dir(
+    os: HostOs,
+    xdg_data_home: Option<&OsStr>,
+    home: Option<&OsStr>,
+    appdata: Option<&OsStr>,
+    userprofile: Option<&OsStr>,
+    fallback_root: Option<&Path>,
+) -> Option<PathBuf> {
+    let resolved = match os {
+        HostOs::Linux => non_empty_path(xdg_data_home)
+            .or_else(|| non_empty_path(home).map(|h| h.join(".local/share"))),
+        HostOs::MacOs => {
+            non_empty_path(home).map(|h| h.join("Library").join("Application Support"))
+        }
+        HostOs::Windows => non_empty_path(appdata)
+            .or_else(|| non_empty_path(userprofile).map(|u| u.join("AppData").join("Roaming"))),
+    };
+    resolved
+        .or_else(|| fallback_root.map(Path::to_path_buf))
+        .map(|base| base.join(APP_USER_DIR_NAME))
+}
+
+/// Resolves the active host's OS per-user PSIV data directory from process env vars.
+#[must_use]
+pub fn current_os_user_data_dir(fallback_root: Option<&Path>) -> Option<PathBuf> {
+    let xdg = std::env::var_os("XDG_DATA_HOME");
+    let home = std::env::var_os("HOME");
+    let appdata = std::env::var_os("APPDATA");
+    let userprofile = std::env::var_os("USERPROFILE");
+    resolve_os_user_data_dir(
+        HostOs::current(),
+        xdg.as_deref(),
+        home.as_deref(),
+        appdata.as_deref(),
+        userprofile.as_deref(),
+        fallback_root,
+    )
+}
+
 /// The environment variable that opts into a portable data root for
 /// `runtime-pack`, `saves`, `mods`, and `settings.json`.
 pub const DATA_DIR_ENV: &str = "PSIV_DATA_DIR";
@@ -591,6 +665,117 @@ mod tests {
         assert_eq!(
             resolve_pack_directory(Some(explicit_pack.as_os_str()), &env_install),
             explicit_pack
+        );
+    }
+
+    #[test]
+    fn os_user_data_dir_and_portable_precedence_match_platform_rules() {
+        // Linux: XDG_DATA_HOME > HOME/.local/share > fallback
+        assert_eq!(
+            resolve_os_user_data_dir(
+                HostOs::Linux,
+                Some(OsStr::new("/xdg-data")),
+                Some(OsStr::new("/home/player")),
+                None,
+                None,
+                None,
+            ),
+            Some(PathBuf::from("/xdg-data/PSIV"))
+        );
+        assert_eq!(
+            resolve_os_user_data_dir(
+                HostOs::Linux,
+                Some(OsStr::new("")),
+                Some(OsStr::new("/home/player")),
+                None,
+                None,
+                None,
+            ),
+            Some(PathBuf::from("/home/player/.local/share/PSIV"))
+        );
+        assert_eq!(
+            resolve_os_user_data_dir(
+                HostOs::Linux,
+                None,
+                Some(OsStr::new("")),
+                None,
+                None,
+                Some(Path::new("/fallback")),
+            ),
+            Some(PathBuf::from("/fallback/PSIV"))
+        );
+        assert_eq!(
+            resolve_os_user_data_dir(HostOs::Linux, None, None, None, None, None),
+            None
+        );
+
+        // macOS: HOME/Library/Application Support > fallback
+        assert_eq!(
+            resolve_os_user_data_dir(
+                HostOs::MacOs,
+                Some(OsStr::new("/ignored-xdg")),
+                Some(OsStr::new("/Users/player")),
+                None,
+                None,
+                None,
+            ),
+            Some(
+                PathBuf::from("/Users/player")
+                    .join("Library")
+                    .join("Application Support")
+                    .join("PSIV")
+            )
+        );
+        assert_eq!(
+            resolve_os_user_data_dir(
+                HostOs::MacOs,
+                None,
+                None,
+                None,
+                None,
+                Some(Path::new("/tmp/root")),
+            ),
+            Some(PathBuf::from("/tmp/root/PSIV"))
+        );
+
+        // Windows: APPDATA > USERPROFILE/AppData/Roaming > fallback
+        assert_eq!(
+            resolve_os_user_data_dir(
+                HostOs::Windows,
+                None,
+                None,
+                Some(OsStr::new("C:/Users/player/AppData/Roaming")),
+                Some(OsStr::new("C:/Users/other")),
+                None,
+            ),
+            Some(PathBuf::from("C:/Users/player/AppData/Roaming/PSIV"))
+        );
+        assert_eq!(
+            resolve_os_user_data_dir(
+                HostOs::Windows,
+                None,
+                None,
+                Some(OsStr::new("")),
+                Some(OsStr::new("C:/Users/player")),
+                None,
+            ),
+            Some(
+                PathBuf::from("C:/Users/player")
+                    .join("AppData")
+                    .join("Roaming")
+                    .join("PSIV")
+            )
+        );
+        assert_eq!(
+            resolve_os_user_data_dir(
+                HostOs::Windows,
+                None,
+                None,
+                None,
+                None,
+                Some(Path::new("C:/Fallback")),
+            ),
+            Some(PathBuf::from("C:/Fallback/PSIV"))
         );
     }
 }

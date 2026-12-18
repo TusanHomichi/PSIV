@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::test_support::copy_dir_all;
+use psiv_data::GameData;
 use psiv_frame::battle::art::Pictures as _;
 
 fn build_non_gpu_live_app(resource: PsivSessionResource) -> App {

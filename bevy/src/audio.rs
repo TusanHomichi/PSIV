@@ -140,6 +140,36 @@ pub(crate) fn validate(app: &App) -> Result<(), String> {
     sound_bank(files).map(|_| ())
 }
 
+fn register_output_systems(app: &mut App, output: Output, register_audio_sources: bool) {
+    if register_audio_sources {
+        app.add_audio_source::<Chip>().add_audio_source::<Clip>();
+    } else {
+        app.init_asset::<Chip>().init_asset::<Clip>();
+    }
+    let chip = app
+        .world_mut()
+        .resource_mut::<Assets<Chip>>()
+        .add(output.chip.clone());
+    app.world_mut()
+        .spawn((Voice::Chip, AudioPlayer(chip), PlaybackSettings::ONCE));
+    app.insert_resource(output)
+        // One render can cover multiple ticks. Consume each tick before the
+        // next call replaces last_effects, including during catch-up.
+        .add_systems(
+            FixedUpdate,
+            dispatch_tick
+                .after(step_session_system)
+                .run_if(resource_exists::<PsivSessionResource>),
+        )
+        .add_systems(
+            Update,
+            (update_players, sync_controls)
+                .chain()
+                .after(HostUpdateSet::SyncSettings)
+                .run_if(resource_exists::<PsivSessionResource>),
+        );
+}
+
 pub(crate) fn install(app: &mut App, audio_settings: AudioSettings) -> Result<(), String> {
     install_inner(app, audio_settings, true)
 }
@@ -147,6 +177,17 @@ pub(crate) fn install(app: &mut App, audio_settings: AudioSettings) -> Result<()
 #[cfg(test)]
 pub(crate) fn install_headless(app: &mut App, audio_settings: AudioSettings) -> Result<(), String> {
     install_inner(app, audio_settings, false)
+}
+
+/// Installs an idle audio [`Output`] before a session pack is loaded so the
+/// launcher can later swap in the session's sound bank seamlessly.
+pub(crate) fn install_standby(
+    app: &mut App,
+    audio_settings: AudioSettings,
+    register_audio_sources: bool,
+) {
+    let output = Output::new(SoundBank::default(), &SoundFiles::default(), audio_settings);
+    register_output_systems(app, output, register_audio_sources);
 }
 
 fn install_inner(
@@ -165,27 +206,7 @@ fn install_inner(
         (output, tick, initial_events, pack)
     };
     output.dispatch(tick, &initial_events, &pack);
-    if register_audio_sources {
-        app.add_audio_source::<Chip>().add_audio_source::<Clip>();
-    } else {
-        app.init_asset::<Chip>().init_asset::<Clip>();
-    }
-    let chip = app
-        .world_mut()
-        .resource_mut::<Assets<Chip>>()
-        .add(output.chip.clone());
-    app.world_mut()
-        .spawn((Voice::Chip, AudioPlayer(chip), PlaybackSettings::ONCE));
-    app.insert_resource(output)
-        // One render can cover multiple ticks. Consume each tick before the
-        // next call replaces last_effects, including during catch-up.
-        .add_systems(FixedUpdate, dispatch_tick.after(step_session_system))
-        .add_systems(
-            Update,
-            (update_players, sync_controls)
-                .chain()
-                .after(HostUpdateSet::SyncSettings),
-        );
+    register_output_systems(app, output, register_audio_sources);
     Ok(())
 }
 

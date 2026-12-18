@@ -211,6 +211,26 @@ impl ShellState {
         self.nav.is_open(ShellOverlay::Mods)
     }
 
+    /// Pushes [`ShellOverlay::Setup`] onto the overlay stack.
+    pub fn open_setup(&mut self) {
+        self.nav.push(ShellOverlay::Setup);
+        self.close_grace_frames = 2;
+        self.status_notice = None;
+    }
+
+    /// Pops [`ShellOverlay::Setup`] while arming close grace.
+    pub fn close_setup(&mut self) {
+        self.nav.close(ShellOverlay::Setup);
+        self.close_grace_frames = 2;
+        self.status_notice = None;
+    }
+
+    /// Returns `true` while [`ShellOverlay::Setup`] is logically open.
+    #[must_use]
+    pub fn setup_open(&self) -> bool {
+        self.nav.is_open(ShellOverlay::Setup)
+    }
+
     /// Returns `true` when any shell overlay is open or inside its post-close grace window.
     #[must_use]
     pub fn blocks_gameplay(&self) -> bool {
@@ -224,10 +244,13 @@ impl ShellState {
     }
 
     /// Returns `true` while the Pause / System drawer remains visible (open or fading out,
-    /// and not covered by the Options or Mods overlay).
+    /// and not covered by the Options, Mods, or Setup overlay).
     #[must_use]
     pub fn pause_drawer_visible(&self) -> bool {
-        self.transition.is_visible() && !self.options_open() && !self.mods_open()
+        self.transition.is_visible()
+            && !self.options_open()
+            && !self.mods_open()
+            && !self.setup_open()
     }
 
     /// Consumes and returns any pending Quit-to-Desktop request from the Pause menu.
@@ -436,6 +459,7 @@ pub fn install_shell(
     app.add_systems(
         PreUpdate,
         shell_input_system
+            .in_set(ShellDrawerInputSet)
             .after(InputSystems)
             .after(UiSystems::Focus),
     );
@@ -495,7 +519,7 @@ fn pause_trigger_just_pressed(
     (esc || f10 || pad, esc)
 }
 
-fn move_delta(keys: &ButtonInput<KeyCode>, gamepads: &Query<&Gamepad>) -> i32 {
+pub(super) fn move_delta(keys: &ButtonInput<KeyCode>, gamepads: &Query<&Gamepad>) -> i32 {
     let up = keys.just_pressed(KeyCode::ArrowUp)
         || keys.just_pressed(KeyCode::KeyW)
         || gamepads
@@ -763,6 +787,9 @@ fn handle_open_pause_input(
         }
     }
 }
+
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct ShellDrawerInputSet;
 
 #[derive(SystemParam)]
 struct ShellInputContext<'w, 's> {

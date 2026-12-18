@@ -23,7 +23,7 @@
 mod mod_reload;
 #[cfg(test)]
 mod mod_tests;
-mod mods;
+pub(crate) mod mods;
 pub mod presentation;
 pub(crate) mod settings;
 #[cfg(test)]
@@ -571,7 +571,7 @@ fn verify_windowed_adapter_system(world: &mut World) {
     check_adapter_receipt(world, receipt);
 }
 
-fn flush_settings_on_exit(settings: &mut SettingsState) {
+pub(crate) fn flush_settings_on_exit(settings: &mut SettingsState) {
     if let psiv_shell::settings_store::SaveOutcome::Failed(err) = settings.save_if_dirty() {
         eprintln!("psiv-bevy-window: failed to flush settings on exit: {err}");
     }

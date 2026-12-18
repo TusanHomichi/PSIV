@@ -16,9 +16,6 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
-use std::time::Instant;
 
 use godot::classes::box_container::AlignmentMode;
 use godot::classes::control::{LayoutPreset, SizeFlags};
@@ -34,10 +31,11 @@ use godot::obj::Singleton;
 use godot::prelude::*;
 use godot::signal::ConnectHandle;
 use psiv_data::settings::ControllerGlyphs;
-use psiv_pack::{Rom, SECTIONS, build_pack_cancelable, default_workers, install as pack_install};
 
-use psiv_shell::install::{
-    Install, checkout_instructions, prepare_sandbox_pack, set_session_pack_override,
+use psiv_shell::install::{Install, prepare_sandbox_pack, set_session_pack_override};
+use psiv_shell::pack_setup::{
+    InProcessBuild, command_line_rom, failure, format_build_status, introduction, progress,
+    progress_percent,
 };
 use psiv_shell::pack_setup_scan::{
     RomCandidate, SetupLayoutMetrics, rom_search_dirs, scan_rom_candidates,
@@ -51,219 +49,11 @@ use crate::shell_ui::{
     style_primary_button, styled_label,
 };
 
-/// The builder's last lines a failed build shows when it named no error.
-const FAILURE_LINES: usize = 12;
-
-/// What a failed build tells the player: the builder's own error (the
-/// command line's `prog: error: message`, as the ROM check reports a wrong
-/// file), else its last lines.
-pub(crate) fn failure(lines: &[String]) -> String {
-    let errors: Vec<&str> = lines
-        .iter()
-        .filter_map(|line| line.split_once(": error: ").map(|(_, message)| message))
-        .collect();
-    if errors.is_empty() {
-        lines[lines.len().saturating_sub(FAILURE_LINES)..].join("\n")
-    } else {
-        errors.join("\n")
-    }
-}
-
-/// The builder's latest progress line, `progress <done>/<total> <part>`, as
-/// (done, total, part).
-pub(crate) fn progress(lines: &[String]) -> Option<(usize, usize, &str)> {
-    lines.iter().rev().find_map(|line| {
-        let rest = line.strip_prefix("progress ")?;
-        let (count, part) = rest.split_once(' ').unwrap_or((rest, ""));
-        let (done, total) = count.split_once('/')?;
-        Some((done.parse().ok()?, total.parse().ok()?, part))
-    })
-}
-
-/// The engine options whose value follows them and stays in
-/// `OS.get_cmdline_args()` in a release build: Godot's `Main::start` reads
-/// them there and an exported game then ignores them. Every other engine
-/// option, and its value, is gone from that list by then.
-const VALUE_OPTIONS: [&str; 3] = ["-s", "--script", "--main-loop"];
-
-/// The ROM named on the game's command line. `arguments` is what Godot
-/// leaves in `OS.get_cmdline_args()`, where the ROM is the first argument
-/// that is neither a switch nor the value of one of [`VALUE_OPTIONS`] (as
-/// Godot reads its own positional argument): dropping a file on the game's
-/// executable, or opening one with it, starts the game this way.
-/// `user_arguments` is `OS.get_cmdline_user_args()`, what follows `--` or
-/// `++`, where any argument that is not a switch is the ROM.
-pub(crate) fn command_line_rom(arguments: &[String], user_arguments: &[String]) -> Option<PathBuf> {
-    let mut engine = arguments.iter();
-    let mut positional = None;
-    while let Some(argument) = engine.next() {
-        if VALUE_OPTIONS.contains(&argument.as_str()) {
-            engine.next();
-        } else if !argument.is_empty() && !argument.starts_with('-') {
-            positional = Some(argument);
-            break;
-        }
-    }
-    positional
-        .or_else(|| {
-            user_arguments
-                .iter()
-                .find(|argument| !argument.is_empty() && !argument.starts_with('-'))
-        })
-        .map(PathBuf::from)
-}
-
 /// Whether this process has taken its command line's ROM: the first setup
 /// screen builds from it, and one shown again (that build's pack failed to
 /// load, or the player cancelled) waits for the player instead of building
 /// from it again.
 static COMMAND_LINE_TAKEN: AtomicBool = AtomicBool::new(false);
-
-/// An in-process background pack build running on a Rust thread.
-struct InProcessBuildState {
-    done: bool,
-    succeeded: bool,
-    cancelled: bool,
-    lines: Vec<String>,
-}
-
-struct InProcessBuild {
-    state: Arc<Mutex<InProcessBuildState>>,
-    cancel: Arc<AtomicBool>,
-    started: Instant,
-    rom: PathBuf,
-    worker: Option<JoinHandle<()>>,
-}
-
-impl InProcessBuild {
-    fn start(rom: PathBuf, pack: PathBuf) -> Self {
-        Self::start_with_cancel(rom, pack, Arc::new(AtomicBool::new(false)))
-    }
-
-    fn start_with_cancel(rom: PathBuf, pack: PathBuf, cancel: Arc<AtomicBool>) -> Self {
-        let state = Arc::new(Mutex::new(InProcessBuildState {
-            done: false,
-            succeeded: false,
-            cancelled: false,
-            lines: Vec::new(),
-        }));
-        let state_bg = Arc::clone(&state);
-        let cancel_bg = Arc::clone(&cancel);
-        let rom_bg = rom.clone();
-        let worker = std::thread::spawn(move || {
-            let outcome = if cancel_bg.load(Ordering::Relaxed) {
-                Err(psiv_pack::PackError("build cancelled".into()))
-            } else {
-                Rom::read(&rom_bg).and_then(|rom_img| {
-                    if cancel_bg.load(Ordering::Relaxed) {
-                        return Err(psiv_pack::PackError("build cancelled".into()));
-                    }
-                    let state_prog = Arc::clone(&state_bg);
-                    let cancel_inner = Arc::clone(&cancel_bg);
-                    pack_install::install_atomically(&pack, |root| {
-                        build_pack_cancelable(
-                            &rom_img,
-                            root,
-                            SECTIONS,
-                            default_workers(),
-                            &cancel_inner,
-                            |done, total, part| {
-                                if let Ok(mut s) = state_prog.lock() {
-                                    s.lines.push(format!("progress {done}/{total} {part}"));
-                                }
-                            },
-                        )
-                    })
-                })
-            };
-            let was_cancelled = cancel_bg.load(Ordering::Relaxed);
-            if let Ok(mut s) = state_bg.lock() {
-                match outcome {
-                    Ok(installed) => {
-                        s.lines.extend(installed.warnings);
-                        s.succeeded = true;
-                        s.cancelled = false;
-                    }
-                    Err(error) => {
-                        if was_cancelled {
-                            s.cancelled = true;
-                        } else {
-                            s.lines.push(format!("psiv-pack: error: {error}"));
-                        }
-                        s.succeeded = false;
-                    }
-                }
-                s.done = true;
-            }
-        });
-        Self {
-            state,
-            cancel,
-            started: Instant::now(),
-            rom,
-            worker: Some(worker),
-        }
-    }
-
-    fn cancel(&self) {
-        self.cancel.store(true, Ordering::Relaxed);
-    }
-
-    fn is_cancelling(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed)
-    }
-
-    fn snapshot(&self) -> (bool, bool, bool, Vec<String>) {
-        self.state
-            .lock()
-            .map(|s| (s.done, s.succeeded, s.cancelled, s.lines.clone()))
-            .unwrap_or((true, false, false, Vec::new()))
-    }
-
-    fn finish(mut self) -> (bool, bool, Vec<String>) {
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
-        let (_, succeeded, cancelled, lines) = self.snapshot();
-        (succeeded, cancelled, lines)
-    }
-}
-
-impl Drop for InProcessBuild {
-    fn drop(&mut self) {
-        self.cancel();
-    }
-}
-
-/// What the screen says: an installed game asks for the ROM, a checkout
-/// gives the command that builds its pack.
-/// `overridden` says `PSIV_RUNTIME_PACK` named `pack`.
-pub(crate) fn introduction(
-    pack: &Path,
-    problem: Option<&str>,
-    installed: bool,
-    overridden: bool,
-) -> String {
-    let opening = match problem {
-        None => "PSIV builds its graphics, sound, maps and text from a ROM image of the US \
-                 Genesis release of Phantasy Star IV, which you supply. It ships none of the \
-                 game's data."
-            .to_owned(),
-        Some(problem) => format!(
-            "The game data PSIV built before can't be used ({problem}). Build it again from \
-             your ROM."
-        ),
-    };
-    if !installed {
-        let named = overridden.then_some(pack);
-        return format!("{opening}\n\n{}", checkout_instructions(named));
-    }
-    format!(
-        "{opening}\n\nChoose your ROM file, or drop it on this window. PSIV checks that it is \
-         the right one, then builds its data once.\n\nThe data goes to {}",
-        pack.display()
-    )
-}
 
 /// The no-pack screen. `Field` adds it in place of the game.
 #[derive(GodotClass)]
@@ -767,24 +557,13 @@ impl PackSetup {
         };
         let (done, _, _, lines) = build.snapshot();
         if !done {
-            let seconds = build.started.elapsed().as_secs();
+            let seconds = build.started().elapsed().as_secs();
             let progress_state = progress(&lines);
-            let text = if build.is_cancelling() {
-                format!("Cancelling build... {seconds} s")
-            } else {
-                match progress_state {
-                    Some((done, total, part)) => {
-                        format!("Building {part} ({done} of {total})... {seconds} s")
-                    }
-                    None => format!("Building from {}... {seconds} s", build.rom.display()),
-                }
-            };
+            let text =
+                format_build_status(build.rom(), build.is_cancelling(), progress_state, seconds);
             if let Some(bar) = self.progress.as_mut() {
                 bar.set_visible(true);
-                let pct = progress_state.map_or(5.0, |(done, total, _)| {
-                    (done as f64 / total.max(1) as f64) * 100.0
-                });
-                bar.set_value(pct);
+                bar.set_value(f64::from(progress_percent(progress_state)));
             }
             self.show(&text);
             return;
@@ -820,126 +599,5 @@ impl PackSetup {
             self.set_idle_buttons_disabled(false);
             self.focus_primary_action();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_first_run_explains_the_rom_and_names_the_data_folder() {
-        let text = introduction(Path::new("/data/runtime-pack"), None, true, false);
-        assert!(text.contains("which you supply"), "{text}");
-        assert!(text.contains("ships none of the game's data"), "{text}");
-        assert!(text.ends_with("/data/runtime-pack"), "{text}");
-    }
-
-    #[test]
-    fn a_failed_build_shows_the_builders_error_not_its_usage() {
-        let lines = [
-            "progress 1/9 sound",
-            "psiv-pack: error: game.bin is not the US retail ROM PSIV builds from",
-        ]
-        .map(String::from);
-        assert_eq!(
-            failure(&lines),
-            "game.bin is not the US retail ROM PSIV builds from"
-        );
-        let crash: Vec<String> = (0..20).map(|n| format!("line {n}")).collect();
-        assert_eq!(failure(&crash), crash[8..].join("\n"));
-    }
-
-    #[test]
-    fn a_rom_on_the_command_line_is_its_first_argument_that_is_not_a_switch() {
-        let arguments = ["--verbose", "", "/roms/Game (USA).md", "/other.md"].map(String::from);
-        assert_eq!(
-            command_line_rom(&arguments, &[]),
-            Some(PathBuf::from("/roms/Game (USA).md"))
-        );
-        assert_eq!(command_line_rom(&["--verbose".to_owned()], &[]), None);
-        assert_eq!(command_line_rom(&[], &[]), None);
-    }
-
-    #[test]
-    fn an_engine_options_value_is_never_the_rom() {
-        for option in VALUE_OPTIONS {
-            let arguments = [option, "value"].map(String::from);
-            assert_eq!(command_line_rom(&arguments, &[]), None, "{option}");
-            let arguments = [option, "value", "/roms/game.md"].map(String::from);
-            assert_eq!(
-                command_line_rom(&arguments, &[]),
-                Some(PathBuf::from("/roms/game.md")),
-                "{option}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_rom_after_the_user_argument_marker_counts() {
-        let user = ["--fullscreen", "/roms/game.md"].map(String::from);
-        assert_eq!(
-            command_line_rom(&[], &user),
-            Some(PathBuf::from("/roms/game.md"))
-        );
-        assert_eq!(command_line_rom(&[], &["--fullscreen".to_owned()]), None);
-    }
-
-    #[test]
-    fn the_screen_follows_the_latest_progress_line() {
-        let lines = [
-            "progress 1/9 sound",
-            "a warning",
-            "progress 2/9 maps",
-            "noise",
-        ]
-        .map(String::from);
-        assert_eq!(progress(&lines), Some((2, 9, "maps")));
-        let lines = ["progress", "progress x/9 maps", "progress 3/9"].map(String::from);
-        assert_eq!(progress(&lines), Some((3, 9, "")));
-        assert_eq!(progress(&[]), None);
-    }
-
-    #[test]
-    fn in_process_build_reports_missing_rom_without_panicking() {
-        let scratch = psiv_testkit::scratch_dir("pack-setup-missing-rom");
-        let build = InProcessBuild::start(scratch.join("missing.bin"), scratch.join("out"));
-        let (succeeded, cancelled, lines) = build.finish();
-        assert!(!succeeded);
-        assert!(!cancelled);
-        let message = failure(&lines);
-        assert!(!message.is_empty(), "{lines:?}");
-    }
-
-    #[test]
-    fn in_process_build_cancellation_aborts_cleanly_without_partial_pack() {
-        let scratch = psiv_testkit::scratch_dir("pack-setup-cancel");
-        let out = scratch.join("runtime-pack");
-        let cancel = Arc::new(AtomicBool::new(true));
-        let build = InProcessBuild::start_with_cancel(scratch.join("any.bin"), out.clone(), cancel);
-        let (succeeded, cancelled, _lines) = build.finish();
-        assert!(!succeeded);
-        assert!(cancelled);
-        assert!(!out.exists(), "cancelled build must leave no partial pack");
-    }
-
-    #[test]
-    fn a_checkout_gets_the_command_and_no_picker_text() {
-        let text = introduction(Path::new("/tmp/run-root/runtime-pack"), None, false, false);
-        assert!(!text.contains("run-root"), "{text}");
-        assert!(text.contains("-p psiv-pack -- /path/to/your/ROM"), "{text}");
-        assert!(!text.contains("Choose your ROM file"), "{text}");
-    }
-
-    #[test]
-    fn an_unusable_pack_says_why_and_asks_for_a_rebuild() {
-        let text = introduction(
-            Path::new("/data/runtime-pack"),
-            Some("format version 4"),
-            true,
-            false,
-        );
-        assert!(text.contains("can't be used (format version 4)"), "{text}");
-        assert!(text.contains("Build it again"), "{text}");
     }
 }
