@@ -41,7 +41,7 @@ pub fn ui_selection(source: &ModSourceMode) -> Option<Selection> {
         | ModSourceMode::IgnoredForSession {
             underlying: IgnoredModSource::ExplicitPaths { paths },
         } => Some(Selection::Paths(paths.clone())),
-        ModSourceMode::DisabledByEnv { .. } => None,
+        ModSourceMode::Unconfigured | ModSourceMode::DisabledByEnv { .. } => None,
     }
 }
 
@@ -205,6 +205,10 @@ impl ManagerModel {
         let Some((catalog, plan)) = self.plan() else {
             let read_only_note = match &self.catalog {
                 Some(Err(error)) => Some(format!("The mods could not be listed: {error}")),
+                _ if matches!(self.state.source, ModSourceMode::Unconfigured) => Some(
+                    "No mod folder is configured for this session. Launch with --mods-dir <DIR> and --settings <FILE> to switch and reorder mods."
+                        .to_owned(),
+                ),
                 _ => Some(
                     "Unset PSIV_MODS to discover and switch mods from your mods/ folder."
                         .to_owned(),
@@ -441,6 +445,7 @@ fn source_summary(source: &ModSourceMode) -> String {
             "PSIV_MODS override bypassed for this session ({} path(s))",
             paths.len()
         ),
+        ModSourceMode::Unconfigured => "No mod folder configured for this session".to_owned(),
         ModSourceMode::DisabledByEnv { raw } => format!("Mods disabled by PSIV_MODS={raw}"),
     }
 }

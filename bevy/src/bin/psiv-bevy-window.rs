@@ -83,8 +83,12 @@ struct Cli {
     open_pause_drawer: bool,
 
     /// Open the shell four-tab Options overlay immediately at startup.
-    #[arg(long, conflicts_with = "open_pause_drawer")]
+    #[arg(long, conflicts_with_all = ["open_pause_drawer", "open_mods"])]
     open_options: bool,
+
+    /// Open the shell Installed Mods overlay immediately at startup.
+    #[arg(long, conflicts_with_all = ["open_pause_drawer", "open_options"])]
+    open_mods: bool,
 }
 
 fn main() -> ExitCode {
@@ -119,6 +123,8 @@ fn main() -> ExitCode {
         ShellInitialOverlay::Pause
     } else if cli.open_options {
         ShellInitialOverlay::Options
+    } else if cli.open_mods {
+        ShellInitialOverlay::Mods
     } else {
         ShellInitialOverlay::None
     };
@@ -153,9 +159,14 @@ fn main() -> ExitCode {
             } else {
                 String::new()
             };
+            let mods_shell_part = if outcome.shell_mods_frames > 0 {
+                format!(" shell_mods_frames={}", outcome.shell_mods_frames)
+            } else {
+                String::new()
+            };
             match &outcome.adapter {
                 Some(adapter) => println!(
-                    "windowed-exit reason={reason} frames={} steps={} adapter={} backend={} device_type={}{mods_part}{drawer_part}{options_part} scratch={scratch_display}",
+                    "windowed-exit reason={reason} frames={} steps={} adapter={} backend={} device_type={}{mods_part}{drawer_part}{options_part}{mods_shell_part} scratch={scratch_display}",
                     outcome.presented_frames,
                     outcome.sim_steps,
                     adapter.name,
@@ -163,7 +174,7 @@ fn main() -> ExitCode {
                     adapter.device_type,
                 ),
                 None => println!(
-                    "windowed-exit reason={reason} frames={} steps={}{mods_part}{drawer_part}{options_part} scratch={scratch_display}",
+                    "windowed-exit reason={reason} frames={} steps={}{mods_part}{drawer_part}{options_part}{mods_shell_part} scratch={scratch_display}",
                     outcome.presented_frames, outcome.sim_steps,
                 ),
             }

@@ -99,16 +99,38 @@ impl Output {
         self.settings = settings;
         self.focus(focused);
     }
+
+    pub(crate) fn reload(
+        &mut self,
+        bank: SoundBank,
+        files: &SoundFiles,
+        state: &mut PsivSessionResource,
+    ) {
+        self.chip.reload_bank(bank);
+        self.chip.set_mix(self.levels.chip);
+        self.external.clear_for_reload();
+        self.router = CueRouter::new(files);
+        self.paused = false;
+        self.last_tick = None;
+        let tick = state.clock().steps;
+        let initial_events = state.enable_audio_queue();
+        self.dispatch(tick, &initial_events, state.pack());
+    }
+}
+
+fn sound_bank(files: &SoundFiles) -> Result<SoundBank, String> {
+    SoundBank::try_from(files).map_err(|err| format!("sound bank: {err}"))
+}
+
+/// Validates and builds the pack's sound bank without opening an audio device.
+pub(crate) fn build_sound_bank(files: &SoundFiles) -> Result<SoundBank, String> {
+    sound_bank(files)
 }
 
 #[derive(Component, Clone, Copy)]
 enum Voice {
     Chip,
     File(Channel),
-}
-
-fn sound_bank(files: &SoundFiles) -> Result<SoundBank, String> {
-    SoundBank::try_from(files).map_err(|err| format!("sound bank: {err}"))
 }
 
 /// Checks the mounted pack's sound bank without touching any audio device.
@@ -119,6 +141,19 @@ pub(crate) fn validate(app: &App) -> Result<(), String> {
 }
 
 pub(crate) fn install(app: &mut App, audio_settings: AudioSettings) -> Result<(), String> {
+    install_inner(app, audio_settings, true)
+}
+
+#[cfg(test)]
+pub(crate) fn install_headless(app: &mut App, audio_settings: AudioSettings) -> Result<(), String> {
+    install_inner(app, audio_settings, false)
+}
+
+fn install_inner(
+    app: &mut App,
+    audio_settings: AudioSettings,
+    register_audio_sources: bool,
+) -> Result<(), String> {
     let (mut output, tick, initial_events, pack) = {
         let mut state = app.world_mut().resource_mut::<PsivSessionResource>();
         let files = state.session().runtime().data().sound();
@@ -130,7 +165,11 @@ pub(crate) fn install(app: &mut App, audio_settings: AudioSettings) -> Result<()
         (output, tick, initial_events, pack)
     };
     output.dispatch(tick, &initial_events, &pack);
-    app.add_audio_source::<Chip>().add_audio_source::<Clip>();
+    if register_audio_sources {
+        app.add_audio_source::<Chip>().add_audio_source::<Clip>();
+    } else {
+        app.init_asset::<Chip>().init_asset::<Clip>();
+    }
     let chip = app
         .world_mut()
         .resource_mut::<Assets<Chip>>()

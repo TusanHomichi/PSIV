@@ -79,7 +79,9 @@ pub(crate) fn watch_roots_for_source(source: &ModSourceMode) -> Vec<PathBuf> {
     match source {
         ModSourceMode::Directory { mods_dir } => vec![mods_dir.clone()],
         ModSourceMode::ExplicitPaths { paths } => paths.clone(),
-        ModSourceMode::DisabledByEnv { .. } | ModSourceMode::IgnoredForSession { .. } => Vec::new(),
+        ModSourceMode::Unconfigured
+        | ModSourceMode::DisabledByEnv { .. }
+        | ModSourceMode::IgnoredForSession { .. } => Vec::new(),
     }
 }
 

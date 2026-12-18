@@ -18,6 +18,9 @@ use psiv_shell::pause_model::{PauseItem, PauseMenuState, PauseView};
 
 use self::view::{sync_pause_drawer_system, sync_pause_fade_system};
 use super::font::ShellFont;
+use super::mods::{
+    ModsInputQueries, ModsState, handle_open_mods_input, handle_title_mods_hud_input,
+};
 use super::nav::{
     PromptAction, ShellNavStack, ShellOverlay, can_open_pause_from_session,
     gamepad_button_prompt_action,
@@ -29,14 +32,15 @@ use crate::keymap::InputBindings;
 use crate::session_host::{HostUpdateSet, PsivSessionResource};
 use crate::windowed::SettingsState;
 
-/// Optional overlay opened immediately on host startup (for `--open-pause-drawer`
-/// or `--open-options` CLI preview/verification flags).
+/// Optional overlay opened immediately on host startup (for `--open-pause-drawer`,
+/// `--open-options`, or `--open-mods` CLI preview/verification flags).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ShellInitialOverlay {
     #[default]
     None,
     Pause,
     Options,
+    Mods,
 }
 
 /// Render order for the shell overlay camera so desktop UI draws above retail planes.
@@ -176,6 +180,35 @@ impl ShellState {
         self.nav.is_open(ShellOverlay::Options)
     }
 
+    /// Pushes [`ShellOverlay::Mods`] onto the overlay stack.
+    pub fn open_mods(&mut self) {
+        self.nav.push(ShellOverlay::Mods);
+        self.close_grace_frames = 2;
+        self.status_notice = None;
+    }
+
+    /// Pops [`ShellOverlay::Mods`] while keeping a 2-frame close grace window
+    /// and refreshing Pause focus visuals if Pause sits beneath Mods.
+    pub fn close_mods(&mut self) {
+        self.nav.close(ShellOverlay::Mods);
+        self.close_grace_frames = 2;
+        self.dirty_focus = true;
+    }
+
+    /// Closes every active overlay after a live mod reload and arms close grace.
+    pub fn close_all_for_reload(&mut self, instant: bool) {
+        self.nav.clear();
+        self.transition.set_open(false, instant);
+        self.close_grace_frames = 2;
+        self.status_notice = None;
+    }
+
+    /// Returns `true` while [`ShellOverlay::Mods`] is logically open.
+    #[must_use]
+    pub fn mods_open(&self) -> bool {
+        self.nav.is_open(ShellOverlay::Mods)
+    }
+
     /// Returns `true` when any shell overlay is open or inside its post-close grace window.
     #[must_use]
     pub fn blocks_gameplay(&self) -> bool {
@@ -189,10 +222,10 @@ impl ShellState {
     }
 
     /// Returns `true` while the Pause / System drawer remains visible (open or fading out,
-    /// and not covered by the Options overlay).
+    /// and not covered by the Options or Mods overlay).
     #[must_use]
     pub fn pause_drawer_visible(&self) -> bool {
-        self.transition.is_visible() && !self.options_open()
+        self.transition.is_visible() && !self.options_open() && !self.mods_open()
     }
 
     /// Consumes and returns any pending Quit-to-Desktop request from the Pause menu.
@@ -236,7 +269,7 @@ impl ShellState {
     }
 
     /// Informational status note shown in the drawer footer card when an item
-    /// awaits a later shell milestone (`Mods`, `Screenshot`).
+    /// awaits a later shell milestone (`Screenshot`).
     #[must_use]
     pub fn status_notice(&self) -> Option<&str> {
         self.status_notice.as_deref()
@@ -264,13 +297,14 @@ impl ShellState {
     }
 }
 
-/// Installs [`ShellFont`], [`ShellState`], [`OptionsState`], [`ShellUiCamera`],
-/// the `PauseDrawerRoot` and `OptionsOverlayRoot` hierarchies, and
-/// `PreUpdate`/`Update` shell systems onto `app`.
+/// Installs [`ShellFont`], [`ShellState`], [`OptionsState`], [`ModsState`],
+/// [`ShellUiCamera`], the `PauseDrawerRoot`, `OptionsOverlayRoot`, `ModsHudRoot`,
+/// and `ModsOverlayRoot` hierarchies, and `PreUpdate`/`Update` shell systems onto `app`.
 pub fn install_shell(
     app: &mut App,
     settings: PlayerSettings,
     initial_overlay: ShellInitialOverlay,
+    mod_title_state: Option<psiv_shell::mod_ui::ModTitleState>,
 ) {
     app.init_resource::<Assets<Font>>();
     if !app.world().contains_resource::<Messages<CursorMoved>>() {
@@ -304,6 +338,7 @@ pub fn install_shell(
         ShellInitialOverlay::None => {}
         ShellInitialOverlay::Pause => state.open_pause(on_title, true),
         ShellInitialOverlay::Options => state.open_options(),
+        ShellInitialOverlay::Mods => state.open_mods(),
     }
     let bounds = OverlayBounds::for_viewport(Vec2::new(960.0, 672.0), true);
     let scale = pause_drawer_scale(
@@ -387,6 +422,13 @@ pub fn install_shell(
         persistence_notice,
         persistence_is_error,
         initial_overlay == ShellInitialOverlay::Options,
+    );
+    super::mods::install_mods_ui(
+        app,
+        ui_cam,
+        &settings,
+        mod_title_state.unwrap_or_else(ModsState::default_title_state),
+        initial_overlay == ShellInitialOverlay::Mods,
     );
 
     app.add_systems(
@@ -500,23 +542,42 @@ fn open_options_overlay(
     options.open(&settings, notice, is_error, viewport, instant);
 }
 
+fn open_mods_overlay(shell: &mut ShellState, mods: &mut ModsState, viewport: Vec2) {
+    let settings = shell.settings.clone();
+    shell.open_mods();
+    mods.open(
+        viewport,
+        settings.graphics.ui_scale_pct,
+        settings.input.controller_glyphs,
+        settings.graphics.reduce_flashes,
+    );
+}
+
+struct PauseLaunchTargets<'a> {
+    options: &'a mut OptionsState,
+    mods: &'a mut ModsState,
+    settings_state: Option<&'a SettingsState>,
+    viewport: Vec2,
+}
+
 fn activate_pause_item(
     shell: &mut ShellState,
-    options: &mut OptionsState,
-    settings_state: Option<&SettingsState>,
-    viewport: Vec2,
+    targets: &mut PauseLaunchTargets<'_>,
     item: PauseItem,
 ) {
     let instant = shell.settings.graphics.reduce_flashes;
     match item {
         PauseItem::Resume => shell.close_pause(instant),
         PauseItem::Options => {
-            open_options_overlay(shell, options, settings_state, viewport);
+            open_options_overlay(
+                shell,
+                targets.options,
+                targets.settings_state,
+                targets.viewport,
+            );
         }
         PauseItem::Mods => {
-            shell.status_notice =
-                Some("Mods manager UI unlocks in a later Bevy shell milestone.".to_owned());
-            shell.dirty_focus = true;
+            open_mods_overlay(shell, targets.mods, targets.viewport);
         }
         PauseItem::ControlsLegend => {
             shell.pause.enter_legend();
@@ -562,9 +623,7 @@ fn handle_open_pause_input(
     common: &mut ShellInputCommon<'_, '_>,
     ui: &PauseInputQueries<'_, '_>,
     shell: &mut ShellState,
-    options: &mut OptionsState,
-    settings_state: Option<&SettingsState>,
-    viewport: Vec2,
+    targets: &mut PauseLaunchTargets<'_>,
     session: Option<&mut PsivSessionResource>,
 ) {
     let instant = shell.settings.graphics.reduce_flashes;
@@ -637,7 +696,7 @@ fn handle_open_pause_input(
                         shell.pause.set_selected(btn.0);
                         shell.dirty_focus = true;
                         let item = shell.pause.selected_item();
-                        activate_pause_item(shell, options, settings_state, viewport, item);
+                        activate_pause_item(shell, targets, item);
                         return;
                     }
                 }
@@ -649,7 +708,7 @@ fn handle_open_pause_input(
             }
             if confirm {
                 let item = shell.pause.selected_item();
-                activate_pause_item(shell, options, settings_state, viewport, item);
+                activate_pause_item(shell, targets, item);
             }
         }
         PauseView::ControlsLegend => {
@@ -707,8 +766,10 @@ fn handle_open_pause_input(
 struct ShellInputContext<'w, 's> {
     shell: ResMut<'w, ShellState>,
     options: ResMut<'w, OptionsState>,
+    mods: ResMut<'w, ModsState>,
     pause_ui: PauseInputQueries<'w, 's>,
     options_ui: OptionsInputQueries<'w, 's>,
+    mods_ui: ModsInputQueries<'w, 's>,
     session: Option<ResMut<'w, PsivSessionResource>>,
     settings_state: Option<ResMut<'w, SettingsState>>,
     bindings: Option<Res<'w, InputBindings>>,
@@ -730,6 +791,11 @@ fn shell_input_system(mut common: ShellInputCommon<'_, '_>, mut ctx: ShellInputC
     );
 
     match ctx.shell.nav.top() {
+        Some(ShellOverlay::Mods) => {
+            ctx.shell.close_grace_frames = 2;
+            handle_open_mods_input(&mut common, &ctx.mods_ui, &mut ctx.shell, &mut ctx.mods);
+            return;
+        }
         Some(ShellOverlay::Options) => {
             ctx.shell.close_grace_frames = 2;
             handle_open_options_input(
@@ -756,13 +822,17 @@ fn shell_input_system(mut common: ShellInputCommon<'_, '_>, mut ctx: ShellInputC
                 );
                 return;
             }
+            let mut targets = PauseLaunchTargets {
+                options: &mut ctx.options,
+                mods: &mut ctx.mods,
+                settings_state: ctx.settings_state.as_deref(),
+                viewport,
+            };
             handle_open_pause_input(
                 &mut common,
                 &ctx.pause_ui,
                 &mut ctx.shell,
-                &mut ctx.options,
-                ctx.settings_state.as_deref(),
-                viewport,
+                &mut targets,
                 ctx.session.as_deref_mut(),
             );
             return;
@@ -783,6 +853,22 @@ fn shell_input_system(mut common: ShellInputCommon<'_, '_>, mut ctx: ShellInputC
 
     if ctx.shell.close_grace_frames > 0 {
         ctx.shell.close_grace_frames -= 1;
+        return;
+    }
+
+    let title_phase = ctx
+        .session
+        .as_deref()
+        .and_then(|s| s.session().title())
+        .map(|t| t.phase);
+    if handle_title_mods_hud_input(
+        &mut common,
+        &ctx.mods_ui,
+        &mut ctx.shell,
+        &mut ctx.mods,
+        title_phase,
+        viewport,
+    ) {
         return;
     }
 

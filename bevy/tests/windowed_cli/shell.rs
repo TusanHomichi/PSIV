@@ -26,8 +26,12 @@ fn shell_primitives_and_pause_drawer_cli_contracts() {
         stdout.contains("--open-options"),
         "expected --open-options in --help:\n{stdout}"
     );
+    assert!(
+        stdout.contains("--open-mods"),
+        "expected --open-mods in --help:\n{stdout}"
+    );
 
-    // --open-pause-drawer and --open-options conflict cleanly.
+    // --open-pause-drawer, --open-options, and --open-mods conflict cleanly.
     let root = unique_temp("shell-drawer-guard");
     fs::create_dir_all(&root).unwrap();
     let scratch = root.join("unused-scratch");
@@ -40,6 +44,17 @@ fn shell_primitives_and_pause_drawer_cli_contracts() {
         .output()
         .expect("spawn psiv-bevy-window conflict");
     assert!(!conflict.status.success());
+    assert!(!scratch.exists());
+
+    let conflict_mods = Command::new(bin())
+        .arg("--pack")
+        .arg(default_sandbox_pack())
+        .arg("--scratch")
+        .arg(&scratch)
+        .args(["--open-options", "--open-mods"])
+        .output()
+        .expect("spawn psiv-bevy-window --open-options --open-mods");
+    assert!(!conflict_mods.status.success());
     assert!(!scratch.exists());
 
     // --open-pause-drawer with --max-steps (without --max-frames) must fail closed before writes.
@@ -73,6 +88,23 @@ fn shell_primitives_and_pause_drawer_cli_contracts() {
     assert!(
         stderr_opt.contains("--open-options pauses simulation steps"),
         "unexpected stderr:\n{stderr_opt}"
+    );
+    assert!(!scratch.exists());
+
+    // --open-mods with --max-steps (without --max-frames) must fail closed before writes.
+    let refused_mods = Command::new(bin())
+        .arg("--pack")
+        .arg(default_sandbox_pack())
+        .arg("--scratch")
+        .arg(&scratch)
+        .args(["--open-mods", "--max-steps", "5"])
+        .output()
+        .expect("spawn psiv-bevy-window --open-mods --max-steps");
+    assert!(!refused_mods.status.success());
+    let stderr_mods = String::from_utf8_lossy(&refused_mods.stderr);
+    assert!(
+        stderr_mods.contains("--open-mods pauses simulation steps"),
+        "unexpected stderr:\n{stderr_mods}"
     );
     assert!(!scratch.exists());
 
@@ -175,5 +207,80 @@ fn open_options_runs_bounded_frames_under_lavapipe() {
     assert!(receipt.contains(" shell_options_frames=3 "), "{receipt}");
 
     assert_eq!(hash_directory_tree(&pack).unwrap(), initial_pack_hash);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+#[ignore = "requires Xvfb/display server and software Vulkan (lavapipe) ICD"]
+fn open_mods_runs_bounded_frames_under_lavapipe() {
+    let pack = default_sandbox_pack();
+    let initial_pack_hash = hash_directory_tree(&pack).unwrap();
+    let root = unique_temp("xvfb-open-mods");
+    fs::create_dir_all(&root).unwrap();
+    let mods_dir = root.join("mods");
+    let alpha = mods_dir.join("alpha");
+    fs::create_dir_all(&alpha).unwrap();
+    fs::write(
+        alpha.join("mod.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "schema_version": 1,
+            "id": "alpha",
+            "name": "Alpha",
+            "version": "1.0.0",
+            "kind": "overlay"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let settings_path = root.join("settings.json");
+    let settings_bytes = serde_json::to_vec_pretty(&serde_json::json!({
+        "format_version": 3,
+        "mods": {
+            "root": null,
+            "entries": [{ "id": "alpha", "enabled": true }]
+        },
+        "game": {}
+    }))
+    .unwrap();
+    fs::write(&settings_path, &settings_bytes).unwrap();
+    let initial_mods_hash = hash_directory_tree(&mods_dir).unwrap();
+    let scratch = root.join("scratch");
+
+    let output = Command::new(bin())
+        .arg("--pack")
+        .arg(&pack)
+        .arg("--mods-dir")
+        .arg(&mods_dir)
+        .arg("--settings")
+        .arg(&settings_path)
+        .arg("--scratch")
+        .arg(&scratch)
+        .args(["--open-mods", "--software-vulkan", "--max-frames", "3"])
+        .output()
+        .expect("spawn psiv-bevy-window --open-mods");
+    assert!(
+        output.status.success(),
+        "psiv-bevy-window --open-mods failed (status={}):\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let receipt = stdout
+        .lines()
+        .find(|line| line.starts_with("windowed-exit "))
+        .expect("window exit receipt");
+    assert!(receipt.contains("reason=max-frames"), "{receipt}");
+    assert!(receipt.contains(" frames=3 "), "{receipt}");
+    assert!(receipt.contains(" steps=0 "), "{receipt}");
+    assert!(receipt.contains(" backend=Vulkan "), "{receipt}");
+    assert!(receipt.contains(" device_type=Cpu "), "{receipt}");
+    assert!(receipt.contains(" mods=alpha "), "{receipt}");
+    assert!(receipt.contains(" shell_mods_frames=3 "), "{receipt}");
+
+    assert_eq!(hash_directory_tree(&pack).unwrap(), initial_pack_hash);
+    assert_eq!(hash_directory_tree(&mods_dir).unwrap(), initial_mods_hash);
+    assert_eq!(fs::read(&settings_path).unwrap(), settings_bytes);
     fs::remove_dir_all(&root).unwrap();
 }

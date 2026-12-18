@@ -169,7 +169,12 @@ Pass `--mod <DIR>` (repeatable, all enabled in order) or `--mods-dir <DIR>`
 while still ignoring ambient `PSIV_MODS` and user `mods/` directories. `--settings`
 files that enable overlays require `--mods-dir` and conflict with explicit `--mod`
 lists, and `mods.root` remains rejected in favor of enabling total conversions in
-`mods.entries`. Save-affecting overlays (and sandbox packs loaded with mod resolution)
+`mods.entries`. When `--mods-dir` or `--mod` overlays or a save-profile notice are
+present, interactive Title phases display the `Mods [M]` HUD badge and notice
+banner while unmodified runs stay visually identical; selecting **Mods** from the
+Pause drawer (or passing `--open-mods` for bounded frame checks) opens the
+Installed Mods manager to toggle, reorder, rescan, apply suggested orders, and
+live-reload `--mods-dir` configurations into `--settings`. Save-affecting overlays (and sandbox packs loaded with mod resolution)
 isolate saves into `<scratch>/saves/mods/<profile>/` with `mod_profile.json`, where
 `--seed-slot-0` seeds slot 1 while leaving `<scratch>/saves/` clean.
 Interactive runs also enable controller input alongside keyboard input;

@@ -361,8 +361,7 @@ pub(super) fn sync_pause_drawer_system(
     mut ui: PauseDrawerUi<'_, '_>,
 ) {
     shell.transition.tick(time.delta_secs());
-    let visible = shell.transition.is_visible();
-    let show_drawer = visible && !shell.options_open();
+    let show_drawer = shell.pause_drawer_visible();
     let alpha = shell.transition.eased_alpha();
 
     for (mut root_node, mut root_bg) in &mut ui.root_q {

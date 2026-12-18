@@ -206,6 +206,8 @@ pub enum IgnoredModSource {
 /// How mods are selected for this run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModSourceMode {
+    /// No mod directory or explicit mod paths were configured for this launch.
+    Unconfigured,
     /// Automatic discovery from `<install>/mods/`, in the order `settings.json` keeps.
     Directory { mods_dir: PathBuf },
     /// Explicitly disabled via `PSIV_MODS=none` (or `0` / `off` / `false`).

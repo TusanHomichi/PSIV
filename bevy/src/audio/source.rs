@@ -12,7 +12,7 @@ use bevy::audio::Decodable;
 use bevy::prelude::*;
 use kit_audio::{DecodedPcm, ExternalMusicSource, PcmSampleSource, Source, StereoStream};
 use psiv_sound::playback::{Channel, ChipOutput, ExternalAudio};
-use psiv_sound::{AudioMix, SAMPLE_RATE, SoundMachine, StereoFrame};
+use psiv_sound::{AudioMix, SAMPLE_RATE, SoundBank, SoundMachine, StereoFrame};
 
 #[derive(Asset, TypePath, Clone)]
 pub(super) struct Chip(Arc<Mutex<SoundMachine>>);
@@ -24,6 +24,12 @@ impl Chip {
 
     pub(super) fn set_mix(&self, mix: AudioMix) {
         self.0.lock().unwrap().set_mix(mix);
+    }
+
+    pub(super) fn reload_bank(&self, bank: SoundBank) {
+        let mut machine = self.0.lock().unwrap();
+        machine.stop_all();
+        machine.load_bank(bank);
     }
 }
 
@@ -141,6 +147,12 @@ pub(super) enum Change {
 }
 
 impl External {
+    pub(super) fn clear_for_reload(&mut self) {
+        self.cache = EffectCache::default();
+        self.music.change = Change::Stop;
+        self.effect.change = Change::Stop;
+    }
+
     pub(super) fn player(&mut self, channel: Channel) -> &mut Player {
         match channel {
             Channel::Music => &mut self.music,
