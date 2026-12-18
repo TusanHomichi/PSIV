@@ -58,7 +58,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             libasound2-dev libudev-dev libx11-dev libxcursor-dev libxi-dev \
-            libxrandr-dev libwayland-dev libxkbcommon-dev pkg-config xvfb \
+            libxrandr-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config xvfb \
             mesa-vulkan-drivers
       - name: Cache Cargo registry, Bevy build and release tools
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -134,7 +134,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             libasound2-dev libudev-dev libx11-dev libxcursor-dev libxi-dev \
-            libxrandr-dev libwayland-dev libxkbcommon-dev pkg-config xvfb \
+            libxrandr-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config xvfb \
             mesa-vulkan-drivers
       - name: Restore Cargo registry and release tools
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
