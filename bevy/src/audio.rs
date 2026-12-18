@@ -6,12 +6,10 @@ mod source;
 mod tests;
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 
 use bevy::audio::{AddAudioSource, AudioSinkPlayback, Volume};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use kit_audio::DecodedPcm;
 use psiv_data::{AudioSettings, PackOverlay, SoundFiles};
 use psiv_frame::presenter::{AudioAction, HostAudio};
 use psiv_shell::sfx::{UiChime, chime_gain_pct};
@@ -28,7 +26,7 @@ pub(crate) struct Output {
     router: CueRouter,
     ui_chimes: UiChimeBank,
     ui_voices: [Option<Entity>; UiChime::COUNT],
-    pending_ui: VecDeque<(UiChime, Arc<DecodedPcm>)>,
+    pending_ui: VecDeque<UiChime>,
     settings: AudioSettings,
     levels: OutputLevels,
     paused: bool,
@@ -129,13 +127,9 @@ impl Output {
     }
 
     pub(crate) fn play_ui_chime(&mut self, chime: UiChime) {
-        if self.levels.chip.muted || chime_gain_pct(chime, &self.settings).is_none() {
-            return;
-        }
-        match self.ui_chimes.clip(chime) {
-            Ok(pcm) => self.pending_ui.push_back((chime, pcm)),
-            Err(err) => eprintln!("ui chime render failed ({chime:?}): {err}"),
-        }
+        // Defer mute/gain evaluation until `update_players` runs after
+        // `SyncSettings` and window focus updates for this frame.
+        self.pending_ui.push_back(chime);
     }
 }
 
@@ -332,7 +326,17 @@ fn update_players(
             player.entity = Some(entity);
         }
     }
-    while let Some((chime, pcm)) = output.pending_ui.pop_front() {
+    while let Some(chime) = output.pending_ui.pop_front() {
+        if output.levels.chip.muted || chime_gain_pct(chime, &output.settings).is_none() {
+            continue;
+        }
+        let pcm = match output.ui_chimes.clip(chime) {
+            Ok(pcm) => pcm,
+            Err(err) => {
+                eprintln!("ui chime render failed ({chime:?}): {err}");
+                continue;
+            }
+        };
         if let Some(previous) = output.ui_voices[chime.index()].take()
             && let Ok(mut ec) = commands.get_entity(previous)
         {

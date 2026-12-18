@@ -76,6 +76,11 @@ impl ScreenshotState {
         self.in_flight
     }
 
+    #[must_use]
+    pub const fn is_suppressed(&self) -> bool {
+        self.suppressed
+    }
+
     /// Arms a capture after `delay_frames.max(1)` frames (e.g., after drawer close).
     pub fn schedule(&mut self, delay_frames: u8) {
         if !self.suppressed {

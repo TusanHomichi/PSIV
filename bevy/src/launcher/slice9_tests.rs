@@ -289,5 +289,57 @@ fn dev_hot_reload_preserves_field_state_isolates_failures_and_skips_battle() {
         "DEV · AUTO"
     );
 
+    // Hot reload with malformed settings.json on disk must neither modify nor quarantine it.
+    let malformed = b"{ not valid json ";
+    fs::write(&settings_path, malformed).unwrap();
+    hot_reload::execute_dev_hot_reload(app.world_mut(), "F5");
+    assert_eq!(fs::read(&settings_path).unwrap(), malformed);
+    assert!(!root.join("settings.json.damaged").exists());
+
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn script_verification_run_suppresses_dev_hot_reload_screenshots_hud_and_toasts() {
+    let root = unique_temp("verification-neutral-suppress");
+    let saves = root.join("saves");
+    fs::create_dir_all(&saves).unwrap();
+
+    let mut cfg = base_config(isolated_env(&root, None));
+    cfg.sandbox = true;
+    cfg.dev = true;
+    cfg.save_dir_override = Some(saves.clone());
+    cfg.env.save_dir_env = Some(saves.as_os_str().to_os_string());
+    cfg.env.argv = vec![
+        std::ffi::OsString::from("psiv-bevy"),
+        std::ffi::OsString::from("--script"),
+    ];
+
+    let (mut app, _) = build_non_gpu_launcher_app(&cfg);
+    app.update();
+    assert!(
+        !app.world()
+            .resource::<DevHotReloadResource>()
+            .0
+            .is_enabled()
+    );
+    assert!(app.world().resource::<ToastState>().is_suppressed());
+    assert!(
+        app.world()
+            .resource::<crate::shell::ScreenshotState>()
+            .is_suppressed()
+    );
+
+    app.world_mut()
+        .resource_mut::<ToastState>()
+        .push(crate::shell::ToastTone::Info, "Ignored", "");
+    assert!(app.world().resource::<ToastState>().entries().is_empty());
+    assert!(
+        !app.world()
+            .resource::<CornerHudState>()
+            .snapshot()
+            .any_visible()
+    );
+
     fs::remove_dir_all(&root).unwrap();
 }

@@ -364,10 +364,13 @@ pub(crate) fn evaluate_boot_attempt_with_state(
         match prepare_sandbox_pack(&initial_paths.install) {
             Ok(sandbox_path) => effective_override = Some(sandbox_path),
             Err(err) => {
-                let settings_state = SettingsState::open(
-                    initial_paths.settings_location.clone(),
-                    &MigrationScan::default(),
-                );
+                let settings_state = match settings_override {
+                    Some(live_settings) => SettingsState::neutral(live_settings.clone()),
+                    None => SettingsState::open(
+                        initial_paths.settings_location.clone(),
+                        &MigrationScan::default(),
+                    ),
+                };
                 return Ok(BootAttempt::PackSetup {
                     settings_state,
                     paths: Box::new(initial_paths),
@@ -382,7 +385,12 @@ pub(crate) fn evaluate_boot_attempt_with_state(
     let folder: Result<ModCatalog, ModError> =
         psiv_shell::mod_boot::folder_catalog(&paths.install, base_pack);
     let scan = migration_scan(&folder);
-    let settings_state = SettingsState::open(paths.settings_location.clone(), &scan);
+    let settings_state = match (mods_override, settings_override) {
+        // Hot-reload validation provides its in-memory mods and settings snapshot
+        // so malformed or legacy settings files on disk are never migrated or quarantined.
+        (Some(_), Some(live_settings)) => SettingsState::neutral(live_settings.clone()),
+        _ => SettingsState::open(paths.settings_location.clone(), &scan),
+    };
 
     if config.open_setup && mods_override.is_none() {
         return Ok(BootAttempt::PackSetup {
@@ -608,19 +616,26 @@ pub(crate) fn build_launcher_app_with(
         } => (settings_state, None, None, None, Some(*view), None, None),
     };
 
+    let verification_neutral = settings_state.is_verification_neutral();
     install_window_policies(&mut app, settings_state, config.max_steps);
-    install_windowed_presentation(&mut app, &initial_settings.graphics, false)?;
+    install_windowed_presentation(&mut app, &initial_settings.graphics, verification_neutral)?;
     install_shell(
         &mut app,
         initial_settings.clone(),
         ShellInitialOverlay::None,
         initial_mod_title,
     );
+    app.world_mut()
+        .resource_mut::<crate::shell::CornerHudState>()
+        .set_suppressed(verification_neutral);
+    app.world_mut()
+        .resource_mut::<crate::shell::ToastState>()
+        .set_suppressed(verification_neutral);
     let screenshot_dir = psiv_shell::shell_hud::resolve_screenshot_dir(
         config.env.screenshot_dir_env.as_deref(),
         &data_root,
     );
-    crate::shell::install_screenshot_capture(&mut app, screenshot_dir, false);
+    crate::shell::install_screenshot_capture(&mut app, screenshot_dir, verification_neutral);
     install_setup_ui(&mut app, &initial_settings);
     if interactive {
         crate::audio::install_standby(
@@ -744,7 +759,7 @@ pub(crate) fn build_launcher_app_with(
         &dev_flags,
         &argv_strings,
         config.env.dev_env.as_deref(),
-        false,
+        verification_neutral,
     );
     hot_reload::install_dev_hot_reload(&mut app, dev_enabled, initial_source.as_ref());
     Ok((app, outcome))

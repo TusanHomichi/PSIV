@@ -532,11 +532,11 @@ fn ui_chimes_play_in_standby_respect_toggles_and_replace_prior_entities() {
         let mut out = world.resource_mut::<Output>();
         out.apply_settings(no_ui_sfx.clone(), true);
         out.play_ui_chime(UiChime::Move);
-        assert!(out.pending_ui.is_empty());
         out.play_ui_chime(UiChime::FmPreview);
-        assert_eq!(out.pending_ui.len(), 1);
+        assert_eq!(out.pending_ui.len(), 2);
     }
     app.world_mut().run_schedule(Update);
+    assert!(app.world().resource::<Output>().ui_voices[UiChime::Move.index()].is_none());
     let fm_entity = app.world().resource::<Output>().ui_voices[UiChime::FmPreview.index()]
         .expect("FM preview plays with ui_sfx_enabled=false");
     let expected_fm = f32::from(chime_gain_pct(UiChime::FmPreview, &no_ui_sfx).unwrap()) / 100.0;
@@ -558,4 +558,41 @@ fn probe_host_audio_succeeds_without_hardware_device() {
     let (ok, detail) = probe_host_audio(&AudioSettings::default());
     assert!(ok, "{detail}");
     assert!(detail.contains("bevy_audio"), "{detail}");
+}
+
+#[test]
+fn queued_chimes_use_updated_settings_applied_before_update_players() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+    let mut settings = AudioSettings {
+        master_pct: 80,
+        fm_pct: 0,
+        psg_pct: 80,
+        ui_sfx_enabled: true,
+        ..AudioSettings::default()
+    };
+    install_standby(&mut app, settings.clone(), true);
+
+    // Chime queued before SyncSettings raises fm_pct from 0% -> 60% still plays at the new gain.
+    {
+        let mut out = app.world_mut().resource_mut::<Output>();
+        out.play_ui_chime(UiChime::FmPreview);
+        settings.fm_pct = 60;
+        out.apply_settings(settings.clone(), true);
+    }
+    app.world_mut().run_schedule(Update);
+    let fm_entity = app.world().resource::<Output>().ui_voices[UiChime::FmPreview.index()]
+        .expect("queued FmPreview should use updated fm_pct");
+    let expected = f32::from(chime_gain_pct(UiChime::FmPreview, &settings).unwrap()) / 100.0;
+    check(app.world(), fm_entity, expected, false);
+
+    // Conversely, turning ui_sfx_enabled off in the same frame suppresses a queued Move chime.
+    {
+        let mut out = app.world_mut().resource_mut::<Output>();
+        out.play_ui_chime(UiChime::Move);
+        settings.ui_sfx_enabled = false;
+        out.apply_settings(settings, true);
+    }
+    app.world_mut().run_schedule(Update);
+    assert!(app.world().resource::<Output>().ui_voices[UiChime::Move.index()].is_none());
 }
