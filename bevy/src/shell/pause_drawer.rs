@@ -11,7 +11,7 @@ use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::render::view::{DebandDither, Msaa, Tonemapping};
 use bevy::ui::{RelativeCursorPosition, UiSystems};
-use bevy::window::CursorMoved;
+use bevy::window::{CursorMoved, Monitor, PrimaryWindow};
 use kit_bevy_host::DisplayOutputTarget;
 use psiv_data::settings::PlayerSettings;
 use psiv_shell::pause_model::{PauseItem, PauseMenuState, PauseView};
@@ -22,9 +22,22 @@ use super::nav::{
     PromptAction, ShellNavStack, ShellOverlay, can_open_pause_from_session,
     gamepad_button_prompt_action,
 };
+use super::options::{OptionsInputQueries, OptionsState, handle_open_options_input};
 use super::theme::{OverlayBounds, PanelTransition, SCRIM_DRAWER, pause_drawer_scale};
 use super::widgets::{drawer_panel_node, scrim_node};
+use crate::keymap::InputBindings;
 use crate::session_host::{HostUpdateSet, PsivSessionResource};
+use crate::windowed::SettingsState;
+
+/// Optional overlay opened immediately on host startup (for `--open-pause-drawer`
+/// or `--open-options` CLI preview/verification flags).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ShellInitialOverlay {
+    #[default]
+    None,
+    Pause,
+    Options,
+}
 
 /// Render order for the shell overlay camera so desktop UI draws above retail planes.
 pub const SHELL_UI_CAMERA_ORDER: isize = 10;
@@ -140,6 +153,27 @@ impl ShellState {
         self.status_notice = None;
     }
 
+    /// Pushes [`ShellOverlay::Options`] onto the overlay stack.
+    pub fn open_options(&mut self) {
+        self.nav.push(ShellOverlay::Options);
+        self.close_grace_frames = 2;
+        self.status_notice = None;
+    }
+
+    /// Pops [`ShellOverlay::Options`] while keeping a 2-frame close grace window
+    /// and refreshing Pause focus visuals if Pause sits beneath Options.
+    pub fn close_options(&mut self) {
+        self.nav.close(ShellOverlay::Options);
+        self.close_grace_frames = 2;
+        self.dirty_focus = true;
+    }
+
+    /// Returns `true` while [`ShellOverlay::Options`] is logically open.
+    #[must_use]
+    pub fn options_open(&self) -> bool {
+        self.nav.is_open(ShellOverlay::Options)
+    }
+
     /// Returns `true` when any shell overlay is open or inside its post-close grace window.
     #[must_use]
     pub fn blocks_gameplay(&self) -> bool {
@@ -152,10 +186,11 @@ impl ShellState {
         self.nav.is_open(ShellOverlay::Pause)
     }
 
-    /// Returns `true` while the Pause / System drawer remains visible (open or fading out).
+    /// Returns `true` while the Pause / System drawer remains visible (open or fading out,
+    /// and not covered by the Options overlay).
     #[must_use]
     pub fn pause_drawer_visible(&self) -> bool {
-        self.transition.is_visible()
+        self.transition.is_visible() && !self.options_open()
     }
 
     /// Consumes and returns any pending Quit-to-Desktop request from the Pause menu.
@@ -227,9 +262,14 @@ impl ShellState {
     }
 }
 
-/// Installs [`ShellFont`], [`ShellState`], [`ShellUiCamera`], the `PauseDrawerRoot`
-/// UI hierarchy, and `PreUpdate`/`Update` shell systems onto `app`.
-pub fn install_shell(app: &mut App, settings: PlayerSettings, open_pause_drawer: bool) {
+/// Installs [`ShellFont`], [`ShellState`], [`OptionsState`], [`ShellUiCamera`],
+/// the `PauseDrawerRoot` and `OptionsOverlayRoot` hierarchies, and
+/// `PreUpdate`/`Update` shell systems onto `app`.
+pub fn install_shell(
+    app: &mut App,
+    settings: PlayerSettings,
+    initial_overlay: ShellInitialOverlay,
+) {
     app.init_resource::<Assets<Font>>();
     if !app.world().contains_resource::<Messages<CursorMoved>>() {
         app.add_message::<CursorMoved>();
@@ -247,9 +287,21 @@ pub fn install_shell(app: &mut App, settings: PlayerSettings, open_pause_drawer:
         .world()
         .get_resource::<PsivSessionResource>()
         .is_some_and(|s| s.session().title().is_some());
-    let mut state = ShellState::new(settings);
-    if open_pause_drawer {
-        state.open_pause(on_title, true);
+    let (persistence_notice, persistence_is_error) = app
+        .world()
+        .get_resource::<SettingsState>()
+        .map_or((None, false), |s| {
+            if let Some(err) = s.status_note() {
+                (Some(err), true)
+            } else {
+                (s.load_notice(), false)
+            }
+        });
+    let mut state = ShellState::new(settings.clone());
+    match initial_overlay {
+        ShellInitialOverlay::None => {}
+        ShellInitialOverlay::Pause => state.open_pause(on_title, true),
+        ShellInitialOverlay::Options => state.open_options(),
     }
     let bounds = OverlayBounds::for_viewport(Vec2::new(960.0, 672.0), true);
     let scale = pause_drawer_scale(
@@ -287,7 +339,7 @@ pub fn install_shell(app: &mut App, settings: PlayerSettings, open_pause_drawer:
     );
     let root_id = world.spawn(root_bundle).id();
     if let Some(mut node) = world.entity_mut(root_id).get_mut::<Node>() {
-        node.display = if open_pause_drawer {
+        node.display = if initial_overlay == ShellInitialOverlay::Pause {
             Display::Flex
         } else {
             Display::None
@@ -326,6 +378,15 @@ pub fn install_shell(app: &mut App, settings: PlayerSettings, open_pause_drawer:
         .add_children(&[body_id, footer_id]);
     world.entity_mut(root_id).add_child(panel_id);
 
+    super::options::install_options_ui(
+        app,
+        ui_cam,
+        &settings,
+        persistence_notice,
+        persistence_is_error,
+        initial_overlay == ShellInitialOverlay::Options,
+    );
+
     app.add_systems(
         PreUpdate,
         shell_input_system
@@ -340,16 +401,39 @@ pub fn install_shell(app: &mut App, settings: PlayerSettings, open_pause_drawer:
     );
 }
 
+/// Shared keyboard, mouse, wheel, gamepad, and frame-time inputs for active
+/// shell overlays.
 #[derive(SystemParam)]
-struct PauseInput<'w, 's> {
-    keys: Res<'w, ButtonInput<KeyCode>>,
-    mouse: Option<Res<'w, ButtonInput<MouseButton>>>,
-    cursor_moved: MessageReader<'w, 's, CursorMoved>,
-    mouse_wheel: MessageReader<'w, 's, MouseWheel>,
-    gamepads: Query<'w, 's, &'static Gamepad>,
+pub(super) struct ShellInputCommon<'w, 's> {
+    pub(super) time: Res<'w, Time>,
+    pub(super) keys: Res<'w, ButtonInput<KeyCode>>,
+    pub(super) mouse: Option<Res<'w, ButtonInput<MouseButton>>>,
+    pub(super) cursor_moved: MessageReader<'w, 's, CursorMoved>,
+    pub(super) mouse_wheel: MessageReader<'w, 's, MouseWheel>,
+    pub(super) gamepads: Query<'w, 's, &'static Gamepad>,
+}
+
+#[derive(SystemParam)]
+struct PauseInputQueries<'w, 's> {
     menu_buttons: Query<'w, 's, (&'static PauseMenuButton, &'static RelativeCursorPosition)>,
     confirm_buttons: Query<'w, 's, (&'static PauseConfirmButton, &'static RelativeCursorPosition)>,
     back_buttons: Query<'w, 's, &'static RelativeCursorPosition, With<PauseBackButton>>,
+}
+
+fn options_trigger_just_pressed(
+    keys: &ButtonInput<KeyCode>,
+    gamepads: &Query<&Gamepad>,
+    bindings: Option<&InputBindings>,
+) -> bool {
+    bindings.map_or_else(
+        || {
+            keys.just_pressed(KeyCode::F1)
+                || gamepads
+                    .iter()
+                    .any(|gp| gp.just_pressed(GamepadButton::Select))
+        },
+        |b| b.options_just_pressed(keys, gamepads.iter()),
+    )
 }
 
 fn pause_trigger_just_pressed(
@@ -394,14 +478,37 @@ fn horizontal_moved(keys: &ButtonInput<KeyCode>, gamepads: &Query<&Gamepad>) -> 
         })
 }
 
-fn activate_pause_item(shell: &mut ShellState, item: PauseItem) {
+fn open_options_overlay(
+    shell: &mut ShellState,
+    options: &mut OptionsState,
+    settings_state: Option<&SettingsState>,
+    viewport: Vec2,
+) {
+    let settings = shell.settings.clone();
+    let instant = settings.graphics.reduce_flashes;
+    let (notice, is_error) = settings_state.map_or((None, false), |s| {
+        if let Some(err) = s.status_note() {
+            (Some(err), true)
+        } else {
+            (s.load_notice(), false)
+        }
+    });
+    shell.open_options();
+    options.open(&settings, notice, is_error, viewport, instant);
+}
+
+fn activate_pause_item(
+    shell: &mut ShellState,
+    options: &mut OptionsState,
+    settings_state: Option<&SettingsState>,
+    viewport: Vec2,
+    item: PauseItem,
+) {
     let instant = shell.settings.graphics.reduce_flashes;
     match item {
         PauseItem::Resume => shell.close_pause(instant),
         PauseItem::Options => {
-            shell.status_notice =
-                Some("Options screen unlocks in a later Bevy shell milestone.".to_owned());
-            shell.dirty_focus = true;
+            open_options_overlay(shell, options, settings_state, viewport);
         }
         PauseItem::Mods => {
             shell.status_notice =
@@ -449,15 +556,19 @@ fn activate_confirm_choice(
 }
 
 fn handle_open_pause_input(
-    input: &mut PauseInput<'_, '_>,
+    common: &mut ShellInputCommon<'_, '_>,
+    ui: &PauseInputQueries<'_, '_>,
     shell: &mut ShellState,
+    options: &mut OptionsState,
+    settings_state: Option<&SettingsState>,
+    viewport: Vec2,
     session: Option<&mut PsivSessionResource>,
 ) {
     let instant = shell.settings.graphics.reduce_flashes;
     let glyphs = shell.settings.input.controller_glyphs;
 
-    let pointer_moved = input.cursor_moved.read().count() > 0;
-    let wheel_scroll_y: f32 = input
+    let pointer_moved = common.cursor_moved.read().count() > 0;
+    let wheel_scroll_y: f32 = common
         .mouse_wheel
         .read()
         .map(|ev| match ev.unit {
@@ -466,16 +577,16 @@ fn handle_open_pause_input(
         })
         .sum();
 
-    let mut confirm = input.keys.just_pressed(KeyCode::Enter)
-        || input.keys.just_pressed(KeyCode::NumpadEnter)
-        || input.keys.just_pressed(KeyCode::Space)
-        || input.keys.just_pressed(KeyCode::KeyZ);
-    let mut cancel = input.keys.just_pressed(KeyCode::Escape)
-        || input.keys.just_pressed(KeyCode::KeyX)
-        || input.keys.just_pressed(KeyCode::F10)
-        || input.keys.just_pressed(KeyCode::Pause);
+    let mut confirm = common.keys.just_pressed(KeyCode::Enter)
+        || common.keys.just_pressed(KeyCode::NumpadEnter)
+        || common.keys.just_pressed(KeyCode::Space)
+        || common.keys.just_pressed(KeyCode::KeyZ);
+    let mut cancel = common.keys.just_pressed(KeyCode::Escape)
+        || common.keys.just_pressed(KeyCode::KeyX)
+        || common.keys.just_pressed(KeyCode::F10)
+        || common.keys.just_pressed(KeyCode::Pause);
 
-    for gp in &input.gamepads {
+    for gp in &common.gamepads {
         if gp.just_pressed(GamepadButton::Mode) {
             cancel = true;
         }
@@ -506,13 +617,13 @@ fn handle_open_pause_input(
         return;
     }
 
-    let left_clicked = input
+    let left_clicked = common
         .mouse
         .as_deref()
         .is_some_and(|m| m.just_pressed(MouseButton::Left));
     match shell.pause.view {
         PauseView::Menu => {
-            for (btn, cursor) in &input.menu_buttons {
+            for (btn, cursor) in &ui.menu_buttons {
                 if cursor.cursor_over() {
                     if pointer_moved && shell.pause.selected != btn.0 {
                         shell.pause.set_selected(btn.0);
@@ -523,29 +634,29 @@ fn handle_open_pause_input(
                         shell.pause.set_selected(btn.0);
                         shell.dirty_focus = true;
                         let item = shell.pause.selected_item();
-                        activate_pause_item(shell, item);
+                        activate_pause_item(shell, options, settings_state, viewport, item);
                         return;
                     }
                 }
             }
-            let delta = move_delta(&input.keys, &input.gamepads);
+            let delta = move_delta(&common.keys, &common.gamepads);
             if shell.pause.move_selection(delta) {
                 shell.status_notice = None;
                 shell.dirty_focus = true;
             }
             if confirm {
                 let item = shell.pause.selected_item();
-                activate_pause_item(shell, item);
+                activate_pause_item(shell, options, settings_state, viewport, item);
             }
         }
         PauseView::ControlsLegend => {
-            if left_clicked && input.back_buttons.iter().any(|c| c.cursor_over()) {
+            if left_clicked && ui.back_buttons.iter().any(|c| c.cursor_over()) {
                 shell.pause.back_to_menu();
                 shell.status_notice = None;
                 shell.dirty_layout = true;
                 return;
             }
-            let delta = move_delta(&input.keys, &input.gamepads);
+            let delta = move_delta(&common.keys, &common.gamepads);
             let scroll_delta = (delta as f32 * LEGEND_SCROLL_STEP_PX) + wheel_scroll_y;
             if scroll_delta.abs() > f32::EPSILON {
                 shell.legend_scroll_y = (shell.legend_scroll_y + scroll_delta).max(0.0);
@@ -557,7 +668,7 @@ fn handle_open_pause_input(
             }
         }
         PauseView::ConfirmReturnToTitle => {
-            for (btn, cursor) in &input.confirm_buttons {
+            for (btn, cursor) in &ui.confirm_buttons {
                 if cursor.cursor_over() {
                     if pointer_moved && shell.pause.confirm_selected != btn.0 {
                         shell.pause.confirm_selected = btn.0.min(1);
@@ -570,10 +681,10 @@ fn handle_open_pause_input(
                     }
                 }
             }
-            let delta = move_delta(&input.keys, &input.gamepads);
+            let delta = move_delta(&common.keys, &common.gamepads);
             let moved = if delta != 0 {
                 shell.pause.move_selection(delta)
-            } else if horizontal_moved(&input.keys, &input.gamepads) {
+            } else if horizontal_moved(&common.keys, &common.gamepads) {
                 shell.pause.move_selection(1)
             } else {
                 false
@@ -589,43 +700,115 @@ fn handle_open_pause_input(
     }
 }
 
-fn shell_input_system(
-    mut input: PauseInput<'_, '_>,
-    mut shell: ResMut<ShellState>,
-    mut session: Option<ResMut<PsivSessionResource>>,
-) {
-    if shell.nav.top() == Some(ShellOverlay::Pause) {
-        shell.close_grace_frames = 2;
-        handle_open_pause_input(&mut input, &mut shell, session.as_deref_mut());
-        return;
+#[derive(SystemParam)]
+struct ShellInputContext<'w, 's> {
+    shell: ResMut<'w, ShellState>,
+    options: ResMut<'w, OptionsState>,
+    pause_ui: PauseInputQueries<'w, 's>,
+    options_ui: OptionsInputQueries<'w, 's>,
+    session: Option<ResMut<'w, PsivSessionResource>>,
+    settings_state: Option<ResMut<'w, SettingsState>>,
+    bindings: Option<Res<'w, InputBindings>>,
+    windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    monitors: Query<'w, 's, (), With<Monitor>>,
+}
+
+fn shell_input_system(mut common: ShellInputCommon<'_, '_>, mut ctx: ShellInputContext<'_, '_>) {
+    let viewport = ctx
+        .windows
+        .single()
+        .map_or(Vec2::new(960.0, 672.0), |w| w.resolution.size());
+    let monitor_count = ctx.monitors.iter().count().clamp(1, 8) as u8;
+
+    match ctx.shell.nav.top() {
+        Some(ShellOverlay::Options) => {
+            ctx.shell.close_grace_frames = 2;
+            handle_open_options_input(
+                &mut common,
+                &ctx.options_ui,
+                &mut ctx.shell,
+                &mut ctx.options,
+                ctx.settings_state.as_deref_mut(),
+                ctx.bindings.as_deref(),
+                monitor_count,
+            );
+            return;
+        }
+        Some(ShellOverlay::Pause) => {
+            ctx.shell.close_grace_frames = 2;
+            if ctx.shell.pause.view == PauseView::Menu
+                && options_trigger_just_pressed(
+                    &common.keys,
+                    &common.gamepads,
+                    ctx.bindings.as_deref(),
+                )
+            {
+                common.cursor_moved.clear();
+                common.mouse_wheel.clear();
+                open_options_overlay(
+                    &mut ctx.shell,
+                    &mut ctx.options,
+                    ctx.settings_state.as_deref(),
+                    viewport,
+                );
+                return;
+            }
+            handle_open_pause_input(
+                &mut common,
+                &ctx.pause_ui,
+                &mut ctx.shell,
+                &mut ctx.options,
+                ctx.settings_state.as_deref(),
+                viewport,
+                ctx.session.as_deref_mut(),
+            );
+            return;
+        }
+        Some(_) => {
+            common.cursor_moved.clear();
+            common.mouse_wheel.clear();
+            ctx.shell.close_grace_frames = 2;
+            return;
+        }
+        None => {}
     }
 
-    // Drain pointer/wheel readers while Pause is inactive so buffered movement
+    // Drain pointer/wheel readers while no overlay is open so buffered movement
     // does not replay on the opening frame.
-    input.cursor_moved.clear();
-    input.mouse_wheel.clear();
+    common.cursor_moved.clear();
+    common.mouse_wheel.clear();
 
-    if shell.nav.any_open() {
-        shell.close_grace_frames = 2;
+    if ctx.shell.close_grace_frames > 0 {
+        ctx.shell.close_grace_frames -= 1;
         return;
     }
 
-    if shell.close_grace_frames > 0 {
-        shell.close_grace_frames -= 1;
+    if options_trigger_just_pressed(&common.keys, &common.gamepads, ctx.bindings.as_deref()) {
+        open_options_overlay(
+            &mut ctx.shell,
+            &mut ctx.options,
+            ctx.settings_state.as_deref(),
+            viewport,
+        );
         return;
     }
 
-    let (trigger, esc_down) = pause_trigger_just_pressed(&input.keys, &input.gamepads);
+    let (trigger, esc_down) = pause_trigger_just_pressed(&common.keys, &common.gamepads);
     if !trigger {
         return;
     }
 
-    let allowed = !esc_down || session.as_deref().is_some_and(can_open_pause_from_session);
+    let allowed = !esc_down
+        || ctx
+            .session
+            .as_deref()
+            .is_some_and(can_open_pause_from_session);
     if allowed {
-        let on_title = session
+        let on_title = ctx
+            .session
             .as_deref()
             .is_some_and(|s| s.session().title().is_some());
-        let instant = shell.settings.graphics.reduce_flashes;
-        shell.open_pause(on_title, instant);
+        let instant = ctx.shell.settings.graphics.reduce_flashes;
+        ctx.shell.open_pause(on_title, instant);
     }
 }

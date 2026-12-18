@@ -22,11 +22,27 @@ fn shell_primitives_and_pause_drawer_cli_contracts() {
         stdout.contains("--open-pause-drawer"),
         "expected --open-pause-drawer in --help:\n{stdout}"
     );
+    assert!(
+        stdout.contains("--open-options"),
+        "expected --open-options in --help:\n{stdout}"
+    );
 
-    // --open-pause-drawer with --max-steps (without --max-frames) must fail closed before writes.
+    // --open-pause-drawer and --open-options conflict cleanly.
     let root = unique_temp("shell-drawer-guard");
     fs::create_dir_all(&root).unwrap();
     let scratch = root.join("unused-scratch");
+    let conflict = Command::new(bin())
+        .arg("--pack")
+        .arg(default_sandbox_pack())
+        .arg("--scratch")
+        .arg(&scratch)
+        .args(["--open-pause-drawer", "--open-options"])
+        .output()
+        .expect("spawn psiv-bevy-window conflict");
+    assert!(!conflict.status.success());
+    assert!(!scratch.exists());
+
+    // --open-pause-drawer with --max-steps (without --max-frames) must fail closed before writes.
     let refused = Command::new(bin())
         .arg("--pack")
         .arg(default_sandbox_pack())
@@ -40,6 +56,23 @@ fn shell_primitives_and_pause_drawer_cli_contracts() {
     assert!(
         stderr.contains("--open-pause-drawer pauses simulation steps"),
         "unexpected stderr:\n{stderr}"
+    );
+    assert!(!scratch.exists());
+
+    // --open-options with --max-steps (without --max-frames) must fail closed before writes.
+    let refused_opt = Command::new(bin())
+        .arg("--pack")
+        .arg(default_sandbox_pack())
+        .arg("--scratch")
+        .arg(&scratch)
+        .args(["--open-options", "--max-steps", "5"])
+        .output()
+        .expect("spawn psiv-bevy-window --open-options --max-steps");
+    assert!(!refused_opt.status.success());
+    let stderr_opt = String::from_utf8_lossy(&refused_opt.stderr);
+    assert!(
+        stderr_opt.contains("--open-options pauses simulation steps"),
+        "unexpected stderr:\n{stderr_opt}"
     );
     assert!(!scratch.exists());
 
@@ -99,6 +132,47 @@ fn xvfb_lavapipe_pause_drawer_renders_and_exits_cleanly_without_touching_pack() 
     assert!(receipt.contains(" backend=Vulkan "), "{receipt}");
     assert!(receipt.contains(" device_type=Cpu "), "{receipt}");
     assert!(receipt.contains(" shell_drawer_frames=3 "), "{receipt}");
+
+    assert_eq!(hash_directory_tree(&pack).unwrap(), initial_pack_hash);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+#[ignore = "requires Xvfb/display server and software Vulkan (lavapipe) ICD"]
+fn open_options_runs_bounded_frames_under_lavapipe() {
+    let pack = default_sandbox_pack();
+    let initial_pack_hash = hash_directory_tree(&pack).unwrap();
+    let root = unique_temp("xvfb-open-options");
+    fs::create_dir_all(&root).unwrap();
+    let scratch = root.join("scratch");
+
+    let output = Command::new(bin())
+        .arg("--pack")
+        .arg(&pack)
+        .arg("--scratch")
+        .arg(&scratch)
+        .args(["--open-options", "--software-vulkan", "--max-frames", "3"])
+        .output()
+        .expect("spawn psiv-bevy-window --open-options");
+    assert!(
+        output.status.success(),
+        "psiv-bevy-window --open-options failed (status={}):\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let receipt = stdout
+        .lines()
+        .find(|line| line.starts_with("windowed-exit "))
+        .expect("window exit receipt");
+    assert!(receipt.contains("reason=max-frames"), "{receipt}");
+    assert!(receipt.contains(" frames=3 "), "{receipt}");
+    assert!(receipt.contains(" steps=0 "), "{receipt}");
+    assert!(receipt.contains(" backend=Vulkan "), "{receipt}");
+    assert!(receipt.contains(" device_type=Cpu "), "{receipt}");
+    assert!(receipt.contains(" shell_options_frames=3 "), "{receipt}");
 
     assert_eq!(hash_directory_tree(&pack).unwrap(), initial_pack_hash);
     fs::remove_dir_all(&root).unwrap();

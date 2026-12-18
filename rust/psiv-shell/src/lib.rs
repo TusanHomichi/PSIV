@@ -9,6 +9,8 @@ pub mod install;
 pub mod mod_boot;
 pub mod mod_ui;
 pub mod options_model;
+pub mod options_nav;
+pub mod options_rebind;
 pub mod pack_setup_scan;
 pub mod pause_model;
 pub mod save_dir;

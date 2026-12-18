@@ -20,6 +20,41 @@ pub struct ShellFadeColor {
     pub text: Option<Color>,
 }
 
+/// Query item used by overlay fade systems to modulate base colors uniformly.
+pub(crate) type FadeTargetItem<'a> = (
+    &'a ShellFadeColor,
+    Option<&'a mut BackgroundColor>,
+    Option<&'a mut BorderColor>,
+    Option<&'a mut TextColor>,
+);
+
+/// Applies `alpha` across all descendants of `root` carrying [`ShellFadeColor`]
+/// without affecting sibling overlays.
+pub(crate) fn apply_subtree_fade(
+    root: Entity,
+    alpha: f32,
+    children_q: &Query<&Children>,
+    fade_q: &mut Query<FadeTargetItem<'_>>,
+) {
+    let mut stack = vec![root];
+    while let Some(entity) = stack.pop() {
+        if let Ok((base, bg, border, text)) = fade_q.get_mut(entity) {
+            if let (Some(base_bg), Some(mut bg)) = (base.bg, bg) {
+                bg.0 = base_bg.with_alpha(base_bg.alpha() * alpha);
+            }
+            if let (Some(base_border), Some(mut border)) = (base.border, border) {
+                *border = BorderColor::all(base_border.with_alpha(base_border.alpha() * alpha));
+            }
+            if let (Some(base_text), Some(mut text)) = (base.text, text) {
+                text.0 = base_text.with_alpha(base_text.alpha() * alpha);
+            }
+        }
+        if let Ok(children) = children_q.get(entity) {
+            stack.extend(children.iter());
+        }
+    }
+}
+
 impl ShellFadeColor {
     /// Stores only a base background color.
     #[must_use]
@@ -48,6 +83,15 @@ impl ShellFadeColor {
             bg: None,
             border: None,
             text: Some(color),
+        }
+    }
+}
+
+/// Recursively despawns existing `children` inside a rebuildable UI container.
+pub(crate) fn despawn_children(commands: &mut Commands, children: Option<&Children>) {
+    if let Some(children) = children {
+        for child in children.iter() {
+            commands.entity(child).despawn();
         }
     }
 }

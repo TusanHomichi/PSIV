@@ -21,6 +21,7 @@ const BUTTON_ACTIONS: &[(&str, Button)] = &[
 ];
 
 const TURBO_ACTION: &str = "psiv_turbo";
+const OPTIONS_ACTION: &str = "psiv_options";
 
 #[derive(Debug, Clone, Default)]
 struct ResolvedAction {
@@ -51,6 +52,10 @@ impl ResolvedAction {
         self.keys.iter().any(|&code| keys.pressed(code))
     }
 
+    fn is_key_just_pressed(&self, keys: &ButtonInput<KeyCode>) -> bool {
+        self.keys.iter().any(|&code| keys.just_pressed(code))
+    }
+
     fn is_gamepad_active(&self, gamepad: &Gamepad, deadzone: f32) -> bool {
         self.gamepad_buttons
             .iter()
@@ -60,6 +65,12 @@ impl ResolvedAction {
                 .iter()
                 .any(|axis| joy_axis_active(gamepad, axis, deadzone))
     }
+
+    fn is_gamepad_just_pressed(&self, gamepad: &Gamepad) -> bool {
+        self.gamepad_buttons
+            .iter()
+            .any(|&button| gamepad.just_pressed(button))
+    }
 }
 
 /// Active keyboard and gamepad bindings resolved from [`InputSettings`].
@@ -67,6 +78,7 @@ impl ResolvedAction {
 pub struct InputBindings {
     buttons: [(Button, ResolvedAction); 8],
     turbo: ResolvedAction,
+    options: ResolvedAction,
     deadzone: f32,
 }
 
@@ -102,10 +114,12 @@ impl InputBindings {
             .map(|&(action, button)| (button, resolve(action)));
         let buttons = std::array::from_fn(|_| iter.next().expect("8 cartridge button mappings"));
         let turbo = resolve(TURBO_ACTION);
+        let options = resolve(OPTIONS_ACTION);
 
         Self {
             buttons,
             turbo,
+            options,
             deadzone,
         }
     }
@@ -150,6 +164,20 @@ impl InputBindings {
             || gamepads
                 .into_iter()
                 .any(|gamepad| self.turbo.is_gamepad_active(gamepad, self.deadzone))
+    }
+
+    /// Returns `true` on the tick `psiv_options` is newly pressed on keyboard or
+    /// any connected gamepad.
+    #[must_use]
+    pub fn options_just_pressed<'a>(
+        &self,
+        keys: &ButtonInput<KeyCode>,
+        gamepads: impl IntoIterator<Item = &'a Gamepad>,
+    ) -> bool {
+        self.options.is_key_just_pressed(keys)
+            || gamepads
+                .into_iter()
+                .any(|gamepad| self.options.is_gamepad_just_pressed(gamepad))
     }
 }
 
@@ -244,6 +272,86 @@ pub fn key_codes_from_name(name: &str) -> &'static [KeyCode] {
     }
 }
 
+/// Converts a Bevy [`KeyCode`] back into its canonical `settings.json` token
+/// name (matching `rust/psiv-godot/src/input_remap.rs`).
+#[must_use]
+pub const fn key_code_to_name(code: KeyCode) -> Option<&'static str> {
+    match code {
+        KeyCode::KeyA => Some("A"),
+        KeyCode::KeyB => Some("B"),
+        KeyCode::KeyC => Some("C"),
+        KeyCode::KeyD => Some("D"),
+        KeyCode::KeyE => Some("E"),
+        KeyCode::KeyF => Some("F"),
+        KeyCode::KeyG => Some("G"),
+        KeyCode::KeyH => Some("H"),
+        KeyCode::KeyI => Some("I"),
+        KeyCode::KeyJ => Some("J"),
+        KeyCode::KeyK => Some("K"),
+        KeyCode::KeyL => Some("L"),
+        KeyCode::KeyM => Some("M"),
+        KeyCode::KeyN => Some("N"),
+        KeyCode::KeyO => Some("O"),
+        KeyCode::KeyP => Some("P"),
+        KeyCode::KeyQ => Some("Q"),
+        KeyCode::KeyR => Some("R"),
+        KeyCode::KeyS => Some("S"),
+        KeyCode::KeyT => Some("T"),
+        KeyCode::KeyU => Some("U"),
+        KeyCode::KeyV => Some("V"),
+        KeyCode::KeyW => Some("W"),
+        KeyCode::KeyX => Some("X"),
+        KeyCode::KeyY => Some("Y"),
+        KeyCode::KeyZ => Some("Z"),
+        KeyCode::Digit0 => Some("0"),
+        KeyCode::Digit1 => Some("1"),
+        KeyCode::Digit2 => Some("2"),
+        KeyCode::Digit3 => Some("3"),
+        KeyCode::Digit4 => Some("4"),
+        KeyCode::Digit5 => Some("5"),
+        KeyCode::Digit6 => Some("6"),
+        KeyCode::Digit7 => Some("7"),
+        KeyCode::Digit8 => Some("8"),
+        KeyCode::Digit9 => Some("9"),
+        KeyCode::ArrowUp => Some("Up"),
+        KeyCode::ArrowDown => Some("Down"),
+        KeyCode::ArrowLeft => Some("Left"),
+        KeyCode::ArrowRight => Some("Right"),
+        KeyCode::Enter | KeyCode::NumpadEnter => Some("Enter"),
+        KeyCode::Space => Some("Space"),
+        KeyCode::Escape => Some("Escape"),
+        KeyCode::Tab => Some("Tab"),
+        KeyCode::Backspace => Some("BackSpace"),
+        KeyCode::Backquote => Some("QuoteLeft"),
+        KeyCode::Minus => Some("Minus"),
+        KeyCode::Equal => Some("Equal"),
+        KeyCode::BracketLeft => Some("BracketLeft"),
+        KeyCode::BracketRight => Some("BracketRight"),
+        KeyCode::Semicolon => Some("Semicolon"),
+        KeyCode::Quote => Some("Apostrophe"),
+        KeyCode::Comma => Some("Comma"),
+        KeyCode::Period => Some("Period"),
+        KeyCode::Slash => Some("Slash"),
+        KeyCode::Backslash => Some("BackSlash"),
+        KeyCode::ShiftLeft | KeyCode::ShiftRight => Some("Shift"),
+        KeyCode::ControlLeft | KeyCode::ControlRight => Some("Ctrl"),
+        KeyCode::AltLeft | KeyCode::AltRight => Some("Alt"),
+        KeyCode::F1 => Some("F1"),
+        KeyCode::F2 => Some("F2"),
+        KeyCode::F3 => Some("F3"),
+        KeyCode::F4 => Some("F4"),
+        KeyCode::F5 => Some("F5"),
+        KeyCode::F6 => Some("F6"),
+        KeyCode::F7 => Some("F7"),
+        KeyCode::F8 => Some("F8"),
+        KeyCode::F9 => Some("F9"),
+        KeyCode::F10 => Some("F10"),
+        KeyCode::F11 => Some("F11"),
+        KeyCode::F12 => Some("F12"),
+        _ => None,
+    }
+}
+
 /// Maps a Godot `JoyButton` ordinal (`0..=14`) stored in `settings.json` to
 /// Bevy's [`GamepadButton`].
 #[must_use]
@@ -264,6 +372,30 @@ pub const fn gamepad_button_from_index(idx: u8) -> Option<GamepadButton> {
         12 => Some(GamepadButton::DPadDown),
         13 => Some(GamepadButton::DPadLeft),
         14 => Some(GamepadButton::DPadRight),
+        _ => None,
+    }
+}
+
+/// Converts a Bevy [`GamepadButton`] back into its canonical `settings.json`
+/// `JoyButton` ordinal (`0..=14`).
+#[must_use]
+pub const fn gamepad_button_to_index(button: GamepadButton) -> Option<u8> {
+    match button {
+        GamepadButton::South => Some(0),
+        GamepadButton::East => Some(1),
+        GamepadButton::West => Some(2),
+        GamepadButton::North => Some(3),
+        GamepadButton::Select => Some(4),
+        GamepadButton::Mode => Some(5),
+        GamepadButton::Start => Some(6),
+        GamepadButton::LeftThumb => Some(7),
+        GamepadButton::RightThumb => Some(8),
+        GamepadButton::LeftTrigger => Some(9),
+        GamepadButton::RightTrigger => Some(10),
+        GamepadButton::DPadUp => Some(11),
+        GamepadButton::DPadDown => Some(12),
+        GamepadButton::DPadLeft => Some(13),
+        GamepadButton::DPadRight => Some(14),
         _ => None,
     }
 }
@@ -657,5 +789,77 @@ mod tests {
             Pad::of(&[Button::Left, Button::Camp, Button::Start])
         );
         assert!(bindings.turbo_held(keys, [p1, p2]));
+    }
+
+    #[test]
+    fn reverse_key_gamepad_tokens_and_options_trigger_roundtrip_cleanly() {
+        for idx in 0..=14 {
+            let btn = gamepad_button_from_index(idx).expect("valid index");
+            assert_eq!(gamepad_button_to_index(btn), Some(idx));
+        }
+        assert_eq!(gamepad_button_to_index(GamepadButton::LeftTrigger2), None);
+
+        for code in [
+            KeyCode::KeyA,
+            KeyCode::KeyZ,
+            KeyCode::Digit0,
+            KeyCode::Digit9,
+            KeyCode::ArrowUp,
+            KeyCode::Enter,
+            KeyCode::NumpadEnter,
+            KeyCode::Space,
+            KeyCode::Escape,
+            KeyCode::Tab,
+            KeyCode::Backspace,
+            KeyCode::Backquote,
+            KeyCode::Quote,
+            KeyCode::Backslash,
+            KeyCode::ShiftLeft,
+            KeyCode::ControlRight,
+            KeyCode::AltLeft,
+            KeyCode::F1,
+            KeyCode::F12,
+        ] {
+            let tok = key_code_to_name(code).expect("mapped token");
+            assert!(
+                key_codes_from_name(tok).contains(&code),
+                "roundtrip failed for {code:?} -> {tok:?}"
+            );
+        }
+
+        let mut settings = InputSettings::default();
+        let default_bindings = InputBindings::from_settings(&settings);
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::F1);
+        assert!(default_bindings.options_just_pressed(&keys, []));
+        keys.clear();
+        assert!(!default_bindings.options_just_pressed(&keys, []));
+
+        let (mut app, pad_entity) = gamepad_app();
+        app.world_mut()
+            .resource_mut::<Messages<RawGamepadEvent>>()
+            .write(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
+                pad_entity,
+                GamepadButton::Select,
+                1.0,
+            )));
+        app.update();
+        let gp = app.world().get::<Gamepad>(pad_entity).unwrap();
+        assert!(default_bindings.options_just_pressed(&keys, [gp]));
+
+        settings.bindings.insert(
+            "psiv_options".to_owned(),
+            ActionBinding {
+                keys: vec!["F8".to_owned()],
+                joy_buttons: vec![],
+                joy_axes: vec![],
+            },
+        );
+        let custom = InputBindings::from_settings(&settings);
+        keys.press(KeyCode::F1);
+        assert!(!custom.options_just_pressed(&keys, []));
+        keys.clear();
+        keys.press(KeyCode::F8);
+        assert!(custom.options_just_pressed(&keys, []));
     }
 }

@@ -28,7 +28,7 @@ use crate::windowed::{
     preview_default_settings, validate_sandbox_pack,
 };
 
-fn unique_temp(label: &str) -> PathBuf {
+pub(super) fn unique_temp(label: &str) -> PathBuf {
     fs::canonicalize(std::env::temp_dir())
         .unwrap()
         .join(format!(
@@ -52,10 +52,11 @@ fn sandbox_slot0_bytes(pack: &Path) -> Vec<u8> {
         .unwrap()
 }
 
-fn build_shell_test_app(
+pub(super) fn build_shell_test_app_with_settings(
     scratch_label: &str,
     start_at_title: bool,
-    open_pause_drawer: bool,
+    initial_overlay: ShellInitialOverlay,
+    settings_state: SettingsState,
     seed_slot_0: Option<&Path>,
 ) -> (App, PathBuf, Arc<Mutex<WindowedOutcome>>) {
     let root = unique_temp(scratch_label);
@@ -65,7 +66,7 @@ fn build_shell_test_app(
     validate_sandbox_pack(&pack).expect("sandbox pack");
     let paths =
         IsolatedPaths::create_seeded(&pack, &scratch, seed_slot_0).expect("isolated scratch");
-    let settings = preview_default_settings();
+    let settings = settings_state.settings().clone();
     let boot = BootConfig {
         pack_dir: paths.pack_dir().to_path_buf(),
         scratch_dir: paths.scratch_dir().to_path_buf(),
@@ -98,8 +99,8 @@ fn build_shell_test_app(
     })
     .expect("display app");
     install_session_schedules(&mut app, DisplayPath::LivePlanes);
-    install_window_policies(&mut app, SettingsState::neutral(settings.clone()), None);
-    install_shell(&mut app, settings, open_pause_drawer);
+    install_window_policies(&mut app, settings_state, None);
+    install_shell(&mut app, settings, initial_overlay);
 
     let outcome = Arc::new(Mutex::new(WindowedOutcome::default()));
     let runtime = WindowedRuntimeState::new(AdapterPolicy::Auto, None, None, Arc::clone(&outcome));
@@ -108,7 +109,22 @@ fn build_shell_test_app(
     (app, root, outcome)
 }
 
-fn press_key_once(feeder: &mut KeyboardEdgeFeeder, app: &mut App, code: KeyCode) {
+fn build_shell_test_app(
+    scratch_label: &str,
+    start_at_title: bool,
+    initial_overlay: ShellInitialOverlay,
+    seed_slot_0: Option<&Path>,
+) -> (App, PathBuf, Arc<Mutex<WindowedOutcome>>) {
+    build_shell_test_app_with_settings(
+        scratch_label,
+        start_at_title,
+        initial_overlay,
+        SettingsState::neutral(preview_default_settings()),
+        seed_slot_0,
+    )
+}
+
+pub(super) fn press_key_once(feeder: &mut KeyboardEdgeFeeder, app: &mut App, code: KeyCode) {
     feeder.step(app, &[code]).unwrap();
     feeder.step(app, &[]).unwrap();
 }
@@ -120,7 +136,8 @@ fn escape_pause_gating_respects_title_slots_and_field_camp() {
     let seed_path = seed_root.join("slot_0.sram");
     fs::write(&seed_path, sandbox_slot0_bytes(&default_sandbox_pack())).unwrap();
 
-    let (mut app, root, _) = build_shell_test_app("gating", true, false, Some(&seed_path));
+    let (mut app, root, _) =
+        build_shell_test_app("gating", true, ShellInitialOverlay::None, Some(&seed_path));
     let mut feeder = KeyboardEdgeFeeder::new();
     app.update();
 
@@ -199,7 +216,8 @@ fn escape_pause_gating_respects_title_slots_and_field_camp() {
     );
 
     // Direct field boot allows Escape -> Pause on free field, and blocks it when Camp opens.
-    let (mut field_app, field_root, _) = build_shell_test_app("field-camp", false, false, None);
+    let (mut field_app, field_root, _) =
+        build_shell_test_app("field-camp", false, ShellInitialOverlay::None, None);
     let mut field_feeder = KeyboardEdgeFeeder::new();
     field_app.update();
     field_app.update();
@@ -228,7 +246,8 @@ fn escape_pause_gating_respects_title_slots_and_field_camp() {
 
 #[test]
 fn pause_drawer_pauses_fixed_steps_navigates_returns_to_title_and_quits() {
-    let (mut app, root, outcome) = build_shell_test_app("flow", false, true, None);
+    let (mut app, root, outcome) =
+        build_shell_test_app("flow", false, ShellInitialOverlay::Pause, None);
     let mut feeder = KeyboardEdgeFeeder::new();
     app.update();
     app.update();
@@ -273,7 +292,8 @@ fn pause_drawer_pauses_fixed_steps_navigates_returns_to_title_and_quits() {
         PauseItem::ReturnToTitle
     );
 
-    // Selecting Options (1) sets status_notice instead of closing silently.
+    // Selecting Options (1) opens the Options overlay over Pause and hides PauseDrawerRoot,
+    // then Escape pops back to Pause in one step.
     press_key_once(&mut feeder, &mut app, KeyCode::ArrowDown);
     press_key_once(&mut feeder, &mut app, KeyCode::ArrowDown);
     press_key_once(&mut feeder, &mut app, KeyCode::ArrowDown);
@@ -285,13 +305,27 @@ fn pause_drawer_pauses_fixed_steps_navigates_returns_to_title_and_quits() {
         PauseItem::Options
     );
     press_key_once(&mut feeder, &mut app, KeyCode::Enter);
-    assert!(
-        app.world()
-            .resource::<ShellState>()
-            .status_notice()
-            .is_some()
-    );
-    assert!(app.world().resource::<ShellState>().pause_drawer_open());
+    assert!(app.world().resource::<ShellState>().options_open());
+    assert!(app.world().resource::<OptionsState>().is_open());
+    assert!(!app.world().resource::<ShellState>().pause_drawer_visible());
+    let pause_display = app
+        .world_mut()
+        .query_filtered::<&Node, With<PauseDrawerRoot>>()
+        .single(app.world())
+        .expect("pause root")
+        .display;
+    let options_display = app
+        .world_mut()
+        .query_filtered::<&Node, With<OptionsOverlayRoot>>()
+        .single(app.world())
+        .expect("options root")
+        .display;
+    assert_eq!(pause_display, Display::None);
+    assert_eq!(options_display, Display::Flex);
+
+    press_key_once(&mut feeder, &mut app, KeyCode::Escape);
+    assert!(!app.world().resource::<ShellState>().options_open());
+    assert!(app.world().resource::<ShellState>().pause_drawer_visible());
 
     // Move to ControlsLegend (3) and Enter, then exit back via Escape.
     press_key_once(&mut feeder, &mut app, KeyCode::ArrowDown);
@@ -390,7 +424,8 @@ fn sorted_menu_buttons(world: &mut World) -> Vec<(usize, Entity, BackgroundColor
 
 #[test]
 fn stationary_cursor_does_not_hijack_keyboard_nav_or_respawn_buttons() {
-    let (mut app, root, _) = build_shell_test_app("hover-nav", false, true, None);
+    let (mut app, root, _) =
+        build_shell_test_app("hover-nav", false, ShellInitialOverlay::Pause, None);
     let mut feeder = KeyboardEdgeFeeder::new();
     app.update();
 
@@ -434,7 +469,16 @@ fn stationary_cursor_does_not_hijack_keyboard_nav_or_respawn_buttons() {
         .clone();
     assert_eq!(desc_text, PauseItem::Options.description());
 
-    // Confirm via NumpadEnter sets status_notice; stationary pointer on row 0 must not wipe it.
+    // Move down once more to Mods so NumpadEnter tests status_notice under a stationary cursor.
+    press_key_once(&mut feeder, &mut app, KeyCode::ArrowDown);
+    feeder.step(&mut app, &[]).unwrap();
+    assert_eq!(
+        app.world()
+            .resource::<ShellState>()
+            .pause_state()
+            .selected_item(),
+        PauseItem::Mods
+    );
     press_key_once(&mut feeder, &mut app, KeyCode::NumpadEnter);
     feeder.step(&mut app, &[]).unwrap();
     assert!(
@@ -491,7 +535,8 @@ fn stationary_cursor_does_not_hijack_keyboard_nav_or_respawn_buttons() {
 
 #[test]
 fn controls_legend_scrolls_and_mouse_back_button_returns_to_menu() {
-    let (mut app, root, _) = build_shell_test_app("legend-scroll", false, true, None);
+    let (mut app, root, _) =
+        build_shell_test_app("legend-scroll", false, ShellInitialOverlay::Pause, None);
     let mut feeder = KeyboardEdgeFeeder::new();
     app.update();
 
@@ -583,7 +628,8 @@ fn controls_legend_scrolls_and_mouse_back_button_returns_to_menu() {
 
 #[test]
 fn animated_close_preserves_entities_and_fades_descendants() {
-    let (mut app, root, _) = build_shell_test_app("fade-close", false, true, None);
+    let (mut app, root, _) =
+        build_shell_test_app("fade-close", false, ShellInitialOverlay::Pause, None);
     app.update();
 
     let before_entities: Vec<(usize, Entity)> = sorted_menu_buttons(app.world_mut())
@@ -635,6 +681,74 @@ fn animated_close_preserves_entities_and_fades_descendants() {
         .0
         .alpha();
     assert!(label_alpha < 1.0);
+
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn pause_and_options_subtree_fades_stay_isolated() {
+    let (mut app, root, _) =
+        build_shell_test_app("fade-isolation", false, ShellInitialOverlay::Pause, None);
+    let mut feeder = KeyboardEdgeFeeder::new();
+    app.update();
+
+    // Open Options over Pause via F1 (animated open while Pause hides beneath).
+    press_key_once(&mut feeder, &mut app, KeyCode::F1);
+    assert!(app.world().resource::<OptionsState>().is_visible());
+    let opt_panel_alpha = app
+        .world_mut()
+        .query_filtered::<&BackgroundColor, With<OptionsPanel>>()
+        .single(app.world())
+        .expect("options panel")
+        .0
+        .alpha();
+    assert!(opt_panel_alpha > 0.05 && opt_panel_alpha < GLASS_DRAWER_BG.alpha());
+
+    // Let Options finish opening to full opacity, then press Escape to start its fade-out.
+    for _ in 0..10 {
+        feeder.step(&mut app, &[]).unwrap();
+    }
+    feeder.step(&mut app, &[KeyCode::Escape]).unwrap();
+    assert!(!app.world().resource::<ShellState>().options_open());
+    assert!(app.world().resource::<OptionsState>().is_visible());
+    assert!(app.world().resource::<ShellState>().pause_drawer_visible());
+    let pause_alpha_while_opt_fading = app
+        .world_mut()
+        .query_filtered::<&BackgroundColor, With<PauseDrawerPanel>>()
+        .single(app.world())
+        .expect("pause panel")
+        .0
+        .alpha();
+    assert!((pause_alpha_while_opt_fading - GLASS_DRAWER_BG.alpha()).abs() < 1e-4);
+
+    // Begin closing Pause while Options continues its own independent fade-out.
+    app.world_mut()
+        .resource_mut::<ShellState>()
+        .close_pause(false);
+    feeder.step(&mut app, &[]).unwrap();
+    feeder.step(&mut app, &[]).unwrap();
+    let pause_alpha = app
+        .world()
+        .resource::<ShellState>()
+        .transition()
+        .eased_alpha();
+    let opt_alpha = app
+        .world()
+        .resource::<OptionsState>()
+        .transition()
+        .eased_alpha();
+    assert!(
+        (pause_alpha - opt_alpha).abs() > 0.05,
+        "expected independent fade curves (pause={pause_alpha}, opt={opt_alpha})"
+    );
+    let actual_opt_bg_alpha = app
+        .world_mut()
+        .query_filtered::<&BackgroundColor, With<OptionsPanel>>()
+        .single(app.world())
+        .expect("options panel")
+        .0
+        .alpha();
+    assert!((actual_opt_bg_alpha - GLASS_DRAWER_BG.alpha() * opt_alpha).abs() < 1e-3);
 
     fs::remove_dir_all(&root).unwrap();
 }

@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use clap::Parser;
 use kit_bevy_host::AdapterPolicy;
 use psiv_bevy_preview::controls::default_sandbox_pack;
+use psiv_bevy_preview::shell::ShellInitialOverlay;
 use psiv_bevy_preview::windowed::{
     WindowMods, WindowStart, WindowedConfig, WindowedExitReason, run_windowed,
 };
@@ -80,6 +81,10 @@ struct Cli {
     /// Open the shell Pause / System drawer immediately at startup.
     #[arg(long)]
     open_pause_drawer: bool,
+
+    /// Open the shell four-tab Options overlay immediately at startup.
+    #[arg(long, conflicts_with = "open_pause_drawer")]
+    open_options: bool,
 }
 
 fn main() -> ExitCode {
@@ -110,6 +115,13 @@ fn main() -> ExitCode {
     } else {
         WindowMods::None
     };
+    let initial_overlay = if cli.open_pause_drawer {
+        ShellInitialOverlay::Pause
+    } else if cli.open_options {
+        ShellInitialOverlay::Options
+    } else {
+        ShellInitialOverlay::None
+    };
     let config = WindowedConfig {
         start,
         scratch_dir: cli.scratch,
@@ -120,7 +132,7 @@ fn main() -> ExitCode {
         adapter,
         max_frames: cli.max_frames,
         max_steps: cli.max_steps,
-        open_pause_drawer: cli.open_pause_drawer,
+        initial_overlay,
     };
 
     match run_windowed(config) {
@@ -136,9 +148,14 @@ fn main() -> ExitCode {
             } else {
                 String::new()
             };
+            let options_part = if outcome.shell_options_frames > 0 {
+                format!(" shell_options_frames={}", outcome.shell_options_frames)
+            } else {
+                String::new()
+            };
             match &outcome.adapter {
                 Some(adapter) => println!(
-                    "windowed-exit reason={reason} frames={} steps={} adapter={} backend={} device_type={}{mods_part}{drawer_part} scratch={scratch_display}",
+                    "windowed-exit reason={reason} frames={} steps={} adapter={} backend={} device_type={}{mods_part}{drawer_part}{options_part} scratch={scratch_display}",
                     outcome.presented_frames,
                     outcome.sim_steps,
                     adapter.name,
@@ -146,7 +163,7 @@ fn main() -> ExitCode {
                     adapter.device_type,
                 ),
                 None => println!(
-                    "windowed-exit reason={reason} frames={} steps={}{mods_part}{drawer_part} scratch={scratch_display}",
+                    "windowed-exit reason={reason} frames={} steps={}{mods_part}{drawer_part}{options_part} scratch={scratch_display}",
                     outcome.presented_frames, outcome.sim_steps,
                 ),
             }

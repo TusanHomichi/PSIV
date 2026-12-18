@@ -1,8 +1,10 @@
 //! Shared desktop shell UI primitives, pixel typography, focus navigation
-//! stack, and Pause / System drawer for `psiv-bevy-window`.
+//! stack, Pause / System drawer, and four-tab Options overlay for
+//! `psiv-bevy-window`.
 
 mod font;
 mod nav;
+mod options;
 mod pause_drawer;
 #[cfg(test)]
 mod tests;
@@ -14,11 +16,20 @@ pub use nav::{
     PromptAction, ShellNavStack, ShellOverlay, can_open_pause_from_session,
     gamepad_button_prompt_action, prompt_keycap,
 };
+pub use options::{
+    OPTIONS_ROW_SCROLL_STEP_PX, OptionsBindingSlotButton, OptionsBindingSlotLabel,
+    OptionsCloseButton, OptionsCloseLabel, OptionsDeadzoneFill, OptionsDeadzoneLabel,
+    OptionsDeadzoneMarker, OptionsDescriptionText, OptionsFooter, OptionsHeaderBadge,
+    OptionsOverlayRoot, OptionsPanel, OptionsResetTabButton, OptionsRowButton, OptionsRowLabel,
+    OptionsRowModifiedDot, OptionsRowStepButton, OptionsRowValueText, OptionsRowsList,
+    OptionsRowsScroll, OptionsSliderFill, OptionsState, OptionsStatusText, OptionsTabButton,
+    OptionsTabLabel, OptionsTabsBar, OptionsTogglePill, OptionsToggleText, SHELL_OPTIONS_Z_INDEX,
+};
 pub use pause_drawer::{
     LEGEND_SCROLL_STEP_PX, PauseBackButton, PauseConfirmButton, PauseDescriptionText,
     PauseDrawerBody, PauseDrawerFooter, PauseDrawerPanel, PauseDrawerRoot, PauseLegendScroll,
     PauseMenuButton, PauseRowLabel, SHELL_PAUSE_Z_INDEX, SHELL_UI_CAMERA_ORDER,
-    SHELL_UI_RENDER_LAYER, ShellState, ShellUiCamera, install_shell,
+    SHELL_UI_RENDER_LAYER, ShellInitialOverlay, ShellState, ShellUiCamera, install_shell,
 };
 pub use theme::{
     BADGE_BG, BORDER_FOCUS, BORDER_GLASS, BORDER_SUBTLE, CLOSE_DURATION_SECS, DIVIDER_COLOR,
