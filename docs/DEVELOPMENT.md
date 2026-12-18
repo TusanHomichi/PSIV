@@ -118,6 +118,18 @@ Godot remains the shipped client and runs every certified comparison.
 On Linux, `nix build .#checks.x86_64-linux.bevy-test` runs the zero-ROM
 suite, including software Vulkan readbacks and a window under Xvfb.
 
+The Bevy release artifacts are packaged and checked with `psiv-release`:
+`bevy-build --platform <linux|windows|macos> --out <dir>` builds `psiv-bevy`
+and `psiv-pack` (Linux symbols and glibc check included, macOS universal via
+`lipo`); `bevy-notices --out <dir>` writes the Rust-only notices;
+`bevy-assemble --platform <platform> --build <dir> --notices <dir> --version
+<version> --out <dir>` builds the archive; `bevy-check <archive> --platform
+<platform>` verifies its exact contents; and `bevy-smoke <archive> --platform
+<platform> --display headless|xvfb` runs the unpacked binaries in an isolated
+scratch data root. `.github/workflows/bevy-release.yml` runs the full
+build/notices/package/smoke pipeline on Linux, Windows and macOS without
+publishing; Godot remains the published release client until the cutover.
+
 On a desktop with the Bevy graphics dependencies, open the MIT sandbox
 from the repository root with a fresh save directory.
 

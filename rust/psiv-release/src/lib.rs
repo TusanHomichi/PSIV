@@ -2,6 +2,7 @@
 
 pub mod archive;
 pub mod assemble;
+pub mod bevy;
 pub mod build;
 pub mod godot;
 pub mod linux_runtime;

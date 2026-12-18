@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use psiv_release::{
-    ReleaseError, assemble, build, godot, linux_runtime, notices, platform_by_name,
+    ReleaseError, assemble, bevy, build, godot, linux_runtime, notices, platform_by_name,
     prune::{self, PruneOptions},
     smoke::{self, SmokeOptions},
     system_run,
@@ -14,7 +14,7 @@ use psiv_release::{
 fn usage(program: &str) -> String {
     format!(
         "usage: {program} <command> [options]\n\
-         commands: build, install-godot, export, notices, assemble, check, smoke, linux-runtime, prune-receipts"
+         commands: build, install-godot, export, notices, assemble, check, smoke, linux-runtime, prune-receipts, bevy-build, bevy-notices, bevy-assemble, bevy-check, bevy-smoke"
     )
 }
 
@@ -381,6 +381,240 @@ fn dispatch(sub: &str, args: &[String]) -> Result<i32, ReleaseError> {
                 eprintln!("release: {line}");
             }
             eprintln!("release: {name} starts and runs its pack builder");
+            Ok(0)
+        }
+        "bevy-build" => {
+            let mut plat = None;
+            let mut out = None;
+            let mut i = 0;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--platform" => {
+                        plat = Some(
+                            require_value(args, &mut i, "--platform")
+                                .map_err(|_| ReleaseError("missing --platform".to_owned()))?,
+                        )
+                    }
+                    "--out" => {
+                        out = Some(PathBuf::from(
+                            require_value(args, &mut i, "--out")
+                                .map_err(|_| ReleaseError("missing --out".to_owned()))?,
+                        ))
+                    }
+                    other => {
+                        return Err(ReleaseError(format!(
+                            "unknown argument for bevy-build: {other}"
+                        )));
+                    }
+                }
+                i += 1;
+            }
+            let platform = bevy::platform_by_name(
+                plat.as_deref()
+                    .ok_or_else(|| ReleaseError("missing --platform".to_owned()))?,
+            )?;
+            let out_dir = out.ok_or_else(|| ReleaseError("missing --out".to_owned()))?;
+            let built = bevy::build(platform, &out_dir)?;
+            for path in built.symbols {
+                eprintln!("release: wrote symbols {}", path.display());
+            }
+            for path in built.binaries {
+                eprintln!("release: built {}", path.display());
+            }
+            Ok(0)
+        }
+        "bevy-notices" => {
+            let mut out = None;
+            let mut i = 0;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--out" => {
+                        out = Some(PathBuf::from(
+                            require_value(args, &mut i, "--out")
+                                .map_err(|_| ReleaseError("missing --out".to_owned()))?,
+                        ))
+                    }
+                    other => {
+                        return Err(ReleaseError(format!(
+                            "unknown argument for bevy-notices: {other}"
+                        )));
+                    }
+                }
+                i += 1;
+            }
+            let out = out.ok_or_else(|| ReleaseError("missing --out".to_owned()))?;
+            for path in bevy::notices_cmd(&out)? {
+                eprintln!("release: wrote {}", path.display());
+            }
+            Ok(0)
+        }
+        "bevy-assemble" => {
+            let mut plat = None;
+            let mut build_dir = None;
+            let mut notices_dir = None;
+            let mut version = None;
+            let mut out = None;
+            let mut i = 0;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--platform" => {
+                        plat = Some(
+                            require_value(args, &mut i, "--platform")
+                                .map_err(|_| ReleaseError("missing --platform".to_owned()))?,
+                        )
+                    }
+                    "--build" => {
+                        build_dir = Some(PathBuf::from(
+                            require_value(args, &mut i, "--build")
+                                .map_err(|_| ReleaseError("missing --build".to_owned()))?,
+                        ))
+                    }
+                    "--notices" => {
+                        notices_dir = Some(PathBuf::from(
+                            require_value(args, &mut i, "--notices")
+                                .map_err(|_| ReleaseError("missing --notices".to_owned()))?,
+                        ))
+                    }
+                    "--version" => {
+                        version = Some(
+                            require_value(args, &mut i, "--version")
+                                .map_err(|_| ReleaseError("missing --version".to_owned()))?,
+                        )
+                    }
+                    "--out" => {
+                        out = Some(PathBuf::from(
+                            require_value(args, &mut i, "--out")
+                                .map_err(|_| ReleaseError("missing --out".to_owned()))?,
+                        ))
+                    }
+                    other => {
+                        return Err(ReleaseError(format!(
+                            "unknown argument for bevy-assemble: {other}"
+                        )));
+                    }
+                }
+                i += 1;
+            }
+            let platform = bevy::platform_by_name(
+                plat.as_deref()
+                    .ok_or_else(|| ReleaseError("missing --platform".to_owned()))?,
+            )?;
+            let archive = bevy::assemble(
+                platform,
+                &build_dir.ok_or_else(|| ReleaseError("missing --build".to_owned()))?,
+                &notices_dir.ok_or_else(|| ReleaseError("missing --notices".to_owned()))?,
+                &version.ok_or_else(|| ReleaseError("missing --version".to_owned()))?,
+                &out.ok_or_else(|| ReleaseError("missing --out".to_owned()))?,
+            )?;
+            println!("{}", archive.display());
+            Ok(0)
+        }
+        "bevy-check" => {
+            let mut archive_path = None;
+            let mut plat = None;
+            let mut i = 0;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--platform" => {
+                        plat = Some(
+                            require_value(args, &mut i, "--platform")
+                                .map_err(|_| ReleaseError("missing --platform".to_owned()))?,
+                        )
+                    }
+                    val if val.starts_with("--") => {
+                        return Err(ReleaseError(format!(
+                            "unknown argument for bevy-check: {val}"
+                        )));
+                    }
+                    val => {
+                        if archive_path.is_some() {
+                            return Err(ReleaseError(format!(
+                                "unexpected positional argument: {val}"
+                            )));
+                        }
+                        archive_path = Some(PathBuf::from(val));
+                    }
+                }
+                i += 1;
+            }
+            let archive =
+                archive_path.ok_or_else(|| ReleaseError("missing archive path".to_owned()))?;
+            let platform = bevy::platform_by_name(
+                plat.as_deref()
+                    .ok_or_else(|| ReleaseError("missing --platform".to_owned()))?,
+            )?;
+            let problems = bevy::check(&archive, platform)?;
+            let name = archive
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            for problem in &problems {
+                eprintln!("release: {name}: {problem}");
+            }
+            if !problems.is_empty() {
+                return Ok(1);
+            }
+            eprintln!("release: {name} holds exactly the Bevy release");
+            Ok(0)
+        }
+        "bevy-smoke" => {
+            let mut archive_path = None;
+            let mut plat = None;
+            let mut opts = bevy::BevySmokeOptions::default();
+            let mut i = 0;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--platform" => {
+                        plat = Some(
+                            require_value(args, &mut i, "--platform")
+                                .map_err(|_| ReleaseError("missing --platform".to_owned()))?,
+                        )
+                    }
+                    "--symbols" => {
+                        opts.symbols_dir = Some(PathBuf::from(
+                            require_value(args, &mut i, "--symbols")
+                                .map_err(|_| ReleaseError("missing --symbols".to_owned()))?,
+                        ))
+                    }
+                    "--failure-dir" => {
+                        opts.failure_dir = Some(PathBuf::from(
+                            require_value(args, &mut i, "--failure-dir")
+                                .map_err(|_| ReleaseError("missing --failure-dir".to_owned()))?,
+                        ))
+                    }
+                    "--no-keep-on-failure" => opts.keep_on_failure = false,
+                    "--display" => {
+                        opts.display = require_value(args, &mut i, "--display")
+                            .map_err(|_| ReleaseError("missing --display".to_owned()))?
+                    }
+                    val if val.starts_with("--") => {
+                        return Err(ReleaseError(format!(
+                            "unknown argument for bevy-smoke: {val}"
+                        )));
+                    }
+                    val => {
+                        if archive_path.is_some() {
+                            return Err(ReleaseError(format!(
+                                "unexpected positional argument: {val}"
+                            )));
+                        }
+                        archive_path = Some(PathBuf::from(val));
+                    }
+                }
+                i += 1;
+            }
+            let archive =
+                archive_path.ok_or_else(|| ReleaseError("missing archive path".to_owned()))?;
+            let platform = bevy::platform_by_name(
+                plat.as_deref()
+                    .ok_or_else(|| ReleaseError("missing --platform".to_owned()))?,
+            )?;
+            let name = archive
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            for line in bevy::smoke(&archive, platform, &opts)? {
+                eprintln!("release: {line}");
+            }
+            eprintln!("release: {name} passes the Bevy smoke checks");
             Ok(0)
         }
         "linux-runtime" => Ok(linux_runtime::run_exec(args)),

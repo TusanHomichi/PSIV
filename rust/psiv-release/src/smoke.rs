@@ -96,7 +96,7 @@ fn unpacked_library(folder: &Path, platform: &Platform) -> PathBuf {
     }
 }
 
-fn has_xvfb_on_path(env: &BTreeMap<String, String>) -> bool {
+pub(crate) fn has_xvfb_on_path(env: &BTreeMap<String, String>) -> bool {
     let Some(path_var) = env.get("PATH") else {
         return false;
     };

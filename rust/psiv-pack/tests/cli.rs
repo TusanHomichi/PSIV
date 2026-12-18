@@ -3,6 +3,18 @@ use std::path::PathBuf;
 use std::process::Command;
 
 #[test]
+fn help_prints_usage_on_stdout_and_exits_zero() {
+    let binary = env!("CARGO_BIN_EXE_psiv-pack");
+    for flag in ["--help", "-h"] {
+        let output = Command::new(binary).arg(flag).output().unwrap();
+        assert!(output.status.success(), "{flag}");
+        assert!(output.stderr.is_empty(), "{flag}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.starts_with("usage: psiv-pack "), "{stdout}");
+    }
+}
+
+#[test]
 fn claims_and_argument_or_input_errors_use_the_public_protocol() {
     let binary = env!("CARGO_BIN_EXE_psiv-pack");
     let claims = Command::new(binary).arg("--claims").output().unwrap();

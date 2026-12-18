@@ -342,6 +342,7 @@ pub fn linked(
     let mut third_party: Vec<MetadataPackage> = seen
         .into_iter()
         .filter(|id| !members.contains(id))
+        .filter(|id| packages.get(*id).is_some_and(|p| p.source.is_some()))
         .filter_map(|id| packages.get(id).copied().cloned())
         .collect();
     third_party.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.version.cmp(&b.version)));
@@ -453,7 +454,35 @@ fn collect_spdx_or_alternatives<'a>(expr: &'a str, out: &mut Vec<&'a str>) -> Op
     Some(())
 }
 
+fn legacy_slash_alternatives(expr: &str) -> Option<Vec<&str>> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (idx, byte) in expr.bytes().enumerate() {
+        match byte {
+            b'(' => depth += 1,
+            b')' => depth = depth.checked_sub(1)?,
+            b'/' if depth == 0 => {
+                parts.push(expr[start..idx].trim());
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    if depth != 0 || parts.is_empty() {
+        return None;
+    }
+    parts.push(expr[start..].trim());
+    parts
+        .iter()
+        .all(|part| is_simple_spdx_id(part))
+        .then_some(parts)
+}
+
 fn spdx_or_alternatives(expr: &str) -> Vec<&str> {
+    if let Some(parts) = legacy_slash_alternatives(expr) {
+        return parts;
+    }
     let mut out = Vec::new();
     if collect_spdx_or_alternatives(expr, &mut out).is_some() {
         out
@@ -487,8 +516,9 @@ pub fn crate_licenses(
         let p = directory.join(lic_file);
         files.insert(p.canonicalize().unwrap_or(p));
     }
-    // The pinned kit crates inherit MIT from their workspace. Keep its actual
-    // copyright notice scoped to that checkout, never a generic MIT fallback.
+    // The pinned kit crates inherit MIT from their workspace (the root workspace
+    // or shell/). Keep its actual copyright notice scoped to that checkout,
+    // never a generic MIT fallback.
     if files.is_empty()
         && package
             .source
@@ -496,11 +526,14 @@ pub fn crate_licenses(
             .and_then(|s| s.split(['?', '#']).next())
             == Some("git+https://github.com/TusanHomichi/reborn-kit")
         && package.license.as_deref() == Some("MIT")
-        && let Some(crates) = directory.parent()
-        && crates.ends_with("crates")
-        && let Some(root) = crates.parent()
+        && let Some(license) = directory
+            .ancestors()
+            .skip(1)
+            .take(5)
+            .map(|dir| dir.join("LICENSE"))
+            .find(|candidate| candidate.is_file())
     {
-        files.insert(root.join("LICENSE"));
+        files.insert(license);
     }
     if !files.is_empty() {
         let mut out = Vec::with_capacity(files.len());
@@ -515,11 +548,19 @@ pub fn crate_licenses(
         return Ok(out);
     }
     let license_id = package.license.as_deref().unwrap_or("");
-    for alternative in spdx_or_alternatives(license_id) {
-        let candidate = kept.join(format!("{alternative}.txt"));
-        if candidate.is_file() {
-            let text = fs::read_to_string(&candidate)?;
-            return Ok(vec![(alternative.to_owned(), text)]);
+    let alternatives = spdx_or_alternatives(license_id);
+    // Prefer self-contained kept licenses (such as Apache-2.0 or BSL-1.0) over
+    // generic MIT fallback when a crate offers an OR alternative.
+    for prefer_non_mit in [true, false] {
+        for &alternative in &alternatives {
+            if prefer_non_mit && alternative == "MIT" {
+                continue;
+            }
+            let candidate = kept.join(format!("{alternative}.txt"));
+            if candidate.is_file() {
+                let text = fs::read_to_string(&candidate)?;
+                return Ok(vec![(alternative.to_owned(), text)]);
+            }
         }
     }
     let label = if license_id.is_empty() {
@@ -553,28 +594,28 @@ pub fn crate_source(package: &MetadataPackage) -> String {
     }
 }
 
-pub fn rust_section(
-    metadata: &CargoMetadata,
-    roots: &[&str],
+pub const RUST_SECTION_GODOT: &str = "These Rust crates are linked into the extension and psiv-pack,\nunchanged; each archive holds the ones its platform uses.";
+
+pub const RUST_SECTION_BEVY: &str = "These Rust crates are linked into psiv-bevy and psiv-pack,\nunchanged; each archive holds the ones its platform uses.";
+
+pub fn rust_section_packages(
+    packages: &[MetadataPackage],
+    intro: &str,
     rustc: &str,
     sysroot: &Path,
     kept_licenses: &Path,
     texts: &mut Texts,
 ) -> Result<String, NoticeError> {
-    let mut lines = vec![
-        "These Rust crates are linked into the extension and psiv-pack,".to_owned(),
-        "unchanged; each archive holds the ones its platform uses.".to_owned(),
-        String::new(),
-    ];
-    for package in linked(metadata, roots)? {
+    let mut lines = vec![intro.to_owned(), String::new()];
+    for package in packages {
         let mut numbers = Vec::new();
-        for (title, text) in crate_licenses(&package, kept_licenses)? {
+        for (title, text) in crate_licenses(package, kept_licenses)? {
             numbers.push(texts.cite(&title, &text));
         }
         lines.push(format!("{} {}", package.name, package.version));
         let lic = package.license.as_deref().unwrap_or("see its files");
         lines.push(format!("  License: {lic} {}", cites(numbers)));
-        lines.push(format!("  Source: {}", crate_source(&package)));
+        lines.push(format!("  Source: {}", crate_source(package)));
         lines.push(String::new());
     }
     let standard = sysroot.join("share/doc/rust/licenses");
@@ -600,6 +641,25 @@ pub fn rust_section(
         cites(std_numbers)
     ));
     Ok(lines.join("\n"))
+}
+
+pub fn rust_section(
+    metadata: &CargoMetadata,
+    roots: &[&str],
+    rustc: &str,
+    sysroot: &Path,
+    kept_licenses: &Path,
+    texts: &mut Texts,
+) -> Result<String, NoticeError> {
+    let packages = linked(metadata, roots)?;
+    rust_section_packages(
+        &packages,
+        RUST_SECTION_GODOT,
+        rustc,
+        sysroot,
+        kept_licenses,
+        texts,
+    )
 }
 
 pub fn toolchain(rust_dir: &Path, runner: Runner<'_>) -> Result<(String, PathBuf), NoticeError> {
@@ -658,6 +718,29 @@ pub struct WriteNoticesOptions<'a> {
     pub kept_licenses: Option<&'a Path>,
 }
 
+/// Resolve the full commit hash of the PSIV checkout at `root`.
+pub fn psiv_commit(root: &Path) -> Result<String, NoticeError> {
+    let res = system_capture(&CmdSpec::new("git", ["rev-parse", "HEAD"]).with_cwd(root)).map_err(
+        |_| {
+            NoticeError(
+                "cannot identify the PSIV source revision with git rev-parse HEAD".to_owned(),
+            )
+        },
+    )?;
+    if res.returncode != Some(0) {
+        return Err(NoticeError(
+            "cannot identify the PSIV source revision with git rev-parse HEAD".to_owned(),
+        ));
+    }
+    let commit = res.stdout.trim().to_owned();
+    if commit.len() != 40 || !commit.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')) {
+        return Err(NoticeError(
+            "the PSIV source revision must be a full commit hash".to_owned(),
+        ));
+    }
+    Ok(commit)
+}
+
 /// Write [`FILES`] (`THIRD-PARTY-NOTICES.txt`) into `out`.
 pub fn write_notices(
     godot_json: &Path,
@@ -671,20 +754,7 @@ pub fn write_notices(
 
     let psiv_commit = match opts.psiv_commit {
         Some(c) => c.to_owned(),
-        None => {
-            let res = system_capture(&CmdSpec::new("git", ["rev-parse", "HEAD"]).with_cwd(&root))
-                .map_err(|_| {
-                NoticeError(
-                    "cannot identify the PSIV source revision with git rev-parse HEAD".to_owned(),
-                )
-            })?;
-            if res.returncode != Some(0) {
-                return Err(NoticeError(
-                    "cannot identify the PSIV source revision with git rev-parse HEAD".to_owned(),
-                ));
-            }
-            res.stdout.trim().to_owned()
-        }
+        None => psiv_commit(&root)?,
     };
     if psiv_commit.len() != 40
         || !psiv_commit
