@@ -474,6 +474,10 @@ impl SettingsState {
         self.status_note().or_else(|| self.load_notice())
     }
 
+    pub(crate) fn store(&self) -> &SettingsStore {
+        &self.store
+    }
+
     /// Updates `PlayerSettings` (sanitized) in memory without immediately writing disk.
     pub fn edit_game(&mut self, updated: PlayerSettings) {
         self.store.edit_game(updated);

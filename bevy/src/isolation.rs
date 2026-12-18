@@ -103,6 +103,7 @@ impl IsolatedRoot {
 #[derive(Debug, Clone)]
 pub struct IsolatedPaths {
     boundary: PathBoundary,
+    base_save_root: PathBuf,
     save_dir: PathBuf,
     seeded_sources: BTreeMap<usize, SeededSlot>,
 }
@@ -123,6 +124,7 @@ impl IsolatedPaths {
         let save_dir = boundary.create_private_child_dir("saves")?;
         Ok(Self {
             boundary,
+            base_save_root: save_dir.clone(),
             save_dir,
             seeded_sources: BTreeMap::new(),
         })
@@ -168,14 +170,17 @@ impl IsolatedPaths {
         &self,
         placement: &psiv_data::mods::SavePlacement,
     ) -> Result<(), String> {
-        let rel = placement.dir.strip_prefix(&self.save_dir).map_err(|_| {
-            format!(
-                "mod save profile {} escaped isolated save root {}",
-                placement.dir.display(),
-                self.save_dir.display()
-            )
-        })?;
-        let mut cursor = self.save_dir.clone();
+        let rel = placement
+            .dir
+            .strip_prefix(&self.base_save_root)
+            .map_err(|_| {
+                format!(
+                    "mod save profile {} escaped isolated save root {}",
+                    placement.dir.display(),
+                    self.base_save_root.display()
+                )
+            })?;
+        let mut cursor = self.base_save_root.clone();
         for comp in rel.components() {
             let Component::Normal(segment) = comp else {
                 return Err(format!(
@@ -376,6 +381,35 @@ impl IsolatedPaths {
     #[must_use]
     pub fn save_dir(&self) -> &Path {
         &self.save_dir
+    }
+
+    #[must_use]
+    pub(crate) fn base_save_root(&self) -> &Path {
+        &self.base_save_root
+    }
+
+    #[must_use]
+    pub(crate) fn with_save_dir(&self, save_dir: PathBuf) -> Self {
+        let mut cloned = self.clone();
+        cloned.save_dir = save_dir;
+        cloned
+    }
+
+    pub(crate) fn prepare_save_dir_for_overlay(
+        &self,
+        overlay: &psiv_data::PackOverlay,
+    ) -> Result<(PathBuf, Option<psiv_shell::save_dir::SaveProfileNotice>), String> {
+        let placement = psiv_data::mods::SavePlacement::of(overlay, &self.base_save_root);
+        let notice = psiv_shell::save_dir::save_notice(
+            overlay,
+            &placement,
+            &placement.dir,
+            Some(&self.base_save_root),
+        );
+        if placement.dir != self.base_save_root {
+            self.prepare_profile_save_dir(&placement)?;
+        }
+        Ok((placement.dir, notice))
     }
 
     /// Returns slot 0's seeded SHA-256 (or the first seeded slot if slot 0 was

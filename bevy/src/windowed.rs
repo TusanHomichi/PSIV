@@ -20,12 +20,15 @@
 //!   `Ctrl+Q`, `Alt+F4`, or finite `--max-frames`/`--max-steps` bounds emit
 //!   `AppExit::Success` and verify pack/save isolation on exit.
 
+mod mod_reload;
 #[cfg(test)]
 mod mod_tests;
 mod mods;
 pub(crate) mod settings;
 #[cfg(test)]
 mod tests;
+
+use mod_reload::WindowedModReloadContext;
 
 pub use mods::WindowMods;
 use mods::{PinnedModDir, PreparedWindowMods};
@@ -282,6 +285,7 @@ impl WindowedConfig {
                 crate::shell::ShellInitialOverlay::None => unreachable!(),
                 crate::shell::ShellInitialOverlay::Pause => "--open-pause-drawer",
                 crate::shell::ShellInitialOverlay::Options => "--open-options",
+                crate::shell::ShellInitialOverlay::Mods => "--open-mods",
             };
             return Err(format!(
                 "{flag} pauses simulation steps; use --max-frames for bounded verification"
@@ -349,6 +353,7 @@ pub struct WindowedOutcome {
     pub presented_frames: u64,
     pub shell_drawer_frames: u64,
     pub shell_options_frames: u64,
+    pub shell_mods_frames: u64,
     pub sim_steps: u64,
     pub adapter: Option<AdapterReceipt>,
     pub active_mods: Vec<String>,
@@ -410,6 +415,12 @@ impl WindowedRuntimeState {
     fn record_shell_options_frame(&self) {
         if let Ok(mut guard) = self.outcome.lock() {
             guard.shell_options_frames = guard.shell_options_frames.saturating_add(1);
+        }
+    }
+
+    fn record_shell_mods_frame(&self) {
+        if let Ok(mut guard) = self.outcome.lock() {
+            guard.shell_mods_frames = guard.shell_mods_frames.saturating_add(1);
         }
     }
 
@@ -575,6 +586,7 @@ fn finish_windowed_exit(
 struct LifecycleShellTargets<'w> {
     shell: Option<ResMut<'w, crate::shell::ShellState>>,
     options: Option<ResMut<'w, crate::shell::OptionsState>>,
+    mods: Option<ResMut<'w, crate::shell::ModsState>>,
     settings_state: Option<ResMut<'w, SettingsState>>,
 }
 
@@ -610,6 +622,13 @@ fn windowed_lifecycle_system(
     {
         options.record_options_frame();
         runtime.record_shell_options_frame();
+    }
+
+    if let Some(mods) = shell_targets.mods.as_deref_mut()
+        && mods.is_visible()
+    {
+        mods.record_mods_frame();
+        runtime.record_shell_mods_frame();
     }
 
     if let Some(shell) = shell_targets.shell.as_deref_mut() {
@@ -822,8 +841,20 @@ fn build_windowed_session(config: &WindowedConfig) -> Result<BuiltWindowedSessio
         Ok(())
     })?;
     install_session_schedules(&mut app, DisplayPath::LivePlanes);
+    let mod_title_state = psiv_shell::mod_ui::ModTitleState::from_store(
+        resolved_mods.source.clone(),
+        paths.pack_dir(),
+        app.world().resource::<PsivSessionResource>().pack(),
+        settings_state.store(),
+    )
+    .with_saves(Some(paths.save_dir().to_path_buf()), None);
     install_window_policies(&mut app, settings_state, config.max_steps);
-    crate::shell::install_shell(&mut app, effective.clone(), config.initial_overlay);
+    crate::shell::install_shell(
+        &mut app,
+        effective.clone(),
+        config.initial_overlay,
+        Some(mod_title_state),
+    );
     if interactive {
         crate::audio::install(&mut app, effective.audio.clone())?;
     } else {
@@ -836,6 +867,18 @@ fn build_windowed_session(config: &WindowedConfig) -> Result<BuiltWindowedSessio
         settings_load_notice,
         ..WindowedOutcome::default()
     }));
+    app.insert_resource(WindowedModReloadContext::new(
+        config.start.clone(),
+        paths.clone(),
+        resolved_mods.source,
+        Arc::clone(&outcome),
+    ));
+    app.add_systems(
+        Update,
+        mod_reload::apply_mod_reload_system
+            .after(settings::sync_live_settings_system)
+            .in_set(HostUpdateSet::SyncSettings),
+    );
     let runtime = WindowedRuntimeState::new(
         config.adapter,
         config.max_frames,

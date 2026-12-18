@@ -59,6 +59,24 @@ pub(super) fn build_shell_test_app_with_settings(
     settings_state: SettingsState,
     seed_slot_0: Option<&Path>,
 ) -> (App, PathBuf, Arc<Mutex<WindowedOutcome>>) {
+    build_shell_test_app_with_mods(
+        scratch_label,
+        start_at_title,
+        initial_overlay,
+        settings_state,
+        seed_slot_0,
+        None,
+    )
+}
+
+pub(super) fn build_shell_test_app_with_mods(
+    scratch_label: &str,
+    start_at_title: bool,
+    initial_overlay: ShellInitialOverlay,
+    settings_state: SettingsState,
+    seed_slot_0: Option<&Path>,
+    mod_title_state: Option<psiv_shell::mod_ui::ModTitleState>,
+) -> (App, PathBuf, Arc<Mutex<WindowedOutcome>>) {
     let root = unique_temp(scratch_label);
     fs::create_dir_all(&root).unwrap();
     let scratch = root.join("scratch");
@@ -100,7 +118,7 @@ pub(super) fn build_shell_test_app_with_settings(
     .expect("display app");
     install_session_schedules(&mut app, DisplayPath::LivePlanes);
     install_window_policies(&mut app, settings_state, None);
-    install_shell(&mut app, settings, initial_overlay);
+    install_shell(&mut app, settings, initial_overlay, mod_title_state);
 
     let outcome = Arc::new(Mutex::new(WindowedOutcome::default()));
     let runtime = WindowedRuntimeState::new(AdapterPolicy::Auto, None, None, Arc::clone(&outcome));
@@ -469,7 +487,9 @@ fn stationary_cursor_does_not_hijack_keyboard_nav_or_respawn_buttons() {
         .clone();
     assert_eq!(desc_text, PauseItem::Options.description());
 
-    // Move down once more to Mods so NumpadEnter tests status_notice under a stationary cursor.
+    // Move down 3 more to Screenshot so NumpadEnter tests status_notice under a stationary cursor.
+    press_key_once(&mut feeder, &mut app, KeyCode::ArrowDown);
+    press_key_once(&mut feeder, &mut app, KeyCode::ArrowDown);
     press_key_once(&mut feeder, &mut app, KeyCode::ArrowDown);
     feeder.step(&mut app, &[]).unwrap();
     assert_eq!(
@@ -477,7 +497,7 @@ fn stationary_cursor_does_not_hijack_keyboard_nav_or_respawn_buttons() {
             .resource::<ShellState>()
             .pause_state()
             .selected_item(),
-        PauseItem::Mods
+        PauseItem::Screenshot
     );
     press_key_once(&mut feeder, &mut app, KeyCode::NumpadEnter);
     feeder.step(&mut app, &[]).unwrap();

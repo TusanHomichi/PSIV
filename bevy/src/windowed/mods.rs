@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use psiv_data::mods::{MigrationScan, ModCatalog, ModError, Selection, plan_problem};
 use psiv_data::{ModSettings, PackOverlay, ValidatedPack};
+use psiv_shell::install::ModSourceMode;
 
 use crate::isolation::MountedPack;
 use crate::windowed::settings::SettingsModPolicy;
@@ -87,6 +88,7 @@ impl PinnedModDir {
 /// Scanned mod catalog and migration context built before `--settings` and
 /// scratch creation.
 pub(crate) struct PreparedWindowMods {
+    source: ModSourceMode,
     policy: SettingsModPolicy,
     pins: Vec<PinnedModDir>,
     catalog: Option<ModCatalog>,
@@ -101,6 +103,7 @@ impl PreparedWindowMods {
     ) -> Result<Self, String> {
         match mods {
             WindowMods::None => Ok(Self {
+                source: ModSourceMode::Unconfigured,
                 policy: SettingsModPolicy::RefuseEnabled,
                 pins: Vec::new(),
                 catalog: None,
@@ -134,8 +137,9 @@ impl PreparedWindowMods {
                 }
                 let paths: Vec<PathBuf> =
                     pins.iter().map(|p| p.canonical().to_path_buf()).collect();
-                let catalog = ModCatalog::scan(base_mount.canonical(), &Selection::Paths(paths))
-                    .map_err(|e| format!("failed to scan --mod overlays: {e}"))?;
+                let catalog =
+                    ModCatalog::scan(base_mount.canonical(), &Selection::Paths(paths.clone()))
+                        .map_err(|e| format!("failed to scan --mod overlays: {e}"))?;
                 if let Some(bad) = catalog.unreadable().first() {
                     return Err(bad.error.to_string());
                 }
@@ -143,6 +147,7 @@ impl PreparedWindowMods {
                 // migration_scan empty to prevent mod-free v1/v2 settings from
                 // synthesizing enabled_by_default entries during in-memory migration.
                 Ok(Self {
+                    source: ModSourceMode::ExplicitPaths { paths },
                     policy: SettingsModPolicy::RefuseEnabledConflictWithExplicitPaths,
                     pins,
                     catalog: Some(catalog),
@@ -153,13 +158,13 @@ impl PreparedWindowMods {
                 let base_mount = MountedPack::open(base_pack, "pack directory")?;
                 let pinned =
                     PinnedModDir::pin(dir, "--mods-dir directory", &base_mount, scratch_dir)?;
-                let catalog = ModCatalog::scan(
-                    base_mount.canonical(),
-                    &Selection::Folder(pinned.canonical().to_path_buf()),
-                )
-                .map_err(|e| format!("failed to scan --mods-dir directory: {e}"))?;
+                let mods_dir = pinned.canonical().to_path_buf();
+                let catalog =
+                    ModCatalog::scan(base_mount.canonical(), &Selection::Folder(mods_dir.clone()))
+                        .map_err(|e| format!("failed to scan --mods-dir directory: {e}"))?;
                 let migration_scan = catalog.migration_scan();
                 Ok(Self {
+                    source: ModSourceMode::Directory { mods_dir },
                     policy: SettingsModPolicy::AllowEntries,
                     pins: vec![pinned],
                     catalog: Some(catalog),
@@ -209,6 +214,7 @@ impl PreparedWindowMods {
     ) -> Result<ResolvedWindowMods, String> {
         let Some(catalog) = self.catalog else {
             return Ok(ResolvedWindowMods {
+                source: self.source,
                 overlay: PackOverlay::base(base_pack),
                 validated: None,
                 pinned_dirs: Vec::new(),
@@ -224,21 +230,10 @@ impl PreparedWindowMods {
         let (overlay, validated) =
             PackOverlay::load_validated(packs, sources).map_err(|e| e.to_string())?;
         compile_mod_scenes(&overlay, &validated)?;
-
-        let mut active_mod_ids = Vec::new();
-        if overlay.has_total_conversion()
-            && let Some(root) = overlay.root()
-        {
-            active_mod_ids.push(root.id.as_str().to_owned());
-        }
-        active_mod_ids.extend(
-            overlay
-                .active_packs()
-                .iter()
-                .map(|p| p.id.as_str().to_owned()),
-        );
+        let active_mod_ids = active_mod_ids_from_overlay(&overlay);
 
         Ok(ResolvedWindowMods {
+            source: self.source,
             overlay,
             validated: Some(validated),
             pinned_dirs: self.pins,
@@ -247,8 +242,25 @@ impl PreparedWindowMods {
     }
 }
 
+pub(crate) fn active_mod_ids_from_overlay(overlay: &PackOverlay) -> Vec<String> {
+    let mut ids = Vec::new();
+    if overlay.has_total_conversion()
+        && let Some(root) = overlay.root()
+    {
+        ids.push(root.id.as_str().to_owned());
+    }
+    ids.extend(
+        overlay
+            .active_packs()
+            .iter()
+            .map(|p| p.id.as_str().to_owned()),
+    );
+    ids
+}
+
 /// Resolved read-only overlay, validated records, and pinned mod directories.
 pub(crate) struct ResolvedWindowMods {
+    pub(crate) source: ModSourceMode,
     pub(crate) overlay: PackOverlay,
     pub(crate) validated: Option<ValidatedPack>,
     pub(crate) pinned_dirs: Vec<PinnedModDir>,

@@ -8,7 +8,8 @@ mod tests;
 
 use std::path::{Path, PathBuf};
 
-use kit_pack::{PackId, PackKind};
+pub use kit_pack::PackId;
+use kit_pack::PackKind;
 use psiv_data::mods::ActivePack;
 use psiv_data::{ModSettings, PackOverlay};
 use psiv_runtime::TitlePhase;
@@ -21,6 +22,9 @@ use crate::settings_store::SettingsStore;
 /// Maximum active mod names listed inline on the title-screen corner badge
 /// before summarizing the rest as `(+N more)`.
 const MAX_INLINE_ACTIVE_MODS: usize = 3;
+
+/// Maximum per-row problem lines displayed before summarizing overflow.
+pub const MAX_ROW_PROBLEMS: usize = 3;
 
 /// Pure view model for the on-screen mod load error screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,6 +62,9 @@ impl ModErrorView {
                 "Mods were loaded via PSIV_MODS. Fix the listed file, unset PSIV_MODS, \
                  or launch with PSIV_MODS=none (or choose Launch Unmodified below)."
                     .to_owned()
+            }
+            ModSourceMode::Unconfigured => {
+                "Launch unmodified below or pass a mod folder to retry.".to_owned()
             }
             ModSourceMode::DisabledByEnv { .. } | ModSourceMode::IgnoredForSession { .. } => {
                 "Launch unmodified below or retry after fixing your mods folder.".to_owned()
@@ -115,7 +122,10 @@ pub fn title_hud_visibility(
         return TitleHudVisibility::default();
     }
     let show_save_notice = save_notice.is_some() && !notice_dismissed;
-    if matches!(source, ModSourceMode::DisabledByEnv { .. }) {
+    if matches!(
+        source,
+        ModSourceMode::Unconfigured | ModSourceMode::DisabledByEnv { .. }
+    ) {
         return TitleHudVisibility {
             show_active_mods_banner: false,
             show_mods_button: false,
@@ -288,6 +298,23 @@ pub struct ModListRow {
     pub can_move_down: bool,
 }
 
+/// Formats one row's primary heading line with slot prefix, name, version,
+/// bracketed pack id, and `[TOTAL CONVERSION]` badge when applicable.
+pub fn format_row_title(row: &ModListRow) -> String {
+    let prefix = row.load_slot.map_or("--".to_owned(), |s| format!("#{s}"));
+    let ver = if row.version.is_empty() {
+        String::new()
+    } else {
+        format!(" v{}", row.version)
+    };
+    let tc = if row.total_conversion {
+        "  [TOTAL CONVERSION]"
+    } else {
+        ""
+    };
+    format!("{prefix}  {}{ver}  [{}]{tc}", row.name, row.id)
+}
+
 /// Complete view model for the in-game Mods panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModListView {
@@ -360,6 +387,19 @@ impl ModListNav {
         let prev = self.selected_index.min(keys.len() - 1);
         let next =
             (prev as isize + delta.signum() as isize).rem_euclid(keys.len() as isize) as usize;
+        self.selected_index = next;
+        self.tracked = Some(keys[next].clone());
+        self.focus_kind = RowFocusKind::Toggle;
+        next != prev
+    }
+
+    /// Moves selection directly to `index` (clamped inside `keys`) when `keys` is non-empty.
+    pub fn select_index(&mut self, index: usize, keys: &[RowKey]) -> bool {
+        if keys.is_empty() {
+            return false;
+        }
+        let prev = self.selected_index.min(keys.len() - 1);
+        let next = index.min(keys.len() - 1);
         self.selected_index = next;
         self.tracked = Some(keys[next].clone());
         self.focus_kind = RowFocusKind::Toggle;

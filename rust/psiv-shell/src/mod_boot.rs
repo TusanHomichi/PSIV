@@ -85,7 +85,8 @@ pub fn boot(
     saved: &ModSettings,
 ) -> Result<ModBoot, Box<ModBootFailure>> {
     let catalog = match &source {
-        ModSourceMode::DisabledByEnv { .. }
+        ModSourceMode::Unconfigured
+        | ModSourceMode::DisabledByEnv { .. }
         | ModSourceMode::IgnoredForSession { .. }
         | ModSourceMode::Directory { .. } => folder,
         ModSourceMode::ExplicitPaths { paths } => {
@@ -99,7 +100,9 @@ pub fn boot(
     let root = catalog.unmodified();
     if matches!(
         source,
-        ModSourceMode::DisabledByEnv { .. } | ModSourceMode::IgnoredForSession { .. }
+        ModSourceMode::Unconfigured
+            | ModSourceMode::DisabledByEnv { .. }
+            | ModSourceMode::IgnoredForSession { .. }
     ) {
         return Ok(unmodified(source, root));
     }

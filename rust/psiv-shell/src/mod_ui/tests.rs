@@ -736,7 +736,93 @@ fn mod_list_nav_restores_focus_and_follows_reordered_mod_rows() {
     assert_eq!(nav.sync_rows(&moved), Some(1));
     assert_eq!(nav.focus_kind(), RowFocusKind::Toggle);
 
+    assert!(nav.select_index(2, &moved));
+    assert_eq!(nav.selected_index(), 2);
+    assert!(!nav.select_index(9, &moved));
+    assert_eq!(nav.selected_index(), 2);
+    assert!(!nav.select_index(0, &[]));
+
     assert_eq!(nav.sync_rows(&[pack("alpha")]), Some(0));
     assert_eq!(nav.sync_rows(&[]), None);
     assert_eq!(nav.selected_index(), 0);
+}
+
+#[test]
+fn unconfigured_source_preserves_vanilla_title_and_renders_read_only_empty_manager() {
+    let (_scratch, _install, base, _mods) = sandbox_with_mods("mod-ui-unconfigured", &[]);
+    let state = ModTitleState {
+        source: ModSourceMode::Unconfigured,
+        base_pack: base,
+        active: Vec::new(),
+        loaded: Vec::new(),
+        discovered_count: 5,
+        save_notice: None,
+        saved: ModSettings::default(),
+        save_dir: None,
+        settings_writable: true,
+    };
+    assert!(!state.needs_title_overlay());
+    for phase in [
+        TitlePhase::PressStart,
+        TitlePhase::Menu,
+        TitlePhase::Slots,
+        TitlePhase::SoundTest,
+    ] {
+        assert_eq!(
+            title_hud_visibility(phase, &[], 5, &state.source, None, false),
+            TitleHudVisibility::default()
+        );
+    }
+
+    let model = ManagerModel::scan(&state);
+    let view = model.view();
+    assert!(view.rows.is_empty());
+    assert!(!view.can_reload && !view.can_suggest && !view.can_rescan);
+    assert!(view.source_summary.contains("No mod folder configured"));
+    assert!(
+        view.read_only_note
+            .as_deref()
+            .is_some_and(|n| n.contains("--mods-dir"))
+    );
+    assert_eq!(model.prevalidate().unwrap(), ModsRequest::Reload);
+}
+
+#[test]
+fn format_row_title_formats_slot_version_id_and_total_conversion_badge() {
+    let active_row = ModListRow {
+        key: RowKey::Pack("alpha".to_owned()),
+        load_slot: Some(1),
+        id: "alpha".to_owned(),
+        name: "Alpha".to_owned(),
+        version: "1.2.0".to_owned(),
+        description: None,
+        total_conversion: false,
+        requires: Vec::new(),
+        problems: Vec::new(),
+        status: ModRowStatus::Active,
+        toggle: Some(false),
+        can_move_up: false,
+        can_move_down: false,
+    };
+    assert_eq!(format_row_title(&active_row), "#1  Alpha v1.2.0  [alpha]");
+
+    let tc_row = ModListRow {
+        key: RowKey::Folder("/mods/broken".to_owned()),
+        load_slot: None,
+        id: "tc-pack".to_owned(),
+        name: "Total Mod".to_owned(),
+        version: String::new(),
+        description: None,
+        total_conversion: true,
+        requires: Vec::new(),
+        problems: Vec::new(),
+        status: ModRowStatus::Disabled,
+        toggle: Some(true),
+        can_move_up: false,
+        can_move_down: false,
+    };
+    assert_eq!(
+        format_row_title(&tc_row),
+        "--  Total Mod  [tc-pack]  [TOTAL CONVERSION]"
+    );
 }

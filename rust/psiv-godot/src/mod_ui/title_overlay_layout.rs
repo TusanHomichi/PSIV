@@ -11,7 +11,9 @@ use godot::classes::{
 use godot::global::HorizontalAlignment;
 use godot::prelude::*;
 
-use psiv_shell::mod_ui::{ModListRow, ModRowStatus, RowFocusKind, RowKey};
+use psiv_shell::mod_ui::{
+    MAX_ROW_PROBLEMS, ModListRow, ModRowStatus, RowFocusKind, RowKey, format_row_title,
+};
 
 use crate::shell_ui::{
     BORDER_FOCUS, BORDER_GLASS, BlurBackdrop, GLASS_SURFACE, OverlayBounds, TEXT_CYAN, TEXT_ERROR,
@@ -267,21 +269,6 @@ pub(super) fn make_row_btn(
     btn
 }
 
-pub(super) fn format_row_title(row: &ModListRow) -> String {
-    let prefix = row.load_slot.map_or("--".to_owned(), |s| format!("#{s}"));
-    let ver = if row.version.is_empty() {
-        String::new()
-    } else {
-        format!(" v{}", row.version)
-    };
-    let tc = if row.total_conversion {
-        "  [TOTAL CONVERSION]"
-    } else {
-        ""
-    };
-    format!("{prefix}  {}{ver}  [{}]{tc}", row.name, row.id)
-}
-
 /// Builds one scaled mod row card inside the Installed Mods modal list.
 pub(super) fn build_mod_row_card(
     row: ModListRow,
@@ -316,7 +303,6 @@ pub(super) fn build_mod_row_card(
         };
         info.add_child(&left_label(desc, scaled_font(13, scale), c));
     }
-    const MAX_ROW_PROBLEMS: usize = 3;
     for problem in row.problems.iter().take(MAX_ROW_PROBLEMS) {
         info.add_child(&left_label(problem, scaled_font(12, scale), TEXT_ERROR));
     }

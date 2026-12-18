@@ -3,6 +3,7 @@
 //! `psiv-bevy-window`.
 
 mod font;
+mod mods;
 mod nav;
 mod options;
 mod pause_drawer;
@@ -12,10 +13,21 @@ mod theme;
 mod widgets;
 
 pub use font::{SHELL_PIXEL_FONT_FAMILY, ShellFont, build_shell_pixel_ttf, supports_char};
+pub use mods::{
+    MODS_ROW_SCROLL_STEP_PX, ModsCloseButton, ModsCloseLabel, ModsFooter, ModsHudBanner,
+    ModsHudBannerLabel, ModsHudBar, ModsHudButton, ModsHudButtonLabel, ModsHudRoot, ModsNoticeCard,
+    ModsNoticeContainer, ModsNoticeDetail, ModsNoticeDismissButton, ModsNoticeDismissLabel,
+    ModsNoticeTitle, ModsOverlayRoot, ModsPanel, ModsProblemText, ModsReadOnlyText,
+    ModsReloadButton, ModsRescanButton, ModsRowCard, ModsRowMoveButton, ModsRowToggleButton,
+    ModsRowsList, ModsRowsScroll, ModsSaveProfileText, ModsSourceSummaryText, ModsState,
+    ModsStatusText, ModsSuggestButton, SHELL_MODS_HUD_Z_INDEX, SHELL_MODS_Z_INDEX,
+};
 pub use nav::{
     PromptAction, ShellNavStack, ShellOverlay, can_open_pause_from_session,
     gamepad_button_prompt_action, prompt_keycap,
 };
+#[cfg(test)]
+pub(crate) use options::StatusTone;
 pub use options::{
     OPTIONS_ROW_SCROLL_STEP_PX, OptionsBindingSlotButton, OptionsBindingSlotLabel,
     OptionsCloseButton, OptionsCloseLabel, OptionsDeadzoneFill, OptionsDeadzoneLabel,

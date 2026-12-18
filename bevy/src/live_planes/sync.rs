@@ -81,7 +81,8 @@ fn sync_live_planes_checked(
     textures: &LivePlaneTextures,
     entities: LivePlaneEntities,
 ) -> Result<(), String> {
-    if state.take_pending_title_teardown() {
+    let reset_planes = state.take_pending_title_teardown() | live.take_needs_full_clear();
+    if reset_planes {
         live.invalidate_all();
         clear_all_plane_images(world, textures);
         hide_all_sprites(world, entities);

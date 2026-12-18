@@ -884,6 +884,7 @@ fn live_settings_edits_propagate_across_subsystems_and_persist_to_fresh_store() 
         &mut app,
         initial.clone(),
         crate::shell::ShellInitialOverlay::None,
+        None,
     );
     app.insert_resource(live_store);
 

@@ -213,6 +213,7 @@ pub struct LivePlanesResource {
     pub(super) surface_origin: (i32, i32),
     pub(super) last_diagnostics: Vec<String>,
     pub(super) last_error: Option<String>,
+    pub(super) needs_full_clear: bool,
 }
 
 impl LivePlanesResource {
@@ -262,6 +263,7 @@ impl LivePlanesResource {
             surface_origin: (0, 0),
             last_diagnostics,
             last_error: None,
+            needs_full_clear: false,
         })
     }
 
@@ -293,6 +295,14 @@ impl LivePlanesResource {
     #[must_use]
     pub fn last_error(&self) -> Option<&str> {
         self.last_error.as_deref()
+    }
+
+    pub(crate) fn mark_for_reload(&mut self) {
+        self.needs_full_clear = true;
+    }
+
+    pub(crate) fn take_needs_full_clear(&mut self) -> bool {
+        std::mem::take(&mut self.needs_full_clear)
     }
 
     fn channels(&self, plane: ContentPlane) -> Option<&[u8; 256]> {
