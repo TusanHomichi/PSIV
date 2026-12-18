@@ -1,0 +1,121 @@
+{
+  "conary": "note v1",
+  "change": "6hvbapypc7cark661jt2hfhtwq",
+  "repo": {
+    "owner": "TusanHomichi",
+    "name": "PSIV"
+  },
+  "pr": 1069,
+  "url": "https://github.com/TusanHomichi/PSIV/pull/1069",
+  "summary": "bevy: apply explicit player settings and controller bindings in the desktop window",
+  "task": "tusanhomichi/psiv#885",
+  "author": {
+    "kind": "person",
+    "login": "TusanHomichi",
+    "id": 41281403,
+    "session": null
+  },
+  "landing": {
+    "revision": "4fcb1504ad2f677fdc07b6b103553c779a77bd4caa4ca721ecf190eaff24f7b7",
+    "before": "61682b7b59afe84247c4bf05de0822b6b1c2f842",
+    "after": "0c4872dfda42c3e261706878cd6a01320d9deeb5",
+    "by": {
+      "kind": "merge",
+      "login": "TusanHomichi",
+      "id": 41281403
+    },
+    "at": 1797522547000
+  },
+  "evidence": [
+    {
+      "kind": "ci",
+      "check": "check / check",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50084251050/job/154412948565"
+    },
+    {
+      "kind": "ci",
+      "check": "check / negative",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50084251050/job/154412869839"
+    },
+    {
+      "kind": "ci",
+      "check": "check / commits",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50084251050/job/154412869569"
+    },
+    {
+      "kind": "ci",
+      "check": "check / lane into main",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50084251050/job/154412869435"
+    },
+    {
+      "kind": "ci",
+      "check": "bevy (windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50084249017/job/154412859288"
+    },
+    {
+      "kind": "ci",
+      "check": "house",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50084249185/job/154412858963"
+    },
+    {
+      "kind": "ci",
+      "check": "bevy (macos-latest)",
+      "result": "error",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50084249017/job/154412858911"
+    },
+    {
+      "kind": "ci",
+      "check": "house/title (#1069)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50084249185"
+    },
+    {
+      "kind": "ci",
+      "check": "house/rust-first (#1069)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50084249185"
+    },
+    {
+      "kind": "ci",
+      "check": "house/timers (#1069)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50084249185"
+    },
+    {
+      "kind": "ci",
+      "check": "house/file-size (#1069)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50084249185"
+    },
+    {
+      "kind": "ci",
+      "check": "house/guide-size (#1069)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50084249185"
+    },
+    {
+      "kind": "ci",
+      "check": "house/model-names (#1069)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50084249185"
+    },
+    {
+      "kind": "ci",
+      "check": "house/branch (#1069)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50084249185"
+    },
+    {
+      "kind": "ci",
+      "check": "house/mention (#1069)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50084249185"
+    }
+  ]
+}

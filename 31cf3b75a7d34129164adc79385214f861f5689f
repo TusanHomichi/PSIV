@@ -1,0 +1,151 @@
+{
+  "conary": "note v1",
+  "change": "5jrz2z71sa8zqn8ndd501w336s",
+  "repo": {
+    "owner": "TusanHomichi",
+    "name": "PSIV"
+  },
+  "pr": 1065,
+  "url": "https://github.com/TusanHomichi/PSIV/pull/1065",
+  "summary": "verify: record the Acid Breath turn and confirm the item reward",
+  "task": "tusanhomichi/psiv#885",
+  "author": {
+    "kind": "person",
+    "login": "TusanHomichi",
+    "id": 41281403,
+    "session": null
+  },
+  "landing": {
+    "revision": "6457528ca92f09a158ab943338d41a02e90f8a7b1b1e9ebad24d188f74df416a",
+    "before": "703b12184423a501dacafdb456f118727656a62b",
+    "after": "31cf3b75a7d34129164adc79385214f861f5689f",
+    "by": {
+      "kind": "merge",
+      "login": "TusanHomichi",
+      "id": 41281403
+    },
+    "at": 1797503408000
+  },
+  "evidence": [
+    {
+      "kind": "ci",
+      "check": "check / check",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50025818804/job/154210677690"
+    },
+    {
+      "kind": "ci",
+      "check": "check / lane into main",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50025818804/job/154210618546"
+    },
+    {
+      "kind": "ci",
+      "check": "check / negative",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50025818804/job/154210617948"
+    },
+    {
+      "kind": "ci",
+      "check": "check / commits",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50025818804/job/154210617154"
+    },
+    {
+      "kind": "ci",
+      "check": "bevy (windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50025819210/job/154210615611"
+    },
+    {
+      "kind": "ci",
+      "check": "bevy (macos-latest)",
+      "result": "error",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50025819210/job/154210614842"
+    },
+    {
+      "kind": "ci",
+      "check": "build (windows, windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50025817986/job/154210612607"
+    },
+    {
+      "kind": "ci",
+      "check": "build (linux, ubuntu-22.04)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50025817986/job/154210612183"
+    },
+    {
+      "kind": "ci",
+      "check": "build (macos, macos-latest)",
+      "result": "error",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50025817986/job/154210611610"
+    },
+    {
+      "kind": "ci",
+      "check": "rust (windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50025818018/job/154210611005"
+    },
+    {
+      "kind": "ci",
+      "check": "house",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50025818021/job/154210610541"
+    },
+    {
+      "kind": "ci",
+      "check": "rust (macos-latest)",
+      "result": "error",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50025818018/job/154210609862"
+    },
+    {
+      "kind": "ci",
+      "check": "house/title (#1065)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50025818021"
+    },
+    {
+      "kind": "ci",
+      "check": "house/rust-first (#1065)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50025818021"
+    },
+    {
+      "kind": "ci",
+      "check": "house/timers (#1065)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50025818021"
+    },
+    {
+      "kind": "ci",
+      "check": "house/file-size (#1065)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50025818021"
+    },
+    {
+      "kind": "ci",
+      "check": "house/guide-size (#1065)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50025818021"
+    },
+    {
+      "kind": "ci",
+      "check": "house/model-names (#1065)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50025818021"
+    },
+    {
+      "kind": "ci",
+      "check": "house/branch (#1065)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50025818021"
+    },
+    {
+      "kind": "ci",
+      "check": "house/mention (#1065)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50025818021"
+    }
+  ]
+}

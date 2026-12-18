@@ -1,0 +1,187 @@
+{
+  "conary": "note v1",
+  "change": "3x1s0ge7pzsgba5ct0m4mbbat0",
+  "repo": {
+    "owner": "TusanHomichi",
+    "name": "PSIV"
+  },
+  "pr": 1079,
+  "url": "https://github.com/TusanHomichi/PSIV/pull/1079",
+  "summary": "bevy: add mods manager overlay, title mod hud, and live reload",
+  "task": "tusanhomichi/psiv#885",
+  "author": {
+    "kind": "person",
+    "login": "TusanHomichi",
+    "id": 41281403,
+    "session": null
+  },
+  "landing": {
+    "revision": "2eb56a77f6c734395bc5fc3bbdd7c0ae59b5e6637c81dbdcb4997496b9823329",
+    "before": "f3fbcc44f9a9e76cf175f7d9a55c4cab01ec8154",
+    "after": "3d7ddf7496c59410a7070d3e67c4c347333eed5f",
+    "by": {
+      "kind": "merge",
+      "login": "TusanHomichi",
+      "id": 41281403
+    },
+    "at": 1797568417000
+  },
+  "evidence": [
+    {
+      "kind": "ci",
+      "check": "check / commits",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220309158/job/154885984714"
+    },
+    {
+      "kind": "ci",
+      "check": "check / lane into main",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220309158/job/154885984360"
+    },
+    {
+      "kind": "ci",
+      "check": "check / leg 3 of 6",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220309158/job/154888168912"
+    },
+    {
+      "kind": "ci",
+      "check": "check / leg 4 of 6",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220309158/job/154888168840"
+    },
+    {
+      "kind": "ci",
+      "check": "check / leg 6 of 6",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220309158/job/154888168725"
+    },
+    {
+      "kind": "ci",
+      "check": "check / plan",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220309158/job/154886052872"
+    },
+    {
+      "kind": "ci",
+      "check": "build (linux, ubuntu-22.04)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220308574/job/154885982077"
+    },
+    {
+      "kind": "ci",
+      "check": "rust (windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220308550/job/154885982060"
+    },
+    {
+      "kind": "ci",
+      "check": "build (macos, macos-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220308574/job/154885982030"
+    },
+    {
+      "kind": "ci",
+      "check": "bevy (windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220308569/job/154885981962"
+    },
+    {
+      "kind": "ci",
+      "check": "build (windows, windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220308574/job/154885981726"
+    },
+    {
+      "kind": "ci",
+      "check": "rust (macos-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220308550/job/154885981682"
+    },
+    {
+      "kind": "ci",
+      "check": "bevy (macos-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220308569/job/154885981608"
+    },
+    {
+      "kind": "ci",
+      "check": "house",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220308746/job/154885981597"
+    },
+    {
+      "kind": "ci",
+      "check": "house/title (#1079)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220308746"
+    },
+    {
+      "kind": "ci",
+      "check": "house/file-size (#1079)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220308746"
+    },
+    {
+      "kind": "ci",
+      "check": "house/branch (#1079)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220308746"
+    },
+    {
+      "kind": "ci",
+      "check": "house/mention (#1079)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220308746"
+    },
+    {
+      "kind": "ci",
+      "check": "check / check",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220309158/job/154897336487"
+    },
+    {
+      "kind": "ci",
+      "check": "package (windows, windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220308574/job/154893895208"
+    },
+    {
+      "kind": "ci",
+      "check": "package (macos, macos-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220308574/job/154893895135"
+    },
+    {
+      "kind": "ci",
+      "check": "package (linux, ubuntu-22.04)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220308574/job/154893895120"
+    },
+    {
+      "kind": "ci",
+      "check": "export",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220308574/job/154893194209"
+    },
+    {
+      "kind": "ci",
+      "check": "check / leg 1 of 6",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220309158/job/154888168879"
+    },
+    {
+      "kind": "ci",
+      "check": "check / leg 2 of 6",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220309158/job/154888168788"
+    },
+    {
+      "kind": "ci",
+      "check": "check / leg 5 of 6",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50220309158/job/154888168755"
+    }
+  ]
+}
