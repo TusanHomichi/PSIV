@@ -15,7 +15,6 @@ use super::rebind::{
     deadzone_threshold, stick_exceeds_deadzone, stick_magnitude,
 };
 use super::rows::{BindingButtonState, OptionsStyleCache, StyleCacheKey};
-use crate::shell_ui::ToastTone;
 use psiv_shell::options_model::OptionsTab;
 
 #[test]
@@ -168,7 +167,7 @@ fn smart_rebind_swaps_moves_clears_secondary_and_evaluates_deadzone() {
         ControllerGlyphs::Xbox,
     );
     assert_eq!(swapped.swapped_with.as_deref(), Some("ui_cancel"));
-    assert!(matches!(swapped.toast, Some((ToastTone::Info, _, _))));
+    assert!(swapped.toast.is_some());
     assert_eq!(
         bindings["ui_accept"].key_in_slot(BindingSlot::Primary),
         Some("escape")

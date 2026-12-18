@@ -107,7 +107,7 @@ fn bounded_windowed_runs_disable_audio_plugin_and_skip_device_install() {
             adapter: AdapterPolicy::Auto,
             max_frames: max_frames.and_then(NonZeroU64::new),
             max_steps: max_steps.and_then(NonZeroU64::new),
-            open_pause_drawer: false,
+            initial_overlay: crate::shell::ShellInitialOverlay::None,
         };
 
     // Unbounded interactive runs enable both AudioPlugin and GilrsPlugin.
@@ -880,7 +880,11 @@ fn live_settings_edits_propagate_across_subsystems_and_persist_to_fresh_store() 
         None,
         initial.clone(),
     );
-    crate::shell::install_shell(&mut app, initial.clone(), false);
+    crate::shell::install_shell(
+        &mut app,
+        initial.clone(),
+        crate::shell::ShellInitialOverlay::None,
+    );
     app.insert_resource(live_store);
 
     app.update();

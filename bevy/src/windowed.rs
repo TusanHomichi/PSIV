@@ -23,7 +23,7 @@
 #[cfg(test)]
 mod mod_tests;
 mod mods;
-mod settings;
+pub(crate) mod settings;
 #[cfg(test)]
 mod tests;
 
@@ -243,8 +243,8 @@ pub struct WindowedConfig {
     pub max_frames: Option<NonZeroU64>,
     /// Optional finite cap on 60 Hz simulation steps before clean exit.
     pub max_steps: Option<NonZeroU64>,
-    /// Start directly with the Pause / System drawer opened for preview/verification.
-    pub open_pause_drawer: bool,
+    /// Start directly with an initial shell overlay opened for preview/verification.
+    pub initial_overlay: crate::shell::ShellInitialOverlay,
 }
 
 impl WindowedConfig {
@@ -274,11 +274,18 @@ impl WindowedConfig {
                 }
             }
         }
-        if self.open_pause_drawer && self.max_steps.is_some() && self.max_frames.is_none() {
-            return Err(
-                "--open-pause-drawer pauses simulation steps; use --max-frames for bounded verification"
-                    .to_owned(),
-            );
+        if self.initial_overlay != crate::shell::ShellInitialOverlay::None
+            && self.max_steps.is_some()
+            && self.max_frames.is_none()
+        {
+            let flag = match self.initial_overlay {
+                crate::shell::ShellInitialOverlay::None => unreachable!(),
+                crate::shell::ShellInitialOverlay::Pause => "--open-pause-drawer",
+                crate::shell::ShellInitialOverlay::Options => "--open-options",
+            };
+            return Err(format!(
+                "{flag} pauses simulation steps; use --max-frames for bounded verification"
+            ));
         }
         Ok(())
     }
@@ -341,6 +348,7 @@ pub struct WindowedOutcome {
     pub exit_reason: Option<WindowedExitReason>,
     pub presented_frames: u64,
     pub shell_drawer_frames: u64,
+    pub shell_options_frames: u64,
     pub sim_steps: u64,
     pub adapter: Option<AdapterReceipt>,
     pub active_mods: Vec<String>,
@@ -396,6 +404,12 @@ impl WindowedRuntimeState {
     fn record_shell_drawer_frame(&self) {
         if let Ok(mut guard) = self.outcome.lock() {
             guard.shell_drawer_frames = guard.shell_drawer_frames.saturating_add(1);
+        }
+    }
+
+    fn record_shell_options_frame(&self) {
+        if let Ok(mut guard) = self.outcome.lock() {
+            guard.shell_options_frames = guard.shell_options_frames.saturating_add(1);
         }
     }
 
@@ -557,12 +571,18 @@ fn finish_windowed_exit(
     app_exit.write(AppExit::Success);
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct LifecycleShellTargets<'w> {
+    shell: Option<ResMut<'w, crate::shell::ShellState>>,
+    options: Option<ResMut<'w, crate::shell::OptionsState>>,
+    settings_state: Option<ResMut<'w, SettingsState>>,
+}
+
 fn windowed_lifecycle_system(
     keys: Res<ButtonInput<KeyCode>>,
     state: Res<PsivSessionResource>,
     live: Res<LivePlanesResource>,
-    mut shell: Option<ResMut<crate::shell::ShellState>>,
-    mut settings_state: Option<ResMut<SettingsState>>,
+    mut shell_targets: LifecycleShellTargets<'_>,
     mut runtime: ResMut<WindowedRuntimeState>,
     mut app_exit: MessageWriter<AppExit>,
 ) {
@@ -585,14 +605,21 @@ fn windowed_lifecycle_system(
     runtime.presented_frames = runtime.presented_frames.saturating_add(1);
     runtime.sync_progress(sim_steps);
 
-    if let Some(shell) = shell.as_deref_mut() {
+    if let Some(options) = shell_targets.options.as_deref_mut()
+        && options.is_visible()
+    {
+        options.record_options_frame();
+        runtime.record_shell_options_frame();
+    }
+
+    if let Some(shell) = shell_targets.shell.as_deref_mut() {
         if shell.pause_drawer_visible() {
             shell.record_drawer_frame();
             runtime.record_shell_drawer_frame();
         }
         if shell.take_pending_quit() {
             finish_windowed_exit(
-                settings_state.as_deref_mut(),
+                shell_targets.settings_state.as_deref_mut(),
                 &mut runtime,
                 WindowedExitReason::ShellQuit,
                 sim_steps,
@@ -604,7 +631,7 @@ fn windowed_lifecycle_system(
 
     if quit_shortcut_pressed(&keys) {
         finish_windowed_exit(
-            settings_state.as_deref_mut(),
+            shell_targets.settings_state.as_deref_mut(),
             &mut runtime,
             WindowedExitReason::QuitShortcut,
             sim_steps,
@@ -618,7 +645,7 @@ fn windowed_lifecycle_system(
         .is_some_and(|limit| runtime.presented_frames >= limit.get())
     {
         finish_windowed_exit(
-            settings_state.as_deref_mut(),
+            shell_targets.settings_state.as_deref_mut(),
             &mut runtime,
             WindowedExitReason::MaxFramesReached,
             sim_steps,
@@ -632,7 +659,7 @@ fn windowed_lifecycle_system(
         .is_some_and(|limit| sim_steps >= limit.get())
     {
         finish_windowed_exit(
-            settings_state.as_deref_mut(),
+            shell_targets.settings_state.as_deref_mut(),
             &mut runtime,
             WindowedExitReason::MaxStepsReached,
             sim_steps,
@@ -796,7 +823,7 @@ fn build_windowed_session(config: &WindowedConfig) -> Result<BuiltWindowedSessio
     })?;
     install_session_schedules(&mut app, DisplayPath::LivePlanes);
     install_window_policies(&mut app, settings_state, config.max_steps);
-    crate::shell::install_shell(&mut app, effective.clone(), config.open_pause_drawer);
+    crate::shell::install_shell(&mut app, effective.clone(), config.initial_overlay);
     if interactive {
         crate::audio::install(&mut app, effective.audio.clone())?;
     } else {

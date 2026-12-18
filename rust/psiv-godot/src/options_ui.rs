@@ -39,6 +39,7 @@ use psiv_shell::options_model::{
     AudioPreviewKind, OptionRow, OptionsTab, RowControl, RowEffect, activate_row,
     audio_preview_for_row, reset_one, reset_tab, rows_for_tab, start_rebind,
 };
+pub(crate) use psiv_shell::options_nav::close_button_label;
 
 pub(crate) use nav::StickAxisState;
 use nav::{HoldRepeater, OptionsNavState, RectLerp};
@@ -47,16 +48,6 @@ use rows::{
     ActionSink, DeadzoneMeter, OptionsChrome, OptionsStyleCache, RowBuildLayout, RowSyncCtx,
     RowUiAction, RowVisual, StyleCacheKey, build_tab_rows, effective_row_scale, sync_rows_in_place,
 };
-
-/// Returns the device-aware Close button label for the active glyph family.
-pub(crate) const fn close_button_label(glyphs: ControllerGlyphs) -> &'static str {
-    match glyphs {
-        ControllerGlyphs::Xbox => "Close [B / Start]",
-        ControllerGlyphs::PlayStation => "Close [Circle]",
-        ControllerGlyphs::Nintendo => "Close [B / +]",
-        ControllerGlyphs::Auto | ControllerGlyphs::Keyboard => "Close [Esc / F1]",
-    }
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DirtyFlags {

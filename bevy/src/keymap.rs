@@ -3,7 +3,10 @@
 
 mod bindings;
 
-pub use bindings::{InputBindings, gamepad_button_from_index, key_codes_from_name};
+pub use bindings::{
+    InputBindings, gamepad_button_from_index, gamepad_button_to_index, key_code_to_name,
+    key_codes_from_name,
+};
 
 use bevy::prelude::{ButtonInput, KeyCode};
 use psiv_runtime::{Button, Pad};

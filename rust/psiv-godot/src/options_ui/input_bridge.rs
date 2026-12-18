@@ -132,7 +132,7 @@ impl OptionsOverlay {
         self.dirty.any = true;
         self.set_status(&outcome.status_text);
         if let Some(toast) = outcome.toast {
-            self.pending_toast = Some(toast);
+            self.pending_toast = Some((ToastTone::Info, toast.title, toast.detail));
         }
         self.queue_chime(UiChime::Confirm, false);
         self.sync_in_place();

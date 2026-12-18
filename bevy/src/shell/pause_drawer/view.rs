@@ -19,8 +19,8 @@ use crate::shell::theme::{
     TEXT_GOLD, TEXT_WHITE, pause_drawer_scale, scaled_border_width, scaled_font, scaled_radius,
 };
 use crate::shell::widgets::{
-    ShellFadeColor, description_box_node, divider_node, menu_row_style, spawn_prompt_footer,
-    text_bundle,
+    FadeTargetItem, ShellFadeColor, apply_subtree_fade, description_box_node, despawn_children,
+    divider_node, menu_row_style, spawn_prompt_footer, text_bundle,
 };
 
 type ScrimQueryItem<'a> = (&'a mut Node, &'a mut BackgroundColor);
@@ -72,12 +72,6 @@ type DescFilter = (
     Without<PauseConfirmButton>,
     Without<PauseRowLabel>,
 );
-type FadeTargetItem<'a> = (
-    &'a ShellFadeColor,
-    Option<&'a mut BackgroundColor>,
-    Option<&'a mut BorderColor>,
-    Option<&'a mut TextColor>,
-);
 
 /// Bundled disjoint UI queries used by [`sync_pause_drawer_system`].
 #[derive(SystemParam)]
@@ -96,14 +90,6 @@ pub(super) struct PauseDrawerUi<'w, 's> {
         (&'static mut ScrollPosition, &'static ComputedNode),
         With<PauseLegendScroll>,
     >,
-}
-
-fn despawn_existing_children(commands: &mut Commands, children: Option<&Children>) {
-    if let Some(children) = children {
-        for child in children.iter() {
-            commands.entity(child).despawn();
-        }
-    }
 }
 
 fn pause_description(shell: &ShellState) -> &str {
@@ -376,10 +362,11 @@ pub(super) fn sync_pause_drawer_system(
 ) {
     shell.transition.tick(time.delta_secs());
     let visible = shell.transition.is_visible();
+    let show_drawer = visible && !shell.options_open();
     let alpha = shell.transition.eased_alpha();
 
     for (mut root_node, mut root_bg) in &mut ui.root_q {
-        root_node.display = if visible {
+        root_node.display = if show_drawer {
             Display::Flex
         } else {
             Display::None
@@ -387,7 +374,7 @@ pub(super) fn sync_pause_drawer_system(
         root_bg.0 = SCRIM_DRAWER.with_alpha(SCRIM_DRAWER.alpha() * alpha);
     }
 
-    if !visible {
+    if !show_drawer {
         return;
     }
 
@@ -417,7 +404,7 @@ pub(super) fn sync_pause_drawer_system(
     if shell.dirty_layout {
         if let Ok((body_entity, mut body_node, body_children)) = ui.body_q.single_mut() {
             body_node.row_gap = Val::Px((10.0 * scale).round());
-            despawn_existing_children(&mut commands, body_children);
+            despawn_children(&mut commands, body_children);
             commands
                 .entity(body_entity)
                 .with_children(|parent| rebuild_pause_body(parent, &shell, &font, scale));
@@ -425,7 +412,7 @@ pub(super) fn sync_pause_drawer_system(
 
         if let Ok((footer_entity, mut footer_node, footer_children)) = ui.footer_q.single_mut() {
             footer_node.padding = UiRect::top(Val::Px((6.0 * scale).round()));
-            despawn_existing_children(&mut commands, footer_children);
+            despawn_children(&mut commands, footer_children);
             let hints = match shell.pause.view {
                 PauseView::Menu => [
                     (PromptAction::Navigate, "Move"),
@@ -480,21 +467,15 @@ pub(super) fn sync_pause_drawer_system(
 
 pub(super) fn sync_pause_fade_system(
     shell: Res<ShellState>,
+    roots_q: Query<Entity, With<PauseDrawerRoot>>,
+    children_q: Query<&Children>,
     mut fade_q: Query<FadeTargetItem<'_>>,
 ) {
-    if !shell.transition.is_visible() {
+    if !shell.pause_drawer_visible() {
         return;
     }
     let alpha = shell.transition.eased_alpha();
-    for (base, bg, border, text) in &mut fade_q {
-        if let (Some(base_bg), Some(mut bg)) = (base.bg, bg) {
-            bg.0 = base_bg.with_alpha(base_bg.alpha() * alpha);
-        }
-        if let (Some(base_border), Some(mut border)) = (base.border, border) {
-            *border = BorderColor::all(base_border.with_alpha(base_border.alpha() * alpha));
-        }
-        if let (Some(base_text), Some(mut text)) = (base.text, text) {
-            text.0 = base_text.with_alpha(base_text.alpha() * alpha);
-        }
+    for root in &roots_q {
+        apply_subtree_fade(root, alpha, &children_q, &mut fade_q);
     }
 }

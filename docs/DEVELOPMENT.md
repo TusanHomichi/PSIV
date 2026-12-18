@@ -159,7 +159,10 @@ Supported options cover graphics (`aspect_mode`, `scaling_mode`,
 gameplay (`battle_rng_mode`/`battle_rng_seed`, `text_speed`,
 `turbo_multiplier`/`always_turbo`, `pause_on_unfocus`), and keyboard/gamepad
 `input` bindings + `deadzone_pct`. `WidescreenField` stays at the 320×224
-native aperture until `LivePlanes` widens.
+native aperture until `LivePlanes` widens. Pressing `F1` (or selecting
+**Options** from the `Esc`/`F10` Pause drawer) opens the four-tab Options
+overlay to edit and persist settings live; `--open-options` opens it
+directly at startup for bounded frame preview checks.
 Pass `--mod <DIR>` (repeatable, all enabled in order) or `--mods-dir <DIR>`
 (ordered and toggled by `--settings`'s `mods.entries`) to compose mod overlays,
 `.script` scenes, `entry_map`/`entry_spawn` overrides, and external audio read-only
