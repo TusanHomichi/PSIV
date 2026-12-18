@@ -284,3 +284,65 @@ fn open_mods_runs_bounded_frames_under_lavapipe() {
     assert_eq!(fs::read(&settings_path).unwrap(), settings_bytes);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+#[ignore = "requires Xvfb/display server and software Vulkan (lavapipe) ICD"]
+fn crt_pillarbox_and_ui_scale_run_cleanly_under_lavapipe() {
+    let pack = default_sandbox_pack();
+    let initial_pack_hash = hash_directory_tree(&pack).unwrap();
+    let root = unique_temp("xvfb-crt-pillarbox");
+    fs::create_dir_all(&root).unwrap();
+    let settings_path = root.join("settings.json");
+    let settings_bytes = serde_json::to_vec_pretty(&serde_json::json!({
+        "format_version": 3,
+        "mods": { "root": null, "entries": [] },
+        "game": {
+            "graphics": {
+                "aspect_mode": "retail4x3",
+                "scaling_mode": "fit",
+                "shader": "crt_classic",
+                "pillarbox_style": "algo_starfield",
+                "scanline_strength_pct": 40,
+                "curvature_pct": 18,
+                "vignette_pct": 20,
+                "ui_scale_pct": 125
+            }
+        }
+    }))
+    .unwrap();
+    fs::write(&settings_path, &settings_bytes).unwrap();
+    let scratch = root.join("scratch");
+
+    let output = Command::new(bin())
+        .arg("--pack")
+        .arg(&pack)
+        .arg("--settings")
+        .arg(&settings_path)
+        .arg("--scratch")
+        .arg(&scratch)
+        .args(["--open-options", "--software-vulkan", "--max-frames", "6"])
+        .output()
+        .expect("spawn psiv-bevy-window with crt_classic and algo_starfield");
+    assert!(
+        output.status.success(),
+        "psiv-bevy-window crt/pillarbox run failed (status={}):\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let receipt = stdout
+        .lines()
+        .find(|line| line.starts_with("windowed-exit "))
+        .expect("window exit receipt");
+    assert!(receipt.contains("reason=max-frames"), "{receipt}");
+    assert!(receipt.contains(" frames=6 "), "{receipt}");
+    assert!(receipt.contains(" backend=Vulkan "), "{receipt}");
+    assert!(receipt.contains(" device_type=Cpu "), "{receipt}");
+    assert!(receipt.contains(" shell_options_frames=6 "), "{receipt}");
+
+    assert_eq!(hash_directory_tree(&pack).unwrap(), initial_pack_hash);
+    assert_eq!(fs::read(&settings_path).unwrap(), settings_bytes);
+    fs::remove_dir_all(&root).unwrap();
+}

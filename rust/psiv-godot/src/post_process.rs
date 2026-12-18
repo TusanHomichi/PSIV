@@ -9,9 +9,8 @@ use godot::classes::control::MouseFilter;
 use godot::classes::{CanvasLayer, ColorRect, ICanvasLayer, Material, Shader, ShaderMaterial};
 use godot::prelude::*;
 use psiv_data::{GraphicsSettings, ShaderPreset};
-
-use crate::pillarbox::PillarboxMargins;
 use psiv_frame::viewport::{BASE_HEIGHT, BASE_WIDTH};
+use psiv_shell::presentation as shared;
 
 const SHADER_SHARP_BILINEAR: &str = r#"shader_type canvas_item;
 uniform sampler2D screen_tex : hint_screen_texture, filter_nearest;
@@ -140,6 +139,7 @@ void fragment() {
 /// pillarbox margins.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PlayfieldShaderRect {
+    shared: shared::PlayfieldShaderRect,
     pub(crate) rect: Rect2,
     pub(crate) uv_min: Vector2,
     pub(crate) uv_max: Vector2,
@@ -152,35 +152,31 @@ impl PlayfieldShaderRect {
         playfield_size: Vector2,
         logical_size: Vector2,
     ) -> Self {
-        let vw = viewport_size.x.max(1.0);
-        let vh = viewport_size.y.max(1.0);
-        let margins = PillarboxMargins::compute(viewport_size, playfield_size);
-        let rect = margins.playfield;
-        let uv_min = Vector2::new(
-            (rect.position.x / vw).clamp(0.0, 1.0),
-            (rect.position.y / vh).clamp(0.0, 1.0),
-        );
-        let uv_max = Vector2::new(
-            ((rect.position.x + rect.size.x) / vw).clamp(uv_min.x, 1.0),
-            ((rect.position.y + rect.size.y) / vh).clamp(uv_min.y, 1.0),
+        let s = shared::PlayfieldShaderRect::compute(
+            viewport_size.x,
+            viewport_size.y,
+            playfield_size.x,
+            playfield_size.y,
+            logical_size.x,
+            logical_size.y,
         );
         Self {
-            rect,
-            uv_min,
-            uv_max,
-            logical_size: Vector2::new(logical_size.x.max(1.0), logical_size.y.max(1.0)),
+            shared: s,
+            rect: Rect2::new(
+                Vector2::new(s.rect.x, s.rect.y),
+                Vector2::new(s.rect.w, s.rect.h),
+            ),
+            uv_min: Vector2::new(s.uv_min[0], s.uv_min[1]),
+            uv_max: Vector2::new(s.uv_max[0], s.uv_max[1]),
+            logical_size: Vector2::new(s.logical_size[0], s.logical_size[1]),
         }
     }
 
     /// Maps a playfield-local `UV` in `[0, 1]^2` into full-viewport `screen_tex` UV space.
     #[cfg(test)]
     pub(crate) fn map_uv(self, local_uv: Vector2) -> Vector2 {
-        let u = local_uv.x.clamp(0.0, 1.0);
-        let v = local_uv.y.clamp(0.0, 1.0);
-        Vector2::new(
-            self.uv_min.x + (self.uv_max.x - self.uv_min.x) * u,
-            self.uv_min.y + (self.uv_max.y - self.uv_min.y) * v,
-        )
+        let mapped = self.shared.map_uv(local_uv.x, local_uv.y);
+        Vector2::new(mapped[0], mapped[1])
     }
 }
 

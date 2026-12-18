@@ -14,6 +14,7 @@ use godot::classes::{
 };
 use godot::prelude::*;
 use psiv_data::PillarboxStyle;
+use psiv_shell::presentation as shared;
 
 use crate::shell_ui::{BORDER_GLASS, LAYER_PILLARBOX, build_algo_starfield_texture};
 
@@ -46,19 +47,10 @@ void fragment() {
 }
 "#;
 
-#[cfg(test)]
-const AMBIENT_GLOW_FALLOFF_WEIGHT: f32 = 0.85;
-const MIN_FALLOFF_SPAN: f32 = 0.04;
-
 /// Quantized/bit-exact key tracking inputs to [`PillarboxLayer::sync`] so
 /// unchanged frames exit immediately without redundant Godot property writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PillarboxSyncKey {
-    style: PillarboxStyle,
-    viewport_bits: (u32, u32),
-    playfield_bits: (u32, u32),
-    neutral: bool,
-}
+pub(crate) struct PillarboxSyncKey(shared::PillarboxSyncKey);
 
 impl PillarboxSyncKey {
     pub(crate) fn new(
@@ -67,19 +59,12 @@ impl PillarboxSyncKey {
         playfield_size: Vector2,
         neutral: bool,
     ) -> Self {
-        let bits = |v: f32| {
-            if v == 0.0 {
-                0.0_f32.to_bits()
-            } else {
-                v.to_bits()
-            }
-        };
-        Self {
+        Self(shared::PillarboxSyncKey::new(
             style,
-            viewport_bits: (bits(viewport.x), bits(viewport.y)),
-            playfield_bits: (bits(playfield_size.x), bits(playfield_size.y)),
+            [viewport.x, viewport.y],
+            [playfield_size.x, playfield_size.y],
             neutral,
-        }
+        ))
     }
 }
 
@@ -89,33 +74,32 @@ pub(crate) fn ambient_glow_uv_params(
     viewport: Vector2,
     playfield: Rect2,
 ) -> (Vector2, Vector2, f32) {
-    let vw = viewport.x.max(1.0);
-    let vh = viewport.y.max(1.0);
-    let inset_u = (4.0 / vw).min((playfield.size.x / vw) * 0.2);
-    let inset_v = (4.0 / vh).min((playfield.size.y / vh) * 0.2);
-    let uv_min = Vector2::new(
-        (playfield.position.x / vw + inset_u).clamp(0.001, 0.99),
-        (playfield.position.y / vh + inset_v).clamp(0.001, 0.99),
+    let (uv_min, uv_max, falloff_span) = shared::ambient_glow_uv_params(
+        viewport.x,
+        viewport.y,
+        shared::RectF::new(
+            playfield.position.x,
+            playfield.position.y,
+            playfield.size.x,
+            playfield.size.y,
+        ),
     );
-    let uv_max = Vector2::new(
-        ((playfield.position.x + playfield.size.x) / vw - inset_u).clamp(uv_min.x + 0.002, 0.999),
-        ((playfield.position.y + playfield.size.y) / vh - inset_v).clamp(uv_min.y + 0.002, 0.999),
-    );
-    let max_margin_u =
-        (playfield.position.x / vw).max((vw - (playfield.position.x + playfield.size.x)) / vw);
-    let max_margin_v =
-        (playfield.position.y / vh).max((vh - (playfield.position.y + playfield.size.y)) / vh);
-    let falloff_span = max_margin_u.max(max_margin_v).max(MIN_FALLOFF_SPAN);
-    (uv_min, uv_max, falloff_span)
+    (
+        Vector2::new(uv_min[0], uv_min[1]),
+        Vector2::new(uv_max[0], uv_max[1]),
+        falloff_span,
+    )
 }
 
 /// Pure mirror of the `AmbientGlow` smoothstep distance-falloff blend factor
 /// from playfield border (`dist_uv = 0`) toward the outer margin edge.
 #[cfg(test)]
 pub(crate) fn ambient_glow_falloff_mix(dist_uv: f32, falloff_span: f32, dim_amount: f32) -> f32 {
-    let t = (dist_uv.max(0.0) / falloff_span.max(MIN_FALLOFF_SPAN)).clamp(0.0, 1.0);
-    let smooth = t * t * (3.0 - 2.0 * t);
-    (dim_amount + (1.0 - dim_amount) * smooth * AMBIENT_GLOW_FALLOFF_WEIGHT).clamp(0.0, 1.0)
+    shared::ambient_glow_falloff_mix(dist_uv, falloff_span, dim_amount)
+}
+
+fn to_rect2(r: shared::RectF) -> Rect2 {
+    Rect2::new(Vector2::new(r.x, r.y), Vector2::new(r.w, r.h))
 }
 
 /// Exact outer margin rectangles surrounding the centered game playfield.
@@ -132,21 +116,18 @@ impl PillarboxMargins {
     /// Partitions `viewport \ playfield` into `(left, right, top, bottom)`
     /// rectangles without ever overlapping the active playfield.
     pub(crate) fn compute(viewport: Vector2, playfield_size: Vector2) -> Self {
-        let vw = viewport.x.max(1.0);
-        let vh = viewport.y.max(1.0);
-        let pw = playfield_size.x.clamp(0.0, vw);
-        let ph = playfield_size.y.clamp(0.0, vh);
-        let px = ((vw - pw) * 0.5).floor().max(0.0);
-        let py = ((vh - ph) * 0.5).floor().max(0.0);
-        let pr = (px + pw).min(vw);
-        let pb = (py + ph).min(vh);
-
+        let m = shared::PillarboxMargins::compute(
+            viewport.x,
+            viewport.y,
+            playfield_size.x,
+            playfield_size.y,
+        );
         Self {
-            playfield: Rect2::new(Vector2::new(px, py), Vector2::new(pw, ph)),
-            left: Rect2::new(Vector2::ZERO, Vector2::new(px, vh)),
-            right: Rect2::new(Vector2::new(pr, 0.0), Vector2::new((vw - pr).max(0.0), vh)),
-            top: Rect2::new(Vector2::new(px, 0.0), Vector2::new(pw, py)),
-            bottom: Rect2::new(Vector2::new(px, pb), Vector2::new(pw, (vh - pb).max(0.0))),
+            playfield: to_rect2(m.playfield),
+            left: to_rect2(m.left),
+            right: to_rect2(m.right),
+            top: to_rect2(m.top),
+            bottom: to_rect2(m.bottom),
         }
     }
 
