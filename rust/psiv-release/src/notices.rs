@@ -548,11 +548,19 @@ pub fn crate_licenses(
         return Ok(out);
     }
     let license_id = package.license.as_deref().unwrap_or("");
-    for alternative in spdx_or_alternatives(license_id) {
-        let candidate = kept.join(format!("{alternative}.txt"));
-        if candidate.is_file() {
-            let text = fs::read_to_string(&candidate)?;
-            return Ok(vec![(alternative.to_owned(), text)]);
+    let alternatives = spdx_or_alternatives(license_id);
+    // Prefer self-contained kept licenses (such as Apache-2.0 or BSL-1.0) over
+    // generic MIT fallback when a crate offers an OR alternative.
+    for prefer_non_mit in [true, false] {
+        for &alternative in &alternatives {
+            if prefer_non_mit && alternative == "MIT" {
+                continue;
+            }
+            let candidate = kept.join(format!("{alternative}.txt"));
+            if candidate.is_file() {
+                let text = fs::read_to_string(&candidate)?;
+                return Ok(vec![(alternative.to_owned(), text)]);
+            }
         }
     }
     let label = if license_id.is_empty() {

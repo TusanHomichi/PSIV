@@ -323,7 +323,11 @@ fn a_crate_with_no_file_elects_a_kept_alternative_from_an_spdx_or_expression() {
             "Apache-2.0",
             "Version 2.0, January 2004",
         ),
-        ("MIT OR Apache-2.0", "MIT", "Permission is hereby granted"),
+        (
+            "MIT OR Apache-2.0",
+            "Apache-2.0",
+            "Version 2.0, January 2004",
+        ),
         (
             "(Zlib OR (Apache-2.0 OR MIT))",
             "Apache-2.0",
@@ -335,7 +339,8 @@ fn a_crate_with_no_file_elects_a_kept_alternative_from_an_spdx_or_expression() {
             "Version 2.0, January 2004",
         ),
         ("Apache-2.0/MIT", "Apache-2.0", "Version 2.0, January 2004"),
-        ("MIT/Apache-2.0", "MIT", "Permission is hereby granted"),
+        ("MIT/Apache-2.0", "Apache-2.0", "Version 2.0, January 2004"),
+        ("MIT", "MIT", "Permission is hereby granted"),
         ("BSL-1.0", "BSL-1.0", "Boost Software License - Version 1.0"),
     ]
     .into_iter()
