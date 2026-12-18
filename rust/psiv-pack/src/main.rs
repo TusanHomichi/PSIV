@@ -67,6 +67,10 @@ fn run(args: &[String]) -> Result<ExitCode, PackError> {
         }
     }
     match args {
+        [flag] if flag == "--help" || flag == "-h" => {
+            println!("{USAGE}");
+            Ok(ExitCode::SUCCESS)
+        }
         [cmd, out_dir] if cmd == "sandbox" => {
             psiv_pack::sandbox::build_sandbox_pack(Path::new(out_dir))?;
             println!("generated sandbox pack at {out_dir}");

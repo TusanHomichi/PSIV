@@ -1,0 +1,200 @@
+# Builds and smokes PSIV's Bevy desktop release archives for Linux, Windows
+# and macOS without publishing. This mirrors the Godot release pipeline while
+# Godot remains the shipped client. Actions are pinned to commits.
+name: bevy release
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/bevy-release.yml"
+      - "bevy/**"
+      - "packs/sandbox/**"
+      - "oracle/fixtures/battle_animation_remainder.json"
+      - "rust/psiv-release/**"
+      - "rust/psiv-pack/**"
+      - "rust/psiv-core/**"
+      - "rust/psiv-data/**"
+      - "rust/psiv-frame/**"
+      - "rust/psiv-runtime/**"
+      - "rust/psiv-shell/**"
+      - "rust/psiv-sound/**"
+      - "rust/psiv-campaign/**"
+      - "rust/psiv-testkit/**"
+      - "rust/Cargo.toml"
+      - "rust/Cargo.lock"
+      - "rust-toolchain.toml"
+      - "LICENSE"
+      - "docs/PLAYING.md"
+      - ".gitattributes"
+  workflow_dispatch:
+concurrency:
+  group: bevy-release-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  build:
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Linux runner, for the oldest glibc the binaries need.
+          - {platform: linux, os: ubuntu-22.04}
+          - {platform: windows, os: windows-latest}
+          - {platform: macos, os: macos-latest}
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Linux Bevy build dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev libudev-dev libx11-dev libxcursor-dev libxi-dev \
+            libxrandr-dev libwayland-dev libxkbcommon-dev pkg-config xvfb \
+            mesa-vulkan-drivers
+      - name: Cache Cargo registry, Bevy build and release tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            bevy/target
+            rust/target
+          key: bevy-release-build-${{ matrix.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bevy/Cargo.lock', 'rust/Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Add both macOS targets
+        if: matrix.platform == 'macos'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Build the Bevy host and psiv-pack
+        run: cargo run --locked -q --manifest-path rust/Cargo.toml -p psiv-release -- bevy-build --platform ${{ matrix.platform }} --out build/bevy/build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.platform }}
+          path: build/bevy/build
+          retention-days: 1
+          if-no-files-found: error
+
+  notices:
+    needs: build
+    timeout-minutes: 30
+    runs-on: ubuntu-22.04
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore Cargo registry and release tools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            bevy/target
+            rust/target
+          key: bevy-release-build-linux-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bevy/Cargo.lock', 'rust/Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Write the Bevy third-party notices
+        run: cargo run --locked -q --manifest-path rust/Cargo.toml -p psiv-release -- bevy-notices --out build/bevy/notices
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notices
+          path: build/bevy/notices
+          retention-days: 1
+          if-no-files-found: error
+
+  package:
+    needs: [build, notices]
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: linux, os: ubuntu-22.04}
+          - {platform: windows, os: windows-latest}
+          - {platform: macos, os: macos-latest}
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Linux Bevy runtime dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev libudev-dev libx11-dev libxcursor-dev libxi-dev \
+            libxrandr-dev libwayland-dev libxkbcommon-dev pkg-config xvfb \
+            mesa-vulkan-drivers
+      - name: Restore Cargo registry and release tools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            bevy/target
+            rust/target
+          key: bevy-release-build-${{ matrix.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bevy/Cargo.lock', 'rust/Cargo.lock', 'rust-toolchain.toml') }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-${{ matrix.platform }}
+          path: build/bevy/build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notices
+          path: build/bevy/notices
+      - name: Assemble the Bevy archive
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version=${GITHUB_REF_NAME#v}; else version=dev-${GITHUB_SHA::12}; fi
+          archive=$(cargo run --locked -q --manifest-path rust/Cargo.toml -p psiv-release -- bevy-assemble --platform ${{ matrix.platform }} \
+            --build build/bevy/build --notices build/bevy/notices --version "$version" --out build/bevy/archives)
+          echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
+      - name: Check what it holds
+        run: cargo run --locked -q --manifest-path rust/Cargo.toml -p psiv-release -- bevy-check "$ARCHIVE" --platform ${{ matrix.platform }}
+      - name: Upload Linux debug symbols
+        if: matrix.platform == 'linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: symbols-linux
+          path: |
+            build/bevy/build/*.debug
+            build/bevy/build/build-symbols.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Run the Bevy smoke checks
+        run: |
+          display=headless
+          if [ "${{ matrix.platform }}" = linux ]; then
+            display=xvfb
+            if [ -f /usr/share/vulkan/icd.d/lvp_icd.x86_64.json ]; then
+              export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+              export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+            fi
+          fi
+          cargo run --locked -q --manifest-path rust/Cargo.toml -p psiv-release -- bevy-smoke "$ARCHIVE" --platform ${{ matrix.platform }} \
+            --symbols build/bevy/build --failure-dir build/bevy/smoke-failure --display "$display"
+      - name: Upload smoke failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-failure-${{ matrix.platform }}
+          path: build/bevy/smoke-failure
+          retention-days: 7
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-${{ matrix.platform }}
+          path: ${{ env.ARCHIVE }}
+          retention-days: 7
+          if-no-files-found: error

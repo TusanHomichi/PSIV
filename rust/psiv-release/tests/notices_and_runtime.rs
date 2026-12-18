@@ -247,8 +247,12 @@ fn kit_crates_use_the_pinned_checkouts_license_only() {
     let kept = notices::kept_licenses_dir();
     fs::write(dir.path().join("LICENSE"), "workspace terms").unwrap();
 
-    // A registry crate with the same name must never pick up a parent's license.
-    assert!(notices::crate_licenses(&pkg, &kept).is_err());
+    // A registry crate with the same name must never pick up a parent's license;
+    // it uses the standard kept MIT text instead.
+    let registry = notices::crate_licenses(&pkg, &kept).unwrap();
+    assert_eq!(registry.len(), 1);
+    assert_eq!(registry[0].0, "MIT");
+    assert!(!registry[0].1.contains("workspace terms"));
     pkg.source = Some("git+https://github.com/TusanHomichi/reborn-kit?rev=abc#abc".into());
     assert_eq!(
         notices::crate_licenses(&pkg, &kept).unwrap(),
@@ -258,6 +262,15 @@ fn kit_crates_use_the_pinned_checkouts_license_only() {
     assert_eq!(
         notices::crate_licenses(&pkg, &kept).unwrap(),
         [("LICENSE".to_owned(), "crate terms".to_owned())]
+    );
+
+    // Crate nested under shell/crates finds the enclosing checkout's LICENSE.
+    let shell_crates = dir.path().join("shell/crates");
+    let mut shell_pkg = make_crate_dir(&shell_crates, "kit-audio", "MIT", &[]);
+    shell_pkg.source = pkg.source.clone();
+    assert_eq!(
+        notices::crate_licenses(&shell_pkg, &kept).unwrap(),
+        [("LICENSE".to_owned(), "workspace terms".to_owned())]
     );
 }
 
@@ -277,12 +290,12 @@ fn a_crate_with_no_file_and_no_kept_text_fails() {
     let parent_traversal = ["..", "Apache-2.0"].join("/");
     let existing_sibling_traversal = ["..", "licenses", "Apache-2.0"].join("/");
     for (idx, license) in [
-        "MIT OR BSD-3-Clause",
+        "BSD-2-Clause OR BSD-3-Clause",
         "MIT AND Apache-2.0",
         "MIT AND (BSD-3-Clause OR Apache-2.0)",
         "(MIT OR Apache-2.0) AND BSD-3-Clause",
         "Apache-2.0 WITH LLVM-exception",
-        "MIT OR Apache-2.0 WITH LLVM-exception",
+        "BSD-2-Clause OR Apache-2.0 WITH LLVM-exception",
         "(Apache-2.0",
         "Apache-2.0)",
         "Apache-2.0 OR ",
@@ -304,11 +317,26 @@ fn a_crate_with_no_file_and_no_kept_text_fails() {
 #[test]
 fn a_crate_with_no_file_elects_a_kept_alternative_from_an_spdx_or_expression() {
     let dir = scratch_dir("lic-or-kept");
-    for (idx, license) in [
-        "Zlib OR Apache-2.0 OR MIT",
-        "MIT OR Apache-2.0",
-        "(Zlib OR (Apache-2.0 OR MIT))",
-        "MIT AND BSD-3-Clause OR Apache-2.0",
+    for (idx, (license, expected, needle)) in [
+        (
+            "Zlib OR Apache-2.0 OR MIT",
+            "Apache-2.0",
+            "Version 2.0, January 2004",
+        ),
+        ("MIT OR Apache-2.0", "MIT", "Permission is hereby granted"),
+        (
+            "(Zlib OR (Apache-2.0 OR MIT))",
+            "Apache-2.0",
+            "Version 2.0, January 2004",
+        ),
+        (
+            "MIT AND BSD-3-Clause OR Apache-2.0",
+            "Apache-2.0",
+            "Version 2.0, January 2004",
+        ),
+        ("Apache-2.0/MIT", "Apache-2.0", "Version 2.0, January 2004"),
+        ("MIT/Apache-2.0", "MIT", "Permission is hereby granted"),
+        ("BSL-1.0", "BSL-1.0", "Boost Software License - Version 1.0"),
     ]
     .into_iter()
     .enumerate()
@@ -317,9 +345,8 @@ fn a_crate_with_no_file_elects_a_kept_alternative_from_an_spdx_or_expression() {
         let lics = notices::crate_licenses(&pkg, &notices::kept_licenses_dir())
             .unwrap_or_else(|e| panic!("{license} should resolve: {e}"));
         assert_eq!(lics.len(), 1, "{license}");
-        assert_eq!(lics[0].0, "Apache-2.0", "{license}");
-        assert!(lics[0].1.contains("Apache License"), "{license}");
-        assert!(lics[0].1.contains("Version 2.0, January 2004"), "{license}");
+        assert_eq!(lics[0].0, expected, "{license}");
+        assert!(lics[0].1.contains(needle), "{license}");
     }
 }
 
