@@ -140,9 +140,9 @@ impl LauncherConfig {
     ///
     /// # Errors
     ///
-    /// Returns an error if `window_scale` is out of range, `--sandbox` and
-    /// `--pack`/`--runtime-pack` both request conflicting roots, or `--open-setup`
-    /// is combined with `--max-steps` without `--max-frames`.
+    /// Returns an error if `window_scale` is out of range, `--sandbox` conflicts
+    /// with `--pack`/`--runtime-pack` or `--open-setup`, or `--open-setup` is
+    /// combined with `--max-steps` without `--max-frames`.
     pub fn validate(&self) -> Result<(), String> {
         if let Some(scale) = self.window_scale
             && !(MIN_WINDOW_SCALE..=MAX_WINDOW_SCALE).contains(&scale)
@@ -153,6 +153,9 @@ impl LauncherConfig {
         }
         if self.sandbox && self.pack_override.is_some() {
             return Err("--sandbox conflicts with explicit --pack / --runtime-pack".to_owned());
+        }
+        if self.sandbox && self.open_setup {
+            return Err("--sandbox conflicts with --open-setup".to_owned());
         }
         if self.open_setup && self.max_steps.is_some() && self.max_frames.is_none() {
             return Err(
@@ -288,7 +291,6 @@ pub(crate) enum BootAttempt {
     ModError {
         settings_state: SettingsState,
         paths: Box<ResolvedLauncherPaths>,
-        #[allow(dead_code)]
         failure: Box<ModBootFailure>,
         view: Box<ModErrorView>,
     },
@@ -322,7 +324,11 @@ pub(crate) fn evaluate_boot_attempt(
     let mut effective_override = session_pack_override.map(Path::to_path_buf);
     let initial_paths =
         resolve_launcher_paths(config, effective_override.as_deref(), session_ignore_mods);
-    if config.sandbox && effective_override.is_none() && config.pack_override.is_none() {
+    if config.sandbox
+        && !config.open_setup
+        && effective_override.is_none()
+        && config.pack_override.is_none()
+    {
         match prepare_sandbox_pack(&initial_paths.install) {
             Ok(sandbox_path) => effective_override = Some(sandbox_path),
             Err(err) => {
@@ -405,7 +411,6 @@ pub(crate) fn evaluate_boot_attempt(
         Some(validated),
         Some(save_plan.store),
         true,
-        DisplayPath::LivePlanes,
     )?;
     let effective_settings = settings_state.settings().clone();
     apply_window_settings_to_session(&mut session, &effective_settings);
@@ -573,7 +578,6 @@ pub(crate) fn build_launcher_app_with(
         ..LauncherOutcome::default()
     };
     let mut active_build = None;
-    let mut cli_rom_taken = false;
 
     if let Some(mut ready) = ready_session {
         ready.live_planes.mark_for_reload();
@@ -612,7 +616,6 @@ pub(crate) fn build_launcher_app_with(
         }
         app.world_mut().resource_mut::<ShellState>().open_setup();
         if let Some(rom) = config.cli_rom.clone() {
-            cli_rom_taken = true;
             println!(
                 "pack setup: building {} in-process from {}",
                 paths.pack_paths.rebuild.display(),
@@ -644,7 +647,6 @@ pub(crate) fn build_launcher_app_with(
         initial_mode,
         override_pack,
         false,
-        cli_rom_taken,
         active_build,
         Arc::clone(&outcome),
     );
@@ -701,7 +703,7 @@ pub fn run_launcher(config: LauncherConfig) -> Result<LauncherOutcome, String> {
         return Err("launcher exited with non-zero Bevy AppExit".to_owned());
     }
     if let Some(mut settings) = app.world_mut().get_resource_mut::<SettingsState>() {
-        crate::windowed::flush_settings_on_exit(&mut settings);
+        crate::windowed::flush_settings_on_exit("psiv-bevy", &mut settings);
     }
     if final_outcome.exit_reason.is_none() {
         final_outcome.exit_reason = Some(WindowedExitReason::Closed);

@@ -30,7 +30,7 @@ struct Cli {
     runtime_pack: Option<PathBuf>,
 
     /// Prepare and launch the MIT zero-ROM starter pack.
-    #[arg(long, conflicts_with_all = ["pack", "runtime_pack"])]
+    #[arg(long, conflicts_with_all = ["pack", "runtime_pack", "open_setup"])]
     sandbox: bool,
 
     /// Portable data root overriding PSIV_DATA_DIR and OS per-user folders.
@@ -67,7 +67,7 @@ struct Cli {
     max_steps: Option<NonZeroU64>,
 
     /// Force the first-run PackSetup overlay open on startup.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "sandbox")]
     open_setup: bool,
 }
 

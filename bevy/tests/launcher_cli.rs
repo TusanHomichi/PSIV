@@ -65,6 +65,7 @@ fn launcher_cli_help_and_invalid_flag_guards() {
         &["--sandbox", "--pack", "/tmp/p"][..],
         &["--sandbox", "--runtime-pack", "/tmp/p"][..],
         &["--pack", "/tmp/a", "--runtime-pack", "/tmp/b"][..],
+        &["--sandbox", "--open-setup"][..],
         &["--open-setup", "--max-steps", "1"][..],
     ] {
         let out = Command::new(bin()).args(bad).output().unwrap();

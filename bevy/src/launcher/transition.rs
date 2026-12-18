@@ -39,8 +39,6 @@ pub(crate) struct LauncherHost {
     session_sandbox: bool,
     session_pack_override: Option<PathBuf>,
     session_ignore_mods: bool,
-    #[allow(dead_code)]
-    cli_rom_taken: bool,
     active_build: Option<InProcessBuild>,
     pending_drops: Vec<PathBuf>,
     outcome: Arc<Mutex<LauncherOutcome>>,
@@ -58,7 +56,6 @@ impl LauncherHost {
         mode: LauncherMode,
         session_pack_override: Option<PathBuf>,
         session_ignore_mods: bool,
-        cli_rom_taken: bool,
         active_build: Option<InProcessBuild>,
         outcome: Arc<Mutex<LauncherOutcome>>,
     ) -> Self {
@@ -72,7 +69,6 @@ impl LauncherHost {
             session_sandbox,
             session_pack_override,
             session_ignore_mods,
-            cli_rom_taken,
             active_build,
             pending_drops: Vec::new(),
             outcome,
@@ -226,13 +222,23 @@ fn poll_active_build(world: &mut World) {
         let mut cfg = world.resource::<LauncherHost>().config.clone();
         cfg.open_setup = false;
         cfg.sandbox = false;
-        let (override_pack, ignore_mods) = {
-            let mut host = world.resource_mut::<LauncherHost>();
-            host.session_sandbox = false;
-            (host.session_pack_override.clone(), host.session_ignore_mods)
-        };
-        match evaluate_boot_attempt(&cfg, override_pack.as_deref(), ignore_mods, None) {
-            Ok(attempt) => apply_boot_attempt(world, attempt),
+        let ignore_mods = world.resource::<LauncherHost>().session_ignore_mods;
+        match evaluate_boot_attempt(&cfg, None, ignore_mods, None) {
+            Ok(attempt) => {
+                {
+                    let mut host = world.resource_mut::<LauncherHost>();
+                    host.session_pack_override = None;
+                    host.session_sandbox = false;
+                    host.config.sandbox = false;
+                    if matches!(
+                        attempt,
+                        BootAttempt::Ready { .. } | BootAttempt::ModError { .. }
+                    ) {
+                        host.config.open_setup = false;
+                    }
+                }
+                apply_boot_attempt(world, attempt);
+            }
             Err(err) => world
                 .resource_mut::<SetupState>()
                 .set_status(format!("Failed to load built pack: {err}")),
@@ -305,10 +311,14 @@ fn handle_setup_action(world: &mut World, action: SetupAction) {
                     let ignore_mods = world.resource::<LauncherHost>().session_ignore_mods;
                     match evaluate_boot_attempt(&cfg, Some(&sandbox_path), ignore_mods, None) {
                         Ok(attempt) => {
-                            {
+                            if matches!(
+                                attempt,
+                                BootAttempt::Ready { .. } | BootAttempt::ModError { .. }
+                            ) {
                                 let mut host = world.resource_mut::<LauncherHost>();
                                 host.session_pack_override = Some(sandbox_path);
                                 host.session_sandbox = true;
+                                host.config.open_setup = false;
                             }
                             apply_boot_attempt(world, attempt);
                         }
@@ -325,11 +335,15 @@ fn handle_setup_action(world: &mut World, action: SetupAction) {
         SetupAction::CancelBuild => {
             if let Some(build) = world.resource::<LauncherHost>().active_build.as_ref() {
                 build.cancel();
+                let (_, _, _, lines) = build.snapshot();
+                let prog = build_progress(&lines);
                 let secs = build.started().elapsed().as_secs();
-                let status = format_build_status(build.rom(), true, None, secs);
-                world
-                    .resource_mut::<SetupState>()
-                    .set_build_progress(true, None, status);
+                let status = format_build_status(build.rom(), true, prog, secs);
+                world.resource_mut::<SetupState>().set_build_progress(
+                    true,
+                    prog.map(|_| progress_percent(prog)),
+                    status,
+                );
             }
         }
         SetupAction::ApplySuggestedOrder | SetupAction::DisableModAndRetry => {
@@ -472,7 +486,11 @@ fn apply_boot_attempt(world: &mut World, attempt: BootAttempt) {
             *world.resource_mut::<SettingsState>() = settings_state;
             world.resource_mut::<SetupState>().show_mod_error(*view);
             world.resource_mut::<ShellState>().open_setup();
-            world.resource_mut::<LauncherHost>().mode = LauncherMode::ModError;
+            {
+                let mut host = world.resource_mut::<LauncherHost>();
+                host.mode = LauncherMode::ModError;
+                host.config.open_setup = false;
+            }
             if let Ok(mut guard) = outcome_arc.lock() {
                 guard.mode = Some(LauncherMode::ModError);
                 guard.active_pack = Some(paths.pack_paths.read);
@@ -574,7 +592,7 @@ fn verify_launcher_adapter_system(world: &mut World) {
 
 fn finish_launcher_exit(world: &mut World, reason: WindowedExitReason, sim_steps: u64) {
     if let Some(mut settings) = world.get_resource_mut::<SettingsState>() {
-        flush_settings_on_exit(&mut settings);
+        flush_settings_on_exit("psiv-bevy", &mut settings);
     }
     let mut host = world.resource_mut::<LauncherHost>();
     if let Ok(mut guard) = host.outcome.lock() {

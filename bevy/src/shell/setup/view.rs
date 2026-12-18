@@ -69,6 +69,7 @@ pub(super) struct SetupSyncUi<'w, 's> {
         's,
         (
             &'static SetupActionButton,
+            &'static mut Node,
             &'static mut BackgroundColor,
             &'static mut BorderColor,
         ),
@@ -417,9 +418,11 @@ pub(super) fn sync_setup_ui_system(
     if setup.dirty_focus {
         setup.dirty_focus = false;
         let selected = setup.selected;
-        for (btn, mut bg, mut border) in &mut ui.btn_q {
+        let scale = ui_scale_factor(viewport.y, setup.ui_scale_pct);
+        for (btn, mut btn_node, mut bg, mut border) in &mut ui.btn_q {
             let focused = btn.0 == selected;
-            let (_, next_bg, next_border, _) = menu_row_style(focused, 1.0);
+            let (next_node, next_bg, next_border, _) = menu_row_style(focused, scale);
+            btn_node.border = next_node.border;
             *bg = next_bg;
             *border = next_border;
         }

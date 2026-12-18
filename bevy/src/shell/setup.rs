@@ -188,7 +188,7 @@ impl SetupState {
         let structural_change = !*building || *prev_cancelling != cancelling;
         *building = true;
         *prev_cancelling = cancelling;
-        *progress_pct = Some(pct.unwrap_or(5.0).clamp(0.0, 100.0));
+        *progress_pct = Some(pct.or(*progress_pct).unwrap_or(5.0).clamp(0.0, 100.0));
         *status = status_text;
         if structural_change {
             self.selected = 0;

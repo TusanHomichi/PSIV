@@ -6,9 +6,7 @@ use psiv_frame::presenter::PresentationState;
 use psiv_frame::software::{RenderCaches, RenderOptions, Renderer};
 use psiv_runtime::{SaveStore, Session};
 
-use super::{
-    BootConfig, DisplayPath, HostBattleAssets, PsivSessionResource, collect_effects_error,
-};
+use super::{BootConfig, HostBattleAssets, PsivSessionResource, collect_effects_error};
 use crate::isolation::IsolatedPaths;
 
 struct SessionBootParams<'a> {
@@ -63,7 +61,6 @@ impl PsivSessionResource {
         validated: Option<ValidatedPack>,
         save_store: Option<SaveStore>,
         start_at_title: bool,
-        _display_path: DisplayPath,
     ) -> Result<Self, String> {
         Self::load_shared(SessionBootParams {
             pack,

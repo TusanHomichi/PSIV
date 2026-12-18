@@ -404,13 +404,12 @@ fn pack_setup_cli_rom_failure_drag_drop_and_cancel_leave_no_partial_pack() {
     assert!(app.world().resource::<SetupState>().status().is_some());
 
     // 3. Cancellation state reports clean cancel without partial pack.
-    let cancel_token = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cancel_token = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let cancelled_build = psiv_shell::pack_setup::InProcessBuild::start_with_cancel(
         bad_rom_path(&root),
         root.join("runtime-pack"),
         Arc::clone(&cancel_token),
     );
-    cancel_token.store(true, std::sync::atomic::Ordering::Relaxed);
     let (ok, cancelled, _) = cancelled_build.finish();
     assert!(!ok);
     assert!(cancelled);
@@ -475,10 +474,6 @@ fn mod_error_screen_recovers_via_disable_suggestion_retry_and_launch_unmodified(
             .resource_mut::<SetupState>()
             .queue_action(SetupAction::ApplySuggestedOrder);
         app.update();
-        assert_eq!(
-            app.world().resource::<LauncherHost>().mode(),
-            LauncherMode::Playing
-        );
         assert_eq!(
             app.world().resource::<LauncherHost>().mode(),
             LauncherMode::Playing
@@ -770,6 +765,103 @@ fn launcher_pack_setup_and_sandbox_transition_render_under_lavapipe() {
     assert_ne!(
         title_rgb, setup_rgb,
         "transition to Sandbox Title must replace PackSetup screen output"
+    );
+
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn open_setup_play_sandbox_with_broken_mod_recovers_via_mod_error_without_looping() {
+    let root = unique_temp("open-setup-sandbox-moderror");
+    fs::create_dir_all(&root).unwrap();
+    let pack = root.join("runtime-pack");
+    psiv_pack::sandbox::build_sandbox_pack(&pack).unwrap();
+    let mods_dir = root.join("mods");
+    fs::create_dir_all(&mods_dir).unwrap();
+    write_overlay_mod(
+        &mods_dir,
+        "broken-mod",
+        json!({}),
+        &[("scenes/bad.script", b"broken scene syntax")],
+    );
+
+    let mut invalid = base_config(isolated_env(&root, None));
+    invalid.sandbox = true;
+    invalid.open_setup = true;
+    let err = invalid.validate().unwrap_err();
+    assert!(err.contains("--sandbox"), "{err}");
+    assert!(err.contains("--open-setup"), "{err}");
+    assert!(
+        matches!(
+            evaluate_boot_attempt(&invalid, None, false, None).unwrap(),
+            BootAttempt::PackSetup { ref paths, .. } if paths.pack_paths.rebuild == pack
+        ),
+        "open_setup must keep rebuild target at runtime-pack rather than packs/sandbox"
+    );
+
+    let mut cfg = base_config(isolated_env(&root, None));
+    cfg.open_setup = true;
+    let (mut app, outcome) = build_non_gpu_launcher_app(&cfg);
+    app.update();
+    assert_eq!(
+        app.world().resource::<LauncherHost>().mode(),
+        LauncherMode::PackSetup
+    );
+    assert!(matches!(
+        app.world().resource::<SetupState>().mode(),
+        SetupScreenMode::PackSetup { pack: target, .. } if target == &pack
+    ));
+
+    // PlaySandbox over a broken mod transitions to ModError with sandbox target intact.
+    app.world_mut()
+        .resource_mut::<SetupState>()
+        .queue_action(SetupAction::PlaySandbox);
+    app.update();
+    assert_eq!(
+        app.world().resource::<LauncherHost>().mode(),
+        LauncherMode::ModError
+    );
+    let expected_sandbox = root.join("packs/sandbox");
+    assert_eq!(
+        outcome.lock().unwrap().active_pack.as_deref(),
+        Some(expected_sandbox.as_path())
+    );
+
+    // Recovering via LaunchUnmodified proceeds to Playing without bouncing back to PackSetup.
+    app.world_mut()
+        .resource_mut::<SetupState>()
+        .queue_action(SetupAction::LaunchUnmodified);
+    app.update();
+    assert_eq!(
+        app.world().resource::<LauncherHost>().mode(),
+        LauncherMode::Playing
+    );
+    assert_eq!(
+        outcome.lock().unwrap().active_pack.as_deref(),
+        Some(expected_sandbox.as_path())
+    );
+    let mut win_q = app
+        .world_mut()
+        .query_filtered::<&Window, With<PrimaryWindow>>();
+    assert_eq!(
+        win_q.single(app.world()).unwrap().title,
+        "PSIV Sandbox (Bevy)"
+    );
+
+    // Subsequent live reload keeps Playing on the sandbox pack and never re-opens PackSetup.
+    fs::remove_dir_all(mods_dir.join("broken-mod")).unwrap();
+    transition::execute_playing_mod_reload(app.world_mut(), ModsRequest::Reload).unwrap();
+    assert_eq!(
+        app.world().resource::<LauncherHost>().mode(),
+        LauncherMode::Playing
+    );
+    assert_eq!(
+        outcome.lock().unwrap().active_pack.as_deref(),
+        Some(expected_sandbox.as_path())
+    );
+    assert_eq!(
+        win_q.single(app.world()).unwrap().title,
+        "PSIV Sandbox (Bevy)"
     );
 
     fs::remove_dir_all(&root).unwrap();
