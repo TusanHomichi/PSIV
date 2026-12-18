@@ -43,7 +43,9 @@ pub const STATIC_CHECK_KEYS: [&str; 3] = ["checks", "fmt", "clippy"];
 /// The inventory key for certification, run in `full` only.
 pub const CERTIFY_KEY: &str = "certify";
 /// The full-gate certify command (#269: a pair drifted for three days because
-/// no merge ran certify).
+/// no merge ran certify). `certify` defaults to the Bevy capture backend;
+/// `PSIV_GODOT_SLOTS=4` still sizes the capture-worker slot budget because the
+/// lock class remains named `godot`.
 pub const CERTIFY_COMMAND: &str =
     "PSIV_GODOT_SLOTS=4 nix develop --command python3 tools/certify.py --jobs 4";
 

@@ -240,8 +240,11 @@ leave the native eight frames early. The
 those routine boundaries rather than charging all eight to Nemesis.
 
 Run every pair with `python3 tools/certify.py`. The launcher runs
-`psiv-native-verify certify`, which rebuilds the debug extension and writes
-a receipt under `build/certify/`. The [certification plan](../../rust/psiv-native-verify/src/certification/plan.rs)
+`psiv-native-verify certify`, which defaults to the Bevy live-planes capture
+host (`psiv-bevy-capture`) over software Vulkan, rebuilds that host when needed,
+and writes a receipt under
+`build/certify/`. Explicit `--backend godot` keeps the legacy Godot/Xvfb
+capture available until Slice 12 retires it. The [certification plan](../../rust/psiv-native-verify/src/certification/plan.rs)
 pins each pair's clone tick and oracle-frame hash. The [certification recipes](../../rust/psiv-native-verify/src/certification/recipes.rs)
 specify the tapes and patches for missing oracle frames. For example, `oracle/frames/opening/frame_4000.png` and `frame_5200.png` come
 from `oracle/tapes/27_opening_scene_presentation.tape` (`--dump-frames
@@ -285,21 +288,28 @@ recipe rebuilds both.
 
 ### Capture doctrine
 
-`psiv-native-verify certify` starts one X server per Godot worker, `Xvfb -displayfd <fd> -screen
-0 640x480x24 -nolisten tcp`, and runs each launch as `DISPLAY=:<n>
+`psiv-native-verify certify` defaults to the headless Bevy live-planes host
+under software Vulkan (Lavapipe), reading back the settled `320x224` plane per
+scheduled tick without a window, Godot, or Xvfb. `--backend bevy` remains
+accepted explicitly; `--backend godot` selects the legacy backend, which
+starts one X server per Godot worker, `Xvfb -displayfd <fd> -screen 0
+640x480x24 -nolisten tcp`, and runs each launch as `DISPLAY=:<n>
 LIBGL_ALWAYS_SOFTWARE=1 … --display-driver x11 --rendering-method
 gl_compatibility --rendering-driver opengl3 --audio-driver Dummy --fixed-fps
-60`. Pairs with identical clone environments share one launch: the clone is
-deterministic, so they replay the same run. Each part is load-bearing:
+60` until Slice 12 retires it. Pairs with identical clone environments share
+one launch: the clone is deterministic, so they replay the same run. Each part
+is load-bearing:
 
-- **Xvfb, not the desktop.** A focused window on a real session receives real
-  input, and the typewriter's hold-to-accelerate makes the timeline
-  input-dependent.
-- **Software GL.** Without `LIBGL_ALWAYS_SOFTWARE=1`, Mesa's GPU probe can fail
-  in a background session and Godot falls back to the live desktop.
-- **`--fixed-fps 60`** for any pair whose content animates: without it,
-  Godot's physics catch-up under uneven render pacing makes the captured
-  previous-frame texture reflect a load-dependent tick.
+- **Isolated display/offscreen.** A focused window on a real session receives
+  real input, and the typewriter's hold-to-accelerate makes the timeline
+  input-dependent; the Bevy host runs without a display server, and the
+  legacy Godot path uses Xvfb.
+- **Software rendering.** The Bevy host requires a CPU Vulkan adapter
+  (Lavapipe), and the legacy Godot path needs `LIBGL_ALWAYS_SOFTWARE=1` so
+  Mesa's GPU probe cannot fall back to the live desktop.
+- **Fixed tick pace (`--fixed-fps 60` / host tick loop)** for any pair whose
+  content animates: without it, physics catch-up under uneven render pacing
+  makes a captured frame reflect a load-dependent tick.
 
 A sweep of consecutive ticks is one run: `PSIV_DEBUG_SHOT_LAST=<n>` with
 `PSIV_DEBUG_SHOT_FRAME` saves every tick through n, each to

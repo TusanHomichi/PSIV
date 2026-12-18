@@ -296,6 +296,52 @@ fn stale_helper_builds_under_inherited_eligible_reservations() {
     }
 }
 
+#[test]
+fn exclusive_reservation_ignores_workspace_verifier_and_builds_in_helper_target() {
+    let fixture = Fixture::new("helpers-nested-exclusive-isolated");
+    let workspace = fixture.default_workspace();
+    let workspace_candidate = workspace.join("debug").join(NATIVE);
+    let workspace_log = fixture.logs.join("workspace verifier requests.log");
+    fixture.write_current_identity(&workspace_candidate, &workspace_log);
+
+    // Outside an inherited exclusive reservation, the current workspace binary is accepted.
+    let control = fixture.helpers(&["--check"], &[NATIVE]);
+    assert_mapping(&control, &[(ENV_NATIVE, workspace_candidate.as_path())]);
+    assert_no_cargo(&fixture);
+    assert_identity_requests(&workspace_log, 1);
+
+    // Under an inherited exclusive reservation, --check ignores the workspace binary.
+    let checked = run_helpers_under_lock(&fixture, "exclusive", None, &["--check"], &[NATIVE]);
+    assert_refused(&checked, "workspace candidate under exclusive lock");
+    assert_no_cargo(&fixture);
+    assert_identity_requests(&workspace_log, 1);
+
+    // Building under exclusive writes into rust-helpers and never probes the workspace binary.
+    let helper_target = fixture.helper_target(&workspace);
+    let helper_destination = helper_target.join("debug").join(NATIVE);
+    let built_source = fixture.logs.join("isolated built verifier");
+    let built_log = fixture.logs.join("isolated built verifier requests.log");
+    let response = serde_json::to_string(&fixture.identity).expect("serialize identity");
+    write_identity_script(&built_source, &built_log, &response, 0);
+    fixture.install_cargo(&CargoPlan {
+        installs: vec![Install::overwrite(built_source, helper_destination.clone())],
+        build_report: vec![
+            fixture.artifact_line("psiv-native-verify", NATIVE, &helper_destination),
+            json!({"reason": "build-finished", "success": true}).to_string(),
+        ],
+        ..CargoPlan::default()
+    });
+
+    let built = run_helpers_under_lock(&fixture, "exclusive", None, &[], &[NATIVE]);
+    assert_mapping(&built, &[(ENV_NATIVE, helper_destination.as_path())]);
+    let calls = fixture.cargo_calls();
+    assert_eq!(calls.len(), 1, "expected single build call: {calls:?}");
+    assert_build_call(&calls[0], &fixture, &helper_target, &["psiv-native-verify"]);
+    assert_identity_requests(&workspace_log, 1);
+    assert_identity_requests(&built_log, 1);
+    assert_queue_empty(&fixture.lock);
+}
+
 fn install_refresh(
     fixture: &Fixture,
     destination: &Path,

@@ -684,10 +684,14 @@ fn bevy_env_host_only_applies_when_opt_in_and_multi_group_cancel_preserves_compl
     let fake_host = scratch_dir.join("bin/env-bevy-host");
     write_executable(&fake_host, "#!/bin/sh\nexit 0\n");
 
-    // PSIV_BEVY_HOST alone NEVER switches default Godot backend to Bevy.
+    // Explicit --backend godot keeps the legacy backend and never resolves
+    // PSIV_BEVY_HOST.
+    let godot_receipt = scratch_dir.join("receipt-godot");
     let godot_default = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--no-oracle-regen",
             "--only",
@@ -695,7 +699,7 @@ fn bevy_env_host_only_applies_when_opt_in_and_multi_group_cancel_preserves_compl
             "--root",
             root.to_str().unwrap(),
             "--receipt-dir",
-            receipt.to_str().unwrap(),
+            godot_receipt.to_str().unwrap(),
         ])
         .env_clear()
         .env("PATH", "")
@@ -705,18 +709,16 @@ fn bevy_env_host_only_applies_when_opt_in_and_multi_group_cancel_preserves_compl
         .unwrap();
     assert_eq!(godot_default.status.code(), Some(2));
     assert!(
-        !receipt.join("certify.json").exists(),
-        "setting PSIV_BEVY_HOST without --backend bevy must stay on Godot"
+        !godot_receipt.join("certify.json").exists(),
+        "--backend godot must ignore PSIV_BEVY_HOST and refuse missing Godot"
     );
 
-    // Explicit --backend bevy without --bevy-host resolves PSIV_BEVY_HOST.
+    // Default certify backend resolves PSIV_BEVY_HOST when no --bevy-host is given.
     let lock_file = scratch_dir.join("heavy.lock");
     let mut opt_in_cmd = Command::new(BIN);
     opt_in_cmd
         .args([
             "certify",
-            "--backend",
-            "bevy",
             "--no-build",
             "--no-oracle-regen",
             "--only",

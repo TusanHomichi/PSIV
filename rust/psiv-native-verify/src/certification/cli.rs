@@ -19,9 +19,9 @@ usage: psiv-native-verify certify [OPTIONS]
 Run the certified presentation pairs: native capture vs GPGX oracle frame.
 
 Options:
-  --backend BACKEND         capture backend: godot (default) or bevy
+  --backend BACKEND         capture backend: bevy (default) or godot
   --bevy-host PATH          prebuilt headless Bevy capture host executable (or PSIV_BEVY_HOST)
-  --no-build                skip `cargo build -p psiv-godot -p psiv-compare -p psiv-native-verify`
+  --no-build                skip building psiv-bevy-capture (or Godot extension/tools with --backend godot)
   --jobs N                  capture workers, one godot slot each (default: min(3, godot slot cap))
   --only NAME [NAME ...]    run only these pairs (repeatable)
   --list                    print the certified pairs and exit
@@ -33,7 +33,7 @@ Options:
   --display :N              use an already-running X11 display instead of Xvfb (repeatable)
   --xvfb-bin PATH           override the Xvfb executable (default: Xvfb)
   --gate-bin PATH           override the psiv-gate lock helper (default: PSIV_GATE_BINARY / linked reservation)
-  --cargo-bin PATH          override the cargo executable used for the default build
+  --cargo-bin PATH          override the cargo executable used for the Godot build (with --backend godot)
   --compare-bin PATH        also check the in-process result with a presentation-rmse binary
   --exit-leaks-bin PATH     also check Godot logs with a psiv-exit-leaks binary
   --root DIR                repository root directory (default: discover from working directory)
@@ -116,7 +116,7 @@ pub struct CertifyArgs {
 impl Default for CertifyArgs {
     fn default() -> Self {
         Self {
-            backend: CaptureBackendKind::Godot,
+            backend: CaptureBackendKind::Bevy,
             bevy_host: None,
             no_build: false,
             jobs: None,
@@ -161,10 +161,8 @@ impl CertifyArgs {
             OsString::from(jobs.to_string()),
             OsString::from(format!("--progress={}", self.progress.as_str())),
         ];
-        if self.backend != CaptureBackendKind::Godot {
-            out.push(OsString::from("--backend"));
-            out.push(OsString::from(self.backend.as_str()));
-        }
+        out.push(OsString::from("--backend"));
+        out.push(OsString::from(self.backend.as_str()));
         if let Some(bevy_host) = &self.bevy_host {
             out.push(OsString::from("--bevy-host"));
             out.push(bevy_host.as_os_str().to_os_string());

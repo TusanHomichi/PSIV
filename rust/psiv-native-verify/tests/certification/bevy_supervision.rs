@@ -164,13 +164,26 @@ fn bevy_cli_admission_uses_psiv_gate_lock_equivalent_to_godot_and_refuses_unheld
         );
     }
 
-    // 2. to_internal_capture_args keeps Godot default exact and forwards Bevy fields.
-    let godot_inner = CertifyArgs::default().to_internal_capture_args(Path::new("/repo"), 2, false);
-    assert!(
-        !godot_inner
-            .iter()
-            .any(|arg| arg == "--backend" || arg == "--bevy-host")
-    );
+    // 2. to_internal_capture_args forwards the selected backend and Bevy host
+    //    fields; the default inner backend is Bevy.
+    let godot_args = CertifyArgs {
+        backend: CaptureBackendKind::Godot,
+        ..CertifyArgs::default()
+    };
+    let godot_inner: Vec<String> = godot_args
+        .to_internal_capture_args(Path::new("/repo"), 2, false)
+        .into_iter()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    assert!(godot_inner.windows(2).any(|p| p == ["--backend", "godot"]));
+    assert!(!godot_inner.iter().any(|arg| arg == "--bevy-host"));
+    let default_inner: Vec<String> = CertifyArgs::default()
+        .to_internal_capture_args(Path::new("/repo"), 2, false)
+        .into_iter()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    assert!(default_inner.windows(2).any(|p| p == ["--backend", "bevy"]));
+    assert!(!default_inner.iter().any(|arg| arg == "--bevy-host"));
     let bevy_inner: Vec<String> = parsed
         .to_internal_capture_args(Path::new("/repo"), 2, true)
         .into_iter()

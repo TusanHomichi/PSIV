@@ -159,14 +159,35 @@ pub(super) fn cancel_at_marker(
 fn cli_parses_bevy_flags_and_rejects_invalid_combinations() {
     let args = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
 
-    // Default remains Godot.
+    // Bevy is the default certification backend.
     let CertifyAction::Run(default_parsed) = parse_certify_args(&args(&[])).unwrap() else {
         panic!("expected Run");
     };
-    assert_eq!(default_parsed.backend, CaptureBackendKind::Godot);
+    assert_eq!(default_parsed.backend, CaptureBackendKind::Bevy);
     assert_eq!(default_parsed.bevy_host, None);
 
-    // Explicit opt-in Bevy forms.
+    // The legacy Godot backend remains selectable explicitly.
+    let CertifyAction::Run(godot_parsed) =
+        parse_certify_args(&args(&["--backend", "godot"])).unwrap()
+    else {
+        panic!("expected Run");
+    };
+    assert_eq!(godot_parsed.backend, CaptureBackendKind::Godot);
+    assert_eq!(godot_parsed.bevy_host, None);
+
+    // --bevy-host alone uses the default Bevy backend.
+    let CertifyAction::Run(default_host) =
+        parse_certify_args(&args(&["--bevy-host", "/opt/psiv-bevy-host"])).unwrap()
+    else {
+        panic!("expected Run");
+    };
+    assert_eq!(default_host.backend, CaptureBackendKind::Bevy);
+    assert_eq!(
+        default_host.bevy_host,
+        Some(PathBuf::from("/opt/psiv-bevy-host"))
+    );
+
+    // Explicit Bevy forms.
     for argv in [
         &[
             "--backend",
@@ -220,7 +241,6 @@ fn cli_parses_bevy_flags_and_rejects_invalid_combinations() {
             ][..],
             "duplicate",
         ),
-        (&["--bevy-host", "/a"][..], "--backend bevy"),
         (
             &["--backend", "godot", "--bevy-host", "/a"][..],
             "--backend bevy",
@@ -733,5 +753,6 @@ fn bevy_receipt_validator_accepts_valid_and_rejects_every_negative_sentinel() {
     assert!(err.contains("symlink"), "{err}");
 }
 
+mod auto_build;
 mod evidence;
 mod execution;

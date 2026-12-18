@@ -140,6 +140,7 @@ struct Request {
     workspace: PathBuf,
     target: PathBuf,
     check: bool,
+    isolated: bool,
     helpers: Vec<Helper>,
 }
 
@@ -180,11 +181,20 @@ impl Request {
             None => root.join("rust/target"),
         };
         let target = workspace.join("rust-helpers");
+        // Under an exclusive reservation (such as parallel full-gate lanes),
+        // sibling commands like `cargo test --workspace` actively unlink and
+        // replace binaries in `self.workspace` (`rust/target/debug/`). Keep
+        // helper resolution inside `self.target` (`rust-helpers`) so running
+        // verifiers cannot lose `/proc/self/exe` mid-flight.
+        let isolated = env::var_os(crate::reservation::HELD).is_some()
+            && env::var_os(crate::reservation::CLASS).as_deref()
+                == Some(std::ffi::OsStr::new("exclusive"));
         Ok(Self {
             root,
             workspace,
             target,
             check,
+            isolated,
             helpers,
         })
     }
@@ -197,19 +207,23 @@ impl Request {
         let explicit = env::var_os("CARGO_BUILD_TARGET")
             .map(PathBuf::from)
             .filter(|path| path.file_name() == Some(path.as_os_str()) && path != native);
-        [&self.target, &self.workspace]
-            .into_iter()
-            .flat_map(move |base| {
-                let configured = explicit.as_ref().map(|platform| base.join(platform));
-                [configured, Some(base.clone()), Some(base.join(native))]
-                    .into_iter()
-                    .flatten()
-                    .flat_map(|dir| {
-                        ["debug", "release"]
-                            .into_iter()
-                            .map(move |profile| dir.join(profile).join(Helper::Verifier.binary()))
-                    })
-            })
+        [
+            Some(&self.target),
+            (!self.isolated).then_some(&self.workspace),
+        ]
+        .into_iter()
+        .flatten()
+        .flat_map(move |base| {
+            let configured = explicit.as_ref().map(|platform| base.join(platform));
+            [configured, Some(base.clone()), Some(base.join(native))]
+                .into_iter()
+                .flatten()
+                .flat_map(|dir| {
+                    ["debug", "release"]
+                        .into_iter()
+                        .map(move |profile| dir.join(profile).join(Helper::Verifier.binary()))
+                })
+        })
     }
 
     fn lookup(&self) -> Result<(Binaries, Vec<Helper>)> {

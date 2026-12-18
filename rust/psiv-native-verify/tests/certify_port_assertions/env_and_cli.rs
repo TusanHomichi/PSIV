@@ -234,6 +234,8 @@ fn cli_admission_lock_classes_slot_counts_projects_and_prepare_refusal() {
     let out = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--only",
             "title",
             "camp-root",
@@ -293,6 +295,8 @@ fn cli_admission_lock_classes_slot_counts_projects_and_prepare_refusal() {
     let out = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--only",
             "title",
@@ -327,6 +331,8 @@ fn cli_admission_lock_classes_slot_counts_projects_and_prepare_refusal() {
     let out = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--only",
             "retained-window-press",
@@ -367,6 +373,8 @@ fn cli_admission_lock_classes_slot_counts_projects_and_prepare_refusal() {
     let out = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--only",
             "title",
@@ -411,6 +419,8 @@ fn cli_admission_lock_classes_slot_counts_projects_and_prepare_refusal() {
     let out = Command::new(BIN)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--no-build",
             "--only",
             "title",
@@ -722,6 +732,8 @@ fn default_build_relinking_self_binary_still_hands_off_to_locked_capture() {
     let out = Command::new(&copied_bin)
         .args([
             "certify",
+            "--backend",
+            "godot",
             "--only",
             "title",
             "--no-oracle-regen",

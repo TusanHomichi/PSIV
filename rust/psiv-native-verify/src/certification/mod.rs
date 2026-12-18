@@ -38,12 +38,14 @@ pub use admission::{
     resolve_tool, run_pdeathsig_trampoline,
 };
 pub use bevy::{
-    BEVY_BACKEND_NAME, BEVY_HOST_ENV, BEVY_LIVE_PLANES_PATH, BEVY_REQUIRED_ADAPTER_BACKEND,
-    BEVY_REQUIRED_ADAPTER_DEVICE_TYPE, BEVY_STRIPPED_INHERITED_ENV_KEYS, BevyAdapterReceipt,
-    BevyCaptureReceipt, BevyGroupLaunchOutput, BevyGroupProvenance, BevyHostReceipt,
-    BevyLaunchRequest, BevyPairCapture, BevyReceiptProvenance, CaptureBackendKind,
+    BEVY_BACKEND_NAME, BEVY_CAPTURE_BINARY, BEVY_HOST_ENV, BEVY_LIVE_PLANES_PATH,
+    BEVY_REQUIRED_ADAPTER_BACKEND, BEVY_REQUIRED_ADAPTER_DEVICE_TYPE,
+    BEVY_STRIPPED_INHERITED_ENV_KEYS, BEVY_TARGET_DIR_ENV, BevyAdapterReceipt, BevyCaptureReceipt,
+    BevyGroupLaunchOutput, BevyGroupProvenance, BevyHostReceipt, BevyLaunchRequest,
+    BevyPairCapture, BevyReceiptProvenance, CARGO_TARGET_DIR_ENV, CaptureBackendKind,
     ValidatedBevyCapture, ValidatedBevyReceipt, build_bevy_launch_env, capture_bevy_launch_group,
-    capture_bevy_launch_group_cancellable, capture_bevy_launch_group_supervised, resolve_bevy_host,
+    capture_bevy_launch_group_cancellable, capture_bevy_launch_group_supervised,
+    default_bevy_host_path, has_explicit_bevy_host, resolve_bevy_host, resolve_bevy_target_dir,
     resolve_runtime_pack, validate_bevy_host_receipt,
 };
 pub use bevy_execute::{

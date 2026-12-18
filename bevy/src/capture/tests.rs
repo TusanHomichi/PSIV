@@ -3,6 +3,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bevy::input::InputPlugin;
 use bevy::prelude::*;
@@ -23,11 +24,14 @@ use crate::session_host::PsivSessionResource;
 use super::runner::{boot_capture_resource, run_plan_loop};
 use super::{CAPTURE_BACKEND, CAPTURE_PATH, CapturePlan, CaptureReceipt};
 
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
 fn unique_temp(label: &str) -> PathBuf {
+    let sequence = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     fs::canonicalize(std::env::temp_dir())
         .expect("resolve the test machine temporary directory")
         .join(format!(
-            "psiv-bevy-capture-test-{label}-{}-{}",
+            "psiv-bevy-capture-test-{label}-{}-{}-{sequence}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
