@@ -4,8 +4,7 @@
 //! All HUD visuals, focus policies, and screenshot hotkeys stay completely
 //! bypassed when `SettingsStore::is_verification_neutral()` is true.
 
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use godot::classes::control::MouseFilter;
@@ -16,6 +15,9 @@ use godot::classes::{
 use godot::global::HorizontalAlignment;
 use godot::obj::Singleton;
 use godot::prelude::*;
+use psiv_shell::shell_hud::{
+    FpsTracker, SCREENSHOT_DIR_ENV, reserve_screenshot_path, resolve_screenshot_dir,
+};
 
 use crate::Field;
 use crate::shell_ui::{
@@ -24,132 +26,9 @@ use crate::shell_ui::{
     styled_label_aligned, ui_scale_factor,
 };
 
-const SCREENSHOT_DIR_ENV: &str = "PSIV_SCREENSHOT_DIR";
-
-/// Rising-edge detector for held raw keys/buttons outside Godot `InputMap`.
-pub(crate) fn take_trigger_down(down: bool, was_down: &mut bool) -> bool {
-    let edge = down && !*was_down;
-    *was_down = down;
-    edge
-}
-
-/// Returns whether simulation steps should pause while the window is unfocused.
-pub(crate) const fn should_pause_for_unfocus(
-    unfocused: bool,
-    pause_on_unfocus: bool,
-    neutral: bool,
-) -> bool {
-    !neutral && pause_on_unfocus && unfocused
-}
-
-/// Returns whether audio should be muted for user mute or unfocused-window mute.
-pub(crate) const fn effective_audio_muted(
-    user_muted: bool,
-    unfocused: bool,
-    mute_on_unfocus: bool,
-    neutral: bool,
-) -> bool {
-    user_muted || (!neutral && mute_on_unfocus && unfocused)
-}
-
-/// Resolves where `F12` and Pause Menu screenshots are written.
-pub(crate) fn resolve_screenshot_dir(
-    env_override: Option<&OsStr>,
-    user_data_dir: &Path,
-) -> PathBuf {
-    if let Some(dir) = env_override.filter(|v| !v.is_empty()) {
-        return PathBuf::from(dir);
-    }
-    user_data_dir.join("screenshots")
-}
-
-/// Formats a collision-free screenshot PNG filename.
-pub(crate) fn format_screenshot_filename(unix_secs: u64, seq: u32) -> String {
-    format!("psiv-{unix_secs}-{seq:02}.png")
-}
-
-/// Reserves an unused screenshot filename under `dir` with atomic exclusive
-/// creation (`create_new`), advancing `seq` past existing files so an earlier
-/// screenshot is never overwritten (even across restarts within the same second).
-pub(crate) fn reserve_screenshot_path(
-    dir: &Path,
-    unix_secs: u64,
-    seq: &mut u32,
-) -> std::io::Result<(String, PathBuf)> {
-    const MAX_ATTEMPTS: u32 = 10_000;
-    for _ in 0..MAX_ATTEMPTS {
-        *seq = seq.wrapping_add(1);
-        let filename = format_screenshot_filename(unix_secs, *seq);
-        let full_path = dir.join(&filename);
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&full_path)
-        {
-            Ok(file) => {
-                drop(file);
-                return Ok((filename, full_path));
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(err) => return Err(err),
-        }
-    }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::AlreadyExists,
-        format!("exhausted screenshot filenames in {}", dir.display()),
-    ))
-}
-
-/// Smooth rolling FPS and frame-time readout refreshed once every 0.25s.
-#[derive(Clone, Debug)]
-pub(crate) struct FpsTracker {
-    accum_s: f64,
-    frames: u32,
-    text: String,
-}
-
-impl Default for FpsTracker {
-    fn default() -> Self {
-        Self {
-            accum_s: 0.0,
-            frames: 0,
-            text: "60 FPS · 16.7 ms".to_owned(),
-        }
-    }
-}
-
-impl FpsTracker {
-    pub(crate) fn text(&self) -> &str {
-        &self.text
-    }
-
-    pub(crate) fn reset_window(&mut self) {
-        self.accum_s = 0.0;
-        self.frames = 0;
-    }
-
-    pub(crate) fn tick(&mut self, delta: f64) -> &str {
-        if delta > 0.0 && delta.is_finite() {
-            self.accum_s += delta;
-            self.frames = self.frames.saturating_add(1);
-            if self.accum_s >= 0.25 && self.frames > 0 {
-                let avg_dt = self.accum_s / f64::from(self.frames);
-                let fps = (1.0 / avg_dt.max(1e-4)).round().clamp(1.0, 999.0);
-                let ms = (avg_dt * 1_000.0).clamp(0.1, 999.9);
-                self.text = format!("{fps:.0} FPS · {ms:.1} ms");
-                self.accum_s = 0.0;
-                self.frames = 0;
-            }
-        }
-        &self.text
-    }
-
-    /// Ticks only while the FPS overlay is actively shown (receiving render
-    /// frame delta from `CanvasLayer::process` rather than fixed physics delta).
-    pub(crate) fn tick_if_enabled(&mut self, enabled: bool, delta: f64) -> Option<&str> {
-        enabled.then(|| self.tick(delta))
-    }
-}
+pub(crate) use psiv_shell::shell_hud::{
+    effective_audio_muted, should_pause_for_unfocus, take_trigger_down,
+};
 
 /// Grouped shell runtime tracking flags stored on `Field`.
 #[derive(Default)]
@@ -507,82 +386,5 @@ impl Field {
                 ui_scale_pct,
             );
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unfocus_policies_honor_neutral_and_settings() {
-        assert!(!should_pause_for_unfocus(true, true, true));
-        assert!(!should_pause_for_unfocus(false, true, false));
-        assert!(!should_pause_for_unfocus(true, false, false));
-        assert!(should_pause_for_unfocus(true, true, false));
-
-        assert!(effective_audio_muted(true, false, false, true));
-        assert!(!effective_audio_muted(false, true, true, true));
-        assert!(effective_audio_muted(false, true, true, false));
-        assert!(!effective_audio_muted(false, true, false, false));
-    }
-
-    #[test]
-    fn screenshot_paths_and_fps_tracker_format_cleanly() {
-        let custom = resolve_screenshot_dir(Some(OsStr::new("/tmp/shots")), Path::new("/user"));
-        assert_eq!(custom, PathBuf::from("/tmp/shots"));
-        let empty = resolve_screenshot_dir(Some(OsStr::new("")), Path::new("/user"));
-        assert_eq!(empty, PathBuf::from("/user/screenshots"));
-        assert_eq!(format_screenshot_filename(1234, 7), "psiv-1234-07.png");
-
-        let mut tracker = FpsTracker::default();
-        assert_eq!(tracker.tick(1.0 / 60.0), "60 FPS · 16.7 ms");
-        for _ in 0..15 {
-            tracker.tick(1.0 / 60.0);
-        }
-        assert_eq!(tracker.tick(1.0 / 60.0), "60 FPS · 16.7 ms");
-        let mut hi = FpsTracker::default();
-        for _ in 0..31 {
-            hi.tick(1.0 / 120.0);
-        }
-        assert_eq!(hi.tick(1.0 / 120.0), "120 FPS · 8.3 ms");
-
-        // Disabled/suppressed FPS overlay ignores render deltas and preserves readout.
-        assert_eq!(hi.tick_if_enabled(false, 1.0 / 30.0), None);
-        for _ in 0..20 {
-            assert_eq!(hi.tick_if_enabled(false, 1.0 / 30.0), None);
-        }
-        assert_eq!(hi.text(), "120 FPS · 8.3 ms");
-
-        // Re-enabling after reset measures the true render frame delta cleanly.
-        hi.reset_window();
-        for _ in 0..9 {
-            assert!(hi.tick_if_enabled(true, 1.0 / 30.0).is_some());
-        }
-        assert_eq!(hi.text(), "30 FPS · 33.3 ms");
-    }
-
-    #[test]
-    fn reserve_screenshot_path_skips_existing_files_and_preserves_contents() {
-        let dir = psiv_testkit::scratch_dir("screenshot-reserve");
-        let existing = dir.join("psiv-1700000000-01.png");
-        std::fs::write(&existing, b"earlier-shot").unwrap();
-
-        let mut seq = 0;
-        let (first_name, first_path) =
-            reserve_screenshot_path(dir.path(), 1_700_000_000, &mut seq).unwrap();
-        assert_eq!(first_name, "psiv-1700000000-02.png");
-        assert_eq!(first_path, dir.join("psiv-1700000000-02.png"));
-        assert_eq!(seq, 2);
-        assert!(first_path.is_file());
-        assert_eq!(std::fs::read(&existing).unwrap(), b"earlier-shot");
-
-        let mut restart_seq = 0;
-        let (second_name, second_path) =
-            reserve_screenshot_path(dir.path(), 1_700_000_000, &mut restart_seq).unwrap();
-        assert_eq!(second_name, "psiv-1700000000-03.png");
-        assert_eq!(second_path, dir.join("psiv-1700000000-03.png"));
-        assert_eq!(restart_seq, 3);
-        assert!(second_path.is_file());
     }
 }

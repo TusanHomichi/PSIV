@@ -32,6 +32,8 @@ fn isolated_command(data_root: &Path) -> Command {
         "PSIV_SAVE_DIR",
         "PSIV_SETTINGS",
         "PSIV_MODS",
+        "PSIV_DEV",
+        "PSIV_SCREENSHOT_DIR",
         "HOME",
         "XDG_DATA_HOME",
         "APPDATA",
@@ -56,6 +58,8 @@ fn launcher_cli_help_and_invalid_flag_guards() {
     assert!(stdout.contains("--sandbox"), "{stdout}");
     assert!(stdout.contains("--data-dir"), "{stdout}");
     assert!(stdout.contains("--open-setup"), "{stdout}");
+    assert!(stdout.contains("--self-check"), "{stdout}");
+    assert!(stdout.contains("--dev"), "{stdout}");
 
     for bad in [
         &["--scale", "0"][..],
@@ -208,6 +212,115 @@ fn sandbox_portable_and_mod_error_modes_run_cleanly_under_lavapipe() {
     );
     assert!(stdout_e.contains("mode=mod_error"), "{stdout_e}");
     assert!(stdout_e.contains("mod_error_frames=4"), "{stdout_e}");
+
+    fs::remove_dir_all(&root).unwrap();
+}
+
+fn simulation_sha256_line(stdout: &str) -> Option<&str> {
+    stdout
+        .lines()
+        .find(|line| line.trim_start().starts_with("[PASS] simulation"))
+        .and_then(|line| line.split("sha256=").nth(1))
+}
+
+#[test]
+fn self_check_passes_with_sandbox_fallback_and_is_deterministic() {
+    let root = unique_temp("self-check-cli-ok");
+    let data = root.join("data");
+    let saves = root.join("saves");
+    fs::create_dir_all(&data).unwrap();
+
+    let run = |extra: &[&str]| {
+        isolated_command(&root)
+            .env("PSIV_DATA_DIR", &data)
+            .env("PSIV_SAVE_DIR", &saves)
+            .args(extra)
+            .output()
+            .expect("spawn psiv-bevy --self-check")
+    };
+
+    let out1 = run(&["--sandbox", "--self-check"]);
+    let stdout1 = String::from_utf8_lossy(&out1.stdout);
+    assert!(
+        out1.status.success(),
+        "stdout:\n{stdout1}\nstderr:\n{}",
+        String::from_utf8_lossy(&out1.stderr)
+    );
+    for expected in [
+        "PSIV self-check: PASS",
+        "[PASS] pack",
+        "[PASS] simulation",
+        "[PASS] settings",
+        "[PASS] save_dir",
+        "[PASS] audio",
+    ] {
+        assert!(stdout1.contains(expected), "missing {expected}:\n{stdout1}");
+    }
+
+    // Without --sandbox or runtime-pack/, resolves <data_root>/packs/sandbox via sandbox-fallback.
+    let out2 = run(&["--self-check"]);
+    let stdout2 = String::from_utf8_lossy(&out2.stdout);
+    assert!(out2.status.success(), "{stdout2}");
+    assert!(stdout2.contains("sandbox-fallback"), "{stdout2}");
+    assert_eq!(
+        simulation_sha256_line(&stdout1).unwrap(),
+        simulation_sha256_line(&stdout2).unwrap()
+    );
+
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn self_check_fails_when_save_dir_is_unwritable_file() {
+    let root = unique_temp("self-check-cli-fail");
+    let data = root.join("data");
+    fs::create_dir_all(&data).unwrap();
+    let blocker = root.join("save-blocker");
+    fs::write(&blocker, b"not a dir").unwrap();
+
+    let out = isolated_command(&root)
+        .env("PSIV_DATA_DIR", &data)
+        .args(["--sandbox", "--self-check", "--save-dir"])
+        .arg(&blocker)
+        .output()
+        .expect("spawn psiv-bevy --self-check fail case");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "stdout:\n{stdout}");
+    assert!(stdout.contains("PSIV self-check: FAIL"), "{stdout}");
+    assert!(stdout.contains("[FAIL] save_dir"), "{stdout}");
+
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+#[ignore = "requires Xvfb/display server and software Vulkan (lavapipe) ICD"]
+fn dev_mode_and_screenshot_dir_launch_cleanly_under_lavapipe() {
+    let root = unique_temp("dev-xvfb");
+    let data = root.join("data");
+    let shots = root.join("screenshots");
+    fs::create_dir_all(&data).unwrap();
+
+    let out = isolated_command(&root)
+        .env("PSIV_DATA_DIR", &data)
+        .env("PSIV_SCREENSHOT_DIR", &shots)
+        .args([
+            "--sandbox",
+            "--dev",
+            "--software-vulkan",
+            "--max-frames",
+            "4",
+        ])
+        .output()
+        .expect("spawn psiv-bevy --sandbox --dev");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "stdout:\n{stdout}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("dev hot-reload enabled"), "{stdout}");
+    assert!(stdout.contains("mode=playing"), "{stdout}");
+    assert!(stdout.contains("reason=max-frames"), "{stdout}");
 
     fs::remove_dir_all(&root).unwrap();
 }

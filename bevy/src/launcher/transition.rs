@@ -25,7 +25,10 @@ use super::{
 };
 use crate::live_planes::{LivePlanesResource, clear_live_planes_on_error};
 use crate::session_host::{HostUpdateSet, PsivSessionResource};
-use crate::shell::{ModsState, SetupAction, SetupScreenMode, SetupState, ShellState};
+use crate::shell::{
+    ModsState, ScreenshotState, SetupAction, SetupScreenMode, SetupState, ShellState, ToastState,
+    ToastTone,
+};
 use crate::windowed::settings::{SettingsState, sync_live_settings_system};
 use crate::windowed::{
     WindowedExitReason, WindowedPresentSet, apply_window_settings_to_session,
@@ -81,9 +84,26 @@ impl LauncherHost {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn mode(&self) -> LauncherMode {
         self.mode
+    }
+
+    pub(super) fn config(&self) -> &LauncherConfig {
+        &self.config
+    }
+
+    pub(super) fn session_pack_override(&self) -> Option<&std::path::Path> {
+        self.session_pack_override.as_deref()
+    }
+
+    pub(super) const fn session_ignore_mods(&self) -> bool {
+        self.session_ignore_mods
+    }
+
+    pub(super) fn record_hot_reload(&mut self, count: u64) {
+        if let Ok(mut guard) = self.outcome.lock() {
+            guard.hot_reload_count = count;
+        }
     }
 }
 
@@ -157,9 +177,13 @@ fn launcher_step_system(world: &mut World) {
     };
     if let Some(request) = mods_request
         && let Err(err) = execute_playing_mod_reload(world, request)
-        && let Some(mut mods) = world.get_resource_mut::<ModsState>()
     {
-        mods.report_reload_error(err);
+        if let Some(mut mods) = world.get_resource_mut::<ModsState>() {
+            mods.report_reload_error(err.clone());
+        }
+        if let Some(mut toast) = world.get_resource_mut::<ToastState>() {
+            toast.push(ToastTone::Warning, "Mods Not Saved", &err);
+        }
     }
 }
 
@@ -396,12 +420,13 @@ fn retry_boot_from_host(world: &mut World) {
     }
 }
 
-fn install_ready_session(world: &mut World, mut ready: ReadyDesktopSession) {
+pub(super) fn install_ready_session(world: &mut World, mut ready: ReadyDesktopSession) {
     let outcome_arc = Arc::clone(&world.resource::<LauncherHost>().outcome);
     ready.live_planes.mark_for_reload();
     if let Some(mut audio) = world.get_resource_mut::<crate::audio::Output>() {
         audio.reload(ready.sound_bank, &ready.sound_files, &mut ready.session);
     }
+    let source = ready.source.clone();
     let title_state = ModTitleState::from_store(
         ready.source,
         &ready.paths.pack_paths.read,
@@ -419,6 +444,7 @@ fn install_ready_session(world: &mut World, mut ready: ReadyDesktopSession) {
         .apply_reloaded_state(title_state, instant);
     world.resource_mut::<SetupState>().hide();
     world.resource_mut::<ShellState>().close_all_for_reload();
+    super::hot_reload::sync_dev_watch_roots(world, &source);
     if let Ok(mut guard) = outcome_arc.lock() {
         guard.mode = Some(LauncherMode::Playing);
         guard.active_pack = Some(ready.paths.pack_paths.read.clone());
@@ -538,9 +564,17 @@ pub(super) fn execute_playing_mod_reload(
                     .resource_mut::<SettingsState>()
                     .replace_mods(next_mods)?;
             }
+            let active_count = session.active_mods.len();
             apply_window_settings_to_session(&mut session.session, &current_settings);
             world.resource_mut::<LauncherHost>().session_ignore_mods = false;
             install_ready_session(world, *session);
+            if let Some(mut toast) = world.get_resource_mut::<ToastState>() {
+                toast.push(
+                    ToastTone::Success,
+                    "Mods Reloaded",
+                    &format!("{active_count} active mod(s)"),
+                );
+            }
             Ok(())
         }
         Ok(BootAttempt::ModError { failure, .. }) => Err(failure.error.to_string()),
@@ -594,11 +628,15 @@ fn finish_launcher_exit(world: &mut World, reason: WindowedExitReason, sim_steps
     if let Some(mut settings) = world.get_resource_mut::<SettingsState>() {
         flush_settings_on_exit("psiv-bevy", &mut settings);
     }
+    let screenshot_count = world
+        .get_resource::<ScreenshotState>()
+        .map_or(0, ScreenshotState::saved_count);
     let mut host = world.resource_mut::<LauncherHost>();
     if let Ok(mut guard) = host.outcome.lock() {
         guard.exit_reason = Some(reason);
         guard.presented_frames = host.presented_frames;
         guard.sim_steps = sim_steps;
+        guard.screenshot_count = screenshot_count;
     }
     host.exit_sent = true;
     world.write_message(AppExit::Success);
@@ -653,6 +691,10 @@ fn launcher_lifecycle_system(world: &mut World) {
         .map(|s| (s.is_pack_setup(), s.is_mod_error()))
         .unwrap_or((false, false));
 
+    let screenshot_count = world
+        .get_resource::<ScreenshotState>()
+        .map_or(0, ScreenshotState::saved_count);
+
     let (max_frames, max_steps, presented_frames) = {
         let mut host = world.resource_mut::<LauncherHost>();
         host.presented_frames = host.presented_frames.saturating_add(1);
@@ -660,6 +702,7 @@ fn launcher_lifecycle_system(world: &mut World) {
         if let Ok(mut guard) = host.outcome.lock() {
             guard.presented_frames = frames;
             guard.sim_steps = sim_steps;
+            guard.screenshot_count = screenshot_count;
             if setup_mode.0 {
                 guard.setup_frames = guard.setup_frames.saturating_add(1);
             } else if setup_mode.1 {

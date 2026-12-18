@@ -8,7 +8,9 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use kit_bevy_host::AdapterPolicy;
-use psiv_bevy_preview::launcher::{LauncherConfig, LauncherEnv, LauncherMode, run_launcher};
+use psiv_bevy_preview::launcher::{
+    LauncherConfig, LauncherEnv, LauncherMode, run_launcher, run_self_check_cli,
+};
 use psiv_bevy_preview::windowed::WindowedExitReason;
 
 #[derive(Parser)]
@@ -69,6 +71,14 @@ struct Cli {
     /// Force the first-run PackSetup overlay open on startup.
     #[arg(long, conflicts_with = "sandbox")]
     open_setup: bool,
+
+    /// Run headless startup/pack/simulation/settings/saves/audio self-check and exit.
+    #[arg(long)]
+    self_check: bool,
+
+    /// Enable event-driven mod hot reload (F5 reload, F6 auto-reload toggle).
+    #[arg(long)]
+    dev: bool,
 }
 
 fn main() -> ExitCode {
@@ -97,8 +107,14 @@ fn main() -> ExitCode {
         max_frames: cli.max_frames,
         max_steps: cli.max_steps,
         open_setup: cli.open_setup,
+        dev: cli.dev,
         env: LauncherEnv::from_process(),
     };
+
+    if cli.self_check {
+        let code = run_self_check_cli(&config);
+        return ExitCode::from(u8::try_from(code).unwrap_or(1));
+    }
 
     match run_launcher(config) {
         Ok(outcome) => {

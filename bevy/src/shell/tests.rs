@@ -487,7 +487,7 @@ fn stationary_cursor_does_not_hijack_keyboard_nav_or_respawn_buttons() {
         .clone();
     assert_eq!(desc_text, PauseItem::Options.description());
 
-    // Move down 3 more to Screenshot so NumpadEnter tests status_notice under a stationary cursor.
+    // Move down 3 more to Screenshot while stationary cursor leaves Pause open.
     press_key_once(&mut feeder, &mut app, KeyCode::ArrowDown);
     press_key_once(&mut feeder, &mut app, KeyCode::ArrowDown);
     press_key_once(&mut feeder, &mut app, KeyCode::ArrowDown);
@@ -499,17 +499,9 @@ fn stationary_cursor_does_not_hijack_keyboard_nav_or_respawn_buttons() {
             .selected_item(),
         PauseItem::Screenshot
     );
-    press_key_once(&mut feeder, &mut app, KeyCode::NumpadEnter);
-    feeder.step(&mut app, &[]).unwrap();
-    assert!(
-        app.world()
-            .resource::<ShellState>()
-            .status_notice()
-            .is_some()
-    );
-    let after_notice = sorted_menu_buttons(app.world_mut());
+    let after_nav = sorted_menu_buttons(app.world_mut());
     assert_eq!(
-        after_notice
+        after_nav
             .iter()
             .map(|(i, e, _, _)| (*i, *e))
             .collect::<Vec<_>>(),
@@ -549,6 +541,25 @@ fn stationary_cursor_does_not_hijack_keyboard_nav_or_respawn_buttons() {
             .collect::<Vec<_>>(),
         initial_entities
     );
+
+    // Selecting Screenshot closes the Pause drawer and queues the deferred screenshot capture.
+    for _ in 0..4 {
+        press_key_once(&mut feeder, &mut app, KeyCode::ArrowDown);
+        feeder.step(&mut app, &[]).unwrap();
+    }
+    assert_eq!(
+        app.world()
+            .resource::<ShellState>()
+            .pause_state()
+            .selected_item(),
+        PauseItem::Screenshot
+    );
+    press_key_once(&mut feeder, &mut app, KeyCode::NumpadEnter);
+    feeder.step(&mut app, &[]).unwrap();
+    let mut shell = app.world_mut().resource_mut::<ShellState>();
+    assert!(!shell.pause_drawer_open());
+    assert_eq!(shell.take_pending_screenshot(), Some(2));
+    assert!(shell.status_notice().is_none());
 
     fs::remove_dir_all(&root).unwrap();
 }

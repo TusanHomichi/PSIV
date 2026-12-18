@@ -1,4 +1,5 @@
-//! Non-blocking top-right notification toast queue and `CanvasLayer` (`layer = 115`).
+//! Non-blocking top-right notification toast `CanvasLayer` (`layer = 115`)
+//! backed by [`psiv_shell::toast`].
 
 use godot::classes::box_container::AlignmentMode;
 use godot::classes::control::{LayoutPreset, MouseFilter, SizeFlags};
@@ -12,112 +13,13 @@ use super::theme::{
     scaled_border_width, scaled_font, scaled_radius, styled_label_aligned, ui_scale_factor,
 };
 
-const MAX_STACKED_TOASTS: usize = 3;
-const HOLD_SECS: f32 = 2.6;
-const FADE_SECS: f32 = 0.25;
+pub(crate) use psiv_shell::toast::{ToastQueue, ToastTick, ToastTone};
 
-/// Visual accent severity for a shell toast notification.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ToastTone {
-    Info,
-    Success,
-    Warning,
-}
-
-impl ToastTone {
-    fn accent(self) -> Color {
-        match self {
-            Self::Info => TEXT_CYAN,
-            Self::Success => TEXT_GREEN,
-            Self::Warning => TEXT_GOLD,
-        }
-    }
-}
-
-/// Pure notification model entry rendered by [`ToastLayer`].
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ToastEntry {
-    pub(crate) tone: ToastTone,
-    pub(crate) title: String,
-    pub(crate) detail: String,
-    pub(crate) remaining_secs: f32,
-}
-
-impl ToastEntry {
-    /// Returns opacity in `0.0..=1.0`, fading cleanly during the final `FADE_SECS`.
-    pub(crate) fn alpha(&self) -> f32 {
-        (self.remaining_secs / FADE_SECS).clamp(0.0, 1.0)
-    }
-}
-
-/// Outcome of advancing [`ToastQueue`] by one frame, distinguishing in-place
-/// fade-out updates from structural membership changes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ToastTick {
-    Idle,
-    FadeOnly,
-    MembershipChanged,
-}
-
-/// Pure timed FIFO notification stack bounded to [`MAX_STACKED_TOASTS`].
-#[derive(Clone, Debug, Default)]
-pub(crate) struct ToastQueue {
-    entries: Vec<ToastEntry>,
-}
-
-impl ToastQueue {
-    /// Appends a notification, evicting the oldest entry if the stack exceeds 3 items.
-    pub(crate) fn push(&mut self, tone: ToastTone, title: &str, detail: &str) {
-        if self.entries.len() >= MAX_STACKED_TOASTS {
-            self.entries.remove(0);
-        }
-        self.entries.push(ToastEntry {
-            tone,
-            title: title.to_owned(),
-            detail: detail.to_owned(),
-            remaining_secs: HOLD_SECS + FADE_SECS,
-        });
-    }
-
-    /// Advances active toast timers by `delta_secs` and classifies whether
-    /// membership changed (requiring child rebuild) or only fade alpha changed.
-    pub(crate) fn tick_detailed(&mut self, delta_secs: f32) -> ToastTick {
-        if self.entries.is_empty() {
-            return ToastTick::Idle;
-        }
-        let dt = delta_secs.max(0.0);
-        let mut fading = false;
-        for entry in &mut self.entries {
-            entry.remaining_secs -= dt;
-            if entry.remaining_secs <= FADE_SECS {
-                fading = true;
-            }
-        }
-        let before = self.entries.len();
-        self.entries.retain(|entry| entry.remaining_secs > 0.0);
-        if self.entries.len() != before {
-            ToastTick::MembershipChanged
-        } else if fading {
-            ToastTick::FadeOnly
-        } else {
-            ToastTick::Idle
-        }
-    }
-
-    /// Advances active toast timers by `delta_secs` and returns true when redraw is needed.
-    #[cfg(test)]
-    pub(crate) fn tick(&mut self, delta_secs: f32) -> bool {
-        self.tick_detailed(delta_secs) != ToastTick::Idle
-    }
-
-    /// Clears all queued toasts (used when verification neutrality is enabled).
-    pub(crate) fn clear(&mut self) {
-        self.entries.clear();
-    }
-
-    /// Read-only view of currently active toasts (oldest first).
-    pub(crate) fn entries(&self) -> &[ToastEntry] {
-        &self.entries
+fn tone_accent(tone: ToastTone) -> Color {
+    match tone {
+        ToastTone::Info => TEXT_CYAN,
+        ToastTone::Success => TEXT_GREEN,
+        ToastTone::Warning => TEXT_GOLD,
     }
 }
 
@@ -231,7 +133,7 @@ impl ToastLayer {
             let mut card = PanelContainer::new_alloc();
             card.set_mouse_filter(MouseFilter::IGNORE);
             card.set_custom_minimum_size(Vector2::new(card_w, 0.0));
-            let border = entry.tone.accent();
+            let border = tone_accent(entry.tone);
             let mut style = glass_box(
                 GLASS_PANEL_BG,
                 Color::from_rgba(border.r, border.g, border.b, 0.85),
@@ -247,11 +149,10 @@ impl ToastLayer {
             let mut col = VBoxContainer::new_alloc();
             col.set_mouse_filter(MouseFilter::IGNORE);
             col.add_theme_constant_override("separation", inner_sep);
-            let title_col = entry.tone.accent();
             col.add_child(&styled_label_aligned(
                 &entry.title,
                 title_font,
-                title_col,
+                border,
                 false,
                 HorizontalAlignment::LEFT,
             ));
@@ -325,36 +226,5 @@ impl ICanvasLayer for ToastLayer {
         } else if tick == ToastTick::FadeOnly {
             self.update_fade_alphas();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn toast_tick_separates_hold_fade_in_place_and_expiry_membership_changes() {
-        let mut q = ToastQueue::default();
-        assert_eq!(q.tick_detailed(0.1), ToastTick::Idle);
-
-        q.push(ToastTone::Success, "Saved", "Slot 1");
-        // Still well inside the hold window: no visual change.
-        assert_eq!(q.tick_detailed(2.0), ToastTick::Idle);
-        assert_eq!(q.entries()[0].alpha(), 1.0);
-
-        // Enter fade window without expiring: in-place modulate update only.
-        assert_eq!(q.tick_detailed(0.65), ToastTick::FadeOnly);
-        assert_eq!(q.entries().len(), 1);
-        assert!(q.entries()[0].alpha() > 0.0 && q.entries()[0].alpha() < 1.0);
-
-        // Subsequent fade frames keep returning FadeOnly (never rebuilding nodes).
-        let prev_alpha = q.entries()[0].alpha();
-        assert_eq!(q.tick_detailed(0.05), ToastTick::FadeOnly);
-        assert!(q.entries()[0].alpha() < prev_alpha);
-
-        // Final step expires the toast -> membership change triggers rebuild.
-        assert_eq!(q.tick_detailed(0.3), ToastTick::MembershipChanged);
-        assert!(q.entries().is_empty());
-        assert_eq!(q.tick_detailed(0.1), ToastTick::Idle);
     }
 }

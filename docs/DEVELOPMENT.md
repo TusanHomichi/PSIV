@@ -177,9 +177,17 @@ Installed Mods manager to toggle, reorder, rescan, apply suggested orders, and
 live-reload `--mods-dir` configurations into `--settings`. Save-affecting overlays (and sandbox packs loaded with mod resolution)
 isolate saves into `<scratch>/saves/mods/<profile>/` with `mod_profile.json`, where
 `--seed-slot-0` seeds slot 1 while leaving `<scratch>/saves/` clean.
-Interactive runs also enable controller input alongside keyboard input;
-bounded runs (`--max-frames` / `--max-steps`) disable both host audio and
-gamepad plugins.
+Interactive runs also enable controller input alongside keyboard input, render the
+top-left corner HUD (`TURBO`, `FPS`, unfocus `PAUSED`, and `DEV`), display
+top-right Slate-Indigo Glass notification toasts, play UI and FM/PSG preview
+chimes in Options/Pause, and save `F12` or Pause-menu PNG screenshots into
+`PSIV_SCREENSHOT_DIR` (or `<data_root>/screenshots` in `psiv-bevy`, and
+`<scratch>/screenshots` in `psiv-bevy-window`). `psiv-bevy` also supports
+`--self-check` (headless 5-part startup check exiting `0`/`1`) and `--dev` /
+`PSIV_DEV=1` (event-driven `kit-watch` mod hot reload with `F5` manual reload
+and `F6` auto-reload toggle, safely skipped during active battle and isolated
+from user saves and `settings.json` on failure). Bounded runs (`--max-frames` /
+`--max-steps`) disable both host audio and gamepad plugins.
 Otherwise saves stay in `<scratch>/saves/`. `--seed-slot-0` copies a regular save for a
 title-screen CONTINUE without modifying the source.
 

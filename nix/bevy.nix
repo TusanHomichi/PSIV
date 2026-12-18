@@ -104,7 +104,7 @@ let
         cargoWithProfile test --locked --offline --workspace --lib -- --ignored --test-threads=1
         cargoWithProfile test --locked --offline --workspace --test gpu_suite --test capture_cli -- --ignored --test-threads=1
         ${startXvfb [ "-screen" "0" "1280x960x24" "-nolisten" "tcp" ]}
-        cargoWithProfile test --locked --offline --workspace --test windowed_cli -- --ignored --test-threads=1
+        cargoWithProfile test --locked --offline --workspace --test windowed_cli --test launcher_cli -- --ignored --test-threads=1
       )
       postCheckHooks+=(psivBevySoftwareVulkanTests)
     ''

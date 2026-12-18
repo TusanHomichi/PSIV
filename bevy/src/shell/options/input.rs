@@ -4,17 +4,19 @@ use bevy::input::mouse::MouseScrollUnit;
 use bevy::prelude::*;
 use psiv_data::settings::{MONITOR_INDEX_RANGE, PlayerSettings};
 use psiv_shell::options_model::{
-    OptionsTab, RowControl, RowEffect, activate_row, reset_one, reset_tab, rows_for_tab,
-    start_rebind,
+    AudioPreviewKind, OptionsTab, RowControl, RowEffect, activate_row, audio_preview_for_row,
+    reset_one, reset_tab, rows_for_tab, start_rebind,
 };
 use psiv_shell::options_nav::StickAxisState;
 use psiv_shell::options_rebind::{RebindListenState, clear_secondary_slot};
+use psiv_shell::sfx::UiChime;
 
 use super::{
     OPTIONS_ROW_SCROLL_STEP_PX, OptionsInputQueries, OptionsState, StatusTone, rebind, tab_hint,
 };
 use crate::shell::nav::{PromptAction, gamepad_button_prompt_action};
 use crate::shell::pause_drawer::{ShellInputCommon, ShellState};
+use crate::shell::toast::ToastTone;
 use crate::windowed::SettingsState;
 
 fn poll_primary_stick(
@@ -50,6 +52,7 @@ fn close_options(shell: &mut ShellState, options: &mut OptionsState) {
     let instant = shell.settings().graphics.reduce_flashes;
     options.close(instant);
     shell.close_options();
+    options.queue_chime(UiChime::Cancel);
 }
 
 pub(super) fn commit_settings(
@@ -65,7 +68,8 @@ pub(super) fn commit_settings(
         shell.set_settings(live.clone());
         options.sync_from_settings(&live);
         if let Some(msg) = err {
-            options.set_status(StatusTone::Error, msg);
+            options.set_status(StatusTone::Error, msg.clone());
+            options.queue_toast(ToastTone::Warning, "Settings Not Saved", &msg);
             return false;
         }
         true
@@ -80,6 +84,7 @@ fn switch_tab(shell: &ShellState, options: &mut OptionsState, next_tab: OptionsT
     if next_tab == options.nav.tab() {
         return;
     }
+    options.queue_chime(UiChime::Move);
     options.listening_rebind = None;
     options.rebind_axis_latched = [false; 12];
     options.rebind_latch_seeded = false;
@@ -140,6 +145,13 @@ fn apply_row_action(
     if let Some(effect) = activate_row(&mut updated, tab, row, delta, options.monitor_count) {
         if commit_settings(shell, options, settings_state, updated) {
             apply_row_effect(gamepads, shell, options, effect);
+            let chime = match audio_preview_for_row(tab, row) {
+                Some(AudioPreviewKind::Fm) => UiChime::FmPreview,
+                Some(AudioPreviewKind::Psg) => UiChime::PsgPreview,
+                None if delta != 0 => UiChime::Move,
+                None => UiChime::Confirm,
+            };
+            options.queue_chime(chime);
         } else {
             options.dirty_values = true;
             if matches!(effect, RowEffect::PresetApplied(_)) {
@@ -159,10 +171,9 @@ fn apply_row_effect(
     match effect {
         RowEffect::PresetApplied(preset) => {
             options.dirty_layout = true;
-            options.set_status(
-                StatusTone::Info,
-                format!("Applied {} preset.", preset.label()),
-            );
+            let detail = format!("Applied {} preset.", preset.label());
+            options.set_status(StatusTone::Info, detail.clone());
+            options.queue_toast(ToastTone::Info, "Preset Applied", &detail);
         }
         RowEffect::StartRebind { action, slot } => {
             let listen = RebindListenState::new(action, slot);
@@ -173,6 +184,7 @@ fn apply_row_effect(
             options.listening_rebind = Some(listen);
             rebind::seed_axis_latches(gamepads, options);
             options.repeater.clear();
+            options.queue_chime(UiChime::Confirm);
         }
         RowEffect::GraphicsChanged
         | RowEffect::WindowLayoutChanged
@@ -304,6 +316,7 @@ pub(in crate::shell) fn handle_open_options_input(
                     StatusTone::Info,
                     format!("Reset {} tab to defaults.", tab.label()),
                 );
+                options.queue_chime(UiChime::Confirm);
             }
             return;
         }
@@ -507,6 +520,7 @@ pub(in crate::shell) fn handle_open_options_input(
     {
         options.dirty_values = true;
         options.scroll_to_focused = true;
+        options.queue_chime(UiChime::Move);
     }
     if let Some(dir) = horiz_edge {
         let focused = options.nav.focused_row();
@@ -572,6 +586,7 @@ pub(in crate::shell) fn handle_open_options_input(
             if commit_settings(shell, options, &mut settings_state, updated) {
                 options.set_status(StatusTone::Info, "Restored default for selected option.");
                 apply_row_effect(&common.gamepads, shell, options, effect);
+                options.queue_chime(UiChime::Confirm);
             } else if matches!(effect, RowEffect::PresetApplied(_)) {
                 options.dirty_layout = true;
             }
@@ -591,6 +606,7 @@ pub(in crate::shell) fn handle_open_options_input(
                             psiv_shell::options_model::action_display_name(action)
                         ),
                     );
+                    options.queue_chime(UiChime::Confirm);
                 }
             } else {
                 options.set_status(StatusTone::Info, "No Secondary binding to clear.");

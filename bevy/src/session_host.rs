@@ -578,6 +578,12 @@ impl PsivSessionResource {
         restored
     }
 
+    /// Returns `true` when either the presenter or core runtime is actively in battle.
+    #[must_use]
+    pub fn battle_presentation_active(&self) -> bool {
+        self.presenter.battle_active() || self.session.battle_active()
+    }
+
     /// Composes an independent cold expected frame through
     /// [`Renderer::compose_frame`] using fresh [`RenderCaches::new`] without
     /// mutating the host's warm caches or advancing any clock.

@@ -18,8 +18,10 @@ use psiv_data::settings::{BindingSlot, ControllerGlyphs, PlayerSettings};
 use psiv_shell::options_model::OptionsTab;
 use psiv_shell::options_nav::{HoldRepeater, OptionsNavState, StickAxisState};
 use psiv_shell::options_rebind::RebindListenState;
+use psiv_shell::sfx::UiChime;
 
 use super::theme::{OverlayBounds, OverlayRect, PanelTransition};
+use super::toast::ToastTone;
 
 /// Visual tone for [`OptionsStatusText`], avoiding string-matching in the view.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -183,6 +185,8 @@ pub struct OptionsState {
     rebind_cooldown_s: f32,
     status_notice: Option<String>,
     pub(crate) status_tone: StatusTone,
+    pending_toast: Option<(ToastTone, String, String)>,
+    pending_chime: Option<UiChime>,
     pub(crate) scroll_y: f32,
     monitor_count: u8,
     deadzone_stick_mag: f32,
@@ -220,6 +224,8 @@ impl OptionsState {
             rebind_cooldown_s: 0.0,
             status_notice: None,
             status_tone: StatusTone::Info,
+            pending_toast: None,
+            pending_chime: None,
             scroll_y: 0.0,
             monitor_count: 1,
             deadzone_stick_mag: 0.0,
@@ -246,6 +252,22 @@ impl OptionsState {
     pub(crate) fn clear_status(&mut self) {
         self.status_notice = None;
         self.status_tone = StatusTone::Info;
+    }
+
+    pub(crate) fn queue_toast(&mut self, tone: ToastTone, title: &str, detail: &str) {
+        self.pending_toast = Some((tone, title.to_owned(), detail.to_owned()));
+    }
+
+    pub(crate) fn queue_chime(&mut self, chime: UiChime) {
+        self.pending_chime = Some(chime);
+    }
+
+    pub(crate) fn take_pending_toast(&mut self) -> Option<(ToastTone, String, String)> {
+        self.pending_toast.take()
+    }
+
+    pub(crate) fn take_pending_chime(&mut self) -> Option<UiChime> {
+        self.pending_chime.take()
     }
 
     /// Opens the Options overlay, snapping layout immediately when `instant` is true.

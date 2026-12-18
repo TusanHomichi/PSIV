@@ -3,9 +3,16 @@
 //! `PackSetup` ROM scanning / in-process `psiv-pack` building, startup
 //! `ModErrorScreen` recovery, and live single-window transitions into gameplay.
 
+mod hot_reload;
+mod self_check;
+#[cfg(test)]
+mod slice9_tests;
 #[cfg(test)]
 mod tests;
 mod transition;
+
+pub use hot_reload::DevHotReloadResource;
+pub use self_check::{run_self_check, run_self_check_cli};
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -93,6 +100,8 @@ pub struct LauncherEnv {
     pub mods_env: Option<OsString>,
     pub save_dir_env: Option<OsString>,
     pub settings_env: Option<OsString>,
+    pub screenshot_dir_env: Option<OsString>,
+    pub dev_env: Option<OsString>,
     pub argv: Vec<OsString>,
 }
 
@@ -113,6 +122,8 @@ impl LauncherEnv {
             mods_env: std::env::var_os("PSIV_MODS"),
             save_dir_env: std::env::var_os(psiv_shell::save_dir::SAVE_DIR_ENV),
             settings_env: std::env::var_os(psiv_shell::settings_store::SETTINGS_ENV),
+            screenshot_dir_env: std::env::var_os(psiv_shell::shell_hud::SCREENSHOT_DIR_ENV),
+            dev_env: std::env::var_os(psiv_shell::hot_reload::DEV_ENV),
             argv: std::env::args_os().collect(),
         }
     }
@@ -132,6 +143,7 @@ pub struct LauncherConfig {
     pub max_frames: Option<NonZeroU64>,
     pub max_steps: Option<NonZeroU64>,
     pub open_setup: bool,
+    pub dev: bool,
     pub env: LauncherEnv,
 }
 
@@ -257,6 +269,8 @@ pub struct LauncherOutcome {
     pub setup_frames: u64,
     pub mod_error_frames: u64,
     pub sim_steps: u64,
+    pub hot_reload_count: u64,
+    pub screenshot_count: u64,
     pub active_pack: Option<PathBuf>,
     pub active_mods: Vec<String>,
     pub save_dir: Option<PathBuf>,
@@ -321,6 +335,24 @@ pub(crate) fn evaluate_boot_attempt(
     session_ignore_mods: bool,
     mods_override: Option<&ModSettings>,
 ) -> Result<BootAttempt, String> {
+    evaluate_boot_attempt_with_state(
+        config,
+        session_pack_override,
+        session_ignore_mods,
+        mods_override,
+        None,
+        None,
+    )
+}
+
+pub(crate) fn evaluate_boot_attempt_with_state(
+    config: &LauncherConfig,
+    session_pack_override: Option<&Path>,
+    session_ignore_mods: bool,
+    mods_override: Option<&ModSettings>,
+    settings_override: Option<&PlayerSettings>,
+    snapshot_sram: Option<&[u8]>,
+) -> Result<BootAttempt, String> {
     let mut effective_override = session_pack_override.map(Path::to_path_buf);
     let initial_paths =
         resolve_launcher_paths(config, effective_override.as_deref(), session_ignore_mods);
@@ -332,10 +364,13 @@ pub(crate) fn evaluate_boot_attempt(
         match prepare_sandbox_pack(&initial_paths.install) {
             Ok(sandbox_path) => effective_override = Some(sandbox_path),
             Err(err) => {
-                let settings_state = SettingsState::open(
-                    initial_paths.settings_location.clone(),
-                    &MigrationScan::default(),
-                );
+                let settings_state = match settings_override {
+                    Some(live_settings) => SettingsState::neutral(live_settings.clone()),
+                    None => SettingsState::open(
+                        initial_paths.settings_location.clone(),
+                        &MigrationScan::default(),
+                    ),
+                };
                 return Ok(BootAttempt::PackSetup {
                     settings_state,
                     paths: Box::new(initial_paths),
@@ -350,7 +385,12 @@ pub(crate) fn evaluate_boot_attempt(
     let folder: Result<ModCatalog, ModError> =
         psiv_shell::mod_boot::folder_catalog(&paths.install, base_pack);
     let scan = migration_scan(&folder);
-    let settings_state = SettingsState::open(paths.settings_location.clone(), &scan);
+    let settings_state = match (mods_override, settings_override) {
+        // Hot-reload validation provides its in-memory mods and settings snapshot
+        // so malformed or legacy settings files on disk are never migrated or quarantined.
+        (Some(_), Some(live_settings)) => SettingsState::neutral(live_settings.clone()),
+        _ => SettingsState::open(paths.settings_location.clone(), &scan),
+    };
 
     if config.open_setup && mods_override.is_none() {
         return Ok(BootAttempt::PackSetup {
@@ -406,13 +446,23 @@ pub(crate) fn evaluate_boot_attempt(
     .map_err(|e| e.to_string())?;
 
     let active_mods = active_mod_ids_from_overlay(&mod_boot.overlay);
-    let mut session = PsivSessionResource::load_desktop_overlay(
-        mod_boot.overlay.clone(),
-        Some(validated),
-        Some(save_plan.store),
-        true,
-    )?;
-    let effective_settings = settings_state.settings().clone();
+    let mut session = match snapshot_sram {
+        Some(bytes) => PsivSessionResource::load_desktop_overlay_from_snapshot(
+            mod_boot.overlay.clone(),
+            Some(validated),
+            Some(save_plan.store),
+            bytes,
+        )?,
+        None => PsivSessionResource::load_desktop_overlay(
+            mod_boot.overlay.clone(),
+            Some(validated),
+            Some(save_plan.store),
+            true,
+        )?,
+    };
+    let effective_settings = settings_override
+        .cloned()
+        .unwrap_or_else(|| settings_state.settings().clone());
     apply_window_settings_to_session(&mut session, &effective_settings);
     let live_planes =
         LivePlanesResource::load(session.session().runtime().dialogue_pack(), session.pack())?;
@@ -521,11 +571,13 @@ pub(crate) fn build_launcher_app_with(
         setup_payload,
         mod_error_view,
         override_pack,
+        initial_source,
     ) = match attempt {
         BootAttempt::Ready {
             settings_state,
             session,
         } => {
+            let source = session.source.clone();
             let title = ModTitleState::from_store(
                 session.source.clone(),
                 &session.paths.pack_paths.read,
@@ -534,7 +586,15 @@ pub(crate) fn build_launcher_app_with(
             )
             .with_saves(Some(session.save_dir.clone()), session.save_notice.clone());
             let o = session.session_pack_override.clone();
-            (settings_state, Some(title), Some(*session), None, None, o)
+            (
+                settings_state,
+                Some(title),
+                Some(*session),
+                None,
+                None,
+                o,
+                Some(source),
+            )
         }
         BootAttempt::PackSetup {
             settings_state,
@@ -547,22 +607,35 @@ pub(crate) fn build_launcher_app_with(
             Some((*paths, problem)),
             None,
             None,
+            None,
         ),
         BootAttempt::ModError {
             settings_state,
             view,
             ..
-        } => (settings_state, None, None, None, Some(*view), None),
+        } => (settings_state, None, None, None, Some(*view), None, None),
     };
 
+    let verification_neutral = settings_state.is_verification_neutral();
     install_window_policies(&mut app, settings_state, config.max_steps);
-    install_windowed_presentation(&mut app, &initial_settings.graphics, false)?;
+    install_windowed_presentation(&mut app, &initial_settings.graphics, verification_neutral)?;
     install_shell(
         &mut app,
         initial_settings.clone(),
         ShellInitialOverlay::None,
         initial_mod_title,
     );
+    app.world_mut()
+        .resource_mut::<crate::shell::CornerHudState>()
+        .set_suppressed(verification_neutral);
+    app.world_mut()
+        .resource_mut::<crate::shell::ToastState>()
+        .set_suppressed(verification_neutral);
+    let screenshot_dir = psiv_shell::shell_hud::resolve_screenshot_dir(
+        config.env.screenshot_dir_env.as_deref(),
+        &data_root,
+    );
+    crate::shell::install_screenshot_capture(&mut app, screenshot_dir, verification_neutral);
     install_setup_ui(&mut app, &initial_settings);
     if interactive {
         crate::audio::install_standby(
@@ -570,6 +643,26 @@ pub(crate) fn build_launcher_app_with(
             initial_settings.audio.clone(),
             register_audio_sources,
         );
+    }
+    if let Some((notice, is_err)) = app.world().get_resource::<SettingsState>().and_then(|s| {
+        if let Some(err) = s.status_note() {
+            Some((err, true))
+        } else {
+            s.load_notice().map(|n| (n, false))
+        }
+    }) && let Some(mut toast) = app
+        .world_mut()
+        .get_resource_mut::<crate::shell::ToastState>()
+    {
+        if is_err {
+            toast.push(
+                crate::shell::ToastTone::Warning,
+                "Settings Not Saved",
+                &notice,
+            );
+        } else {
+            toast.push(crate::shell::ToastTone::Info, "Settings", &notice);
+        }
     }
 
     let mut host_outcome = LauncherOutcome {
@@ -651,6 +744,24 @@ pub(crate) fn build_launcher_app_with(
         Arc::clone(&outcome),
     );
     transition::install_launcher_systems(&mut app, host);
+    let dev_flags: Vec<String> = if config.dev {
+        vec![psiv_shell::hot_reload::DEV_FLAG.to_owned()]
+    } else {
+        Vec::new()
+    };
+    let argv_strings: Vec<String> = config
+        .env
+        .argv
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let dev_enabled = psiv_shell::hot_reload::is_dev_mode_enabled(
+        &dev_flags,
+        &argv_strings,
+        config.env.dev_env.as_deref(),
+        verification_neutral,
+    );
+    hot_reload::install_dev_hot_reload(&mut app, dev_enabled, initial_source.as_ref());
     Ok((app, outcome))
 }
 

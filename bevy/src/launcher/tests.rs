@@ -19,7 +19,7 @@ use crate::shell::{
 };
 use crate::windowed::presentation::{AlgoStarfieldTexture, SceneRenderTarget};
 
-fn unique_temp(label: &str) -> PathBuf {
+pub(super) fn unique_temp(label: &str) -> PathBuf {
     fs::canonicalize(std::env::temp_dir())
         .unwrap_or_else(|_| std::env::temp_dir())
         .join(format!(
@@ -32,7 +32,7 @@ fn unique_temp(label: &str) -> PathBuf {
         ))
 }
 
-fn isolated_env(data_dir: &Path, exe_path: Option<PathBuf>) -> LauncherEnv {
+pub(super) fn isolated_env(data_dir: &Path, exe_path: Option<PathBuf>) -> LauncherEnv {
     LauncherEnv {
         exe_path,
         fallback_user_data_root: None,
@@ -46,11 +46,13 @@ fn isolated_env(data_dir: &Path, exe_path: Option<PathBuf>) -> LauncherEnv {
         mods_env: None,
         save_dir_env: None,
         settings_env: None,
+        screenshot_dir_env: None,
+        dev_env: None,
         argv: Vec::new(),
     }
 }
 
-fn base_config(env: LauncherEnv) -> LauncherConfig {
+pub(super) fn base_config(env: LauncherEnv) -> LauncherConfig {
     LauncherConfig {
         cli_rom: None,
         pack_override: None,
@@ -63,11 +65,14 @@ fn base_config(env: LauncherEnv) -> LauncherConfig {
         max_frames: None,
         max_steps: None,
         open_setup: false,
+        dev: false,
         env,
     }
 }
 
-fn build_non_gpu_launcher_app(config: &LauncherConfig) -> (App, Arc<Mutex<LauncherOutcome>>) {
+pub(super) fn build_non_gpu_launcher_app(
+    config: &LauncherConfig,
+) -> (App, Arc<Mutex<LauncherOutcome>>) {
     build_launcher_app_with(config, false, |app, title, settings, _| {
         app.add_plugins((TimePlugin, InputPlugin, AssetPlugin::default()))
             .insert_resource(ClearColor(Color::BLACK))
@@ -85,7 +90,12 @@ fn build_non_gpu_launcher_app(config: &LauncherConfig) -> (App, Arc<Mutex<Launch
     .expect("headless launcher app builds")
 }
 
-fn write_overlay_mod(mods_dir: &Path, id: &str, extra: serde_json::Value, files: &[(&str, &[u8])]) {
+pub(super) fn write_overlay_mod(
+    mods_dir: &Path,
+    id: &str,
+    extra: serde_json::Value,
+    files: &[(&str, &[u8])],
+) {
     let dir = mods_dir.join(id);
     let mut manifest = json!({
         "schema_version": 1,
@@ -107,7 +117,7 @@ fn write_overlay_mod(mods_dir: &Path, id: &str, extra: serde_json::Value, files:
     }
 }
 
-fn launcher_textures_ready(app: &App) -> Result<bool, String> {
+pub(super) fn launcher_textures_ready(app: &App) -> Result<bool, String> {
     if !live_plane_textures_ready(app)? {
         return Ok(false);
     }
@@ -116,7 +126,7 @@ fn launcher_textures_ready(app: &App) -> Result<bool, String> {
     Ok(gpu_image_ready(app, &scene.image) && gpu_image_ready(app, &starfield.image))
 }
 
-fn read_launcher_sim_clock(world: &World) -> u64 {
+pub(super) fn read_launcher_sim_clock(world: &World) -> u64 {
     world
         .get_resource::<PsivSessionResource>()
         .map_or(0, |s| s.clock().steps)
@@ -185,6 +195,8 @@ fn portable_and_env_precedence_matches_godot_across_linux_macos_and_windows() {
             mods_env: None,
             save_dir_env: None,
             settings_env: None,
+            screenshot_dir_env: None,
+            dev_env: None,
             argv: Vec::new(),
         });
         let paths = resolve_launcher_paths(&cfg, None, false);
@@ -212,6 +224,8 @@ fn portable_and_env_precedence_matches_godot_across_linux_macos_and_windows() {
         mods_env: Some(OsString::from("none")),
         save_dir_env: None,
         settings_env: Some(root.join("env-settings.json").into_os_string()),
+        screenshot_dir_env: None,
+        dev_env: None,
         argv: Vec::new(),
     });
     let portable_paths = resolve_launcher_paths(&cfg, None, false);

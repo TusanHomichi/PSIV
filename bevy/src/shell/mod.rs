@@ -3,17 +3,27 @@
 //! `psiv-bevy-window`.
 
 mod font;
+mod hud;
+#[cfg(test)]
+mod hud_toast_tests;
 mod mods;
 mod nav;
 mod options;
 mod pause_drawer;
+mod screenshot;
 mod setup;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod toast;
 mod widgets;
 
 pub use font::{SHELL_PIXEL_FONT_FAMILY, ShellFont, build_shell_pixel_ttf, supports_char};
+pub use hud::{
+    CornerHudDevCard, CornerHudDevLabel, CornerHudFpsCard, CornerHudFpsLabel, CornerHudInput,
+    CornerHudPausedCard, CornerHudRoot, CornerHudSnapshot, CornerHudState, CornerHudTurboCard,
+    CornerHudTurboLabel, FpsTracker, SHELL_HUD_Z_INDEX,
+};
 pub use mods::{
     MODS_ROW_SCROLL_STEP_PX, ModsCloseButton, ModsCloseLabel, ModsFooter, ModsHudBanner,
     ModsHudBannerLabel, ModsHudBar, ModsHudButton, ModsHudButtonLabel, ModsHudRoot, ModsNoticeCard,
@@ -44,6 +54,7 @@ pub use pause_drawer::{
     PauseMenuButton, PauseRowLabel, SHELL_PAUSE_Z_INDEX, SHELL_UI_CAMERA_ORDER,
     SHELL_UI_RENDER_LAYER, ShellInitialOverlay, ShellState, ShellUiCamera, install_shell,
 };
+pub use screenshot::{ScreenshotState, image_to_rgb24, install_screenshot_capture};
 pub use setup::{
     SHELL_SETUP_Z_INDEX, SetupAction, SetupActionButton, SetupOverlayRoot, SetupScreenMode,
     SetupState, install_setup_ui,
@@ -56,6 +67,10 @@ pub use theme::{
     TEXT_GOLD, TEXT_GREEN, TEXT_MUTED, TEXT_SECTION, TEXT_SHADOW, TEXT_WHITE, TRACK_BG,
     drawer_width_px, pause_drawer_scale, scaled_border_width, scaled_font, scaled_radius,
     ui_scale_factor,
+};
+pub use toast::{
+    MAX_STACKED_TOASTS, SHELL_TOAST_Z_INDEX, TOAST_FADE_SECS, TOAST_HOLD_SECS, ToastCard,
+    ToastEntry, ToastOverlayRoot, ToastQueue, ToastStack, ToastState, ToastTick, ToastTone,
 };
 pub use widgets::{
     ShellFadeColor, description_box_node, divider_node, drawer_panel_node, menu_row_style,
