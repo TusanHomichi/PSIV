@@ -93,13 +93,21 @@ fn run_mock_build(
 fn linux_builds_both_workspaces_with_symbol_debug_and_build_id() {
     let (_dir, calls, made, _env) = run_mock_build(&BEVY_LINUX, false);
     assert_eq!(calls.len(), 2);
+    let bevy_manifest = Path::new("bevy").join("Cargo.toml");
+    let rust_manifest = Path::new("rust").join("Cargo.toml");
     let bevy = calls
         .iter()
-        .find(|(argv, _)| argv.iter().any(|arg| arg.ends_with("bevy/Cargo.toml")))
+        .find(|(argv, _)| {
+            argv.iter()
+                .any(|arg| Path::new(arg).ends_with(&bevy_manifest))
+        })
         .expect("bevy cargo build");
     let rust = calls
         .iter()
-        .find(|(argv, _)| argv.iter().any(|arg| arg.ends_with("rust/Cargo.toml")))
+        .find(|(argv, _)| {
+            argv.iter()
+                .any(|arg| Path::new(arg).ends_with(&rust_manifest))
+        })
         .expect("rust cargo build");
     assert!(bevy.0.windows(2).any(|w| w == ["--bin", "psiv-bevy"]));
     assert!(rust.0.windows(2).any(|w| w == ["-p", "psiv-pack"]));
