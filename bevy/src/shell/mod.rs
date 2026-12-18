@@ -7,6 +7,7 @@ mod mods;
 mod nav;
 mod options;
 mod pause_drawer;
+mod setup;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -42,6 +43,10 @@ pub use pause_drawer::{
     PauseDrawerBody, PauseDrawerFooter, PauseDrawerPanel, PauseDrawerRoot, PauseLegendScroll,
     PauseMenuButton, PauseRowLabel, SHELL_PAUSE_Z_INDEX, SHELL_UI_CAMERA_ORDER,
     SHELL_UI_RENDER_LAYER, ShellInitialOverlay, ShellState, ShellUiCamera, install_shell,
+};
+pub use setup::{
+    SHELL_SETUP_Z_INDEX, SetupAction, SetupActionButton, SetupOverlayRoot, SetupScreenMode,
+    SetupState, install_setup_ui,
 };
 pub use theme::{
     BADGE_BG, BORDER_FOCUS, BORDER_GLASS, BORDER_SUBTLE, CLOSE_DURATION_SECS, DIVIDER_COLOR,

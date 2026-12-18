@@ -32,6 +32,7 @@ pub mod capture;
 pub mod controls;
 pub mod isolation;
 pub mod keymap;
+pub mod launcher;
 pub mod live_planes;
 pub mod session_host;
 pub mod shell;

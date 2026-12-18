@@ -20,6 +20,7 @@
 //!   clear `FrameTexture` without leaving stale pixels visible.
 
 mod battle_assets;
+mod boot;
 mod offscreen;
 #[cfg(test)]
 mod test_helpers;
@@ -35,14 +36,13 @@ use std::path::PathBuf;
 
 use bevy::prelude::*;
 use kit_bevy_host::{clear_rgba8_image, gpu_image_ready, upload_rgb24_to_rgba8_image};
-use psiv_data::{BattleFiles, GameData, PackOverlay, ValidatedPack};
+use psiv_data::PackOverlay;
 use psiv_frame::animation::FieldAnimation;
-use psiv_frame::battle::stage::Stage;
 use psiv_frame::harness::{BattleFixtureOutcome, HarnessStepper, StepDriver, StepOutcome};
 use psiv_frame::presenter::{CameraTarget, HostAudio, HostEffects, PresentationState};
 use psiv_frame::software::{RenderCaches, RenderOptions, RenderResidency, Renderer, Unsupported};
 use psiv_frame::{Frame as PixelFrame, HEIGHT, Rect, WIDTH};
-use psiv_runtime::{FrameMode, Pad, SaveStore, Session};
+use psiv_runtime::{FrameMode, Pad, Session};
 
 use crate::bevy_host::{FrameTexture, install_sprite_display};
 use crate::isolation::IsolatedPaths;
@@ -175,136 +175,6 @@ pub struct PsivSessionResource {
 }
 
 impl PsivSessionResource {
-    /// Builds the resource over validated isolated paths without touching any
-    /// repository or ambient user directories.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if pack loading, renderer loading, render cache setup,
-    /// battle loading, presentation manifest loading, or session boot fails.
-    pub fn load(config: &BootConfig, paths: &IsolatedPaths) -> Result<Self, String> {
-        Self::load_with_slot(config, paths, None, None)
-    }
-
-    /// Builds the resource over a composed [`PackOverlay`] (reusing any
-    /// already-validated pack records), wiring active mod scenes and total
-    /// conversion entry overrides onto the session.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if overlay record loading, renderer/cache setup,
-    /// presentation manifest loading, or session boot fails.
-    pub(crate) fn load_overlay(
-        config: &BootConfig,
-        paths: &IsolatedPaths,
-        pack: PackOverlay,
-        validated: Option<ValidatedPack>,
-    ) -> Result<Self, String> {
-        Self::load_inner(config, paths, pack, validated, None, None)
-    }
-
-    fn load_with_slot(
-        config: &BootConfig,
-        paths: &IsolatedPaths,
-        slot: Option<usize>,
-        stepper: Option<&HarnessStepper>,
-    ) -> Result<Self, String> {
-        let pack = PackOverlay::base(paths.pack_dir());
-        Self::load_inner(config, paths, pack, None, slot, stepper)
-    }
-
-    fn load_inner(
-        config: &BootConfig,
-        paths: &IsolatedPaths,
-        pack: PackOverlay,
-        validated: Option<ValidatedPack>,
-        slot: Option<usize>,
-        stepper: Option<&HarnessStepper>,
-    ) -> Result<Self, String> {
-        let (data, validated_battles) = match validated {
-            Some(v) => (v.game_data, v.battle_files),
-            None => (
-                GameData::load_overlay(&pack).map_err(|e| format!("GameData::load failed: {e}"))?,
-                None,
-            ),
-        };
-        let renderer = Box::new(
-            Renderer::load(&data, &pack).map_err(|e| format!("Renderer::load failed: {e}"))?,
-        );
-        let caches = Box::new(
-            RenderCaches::load(&data, &pack)
-                .map_err(|e| format!("RenderCaches::load failed: {e}"))?,
-        );
-        let mut start = Session::start(data);
-        if config.enable_battles {
-            let battles = match validated_battles {
-                Some(b) => b,
-                None => BattleFiles::load_overlay(&pack)
-                    .map_err(|e| format!("BattleFiles::load failed: {e}"))?,
-            };
-            start = start.with_battles(battles);
-        }
-        if config.attach_save_store {
-            start = start.with_saves(SaveStore::new(paths.save_dir()));
-        }
-        if !pack.mod_scenes().is_empty() {
-            start = start.with_mod_scenes(pack.mod_scenes().clone());
-        }
-        start = start.with_entry_override(pack.entry_override());
-        if let Some(stepper) = stepper {
-            start =
-                start.with_scene_dialogue_autoclose(stepper.selectors().scene_dialogue_autoclose());
-        }
-        let session = Box::new(if let Some(slot) = slot {
-            start.continue_slot(slot)?
-        } else if config.start_at_title {
-            start.power_on()?
-        } else {
-            start.field()?
-        });
-        let mut presenter = Box::new(PresentationState::default());
-        let manifest_errors = presenter.configure_manifest(&pack);
-        if !manifest_errors.is_empty() {
-            return Err(format!(
-                "PresentationState::configure_manifest failed: {}",
-                manifest_errors.join("; ")
-            ));
-        }
-        let battle_stage_mounted = config.enable_battles && config.mount_battle_stage;
-        if battle_stage_mounted {
-            let stage = Stage::load(&pack, session.runtime().dialogue_pack())
-                .map_err(|e| format!("Stage::load failed: {e}"))?;
-            presenter.set_stage(stage);
-        }
-        let boot_effects = presenter.enter_field(&session);
-        let last_camera_target = boot_effects.camera_target;
-        let battle_assets = HostBattleAssets::new(pack.clone());
-        let latched_step_error = collect_effects_error(&boot_effects, battle_stage_mounted);
-        Ok(Self {
-            session,
-            renderer: Some(renderer),
-            caches: Some(caches),
-            pack,
-            battle_assets,
-            battle_stage_mounted,
-            presenter,
-            render_options: RenderOptions::default(),
-            last_effects: Some(boot_effects),
-            audio_queue: None,
-            last_camera_target,
-            pending_title_teardown: false,
-            steps: 0,
-            render_uploads: 0,
-            cache_invalidations: 0,
-            caches_warm: false,
-            defer_upload: false,
-            frame_dirty: true,
-            last_rendered_frame: None,
-            last_render_error: None,
-            latched_step_error,
-        })
-    }
-
     /// Wraps an already-booted live-planes capture session with strict
     /// [`Renderer`] and [`RenderCaches`] disabled so strict image backfilling
     /// is impossible.
@@ -979,18 +849,26 @@ pub(crate) fn install_session_schedules(app: &mut App, display_path: DisplayPath
         )
             .chain(),
     );
-    app.add_systems(FixedUpdate, step_session_system);
+    app.add_systems(
+        FixedUpdate,
+        step_session_system.run_if(resource_exists::<PsivSessionResource>),
+    );
     match display_path {
         DisplayPath::StrictCompose => {
             app.add_systems(
                 Update,
-                sync_frame_texture_system.in_set(HostUpdateSet::SyncDisplay),
+                sync_frame_texture_system
+                    .in_set(HostUpdateSet::SyncDisplay)
+                    .run_if(resource_exists::<PsivSessionResource>),
             );
         }
         DisplayPath::LivePlanes => {
             app.add_systems(
                 Update,
-                sync_live_planes_system.in_set(HostUpdateSet::SyncDisplay),
+                sync_live_planes_system
+                    .in_set(HostUpdateSet::SyncDisplay)
+                    .run_if(resource_exists::<PsivSessionResource>)
+                    .run_if(resource_exists::<LivePlanesResource>),
             );
         }
     }

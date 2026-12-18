@@ -556,13 +556,11 @@ fn the_extension_file_names_every_platforms_library() {
 #[test]
 fn the_smoke_test_waits_for_lines_the_setup_screen_writes() {
     let setup = fs::read_to_string(repo_root().join("rust/psiv-godot/src/pack_setup.rs")).unwrap();
-    for text in [
-        SETUP_SHOWN.trim_end(),
-        BUILD_STARTED.trim_end(),
-        NOT_THE_ROM,
-    ] {
+    let rom = fs::read_to_string(repo_root().join("rust/psiv-pack/src/rom.rs")).unwrap();
+    for text in [SETUP_SHOWN.trim_end(), BUILD_STARTED.trim_end()] {
         assert!(setup.contains(text), "missing {text}");
     }
+    assert!(rom.contains(NOT_THE_ROM), "missing {NOT_THE_ROM}");
 }
 
 #[test]

@@ -23,7 +23,7 @@
 mod mod_reload;
 #[cfg(test)]
 mod mod_tests;
-mod mods;
+pub(crate) mod mods;
 pub mod presentation;
 pub(crate) mod settings;
 #[cfg(test)]
@@ -571,9 +571,9 @@ fn verify_windowed_adapter_system(world: &mut World) {
     check_adapter_receipt(world, receipt);
 }
 
-fn flush_settings_on_exit(settings: &mut SettingsState) {
+pub(crate) fn flush_settings_on_exit(host: &str, settings: &mut SettingsState) {
     if let psiv_shell::settings_store::SaveOutcome::Failed(err) = settings.save_if_dirty() {
-        eprintln!("psiv-bevy-window: failed to flush settings on exit: {err}");
+        eprintln!("{host}: failed to flush settings on exit: {err}");
     }
 }
 
@@ -585,7 +585,7 @@ fn finish_windowed_exit(
     app_exit: &mut MessageWriter<AppExit>,
 ) {
     if let Some(settings) = settings_state {
-        flush_settings_on_exit(settings);
+        flush_settings_on_exit("psiv-bevy-window", settings);
     }
     runtime.record_clean_exit(reason, sim_steps);
     runtime.exit_sent = true;
@@ -971,7 +971,7 @@ pub fn run_windowed(config: WindowedConfig) -> Result<WindowedOutcome, String> {
         return Err("windowed host exited with non-zero Bevy AppExit".to_owned());
     }
     if let Some(mut settings) = built.app.world_mut().get_resource_mut::<SettingsState>() {
-        flush_settings_on_exit(&mut settings);
+        flush_settings_on_exit("psiv-bevy-window", &mut settings);
     }
     if final_outcome.exit_reason.is_none() {
         final_outcome.exit_reason = Some(WindowedExitReason::Closed);
