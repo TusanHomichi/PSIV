@@ -296,7 +296,8 @@ fn dev_hot_reload_preserves_field_state_isolates_failures_and_skips_battle() {
     assert_eq!(fs::read(&settings_path).unwrap(), malformed);
     assert!(!root.join("settings.json.damaged").exists());
 
-    fs::remove_dir_all(&root).unwrap();
+    drop(app);
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -341,5 +342,6 @@ fn script_verification_run_suppresses_dev_hot_reload_screenshots_hud_and_toasts(
             .any_visible()
     );
 
-    fs::remove_dir_all(&root).unwrap();
+    drop(app);
+    let _ = fs::remove_dir_all(&root);
 }

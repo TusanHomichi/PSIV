@@ -561,6 +561,17 @@ fn probe_host_audio_succeeds_without_hardware_device() {
 }
 
 #[test]
+fn probe_host_audio_is_safe_across_short_lived_threads() {
+    for _ in 0..2 {
+        let (ok, detail) = std::thread::spawn(|| probe_host_audio(&AudioSettings::default()))
+            .join()
+            .expect("probe_host_audio thread should not panic");
+        assert!(ok, "{detail}");
+        assert!(detail.contains("bevy_audio"), "{detail}");
+    }
+}
+
+#[test]
 fn queued_chimes_use_updated_settings_applied_before_update_players() {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, AssetPlugin::default()));

@@ -185,11 +185,17 @@ fn register_output_systems(app: &mut App, output: Output, register_audio_sources
         );
 }
 
-/// Probes host audio synthesis + Bevy `AudioPlugin` / standby mixer initialization
-/// safely on desktop or headless `--self-check` environments.
+/// Probes host audio synthesis + Bevy offline mixer initialization safely on
+/// desktop or headless `--self-check` environments without opening an OS audio
+/// device.
 #[must_use]
 pub fn probe_host_audio(audio_settings: &AudioSettings) -> (bool, String) {
+    use std::sync::Arc;
+
+    use bevy::audio::{Decodable as _, Source as _};
+
     let mut chimes = UiChimeBank::default();
+    let mut confirm_pcm = None;
     for chime in [
         UiChime::Move,
         UiChime::Confirm,
@@ -197,18 +203,48 @@ pub fn probe_host_audio(audio_settings: &AudioSettings) -> (bool, String) {
         UiChime::FmPreview,
         UiChime::PsgPreview,
     ] {
-        if let Err(err) = chimes.clip(chime) {
-            return (false, format!("ui chime synthesis failed: {err}"));
+        let pcm = match chimes.clip(chime) {
+            Ok(pcm) => pcm,
+            Err(err) => return (false, format!("ui chime synthesis failed: {err}")),
+        };
+        let samples: Vec<f32> = Clip::Effect(Arc::clone(&pcm)).decoder().take(64).collect();
+        if samples.is_empty() || samples.iter().any(|sample| !sample.is_finite()) {
+            return (false, format!("ui chime decoder invalid ({chime:?})"));
+        }
+        if chime == UiChime::Confirm {
+            confirm_pcm = Some(pcm);
         }
     }
 
+    let chip_decoder = Chip::new(SoundMachine::new()).decoder();
+    if chip_decoder.sample_rate().get() != psiv_sound::SAMPLE_RATE
+        || chip_decoder.channels().get() != 2
+    {
+        return (false, "chip audio decoder format mismatch".to_owned());
+    }
+    let chip_samples: Vec<f32> = chip_decoder.take(128).collect();
+    if chip_samples.len() != 128 || chip_samples.iter().any(|sample| !sample.is_finite()) {
+        return (
+            false,
+            "chip audio decoder produced invalid samples".to_owned(),
+        );
+    }
+
+    if let Some(confirm_pcm) = confirm_pcm {
+        let (player, mut queue) = rodio::Player::new();
+        player.append(Clip::Effect(confirm_pcm).decoder());
+        let mut sink = AudioSink::new(player);
+        sink.set_volume(Volume::Linear(0.5));
+        let mixed: Vec<f32> = queue.by_ref().take(64).collect();
+        if mixed.is_empty() || mixed.iter().any(|sample| !sample.is_finite()) {
+            return (false, "offline mixer produced invalid samples".to_owned());
+        }
+        drop(sink);
+    }
+
     let mut app = App::new();
-    app.add_plugins((
-        MinimalPlugins,
-        AssetPlugin::default(),
-        bevy::audio::AudioPlugin::default(),
-    ));
-    install_standby(&mut app, audio_settings.clone(), true);
+    app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+    install_standby(&mut app, audio_settings.clone(), false);
     if let Some(mut output) = app.world_mut().get_resource_mut::<Output>() {
         output.play_ui_chime(UiChime::Confirm);
     } else {
