@@ -375,7 +375,7 @@ fn settings_boundary_validation_blocks_pack_mod_scratch_and_escaping_symlinks() 
     );
     assert!(
         validate_settings_path_boundaries(
-            &pack.join("missing/../../outside/settings.json"),
+            Path::new(&format!("{}\\", trailing_base.display())),
             &pack,
             &prepared,
             &scratch
@@ -384,21 +384,49 @@ fn settings_boundary_validation_blocks_pack_mod_scratch_and_escaping_symlinks() 
     );
     assert!(
         validate_settings_path_boundaries(
-            &mods_dir.join("missing/../../outside/settings.json"),
+            Path::new(&format!("{}\\.", trailing_base.display())),
             &pack,
             &prepared,
             &scratch
         )
         .is_err()
     );
+
+    // Use a non-verbatim root so `Path::join` retains `..` on Windows verbatim temp paths.
+    let raw_root = std::env::temp_dir().join(root.file_name().unwrap());
+    for base in [
+        raw_root.join("pack"),
+        raw_root.join("mods"),
+        raw_root.join("scratch"),
+    ] {
+        let traversal = base
+            .join("missing")
+            .join("..")
+            .join("..")
+            .join("outside")
+            .join("settings.json");
+        assert!(
+            traversal
+                .components()
+                .any(|c| matches!(c, Component::ParentDir)),
+            "path must retain '..': {}",
+            traversal.display()
+        );
+        assert!(validate_settings_path_boundaries(&traversal, &pack, &prepared, &scratch).is_err());
+    }
+    let raw_pack_traversal = if cfg!(windows) {
+        PathBuf::from(format!(
+            "{}\\missing\\..\\..\\outside\\settings.json",
+            pack.display()
+        ))
+    } else {
+        PathBuf::from(format!(
+            "{}/missing/../../outside/settings.json",
+            pack.display()
+        ))
+    };
     assert!(
-        validate_settings_path_boundaries(
-            &scratch.join("missing/../../outside/settings.json"),
-            &pack,
-            &prepared,
-            &scratch
-        )
-        .is_err()
+        validate_settings_path_boundaries(&raw_pack_traversal, &pack, &prepared, &scratch).is_err()
     );
     assert!(validate_settings_path_boundaries(&root, &pack, &prepared, &scratch).is_err());
     assert!(
@@ -440,6 +468,17 @@ fn settings_boundary_validation_blocks_pack_mod_scratch_and_escaping_symlinks() 
                 &scratch
             )
             .is_err()
+        );
+
+        let target_slash = root.join("target-slash.json");
+        symlink("outside.json/", &target_slash).unwrap();
+        assert!(
+            validate_settings_path_boundaries(&target_slash, &pack, &prepared, &scratch).is_err()
+        );
+        let target_dot = root.join("target-dot.json");
+        symlink("outside.json/.", &target_dot).unwrap();
+        assert!(
+            validate_settings_path_boundaries(&target_dot, &pack, &prepared, &scratch).is_err()
         );
 
         let into_scratch = root.join("link-to-scratch.json");

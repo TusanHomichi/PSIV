@@ -5,6 +5,7 @@
 #[cfg(test)]
 mod tests;
 
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::ErrorKind;
 use std::num::NonZeroU64;
@@ -87,14 +88,158 @@ fn validate_settings_leaf_syntax(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone)]
+enum OwnedComponent {
+    Prefix(OsString),
+    RootDir(OsString),
+    CurDir,
+    ParentDir,
+    Normal(OsString),
+}
+
+fn owned_components(path: &Path) -> Vec<OwnedComponent> {
+    path.components()
+        .map(|comp| match comp {
+            Component::Prefix(prefix) => OwnedComponent::Prefix(prefix.as_os_str().to_os_string()),
+            Component::RootDir => OwnedComponent::RootDir(comp.as_os_str().to_os_string()),
+            Component::CurDir => OwnedComponent::CurDir,
+            Component::ParentDir => OwnedComponent::ParentDir,
+            // Rust treats '.' / '..' inside Windows verbatim (`\\?\`) paths as Normal;
+            // normalize them here so traversal checks apply identically.
+            Component::Normal(part) if part == OsStr::new("..") => OwnedComponent::ParentDir,
+            Component::Normal(part) if part == OsStr::new(".") => OwnedComponent::CurDir,
+            Component::Normal(part) => OwnedComponent::Normal(part.to_os_string()),
+        })
+        .collect()
+}
+
+struct PathWalkState<'a> {
+    display_path: &'a Path,
+    label: &'a str,
+    enforce_file_leaf: bool,
+    candidates: Vec<PathBuf>,
+    intermediate_symlinks: Vec<PathBuf>,
+    hops_left: usize,
+}
+
+impl PathWalkState<'_> {
+    fn walk(&mut self, mut probe: PathBuf, comps: &[OwnedComponent]) -> Result<PathBuf, String> {
+        let mut missing = false;
+
+        for (idx, comp) in comps.iter().enumerate() {
+            match comp {
+                OwnedComponent::Prefix(part) | OwnedComponent::RootDir(part) => {
+                    probe.push(part);
+                    missing = false;
+                }
+                OwnedComponent::CurDir => {}
+                OwnedComponent::ParentDir => {
+                    if missing {
+                        return Err(format!(
+                            "{} {} must not traverse '..' across non-existent directories",
+                            self.label,
+                            self.display_path.display()
+                        ));
+                    }
+                    probe.pop();
+                    if let Ok(canonical) = fs::canonicalize(&probe) {
+                        probe = canonical;
+                    }
+                }
+                OwnedComponent::Normal(part) => {
+                    probe.push(part);
+                    let is_leaf = idx + 1 == comps.len();
+                    if missing {
+                        continue;
+                    }
+                    match fs::symlink_metadata(&probe) {
+                        Ok(meta) if meta.file_type().is_symlink() => {
+                            if is_leaf {
+                                self.candidates.push(probe.clone());
+                            } else {
+                                self.intermediate_symlinks.push(probe.clone());
+                            }
+
+                            if self.hops_left == 0 {
+                                return Err(format!(
+                                    "too many symlink levels inspecting {} {}",
+                                    self.label,
+                                    self.display_path.display()
+                                ));
+                            }
+                            self.hops_left -= 1;
+
+                            let link_target = fs::read_link(&probe).map_err(|e| {
+                                format!("cannot read symlink {}: {e}", probe.display())
+                            })?;
+                            if link_target.as_os_str().is_empty() {
+                                return Err(format!(
+                                    "symlink {} has an empty target",
+                                    probe.display()
+                                ));
+                            }
+                            if self.enforce_file_leaf && is_leaf {
+                                validate_settings_leaf_syntax(&link_target)?;
+                            }
+                            let next_probe = if link_target.is_absolute() {
+                                PathBuf::new()
+                            } else {
+                                probe
+                                    .parent()
+                                    .filter(|p| !p.as_os_str().is_empty())
+                                    .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+                            };
+                            let mut next_comps = owned_components(&link_target);
+                            next_comps.extend(comps[idx + 1..].iter().cloned());
+                            return self.walk(next_probe, &next_comps);
+                        }
+                        Ok(meta) => {
+                            if self.enforce_file_leaf && is_leaf && meta.is_dir() {
+                                return Err(format!(
+                                    "{} {} is a directory",
+                                    self.label,
+                                    self.display_path.display()
+                                ));
+                            }
+                            if !is_leaf && !meta.is_dir() {
+                                return Err(format!(
+                                    "{} {} traverses non-directory {}",
+                                    self.label,
+                                    self.display_path.display(),
+                                    probe.display()
+                                ));
+                            }
+                            probe = fs::canonicalize(&probe).map_err(|e| {
+                                format!(
+                                    "cannot inspect {} {}: {e}",
+                                    self.label,
+                                    self.display_path.display()
+                                )
+                            })?;
+                        }
+                        Err(e) if e.kind() == ErrorKind::NotFound => missing = true,
+                        Err(e) => {
+                            return Err(format!(
+                                "cannot inspect {} {}: {e}",
+                                self.label,
+                                self.display_path.display()
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        self.candidates.push(probe.clone());
+        Ok(probe)
+    }
+}
+
 fn walk_path_and_collect(
     path: &Path,
     label: &str,
     enforce_file_leaf: bool,
-    candidates: &mut Vec<PathBuf>,
-    intermediate_symlinks: &mut Vec<PathBuf>,
-    hops_left: &mut usize,
-) -> Result<PathBuf, String> {
+) -> Result<(Vec<PathBuf>, Vec<PathBuf>), String> {
     let raw = path.as_os_str();
     if raw.is_empty() {
         return Err(format!("{label} must not be empty"));
@@ -103,7 +248,7 @@ fn walk_path_and_collect(
         return Err(format!("{label} must not contain NUL bytes"));
     }
 
-    let mut probe = if path.is_absolute() {
+    let probe = if path.is_absolute() {
         PathBuf::new()
     } else {
         let cwd = std::env::current_dir()
@@ -116,105 +261,17 @@ fn walk_path_and_collect(
         })?
     };
 
-    let comps: Vec<Component<'_>> = path.components().collect();
-    let mut missing = false;
-
-    for (idx, comp) in comps.iter().enumerate() {
-        match comp {
-            Component::Prefix(_) | Component::RootDir => {
-                probe.push(comp.as_os_str());
-                missing = false;
-            }
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if missing {
-                    return Err(format!(
-                        "{label} {} must not traverse '..' across non-existent directories",
-                        path.display()
-                    ));
-                }
-                probe.pop();
-                if let Ok(canonical) = fs::canonicalize(&probe) {
-                    probe = canonical;
-                }
-            }
-            Component::Normal(part) => {
-                probe.push(part);
-                let is_leaf = idx + 1 == comps.len();
-                if missing {
-                    continue;
-                }
-                match fs::symlink_metadata(&probe) {
-                    Ok(meta) if meta.file_type().is_symlink() => {
-                        if is_leaf {
-                            candidates.push(probe.clone());
-                        } else {
-                            intermediate_symlinks.push(probe.clone());
-                        }
-
-                        if *hops_left == 0 {
-                            return Err(format!(
-                                "too many symlink levels inspecting {label} {}",
-                                path.display()
-                            ));
-                        }
-                        *hops_left -= 1;
-
-                        let link_target = fs::read_link(&probe)
-                            .map_err(|e| format!("cannot read symlink {}: {e}", probe.display()))?;
-                        if link_target.as_os_str().is_empty() {
-                            return Err(format!("symlink {} has an empty target", probe.display()));
-                        }
-                        let mut redirected = if link_target.is_absolute() {
-                            link_target
-                        } else {
-                            probe
-                                .parent()
-                                .filter(|p| !p.as_os_str().is_empty())
-                                .unwrap_or_else(|| Path::new("."))
-                                .join(link_target)
-                        };
-                        for rest in &comps[idx + 1..] {
-                            redirected.push(rest.as_os_str());
-                        }
-                        if enforce_file_leaf && is_leaf {
-                            validate_settings_leaf_syntax(&redirected)?;
-                        }
-                        return walk_path_and_collect(
-                            &redirected,
-                            label,
-                            enforce_file_leaf,
-                            candidates,
-                            intermediate_symlinks,
-                            hops_left,
-                        );
-                    }
-                    Ok(meta) => {
-                        if enforce_file_leaf && is_leaf && meta.is_dir() {
-                            return Err(format!("{label} {} is a directory", path.display()));
-                        }
-                        if !is_leaf && !meta.is_dir() {
-                            return Err(format!(
-                                "{label} {} traverses non-directory {}",
-                                path.display(),
-                                probe.display()
-                            ));
-                        }
-                        probe = fs::canonicalize(&probe).map_err(|e| {
-                            format!("cannot inspect {label} {}: {e}", path.display())
-                        })?;
-                    }
-                    Err(e) if e.kind() == ErrorKind::NotFound => missing = true,
-                    Err(e) => {
-                        return Err(format!("cannot inspect {label} {}: {e}", path.display()));
-                    }
-                }
-            }
-        }
-    }
-
-    candidates.push(probe.clone());
-    Ok(probe)
+    let comps = owned_components(path);
+    let mut state = PathWalkState {
+        display_path: path,
+        label,
+        enforce_file_leaf,
+        candidates: Vec::new(),
+        intermediate_symlinks: Vec::new(),
+        hops_left: MAX_SYMLINK_HOPS,
+    };
+    state.walk(probe, &comps)?;
+    Ok((state.candidates, state.intermediate_symlinks))
 }
 
 /// Verifies that `path` (and every symlink target it follows) is a valid file
@@ -228,32 +285,12 @@ pub(crate) fn validate_settings_path_boundaries(
 ) -> Result<(), String> {
     validate_settings_leaf_syntax(path)?;
 
-    let mut candidates = Vec::new();
-    let mut intermediate_symlinks = Vec::new();
-    let mut hops = MAX_SYMLINK_HOPS;
-    walk_path_and_collect(
-        path,
-        "settings file",
-        true,
-        &mut candidates,
-        &mut intermediate_symlinks,
-        &mut hops,
-    )?;
+    let (candidates, intermediate_symlinks) = walk_path_and_collect(path, "settings file", true)?;
 
     let pack_mount = MountedDir::open(pack_dir)
         .map_err(|e| format!("cannot open pack directory {}: {e}", pack_dir.display()))?;
 
-    let mut scratch_candidates = Vec::new();
-    let mut scratch_intermediate_symlinks = Vec::new();
-    let mut scratch_hops = MAX_SYMLINK_HOPS;
-    walk_path_and_collect(
-        scratch_dir,
-        "scratch directory",
-        false,
-        &mut scratch_candidates,
-        &mut scratch_intermediate_symlinks,
-        &mut scratch_hops,
-    )?;
+    let (scratch_candidates, _) = walk_path_and_collect(scratch_dir, "scratch directory", false)?;
 
     for candidate in &candidates {
         if let Some(root) = pack_mount.overlap(candidate) {
