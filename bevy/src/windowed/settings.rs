@@ -1,28 +1,40 @@
-//! Explicit read-only `settings.json` loading, viewport policy, primary window
-//! configuration, and desktop stepping policy for `psiv-bevy-window`.
+//! Persisted `settings.json` management via `psiv_shell::settings_store::SettingsStore`,
+//! pre-open boundary overlap checks, live runtime settings sync, viewport policy,
+//! primary window configuration, and desktop stepping policy for `psiv-bevy-window`.
 
+#[cfg(test)]
+mod tests;
+
+use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::ErrorKind;
 use std::num::NonZeroU64;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use bevy::camera::Viewport;
-use bevy::prelude::{Resource, UVec2, default};
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
 use bevy::window::{
-    MonitorSelection, PresentMode, Window, WindowMode as BevyWindowMode, WindowPosition,
-    WindowResizeConstraints, WindowResolution,
+    MonitorSelection, PresentMode, PrimaryWindow, Window, WindowMode as BevyWindowMode,
+    WindowPosition, WindowResizeConstraints, WindowResolution,
 };
-use kit_diag::{FileId, JsonKind, JsonNode, strip_bom};
-use kit_settings::{GameSettings, MigrationError, RunError, VERSION_KEY};
+use kit_io::MountedDir;
 use psiv_data::mods::MigrationScan;
 use psiv_data::{
-    AspectMode, GameplaySettings, GraphicsSettings, ModSettings, PlayerSettings, ScalingMode,
-    WindowMode,
+    AspectMode, GameplaySettings, GraphicsSettings, ModSettings, PlayerSettings, PsivSettings,
+    ScalingMode, WindowMode,
 };
 use psiv_frame::viewport::{BASE_HEIGHT, BASE_WIDTH, ViewportInput, compute_viewport};
 use psiv_frame::{HEIGHT, WIDTH};
+use psiv_shell::settings_store::{SaveOutcome, SettingsLocation, SettingsStore};
 
-use super::{DEFAULT_WINDOW_SCALE, window_pixel_size};
-use crate::isolation::{read_regular_non_symlink_bytes, sha256_hex};
+use super::mods::PreparedWindowMods;
+use super::{DEFAULT_WINDOW_SCALE, apply_window_settings_to_session, window_pixel_size};
+use crate::isolation::paths_overlap;
+use crate::keymap::InputBindings;
+use crate::session_host::PsivSessionResource;
+
+const MAX_SYMLINK_HOPS: usize = 32;
 
 /// Preview defaults used when `--settings` is omitted: `PlayerSettings::default()`
 /// with the historical `3x` `SquarePixels` + `Integer` windowed preview geometry.
@@ -33,55 +45,6 @@ pub fn preview_default_settings() -> PlayerSettings {
     settings.graphics.scaling_mode = ScalingMode::Integer;
     settings.graphics.window_scale = DEFAULT_WINDOW_SCALE;
     settings
-}
-
-/// Canonical path and SHA-256 of the explicit `--settings` file pinned at launch.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PinnedSettingsFile {
-    path: PathBuf,
-    sha256: String,
-}
-
-impl PinnedSettingsFile {
-    /// Canonical filesystem path of the read-only settings file.
-    #[must_use]
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    /// Lowercase hex SHA-256 captured when the file was read at startup.
-    #[must_use]
-    pub fn sha256(&self) -> &str {
-        &self.sha256
-    }
-
-    /// Verifies that the pinned `--settings` file still exists as a regular
-    /// non-symlink file with bit-identical contents after exit.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the file vanished, became a symlink, cannot be read,
-    /// or changed bytes during the run.
-    pub fn verify_untouched(&self) -> Result<(), String> {
-        let bytes = read_regular_non_symlink_bytes(&self.path, "settings file")?;
-        let actual = sha256_hex(&bytes);
-        if actual != self.sha256 {
-            return Err(format!(
-                "settings file {} was modified during run: expected sha256 {}, got {actual}",
-                self.path.display(),
-                self.sha256
-            ));
-        }
-        Ok(())
-    }
-}
-
-/// Verified [`PlayerSettings`], [`ModSettings`], and read-only pin loaded from `--settings`.
-#[derive(Debug, Clone)]
-pub struct LoadedWindowSettings {
-    pub settings: PlayerSettings,
-    pub mods: ModSettings,
-    pub pinned: PinnedSettingsFile,
 }
 
 /// How enabled `mods.entries` in `--settings` interact with CLI mod flags.
@@ -95,138 +58,577 @@ pub(crate) enum SettingsModPolicy {
     AllowEntries,
 }
 
-fn probe_settings_version(root: &JsonNode) -> Result<u32, String> {
-    let members = root
-        .as_object()
-        .ok_or_else(|| "settings file root must be a JSON object".to_owned())?;
-    let key = [Some(VERSION_KEY), PlayerSettings::LEGACY_VERSION_KEY]
-        .into_iter()
-        .flatten()
-        .find(|k| members.iter().any(|m| m.key == *k));
-    let Some(key) = key else {
-        return PlayerSettings::MISSING_VERSION
-            .ok_or_else(|| format!("settings file is missing required `{VERSION_KEY}`"));
-    };
-    let Some(node) = root.get(key) else {
-        return Err(format!("settings file `{key}` is missing"));
-    };
-    match &node.kind {
-        JsonKind::Number(n) => n
-            .as_u64()
-            .and_then(|v| u32::try_from(v).ok())
-            .ok_or_else(|| format!("settings file `{key}` must be a non-negative u32 integer")),
-        _ => Err(format!("settings file `{key}` must be a JSON integer")),
-    }
-}
-
-/// Reads and strictly validates one explicit `settings.json` without creating
-/// backups, migrating on disk, or falling back to defaults on error.
-///
-/// # Errors
-///
-/// Returns an error if `path` is empty, missing, a symlink, invalid UTF-8,
-/// invalid JSON (including duplicate keys), has an unsupported/out-of-range
-/// version or field, drops unrecognized fields during migration, or enables mod
-/// overlays / custom mod roots without `--mods-dir`.
-pub fn load_explicit_settings(path: &Path) -> Result<LoadedWindowSettings, String> {
-    load_explicit_settings_with_scan(
-        path,
-        &MigrationScan::default(),
-        SettingsModPolicy::RefuseEnabled,
-    )
-}
-
-pub(crate) fn load_explicit_settings_with_scan(
-    path: &Path,
-    scan: &MigrationScan,
-    mod_policy: SettingsModPolicy,
-) -> Result<LoadedWindowSettings, String> {
-    if path.as_os_str().is_empty() {
+fn validate_settings_leaf_syntax(path: &Path) -> Result<(), String> {
+    let raw = path.as_os_str();
+    if raw.is_empty() {
         return Err("an explicit settings file path is required".to_owned());
     }
-    let bytes = read_regular_non_symlink_bytes(path, "settings file")?;
-    let canonical = fs::canonicalize(path)
-        .map_err(|e| format!("cannot canonicalize settings file {}: {e}", path.display()))?;
-    let pinned = PinnedSettingsFile {
-        path: canonical,
-        sha256: sha256_hex(&bytes),
+    let bytes = raw.as_encoded_bytes();
+    if bytes.contains(&0) {
+        return Err("settings file path must not contain NUL bytes".to_owned());
+    }
+    if matches!(bytes.last(), Some(b'/' | b'\\')) {
+        return Err(format!(
+            "settings file {} must not end with a path separator",
+            path.display()
+        ));
+    }
+    if matches!(
+        bytes.rsplit(|&b| b == b'/' || b == b'\\').next(),
+        Some(b"" | b"." | b"..")
+    ) {
+        return Err(format!("settings file {} must name a file", path.display()));
+    }
+    if !matches!(
+        path.components().next_back(),
+        Some(Component::Normal(name)) if !name.is_empty()
+    ) {
+        return Err(format!("settings file {} must name a file", path.display()));
+    }
+    Ok(())
+}
+
+#[derive(Clone)]
+enum OwnedComponent {
+    Prefix(OsString),
+    RootDir(OsString),
+    CurDir,
+    ParentDir,
+    Normal(OsString),
+}
+
+fn owned_components(path: &Path) -> Vec<OwnedComponent> {
+    path.components()
+        .map(|comp| match comp {
+            Component::Prefix(prefix) => OwnedComponent::Prefix(prefix.as_os_str().to_os_string()),
+            Component::RootDir => OwnedComponent::RootDir(comp.as_os_str().to_os_string()),
+            Component::CurDir => OwnedComponent::CurDir,
+            Component::ParentDir => OwnedComponent::ParentDir,
+            // Rust treats '.' / '..' inside Windows verbatim (`\\?\`) paths as Normal;
+            // normalize them here so traversal checks apply identically.
+            Component::Normal(part) if part == OsStr::new("..") => OwnedComponent::ParentDir,
+            Component::Normal(part) if part == OsStr::new(".") => OwnedComponent::CurDir,
+            Component::Normal(part) => OwnedComponent::Normal(part.to_os_string()),
+        })
+        .collect()
+}
+
+struct PathWalkState<'a> {
+    display_path: &'a Path,
+    label: &'a str,
+    enforce_file_leaf: bool,
+    candidates: Vec<PathBuf>,
+    intermediate_symlinks: Vec<PathBuf>,
+    hops_left: usize,
+}
+
+impl PathWalkState<'_> {
+    fn walk(&mut self, mut probe: PathBuf, comps: &[OwnedComponent]) -> Result<PathBuf, String> {
+        let mut missing = false;
+
+        for (idx, comp) in comps.iter().enumerate() {
+            match comp {
+                OwnedComponent::Prefix(part) | OwnedComponent::RootDir(part) => {
+                    probe.push(part);
+                    missing = false;
+                }
+                OwnedComponent::CurDir => {}
+                OwnedComponent::ParentDir => {
+                    if missing {
+                        return Err(format!(
+                            "{} {} must not traverse '..' across non-existent directories",
+                            self.label,
+                            self.display_path.display()
+                        ));
+                    }
+                    probe.pop();
+                    if let Ok(canonical) = fs::canonicalize(&probe) {
+                        probe = canonical;
+                    }
+                }
+                OwnedComponent::Normal(part) => {
+                    probe.push(part);
+                    let is_leaf = idx + 1 == comps.len();
+                    if missing {
+                        continue;
+                    }
+                    match fs::symlink_metadata(&probe) {
+                        Ok(meta) if meta.file_type().is_symlink() => {
+                            if is_leaf {
+                                self.candidates.push(probe.clone());
+                            } else {
+                                self.intermediate_symlinks.push(probe.clone());
+                            }
+
+                            if self.hops_left == 0 {
+                                return Err(format!(
+                                    "too many symlink levels inspecting {} {}",
+                                    self.label,
+                                    self.display_path.display()
+                                ));
+                            }
+                            self.hops_left -= 1;
+
+                            let link_target = fs::read_link(&probe).map_err(|e| {
+                                format!("cannot read symlink {}: {e}", probe.display())
+                            })?;
+                            if link_target.as_os_str().is_empty() {
+                                return Err(format!(
+                                    "symlink {} has an empty target",
+                                    probe.display()
+                                ));
+                            }
+                            if self.enforce_file_leaf && is_leaf {
+                                validate_settings_leaf_syntax(&link_target)?;
+                            }
+                            let next_probe = if link_target.is_absolute() {
+                                PathBuf::new()
+                            } else {
+                                probe
+                                    .parent()
+                                    .filter(|p| !p.as_os_str().is_empty())
+                                    .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+                            };
+                            let mut next_comps = owned_components(&link_target);
+                            next_comps.extend(comps[idx + 1..].iter().cloned());
+                            return self.walk(next_probe, &next_comps);
+                        }
+                        Ok(meta) => {
+                            if self.enforce_file_leaf && is_leaf && meta.is_dir() {
+                                return Err(format!(
+                                    "{} {} is a directory",
+                                    self.label,
+                                    self.display_path.display()
+                                ));
+                            }
+                            if !is_leaf && !meta.is_dir() {
+                                return Err(format!(
+                                    "{} {} traverses non-directory {}",
+                                    self.label,
+                                    self.display_path.display(),
+                                    probe.display()
+                                ));
+                            }
+                            probe = fs::canonicalize(&probe).map_err(|e| {
+                                format!(
+                                    "cannot inspect {} {}: {e}",
+                                    self.label,
+                                    self.display_path.display()
+                                )
+                            })?;
+                        }
+                        Err(e) if e.kind() == ErrorKind::NotFound => missing = true,
+                        Err(e) => {
+                            return Err(format!(
+                                "cannot inspect {} {}: {e}",
+                                self.label,
+                                self.display_path.display()
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        self.candidates.push(probe.clone());
+        Ok(probe)
+    }
+}
+
+fn walk_path_and_collect(
+    path: &Path,
+    label: &str,
+    enforce_file_leaf: bool,
+) -> Result<(Vec<PathBuf>, Vec<PathBuf>), String> {
+    let raw = path.as_os_str();
+    if raw.is_empty() {
+        return Err(format!("{label} must not be empty"));
+    }
+    if raw.as_encoded_bytes().contains(&0) {
+        return Err(format!("{label} must not contain NUL bytes"));
+    }
+
+    let probe = if path.is_absolute() {
+        PathBuf::new()
+    } else {
+        let cwd = std::env::current_dir()
+            .map_err(|e| format!("cannot resolve working directory: {e}"))?;
+        fs::canonicalize(&cwd).map_err(|e| {
+            format!(
+                "cannot canonicalize working directory {}: {e}",
+                cwd.display()
+            )
+        })?
     };
 
-    let text = std::str::from_utf8(strip_bom(&bytes))
-        .map_err(|_| format!("settings file {} is not valid UTF-8", path.display()))?;
-    let root = kit_diag::parse(FileId::SYNTHETIC, text)
-        .map_err(|e| format!("cannot parse settings file {}: {e}", path.display()))?;
-    let version = probe_settings_version(&root)?;
-    let chain = PlayerSettings::migrations();
-    if version < chain.current()
-        && let Some(gap) = scan.gap()
-    {
-        return Err(format!(
-            "cannot migrate settings file version {version} with incomplete mod scan: {gap}"
-        ));
-    }
-    let (decoded, dropped) = chain.run(version, &root, scan.context()).map_err(
-        |err| match err {
-            RunError::TooOld { found, oldest } => format!(
-                "settings file version {found} is older than earliest supported version {oldest}"
-            ),
-            RunError::TooNew { found, newest } => {
-                format!("settings file version {found} is newer than supported version {newest}")
+    let comps = owned_components(path);
+    let mut state = PathWalkState {
+        display_path: path,
+        label,
+        enforce_file_leaf,
+        candidates: Vec::new(),
+        intermediate_symlinks: Vec::new(),
+        hops_left: MAX_SYMLINK_HOPS,
+    };
+    state.walk(probe, &comps)?;
+    Ok((state.candidates, state.intermediate_symlinks))
+}
+
+/// Verifies that `path` (and every symlink target it follows) is a valid file
+/// location outside `pack_dir`, every prepared mod root, and `scratch_dir`
+/// before [`SettingsStore`] opens or creates `.damaged`/`.vN.bak` backups.
+pub(crate) fn validate_settings_path_boundaries(
+    path: &Path,
+    pack_dir: &Path,
+    prepared_mods: &PreparedWindowMods,
+    scratch_dir: &Path,
+) -> Result<(), String> {
+    validate_settings_leaf_syntax(path)?;
+
+    let (candidates, intermediate_symlinks) = walk_path_and_collect(path, "settings file", true)?;
+
+    let pack_mount = MountedDir::open(pack_dir)
+        .map_err(|e| format!("cannot open pack directory {}: {e}", pack_dir.display()))?;
+
+    let (scratch_candidates, _) = walk_path_and_collect(scratch_dir, "scratch directory", false)?;
+
+    for candidate in &candidates {
+        if let Some(root) = pack_mount.overlap(candidate) {
+            return Err(format!(
+                "settings file {} overlaps mounted pack {}",
+                candidate.display(),
+                root.display()
+            ));
+        }
+        prepared_mods.reject_file_overlap(candidate, "settings file")?;
+        for scratch_candidate in &scratch_candidates {
+            if paths_overlap(candidate, scratch_candidate) {
+                return Err(format!(
+                    "settings file {} must not overlap scratch directory {}",
+                    candidate.display(),
+                    scratch_candidate.display()
+                ));
             }
-            RunError::Decode(e) => {
-                format!(
-                    "settings file failed validation at {}: {}",
-                    e.pointer, e.kind
-                )
-            }
-            RunError::Migration(e) => match e {
-                MigrationError::UnresolvedPack { pointer } => {
-                    format!("settings file migration failed at {pointer}: unresolved pack")
-                }
-                MigrationError::Invalid { pointer, reason } => {
-                    format!("settings file migration failed at {pointer}: {reason}")
-                }
-                _ => format!("settings file migration failed: {e:?}"),
-            },
-            other => format!("settings file validation failed: {other:?}"),
-        },
-    )?;
-    if !dropped.is_empty() {
-        let pointers: Vec<String> = dropped.iter().map(ToString::to_string).collect();
-        return Err(format!(
-            "settings file contains unsupported fields: {}",
-            pointers.join(", ")
-        ));
-    }
-    if decoded.mods.root.is_some() {
-        return Err(
-            "settings file sets mods.root, which psiv-bevy-window does not support yet (enable total conversions via mods.entries)"
-                .to_owned(),
-        );
-    }
-    if decoded.mods.entries.iter().any(|entry| entry.enabled) {
-        match mod_policy {
-            SettingsModPolicy::RefuseEnabled => {
-                return Err(
-                    "--settings enables mod overlays; pass --mods-dir <DIR> to mount them"
-                        .to_owned(),
-                );
-            }
-            SettingsModPolicy::RefuseEnabledConflictWithExplicitPaths => {
-                return Err(
-                    "--settings enables mod overlays, which conflicts with explicit --mod paths"
-                        .to_owned(),
-                );
-            }
-            SettingsModPolicy::AllowEntries => {}
         }
     }
 
-    Ok(LoadedWindowSettings {
-        settings: decoded.game,
-        mods: decoded.mods,
-        pinned,
-    })
+    for link in &intermediate_symlinks {
+        if link.starts_with(pack_mount.canonical()) {
+            return Err(format!(
+                "settings file traverses symlink {} inside mounted pack {}",
+                link.display(),
+                pack_mount.canonical().display()
+            ));
+        }
+        prepared_mods.reject_symlink_inside(link, "settings file")?;
+        for scratch_candidate in &scratch_candidates {
+            if link.starts_with(scratch_candidate) {
+                return Err(format!(
+                    "settings file traverses symlink {} inside scratch directory {}",
+                    link.display(),
+                    scratch_candidate.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Authoritative Bevy `settings.json` store wrapper backed by
+/// [`psiv_shell::settings_store::SettingsStore`].
+#[derive(Resource, Debug)]
+pub struct SettingsState {
+    store: SettingsStore,
+}
+
+impl SettingsState {
+    /// Opens `SettingsStore` from a resolved [`SettingsLocation`] and `scan`.
+    #[must_use]
+    pub fn open(loc: SettingsLocation, scan: &MigrationScan) -> Self {
+        Self {
+            store: SettingsStore::open(loc, scan),
+        }
+    }
+
+    /// Creates an ephemeral verification-neutral [`SettingsState`] from in-memory `settings`.
+    #[must_use]
+    pub fn neutral(settings: PlayerSettings) -> Self {
+        Self {
+            store: SettingsStore::neutral(PsivSettings::new(
+                ModSettings::default(),
+                settings.sanitized(),
+            )),
+        }
+    }
+
+    pub(crate) fn open_for_window(
+        path: Option<&Path>,
+        scan: &MigrationScan,
+        mod_policy: SettingsModPolicy,
+    ) -> Result<Self, String> {
+        let Some(path) = path else {
+            return Ok(Self::neutral(preview_default_settings()));
+        };
+        validate_settings_leaf_syntax(path)?;
+        if let Ok(meta) = fs::metadata(path)
+            && meta.is_dir()
+        {
+            return Err(format!("settings file {} is a directory", path.display()));
+        }
+
+        let loc = SettingsLocation {
+            path: Some(path.to_path_buf()),
+            verification_neutral: false,
+        };
+        let state = Self::open(loc, scan);
+        let mods = state.mods();
+        if mods.root.is_some() {
+            return Err(
+                "settings file sets mods.root, which psiv-bevy-window does not support yet (enable total conversions via mods.entries)"
+                    .to_owned(),
+            );
+        }
+        if mods.entries.iter().any(|entry| entry.enabled) {
+            match mod_policy {
+                SettingsModPolicy::RefuseEnabled => {
+                    return Err(
+                        "--settings enables mod overlays; pass --mods-dir <DIR> to mount them"
+                            .to_owned(),
+                    );
+                }
+                SettingsModPolicy::RefuseEnabledConflictWithExplicitPaths => {
+                    return Err(
+                        "--settings enables mod overlays, which conflicts with explicit --mod paths"
+                            .to_owned(),
+                    );
+                }
+                SettingsModPolicy::AllowEntries => {}
+            }
+        }
+        Ok(state)
+    }
+
+    /// Full settings block (mod entries plus `PlayerSettings`).
+    #[must_use]
+    pub fn all(&self) -> &PsivSettings {
+        self.store.all()
+    }
+
+    /// Active game options block.
+    #[must_use]
+    pub fn settings(&self) -> &PlayerSettings {
+        self.store.settings()
+    }
+
+    /// Active saved mod list.
+    #[must_use]
+    pub fn mods(&self) -> &ModSettings {
+        self.store.mods()
+    }
+
+    /// Filesystem path when file-backed (`None` when verification-neutral).
+    #[must_use]
+    pub fn path(&self) -> Option<&Path> {
+        self.store.path()
+    }
+
+    /// Whether settings are kept ephemerally in memory (`--script` or no `--settings`).
+    #[must_use]
+    pub fn is_verification_neutral(&self) -> bool {
+        self.store.is_verification_neutral()
+    }
+
+    /// Whether the loaded settings came from an existing file rather than defaults.
+    #[must_use]
+    pub fn from_file(&self) -> bool {
+        self.store.from_file()
+    }
+
+    /// Whether edits can be persisted back to disk.
+    #[must_use]
+    pub fn can_save(&self) -> bool {
+        self.store.can_save()
+    }
+
+    /// Whether un-persisted edits are pending in memory.
+    #[must_use]
+    pub fn is_dirty(&self) -> bool {
+        self.store.is_dirty()
+    }
+
+    /// One-time load notice (legacy migration, damaged backup, or locked version).
+    #[must_use]
+    pub fn load_notice(&self) -> Option<String> {
+        self.store.load_notice()
+    }
+
+    /// Standing persistence error/lock note if saving is unavailable or failed.
+    #[must_use]
+    pub fn status_note(&self) -> Option<String> {
+        self.store.status_note()
+    }
+
+    /// Active lock/failure status note, or else the startup load notice.
+    #[must_use]
+    pub fn persistence_notice(&self) -> Option<String> {
+        self.status_note().or_else(|| self.load_notice())
+    }
+
+    /// Updates `PlayerSettings` (sanitized) in memory without immediately writing disk.
+    pub fn edit_game(&mut self, updated: PlayerSettings) {
+        self.store.edit_game(updated);
+    }
+
+    /// Updates `ModSettings` in memory without immediately writing disk.
+    pub fn edit_mods(&mut self, mods: ModSettings) {
+        self.store.edit_mods(mods);
+    }
+
+    /// Writes pending changes to disk when writable and dirty (no-op when clean).
+    pub fn save_if_dirty(&mut self) -> SaveOutcome {
+        self.store.save_if_dirty()
+    }
+
+    /// Replaces `PlayerSettings` (sanitized) and saves immediately if dirty.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if saving is locked or writing failed; changes remain in memory.
+    pub fn replace_game(&mut self, updated: PlayerSettings) -> Result<(), String> {
+        self.store.replace_game(updated)
+    }
+
+    /// Replaces `ModSettings` and saves immediately if dirty.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if saving is locked or writing failed; changes remain in memory.
+    pub fn replace_mods(&mut self, mods: ModSettings) -> Result<(), String> {
+        self.store.replace_mods(mods)
+    }
+}
+
+/// Tracks the last [`PlayerSettings`] snapshot applied to live Bevy subsystems so
+/// unmodified ticks stay zero-cost.
+#[derive(Resource, Debug, Clone)]
+pub(crate) struct LiveSettingsSync {
+    last_applied: PlayerSettings,
+    pending_window_scale: Option<u8>,
+}
+
+impl LiveSettingsSync {
+    pub(crate) fn new(initial: PlayerSettings) -> Self {
+        Self {
+            last_applied: initial,
+            pending_window_scale: None,
+        }
+    }
+}
+
+#[derive(SystemParam)]
+pub(crate) struct LiveSettingsTargets<'w, 's> {
+    session: Option<ResMut<'w, PsivSessionResource>>,
+    viewport_policy: Option<ResMut<'w, WindowViewportPolicy>>,
+    step_control: Option<ResMut<'w, WindowStepControl>>,
+    bindings: Option<ResMut<'w, InputBindings>>,
+    shell: Option<ResMut<'w, crate::shell::ShellState>>,
+    audio: Option<ResMut<'w, crate::audio::Output>>,
+    windows: Query<'w, 's, &'static mut Window, With<PrimaryWindow>>,
+}
+
+/// Synchronizes changed [`SettingsState`] values into the live session, window,
+/// viewport policy, step cadence, input bindings, shell overlay, and audio output.
+pub(crate) fn sync_live_settings_system(
+    settings_state: Option<Res<SettingsState>>,
+    sync: Option<ResMut<LiveSettingsSync>>,
+    mut targets: LiveSettingsTargets<'_, '_>,
+) {
+    let (Some(settings_state), Some(mut sync)) = (settings_state, sync) else {
+        return;
+    };
+    if !settings_state.is_changed() {
+        return;
+    }
+    let next = settings_state.settings();
+    let LiveSettingsSync {
+        last_applied: prev,
+        pending_window_scale,
+    } = &mut *sync;
+    if next == prev {
+        return;
+    }
+
+    if (next.graphics.reduce_flashes != prev.graphics.reduce_flashes
+        || next.gameplay != prev.gameplay)
+        && let Some(session) = targets.session.as_deref_mut()
+    {
+        apply_window_settings_to_session(session, next);
+    }
+
+    if next.gameplay != prev.gameplay
+        && let Some(control) = targets.step_control.as_deref_mut()
+    {
+        *control = WindowStepControl::from_settings(&next.gameplay, control.max_steps);
+    }
+
+    if (next.graphics.aspect_mode != prev.graphics.aspect_mode
+        || next.graphics.scaling_mode != prev.graphics.scaling_mode)
+        && let Some(policy) = targets.viewport_policy.as_deref_mut()
+    {
+        *policy = WindowViewportPolicy {
+            aspect: next.graphics.aspect_mode,
+            scaling: next.graphics.scaling_mode,
+        };
+    }
+
+    let window_mode_changed = next.graphics.window_mode != prev.graphics.window_mode
+        || next.graphics.monitor_index != prev.graphics.monitor_index;
+    let pacing_changed = next.graphics.frame_pacing != prev.graphics.frame_pacing;
+    if next.graphics.window_scale != prev.graphics.window_scale {
+        *pending_window_scale = Some(next.graphics.window_scale);
+    }
+    let scale_to_apply = if next.graphics.window_mode == WindowMode::Windowed {
+        *pending_window_scale
+    } else {
+        None
+    };
+    let mut window_focused = true;
+    if let Ok(mut window) = targets.windows.single_mut() {
+        window_focused = window.focused;
+        if window_mode_changed || pacing_changed || scale_to_apply.is_some() {
+            let desired = primary_window_from_settings(window.title.clone(), &next.graphics, None);
+            if window_mode_changed {
+                window.mode = desired.mode;
+                window.position = desired.position;
+            }
+            if pacing_changed {
+                window.present_mode = desired.present_mode;
+            }
+            if let Some(scale) = scale_to_apply {
+                let (w, h) = window_pixel_size(scale);
+                window.resolution.set_physical_resolution(w, h);
+                *pending_window_scale = None;
+            }
+        }
+    }
+
+    if next.input != prev.input
+        && let Some(bindings) = targets.bindings.as_deref_mut()
+    {
+        *bindings = InputBindings::from_settings(&next.input);
+    }
+
+    if let Some(shell) = targets.shell.as_deref_mut() {
+        shell.set_settings(next.clone());
+    }
+
+    if next.audio != prev.audio
+        && let Some(audio) = targets.audio.as_deref_mut()
+    {
+        audio.apply_settings(next.audio.clone(), window_focused);
+    }
+
+    *prev = next.clone();
 }
 
 /// Active viewport aspect and scaling mode synced to [`crate::live_planes::LivePlanesCamera`].
@@ -400,245 +802,5 @@ impl WindowStepControl {
                 .map_or(desired, |remaining| desired.min(remaining)),
             None => desired,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use psiv_data::settings::{BattleRngMode, TextSpeed};
-
-    fn unique_temp(label: &str) -> PathBuf {
-        std::env::temp_dir().join(format!(
-            "psiv-window-settings-{label}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("system clock")
-                .as_nanos()
-        ))
-    }
-
-    #[test]
-    fn loads_v3_and_migrates_v2_read_only_while_refusing_invalid_or_modded_files() {
-        let root = unique_temp("loader");
-        fs::create_dir_all(&root).unwrap();
-
-        // Missing file fails cleanly.
-        assert!(load_explicit_settings(&root.join("missing.json")).is_err());
-
-        // Valid v3 file with UTF-8 BOM and disabled mod entry loads and stays pinned.
-        let v3_path = root.join("v3.json");
-        let v3_json = r#"{
-            "format_version": 3,
-            "mods": { "root": null, "entries": [{ "id": "unused-mod", "enabled": false }] },
-            "game": {
-                "graphics": { "aspect_mode": "retail4x3", "window_scale": 2, "reduce_flashes": true },
-                "audio": { "muted": true, "master_pct": 55 },
-                "gameplay": { "battle_rng_mode": "seeded", "battle_rng_seed": 123, "turbo_multiplier": 4, "always_turbo": true, "pause_on_unfocus": true, "text_speed": "instant" },
-                "input": { "layout_preset": "genesis_abc", "deadzone_pct": 35 }
-            }
-        }"#;
-        let mut with_bom = vec![0xEF, 0xBB, 0xBF];
-        with_bom.extend_from_slice(v3_json.as_bytes());
-        fs::write(&v3_path, &with_bom).unwrap();
-
-        let loaded = load_explicit_settings(&v3_path).expect("load v3");
-        assert_eq!(loaded.settings.graphics.aspect_mode, AspectMode::Retail4x3);
-        assert_eq!(loaded.settings.graphics.window_scale, 2);
-        assert!(loaded.settings.graphics.reduce_flashes);
-        assert!(loaded.settings.audio.muted);
-        assert_eq!(loaded.settings.audio.master_pct, 55);
-        assert_eq!(
-            loaded.settings.gameplay.battle_rng_mode,
-            BattleRngMode::Seeded
-        );
-        assert_eq!(loaded.settings.gameplay.text_speed, TextSpeed::Instant);
-        assert_eq!(loaded.settings.input.deadzone_pct, 35);
-        assert!(loaded.pinned.verify_untouched().is_ok());
-
-        // Mutating the pinned file after load triggers verify_untouched error.
-        let mutated_path = root.join("mutated.json");
-        fs::write(&mutated_path, v3_json).unwrap();
-        let mutated_loaded = load_explicit_settings(&mutated_path).unwrap();
-        fs::write(&mutated_path, "{}\n").unwrap();
-        assert!(mutated_loaded.pinned.verify_untouched().is_err());
-
-        // Valid v2 file without format_version migrates in memory without touching disk.
-        let v2_path = root.join("v2.json");
-        let v2_bytes =
-            br#"{"graphics": {"frame_pacing": "uncapped"}, "mods": {"disabled": ["demo"]}}"#;
-        fs::write(&v2_path, v2_bytes).unwrap();
-        let v2_loaded = load_explicit_settings(&v2_path).expect("migrate v2");
-        assert_eq!(
-            v2_loaded.settings.graphics.frame_pacing,
-            psiv_data::FramePacing::Uncapped
-        );
-        assert_eq!(fs::read(&v2_path).unwrap(), v2_bytes);
-        assert!(!root.join("v2.json.damaged").exists());
-
-        // Rejection cases: bad JSON, duplicate keys, unknown field, out of range, too new, enabled mod, custom root, symlink.
-        for (name, content) in [
-            ("empty", ""),
-            ("bad_json", "{"),
-            (
-                "dup_key",
-                r#"{"format_version":3,"format_version":3,"game":{}}"#,
-            ),
-            (
-                "unknown_field",
-                r#"{"format_version":3,"game":{"extra":1}}"#,
-            ),
-            (
-                "out_of_range",
-                r#"{"format_version":3,"game":{"graphics":{"window_scale":99}}}"#,
-            ),
-            ("too_new", r#"{"format_version":999,"game":{}}"#),
-            ("bad_ver", r#"{"format_version":"three","game":{}}"#),
-            (
-                "enabled_mod",
-                r#"{"format_version":3,"mods":{"entries":[{"id":"demo","enabled":true}]},"game":{}}"#,
-            ),
-            (
-                "custom_root",
-                r#"{"format_version":3,"mods":{"root":"custom-root","entries":[]},"game":{}}"#,
-            ),
-        ] {
-            let path = root.join(format!("{name}.json"));
-            fs::write(&path, content).unwrap();
-            assert!(
-                load_explicit_settings(&path).is_err(),
-                "{name} should be refused"
-            );
-            assert!(
-                !root.join(format!("{name}.json.damaged")).exists(),
-                "{name} must not create backup files"
-            );
-        }
-
-        #[cfg(unix)]
-        {
-            let link_path = root.join("link.json");
-            std::os::unix::fs::symlink(&v3_path, &link_path).unwrap();
-            assert!(load_explicit_settings(&link_path).is_err());
-        }
-
-        // SettingsModPolicy variants: AllowEntries permits entries and migrates v2 with scan context,
-        // while RefuseEnabledConflictWithExplicitPaths rejects enabled entries alongside --mod.
-        let enabled_path = root.join("enabled_mod.json");
-        let empty_scan = MigrationScan::default();
-        let conflict_err = load_explicit_settings_with_scan(
-            &enabled_path,
-            &empty_scan,
-            SettingsModPolicy::RefuseEnabledConflictWithExplicitPaths,
-        )
-        .unwrap_err();
-        assert!(conflict_err.contains("--mod"), "{conflict_err}");
-
-        let allowed = load_explicit_settings_with_scan(
-            &enabled_path,
-            &empty_scan,
-            SettingsModPolicy::AllowEntries,
-        )
-        .unwrap();
-        assert_eq!(allowed.mods.entries.len(), 1);
-        assert!(allowed.mods.entries[0].enabled);
-
-        let custom_root_err = load_explicit_settings_with_scan(
-            &root.join("custom_root.json"),
-            &empty_scan,
-            SettingsModPolicy::AllowEntries,
-        )
-        .unwrap_err();
-        assert!(custom_root_err.contains("mods.root"), "{custom_root_err}");
-
-        let gap_scan = MigrationScan::unscanned("broken base pack");
-        let gap_err =
-            load_explicit_settings_with_scan(&v2_path, &gap_scan, SettingsModPolicy::AllowEntries)
-                .unwrap_err();
-        assert!(gap_err.contains("incomplete mod scan"), "{gap_err}");
-
-        fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn viewport_modes_and_window_config_match_graphics_settings() {
-        let retail_fit = compute_window_viewport(
-            UVec2::new(960, 672),
-            AspectMode::Retail4x3,
-            ScalingMode::Fit,
-        )
-        .unwrap();
-        assert_eq!(retail_fit.physical_size, UVec2::new(896, 672));
-        assert_eq!(retail_fit.physical_position, UVec2::new(32, 0));
-
-        let retail_sub = compute_window_viewport(
-            UVec2::new(290, 224),
-            AspectMode::Retail4x3,
-            ScalingMode::Integer,
-        )
-        .unwrap();
-        assert_eq!(retail_sub.physical_size, UVec2::new(290, 218));
-        assert_eq!(retail_sub.physical_position, UVec2::new(0, 3));
-
-        let widescreen = compute_window_viewport(
-            UVec2::new(1280, 720),
-            AspectMode::WidescreenField,
-            ScalingMode::Fit,
-        )
-        .unwrap();
-        assert_eq!(widescreen.physical_size, UVec2::new(1029, 720));
-
-        let stretch = compute_window_viewport(
-            UVec2::new(1234, 777),
-            AspectMode::Stretch,
-            ScalingMode::Integer,
-        )
-        .unwrap();
-        assert_eq!(stretch.physical_position, UVec2::ZERO);
-        assert_eq!(stretch.physical_size, UVec2::new(1234, 777));
-
-        let mut gfx = GraphicsSettings {
-            window_scale: 2,
-            window_mode: WindowMode::BorderlessFullscreen,
-            monitor_index: Some(1),
-            frame_pacing: psiv_data::FramePacing::Uncapped,
-            ..GraphicsSettings::default()
-        };
-        let fs_win = primary_window_from_settings("Title".to_owned(), &gfx, None);
-        assert_eq!(
-            fs_win.mode,
-            BevyWindowMode::BorderlessFullscreen(MonitorSelection::Index(1))
-        );
-        assert_eq!(fs_win.present_mode, PresentMode::AutoNoVsync);
-        assert_eq!(fs_win.resolution.physical_width(), 640);
-
-        gfx.window_mode = WindowMode::Windowed;
-        let scaled_win = primary_window_from_settings("Title".to_owned(), &gfx, Some(4));
-        assert_eq!(scaled_win.mode, BevyWindowMode::Windowed);
-        assert_eq!(
-            scaled_win.position,
-            WindowPosition::Centered(MonitorSelection::Index(1))
-        );
-        assert_eq!(scaled_win.resolution.physical_width(), 1280);
-    }
-
-    #[test]
-    fn window_step_control_respects_title_turbo_and_max_steps_cap() {
-        let gp = GameplaySettings {
-            turbo_multiplier: 3,
-            always_turbo: false,
-            pause_on_unfocus: true,
-            ..GameplaySettings::default()
-        };
-        let unbounded = WindowStepControl::from_settings(&gp, None);
-        assert_eq!(unbounded.steps_for_tick(true, true, 0), 1);
-        assert_eq!(unbounded.steps_for_tick(false, false, 0), 1);
-        assert_eq!(unbounded.steps_for_tick(false, true, 0), 3);
-
-        let bounded = WindowStepControl::from_settings(&gp, NonZeroU64::new(5));
-        assert_eq!(bounded.steps_for_tick(false, true, 0), 3);
-        assert_eq!(bounded.steps_for_tick(false, true, 3), 2);
-        assert_eq!(bounded.steps_for_tick(false, true, 5), 0);
     }
 }

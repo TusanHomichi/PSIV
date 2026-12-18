@@ -184,6 +184,24 @@ impl PreparedWindowMods {
         Ok(())
     }
 
+    pub(crate) fn reject_symlink_inside(
+        &self,
+        symlink_path: &Path,
+        label: &str,
+    ) -> Result<(), String> {
+        for pin in &self.pins {
+            if symlink_path.starts_with(pin.canonical()) {
+                return Err(format!(
+                    "{label} traverses symlink {} inside {} {}",
+                    symlink_path.display(),
+                    pin.label,
+                    pin.canonical().display()
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn resolve(
         self,
         base_pack: &Path,

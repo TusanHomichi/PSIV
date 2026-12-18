@@ -26,7 +26,7 @@ fn unique_temp(label: &str) -> PathBuf {
     ))
 }
 
-fn build_non_gpu_windowed_app_with_settings(
+pub(super) fn build_non_gpu_windowed_app_with_settings(
     scratch: &Path,
     start_at_title: bool,
     adapter_policy: AdapterPolicy,
@@ -64,7 +64,7 @@ fn build_non_gpu_windowed_app_with_settings(
     })
     .expect("install live planes display");
     install_session_schedules(&mut app, DisplayPath::LivePlanes);
-    install_window_policies(&mut app, &settings, max_steps);
+    install_window_policies(&mut app, SettingsState::neutral(settings), max_steps);
 
     let outcome = Arc::new(Mutex::new(WindowedOutcome::default()));
     let runtime =
@@ -845,4 +845,143 @@ fn turbo_and_unfocus_pause_control_simulation_steps() {
     );
     paths_title.verify_all_untouched().unwrap();
     fs::remove_dir_all(&scratch_title).unwrap();
+}
+
+#[test]
+fn live_settings_edits_propagate_across_subsystems_and_persist_to_fresh_store() {
+    use bevy::window::PresentMode;
+    use psiv_data::settings::{BattleRngMode, ControlLayoutPreset, ControllerGlyphs, TextSpeed};
+
+    let root = unique_temp("live-settings-sync");
+    fs::create_dir_all(&root).unwrap();
+    let settings_path = root.join("settings.json");
+    let initial = preview_default_settings();
+    let mut seed_store = settings::SettingsState::open_for_window(
+        Some(&settings_path),
+        &psiv_data::mods::MigrationScan::default(),
+        settings::SettingsModPolicy::RefuseEnabled,
+    )
+    .unwrap();
+    seed_store.replace_game(initial.clone()).unwrap();
+    let seeded_bytes = fs::read(&settings_path).unwrap();
+
+    let live_store = settings::SettingsState::open_for_window(
+        Some(&settings_path),
+        &psiv_data::mods::MigrationScan::default(),
+        settings::SettingsModPolicy::RefuseEnabled,
+    )
+    .unwrap();
+    let scratch = root.join("scratch");
+    let (mut app, paths, _) = build_non_gpu_windowed_app_with_settings(
+        &scratch,
+        false,
+        AdapterPolicy::Auto,
+        None,
+        None,
+        initial.clone(),
+    );
+    crate::shell::install_shell(&mut app, initial.clone(), false);
+    app.insert_resource(live_store);
+
+    app.update();
+    assert_eq!(fs::read(&settings_path).unwrap(), seeded_bytes);
+
+    let mut updated = initial.clone();
+    updated.graphics.aspect_mode = AspectMode::Retail4x3;
+    updated.graphics.scaling_mode = ScalingMode::Fit;
+    updated.graphics.window_scale = 2;
+    updated.graphics.frame_pacing = psiv_data::FramePacing::Uncapped;
+    updated.graphics.reduce_flashes = true;
+    updated.graphics.ui_scale_pct = 125;
+    updated.gameplay.battle_rng_mode = BattleRngMode::Seeded;
+    updated.gameplay.battle_rng_seed = 0x2468_1357;
+    updated.gameplay.text_speed = TextSpeed::Instant;
+    updated.gameplay.turbo_multiplier = 4;
+    updated.gameplay.always_turbo = true;
+    updated.input.controller_glyphs = ControllerGlyphs::Nintendo;
+    updated
+        .input
+        .apply_layout_preset(ControlLayoutPreset::GenesisAbc);
+
+    app.world_mut()
+        .resource_mut::<SettingsState>()
+        .replace_game(updated.clone())
+        .expect("save updated settings");
+    app.update();
+
+    let res = app.world().resource::<PsivSessionResource>();
+    assert_eq!(res.render_options().style, PresentationStyle::ReduceFlashes);
+    assert_eq!(
+        res.session().battle_rng_mode(),
+        psiv_core::BattleRngMode::Seeded(0x2468_1357)
+    );
+    assert_eq!(res.session().text_speed(), TextSpeed::Instant);
+
+    let vp_policy = *app.world().resource::<WindowViewportPolicy>();
+    assert_eq!(vp_policy.aspect, AspectMode::Retail4x3);
+    assert_eq!(vp_policy.scaling, ScalingMode::Fit);
+
+    let mut win_q = app
+        .world_mut()
+        .query_filtered::<&Window, With<PrimaryWindow>>();
+    let win = win_q.single(app.world()).unwrap();
+    assert_eq!(win.present_mode, PresentMode::AutoNoVsync);
+    assert_eq!(win.resolution.physical_size(), UVec2::new(640, 448));
+
+    let mut cam_q = app
+        .world_mut()
+        .query_filtered::<&Camera, With<LivePlanesCamera>>();
+    let vp = cam_q
+        .single(app.world())
+        .unwrap()
+        .viewport
+        .as_ref()
+        .unwrap();
+    let expected_vp = compute_window_viewport(
+        UVec2::new(640, 448),
+        AspectMode::Retail4x3,
+        ScalingMode::Fit,
+    )
+    .expect("viewport");
+    assert_eq!(vp.physical_position, expected_vp.physical_position);
+    assert_eq!(vp.physical_size, expected_vp.physical_size);
+
+    let step_ctrl = *app.world().resource::<WindowStepControl>();
+    assert_eq!(step_ctrl.turbo_multiplier, 4);
+    assert!(step_ctrl.always_turbo);
+    let mut keys = ButtonInput::<KeyCode>::default();
+    keys.press(KeyCode::KeyC);
+    assert!(
+        app.world()
+            .resource::<InputBindings>()
+            .read_pad(&keys, None::<&Gamepad>)
+            .held(Button::Speak)
+    );
+    // Install audio output and mutate audio settings through SettingsState; run Update
+    // directly so play_queued_audio_system does not require an OS audio device.
+    app.add_plugins(AssetPlugin::default());
+    crate::audio::install(&mut app, initial.audio).expect("install audio");
+    updated.audio.muted = true;
+    updated.audio.master_pct = 45;
+    app.world_mut()
+        .resource_mut::<SettingsState>()
+        .replace_game(updated.clone())
+        .expect("save updated audio settings");
+    app.world_mut().run_schedule(Update);
+    assert_eq!(crate::audio::installed_settings(&app), Some(&updated.audio));
+
+    let shell = app.world().resource::<crate::shell::ShellState>();
+    assert_eq!(shell.settings(), &updated);
+    assert!(!shell.blocks_gameplay());
+
+    let reopened = settings::SettingsState::open_for_window(
+        Some(&settings_path),
+        &psiv_data::mods::MigrationScan::default(),
+        settings::SettingsModPolicy::RefuseEnabled,
+    )
+    .unwrap();
+    assert_eq!(*reopened.settings(), updated);
+
+    paths.verify_all_untouched().unwrap();
+    fs::remove_dir_all(&root).unwrap();
 }

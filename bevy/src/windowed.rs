@@ -30,8 +30,8 @@ mod tests;
 pub use mods::WindowMods;
 use mods::{PinnedModDir, PreparedWindowMods};
 pub use settings::{
-    LoadedWindowSettings, PinnedSettingsFile, WindowStepControl, WindowViewportPolicy,
-    compute_window_viewport, load_explicit_settings, preview_default_settings,
+    SettingsState, WindowStepControl, WindowViewportPolicy, compute_window_viewport,
+    preview_default_settings,
 };
 
 use std::fmt;
@@ -53,7 +53,7 @@ use psiv_data::{AspectMode, PlayerSettings, ScalingMode};
 use psiv_frame::display::PresentationStyle;
 use psiv_frame::{HEIGHT, WIDTH};
 
-use crate::isolation::{IsolatedPaths, paths_overlap, read_regular_non_symlink_bytes};
+use crate::isolation::{IsolatedPaths, read_regular_non_symlink_bytes};
 use crate::keymap::InputBindings;
 use crate::live_planes::{LivePlanesCamera, LivePlanesResource, clear_live_planes_on_error};
 use crate::session_host::{
@@ -231,7 +231,7 @@ pub struct WindowedConfig {
     /// Optional initial integer window scale (`1..=8` multiple of `320x224`),
     /// overriding `settings.graphics.window_scale` (defaults to `3`).
     pub window_scale: Option<u8>,
-    /// Optional explicit read-only `settings.json` path (ambient settings are never read).
+    /// Optional explicit `settings.json` path (ambient settings are never read).
     pub settings_file: Option<PathBuf>,
     /// Optional explicit read-only mod overlays (`--mod` or `--mods-dir`; ambient mods are never read).
     pub mods: WindowMods,
@@ -345,6 +345,7 @@ pub struct WindowedOutcome {
     pub adapter: Option<AdapterReceipt>,
     pub active_mods: Vec<String>,
     pub save_dir: Option<PathBuf>,
+    pub settings_load_notice: Option<String>,
     pub fatal_error: Option<String>,
 }
 
@@ -535,11 +536,33 @@ fn verify_windowed_adapter_system(world: &mut World) {
     check_adapter_receipt(world, receipt);
 }
 
+fn flush_settings_on_exit(settings: &mut SettingsState) {
+    if let psiv_shell::settings_store::SaveOutcome::Failed(err) = settings.save_if_dirty() {
+        eprintln!("psiv-bevy-window: failed to flush settings on exit: {err}");
+    }
+}
+
+fn finish_windowed_exit(
+    settings_state: Option<&mut SettingsState>,
+    runtime: &mut WindowedRuntimeState,
+    reason: WindowedExitReason,
+    sim_steps: u64,
+    app_exit: &mut MessageWriter<AppExit>,
+) {
+    if let Some(settings) = settings_state {
+        flush_settings_on_exit(settings);
+    }
+    runtime.record_clean_exit(reason, sim_steps);
+    runtime.exit_sent = true;
+    app_exit.write(AppExit::Success);
+}
+
 fn windowed_lifecycle_system(
     keys: Res<ButtonInput<KeyCode>>,
     state: Res<PsivSessionResource>,
     live: Res<LivePlanesResource>,
     mut shell: Option<ResMut<crate::shell::ShellState>>,
+    mut settings_state: Option<ResMut<SettingsState>>,
     mut runtime: ResMut<WindowedRuntimeState>,
     mut app_exit: MessageWriter<AppExit>,
 ) {
@@ -568,17 +591,25 @@ fn windowed_lifecycle_system(
             runtime.record_shell_drawer_frame();
         }
         if shell.take_pending_quit() {
-            runtime.record_clean_exit(WindowedExitReason::ShellQuit, sim_steps);
-            runtime.exit_sent = true;
-            app_exit.write(AppExit::Success);
+            finish_windowed_exit(
+                settings_state.as_deref_mut(),
+                &mut runtime,
+                WindowedExitReason::ShellQuit,
+                sim_steps,
+                &mut app_exit,
+            );
             return;
         }
     }
 
     if quit_shortcut_pressed(&keys) {
-        runtime.record_clean_exit(WindowedExitReason::QuitShortcut, sim_steps);
-        runtime.exit_sent = true;
-        app_exit.write(AppExit::Success);
+        finish_windowed_exit(
+            settings_state.as_deref_mut(),
+            &mut runtime,
+            WindowedExitReason::QuitShortcut,
+            sim_steps,
+            &mut app_exit,
+        );
         return;
     }
 
@@ -586,9 +617,13 @@ fn windowed_lifecycle_system(
         .max_frames
         .is_some_and(|limit| runtime.presented_frames >= limit.get())
     {
-        runtime.record_clean_exit(WindowedExitReason::MaxFramesReached, sim_steps);
-        runtime.exit_sent = true;
-        app_exit.write(AppExit::Success);
+        finish_windowed_exit(
+            settings_state.as_deref_mut(),
+            &mut runtime,
+            WindowedExitReason::MaxFramesReached,
+            sim_steps,
+            &mut app_exit,
+        );
         return;
     }
 
@@ -596,9 +631,13 @@ fn windowed_lifecycle_system(
         .max_steps
         .is_some_and(|limit| sim_steps >= limit.get())
     {
-        runtime.record_clean_exit(WindowedExitReason::MaxStepsReached, sim_steps);
-        runtime.exit_sent = true;
-        app_exit.write(AppExit::Success);
+        finish_windowed_exit(
+            settings_state.as_deref_mut(),
+            &mut runtime,
+            WindowedExitReason::MaxStepsReached,
+            sim_steps,
+            &mut app_exit,
+        );
     }
 }
 
@@ -630,9 +669,10 @@ pub(crate) fn apply_window_settings_to_session(
 
 pub(crate) fn install_window_policies(
     app: &mut App,
-    settings: &PlayerSettings,
+    settings_state: SettingsState,
     max_steps: Option<NonZeroU64>,
 ) {
+    let settings = settings_state.settings().clone();
     app.insert_resource(InputBindings::from_settings(&settings.input));
     app.insert_resource(WindowStepControl::from_settings(
         &settings.gameplay,
@@ -642,12 +682,17 @@ pub(crate) fn install_window_policies(
         aspect: settings.graphics.aspect_mode,
         scaling: settings.graphics.scaling_mode,
     });
+    app.insert_resource(settings::LiveSettingsSync::new(settings));
+    app.insert_resource(settings_state);
+    app.add_systems(
+        Update,
+        settings::sync_live_settings_system.in_set(HostUpdateSet::SyncSettings),
+    );
 }
 
 struct BuiltWindowedSession {
     app: App,
     paths: IsolatedPaths,
-    pinned_settings: Option<PinnedSettingsFile>,
     pinned_mods: Vec<PinnedModDir>,
     outcome: Arc<Mutex<WindowedOutcome>>,
 }
@@ -658,29 +703,39 @@ fn build_windowed_session(config: &WindowedConfig) -> Result<BuiltWindowedSessio
     config.start.validate_header(&PackHeader::read(pack_dir)?)?;
     let prepared_mods = PreparedWindowMods::prepare(pack_dir, &config.mods, &config.scratch_dir)?;
 
-    let loaded_settings = config
-        .settings_file
-        .as_deref()
-        .map(|path| {
-            settings::load_explicit_settings_with_scan(
-                path,
-                prepared_mods.migration_scan(),
-                prepared_mods.settings_mod_policy(),
-            )
-        })
-        .transpose()?;
-    if let Some(loaded) = &loaded_settings {
-        prepared_mods.reject_file_overlap(loaded.pinned.path(), "settings file")?;
+    if let Some(settings_path) = config.settings_file.as_deref() {
+        settings::validate_settings_path_boundaries(
+            settings_path,
+            pack_dir,
+            &prepared_mods,
+            &config.scratch_dir,
+        )?;
     }
 
-    let (effective, effective_mods, pinned) = match loaded_settings {
-        Some(loaded) => (loaded.settings, loaded.mods, Some(loaded.pinned)),
-        None => (
-            preview_default_settings(),
-            psiv_data::ModSettings::default(),
-            None,
-        ),
-    };
+    // Verify scratch freshness and optional seed input before SettingsState::open_for_window
+    // can quarantine a damaged explicit settings file to `.damaged`.
+    let pack_mount = kit_io::MountedDir::open(pack_dir)
+        .map_err(|e| format!("cannot open pack directory {}: {e}", pack_dir.display()))?;
+    kit_io::fresh_dir_path(&config.scratch_dir, std::slice::from_ref(&pack_mount)).map_err(
+        |e| {
+            format!(
+                "cannot use scratch directory {} with mounted pack: {e}",
+                config.scratch_dir.display()
+            )
+        },
+    )?;
+    if let Some(seed_path) = config.seed_slot_0.as_deref() {
+        let _ = crate::isolation::read_regular_non_symlink_bytes(seed_path, "seed slot")?;
+    }
+
+    let settings_state = settings::SettingsState::open_for_window(
+        config.settings_file.as_deref(),
+        prepared_mods.migration_scan(),
+        prepared_mods.settings_mod_policy(),
+    )?;
+    let effective = settings_state.settings().clone();
+    let effective_mods = settings_state.mods().clone();
+    let settings_load_notice = settings_state.load_notice();
     let resolved_mods = prepared_mods.resolve(pack_dir, &effective_mods)?;
 
     let paths = IsolatedPaths::create_seeded_for_overlay(
@@ -689,15 +744,6 @@ fn build_windowed_session(config: &WindowedConfig) -> Result<BuiltWindowedSessio
         config.seed_slot_0.as_deref(),
         &resolved_mods.overlay,
     )?;
-    if let Some(pinned_settings) = &pinned
-        && paths_overlap(pinned_settings.path(), paths.scratch_dir())
-    {
-        return Err(format!(
-            "settings file {} must not overlap scratch directory {}",
-            pinned_settings.path().display(),
-            paths.scratch_dir().display()
-        ));
-    }
     for pin in &resolved_mods.pinned_dirs {
         pin.reject_scratch_overlap(paths.scratch_dir())?;
     }
@@ -749,7 +795,7 @@ fn build_windowed_session(config: &WindowedConfig) -> Result<BuiltWindowedSessio
         Ok(())
     })?;
     install_session_schedules(&mut app, DisplayPath::LivePlanes);
-    install_window_policies(&mut app, &effective, config.max_steps);
+    install_window_policies(&mut app, settings_state, config.max_steps);
     crate::shell::install_shell(&mut app, effective.clone(), config.open_pause_drawer);
     if interactive {
         crate::audio::install(&mut app, effective.audio.clone())?;
@@ -760,6 +806,7 @@ fn build_windowed_session(config: &WindowedConfig) -> Result<BuiltWindowedSessio
     let outcome = Arc::new(Mutex::new(WindowedOutcome {
         active_mods: resolved_mods.active_mod_ids,
         save_dir: Some(paths.save_dir().to_path_buf()),
+        settings_load_notice,
         ..WindowedOutcome::default()
     }));
     let runtime = WindowedRuntimeState::new(
@@ -773,7 +820,6 @@ fn build_windowed_session(config: &WindowedConfig) -> Result<BuiltWindowedSessio
     Ok(BuiltWindowedSession {
         app,
         paths,
-        pinned_settings: pinned,
         pinned_mods: resolved_mods.pinned_dirs,
         outcome,
     })
@@ -798,8 +844,8 @@ pub fn build_windowed_app(
 
 /// Runs one opt-in windowed session until window
 /// close, `Ctrl+Q`/`Alt+F4`, finite `--max-frames`/`--max-steps` completion, or
-/// a fail-closed error, then verifies pack, settings, and seeded-save
-/// integrity on exit.
+/// a fail-closed error, flushes any dirty explicit settings on clean exit, and
+/// verifies pack, mod, and seeded-save integrity on exit.
 ///
 /// # Errors
 ///
@@ -809,9 +855,6 @@ pub fn run_windowed(config: WindowedConfig) -> Result<WindowedOutcome, String> {
     let mut built = build_windowed_session(&config)?;
     let exit = built.app.run();
     built.paths.verify_all_untouched()?;
-    if let Some(pinned) = built.pinned_settings {
-        pinned.verify_untouched()?;
-    }
     for pin in built.pinned_mods {
         pin.verify_untouched()?;
     }
@@ -826,6 +869,9 @@ pub fn run_windowed(config: WindowedConfig) -> Result<WindowedOutcome, String> {
     }
     if exit.is_error() {
         return Err("windowed host exited with non-zero Bevy AppExit".to_owned());
+    }
+    if let Some(mut settings) = built.app.world_mut().get_resource_mut::<SettingsState>() {
+        flush_settings_on_exit(&mut settings);
     }
     if final_outcome.exit_reason.is_none() {
         final_outcome.exit_reason = Some(WindowedExitReason::Closed);

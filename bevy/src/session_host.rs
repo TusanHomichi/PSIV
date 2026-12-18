@@ -71,6 +71,8 @@ fn compose_frame_entry(
 /// Shared `Update` schedule ordering sets for PSIV Bevy hosts.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HostUpdateSet {
+    /// Apply changed runtime settings before syncing display and shell layers.
+    SyncSettings,
     /// Sync the observed session/presentation state into GPU display assets.
     SyncDisplay,
     /// Update window viewport sizing and host lifecycle checks after sync.
@@ -970,7 +972,12 @@ pub(crate) fn build_display_app(
 pub(crate) fn install_session_schedules(app: &mut App, display_path: DisplayPath) {
     app.configure_sets(
         Update,
-        HostUpdateSet::SyncDisplay.before(HostUpdateSet::Present),
+        (
+            HostUpdateSet::SyncSettings,
+            HostUpdateSet::SyncDisplay,
+            HostUpdateSet::Present,
+        )
+            .chain(),
     );
     app.add_systems(FixedUpdate, step_session_system);
     match display_path {

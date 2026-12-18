@@ -39,7 +39,8 @@ struct Cli {
     )]
     scale: Option<u8>,
 
-    /// Explicit read-only settings.json file (ambient settings are never read).
+    /// Explicit settings.json file managed through kit-settings::Store
+    /// (ambient settings are never read; no-op runs leave files untouched).
     #[arg(long)]
     settings: Option<PathBuf>,
 

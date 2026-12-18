@@ -23,9 +23,9 @@ use crate::session_host::{
     BootConfig, DisplayPath, PsivSessionResource, build_display_app, install_session_schedules,
 };
 use crate::windowed::{
-    WindowedExitReason, WindowedOutcome, WindowedRuntimeState, apply_window_settings_to_session,
-    install_window_policies, install_windowed_present_systems, preview_default_settings,
-    validate_sandbox_pack,
+    SettingsState, WindowedExitReason, WindowedOutcome, WindowedRuntimeState,
+    apply_window_settings_to_session, install_window_policies, install_windowed_present_systems,
+    preview_default_settings, validate_sandbox_pack,
 };
 
 fn unique_temp(label: &str) -> PathBuf {
@@ -98,7 +98,7 @@ fn build_shell_test_app(
     })
     .expect("display app");
     install_session_schedules(&mut app, DisplayPath::LivePlanes);
-    install_window_policies(&mut app, &settings, None);
+    install_window_policies(&mut app, SettingsState::neutral(settings.clone()), None);
     install_shell(&mut app, settings, open_pause_drawer);
 
     let outcome = Arc::new(Mutex::new(WindowedOutcome::default()));

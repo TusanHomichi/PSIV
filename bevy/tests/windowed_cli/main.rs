@@ -1,6 +1,7 @@
 //! Non-GPU CLI guard tests (plus an ignored Xvfb/lavapipe finite smoke test)
 //! for the opt-in `psiv-bevy-window` window and its two pack modes.
 
+mod settings;
 mod shell;
 
 use std::fs;
@@ -439,27 +440,63 @@ fn seed_errors_leave_the_requested_scratch_path_available_for_retry() {
 fn cli_refuses_invalid_or_modded_explicit_settings_before_creating_scratch() {
     let root = unique_temp("bad-settings");
     fs::create_dir_all(&root).unwrap();
+    let pack = root.join("pack");
+    write_sandbox_manifest(&pack);
+    fs::copy(
+        default_sandbox_pack().join("mod.json"),
+        pack.join("mod.json"),
+    )
+    .unwrap();
+    let pack_hash = hash_directory_tree(&pack).unwrap();
 
+    // Empty path and existing directory fail before scratch.
+    refuse_before_window(
+        Command::new(bin()).args(["--settings", ""]),
+        &root,
+        &["a value is required for '--settings <SETTINGS>'"],
+    );
+    let as_dir = root.join("settings-dir");
+    fs::create_dir_all(&as_dir).unwrap();
+    refuse_before_window(
+        Command::new(bin()).arg("--settings").arg(&as_dir),
+        &root,
+        &["is a directory"],
+    );
+
+    // Paths inside --pack or overlapping --scratch fail before scratch creation.
+    refuse_before_window(
+        Command::new(bin())
+            .arg("--pack")
+            .arg(&pack)
+            .arg("--settings")
+            .arg(pack.join("inside-settings.json")),
+        &root,
+        &["overlaps mounted pack"],
+    );
+    let unused_scratch = root.join("unused");
     refuse_before_window(
         Command::new(bin())
             .arg("--settings")
-            .arg(root.join("missing.json")),
+            .arg(unused_scratch.join("nested-settings.json")),
         &root,
-        &["settings file"],
+        &["scratch directory"],
+    );
+    refuse_before_window(
+        Command::new(bin()).arg("--settings").arg(&unused_scratch),
+        &root,
+        &["scratch directory"],
     );
 
     for (name, body, marker) in [
-        ("bad_json", "{", "settings file"),
-        (
-            "out_of_range",
-            r#"{"format_version":3,"game":{"graphics":{"window_scale":99}}}"#,
-            "out of range",
-        ),
-        ("newer", r#"{"format_version":999,"game":{}}"#, "newer"),
         (
             "enabled_mod",
             r#"{"format_version":3,"mods":{"entries":[{"id":"demo","enabled":true}]},"game":{}}"#,
             "mod overlays",
+        ),
+        (
+            "custom_root",
+            r#"{"format_version":3,"mods":{"root":"custom","entries":[]},"game":{}}"#,
+            "mods.root",
         ),
     ] {
         let path = root.join(format!("{name}.json"));
@@ -469,26 +506,26 @@ fn cli_refuses_invalid_or_modded_explicit_settings_before_creating_scratch() {
             &root,
             &[marker],
         );
+        assert_eq!(fs::read_to_string(&path).unwrap(), body);
         assert!(!root.join(format!("{name}.json.damaged")).exists());
     }
 
     #[cfg(unix)]
     {
-        let real = root.join("real.json");
-        let link = root.join("link.json");
-        fs::write(&real, br#"{"format_version":3,"game":{}}"#).unwrap();
-        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let into_pack = root.join("link-to-pack.json");
+        std::os::unix::fs::symlink(pack.join("target.json"), &into_pack).unwrap();
         refuse_before_window(
-            Command::new(bin()).arg("--settings").arg(&link),
+            Command::new(bin())
+                .arg("--pack")
+                .arg(&pack)
+                .arg("--settings")
+                .arg(&into_pack),
             &root,
-            &["regular non-symlink file"],
-        );
-        assert_eq!(
-            fs::read(&real).unwrap(),
-            br#"{"format_version":3,"game":{}}"#
+            &["overlaps mounted pack"],
         );
     }
 
+    assert_eq!(hash_directory_tree(&pack).unwrap(), pack_hash);
     fs::remove_dir_all(&root).unwrap();
 }
 

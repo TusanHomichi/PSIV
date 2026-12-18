@@ -12,7 +12,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use kit_settings::{SaveOutcome, Store};
+pub use kit_settings::{SaveOutcome, Store};
 use psiv_data::mods::MigrationScan;
 use psiv_data::{ModSettings, PlayerSettings, PsivSettings, SETTINGS_FILE};
 use psiv_frame::harness::{DebugVar, LaunchSelectors};
@@ -112,6 +112,34 @@ impl SettingsStore {
         Self { backing }
     }
 
+    /// Ephemeral verification-neutral settings held purely in memory.
+    #[must_use]
+    pub fn neutral(settings: PsivSettings) -> Self {
+        Self {
+            backing: Backing::Neutral(settings),
+        }
+    }
+
+    /// Whether the loaded settings originated from an existing file (not defaults).
+    #[must_use]
+    pub fn from_file(&self) -> bool {
+        match &self.backing {
+            Backing::Neutral(_) => false,
+            Backing::File(Store::Writable(store)) => store.from_file(),
+            Backing::File(Store::Locked(store)) => store.from_file(),
+        }
+    }
+
+    /// Whether pending in-memory edits have not been written to disk yet.
+    #[must_use]
+    pub fn is_dirty(&self) -> bool {
+        match &self.backing {
+            Backing::Neutral(_) => false,
+            Backing::File(Store::Writable(store)) => store.is_dirty(),
+            Backing::File(Store::Locked(store)) => store.is_dirty(),
+        }
+    }
+
     /// The whole file: the mod list and the game's block.
     pub fn all(&self) -> &PsivSettings {
         match &self.backing {
@@ -165,6 +193,26 @@ impl SettingsStore {
         }
     }
 
+    /// Updates PSIV's block (sanitized) in memory without writing to disk yet.
+    pub fn edit_game(&mut self, updated: PlayerSettings) {
+        let updated = updated.sanitized();
+        self.edit(|settings| settings.game = updated);
+    }
+
+    /// Updates the mod list in memory without writing to disk yet.
+    pub fn edit_mods(&mut self, mods: ModSettings) {
+        self.edit(|settings| settings.mods = mods);
+    }
+
+    /// Writes pending changes to disk when writable and dirty, leaving
+    /// verification-neutral or unmodified stores untouched.
+    pub fn save_if_dirty(&mut self) -> SaveOutcome {
+        match &mut self.backing {
+            Backing::Neutral(_) => SaveOutcome::Clean,
+            Backing::File(store) => store.save_if_dirty(),
+        }
+    }
+
     /// Replaces PSIV's block (sanitized) and saves it.
     ///
     /// # Errors
@@ -172,8 +220,8 @@ impl SettingsStore {
     /// Saving is locked this session, or the write failed; the change stays
     /// in memory either way.
     pub fn replace_game(&mut self, updated: PlayerSettings) -> Result<(), String> {
-        let updated = updated.sanitized();
-        self.edit(|settings| settings.game = updated)
+        self.edit_game(updated);
+        saved(self.save_if_dirty())
     }
 
     /// Replaces the saved mod list and saves it. Callers pass what
@@ -184,19 +232,14 @@ impl SettingsStore {
     ///
     /// As [`Self::replace_game`].
     pub fn replace_mods(&mut self, mods: ModSettings) -> Result<(), String> {
-        self.edit(|settings| settings.mods = mods)
+        self.edit_mods(mods);
+        saved(self.save_if_dirty())
     }
 
-    fn edit(&mut self, f: impl FnOnce(&mut PsivSettings)) -> Result<(), String> {
+    fn edit(&mut self, f: impl FnOnce(&mut PsivSettings)) {
         match &mut self.backing {
-            Backing::Neutral(settings) => {
-                f(settings);
-                Ok(())
-            }
-            Backing::File(store) => {
-                store.edit(f);
-                saved(store.save_if_dirty())
-            }
+            Backing::Neutral(settings) => f(settings),
+            Backing::File(store) => store.edit(f),
         }
     }
 }
@@ -404,5 +447,64 @@ mod tests {
         );
         assert_eq!(scripted.path, None);
         assert!(scripted.verification_neutral);
+    }
+
+    #[test]
+    fn neutral_deferred_edits_and_noop_save_if_dirty_match_store_contract() {
+        let scratch = psiv_testkit::scratch_dir("settings-deferred");
+        let missing = scratch.join(SETTINGS_FILE);
+
+        // Missing file: can_save, not from_file, not dirty, no-op save leaves disk untouched.
+        let mut store = SettingsStore::open(
+            SettingsLocation {
+                path: Some(missing.clone()),
+                verification_neutral: false,
+            },
+            &no_packs(),
+        );
+        assert!(!store.from_file());
+        assert!(store.can_save());
+        assert!(!store.is_dirty());
+        assert!(matches!(store.save_if_dirty(), SaveOutcome::Clean));
+        assert!(!missing.exists());
+
+        // Deferred edit sets dirty without writing yet; save_if_dirty persists and clears dirty.
+        let mut updated = store.settings().clone();
+        updated.graphics.window_scale = 2;
+        store.edit_game(updated);
+        assert!(store.is_dirty());
+        assert!(!missing.exists());
+        assert!(matches!(store.save_if_dirty(), SaveOutcome::Saved));
+        assert!(!store.is_dirty());
+        assert!(missing.is_file());
+
+        // Reopening existing file reports from_file and leaves bytes identical when clean.
+        let initial_bytes = std::fs::read(&missing).unwrap();
+        let mut reopened = SettingsStore::open(
+            SettingsLocation {
+                path: Some(missing.clone()),
+                verification_neutral: false,
+            },
+            &no_packs(),
+        );
+        assert!(reopened.from_file());
+        assert!(!reopened.is_dirty());
+        assert!(matches!(reopened.save_if_dirty(), SaveOutcome::Clean));
+        assert_eq!(std::fs::read(&missing).unwrap(), initial_bytes);
+
+        // Neutral constructor stays ephemeral and never saves.
+        let mut custom = PsivSettings::default();
+        custom.game.audio.muted = true;
+        let mut neutral = SettingsStore::neutral(custom);
+        assert!(neutral.is_verification_neutral());
+        assert!(!neutral.from_file());
+        assert!(!neutral.can_save());
+        assert!(!neutral.is_dirty());
+        assert!(neutral.settings().audio.muted);
+        let mut unmuted = neutral.settings().clone();
+        unmuted.audio.muted = false;
+        neutral.edit_game(unmuted);
+        assert!(!neutral.settings().audio.muted);
+        assert!(matches!(neutral.save_if_dirty(), SaveOutcome::Clean));
     }
 }

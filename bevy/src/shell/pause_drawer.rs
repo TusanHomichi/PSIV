@@ -204,6 +204,27 @@ impl ShellState {
     pub fn status_notice(&self) -> Option<&str> {
         self.status_notice.as_deref()
     }
+
+    /// Current player settings reflected in the shell overlay.
+    #[must_use]
+    pub const fn settings(&self) -> &PlayerSettings {
+        &self.settings
+    }
+
+    /// Replaces the active player settings and flags a layout rebuild when scale,
+    /// controller glyphs, or input bindings changed.
+    pub fn set_settings(&mut self, settings: PlayerSettings) {
+        if self.settings == settings {
+            return;
+        }
+        let needs_layout = self.settings.graphics.ui_scale_pct != settings.graphics.ui_scale_pct
+            || self.settings.input.controller_glyphs != settings.input.controller_glyphs
+            || self.settings.input.bindings != settings.input.bindings;
+        self.settings = settings;
+        if needs_layout {
+            self.dirty_layout = true;
+        }
+    }
 }
 
 /// Installs [`ShellFont`], [`ShellState`], [`ShellUiCamera`], the `PauseDrawerRoot`
