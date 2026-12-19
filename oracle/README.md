@@ -90,7 +90,8 @@ All oracle tools live in Rust (`psiv-oracle decode-layout`,
 `psiv-oracle anim-sweep`, `psiv-oracle damage-census`,
 `psiv-oracle find-battle`, `psiv-oracle navigate`,
 `psiv-oracle sweep-encounter`, `psiv-oracle fixture`, `psiv-oracle force`,
-`psiv-oracle sweep`). Only `oracle/checks.py` remains for `oracle/verify.sh`.
+`psiv-oracle sweep`, `psiv-oracle verify-checks`). No Python remains under
+`oracle/`.
 
 ### `.gitignore`
 
@@ -138,8 +139,7 @@ The build passes a SHA-256 over `host/*.c` and `*.h` in as
 used to tie the binary to its sources, so a checkout could drive the tapes with
 a host older than itself - issue #61 was a three-week-old `bin/psiv_oracle`
 with no `--rng-trace`, rebuilt by hand mid-run. Every entry point that
-launches the host now asks `psiv-oracle` (`rust/psiv-oracle/`, directly from
-Rust or through the thin `tools/oracle_host.py` transport from Python) for the
+launches the host now asks `psiv-oracle` (`rust/psiv-oracle/`) for the
 path instead: it compares what the binary reports with the fingerprint of the
 sources in front of it and rebuilds through `psiv-oracle` when they differ -
 about a second, `gcc` and nothing else. Launchers that start together (a sweep

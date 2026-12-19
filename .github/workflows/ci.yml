@@ -121,13 +121,7 @@ jobs:
           "$BIN_DIR/psiv-check" float
           export HOME=$(mktemp -d)
           shopt -s nullglob
-          python3 -m unittest tests/test_gate_binary.py tests/test_gate_native_verifier.py tests/test_gate_pr_worktree.py
-          python3 -m unittest \
-            tests/test_tape_observations.py \
-            tests/test_memory_policy_*.py
-          host_files=(tests/test_oracle_host*.py)
-          test "${#host_files[@]}" -gt 0
-          python3 -m unittest $(printf '%s\n' "${host_files[@]}" | sed 's/\.py$//; s#/#.#g')
+          python3 -m unittest tests/test_gate_binary.py tests/test_gate_pr_worktree.py
 
   bevy:
     needs: changes

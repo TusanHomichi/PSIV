@@ -295,10 +295,6 @@ pub const EXEMPT: &[Exempt] = &[
     // Python package-detection helpers and tests name `__init__.py` directly.
     ("tools/py_suite.py", Some(&["__init__.py"])),
     ("tests/test_py_suite.py", Some(&["__init__.py"])),
-    (
-        "tests/test_memory_policy_startup.py",
-        Some(&["__init__.py"]),
-    ),
     // Capture-runner negative controls name a rejected path, a throwaway
     // duplicate driver, and the removed drivers whose absence they enforce.
     (

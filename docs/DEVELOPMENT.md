@@ -460,7 +460,7 @@ reservation.
 
 ```bash
 rust/target/debug/psiv-gate lock run --class build -- cargo build --locked --manifest-path rust/Cargo.toml -p psiv-native-verify
-rust/target/debug/psiv-gate lock run --class python -- python3 -m unittest tests.test_memory_policy_startup
+cargo test --manifest-path rust/Cargo.toml -p psiv-native-verify --test memory_protocol
 ```
 
 The verifier checks an existing binary's embedded source identity before

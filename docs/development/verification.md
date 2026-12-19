@@ -15,9 +15,9 @@ for `psiv-native-verify`, `psiv-scene-loads` and `psiv-oracle` together.
 Every worker receives the same three paths. An explicit executable in
 `PSIV_NATIVE_VERIFY_BINARY`, `PSIV_SCENE_LOADS_BINARY` or `PSIV_ORACLE_BINARY`
 supplies that product. An empty or unusable override is an error. When all
-requested helpers are supplied, the [Python client](../../tools/rust_helper.py)
-validates them directly, so a packaged launcher needs no checkout or Cargo.
-The suite still needs the gate itself for its other commands.
+requested helpers are supplied, `psiv-gate helpers` validates them directly
+without compiling. The suite still needs the gate itself for its other
+commands.
 
 The verifier reports SHA-256 digests of the production files in
 [its manifest](../../rust/psiv-native-verify/build-inputs.txt), including linked
@@ -178,13 +178,13 @@ no local input, from the tracked tree alone. That is `psiv-check docs`
 `psiv-check size`, `psiv-check float`, `cargo fmt --check`, strict Clippy, the
 Rust workspace tests except those that load `runtime-pack` (listed by name in
 `rust/psiv-check/pack-tests.txt`), the remaining gate helper/worktree tests
-(`tests/test_gate_binary.py`, `tests/test_gate_native_verifier.py`, and
+(`tests/test_gate_binary.py` and
 `tests/test_gate_pr_worktree.py`; native gate and lock tests run inside
 `cargo test -p psiv-gate`), the
 native platform tests, the battle fixture extractor's Rust tests
 (`rust/psiv-oracle/tests/battle_fixture*.rs` and `fixture_*.rs`) plus the
 remaining `rust/psiv-oracle/tests/sweep_event_bosses.rs`, the
-oracle host tests (every `tests/test_oracle_host*.py`), the Bevy workspace
+oracle host tests (inside `cargo test -p psiv-oracle`), the Bevy workspace
 checks plus lavapipe/Xvfb GPU and window tests, and
 `cargo deny check licenses sources` against
 [`rust/deny.toml`](../../rust/deny.toml)'s licence and source allowlist
