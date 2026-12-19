@@ -30,7 +30,7 @@ plane-buffer cell offset is therefore `(11,29)`:
 screen_plane_a[x,y] = plane_a_buffer[(x + 11) mod 64, (y + 29) mod 32]
 ```
 
-That wrap is the important detail. `oracle/decode_layout.py` is intentionally
+That wrap is the important detail. `psiv-oracle decode-layout` is intentionally
 unchanged and assumes that the raw buffer's top-left 40 × 28 cells are the
 visible screen. Its JSON remains useful and lossless, but it reports raw
 buffer coordinates and misses the camera-wrapped root window and ITEM
@@ -316,7 +316,7 @@ than silently deleting it from the observed frame.
 ## Decoder/self-check results
 
 All five direct outputs were regenerated with the existing decoder. No source
-under `oracle/host/` or `oracle/decode_layout.py` was edited.
+under `oracle/host/` or `rust/psiv-oracle/src/decode_layout/` was edited.
 
 | output | frame | official expected strings | self-check |
 |---|---:|---|---|

@@ -99,7 +99,7 @@ both citations so the arithmetic is auditable — for example `c1_facing` is
 `Character_1` (`constants:2086`, `$FFFFC000`) plus `facing_dir`
 (`constants:107`, `+6`).
 
-`gen_ram_map.py` emits the flat `ram_map.tsv` the C host parses, validating
+`psiv-oracle gen-ram-map` emits the flat `ram_map.tsv` the C host parses, validating
 sizes, alignment and address range on the way. `verify.sh` regenerates and
 diffs it, so the two cannot drift apart silently.
 

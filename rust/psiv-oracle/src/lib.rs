@@ -4,8 +4,13 @@
 #![forbid(unsafe_code)]
 
 mod compare;
+pub mod decode_layout;
+pub mod gen_ram_map;
 mod host;
 pub mod host_binary;
+pub mod reload_frames;
+pub mod scroll_state;
+pub mod text_decode;
 
 pub use compare::{At, Changes, First, Images, Pixel, Report, Source, Stop, Vdp, Work};
 use host::{CLOCK, Sampled, counter};

@@ -22,6 +22,9 @@ usage:
   psiv-oracle ensure [--path | --build-id] [--binary PATH] [--host-dir DIR] [--cc CC] [--repo-root DIR] [--no-rebuild]
   psiv-oracle build [--binary PATH] [--host-dir DIR] [--cc CC] [--repo-root DIR]
   psiv-oracle fingerprint [--host-dir DIR] [--repo-root DIR]
+  psiv-oracle gen-ram-map [--repo-root DIR]
+  psiv-oracle decode-layout <STATE> --output PATH [--label LABEL] [--expect-text TEXT]... [--title] [--grand-cross N]
+  psiv-oracle reload-frames [options]
   psiv-oracle rpc
 
 options:
@@ -325,15 +328,21 @@ fn run_rpc() -> ExitCode {
 }
 
 fn run(args: &[String]) -> ExitCode {
-    if args.first().map(String::as_str) == Some("rpc") {
-        if args.len() > 1 {
-            let extra = &args[1];
-            let message = format!("rpc takes no positional or flag arguments (got {extra})");
-            eprintln!("psiv-oracle: {message}\n{USAGE}");
-            println!("{}", json!({ "error": message, "kind": "invalid_request" }));
-            return ExitCode::from(2);
+    match args.first().map(String::as_str) {
+        Some("rpc") => {
+            if args.len() > 1 {
+                let extra = &args[1];
+                let message = format!("rpc takes no positional or flag arguments (got {extra})");
+                eprintln!("psiv-oracle: {message}\n{USAGE}");
+                println!("{}", json!({ "error": message, "kind": "invalid_request" }));
+                return ExitCode::from(2);
+            }
+            return run_rpc();
         }
-        return run_rpc();
+        Some("gen-ram-map") => return psiv_oracle::gen_ram_map::run_cli(&args[1..]),
+        Some("decode-layout") => return psiv_oracle::decode_layout::run_cli(&args[1..]),
+        Some("reload-frames") => return psiv_oracle::reload_frames::run_cli(&args[1..]),
+        _ => {}
     }
     let cli = match parse_args(args) {
         Ok(cli) => cli,

@@ -375,6 +375,10 @@ rust/psiv-native-verify/src/tape/runner.rs
 rust/psiv-native-verify/src/zema.rs
 rust/psiv-oracle/Cargo.toml
 rust/psiv-oracle/src/compare.rs
+rust/psiv-oracle/src/decode_layout/mod.rs
+rust/psiv-oracle/src/decode_layout/plane.rs
+rust/psiv-oracle/src/decode_layout/title.rs
+rust/psiv-oracle/src/gen_ram_map.rs
 rust/psiv-oracle/src/host.rs
 rust/psiv-oracle/src/host_binary/build.rs
 rust/psiv-oracle/src/host_binary/ensure.rs
@@ -383,6 +387,10 @@ rust/psiv-oracle/src/host_binary/fingerprint.rs
 rust/psiv-oracle/src/host_binary/launch.rs
 rust/psiv-oracle/src/host_binary/mod.rs
 rust/psiv-oracle/src/lib.rs
+rust/psiv-oracle/src/reload_frames/cli.rs
+rust/psiv-oracle/src/reload_frames/mod.rs
+rust/psiv-oracle/src/scroll_state.rs
+rust/psiv-oracle/src/text_decode.rs
 rust/psiv-pack/Cargo.toml
 rust/psiv-pack/src/battle/abilities.rs
 rust/psiv-pack/src/battle/animations/mapping.rs

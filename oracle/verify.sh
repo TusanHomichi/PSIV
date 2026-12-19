@@ -61,12 +61,10 @@ pass "host builds clean; build-id $(psiv-oracle --build-id)"
 # generated file were allowed to drift, the logs would silently describe the
 # wrong addresses, so regenerate and demand no diff.
 cp "$ORACLE/ram_map.tsv" "$ORACLE/ram_map.tsv.check"
-# Every oracle entry point is a module run from the repository root: this
-# script already `cd`s to it above, so the package resolves without PYTHONPATH.
-python3 -m oracle.gen_ram_map >/dev/null
+psiv-oracle gen-ram-map >/dev/null
 if ! diff -q "$ORACLE/ram_map.tsv" "$ORACLE/ram_map.tsv.check" >/dev/null; then
 	mv "$ORACLE/ram_map.tsv.check" "$ORACLE/ram_map.tsv"
-	fail "ram_map.tsv is stale; regenerate it with oracle/gen_ram_map.py and re-run"
+	fail "ram_map.tsv is stale; regenerate it with psiv-oracle gen-ram-map and re-run"
 fi
 rm -f "$ORACLE/ram_map.tsv.check"
 pass "ram_map.tsv matches ram_map.json"

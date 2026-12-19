@@ -33,8 +33,7 @@ for the sparse transfer surface before the settled background arrives.
 `oracle/layouts/title/palette_cycle.json` preserves all four 16-word
 `Palette_Table_Buffer` lines at every captured frame plus changed-entry
 indexes. It is oracle evidence only: the pack derives the same words from the
-ROM (below), and `tests/test_title_boot.py` compares the two when the capture
-is present.
+ROM (below), and `rust/psiv-oracle/tests/title_boot.rs` holds the title decoder contract tests.
 
 The sampled animation is: Sega fade/logo through frame 200, the narrow title
 background transfer at frames 300-401, settled logo and subtitle at frame 450,

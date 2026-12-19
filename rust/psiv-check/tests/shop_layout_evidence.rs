@@ -111,7 +111,7 @@ const PINS: [&str; 8] = [
     "`BUY_QUANTITY`",
     "`SELL_PANE`",
     "`INN_CONFIRM`",
-    "oracle/decode_layout.py",
+    "rust/psiv-oracle/src/decode_layout/",
     "PROVISIONAL",
 ];
 

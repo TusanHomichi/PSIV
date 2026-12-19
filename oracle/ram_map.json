@@ -2,7 +2,7 @@
   "_comment": [
     "PSIV 68000 work-RAM map for the emulator oracle.",
     "",
-    "This file is the single source of truth. oracle/gen_ram_map.py emits the",
+    "This file is the single source of truth. psiv-oracle gen-ram-map emits the",
     "flat ram_map.tsv the C host reads; oracle/verify.sh regenerates and diffs",
     "it so the two cannot drift apart silently.",
     "",
