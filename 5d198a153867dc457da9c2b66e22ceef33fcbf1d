@@ -1,0 +1,115 @@
+{
+  "conary": "note v1",
+  "change": "4mkm3bdfxkjwh7hkvtbhxbte9f",
+  "repo": {
+    "owner": "TusanHomichi",
+    "name": "PSIV"
+  },
+  "pr": 1104,
+  "url": "https://github.com/TusanHomichi/PSIV/pull/1104",
+  "summary": "oracle: port battle fixture extractor to psiv-oracle",
+  "task": "tusanhomichi/psiv#887",
+  "author": {
+    "kind": "person",
+    "login": "TusanHomichi",
+    "id": 41281403,
+    "session": null
+  },
+  "landing": {
+    "revision": "979a0b3fc2b98bb84d39b0bf1e0a8257d59f572196b45439426006cdcc4b687a",
+    "before": "d5f745609dd1c0a88d40888fb24b0ad3e5a1adcc",
+    "after": "5d198a153867dc457da9c2b66e22ceef33fcbf1d",
+    "by": {
+      "kind": "merge",
+      "login": "TusanHomichi",
+      "id": 41281403
+    },
+    "at": 1797675217000
+  },
+  "evidence": [
+    {
+      "kind": "ci",
+      "check": "house",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50473867982/job/155740792629"
+    },
+    {
+      "kind": "ci",
+      "check": "rust",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50473414487/job/155739466870"
+    },
+    {
+      "kind": "ci",
+      "check": "house",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50473414447/job/155739404817"
+    },
+    {
+      "kind": "ci",
+      "check": "changes",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50473414487/job/155739404790"
+    },
+    {
+      "kind": "ci",
+      "check": "rust (windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50473414423/job/155739404723"
+    },
+    {
+      "kind": "ci",
+      "check": "rust (macos-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50473414423/job/155739404646"
+    },
+    {
+      "kind": "ci",
+      "check": "house/title (#1104)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50473414447"
+    },
+    {
+      "kind": "ci",
+      "check": "house/file-size (#1104)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50473414447"
+    },
+    {
+      "kind": "ci",
+      "check": "house/branch (#1104)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50473414447"
+    },
+    {
+      "kind": "ci",
+      "check": "house/mention (#1104)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50473414447"
+    },
+    {
+      "kind": "ci",
+      "check": "house/title (#1104)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50473867982"
+    },
+    {
+      "kind": "ci",
+      "check": "house/file-size (#1104)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50473867982"
+    },
+    {
+      "kind": "ci",
+      "check": "house/branch (#1104)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50473867982"
+    },
+    {
+      "kind": "ci",
+      "check": "house/mention (#1104)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50473867982"
+    }
+  ]
+}
