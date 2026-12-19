@@ -1,6 +1,6 @@
 # Working on PSIV
 
-PSIV reconstructs the US retail game as a native Rust/Godot runtime. Match
+PSIV reconstructs the US retail game as a native Rust/Bevy runtime. Match
 cartridge behavior, document deliberate deviations, and keep the unmodified
 game playable without an editor or agent service. The release bar and
 platforms are in [the roadmap](docs/ROADMAP.md), the layers in
@@ -40,7 +40,7 @@ Key docs (read only what the task needs):
 ## Retail and layer boundaries
 
 Keep each concern in the layer [RUNTIME_DESIGN.md](docs/RUNTIME_DESIGN.md#data-and-runtime-layers)
-assigns it, never duplicated in Godot or test drivers. Preserve retail integer
+assigns it, never duplicated in the Bevy host or test drivers. Preserve retail integer
 widths, signedness, flag banks, ordering, and RNG semantics. Cite symbols or
 offsets and record deliberate deviations in [the source notes](docs/source-notes/README.md).
 Confirm US retail bytes rather than hack/fork rewrites (Grand Cross) or genre
@@ -81,7 +81,7 @@ are allowed in Git.
 - Answer every review finding, push fixes or explain why not, resolve all threads, and merge once CI is green.
 <!-- house:prs end -->
 
-PSIV's CI is the hosted `flake` check and the `gate` status, the full gate
+PSIV's CI is the hosted CI checks (`.github/workflows/ci.yml`) and the `gate` status, the full gate
 the steward runs on the machine with the local inputs once reviews are clean
 ([gate and coverage](docs/DEVELOPMENT.md#gate-and-coverage)). Review bots never
 see the local inputs or the cartridge-derived paths; an agent on that machine
@@ -108,7 +108,7 @@ Also flag as P1:
   [the source notes](docs/source-notes/README.md)
 - retail integer widths, signedness, flag banks, ordering or RNG semantics
   changed without new evidence
-- a rule duplicated in Godot or a test driver instead of the layer
+- a rule duplicated in the Bevy host or a test driver instead of the layer
   [RUNTIME_DESIGN.md](docs/RUNTIME_DESIGN.md#data-and-runtime-layers) assigns it
 - evidence edited to pass: a capture, receipt, digest or a halt added to the
   resume manifest without its issue
