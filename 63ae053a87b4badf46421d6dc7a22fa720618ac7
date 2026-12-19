@@ -1,0 +1,73 @@
+{
+  "conary": "note v1",
+  "change": "5w9ry5hvrkbhhczc8gryaby1dk",
+  "repo": {
+    "owner": "TusanHomichi",
+    "name": "PSIV"
+  },
+  "pr": 1092,
+  "url": "https://github.com/TusanHomichi/PSIV/pull/1092",
+  "summary": "docs: update AGENTS.md for Bevy runtime and native CI",
+  "task": "tusanhomichi/psiv#885",
+  "author": {
+    "kind": "person",
+    "login": "TusanHomichi",
+    "id": 41281403,
+    "session": null
+  },
+  "landing": {
+    "revision": "9f6ebf03ca95dd31ae7bd60e193584ee86b00b18a5c8d1410a641f6ad11ce096",
+    "before": "8db704ddd6aaee471e524d69c03e58d3242e50c6",
+    "after": "63ae053a87b4badf46421d6dc7a22fa720618ac7",
+    "by": {
+      "kind": "merge",
+      "login": "TusanHomichi",
+      "id": 41281403
+    },
+    "at": 1797646495000
+  },
+  "evidence": [
+    {
+      "kind": "ci",
+      "check": "docs",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50429979060/job/155600913497"
+    },
+    {
+      "kind": "ci",
+      "check": "changes",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50429979060/job/155600761324"
+    },
+    {
+      "kind": "ci",
+      "check": "house",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50429979045/job/155600760698"
+    },
+    {
+      "kind": "ci",
+      "check": "house/title (#1092)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50429979045"
+    },
+    {
+      "kind": "ci",
+      "check": "house/file-size (#1092)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50429979045"
+    },
+    {
+      "kind": "ci",
+      "check": "house/branch (#1092)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50429979045"
+    },
+    {
+      "kind": "ci",
+      "check": "house/mention (#1092)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50429979045"
+    }
+  ]
+}
