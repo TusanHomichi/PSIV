@@ -374,15 +374,13 @@ mod tests {
             &Event::new(EventKind::Any)
         ));
 
-        // Ignored writes inside the registered pack must not arm a reload,
-        // while a real file write must flow through DirWatcher into poll_step.
-        std::fs::write(root.join("mod_profile.json"), "{}").unwrap();
-        std::fs::write(root.join("draft.SWO"), "noise").unwrap();
-        std::thread::sleep(Duration::from_millis(150));
-        dev.drain_watcher_events(now);
-        assert!(dev.take_watch_errors().is_empty());
-        assert!(!dev.has_pending_change());
-
+        // Ignored-path filtering is verified deterministically above via
+        // is_relevant_mod_event (and in kit-watch-notify's channel-injected
+        // tests), because macOS FSEvents can deliver delayed create_dir_all
+        // setup events on the watched root itself. Verify live file writes
+        // flow through DirWatcher into poll_step below (advancing the virtual
+        // clock past DEBOUNCE_WINDOW because a single write can emit both
+        // create and modify events).
         std::fs::write(root.join("mod.json"), "{}").unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         while !dev.has_pending_change() && Instant::now() < deadline {
@@ -393,8 +391,19 @@ mod tests {
             }
         }
         assert!(dev.has_pending_change());
+        let mut t = now + DEBOUNCE_WINDOW;
+        let poll_deadline = Instant::now() + Duration::from_secs(5);
+        let mut action = HotReloadAction::None;
+        while action == HotReloadAction::None && Instant::now() < poll_deadline {
+            action = dev.poll_step(t, false, false, false);
+            assert!(dev.take_watch_errors().is_empty());
+            if action == HotReloadAction::None {
+                std::thread::sleep(Duration::from_millis(20));
+                t += DEBOUNCE_WINDOW;
+            }
+        }
         assert_eq!(
-            dev.poll_step(now + DEBOUNCE_WINDOW, false, false, false),
+            action,
             HotReloadAction::Reload {
                 reason: "Auto-reload"
             }
