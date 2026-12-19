@@ -193,7 +193,7 @@ pub fn action_bindings_for_preset(preset: ControlLayoutPreset) -> BTreeMap<Strin
     map
 }
 
-/// Default input bindings matching `godot/project.godot` plus client hotkeys (`psiv_turbo`, `psiv_options`).
+/// Default input bindings for the modern preset plus client hotkeys (`psiv_turbo`, `psiv_options`).
 #[must_use]
 pub fn default_action_bindings() -> BTreeMap<String, ActionBinding> {
     action_bindings_for_preset(ControlLayoutPreset::Modern)

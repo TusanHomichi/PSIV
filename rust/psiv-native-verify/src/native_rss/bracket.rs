@@ -392,20 +392,6 @@ pub(super) fn bracket_verdict_prepared(
     }
 }
 
-/// When a caller requests only the diagnostic bracket, require the same
-/// two readable probe floors without imposing a growth bound.
-pub(crate) fn validate_measurements(probes: &Value) -> Result<()> {
-    let prepared = memory_verdict::prepare(&prepare_input(None, probes))
-        .map_err(|error| error.message.to_string())?;
-    for (name, charges) in [
-        ("start", prepared.start_probe_static_cache_kb.as_deref()),
-        ("end", prepared.end_probe_static_cache_kb.as_deref()),
-    ] {
-        probe_floor(probes.get(name), charges).map_err(|why| format!("{name} probe {why}"))?;
-    }
-    Ok(())
-}
-
 /// The end probe over the start probe, outside the named caches.
 ///
 /// Counter preparation and final acceptance are delegated to

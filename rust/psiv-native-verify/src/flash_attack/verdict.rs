@@ -12,7 +12,6 @@ use serde_json::{Map, Value};
 use crate::certification::bevy::CaptureBackendKind;
 use crate::certification::provenance::{GitProvenance, display_path, utc_stamp, write_json_atomic};
 use crate::native_rss::json_int_or_whole_float as json_whole_i64;
-use crate::run_root::RunRootRecord;
 
 use super::WHITE;
 
@@ -522,7 +521,6 @@ pub struct FlashAttackReceipt {
     pub git: GitProvenance,
     pub attacks: usize,
     pub interrupted: Option<String>,
-    pub run_root: Option<RunRootRecord>,
     pub bevy: Option<Value>,
     pub cases: Vec<CaseVerdict>,
 }
@@ -558,38 +556,14 @@ impl FlashAttackReceipt {
                 ));
             }
         }
-        match self.backend {
-            CaptureBackendKind::Godot => {
-                if self.run_root.is_none() {
-                    return Err(
-                        "godot flash-attack receipt requires run_root provenance".to_owned()
-                    );
-                }
-                if self.bevy.is_some() {
-                    return Err(
-                        "godot flash-attack receipt must not carry bevy provenance".to_owned()
-                    );
-                }
-            }
-            CaptureBackendKind::Bevy => {
-                if self.bevy.is_none() {
-                    return Err("bevy flash-attack receipt requires bevy provenance".to_owned());
-                }
-                if self.run_root.is_some() {
-                    return Err(
-                        "bevy flash-attack receipt must not carry godot run_root provenance"
-                            .to_owned(),
-                    );
-                }
-            }
+        if self.bevy.is_none() {
+            return Err("bevy flash-attack receipt requires bevy provenance".to_owned());
         }
         let mut object = Map::new();
-        if self.backend == CaptureBackendKind::Bevy {
-            object.insert(
-                "backend".into(),
-                Value::String(self.backend.as_str().to_owned()),
-            );
-        }
+        object.insert(
+            "backend".into(),
+            Value::String(self.backend.as_str().to_owned()),
+        );
         object.insert(
             "candidate_sha".into(),
             self.git
@@ -622,12 +596,6 @@ impl FlashAttackReceipt {
         object.insert("attacks".into(), Value::from(self.attacks));
         if let Some(reason) = &self.interrupted {
             object.insert("interrupted".into(), Value::String(reason.clone()));
-        }
-        if let Some(run_root) = &self.run_root {
-            let run_root_json = run_root
-                .to_json()
-                .map_err(|error| format!("cannot encode run_root record: {error}"))?;
-            object.insert("run_root".into(), run_root_json);
         }
         if let Some(bevy) = &self.bevy {
             object.insert("bevy".into(), bevy.clone());

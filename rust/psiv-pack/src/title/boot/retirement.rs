@@ -110,9 +110,9 @@ fn title_presenters_have_no_private_prompt_palette_or_offset() {
     }
 
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    for owner in ["psiv-frame", "psiv-godot"] {
-        check_sources(&workspace.join(owner).join("src"));
-    }
+    let repo_root = workspace.parent().unwrap();
+    check_sources(&workspace.join("psiv-frame/src"));
+    check_sources(&repo_root.join("bevy/src"));
 }
 
 #[test]

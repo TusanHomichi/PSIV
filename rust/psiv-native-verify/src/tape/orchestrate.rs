@@ -1,60 +1,36 @@
 //! Production CLI orchestration for `psiv-native-verify tape` (`#887`).
 //!
-//! Coordinates preflight validation, outer heavy-lock admission through
-//! `psiv-gate lock run --class godot --slots 1`, run-root isolation,
-//! `PR_SET_PDEATHSIG`-armed process execution via [`super::runner::replay_tape`],
-//! and summary output.
+//! Coordinates preflight validation, optional default `psiv-bevy-tape` build
+//! under `psiv-gate lock run --class extension`, outer heavy-lock admission
+//! through `psiv-gate lock run --class godot --slots 1`, and supervised
+//! execution over [`super::bevy::run`].
 
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::certification::admission::{
     AdmissionOutcome, GateAdmission, HEAVY_LOCK_HELD_ENV, WorkerReceipt, require_executable_path,
-    resolve_gate_admission, resolve_repo_root, run_admitted_godot_handoff,
+    resolve_gate_admission, resolve_repo_root, run_admitted_bevy_bin_build,
+    run_admitted_godot_handoff,
 };
+use crate::certification::bevy::{self, BEVY_TAPE_BINARY};
 use crate::certification::orchestrate::{
-    HandoffMode, capture_environment, format_stop_signal, install_supervision, reap_descendants,
-    signal_exit_code, stopped_signal,
+    HandoffMode, capture_environment, install_supervision, signal_exit_code, stopped_signal,
 };
-use crate::certification::runner::ExitLeakBackend;
-use crate::godot::{GodotEnv, VERSION_FILE, resolve};
-
-use super::cli::{TAPE_USAGE, TapeAction, TapeArgs, TapeBackend, parse_tape_args};
-use super::env::format_tape_summary;
-use super::runner::{TapeError, TapeRunConfig, replay_tape, resolve_regular_input};
 use crate::scan::Scan;
 
+use super::cli::{TAPE_USAGE, TapeAction, TapeArgs, parse_tape_args};
+use super::runner::resolve_regular_input;
+
 const EXIT_OK: u8 = 0;
-const EXIT_FAIL: u8 = 1;
 const EXIT_REFUSED: u8 = 2;
-const EXIT_INTERRUPTED: u8 = 130;
 
 pub(super) fn refuse(message: &str) -> u8 {
     let mut err = crate::output::stderr();
     let _ = writeln!(err, "psiv-native-verify tape: {message}");
     let _ = err.flush();
     stopped_signal().map_or(EXIT_REFUSED, signal_exit_code)
-}
-
-struct ResolvedTapeBackends {
-    exit_leaks: ExitLeakBackend,
-    xvfb_run_bin: Option<PathBuf>,
-}
-
-fn validate_optional_backends(args: &TapeArgs) -> Result<ResolvedTapeBackends, String> {
-    let exit_leaks = match &args.exit_leaks_bin {
-        Some(path) => ExitLeakBackend::Command(require_executable_path(path, "--exit-leaks-bin")?),
-        None => ExitLeakBackend::InProcess,
-    };
-    let xvfb_run_bin = match &args.xvfb_run_bin {
-        Some(path) => Some(require_executable_path(path, "--xvfb-run-bin")?),
-        None => None,
-    };
-    Ok(ResolvedTapeBackends {
-        exit_leaks,
-        xvfb_run_bin,
-    })
 }
 
 fn preflight_inputs(args: &TapeArgs, root: &Path) -> Result<(), String> {
@@ -68,9 +44,6 @@ fn preflight_inputs(args: &TapeArgs, root: &Path) -> Result<(), String> {
     }
     if let Some(p) = args.expect_written_save.as_deref() {
         let _ = resolve_regular_input(p, "--expect-written-save").map_err(|e| e.to_string())?;
-    }
-    if let Some(p) = args.rss_probe_save.as_deref() {
-        let _ = resolve_regular_input(p, "--rss-probe-save").map_err(|e| e.to_string())?;
     }
     if let Some(p) = args.checkpoints.as_deref() {
         let _ = resolve_regular_input(p, "--checkpoints").map_err(|e| e.to_string())?;
@@ -113,62 +86,64 @@ fn run_outer(args: &TapeArgs, handoff: HandoffMode) -> u8 {
         Err(error) => return refuse(&error),
     };
 
-    // Preflight arguments, inputs, Godot, and optional binaries before acquiring
-    // any heavy-lock slot so refusals never block on or disturb active holders.
     if let Err(error) = preflight_inputs(&args, &root) {
         return refuse(&error);
     }
-    let extra_env = match &args.backend {
-        TapeBackend::Godot => {
-            let godot_env = GodotEnv::from_process();
-            let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
-                Ok(godot) => godot,
-                Err(error) => return refuse(&error.to_string()),
-            };
-            if let Err(error) = validate_optional_backends(&args) {
-                return refuse(&error);
-            }
-            // Keep the probed editor when the worker changes to the checkout root.
-            vec![(
-                crate::godot::ENV.to_owned(),
-                godot.path().as_os_str().to_os_string(),
-            )]
-        }
-        TapeBackend::Bevy { host } => {
-            if let Err(error) = super::bevy::preflight(&args, &root, host) {
-                return refuse(&error);
-            }
-            Vec::new()
-        }
+    let (host, bevy_build) = match bevy::resolve_or_plan_bevy_host(
+        &root,
+        args.bevy_host.as_deref(),
+        &env,
+        BEVY_TAPE_BINARY,
+        args.no_build,
+    ) {
+        Ok(value) => value,
+        Err(error) => return refuse(&error),
     };
+    if bevy_build.is_none()
+        && let Err(error) = super::bevy::preflight(&args, &root, &host)
+    {
+        return refuse(&error);
+    }
 
     let gate = match resolve_gate_admission(args.gate_bin.as_deref(), &env) {
         Ok(gate) => gate,
         Err(error) => return refuse(&error),
     };
+    if let GateAdmission::External(path) = &gate {
+        args.gate_bin = Some(path.clone());
+    }
+    if let Some(build) = &bevy_build {
+        match run_admitted_bevy_bin_build(
+            &gate,
+            &build.cargo_bin,
+            &root,
+            &build.target_dir,
+            build.bin_name,
+            &build.host_path,
+        ) {
+            AdmissionOutcome::Exit(0) => {}
+            AdmissionOutcome::Exit(code) => return code,
+            AdmissionOutcome::Refused(error) => return refuse(&error),
+        }
+        if let Err(error) = require_executable_path(&build.host_path, "built Bevy tape host") {
+            return refuse(&error);
+        }
+        if let Err(error) = super::bevy::preflight(&args, &root, &build.host_path) {
+            return refuse(&error);
+        }
+    }
+
     let self_exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(error) => return refuse(&format!("cannot resolve current executable: {error}")),
     };
-    // Pin an environment override before the handoff changes the working
-    // directory. The worker must query the helper that actually admitted it.
-    if let GateAdmission::External(path) = &gate {
-        args.gate_bin = Some(path.clone());
-    }
+    args.bevy_host = Some(host);
     let worker_receipt = WorkerReceipt::new(args.out.join("receipt.json"), |report| {
         report["pass"] == true
     });
     let inner_args = args.to_internal_replay_args(&root);
 
-    match run_admitted_godot_handoff(
-        &gate,
-        &self_exe,
-        1,
-        &inner_args,
-        &root,
-        &extra_env,
-        worker_receipt,
-    ) {
+    match run_admitted_godot_handoff(&gate, &self_exe, 1, &inner_args, &root, &[], worker_receipt) {
         AdmissionOutcome::Exit(code) => code,
         AdmissionOutcome::Refused(error) => refuse(&error),
     }
@@ -205,112 +180,14 @@ fn run_locked_replay(args: &TapeArgs) -> u8 {
     {
         return stopped_signal().map_or_else(|| refuse(&error), signal_exit_code);
     }
-    if let TapeBackend::Bevy { host } = &args.backend {
-        if let Err(error) = preflight_inputs(args, &root) {
-            return refuse(&error);
-        }
-        return super::bevy::run(args, &root, host, env, cancel.as_deref());
+    if let Err(error) = preflight_inputs(args, &root) {
+        return refuse(&error);
     }
-    let godot_env = GodotEnv::from_process();
-    let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
-        Ok(godot) => godot,
-        Err(error) => return refuse(&error.to_string()),
-    };
-    let backends = match validate_optional_backends(args) {
-        Ok(backends) => backends,
+    let host = match bevy::resolve_bevy_host(args.bevy_host.as_deref(), &env) {
+        Ok(path) => path,
         Err(error) => return refuse(&error),
     };
-    let self_exe = match std::env::current_exe() {
-        Ok(exe) => exe,
-        Err(error) => return refuse(&format!("cannot resolve current executable: {error}")),
-    };
-    if let Some(sig) = stopped_signal() {
-        reap_descendants();
-        return signal_exit_code(sig);
-    }
-
-    let mut config = TapeRunConfig::new(&root, &self_exe, godot)
-        .with_exit_leaks(backends.exit_leaks)
-        .with_inherited_env(env)
-        .with_pdeathsig_self_exe(&self_exe);
-    if let Some(xvfb_run) = backends.xvfb_run_bin {
-        config = config.with_xvfb_run_bin(xvfb_run);
-    }
-    if let Some(flag) = cancel {
-        config = config.with_cancel(flag);
-    }
-
-    let result = replay_tape(args, &config);
-    // Ensure zero replay, xvfb-run, or detached descendants outlive this
-    // process before returning control to psiv-gate lock run.
-    reap_descendants();
-
-    let stop_sig = stopped_signal();
-    match result {
-        Ok(mut outcome) => {
-            let mut out = crate::output::stdout();
-            if stop_sig.is_none() {
-                for line in format_tape_summary(&outcome) {
-                    let _ = writeln!(out, "{line}");
-                }
-                let _ = out.flush();
-            }
-            if let Some(sig) = stop_sig.or_else(stopped_signal) {
-                outcome.receipt.interrupt(format_stop_signal(sig));
-                if let Err(error) = super::evidence::write_receipt(&args.out, &outcome.receipt) {
-                    let _ = writeln!(
-                        crate::output::stderr(),
-                        "cannot record tape interruption: {error}"
-                    );
-                }
-                let _ = writeln!(
-                    out,
-                    "native tape: {}; {:.2}s; receipt={}",
-                    format_stop_signal(sig),
-                    outcome.elapsed_s,
-                    outcome.receipt_path.display()
-                );
-                let _ = out.flush();
-                return signal_exit_code(sig);
-            }
-            if outcome.receipt.pass {
-                EXIT_OK
-            } else {
-                EXIT_FAIL
-            }
-        }
-        Err(TapeError::Validation(message)) => {
-            if let Some(sig) = stop_sig {
-                return signal_exit_code(sig);
-            }
-            refuse(&message)
-        }
-        Err(TapeError::Runtime(message)) => {
-            if let Some(sig) = stop_sig {
-                let mut err = crate::output::stderr();
-                let _ = writeln!(
-                    err,
-                    "psiv-native-verify tape: {} ({message})",
-                    format_stop_signal(sig)
-                );
-                let _ = err.flush();
-                return signal_exit_code(sig);
-            }
-            let mut out = crate::output::stdout();
-            let _ = writeln!(out, "native tape: {message}");
-            let _ = out.flush();
-            stopped_signal().map_or(EXIT_FAIL, signal_exit_code)
-        }
-        Err(TapeError::Interrupted(message)) => {
-            let mut out = crate::output::stdout();
-            let _ = writeln!(out, "native tape: {message}");
-            let _ = out.flush();
-            match stop_sig.or_else(stopped_signal) {
-                Some(sig) => signal_exit_code(sig),
-                None => EXIT_INTERRUPTED,
-            }
-        }
-    }
+    super::bevy::run(args, &root, &host, env, cancel.as_deref())
 }
 
 /// Entry point for `psiv-native-verify tape [ARGS...]`.
@@ -332,9 +209,9 @@ pub fn run_tape(args: &[String], handoff: HandoffMode) -> u8 {
             let _ = out.flush();
             EXIT_OK
         }
-        TapeAction::Run(_) if !cfg!(target_os = "linux") => refuse(
-            "native tape verification requires Linux process supervision and Godot uses /proc mapping evidence",
-        ),
+        TapeAction::Run(_) if !cfg!(target_os = "linux") => {
+            refuse("native tape verification requires Linux process supervision")
+        }
         TapeAction::Run(parsed) => {
             if parsed.internal_held_replay {
                 match parsed.absolutize() {

@@ -15,8 +15,8 @@
 //!   cleaned of every untracked and ignored file except `rust/target`
 //!   (`git clean -ffdxq -e /rust/target/`); one that cannot be moved (such as a
 //!   stale `index.lock` left by a killed gate) is replaced and added again;
-//! * the GDExtension libraries ([`LIBRARIES`]) are removed so a Godot run never
-//!   loads another commit's binary before cargo builds;
+//! * any stale legacy GDExtension libraries ([`LIBRARIES`]) are removed so a
+//!   warm `rust/target` does not keep another commit's library;
 //! * `rust/target` is removed whole once its on-disk allocation exceeds
 //!   `--cap-gib` (default [`CAP_GIB`] GiB), or it contains any special
 //!   file, link, or artifact newer than the checkout began.
@@ -48,7 +48,7 @@ pub const GIB: u64 = 1 << 30;
 /// The target directory the gate's cargo commands build into, relative to the worktree root.
 pub const TARGET: &str = "rust/target";
 
-/// The GDExtension libraries a Godot run loads from the worktree (`godot/psiv.gdextension`).
+/// Legacy GDExtension library paths cleaned from warm `rust/target` directories.
 pub const LIBRARIES: [&str; 2] = [
     "rust/target/debug/libpsiv_godot.so",
     "rust/target/release/libpsiv_godot.so",

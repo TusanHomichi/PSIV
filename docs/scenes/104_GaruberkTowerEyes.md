@@ -46,8 +46,8 @@ staged eye frames into each affected Garuberk Tower map's `art_cycle_images` (an
 counterparts where `map_update_images` is active), `psiv-runtime` advances the shared `$ECF2`/`$ECF3`
 ping-pong state on even frames during `GaruberkEyeArtCycle` (and every eight frames during
 `MapUpdate_GaruberkTowerPart4`, `$22`), and `FieldCanvas` selects the active
-base and priority-overlay pictures from `Runtime::tile_art_frame()` for Godot's
-single field upload (`rust/psiv-godot/src/field_canvas.rs`).
+base and priority-overlay pictures from `Runtime::tile_art_frame()` for the
+Bevy host's single field upload (`bevy/`).
 
 ## In the route
 `garuberk-tower` touches both eyes: the first opens Part2's way to its far door, the second opens

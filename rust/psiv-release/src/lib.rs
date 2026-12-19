@@ -3,9 +3,6 @@
 pub mod archive;
 pub mod bevy;
 pub mod build;
-// Kept while `psiv-check` validates `.godot-version` and `tools/godot-downloads.json`
-// until Godot is retired in Slice 12b.
-pub mod godot;
 pub mod notices;
 pub mod prune;
 pub mod symbols;
@@ -401,36 +398,4 @@ pub fn release_profile_symbol_problems(
         }
     }
     problems
-}
-
-/// Check that `flake.nix` configures Mesa EGL vendor dirs, runtime env metadata, and EGL check.
-#[must_use]
-pub fn flake_egl_runtime_problems(flake_text: &str) -> Vec<String> {
-    let checks = [
-        (
-            "--set __EGL_VENDOR_LIBRARY_DIRS",
-            "godot wrapper must set __EGL_VENDOR_LIBRARY_DIRS",
-        ),
-        (
-            "godot-runtime-env.json",
-            "flake must emit godot-runtime-env.json",
-        ),
-        (
-            "PSIV_LINUX_RUNTIME_ENV",
-            "devShell must export PSIV_LINUX_RUNTIME_ENV",
-        ),
-        (
-            "--rendering-driver opengl3_es",
-            "godot-gl check must exercise EGL (opengl3_es)",
-        ),
-        (
-            "EGL_EXT_platform_base not found",
-            "godot-gl check must reject missing EGL vendor ICDs",
-        ),
-    ];
-    checks
-        .into_iter()
-        .filter(|(needle, _)| !flake_text.contains(needle))
-        .map(|(_, label)| label.to_owned())
-        .collect()
 }

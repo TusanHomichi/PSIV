@@ -106,7 +106,6 @@ class TrustedMainWorktreeCase(ScratchRepo):
             "PSIV_GATE_BINARY": str(poison_bin),
             "PSIV_MAIN_GATE_BINARY": str(poison_bin),
             "PSIV_NATIVE_VERIFY_BINARY": str(poison_bin),
-            "PSIV_EXIT_LEAKS_BINARY": str(poison_bin),
             "PSIV_SCENE_LOADS_BINARY": str(poison_bin),
         }
 

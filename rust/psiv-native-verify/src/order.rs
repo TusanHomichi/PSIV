@@ -143,7 +143,7 @@ pub struct OrderVerdict {
 }
 
 fn read_bytes(path: &Path) -> Result<Vec<u8>> {
-    crate::run_root::read_artifact(path, "ORDER input")
+    crate::scan::read_artifact(path, "ORDER input")
 }
 
 /// Verify retail SRAM save length, odd-byte party permutation at `$030A..$030F`,

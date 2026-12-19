@@ -79,9 +79,7 @@ release archive, you need:
 
 | Tool | Version | Notes |
 | --- | --- | --- |
-| Python | 3.10 or newer | standard library only, for the checkout launcher (`tools/godot.py`) |
 | Rust | the toolchain in [`rust-toolchain.toml`](rust-toolchain.toml) | install [rustup](https://rustup.rs/); it fetches the pinned toolchain on first use |
-| Godot | the version in [`.godot-version`](.godot-version), standard build | from the [Godot download archive](https://godotengine.org/download/archive/) |
 | git, a system linker | any recent | git clones the repository; Rust links through `cc` (gcc or clang) on Linux, the Xcode Command Line Tools on macOS, or the Visual Studio Build Tools on Windows |
 
 From a directory of your choice:
@@ -90,24 +88,17 @@ From a directory of your choice:
 git clone https://github.com/TusanHomichi/PSIV.git
 cd PSIV
 cargo run --release --manifest-path rust/Cargo.toml -p psiv-pack -- "/path/to/Phantasy Star IV (USA).md" runtime-pack
-cargo build --manifest-path rust/Cargo.toml -p psiv-godot
-export PSIV_GODOT=/path/to/godot
-python3 tools/godot.py prepare
-PSIV_SAVE_DIR="$PWD/saves" python3 tools/godot.py run
+cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy-preview
 ```
 
 1. `psiv-pack` builds the data pack from your ROM into `runtime-pack/` in a
    few seconds. The ROM can live anywhere.
-2. `cargo build` compiles the GDExtension library for Godot.
-3. `PSIV_GODOT` names your Godot executable (or put it on `PATH` as `godot` and
-   skip that line). `python3 tools/godot.py prepare` verifies the Godot build
-   and writes `godot/.godot/`, which a fresh clone needs before the game's
-   classes load.
-4. `python3 tools/godot.py run` starts the game from an isolated run root.
-   Godot arguments go after `--` (`python3 tools/godot.py run -- --help`), and
-   saves go to `PSIV_SAVE_DIR`. To try the built-in zero-ROM MIT starter pack
-   instead of building `runtime-pack/`, run:
-   `PSIV_RUNTIME_PACK="$PWD/packs/sandbox" PSIV_SAVE_DIR="$PWD/build/sandbox-saves" python3 tools/godot.py run`
+2. `cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy-preview` builds
+   and launches the native Bevy desktop runtime (`bevy/`). On Linux with Nix,
+   run inside `nix develop` so graphics and audio libraries are on the path.
+3. To try the built-in zero-ROM MIT starter pack instead of building
+   `runtime-pack/`, run:
+   `PSIV_RUNTIME_PACK="$PWD/packs/sandbox" PSIV_SAVE_DIR="$PWD/build/sandbox-saves" cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy-preview`
 
 The [developer guide](docs/DEVELOPMENT.md) covers everything past playing:
 tests, Steam Deck branch builds, the cartridge oracle, and the verification
@@ -129,7 +120,7 @@ an open issue:
 Found a bug or unlisted difference? Follow the
 [bug reporting guide](docs/REPORTING.md) or
 [open an issue](https://github.com/TusanHomichi/PSIV/issues/new/choose) with
-what you saw, where in the game, and your `logs/godot.log`. You can also point
+what you saw, where in the game, and your `logs/psiv.log`. You can also point
 an AI assistant straight at this repo to gather those details and file the
 issue (or help fix it via [CONTRIBUTING.md](CONTRIBUTING.md)). Questions go to
 [Discussions](https://github.com/TusanHomichi/PSIV/discussions).

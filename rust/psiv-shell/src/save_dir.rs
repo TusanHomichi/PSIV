@@ -1,6 +1,6 @@
 //! The one save-directory resolver.
 //!
-//! Every interactive vanilla launch uses Godot's per-OS user data directory
+//! Every interactive vanilla launch uses the per-OS user data directory
 //! (`<user_data>/saves`). Where an active pack's saves go is the overlay's
 //! [`SavePlacement`]: packs that only change art or audio keep the vanilla
 //! folder; any pack that changes game data isolates its saves into
@@ -22,8 +22,7 @@ use std::path::{Path, PathBuf};
 /// The environment variable that names a run's save directory.
 pub const SAVE_DIR_ENV: &str = "PSIV_SAVE_DIR";
 
-/// Godot's "run this script instead of the project's main scene" switch; the
-/// command line of every `tools/native/native_*.gd` run carries it.
+/// Switch marking a scripted run that must explicitly set `PSIV_SAVE_DIR`.
 const SCRIPT_ARGUMENT: &str = "--script";
 
 /// A run asked for a save directory that must not be guessed.
@@ -289,7 +288,7 @@ mod tests {
     const INSTALLED: &str = "/home/player/.local/share/PSIV/saves";
 
     fn scripted() -> [&'static str; 2] {
-        ["--script", "/repo/tools/native/native_continue.gd"]
+        ["--script", "synthetic-script"]
     }
 
     #[test]
@@ -344,8 +343,8 @@ mod tests {
     }
 
     #[test]
-    fn interactive_checkout_run_uses_godot_user_data() {
-        let arguments = ["--path", "godot"];
+    fn interactive_checkout_run_uses_user_data() {
+        let arguments: [&str; 0] = [];
         let directory =
             resolve_save_directory(&arguments, None, Path::new(INSTALLED)).expect("default");
         assert_eq!(directory, PathBuf::from(INSTALLED));
@@ -353,7 +352,7 @@ mod tests {
 
     #[test]
     fn interactive_run_uses_the_named_directory() {
-        let arguments = ["--path", "godot"];
+        let arguments: [&str; 0] = [];
         let directory =
             resolve_save_directory(&arguments, Some(OsStr::new(RUN_DIR)), Path::new(INSTALLED))
                 .expect("named");
@@ -368,7 +367,7 @@ mod tests {
             Ok(PathBuf::from(named))
         );
         assert_eq!(
-            resolve_save_directory(&["--path", "godot"], None, Path::new(named)),
+            resolve_save_directory::<&str>(&[], None, Path::new(named)),
             Ok(PathBuf::from(named))
         );
     }

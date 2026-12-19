@@ -16,9 +16,6 @@ all-features = true
 allow = [
     # The workspace, opn2, sn76489 and most other dependencies.
     "MIT",
-    # The godot crates (psiv-godot's GDExtension binding). MPL-2.0's
-    # copyleft covers only those crates' own files, linked unchanged.
-    "MPL-2.0",
     # unicode-ident and unicode-properties, alongside MIT.
     "Unicode-3.0",
     # foldhash.

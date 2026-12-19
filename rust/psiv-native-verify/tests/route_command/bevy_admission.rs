@@ -6,11 +6,10 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::bevy::BevyRouteHarness;
-use crate::replay::godot::sh_single_quote;
 use crate::replay::process::ChildCleanupGuard;
 use crate::signal_helpers::{
-    assert_dead_soon, assert_lock_released, is_lock_held, send_signal, wait_child_output,
-    wait_child_output_for,
+    assert_dead_soon, assert_lock_released, is_lock_held, send_signal, sh_single_quote,
+    wait_child_output, wait_child_output_for,
 };
 use crate::{LAUNCH_TIMEOUT, ReadyFifo, read_json, write_executable};
 use rustix::process::Signal;

@@ -1,17 +1,12 @@
 //! Native flash-only enemy attack verifier (`psiv-native-verify flash-attack`, `#887`).
 //!
-//! `tools/verify_native_flash_attack.py` launches this verifier. It reuses
-//! [`crate::run_root`], [`crate::godot`], [`crate::certification`], and
-//! [`crate::tape`].
+//! Runs through the headless Bevy preview host (`psiv-bevy-preview`).
 
 pub mod bevy;
 pub mod cli;
 pub mod orchestrate;
 pub mod runner;
 pub mod verdict;
-
-/// Relative path to the flash-attack Godot SceneTree driver script.
-pub const DRIVER_RELATIVE_PATH: &str = "tools/native/native_flash_attack.gd";
 
 /// Relative path to the battle-animation remainder oracle receipts JSON.
 pub const RECEIPTS_RELATIVE_PATH: &str = "oracle/fixtures/battle_animation_remainder.json";
@@ -23,7 +18,7 @@ pub const DEFAULT_CASES: [(&str, u16); 2] = [("locusta", 0x012), ("sand-newt", 0
 /// Flash attacks each case plays before its cleanup is measured.
 pub const DEFAULT_ATTACKS: usize = 3;
 
-/// An untinted body: Godot's identity `self_modulate`, as 8-bit RGBA.
+/// An untinted body: identity `self_modulate`, as 8-bit RGBA.
 pub const WHITE: [i64; 4] = [255, 255, 255, 255];
 
 /// Default wall-clock budget per case in seconds.
@@ -35,10 +30,7 @@ pub use cli::{
     validate_case_name,
 };
 pub use orchestrate::run_flash_attack;
-pub use runner::{
-    FlashAttackError, FlashAttackOutcome, FlashAttackRunConfig, build_flash_godot_command,
-    run_flash_attack_cases,
-};
+pub use runner::{FlashAttackError, FlashAttackOutcome};
 pub use verdict::{
     CaseVerdict, FlashAttackCase, FlashAttackReceipt, bevy_verdict, build_case_env,
     default_receipt_dir, flash_attack_count, format_case_line, format_interrupted_line,

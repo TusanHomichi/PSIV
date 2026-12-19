@@ -398,7 +398,7 @@ fn ending_staff_and_credits_compose_matches_pinned_oracles() {
         }
 
         assert_eq!(host.state.tick(), skip.state.tick());
-        // Staff roll observations (`native_ending_staff.gd` contract).
+        // Staff roll observations (six CRAM/clear phases).
         if staff_next < staff_pairs.len() {
             if let Some(sample) = staff_probe.observe(&host.session, &host.state).unwrap() {
                 let target = &staff_pairs[staff_next];
@@ -450,7 +450,7 @@ fn ending_staff_and_credits_compose_matches_pinned_oracles() {
             }
         }
 
-        // Credits observations (`native_ending_credits.gd` contract).
+        // Credits observations (eight stage/ramp/tone phases).
         if credits_next < credits_pairs.len()
             && let Some(sample) = credits_probe.observe(&host.session, &host.state).unwrap()
         {

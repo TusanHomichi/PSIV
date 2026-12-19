@@ -1,8 +1,8 @@
 //! Oracle frame identity checks, RMSE acceptance, and per-pair verdict rules.
 //!
-//! Process execution (oracle host, Godot, `presentation-rmse`, `psiv-exit-leaks`)
+//! Process execution (oracle host, `psiv-bevy-capture`, `presentation-rmse`)
 //! stays with the orchestrator; this module owns the hash checks, exact-zero
-//! RMSE policy, exit-leak failure propagation, and receipt record shaping.
+//! RMSE policy, and receipt record shaping.
 
 use std::path::{Path, PathBuf};
 
@@ -39,7 +39,7 @@ pub fn verify_oracle_file(path: &Path, expected_digest: &str) -> Result<String, 
     if !path.exists() {
         return Err(format!("missing oracle frame {}", path.display()));
     }
-    let bytes = crate::run_root::read_regular_input(path)
+    let bytes = crate::scan::read_regular_input(path)
         .map_err(|error| format!("{}: {error}", path.display()))?;
     verify_oracle_bytes(&bytes, expected_digest)
 }

@@ -37,23 +37,16 @@ The units, under a budget:
 | Class | Holds | Taken by |
 | --- | --- | --- |
 | `exclusive` | the whole machine | `tools/gate.py` (both tiers, the whole run: its receipt is a timed, reproducible run), and, through `python3 tools/heavy_lock.py run --class exclusive -- <command>`, the opt-level-3 extension build of the [native tape replay](../campaign/CAMPAIGN_RUNNER.md#native-tape-replay) |
-| `build` | 7 units | a cargo invocation that does not compile `psiv-godot` (build, test or clippy, whether or not it loads the pack: compilation is its peak): `psiv-check candidate`'s release build and `heavy_lock.py run --class build -- cargo ...` |
-| `extension` | 12 units | a dev cargo invocation that compiles `psiv-godot` (`-p psiv-godot`, `--workspace` build, test or clippy, or no `-p` at the workspace root): certify's build and `heavy_lock.py run --class extension -- cargo ...` |
-| `godot` | 1 unit and one of `PSIV_GODOT_SLOTS` slots (default 3) per run | `psiv-native-verify certify` via `tools/certify.py` (one slot per `--jobs` worker), `psiv-native-verify tape` via `tools/verify_native_tape.py`, `psiv-native-verify route` (also through `tools/verify_native_route.py`), `psiv-native-verify ending staff`, `psiv-native-verify ending credits`, `psiv-native-verify flash-attack` (also through `tools/verify_native_flash_attack.py`), and `heavy_lock.py run --class godot -- <command>` for any other single Godot/Xvfb run |
+| `build` | 7 units | a cargo build, test or clippy invocation that does not take `extension`: `psiv-check candidate`'s release build and `heavy_lock.py run --class build -- cargo ...` |
+| `extension` | 12 units | a dev cargo invocation building capture/host binaries (certify, ending, flash-attack, route, tape auto-builds) and `heavy_lock.py run --class extension -- cargo ...` |
+| `godot` | 1 unit and one of `PSIV_GODOT_SLOTS` slots (default 3) per run | capture-worker slot class (name retained for lockfile compatibility): `psiv-native-verify certify` via `tools/certify.py` (one slot per `--jobs` worker), `psiv-native-verify tape` via `tools/verify_native_tape.py`, `psiv-native-verify route` (also through `tools/verify_native_route.py`), `psiv-native-verify ending staff`, `psiv-native-verify ending credits`, `psiv-native-verify flash-attack` (also through `tools/verify_native_flash_attack.py`), and `heavy_lock.py run --class godot -- <command>` |
 | `python` | 3 units | the Python suite or part of it: `heavy_lock.py run --class python -- python3 -m unittest ...` |
 | `pack` | 1 unit | a pack build with a built `psiv-pack`: `heavy_lock.py run --class pack -- rust/target/release/psiv-pack ...` (`cargo run`, which may compile it, is `build`) |
 
-The caller declares the class, and the lock trusts it. A wrong declaration, a
-`psiv-godot` build in `build`, costs memory headroom, not a crash: every Godot a
-repository tool starts runs from a run root with its own copy of the library
-(`rust/psiv-native-verify/src/run_root.rs`), cargo replaces the checkout's library
-with a new file rather than rewriting it (the linker, mold here, writes a new
-inode), and a non-editor Godot never re-reads a loaded extension. So an
-extension build shares the machine with Godot runs: under the host's budget, 12
-units fit beside three Godot runs (15 of 16). What the one class costs there: it
-is sized for its largest job, the cold workspace test build, so an incremental
-`cargo build -p psiv-godot` (3.6 GB) reserves 6 GB, and an extension build waits
-for any `build` holder (12 + 7) and for a second extension build.
+The caller declares the class, and the lock trusts it. Under the host's budget,
+12 units fit beside three `godot`-class capture runs (15 of 16), while an
+`extension` build waits for any `build` holder (12 + 7) and for a second
+`extension` build.
 
 ## Atomic pack swaps beside readers
 

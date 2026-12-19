@@ -1,8 +1,8 @@
 //! Native Ending presentation verifiers (`psiv-native-verify ending <staff|credits>`, `#887`).
 //!
-//! The staff and credits launchers select a scene here. Both commands use
-//! the shared certification pipeline for reservations, oracle regeneration
-//! and comparison, and the same supervised native driver as tape replay.
+//! Both scenes run on the headless Bevy live-planes host (`psiv-bevy-capture`)
+//! using the shared certification pipeline for reservations, oracle
+//! regeneration, and comparison.
 
 use std::fmt;
 
@@ -17,8 +17,8 @@ pub use crate::ending_shared::{ENDING_PATCHES, Ending, Frame};
 pub use cli::{ENDING_USAGE, EndingAction, EndingArgs, parse_ending_args};
 pub use orchestrate::run_ending;
 pub use runner::{
-    EndingError, EndingOutcome, EndingRunConfig, build_ending_env, build_ending_godot_command,
-    default_receipt_dir, run_ending_scene, run_ending_with_plan,
+    EndingError, EndingOutcome, EndingRunConfig, default_receipt_dir, run_ending_scene,
+    run_ending_with_plan,
 };
 
 /// Default wall-clock budget in seconds for the native ending scene.
@@ -27,10 +27,9 @@ pub const DEFAULT_NATIVE_TIMEOUT_SECS: u64 = 1_200;
 /// Which Ending presentation verifier to run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EndingScene {
-    /// Ending staff roll palette fade and clear (`tools/verify_ending_staff.py`).
+    /// Ending staff roll palette fade and clear.
     Staff,
-    /// Ending credits three-stage scroll, column scroll, ramp and tone rise
-    /// (`tools/verify_ending_credits.py`).
+    /// Ending credits three-stage scroll, column scroll, ramp and tone rise.
     Credits,
 }
 
@@ -61,33 +60,6 @@ impl EndingScene {
         match self {
             Self::Staff => "ending-staff",
             Self::Credits => "ending-credits",
-        }
-    }
-
-    /// Environment variable naming the output directory for the native driver.
-    #[must_use]
-    pub const fn output_env(self) -> &'static str {
-        match self {
-            Self::Staff => crate::ending_staff::STAFF.output_env,
-            Self::Credits => crate::ending_credits::CREDITS.output_env,
-        }
-    }
-
-    /// Tick Godot quits at, past the scene's last observation.
-    #[must_use]
-    pub const fn quit_after(self) -> u64 {
-        match self {
-            Self::Staff => crate::ending_staff::STAFF.quit_after,
-            Self::Credits => crate::ending_credits::CREDITS.quit_after,
-        }
-    }
-
-    /// Repository-relative path to the Godot SceneTree driver script.
-    #[must_use]
-    pub const fn driver(self) -> &'static str {
-        match self {
-            Self::Staff => crate::ending_staff::STAFF.driver,
-            Self::Credits => crate::ending_credits::CREDITS.driver,
         }
     }
 

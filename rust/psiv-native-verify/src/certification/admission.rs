@@ -6,8 +6,6 @@ mod completion;
 
 pub(crate) use completion::{WORKER_REQUEST, WorkerReceipt, worker_exit};
 
-pub(crate) use artifacts::verifier_path;
-
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -21,15 +19,53 @@ use psiv_oracle::host_binary::{
     RamPatchSpec, RebuildPolicy, ensure as ensure_oracle_host, rebuilding_allowed_from_value,
 };
 
-use crate::godot::{VERSION_FILE, find_on_path, is_executable_file};
-
 use super::cli::OracleOption;
-use super::display::XvfbConfig;
-use super::flags::CertifyFlags;
 use super::orchestrate::{
     ChildOutcome, exit_status_u8, run_supervised_child, signal_exit_code, stopped_signal,
 };
 use super::types::Recipe;
+
+/// Check the calling user's execute access, including directory permissions.
+#[must_use]
+pub fn is_executable_file(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use rustix::fs::{Access, AtFlags, CWD, accessat};
+        accessat(CWD, path, Access::EXEC_OK, AtFlags::empty()).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// Locate an executable named `program` inside `path_var` (a `PATH`-style list).
+///
+/// Returns `None` when `path_var` is `None` or empty, and skips directories or
+/// non-executable entries just as `shutil.which` does.
+#[must_use]
+pub fn find_on_path(program: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
+    let path_str = path_var.filter(|value| !value.is_empty())?;
+    for dir in std::env::split_paths(path_str) {
+        if dir.as_os_str().is_empty() {
+            continue;
+        }
+        let candidate = dir.join(program);
+        #[cfg(windows)]
+        let candidate = if candidate.extension().is_none() {
+            candidate.with_extension("exe")
+        } else {
+            candidate
+        };
+        if is_executable_file(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
 
 /// Environment override naming the `psiv-gate` executable (shared with
 /// `tools/gate_binary.py` and `psiv-gate gate`).
@@ -49,7 +85,7 @@ pub const PDEATHSIG_SUBCOMMAND: &str = "__exec-pdeathsig";
 const EXIT_REFUSED: u8 = 2;
 
 /// Discover the repository root from an explicit `--root` or by walking up from
-/// the current working directory until `.godot-version` and `rust/Cargo.toml`
+/// the current working directory until `bevy/Cargo.toml` and `rust/Cargo.toml`
 /// are found.
 pub fn resolve_repo_root(explicit: Option<&Path>) -> Result<PathBuf, String> {
     if let Some(path) = explicit {
@@ -64,7 +100,9 @@ pub fn resolve_repo_root(explicit: Option<&Path>) -> Result<PathBuf, String> {
     let cwd = std::env::current_dir()
         .map_err(|error| format!("cannot determine current working directory: {error}"))?;
     for candidate in cwd.ancestors() {
-        if candidate.join(VERSION_FILE).is_file() && candidate.join("rust/Cargo.toml").is_file() {
+        if candidate.join("bevy/Cargo.toml").is_file()
+            && candidate.join("rust/Cargo.toml").is_file()
+        {
             return Ok(candidate.to_path_buf());
         }
     }
@@ -104,10 +142,6 @@ pub(crate) fn resolve_tool_os(
     find_on_path(default_name, path_var)
         .ok_or_else(|| format!("missing {label}: `{default_name}` not found on PATH"))
 }
-
-/// Default packages built under `--class extension` by `certify`.
-pub(crate) const EXTENSION_BUILD_PACKAGES: &[&str] =
-    &["psiv-godot", "psiv-compare", "psiv-native-verify"];
 
 /// Resolved heavy-lock admission backend for `psiv-native-verify` commands.
 ///
@@ -368,65 +402,6 @@ pub fn build_pdeathsig_command(trampoline: Option<&Path>, program: &Path) -> Com
     Command::new(program)
 }
 
-/// Construct an [`XvfbConfig`] armed with `PR_SET_PDEATHSIG(SIGTERM)` via this
-/// binary's internal trampoline on Linux.
-#[must_use]
-pub fn build_xvfb_config_with_trampoline(
-    flags: &CertifyFlags,
-    xvfb_bin: &Path,
-    self_exe: &Path,
-) -> XvfbConfig {
-    let config = XvfbConfig::from_flags(flags).with_program(xvfb_bin.as_os_str());
-    #[cfg(target_os = "linux")]
-    {
-        config.with_prefix(pdeathsig_prefix(self_exe))
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = self_exe;
-        config
-    }
-}
-
-/// Build a `psiv-gate lock run --class extension -- <cargo> build -p <pkg>... --manifest-path rust/Cargo.toml` command.
-#[must_use]
-pub fn build_extension_packages_command(
-    gate_bin: &Path,
-    cargo_bin: &Path,
-    root: &Path,
-    packages: &[&str],
-) -> Command {
-    let mut cmd = Command::new(gate_bin);
-    cmd.args(["lock", "run", "--class", "extension", "--"])
-        .arg(cargo_bin);
-    configure_extension_build(cmd, root, packages)
-}
-
-fn configure_extension_build(mut cmd: Command, root: &Path, packages: &[&str]) -> Command {
-    cmd.arg("build");
-    for package in packages {
-        cmd.args(["-p", package]);
-    }
-    // Both the run-root snapshot and the locked worker consume this target.
-    // A caller's CARGO_TARGET_DIR must not divert one side of that handoff.
-    cmd.args([
-        "--manifest-path",
-        "rust/Cargo.toml",
-        "--target-dir",
-        "rust/target",
-        "--locked",
-    ])
-    .current_dir(root)
-    .stdin(Stdio::null());
-    cmd
-}
-
-/// Build the `psiv-gate lock run --class extension -- <cargo> build ...` command.
-#[must_use]
-pub fn build_extension_build_command(gate_bin: &Path, cargo_bin: &Path, root: &Path) -> Command {
-    build_extension_packages_command(gate_bin, cargo_bin, root, EXTENSION_BUILD_PACKAGES)
-}
-
 /// Build the `psiv-gate lock run --class godot --slots <jobs> -- <self> certify ...`
 /// outer admission command.
 #[must_use]
@@ -498,53 +473,18 @@ fn run_in_process_reservation(
     }
 }
 
-/// Run `cargo build -p <packages...> --manifest-path rust/Cargo.toml` under an
-/// `extension`-class heavy-lock reservation (either explicit external helper or
-/// self-contained linked `psiv-gate` reservation).
-pub(crate) fn run_admitted_extension_build(
-    gate: &GateAdmission,
-    cargo_bin: &Path,
+fn configure_bevy_bin_build(
+    mut cmd: Command,
     root: &Path,
-    packages: &[&str],
-) -> AdmissionOutcome {
-    let mut command = match gate {
-        GateAdmission::External(bin) => {
-            build_extension_packages_command(bin, cargo_bin, root, packages)
-        }
-        GateAdmission::InProcess => {
-            configure_extension_build(Command::new(cargo_bin), root, packages)
-        }
-    };
-    command.arg(psiv_gate::cargo_artifacts::REPORT_FLAG);
-    let report = match psiv_gate::cargo_artifacts::capture(root, &mut command) {
-        Ok(report) => report,
-        Err(error) => {
-            return AdmissionOutcome::Refused(format!("cannot record Cargo artifacts: {error}"));
-        }
-    };
-    let result = match gate {
-        GateAdmission::External(gate_bin) => match run_supervised_child(&mut command, gate_bin) {
-            Ok(ChildOutcome::Stopped(sig)) => AdmissionOutcome::Exit(signal_exit_code(sig)),
-            Ok(ChildOutcome::Exited(status)) => AdmissionOutcome::Exit(exit_status_u8(status)),
-            Err(error) => AdmissionOutcome::Refused(error),
-        },
-        GateAdmission::InProcess => run_in_process_reservation(root, "extension", 1, &mut command),
-    };
-    if let AdmissionOutcome::Exit(0) = result
-        && let Err(error) = artifacts::verify(report, root, packages)
-    {
-        return AdmissionOutcome::Refused(format!("cannot verify Cargo artifacts: {error}"));
-    }
-    result
-}
-
-fn configure_bevy_capture_build(mut cmd: Command, root: &Path, target_dir: &Path) -> Command {
+    target_dir: &Path,
+    bin_name: &str,
+) -> Command {
     cmd.arg("build")
         .arg("--locked")
         .arg("--manifest-path")
         .arg(root.join("bevy/Cargo.toml"))
         .arg("--bin")
-        .arg(super::bevy::BEVY_CAPTURE_BINARY)
+        .arg(bin_name)
         .arg("--target-dir")
         .arg(target_dir)
         .current_dir(root)
@@ -552,14 +492,15 @@ fn configure_bevy_capture_build(mut cmd: Command, root: &Path, target_dir: &Path
     cmd
 }
 
-/// Build the Bevy workspace's `psiv-bevy-capture` host under an
-/// `extension`-class heavy-lock reservation (either explicit external helper
-/// or self-contained linked `psiv-gate` reservation).
-pub(crate) fn run_admitted_bevy_capture_build(
+/// Build a Bevy workspace binary (`psiv-bevy-capture`, `psiv-bevy-preview`, or
+/// `psiv-bevy-tape`) under an `extension`-class heavy-lock reservation (either
+/// explicit external helper or self-contained linked `psiv-gate` reservation).
+pub(crate) fn run_admitted_bevy_bin_build(
     gate: &GateAdmission,
     cargo_bin: &Path,
     root: &Path,
     target_dir: &Path,
+    bin_name: &'static str,
     expected_host: &Path,
 ) -> AdmissionOutcome {
     let mut command = match gate {
@@ -567,10 +508,10 @@ pub(crate) fn run_admitted_bevy_capture_build(
             let mut cmd = Command::new(bin);
             cmd.args(["lock", "run", "--class", "extension", "--"])
                 .arg(cargo_bin);
-            configure_bevy_capture_build(cmd, root, target_dir)
+            configure_bevy_bin_build(cmd, root, target_dir, bin_name)
         }
         GateAdmission::InProcess => {
-            configure_bevy_capture_build(Command::new(cargo_bin), root, target_dir)
+            configure_bevy_bin_build(Command::new(cargo_bin), root, target_dir, bin_name)
         }
     };
     command.arg(psiv_gate::cargo_artifacts::REPORT_FLAG);
@@ -589,7 +530,7 @@ pub(crate) fn run_admitted_bevy_capture_build(
         GateAdmission::InProcess => run_in_process_reservation(root, "extension", 1, &mut command),
     };
     if let AdmissionOutcome::Exit(0) = result
-        && let Err(error) = artifacts::verify_bevy_capture(report, root, expected_host)
+        && let Err(error) = artifacts::verify_bevy_bin(report, root, bin_name, expected_host)
     {
         return AdmissionOutcome::Refused(format!("cannot verify Cargo artifacts: {error}"));
     }

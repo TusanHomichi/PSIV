@@ -21,10 +21,8 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::certification::provenance::utc_stamp;
-use crate::run_root::RunRootError;
 
-pub(crate) use artifacts::{ReplayInput, report_errors, sampling_complete};
-pub(crate) use checkpoints::ReplayCheckpoints;
+pub(crate) use artifacts::ReplayInput;
 pub use checkpoints::{
     CheckpointSpec, ObservationRequest, checkpoint_save_hashes, checkpoint_save_hashes_for,
     checkpoints_passed, load_checkpoints, load_observation_requests, observations_passed,
@@ -68,12 +66,6 @@ impl fmt::Display for EvidenceError {
 }
 
 impl std::error::Error for EvidenceError {}
-
-impl From<RunRootError> for EvidenceError {
-    fn from(error: RunRootError) -> Self {
-        Self(error.0)
-    }
-}
 
 impl From<EvidenceError> for String {
     fn from(error: EvidenceError) -> Self {

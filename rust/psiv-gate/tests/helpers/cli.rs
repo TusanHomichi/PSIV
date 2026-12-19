@@ -21,7 +21,7 @@ fn invalid_usage_and_unsupported_names_exit_two_without_side_effects() {
         vec!["--root", root, "--root"],
         vec![ORACLE],
         vec!["--root", root, "unknown-helper"],
-        vec!["--root", root, "psiv-exit-leaks"],
+        vec!["--root", root, "psiv-release"],
         vec!["--root", root, "psiv-compare"],
         vec!["--root", root, "--check", "psiv-compare"],
     ];

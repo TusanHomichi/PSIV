@@ -10,7 +10,7 @@
 pub enum Token<'t> {
     Ident(&'t str),
     Str(&'t str),
-    /// A path literal as written: `./tools/godot-downloads.json`, `/nix/store`, `~/x` or
+    /// A path literal as written: `./nix/bevy.nix`, `/nix/store`, `~/x` or
     /// `<nixpkgs/lib>`.
     Path(&'t str),
     /// Literal text within a computed path, never a complete path on its own.
@@ -245,6 +245,7 @@ pub fn tokens(text: &str) -> Result<Vec<(usize, Token<'_>)>, String> {
 
 /// The tokens of `text` with their lines, the code of every `${...}`
 /// interpolation between the literal segments that surround it.
+#[cfg(test)]
 pub fn tokens_with_interpolations(text: &str) -> Result<Vec<(usize, Token<'_>)>, String> {
     lex(text, true)
 }

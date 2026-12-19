@@ -4,7 +4,6 @@
 //!   --oracle-ram <FILE> --oracle-frames <DIR> --out <FILE>`.
 
 mod fixture;
-mod godot;
 
 use std::collections::BTreeMap;
 use std::fs;

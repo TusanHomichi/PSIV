@@ -545,38 +545,28 @@ fn strings_identifiers_and_shell_counts_pass() {
 
 // Issue #133: a document points at a pin file instead of copying its version.
 
-const PINS: [(&str, &str); 2] = [
-    (".godot-version", "4.7.1\n"),
-    ("rust-toolchain.toml", "[toolchain]\nchannel = \"1.97.1\"\n"),
-];
+const PINS: [(&str, &str); 1] = [("rust-toolchain.toml", "[toolchain]\nchannel = \"1.97.1\"\n")];
 
 #[test]
 fn a_pinned_version_written_out() {
     let readme = lines(&[
         "# Game",
         "",
-        "| Godot | 4.7.1 | standard build |",
-        "",
-        "Rust 1.97.1 builds it.",
+        "| Rust | 1.97.1 | standard build |",
         "",
         "```bash",
-        "export PSIV_GODOT=/opt/engine/v4.7.1/bin/engine",
+        "rustup default 1.97.1",
         "```",
     ]);
-    let run = docs(&[PINS[0], PINS[1], ("README.md", &readme)]);
+    let run = docs(&[PINS[0], ("README.md", &readme)]);
     assert_eq!(run.code, 1, "{}", run.out);
     assert!(
-        run.has("README.md:3: pinned version 4.7.1 written out: point at .godot-version"),
+        run.has("README.md:3: pinned version 1.97.1 written out: point at rust-toolchain.toml"),
         "{}",
         run.out
     );
     assert!(
-        run.has("README.md:5: pinned version 1.97.1 written out: point at rust-toolchain.toml"),
-        "{}",
-        run.out
-    );
-    assert!(
-        run.has("README.md:8: pinned version 4.7.1 written out"),
+        run.has("README.md:6: pinned version 1.97.1 written out"),
         "{}",
         run.out
     );
@@ -587,10 +577,10 @@ fn other_versions_and_pointers_pass() {
     let readme = lines(&[
         "# Game",
         "",
-        "Godot is the version in `.godot-version`; 4.6.1 is refused,",
-        "and so are 4.7.10, 14.7.1 and 4.7.1.1; Rust is `rust-toolchain.toml`'s.",
+        "Rust is the version in `rust-toolchain.toml`; 1.96.1 is refused,",
+        "and so are 1.97.10, 11.97.1 and 1.97.1.1.",
     ]);
-    let run = docs(&[PINS[0], PINS[1], ("README.md", &readme)]);
+    let run = docs(&[PINS[0], ("README.md", &readme)]);
     assert_eq!(run.code, 0, "{}", run.out);
 }
 
@@ -599,24 +589,19 @@ fn other_versions_and_pointers_pass() {
 #[test]
 fn an_unreadable_pin_file() {
     let run = docs(&[
-        (".godot-version", "4.7.1 beta\n"),
         ("rust-toolchain.toml", "[toolchain\nchannel = \"1.97.1\"\n"),
         ("README.md", &lines(&["# Game"])),
     ]);
     assert_eq!(run.code, 1, "{}", run.out);
-    for found in [
-        ".godot-version:1: pinned version unreadable",
-        "rust-toolchain.toml:1: pinned version unreadable",
-    ] {
-        assert!(run.has(found), "{found}: {}", run.out);
-    }
+    assert!(
+        run.has("rust-toolchain.toml:1: pinned version unreadable"),
+        "{}",
+        run.out
+    );
 }
 
 #[test]
 fn without_pin_files_nothing_is_pinned() {
-    let run = docs(&[(
-        "README.md",
-        &lines(&["# Game", "", "Godot 4.7.1 and Rust 1.97.1."]),
-    )]);
+    let run = docs(&[("README.md", &lines(&["# Game", "", "Rust 1.97.1."]))]);
     assert_eq!(run.code, 0, "{}", run.out);
 }

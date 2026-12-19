@@ -2,8 +2,8 @@
 //! Hermetic CLI, error-handling, outer-admission, provenance, receipt, and
 //! `PR_SET_PDEATHSIG` trampoline tests for `psiv-native-verify certify` (`#887`).
 //!
-//! Zero real Godot, Xvfb, ROM, or oracle host runs: every external tool is a
-//! small synthetic shell script inside a per-test scratch directory.
+//! Zero real Bevy, ROM, or oracle host runs: every external tool is a small
+//! synthetic shell script inside a per-test scratch directory.
 
 use std::fs;
 use std::io::Write;
@@ -12,14 +12,13 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, UNIX_EPOCH};
 
 use psiv_native_verify::certification::{
-    CERTIFY_USAGE, CertifyAction, GATE_BINARY_ENV, HEAVY_LOCK_CLASS_ENV, HEAVY_LOCK_HELD_ENV,
-    HEAVY_LOCK_SLOTS_ENV, ORACLE_HOST_ENV, OracleOption, PAIRS, PDEATHSIG_SUBCOMMAND, ProgressMode,
-    collect_git_provenance, display_path, list_line, parse_certify_args, receipt_dir, utc_stamp,
+    BEVY_HOST_ENV, CERTIFY_USAGE, CaptureBackendKind, CertifyAction, GATE_BINARY_ENV,
+    HEAVY_LOCK_CLASS_ENV, HEAVY_LOCK_HELD_ENV, HEAVY_LOCK_SLOTS_ENV, ORACLE_HOST_ENV, OracleOption,
+    PAIRS, PDEATHSIG_SUBCOMMAND, ProgressMode, collect_git_provenance, display_path, list_line,
+    parse_certify_args, receipt_dir, utc_stamp,
 };
-use psiv_native_verify::godot::VERSION_FILE;
 use serde_json::Value;
 
-use crate::cargo_artifacts::REPORT;
 use crate::run_root_common::Checkout;
 
 pub(crate) const BIN: &str = env!("CARGO_BIN_EXE_psiv-native-verify");
@@ -33,19 +32,9 @@ pub(crate) fn write_executable(path: &Path, body: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod +x");
 }
 
-pub(crate) fn setup_fake_godot(dir: &Path, name: &str, version_output: &str) -> PathBuf {
+pub(crate) fn setup_fake_bevy_host(dir: &Path, name: &str) -> PathBuf {
     let bin = dir.join("bin").join(name);
-    write_executable(
-        &bin,
-        &format!(
-            "#!/bin/sh\n\
-             if [ \"${{1:-}}\" = \"--version\" ]; then\n\
-               echo '{version_output}'\n\
-               exit 0\n\
-             fi\n\
-             exit 0\n"
-        ),
-    );
+    write_executable(&bin, "#!/bin/sh\nexit 0\n");
     bin
 }
 
@@ -106,59 +95,11 @@ pub(crate) fn setup_fake_gate(
     bin
 }
 
-fn setup_fake_cargo(dir: &Path, log_file: &Path, exit_code: i32) -> PathBuf {
-    let bin = dir.join("bin/fake-cargo");
-    write_executable(
-        &bin,
-        &format!(
-            "#!/bin/sh\nset -eu\n\
-             printf '%s\\n' \"$*\" >> '{}'\n\
-             ln -s '{BIN}' rust/target/debug/psiv-native-verify\n\
-             {REPORT}\n\
-             exit {exit_code}\n",
-            log_file.display()
-        ),
-    );
-    bin
-}
-
-fn setup_fake_xvfb(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin/fake-xvfb");
-    write_executable(
-        &bin,
-        "#!/bin/sh\n\
-         set -eu\n\
-         fd=''\n\
-         while [ \"$#\" -gt 0 ]; do\n\
-           if [ \"$1\" = '-displayfd' ]; then\n\
-             fd=\"$2\"\n\
-             shift 2\n\
-           else\n\
-             shift\n\
-           fi\n\
-         done\n\
-         printf '88\\n' > \"/proc/self/fd/$fd\"\n\
-         trap 'exit 0' TERM INT\n\
-         sleep 60 &\n\
-         wait $!\n",
-    );
-    bin
-}
-
-pub(crate) fn setup_checkout_with_version(label: &str) -> Checkout {
+pub(crate) fn setup_checkout(label: &str) -> Checkout {
     let checkout = Checkout::new(label);
-    fs::write(checkout.source.join(VERSION_FILE), "4.7.1\n").expect("write .godot-version");
-    fs::create_dir_all(checkout.source.join("rust")).expect("create rust dir");
-    fs::write(checkout.source.join("rust/Cargo.toml"), "[workspace]\n").expect("write Cargo.toml");
     checkout.git(&["config", "user.name", "Test User"]);
     checkout.git(&["config", "user.email", "test@example.invalid"]);
-    checkout.git(&[
-        "add",
-        ".godot-version",
-        "godot/project.godot",
-        "godot/psiv.gdextension",
-        "rust/Cargo.toml",
-    ]);
+    checkout.git(&["add", "bevy/Cargo.toml", "rust/Cargo.toml"]);
     checkout.git(&["commit", "-q", "-m", "init"]);
     checkout
 }
@@ -256,7 +197,9 @@ fn cli_parser_handles_typed_flags_and_rejects_invalid_combinations() {
 
     let CertifyAction::Run(parsed) = parse_certify_args(&args(&[
         "--backend",
-        "godot",
+        "bevy",
+        "--bevy-host",
+        "/tmp/host-bevy",
         "--no-build",
         "--jobs=2",
         "--only",
@@ -266,16 +209,12 @@ fn cli_parser_handles_typed_flags_and_rejects_invalid_combinations() {
         "--oracle-host=/tmp/host",
         "--oracle-timeout",
         "45",
-        "--display",
-        ":10,:11",
     ]))
     .expect("valid flags") else {
         panic!("expected Run");
     };
-    assert_eq!(
-        parsed.backend,
-        psiv_native_verify::certification::CaptureBackendKind::Godot
-    );
+    assert_eq!(parsed.backend, CaptureBackendKind::Bevy);
+    assert_eq!(parsed.bevy_host, Some(PathBuf::from("/tmp/host-bevy")));
     assert!(parsed.no_build);
     assert_eq!(parsed.jobs, Some(2));
     assert_eq!(parsed.only, vec!["title", "camp-root"]);
@@ -285,17 +224,8 @@ fn cli_parser_handles_typed_flags_and_rejects_invalid_combinations() {
         OracleOption::HostCommand(PathBuf::from("/tmp/host"))
     );
     assert_eq!(parsed.oracle_timeout, Some(Duration::from_secs(45)));
-    assert_eq!(parsed.displays, vec![":10", ":11"]);
 
-    // Legacy `--build` still parses cleanly for the explicit Godot backend.
-    let CertifyAction::Run(legacy) =
-        parse_certify_args(&args(&["--backend", "godot", "--build"])).expect("legacy --build")
-    else {
-        panic!("expected Run");
-    };
-    assert!(!legacy.no_build);
-
-    // Invalid flags and combinations fail closed.
+    // Invalid flags and retired Godot flags fail closed.
     for bad in [
         &["--unknown"][..],
         &["positional"][..],
@@ -305,14 +235,16 @@ fn cli_parser_handles_typed_flags_and_rejects_invalid_combinations() {
         &["--jobs", "1", "--jobs", "2"][..],
         &["--only"][..],
         &["--only", "--no-build"][..],
+        &["--backend", "godot"][..],
         &["--build"][..],
-        &["--no-build", "--build"][..],
+        &["--cargo-bin", "/bin/true"][..],
         &["--progress=bogus"][..],
         &["--progress", "--quiet"][..],
         &["--oracle-host", "/a", "--no-oracle-regen"][..],
         &["--oracle-timeout", "0"][..],
-        &["--display", "bad-display"][..],
-        &["--display", ":1", "--xvfb-bin", "/bin/true"][..],
+        &["--display", ":1"][..],
+        &["--xvfb-bin", "/bin/true"][..],
+        &["--exit-leaks-bin", "/bin/true"][..],
     ] {
         assert!(parse_certify_args(&args(bad)).is_err(), "{bad:?}");
         let output = run_bin(&[&["certify"], bad].concat());
@@ -322,89 +254,24 @@ fn cli_parser_handles_typed_flags_and_rejects_invalid_combinations() {
 
 #[test]
 fn missing_tools_and_slot_cap_violations_are_refused_before_any_lock() {
-    let checkout = setup_checkout_with_version("certify-cli-missing-tools");
+    let checkout = setup_checkout("certify-cli-missing-tools");
     let gate_log = checkout.dir.join("gate.log");
     let lock_file = checkout.dir.join("heavy.lock");
     let fake_gate = setup_fake_gate(&checkout.dir, 2, &gate_log, &lock_file);
-    let good_godot = setup_fake_godot(
-        &checkout.dir,
-        "fake-godot-good",
-        "4.7.1.stable.official.synthetic",
-    );
-    let wrong_godot = setup_fake_godot(
-        &checkout.dir,
-        "fake-godot-wrong",
-        "4.6.1.stable.official.synthetic",
-    );
-    let fake_xvfb = setup_fake_xvfb(&checkout.dir);
+    let fake_host = setup_fake_bevy_host(&checkout.dir, "fake-bevy-host");
 
-    // 1. Missing Godot (refused before touching psiv-gate).
+    // 1. Missing psiv-gate override.
     let out = Command::new(BIN)
         .args([
             "certify",
-            "--backend",
-            "godot",
             "--no-build",
             "--only",
             "title",
             "--root",
             checkout.source.to_str().unwrap(),
-            "--gate-bin",
-            fake_gate.to_str().unwrap(),
-            "--xvfb-bin",
-            fake_xvfb.to_str().unwrap(),
+            "--bevy-host",
+            fake_host.to_str().unwrap(),
         ])
-        .env_remove("PSIV_GODOT")
-        .env("PATH", "")
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("certify: refused, no Godot"));
-    assert!(
-        !gate_log.exists(),
-        "must not invoke gate before Godot check"
-    );
-
-    // 2. Wrong Godot version (refused before touching psiv-gate).
-    let out = Command::new(BIN)
-        .args([
-            "certify",
-            "--backend",
-            "godot",
-            "--no-build",
-            "--only",
-            "title",
-            "--root",
-            checkout.source.to_str().unwrap(),
-            "--gate-bin",
-            fake_gate.to_str().unwrap(),
-            "--xvfb-bin",
-            fake_xvfb.to_str().unwrap(),
-        ])
-        .env("PSIV_GODOT", &wrong_godot)
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("PSIV needs 4.7.1"));
-    assert!(!gate_log.exists(), "must not invoke gate on wrong Godot");
-
-    // 3. Missing psiv-gate override.
-    let out = Command::new(BIN)
-        .args([
-            "certify",
-            "--backend",
-            "godot",
-            "--no-build",
-            "--only",
-            "title",
-            "--root",
-            checkout.source.to_str().unwrap(),
-            "--xvfb-bin",
-            fake_xvfb.to_str().unwrap(),
-        ])
-        .env("PSIV_GODOT", &good_godot)
         .env(GATE_BINARY_ENV, checkout.dir.join("missing-gate"))
         .stdin(Stdio::null())
         .output()
@@ -412,72 +279,23 @@ fn missing_tools_and_slot_cap_violations_are_refused_before_any_lock() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("PSIV_GATE_BINARY"));
 
-    // 4. Missing Xvfb on empty PATH (no --display, no --xvfb-bin).
-    let out = Command::new(BIN)
-        .args([
-            "certify",
-            "--backend",
-            "godot",
-            "--no-build",
-            "--only",
-            "title",
-            "--root",
-            checkout.source.to_str().unwrap(),
-            "--gate-bin",
-            fake_gate.to_str().unwrap(),
-        ])
-        .env("PSIV_GODOT", &good_godot)
-        .env("PATH", "")
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("Xvfb"));
-    assert!(!gate_log.exists(), "must not invoke gate when Xvfb missing");
-
-    // 5. Missing cargo when build is enabled (default).
-    let out = Command::new(BIN)
-        .args([
-            "certify",
-            "--backend",
-            "godot",
-            "--only",
-            "title",
-            "--root",
-            checkout.source.to_str().unwrap(),
-            "--gate-bin",
-            fake_gate.to_str().unwrap(),
-            "--xvfb-bin",
-            fake_xvfb.to_str().unwrap(),
-        ])
-        .env("PSIV_GODOT", &good_godot)
-        .env("PATH", "")
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("cargo"));
-
-    // 6. Missing explicit --oracle-host / --compare-bin / --exit-leaks-bin.
-    for flag in ["--oracle-host", "--compare-bin", "--exit-leaks-bin"] {
+    // 2. Missing explicit --oracle-host / --compare-bin.
+    for flag in ["--oracle-host", "--compare-bin"] {
         let out = Command::new(BIN)
             .args([
                 "certify",
-                "--backend",
-                "godot",
                 "--no-build",
                 "--only",
                 "title",
                 "--root",
                 checkout.source.to_str().unwrap(),
+                "--bevy-host",
+                fake_host.to_str().unwrap(),
                 "--gate-bin",
                 fake_gate.to_str().unwrap(),
-                "--xvfb-bin",
-                fake_xvfb.to_str().unwrap(),
                 flag,
                 checkout.dir.join("missing-tool").to_str().unwrap(),
             ])
-            .env("PSIV_GODOT", &good_godot)
             .stdin(Stdio::null())
             .output()
             .unwrap();
@@ -485,13 +303,11 @@ fn missing_tools_and_slot_cap_violations_are_refused_before_any_lock() {
         assert!(String::from_utf8_lossy(&out.stderr).contains(flag));
     }
 
-    // 7. --jobs exceeding slot cap (fake gate reports 2 slots; request 3 -> refused before lock run).
+    // 3. --jobs exceeding slot cap (fake gate reports 2 slots; request 3 -> refused before lock run).
     let _ = fs::remove_file(&gate_log);
     let out = Command::new(BIN)
         .args([
             "certify",
-            "--backend",
-            "godot",
             "--no-build",
             "--jobs",
             "3",
@@ -499,12 +315,11 @@ fn missing_tools_and_slot_cap_violations_are_refused_before_any_lock() {
             "title",
             "--root",
             checkout.source.to_str().unwrap(),
+            "--bevy-host",
+            fake_host.to_str().unwrap(),
             "--gate-bin",
             fake_gate.to_str().unwrap(),
-            "--xvfb-bin",
-            fake_xvfb.to_str().unwrap(),
         ])
-        .env("PSIV_GODOT", &good_godot)
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -517,18 +332,18 @@ fn missing_tools_and_slot_cap_violations_are_refused_before_any_lock() {
         "must not acquire lock: {log_text}"
     );
 
-    // 8. --internal-held-capture without PSIV_HEAVY_LOCK_HELD fails closed.
+    // 4. --internal-held-capture without PSIV_HEAVY_LOCK_HELD fails closed.
     let out = Command::new(BIN)
         .args([
             "certify",
-            "--backend",
-            "godot",
             "--internal-held-capture",
             "--no-build",
             "--only",
             "title",
             "--root",
             checkout.source.to_str().unwrap(),
+            "--bevy-host",
+            fake_host.to_str().unwrap(),
         ])
         .env_remove(HEAVY_LOCK_HELD_ENV)
         .stdin(Stdio::null())
@@ -539,149 +354,18 @@ fn missing_tools_and_slot_cap_violations_are_refused_before_any_lock() {
 }
 
 #[test]
-fn outer_admission_builds_under_extension_lock_and_writes_certify_receipt() {
-    let checkout = setup_checkout_with_version("certify-cli-e2e-build");
-    let gate_log = checkout.dir.join("gate.log");
-    let cargo_log = checkout.dir.join("cargo.log");
-    let lock_file = checkout.dir.join("heavy.lock");
-    // The launcher resolves the repository root before constructing the
-    // child command. Use that spelling for the relative-receipt contract
-    // even when TMPDIR itself is a symlink.
-    let root = checkout.source.canonicalize().unwrap();
-    let receipt = root.join("build/certify/synthetic-receipt");
-
-    let fake_gate = setup_fake_gate(&checkout.dir, 3, &gate_log, &lock_file);
-    let fake_cargo = setup_fake_cargo(&checkout.dir, &cargo_log, 0);
-    let fake_godot = setup_fake_godot(
-        &checkout.dir,
-        "fake-godot",
-        "4.7.1.stable.official.synthetic",
-    );
-    let fake_xvfb = setup_fake_xvfb(&checkout.dir);
-
-    let output = Command::new(BIN)
-        .args([
-            "certify",
-            "--backend",
-            "godot",
-            "--only",
-            "title",
-            "--progress",
-            "--no-oracle-regen",
-            "--root",
-            checkout.source.to_str().unwrap(),
-            "--receipt-dir",
-            receipt.to_str().unwrap(),
-            "--cargo-bin",
-            fake_cargo.to_str().unwrap(),
-            "--xvfb-bin",
-            fake_xvfb.to_str().unwrap(),
-        ])
-        .env("CARGO_TARGET_DIR", checkout.dir.join("elsewhere"))
-        .env("PSIV_GODOT", &fake_godot)
-        .env(GATE_BINARY_ENV, &fake_gate)
-        .env_remove(HEAVY_LOCK_HELD_ENV)
-        .env_remove(HEAVY_LOCK_CLASS_ENV)
-        .env_remove(HEAVY_LOCK_SLOTS_ENV)
-        .stdin(Stdio::null())
-        .output()
-        .expect("run certify");
-
-    // Oracle frame for `title` is absent in the synthetic checkout -> exit 1 with full receipt.
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "stdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains(
-        "certify: [build] cargo build -p psiv-godot -p psiv-compare -p psiv-native-verify"
-    ));
-    assert!(stdout.contains("certify: 1 pairs in 1 launch(es) on 1 worker(s), holding godot"));
-    assert!(stdout.contains("certify: run root build/certify/synthetic-receipt/run-root"));
-    assert!(stdout.contains("title         FAIL rmse=None missing oracle frame"));
-    assert!(stdout.contains("certify: 0/1 pairs at 0.000000;"));
-    assert!(stdout.contains("receipt=build/certify/synthetic-receipt"));
-
-    // Verify outer lock admission order: slots -> extension build -> godot capture.
-    let gate_calls: Vec<String> = fs::read_to_string(&gate_log)
-        .unwrap()
-        .lines()
-        .map(str::to_owned)
-        .collect();
-    assert!(
-        gate_calls.iter().any(|l| l == "lock slots"),
-        "{gate_calls:?}"
-    );
-    assert!(
-        gate_calls
-            .iter()
-            .any(|l| l.starts_with("lock run --class extension -- ")),
-        "{gate_calls:?}"
-    );
-    assert!(
-        gate_calls
-            .iter()
-            .any(|l| l.starts_with("lock run --class godot --slots 1 -- ")),
-        "{gate_calls:?}"
-    );
-
-    let cargo_calls = fs::read_to_string(&cargo_log).unwrap();
-    assert!(cargo_calls.contains(
-        "build -p psiv-godot -p psiv-compare -p psiv-native-verify --manifest-path rust/Cargo.toml --target-dir rust/target --locked"
-    ));
-    let built = root.join("rust/target/debug/psiv-native-verify");
-    assert!(
-        gate_calls.iter().any(|line| line.contains(&format!(
-            "-- {} certify --internal-held-capture",
-            built.display()
-        ))),
-        "{gate_calls:?}"
-    );
-
-    // Verify certify.json schema and git provenance.
-    let receipt_json: Value =
-        serde_json::from_str(&fs::read_to_string(receipt.join("certify.json")).unwrap()).unwrap();
-    assert!(
-        receipt_json["candidate_sha"]
-            .as_str()
-            .is_some_and(|s| s.len() == 40)
-    );
-    assert!(
-        receipt_json["short_sha"]
-            .as_str()
-            .is_some_and(|s| !s.is_empty())
-    );
-    assert_eq!(receipt_json["jobs"], 1);
-    assert_eq!(receipt_json["launches"], 1);
-    assert_eq!(receipt_json["interrupted"], Value::Null);
-    assert!(receipt_json["run_root"]["library_sha256"].is_string());
-    assert_eq!(receipt_json["pairs"].as_array().unwrap().len(), 1);
-    assert_eq!(receipt_json["pairs"][0]["pair"], "title");
-    assert_eq!(receipt_json["pairs"][0]["pass"], false);
-
-    // Run root was released, leaving only run-root.json for evidence.
-    assert!(receipt.join("run-root/run-root.json").is_file());
-    assert!(!receipt.join("run-root/godot").exists());
-}
-
-#[test]
 fn no_build_quiet_and_oracle_host_override_verify_regeneration_and_hash_pin() {
-    let checkout = setup_checkout_with_version("certify-cli-oracle-host");
+    let checkout = setup_checkout("certify-cli-oracle-host");
     let gate_log = checkout.dir.join("gate.log");
     let oracle_log = checkout.dir.join("oracle-invoked.log");
     let lock_file = checkout.dir.join("heavy.lock");
     let receipt = checkout.dir.join("receipt-quiet");
 
+    #[cfg(target_os = "linux")]
+    let fake_gate = crate::replay::recording_gate(&checkout.dir, &gate_log, &lock_file);
+    #[cfg(not(target_os = "linux"))]
     let fake_gate = setup_fake_gate(&checkout.dir, 3, &gate_log, &lock_file);
-    let fake_godot = setup_fake_godot(
-        &checkout.dir,
-        "fake-godot",
-        "4.7.1.stable.official.synthetic",
-    );
+    let fake_host = setup_fake_bevy_host(&checkout.dir, "fake-bevy-host");
     let fake_oracle = checkout.dir.join("bin/fake-oracle-host");
     write_executable(
         &fake_oracle,
@@ -706,22 +390,21 @@ fn no_build_quiet_and_oracle_host_override_verify_regeneration_and_hash_pin() {
     let output = Command::new(BIN)
         .args([
             "certify",
-            "--backend",
-            "godot",
             "--no-build",
             "--quiet",
             "--only",
             "meeting-rika",
-            "--display",
-            ":91",
             "--root",
             checkout.source.to_str().unwrap(),
             "--receipt-dir",
             receipt.to_str().unwrap(),
             "--gate-bin",
             fake_gate.to_str().unwrap(),
+            "--bevy-host",
+            fake_host.to_str().unwrap(),
         ])
-        .env("PSIV_GODOT", &fake_godot)
+        .env("PSIV_HEAVY_LOCK", &lock_file)
+        .env("PSIV_GODOT_SLOTS", "3")
         .env(ORACLE_HOST_ENV, &fake_oracle)
         .env_remove(HEAVY_LOCK_HELD_ENV)
         .stdin(Stdio::null())
@@ -729,10 +412,16 @@ fn no_build_quiet_and_oracle_host_override_verify_regeneration_and_hash_pin() {
         .expect("run certify --no-build --quiet");
 
     assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    // Filter out the test-binary runner header emitted by setup_real_gate_wrapper.
+    let certify_stdout: String = stdout
+        .lines()
+        .filter(|line| line.trim() != "running 1 test")
+        .collect::<Vec<_>>()
+        .join("\n");
     assert!(
-        output.stdout.is_empty(),
-        "--quiet must suppress stdout: {}",
-        String::from_utf8_lossy(&output.stdout)
+        certify_stdout.trim().is_empty(),
+        "--quiet must suppress stdout: {certify_stdout}"
     );
 
     // No extension lock was taken.
@@ -757,51 +446,90 @@ fn no_build_quiet_and_oracle_host_override_verify_regeneration_and_hash_pin() {
 
 #[test]
 fn nested_godot_lock_prints_under_holder_and_clamps_default_jobs() {
-    let checkout = setup_checkout_with_version("certify-cli-nested-lock");
+    let checkout = setup_checkout("certify-cli-nested-lock");
     let gate_log = checkout.dir.join("gate.log");
     let lock_file = checkout.dir.join("heavy.lock");
     fs::write(&lock_file, "").unwrap();
     let receipt = checkout.dir.join("receipt-nested");
 
+    #[cfg(target_os = "linux")]
+    let fake_gate = crate::replay::recording_gate(&checkout.dir, &gate_log, &lock_file);
+    #[cfg(not(target_os = "linux"))]
     let fake_gate = setup_fake_gate(&checkout.dir, 4, &gate_log, &lock_file);
-    let fake_godot = setup_fake_godot(
-        &checkout.dir,
-        "fake-godot",
-        "4.7.1.stable.official.synthetic",
+    let fake_host = setup_fake_bevy_host(&checkout.dir, "fake-bevy-host");
+
+    #[cfg(target_os = "linux")]
+    let output = {
+        let mut wrapped = Command::new("/bin/sh");
+        wrapped
+            .arg(&fake_gate)
+            .args(["lock", "run", "--class", "godot", "--slots", "2", "--", BIN])
+            .args([
+                "certify",
+                "--no-build",
+                "--no-oracle-regen",
+                "--only",
+                "title",
+                "camp-root",
+                "battle-0x88",
+                "--root",
+                checkout.source.to_str().unwrap(),
+                "--receipt-dir",
+                receipt.to_str().unwrap(),
+                "--gate-bin",
+                fake_gate.to_str().unwrap(),
+            ])
+            .env("PSIV_HEAVY_LOCK", &lock_file)
+            .env("PSIV_GODOT_SLOTS", "4")
+            .env(BEVY_HOST_ENV, &fake_host)
+            .env_remove(HEAVY_LOCK_HELD_ENV)
+            .env_remove(HEAVY_LOCK_CLASS_ENV)
+            .env_remove(HEAVY_LOCK_SLOTS_ENV)
+            .stdin(Stdio::null());
+        wrapped
+            .output()
+            .expect("run nested certify under godot lock")
+    };
+    #[cfg(not(target_os = "linux"))]
+    let output = {
+        let mut command = Command::new(BIN);
+        command
+            .args([
+                "certify",
+                "--no-build",
+                "--no-oracle-regen",
+                "--only",
+                "title",
+                "camp-root",
+                "battle-0x88",
+                "--root",
+                checkout.source.to_str().unwrap(),
+                "--receipt-dir",
+                receipt.to_str().unwrap(),
+                "--gate-bin",
+                fake_gate.to_str().unwrap(),
+            ])
+            .env("PSIV_HEAVY_LOCK", &lock_file)
+            .env("PSIV_GODOT_SLOTS", "4")
+            .env(BEVY_HOST_ENV, &fake_host)
+            .env(HEAVY_LOCK_HELD_ENV, &lock_file)
+            .env(HEAVY_LOCK_CLASS_ENV, "godot")
+            .env(HEAVY_LOCK_SLOTS_ENV, "2")
+            .stdin(Stdio::null());
+        command.output().expect("run nested certify")
+    };
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
-
-    let output = Command::new(BIN)
-        .args([
-            "certify",
-            "--backend",
-            "godot",
-            "--no-build",
-            "--no-oracle-regen",
-            "--only",
-            "title",
-            "camp-root",
-            "battle-0x88",
-            "--display",
-            ":41,:42",
-            "--root",
-            checkout.source.to_str().unwrap(),
-            "--receipt-dir",
-            receipt.to_str().unwrap(),
-            "--gate-bin",
-            fake_gate.to_str().unwrap(),
-        ])
-        .env("PSIV_GODOT", &fake_godot)
-        .env(HEAVY_LOCK_HELD_ENV, &lock_file)
-        .env(HEAVY_LOCK_CLASS_ENV, "godot")
-        .env(HEAVY_LOCK_SLOTS_ENV, "2")
-        .stdin(Stdio::null())
-        .output()
-        .expect("run nested certify");
-
-    assert_eq!(output.status.code(), Some(1));
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.contains("3 pairs in 3 launch(es) on 2 worker(s), under the holder of godot"),
+        stdout.contains("3 pairs in 3 launch(es) on 2 worker(s), backend bevy")
+            && stdout.contains("under the holder of godot"),
         "{stdout}"
     );
     let gate_calls = fs::read_to_string(&gate_log).unwrap();

@@ -98,13 +98,9 @@ pub fn shell_words(line: &str) -> Vec<String> {
     })
 }
 
-/// Shell source through the last character before an unquoted comment.
-pub(crate) fn without_comment(line: &str) -> &str {
-    comment_start(line).map_or(line, |offset| &line[..offset])
-}
-
 /// The heredoc `(delimiter, strip_tabs)` on one shell command line, when
 /// `<<` or `<<-` appears outside quotes and not inside `((...))`.
+#[cfg(test)]
 pub(crate) fn heredoc(line: &str) -> Option<(String, bool)> {
     let bytes = line.as_bytes();
     let mut quote: Option<u8> = None;
@@ -147,6 +143,7 @@ pub(crate) fn heredoc(line: &str) -> Option<(String, bool)> {
 
 /// The delimiter word after a heredoc operator, stopping at whitespace or
 /// an unquoted shell separator so `<<EOF;` still ends at `EOF`.
+#[cfg(test)]
 fn heredoc_delimiter(tail: &str) -> Option<(String, bool)> {
     let strip_tabs = tail.starts_with('-');
     let tail = tail.strip_prefix('-').unwrap_or(tail);

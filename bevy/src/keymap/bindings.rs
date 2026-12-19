@@ -222,8 +222,8 @@ impl InputBindings {
     }
 }
 
-/// Maps a canonical keyboard token name (`settings.input.bindings.*.keys`,
-/// matching `rust/psiv-godot/src/input_remap.rs`) to Bevy [`KeyCode`] values.
+/// Maps a canonical keyboard token name (`settings.input.bindings.*.keys`)
+/// to Bevy [`KeyCode`] values.
 #[must_use]
 pub fn key_codes_from_name(name: &str) -> &'static [KeyCode] {
     let trimmed = name.trim();
@@ -314,7 +314,7 @@ pub fn key_codes_from_name(name: &str) -> &'static [KeyCode] {
 }
 
 /// Converts a Bevy [`KeyCode`] back into its canonical `settings.json` token
-/// name (matching `rust/psiv-godot/src/input_remap.rs`).
+/// name.
 #[must_use]
 pub const fn key_code_to_name(code: KeyCode) -> Option<&'static str> {
     match code {

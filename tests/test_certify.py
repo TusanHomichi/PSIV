@@ -1,6 +1,5 @@
 """The public certification launcher and the Rust plan used by oracle tools."""
 
-import json
 import subprocess
 import sys
 from pathlib import Path
@@ -43,7 +42,6 @@ class PairTableCase(unittest.TestCase):
 
     def test_native_plan_matches_the_running_driver(self):
         plan = native_verifier.verify({"operation": "certification-plan"})
-        self.assertEqual(plan["flags"], json.loads((ROOT / "tools/certify_flags.json").read_text()))
         self.assertEqual(len(plan["pairs"]), 62)
         self.assertEqual(len(plan["groups"]), 24)
         # Compare the live CLI's selection and ordering with the JSON contract.

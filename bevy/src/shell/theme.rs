@@ -1,5 +1,5 @@
 //! Sleek Slate-Indigo Glass theme palette, responsive scaling geometry, and
-//! open/close panel transitions matching `rust/psiv-godot/src/shell_ui/`.
+//! open/close panel transitions.
 
 use bevy::prelude::{Color, Vec2};
 

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use psiv_native_verify::certification::{
     BEVY_HOST_ENV, BEVY_LIVE_PLANES_PATH, BevyExecutionConfig, BevyExecutionOutcome,
     BevyLaunchRequest, BevyReceiptProvenance, CaptureBackendKind, CaptureTask, CertificationPlan,
-    CertifyAction, CertifyArgs, CertifyFlags, CertifyReceipt, CompareBackend, GATE_BINARY_ENV,
+    CertifyAction, CertifyArgs, CertifyReceipt, CompareBackend, GATE_BINARY_ENV,
     HEAVY_LOCK_CLASS_ENV, HEAVY_LOCK_HELD_ENV, HEAVY_LOCK_SLOTS_ENV, LaunchTimeout, Pair,
     PreparedPair, capture_bevy_launch_group, collect_git_provenance, evaluate_bevy_prepared_pairs,
     execute_bevy_plan, group_tasks, parse_certify_args, write_receipt,
@@ -108,7 +108,6 @@ fn publish_bevy_receipt(
             oracle_s: result.outcome.oracle_s,
             capture_s: result.outcome.capture_s,
             interrupted,
-            run_root: None,
             bevy: Some(bevy),
             pairs: result.outcome.verdicts,
         },
@@ -158,25 +157,11 @@ fn bevy_cli_admission_uses_psiv_gate_lock_equivalent_to_godot_and_refuses_unheld
             argv.push(val);
         }
         let error = parse_certify_args(&args(&argv)).unwrap_err();
-        assert!(
-            error.contains(&format!("{flag} conflicts")),
-            "{argv:?}: {error:?}"
-        );
+        assert!(error.contains("unknown option"), "{argv:?}: {error:?}");
     }
 
     // 2. to_internal_capture_args forwards the selected backend and Bevy host
-    //    fields; the default inner backend is Bevy.
-    let godot_args = CertifyArgs {
-        backend: CaptureBackendKind::Godot,
-        ..CertifyArgs::default()
-    };
-    let godot_inner: Vec<String> = godot_args
-        .to_internal_capture_args(Path::new("/repo"), 2, false)
-        .into_iter()
-        .map(|s| s.to_string_lossy().into_owned())
-        .collect();
-    assert!(godot_inner.windows(2).any(|p| p == ["--backend", "godot"]));
-    assert!(!godot_inner.iter().any(|arg| arg == "--bevy-host"));
+    //    fields; the sole backend is Bevy.
     let default_inner: Vec<String> = CertifyArgs::default()
         .to_internal_capture_args(Path::new("/repo"), 2, false)
         .into_iter()
@@ -505,13 +490,10 @@ fn bevy_worker_error_cancels_in_flight_sibling_promptly_and_preserves_root_cause
         [("PSIV_DEBUG_EVENT", "0x7D")],
         [("PSIV_DEBUG_EVENT", "0x30")],
     );
-    let plan = CertificationPlan::from_pairs(
-        vec![
-            synth_pair("slow-a", &e_slow, 200, oracle_rel, &oracle_sha),
-            synth_pair("fail-b", &e_fail, 100, oracle_rel, &oracle_sha),
-        ],
-        CertifyFlags::bundled().unwrap(),
-    )
+    let plan = CertificationPlan::from_pairs(vec![
+        synth_pair("slow-a", &e_slow, 200, oracle_rel, &oracle_sha),
+        synth_pair("fail-b", &e_fail, 100, oracle_rel, &oracle_sha),
+    ])
     .unwrap();
     let cfg = BevyExecutionConfig::new(&root, &receipt, &slow_host, &pack, 2)
         .with_launch_timeout(LaunchTimeout::Fixed(Duration::from_secs(30)))
@@ -576,13 +558,10 @@ fn bevy_compare_command_cancellation_terminates_helper_and_preserves_partial_rec
         [("PSIV_DEBUG_EVENT", "0x7D")],
         [("PSIV_DEBUG_EVENT", "0x30")],
     );
-    let plan = CertificationPlan::from_pairs(
-        vec![
-            synth_pair("cmp-first", &e1, 200, oracle_rel, &oracle_sha),
-            synth_pair("cmp-second", &e2, 100, oracle_rel, &oracle_sha),
-        ],
-        CertifyFlags::bundled().unwrap(),
-    )
+    let plan = CertificationPlan::from_pairs(vec![
+        synth_pair("cmp-first", &e1, 200, oracle_rel, &oracle_sha),
+        synth_pair("cmp-second", &e2, 100, oracle_rel, &oracle_sha),
+    ])
     .unwrap();
 
     let (cancel, watcher) = cancel_at_marker(&cmp_pid_file);

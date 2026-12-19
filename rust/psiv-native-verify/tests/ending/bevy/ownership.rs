@@ -10,7 +10,7 @@ use super::{
     scene_plan, valid_adapter,
 };
 use crate::EndingFixture;
-use crate::pipeline_and_controls::{setup_fake_oracle_copying, write_oracle_and_capture_fixtures};
+use crate::{setup_fake_oracle_copying, write_oracle_and_capture_fixtures};
 
 #[cfg(target_os = "linux")]
 fn watch_open(path: &std::path::Path) -> impl Fn(i64) -> bool {

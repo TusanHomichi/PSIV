@@ -14,7 +14,7 @@ use std::thread;
 use psiv_check::repo_files::{repo_files, repository_root};
 use psiv_check::{
     Report, candidate, citations, docs_report, event_census, feature_map, float_guard,
-    float_report, godot_pins, issues, paths, rom_tables, size_report,
+    float_report, issues, paths, rom_tables, size_report,
 };
 
 const USAGE: &str = "\
@@ -27,7 +27,6 @@ commands:
   all [--disasm PATH] [--pack DIR]                docs, size, and the float guard
   paths                                           the paths tracked code names
   feature-map                                     docs/FEATURE_MAP.md and the guides' serial form
-  godot-pins                                      the Godot download pins and flake.nix's reading of them
   event-census [--rom PATH] [--disasm PATH] [--write|--doc|--rust]
                                                   every event the ROM fires against the scene registry
   citations [--disasm PATH]                       retail citations against the disassembly
@@ -60,7 +59,6 @@ enum Command {
     All,
     Paths,
     FeatureMap,
-    GodotPins,
     EventCensus,
     Citations,
     RomTables,
@@ -77,7 +75,6 @@ impl Command {
             "all" => Command::All,
             "paths" => Command::Paths,
             "feature-map" => Command::FeatureMap,
-            "godot-pins" => Command::GodotPins,
             "event-census" => Command::EventCensus,
             "citations" => Command::Citations,
             "rom-tables" => Command::RomTables,
@@ -258,7 +255,6 @@ fn run(command: Command, options: &Options) -> Result<bool, String> {
             &files,
             psiv_check::is_own_tree(&root),
         )],
-        Command::GodotPins => vec![godot_pins::report(&root, psiv_check::is_own_tree(&root))],
         Command::EventCensus => {
             for path in [options.rom.as_deref(), disasm].into_iter().flatten() {
                 if !path.is_file() {
@@ -371,8 +367,6 @@ mod tests {
             "size --json",
             "paths --disasm a",
             "feature-map --pack b",
-            "godot-pins --disasm a",
-            "godot-pins x",
             "citations --pack b",
             "docs --disasm",
             "float x",

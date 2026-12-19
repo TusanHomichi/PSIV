@@ -5,16 +5,12 @@ use std::path::Path;
 
 use psiv_native_verify::certification::recipes::TAPE_28;
 use psiv_native_verify::certification::{
-    COMPARE_RELATIVE_PATH, CaptureTask, CertificationPlan, CertifyFlags, LaunchGroup, PAIRS,
-    QUIT_MARGIN, Region, SINGLE_SHOT_ENV_KEYS, STRIPPED_INHERITED_ENV_KEYS, build_launch_env,
-    capture_timeout_s, compare_args, group_pairs, group_tasks, job_count, list_line,
-    quit_after_ticks, resolve_held_workers, select_pairs, worker_count,
+    COMPARE_RELATIVE_PATH, CaptureTask, CertificationPlan, LaunchGroup, PAIRS, QUIT_MARGIN, Region,
+    compare_args, group_pairs, group_tasks, job_count, list_line, quit_after_ticks,
+    resolve_held_workers, select_pairs, worker_count,
 };
-use psiv_native_verify::godot::{GodotEnv, VERSION_FILE, VersionProbeOutput, godot_command_with};
-use psiv_native_verify::run_root::create_run_root;
 use serde_json::json;
 
-use crate::run_root_common::Checkout;
 use crate::{env_of, expected_names};
 
 fn task(name: &str, entries: &[(&str, &str)], tick: u64) -> CaptureTask {
@@ -27,6 +23,7 @@ fn task(name: &str, entries: &[(&str, &str)], tick: u64) -> CaptureTask {
 
 #[test]
 fn long_pairs_get_longer_budgets_and_longest_outlasts_ten_fps() {
+    use psiv_native_verify::certification::capture_timeout_s;
     assert!(capture_timeout_s(4550) > capture_timeout_s(60));
     assert_eq!(capture_timeout_s(60), 142);
     assert_eq!(capture_timeout_s(526), 259);
@@ -209,234 +206,18 @@ fn selection_preserves_table_order_and_groups_shared_envs() {
 }
 
 #[test]
-fn launch_schedule_env_and_godot_args_match_capture_doctrine() {
-    let flags = CertifyFlags::bundled().unwrap();
-    let scene = &[("PSIV_DEBUG_EVENT", "0x7D")][..];
-    let groups = group_tasks(&[
-        task("page", scene, 511),
-        task("window", scene, 514),
-        task("portrait", scene, 514),
-        task("covered", scene, 526),
-    ])
-    .unwrap();
-    assert_eq!(groups.len(), 1);
-    let group = &groups[0];
-    let receipt = Path::new("/tmp/receipt");
-    let paths = group.paths(receipt);
-    assert_eq!(paths.schedule, receipt.join("page-schedule.json"));
-    assert_eq!(paths.saves, receipt.join("page-saves"));
-    assert_eq!(paths.run_log, receipt.join("page-run.log"));
-    assert_eq!(paths.godot_log, receipt.join("page-godot.log"));
-
-    assert_eq!(
-        group.schedule_json(receipt).unwrap(),
-        json!([
-            {"tick": 511, "shot": receipt.join("page-t511.png"), "state": receipt.join("page-state.json")},
-            {"tick": 514, "shot": receipt.join("window-t514.png"), "state": receipt.join("window-state.json")},
-            {"tick": 514, "shot": receipt.join("portrait-t514.png"), "state": receipt.join("portrait-state.json")},
-            {"tick": 526, "shot": receipt.join("covered-t526.png"), "state": receipt.join("covered-state.json")},
-        ])
-    );
-
-    assert_eq!(group.timeout_prefix(), ["timeout", "259s"]);
-    let args = group.godot_args(receipt, &flags).unwrap();
-    assert_eq!(args[0], "--log-file");
-    assert_eq!(args[1], receipt.join("page-godot.log").to_str().unwrap());
-    assert_eq!(&args[args.len() - 2..], ["--quit-after", "556"]);
-
-    let mut caller = env_of(&[
-        ("PSIV_RUNTIME_PACK", "/caller/pack"),
-        ("PSIV_SETTINGS", "/caller/settings.json"),
-        ("XAUTHORITY", "/caller/xauth"),
-        ("HOME", "/caller/home"),
-    ]);
-    for key in SINGLE_SHOT_ENV_KEYS {
-        caller.insert(key.to_owned(), "/caller/x".to_owned());
-    }
-    let full_env = build_launch_env(
-        &caller,
-        &group.env,
-        ":7",
-        &paths.saves,
-        &paths.schedule,
-        Path::new("/tmp/receipt/run-root/runtime-pack"),
-    )
-    .unwrap();
-    assert_eq!(
-        full_env.get("PSIV_RUNTIME_PACK").map(String::as_str),
-        Some("/tmp/receipt/run-root/runtime-pack")
-    );
-    assert_eq!(full_env.get("DISPLAY").map(String::as_str), Some(":7"));
-    assert_eq!(
-        full_env.get("LIBGL_ALWAYS_SOFTWARE").map(String::as_str),
-        Some("1")
-    );
-    assert_eq!(
-        full_env.get("PSIV_DEBUG_SCENE_TICKS").map(String::as_str),
-        Some("1")
-    );
-    assert_eq!(
-        full_env.get("PSIV_SAVE_DIR").map(String::as_str),
-        receipt.join("page-saves").to_str()
-    );
-    assert_eq!(
-        full_env.get("PSIV_DEBUG_SHOT_SCHEDULE").map(String::as_str),
-        receipt.join("page-schedule.json").to_str()
-    );
-    assert_eq!(
-        full_env.get("HOME").map(String::as_str),
-        Some("/caller/home")
-    );
-    assert!(!full_env.contains_key("XAUTHORITY"));
-    // `PSIV_SETTINGS` must be removed under scheduled capture so psiv-godot
-    // stays verification-neutral instead of loading caller viewport settings.
-    assert!(!full_env.contains_key("PSIV_SETTINGS"));
-    for key in SINGLE_SHOT_ENV_KEYS {
-        assert!(!full_env.contains_key(key), "{key}");
-    }
-    for key in STRIPPED_INHERITED_ENV_KEYS {
-        assert!(!full_env.contains_key(key), "{key}");
-    }
-}
-
-#[test]
-fn all_62_pairs_and_24_launches_build_isolated_envs_schedules_and_parity_args() {
+fn all_62_pairs_and_24_launches_build_schedules_and_compare_parity_args() {
     let plan = CertificationPlan::full().expect("build full 62-pair plan");
     assert_eq!(plan.pairs.len(), 62);
     assert_eq!(plan.groups.len(), 24);
 
-    let checkout = Checkout::new("certify-62-pairs-integration");
-    let run_root = create_run_root(
-        &checkout.dir.join("run-root"),
-        &checkout.options().with_projects(3),
-    )
-    .expect("create 3-worker run root");
-    let version_file = checkout.dir.join(VERSION_FILE);
-    std::fs::write(&version_file, "4.7.1\n").expect("write pinned version");
-    let fake_godot = checkout.dir.join("bin").join("godot");
-    std::fs::create_dir_all(fake_godot.parent().unwrap()).expect("create fake bin dir");
-    std::fs::write(&fake_godot, "#!/bin/sh\n").expect("write fake godot");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake_godot, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod fake godot");
-    }
-    // Keep a slash in the input. Windows resolves it to the native separator
-    // before probing the editor and building the exact command below.
-    let godot_env = GodotEnv::new().with_godot(checkout.dir.join("bin/godot"));
-    let receipt = checkout.dir.join("receipt");
-
-    let mut caller = env_of(&[
-        ("PSIV_RUNTIME_PACK", "/caller/override-pack"),
-        ("PSIV_SETTINGS", "/caller/user-settings.json"),
-        ("XAUTHORITY", "/caller/.Xauthority"),
-        ("PATH", "/usr/bin"),
-    ]);
-    for key in SINGLE_SHOT_ENV_KEYS {
-        caller.insert(key.to_owned(), "stale-single-shot".to_owned());
-    }
-
+    let receipt = Path::new("/tmp/receipt");
     let mut scheduled_pairs = BTreeMap::new();
-    for (group_index, group) in plan.groups.iter().enumerate() {
-        let project = &run_root.projects[group_index % run_root.projects.len()];
-        let paths = group.paths(&receipt);
-        let schedule = group.schedule_entries(&receipt);
+    for group in &plan.groups {
+        let schedule = group.schedule_entries(receipt);
         assert_eq!(schedule.len(), group.items.len());
-        let schedule_json = group.schedule_json(&receipt).expect("schedule json");
+        let schedule_json = group.schedule_json(receipt).expect("schedule json");
         assert_eq!(schedule_json.as_array().unwrap().len(), group.items.len());
-
-        let display = format!(":{}", 10 + group_index);
-        let launch_env = build_launch_env(
-            &caller,
-            &group.env,
-            &display,
-            &paths.saves,
-            &paths.schedule,
-            &run_root.pack(),
-        )
-        .expect("build isolated launch env");
-
-        assert_eq!(
-            launch_env.get("DISPLAY").map(String::as_str),
-            Some(display.as_str())
-        );
-        assert_eq!(
-            launch_env.get("LIBGL_ALWAYS_SOFTWARE").map(String::as_str),
-            Some("1")
-        );
-        assert_eq!(
-            launch_env.get("PSIV_DEBUG_SCENE_TICKS").map(String::as_str),
-            Some("1")
-        );
-        assert_eq!(
-            launch_env.get("PSIV_SAVE_DIR").map(String::as_str),
-            paths.saves.to_str()
-        );
-        assert_eq!(
-            launch_env
-                .get("PSIV_DEBUG_SHOT_SCHEDULE")
-                .map(String::as_str),
-            paths.schedule.to_str()
-        );
-        assert_eq!(
-            launch_env.get("PSIV_RUNTIME_PACK").map(String::as_str),
-            run_root.pack().to_str()
-        );
-        for key in STRIPPED_INHERITED_ENV_KEYS {
-            assert!(
-                !launch_env.contains_key(key),
-                "group {} leaked stripped key {key}",
-                group.name
-            );
-        }
-        for (key, value) in &group.env {
-            assert_eq!(
-                launch_env.get(key),
-                Some(value),
-                "group {} missing pair env {key}",
-                group.name
-            );
-        }
-
-        let options = group
-            .godot_command_options(&receipt, &plan.flags, Some(project))
-            .expect("build godot command options");
-        let cmd = godot_command_with(
-            &run_root,
-            &options,
-            &godot_env,
-            &version_file,
-            |_, _| None,
-            |_| {
-                Ok(VersionProbeOutput {
-                    exit_code: Some(0),
-                    stdout: "4.7.1.stable.official.cert\n".to_owned(),
-                    stderr: String::new(),
-                })
-            },
-        )
-        .expect("build run-root godot command");
-
-        let mut expected_argv = vec![
-            "timeout".to_owned(),
-            format!("{}s", capture_timeout_s(group.last_tick())),
-            fake_godot.to_string_lossy().into_owned(),
-            "--path".to_owned(),
-            project.to_string_lossy().into_owned(),
-            "--log-file".to_owned(),
-            paths.godot_log.to_string_lossy().into_owned(),
-        ];
-        expected_argv.extend(plan.flags.godot_flags.iter().cloned());
-        expected_argv.push("--quit-after".to_owned());
-        expected_argv.push((group.last_tick() + QUIT_MARGIN).to_string());
-        assert_eq!(
-            cmd.argv_utf8().expect("utf8 argv"),
-            expected_argv,
-            "argument parity mismatch for launch group {}",
-            group.name
-        );
-
         for (item, entry) in group.items.iter().zip(schedule) {
             assert!(
                 scheduled_pairs
@@ -511,7 +292,34 @@ fn all_62_pairs_and_24_launches_build_isolated_envs_schedules_and_parity_args() 
         }
     }
     assert_eq!(without_recipe, ["title", "battle-0x88", "camp-root"]);
-    run_root.release().expect("release run root");
+}
+
+#[test]
+fn schedule_json_groups_same_tick_pairs() {
+    let scene = &[("PSIV_DEBUG_EVENT", "0x7D")][..];
+    let groups = group_tasks(&[
+        task("page", scene, 511),
+        task("window", scene, 514),
+        task("portrait", scene, 514),
+        task("covered", scene, 526),
+    ])
+    .unwrap();
+    assert_eq!(groups.len(), 1);
+    let group = &groups[0];
+    let receipt = Path::new("/tmp/receipt");
+    let paths = group.paths(receipt);
+    assert_eq!(paths.schedule, receipt.join("page-schedule.json"));
+    assert_eq!(paths.saves, receipt.join("page-saves"));
+    assert_eq!(paths.run_log, receipt.join("page-run.log"));
+    assert_eq!(
+        group.schedule_json(receipt).unwrap(),
+        json!([
+            {"tick": 511, "shot": receipt.join("page-t511.png"), "state": receipt.join("page-state.json")},
+            {"tick": 514, "shot": receipt.join("window-t514.png"), "state": receipt.join("window-state.json")},
+            {"tick": 514, "shot": receipt.join("portrait-t514.png"), "state": receipt.join("portrait-state.json")},
+            {"tick": 526, "shot": receipt.join("covered-t526.png"), "state": receipt.join("covered-state.json")},
+        ])
+    );
 }
 
 #[test]

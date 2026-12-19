@@ -11,7 +11,6 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 
 pub use bracket::bracket_verdict;
-pub(crate) use bracket::validate_measurements;
 
 use crate::memory_verdict::{
     self, GodotStaticInput, MapStaticInput, StaticDriftInput, VerdictInput,

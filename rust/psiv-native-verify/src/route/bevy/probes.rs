@@ -98,7 +98,7 @@ fn probe(
         return Err(reason);
     }
     let mut args = TapeArgs::new(&tape, dir.path.join("native"));
-    args.backend = work.args.backend.clone();
+    args.bevy_host = work.args.bevy_host.clone();
     args.from_save = Some(chapter.save.clone());
     args.expect_save = Some(chapter.save.clone());
     args.pack = Some(work.route.pack.clone());

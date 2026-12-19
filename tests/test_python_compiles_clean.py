@@ -2,7 +2,7 @@
 
     PYTHONPATH=. python3 -m unittest tests.test_python_compiles_clean -v
 
-An invalid escape in an ordinary string (`"tools/godot\\.py"` outside a raw
+An invalid escape in an ordinary string (`"tools/example\\.py"` outside a raw
 string) is a SyntaxWarning today, printed on every fresh compile, and a
 SyntaxError in a later Python. The case compiles each file of the change with
 warnings promoted to errors and names every offender; the negative control is
@@ -44,7 +44,7 @@ class CompilesClean(unittest.TestCase):
 
     def test_negative_control_an_invalid_escape_in_a_docstring(self):
         # The Python code-path checker's docstring at 7327922, line 44.
-        old = '"""Paths.\n\n`r"tools/godot\\.py"` names `tools/godot.py`.\n"""\n'
+        old = '"""Paths.\n\n`r"tools/example\\.py"` names `tools/example.py`.\n"""\n'
         self.assertIn('invalid escape sequence', compile_problem(old, "<docstring>") or "")
 
 

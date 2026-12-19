@@ -1,5 +1,5 @@
 //! Pure state machine, context-aware entry filtering, and Controls Legend
-//! formatter for the unified Pause / System Drawer (`pause_ui.rs`).
+//! formatter for the unified Pause / System Drawer.
 
 use psiv_data::settings::{BindingSlot, ControllerGlyphs, KNOWN_INPUT_ACTIONS, PlayerSettings};
 use psiv_runtime::TitlePhase;

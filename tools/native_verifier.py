@@ -40,8 +40,7 @@ def launch(command: str, *subcommands: str, argv=None) -> int:
     # Forwarded game arguments cannot select the source tree. The standalone
     # log scanner takes only paths and has no checkout to resolve.
     options = args[:args.index("--")] if "--" in args else args
-    scan_logs = command == "godot" and options[:1] == ["exit-leaks"]
-    if not scan_logs and not any(arg == "--root" or arg.startswith("--root=") for arg in options):
+    if not any(arg == "--root" or arg.startswith("--root=") for arg in options):
         args[:0] = ["--root", os.fspath(ROOT)]
     try:
         binary = prepare()

@@ -132,12 +132,10 @@ are recorded in [`SAVE_FORMAT.md`](../camp/SAVE_FORMAT.md).
 [`psiv-frame`](SOFTWARE_FRAME.md#the-title) turns each `TitleView` into
 one transparent plane, a backdrop colour and a foreground opacity;
 `rust/psiv-frame/src/stage_plane.rs` composites the software fade into the
-320×224 stage surface and `rust/psiv-godot/src/stage_plane.rs` positions
+320×224 stage surface and the Bevy host (`bevy/`) positions
 `StagePlane` over the wide backdrop, reusing the texture until the sample
 changes.
-`boot.rs` preserves the fast paths for `PSIV_LOAD_SLOT`,
-`PSIV_DEBUG_BATTLE`, `PSIV_DEBUG_CAMP`, `PSIV_DEBUG_SHOP`, and `PSIV_DEBUG_SHOT`;
-those selectors never wait behind the retail front door. For visual QA only,
+Debug selectors never wait behind the retail front door. For visual QA only,
 `PSIV_DEBUG_TITLE_SHOT=1` opts an existing `PSIV_DEBUG_SHOT` capture into the
 title; ordinary debug screenshots continue to bypass the front door.
 
@@ -148,27 +146,16 @@ the PSIV logo and subtitle are present, and the capture is within the fixed
 title hold. The oracle reference is
 `oracle/frames/title/frame_450.png`, SHA-256
 `8cebd30d62a7b5b0c3ad634ec6efc5ab6ab62e088d6166835d447c843df18c10`.
-The deterministic clone tick is **480** with `PSIV_DEBUG_TITLE_SHOT=1` — the
-title's own 480th frame, which is 279 frames into the reveal's 300 (node S5
-moved that clock into the session and pins it in
-`rust/psiv-runtime/tests/session_title.rs`; `tools/godot.py` resolves the Godot executable, as the [development guide](../DEVELOPMENT.md#launch-the-native-game) says):
+The deterministic clone tick is **480** — the title's own 480th frame, which
+is 279 frames into the reveal's 300 (node S5 moved that clock into the session
+and pins it in `rust/psiv-runtime/tests/session_title.rs`):
 
 ```sh
-xvfb-run -a env PSIV_SAVE_DIR="$(mktemp -d)" LIBGL_ALWAYS_SOFTWARE=1 \
-  PSIV_DEBUG_SCENE_TICKS=1 \
-  PSIV_DEBUG_TITLE_SHOT=1 \
-  PSIV_DEBUG_SHOT=/tmp/psiv-title-xvfb-480.png \
-  PSIV_DEBUG_SHOT_FRAME=480 \
-  timeout 180s python3 tools/godot.py run -- --log-file /tmp/psiv-title-godot.log \
-  --display-driver x11 --rendering-method gl_compatibility --rendering-driver opengl3 --audio-driver Dummy \
-  --fixed-fps 60 --quit-after 490 \
-  > /tmp/psiv-title-xvfb-480.log 2>&1
-cargo run -q --manifest-path rust/Cargo.toml -p psiv-compare -- \
-  /tmp/psiv-title-xvfb-480.png oracle/frames/title/frame_450.png
+cargo run --manifest-path rust/Cargo.toml -p psiv-native-verify -- certify --only title
 ```
 
 Both the software renderer at session tick **480** and the
-1280×800 client capture at the same tick, normalized to 320×224,
+Bevy client capture at the same tick, normalized to 320×224,
 match frame 450 at RMSE **0.000000**. This measures the settled hold
 before the prompt appears. It leaves the prompt cycle and initial
 fade outside the cartridge comparison.

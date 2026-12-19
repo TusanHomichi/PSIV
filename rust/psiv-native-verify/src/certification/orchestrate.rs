@@ -1,9 +1,8 @@
 //! Production CLI orchestration for `psiv-native-verify certify` (`#887`).
 //!
 //! Coordinates preflight validation, outer heavy-lock admission through
-//! `psiv-gate lock`, optional debug extension/tool builds, run-root isolation,
-//! `PR_SET_PDEATHSIG`-armed Xvfb display acquisition, lazy oracle host
-//! regeneration, execution over [`super::execute_plan_with_oracle`], and atomic
+//! `psiv-gate lock`, Bevy capture host resolution/build verification, lazy
+//! oracle host regeneration, execution over [`execute_bevy_plan`], and atomic
 //! `certify.json` receipt publication.
 
 use std::collections::BTreeMap;
@@ -17,22 +16,17 @@ use std::time::{Duration, SystemTime};
 
 use psiv_oracle::host_binary::HostBinary;
 
-use crate::godot::{GodotEnv, VERSION_FILE, resolve};
-use crate::run_root::{BuildProfile, RunRoot, RunRootOptions, create_run_root};
-
 use super::CertificationPlan;
 use super::admission::{
-    AdmissionOutcome, EXTENSION_BUILD_PACKAGES, HEAVY_LOCK_CLASS_ENV, HEAVY_LOCK_HELD_ENV,
-    HEAVY_LOCK_SLOTS_ENV, ORACLE_HOST_ENV, ReceiptDirectory, WorkerReceipt,
-    build_certify_frame_dump, build_xvfb_config_with_trampoline, ensure_oracle_host_lazy,
-    is_heavy_lock_already_held, query_godot_slots, require_executable_path,
-    resolve_explicit_oracle_host, resolve_gate_admission, resolve_repo_root, resolve_tool,
-    run_admitted_bevy_capture_build, run_admitted_extension_build, run_admitted_godot_handoff,
-    verifier_path,
+    AdmissionOutcome, HEAVY_LOCK_CLASS_ENV, HEAVY_LOCK_HELD_ENV, HEAVY_LOCK_SLOTS_ENV,
+    ORACLE_HOST_ENV, ReceiptDirectory, WorkerReceipt, build_certify_frame_dump,
+    ensure_oracle_host_lazy, is_heavy_lock_already_held, query_godot_slots,
+    require_executable_path, resolve_explicit_oracle_host, resolve_gate_admission,
+    resolve_repo_root, run_admitted_bevy_bin_build, run_admitted_godot_handoff,
 };
 use super::bevy::{
-    BEVY_CAPTURE_BINARY, BEVY_HOST_ENV, CaptureBackendKind, default_bevy_host_path,
-    has_explicit_bevy_host, resolve_bevy_host, resolve_bevy_target_dir, resolve_runtime_pack,
+    BEVY_CAPTURE_BINARY, BEVY_HOST_ENV, CaptureBackendKind, resolve_or_plan_bevy_host,
+    resolve_runtime_pack,
 };
 use super::bevy_execute::run_locked_bevy_capture;
 use super::cli::{
@@ -40,13 +34,11 @@ use super::cli::{
 };
 #[cfg(target_os = "linux")]
 use super::display::CANCEL_TERMINATE_GRACE;
-use super::display::DisplayMode;
-use super::execute::{ExecutionConfig, ExecutionOutcome, execute_plan_with_oracle};
+use super::execute::ExecutionOutcome;
 use super::plan::{PAIRS, list_line, select_pairs};
-use super::provenance::{GitProvenance, collect_git_provenance, display_path, receipt_dir};
+use super::provenance::{GitProvenance, collect_git_provenance, receipt_dir};
 use super::runner::{
-    CompareBackend, ExitLeakBackend, LaunchTimeout, regenerate_oracle_with_command_cancellable,
-    run_host_invocation_cancellable,
+    CompareBackend, regenerate_oracle_with_command_cancellable, run_host_invocation_cancellable,
 };
 use super::schedule::resolve_held_workers;
 use super::types::Recipe;
@@ -186,33 +178,6 @@ pub enum HandoffMode {
     Spawn,
 }
 
-pub(crate) struct RunRootGuard<'a> {
-    run_root: Option<&'a RunRoot>,
-}
-
-impl<'a> RunRootGuard<'a> {
-    pub(crate) fn new(run_root: &'a RunRoot) -> Self {
-        Self {
-            run_root: Some(run_root),
-        }
-    }
-
-    pub(crate) fn release_now(mut self) -> Result<(), String> {
-        if let Some(run_root) = self.run_root.take() {
-            run_root.release().map_err(String::from)?;
-        }
-        Ok(())
-    }
-}
-
-impl Drop for RunRootGuard<'_> {
-    fn drop(&mut self) {
-        if let Some(run_root) = self.run_root.take() {
-            let _ = run_root.release();
-        }
-    }
-}
-
 pub(crate) fn exit_status_u8(status: std::process::ExitStatus) -> u8 {
     #[cfg(unix)]
     {
@@ -274,19 +239,6 @@ fn run_list(only: &[String]) -> u8 {
     EXIT_OK
 }
 
-struct ResolvedBackends {
-    compare: CompareBackend,
-    exit_leaks: ExitLeakBackend,
-    oracle_host: Option<PathBuf>,
-    xvfb_bin: Option<PathBuf>,
-}
-
-struct BevyBuildPlan {
-    cargo_bin: PathBuf,
-    target_dir: PathBuf,
-    manifest: PathBuf,
-}
-
 pub(super) fn validate_common_backends(
     args: &CertifyArgs,
     env: &BTreeMap<String, String>,
@@ -297,33 +249,6 @@ pub(super) fn validate_common_backends(
     };
     let oracle_host = resolve_explicit_oracle_host(&args.oracle, env)?;
     Ok((compare, oracle_host))
-}
-
-fn validate_optional_backends(
-    args: &CertifyArgs,
-    env: &BTreeMap<String, String>,
-) -> Result<ResolvedBackends, String> {
-    let (compare, oracle_host) = validate_common_backends(args, env)?;
-    let exit_leaks = match &args.exit_leaks_bin {
-        Some(path) => ExitLeakBackend::Command(require_executable_path(path, "--exit-leaks-bin")?),
-        None => ExitLeakBackend::InProcess,
-    };
-    let xvfb_bin = if args.displays.is_empty() {
-        Some(resolve_tool(
-            args.xvfb_bin.as_deref(),
-            "Xvfb",
-            "Xvfb",
-            env.get("PATH").map(String::as_str),
-        )?)
-    } else {
-        None
-    };
-    Ok(ResolvedBackends {
-        compare,
-        exit_leaks,
-        oracle_host,
-        xvfb_bin,
-    })
 }
 
 fn absolutize_opt(path: Option<&Path>) -> Result<Option<PathBuf>, String> {
@@ -340,10 +265,7 @@ fn absolutize_args(args: &CertifyArgs) -> Result<CertifyArgs, String> {
     out.receipt_dir = absolutize_opt(args.receipt_dir.as_deref())?;
     out.bevy_host = absolutize_opt(args.bevy_host.as_deref())?;
     out.gate_bin = absolutize_opt(args.gate_bin.as_deref())?;
-    out.cargo_bin = absolutize_opt(args.cargo_bin.as_deref())?;
-    out.xvfb_bin = absolutize_opt(args.xvfb_bin.as_deref())?;
     out.compare_bin = absolutize_opt(args.compare_bin.as_deref())?;
-    out.exit_leaks_bin = absolutize_opt(args.exit_leaks_bin.as_deref())?;
     if let OracleOption::HostCommand(path) = &args.oracle {
         let abs = std::path::absolute(path)
             .map_err(|error| format!("cannot absolutize {}: {error}", path.display()))?;
@@ -368,7 +290,7 @@ pub(crate) fn capture_environment() -> Result<BTreeMap<String, String>, String> 
             Ok(value) => {
                 env.insert(name, value);
             }
-            Err(_) if name.starts_with("PSIV_") && name != crate::godot::ENV => {
+            Err(_) if name.starts_with("PSIV_") => {
                 return Err(format!("{name} contains a non-UTF-8 value"));
             }
             Err(_) => {}
@@ -405,69 +327,24 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
         Err(error) => return refuse(&error),
     };
 
-    // Pin the executable in the caller's directory before the worker changes cwd.
-    let mut bevy_build: Option<BevyBuildPlan> = None;
-    let mut resolved_bevy_host: Option<PathBuf> = None;
-    let pinned_host = match args.backend {
-        CaptureBackendKind::Godot => {
-            let godot_env = GodotEnv::from_process();
-            let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
-                Ok(godot) => godot,
-                Err(error) => return refuse(&error.to_string()),
-            };
-            if let Err(error) = validate_optional_backends(args, &env) {
-                return refuse(&error);
-            }
-            (
-                crate::godot::ENV.to_owned(),
-                godot.path().as_os_str().to_os_string(),
-            )
-        }
-        CaptureBackendKind::Bevy => {
-            let resolve_host = || -> Result<(PathBuf, Option<BevyBuildPlan>), String> {
-                if has_explicit_bevy_host(args.bevy_host.as_deref(), &env) {
-                    return Ok((resolve_bevy_host(args.bevy_host.as_deref(), &env)?, None));
-                }
-                let default_host = default_bevy_host_path(&root, &env)?;
-                if args.no_build {
-                    return require_executable_path(&default_host, "--bevy-host")
-                        .map(|host| (host, None))
-                        .map_err(|_| format!("missing Bevy capture host {} (pass --bevy-host PATH or set {BEVY_HOST_ENV}, or omit --no-build to build it)", default_host.display()));
-                }
-                let manifest = root.join("bevy/Cargo.toml");
-                if !manifest.is_file() {
-                    return Err(format!(
-                        "missing Cargo manifest {} (pass --bevy-host, --no-build, or --root)",
-                        manifest.display()
-                    ));
-                }
-                let cargo_bin =
-                    resolve_tool(None, "cargo", "cargo", env.get("PATH").map(String::as_str))?;
-                let target_dir = resolve_bevy_target_dir(&root, &env)?;
-                Ok((
-                    default_host,
-                    Some(BevyBuildPlan {
-                        cargo_bin,
-                        target_dir,
-                        manifest,
-                    }),
-                ))
-            };
-            let (host, plan_build) = match resolve_host() {
-                Ok(value) => value,
-                Err(error) => return refuse(&error),
-            };
-            bevy_build = plan_build;
-            if let Err(error) = resolve_runtime_pack(&root) {
-                return refuse(&error);
-            }
-            if let Err(error) = validate_common_backends(args, &env) {
-                return refuse(&error);
-            }
-            resolved_bevy_host = Some(host.clone());
-            (BEVY_HOST_ENV.to_owned(), host.into_os_string())
-        }
+    let (host, bevy_build) = match resolve_or_plan_bevy_host(
+        &root,
+        args.bevy_host.as_deref(),
+        &env,
+        BEVY_CAPTURE_BINARY,
+        args.no_build,
+    ) {
+        Ok(value) => value,
+        Err(error) => return refuse(&error),
     };
+    if let Err(error) = resolve_runtime_pack(&root) {
+        return refuse(&error);
+    }
+    if let Err(error) = validate_common_backends(args, &env) {
+        return refuse(&error);
+    }
+    let resolved_bevy_host = host.clone();
+    let pinned_host = (BEVY_HOST_ENV.to_owned(), host.into_os_string());
 
     let gate = match resolve_gate_admission(args.gate_bin.as_deref(), &env) {
         Ok(gate) => gate,
@@ -482,7 +359,6 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
         Err(error) => return refuse(&error),
     };
 
-    // Determine whether an outer heavy lock is already held before acquiring admission.
     let already_held = match is_heavy_lock_already_held(&gate, &root, &env) {
         Ok(held) => held,
         Err(error) => {
@@ -493,8 +369,6 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
         }
     };
 
-    // If nested under a godot-class holder and `--jobs` was not explicitly requested,
-    // cap default workers to the held slots so default runs succeed without refusal.
     if already_held
         && args.jobs.is_none()
         && env.get(HEAVY_LOCK_CLASS_ENV).map(String::as_str) == Some("godot")
@@ -506,86 +380,38 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
         jobs = jobs.min(held_slots);
     }
 
-    if !args.displays.is_empty() && args.displays.len() < jobs {
-        return refuse(&format!(
-            "{jobs} workers need {jobs} distinct --display values, not {}",
-            args.displays.len()
-        ));
-    }
-
     if let Some(build) = &bevy_build {
-        let host_path = PathBuf::from(&pinned_host.1);
         emit_line(
             args.progress,
             true,
             &format!(
-                "certify: [build] cargo build --locked --manifest-path {} --bin {BEVY_CAPTURE_BINARY} --target-dir {}",
+                "certify: [build] cargo build --locked --manifest-path {} --bin {} --target-dir {}",
                 build.manifest.display(),
+                build.bin_name,
                 build.target_dir.display()
             ),
         );
-        match run_admitted_bevy_capture_build(
+        match run_admitted_bevy_bin_build(
             &gate,
             &build.cargo_bin,
             &root,
             &build.target_dir,
-            &host_path,
+            build.bin_name,
+            &build.host_path,
         ) {
             AdmissionOutcome::Exit(0) => {}
             AdmissionOutcome::Exit(code) => return code,
             AdmissionOutcome::Refused(error) => return refuse(&error),
         }
         emit_line(args.progress, true, "certify: [build] finished");
-        if let Err(error) = require_executable_path(&host_path, "built Bevy capture host") {
+        if let Err(error) = require_executable_path(&build.host_path, "built Bevy capture host") {
             return refuse(&error);
         }
     }
 
-    let cargo_bin = if args.backend == CaptureBackendKind::Godot && !args.no_build {
-        let manifest = root.join("rust/Cargo.toml");
-        if !manifest.is_file() {
-            return refuse(&format!(
-                "missing Cargo manifest {} (pass --no-build or --root)",
-                manifest.display()
-            ));
-        }
-        match resolve_tool(
-            args.cargo_bin.as_deref(),
-            "cargo",
-            "cargo",
-            env.get("PATH").map(String::as_str),
-        ) {
-            Ok(path) => Some(path),
-            Err(error) => return refuse(&error),
-        }
-    } else {
-        None
-    };
-
-    let worker = if let Some(cargo_bin) = cargo_bin {
-        emit_line(
-            args.progress,
-            true,
-            "certify: [build] cargo build -p psiv-godot -p psiv-compare -p psiv-native-verify",
-        );
-        match run_admitted_extension_build(&gate, &cargo_bin, &root, EXTENSION_BUILD_PACKAGES) {
-            AdmissionOutcome::Exit(0) => {}
-            AdmissionOutcome::Exit(code) => return code,
-            AdmissionOutcome::Refused(error) => return refuse(&error),
-        }
-        emit_line(args.progress, true, "certify: [build] finished");
-        // The launcher may come from a package or another target directory.
-        // Re-exec the verifier just built beside the snapshotted extension.
-        let built = verifier_path(&root);
-        match require_executable_path(&built, "built verifier") {
-            Ok(path) => path,
-            Err(error) => return refuse(&error),
-        }
-    } else {
-        match std::env::current_exe() {
-            Ok(path) => path,
-            Err(error) => return refuse(&format!("cannot resolve current executable: {error}")),
-        }
+    let worker = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(error) => return refuse(&format!("cannot resolve current executable: {error}")),
     };
 
     if let Some(sig) = stopped_signal() {
@@ -593,21 +419,14 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
     }
 
     let mut args = (*args).clone();
-    if let Some(host) = resolved_bevy_host {
-        args.bevy_host = Some(host);
-    }
+    args.bevy_host = Some(resolved_bevy_host);
     if let super::admission::GateAdmission::External(path) = &gate {
         args.gate_bin = Some(path.clone());
     }
     let destination = match ReceiptDirectory::try_select(&mut args.receipt_dir, || {
         let path = receipt_dir(&root, &collect_git_provenance(&root), SystemTime::now());
-        match args.backend {
-            CaptureBackendKind::Godot => Ok(path),
-            CaptureBackendKind::Bevy => {
-                let pack = resolve_runtime_pack(&root)?;
-                super::bevy::default_destination(&root, &pack, &path)
-            }
-        }
+        let pack = resolve_runtime_pack(&root)?;
+        super::bevy::default_destination(&root, &pack, &path)
     }) {
         Ok(destination) => destination,
         Err(error) => return refuse(&error),
@@ -731,166 +550,24 @@ fn run_locked_capture(args: &CertifyArgs) -> u8 {
         "holding"
     };
 
-    if args.backend == CaptureBackendKind::Bevy {
-        if let Err(error) =
-            super::admission::verify_godot_handoff(args.gate_bin.as_deref(), &root, &env)
-        {
-            return refuse(&error);
-        }
-        return run_locked_bevy_capture(LockedCaptureContext {
-            args,
-            plan: &plan,
-            root: &root,
-            env: &env,
-            cancel,
-            lock_class: &lock_class,
-            lock_path: &lock_path,
-            holding_phrase,
-            jobs,
-            provenance,
-            receipt_target,
-        });
+    if let Err(error) =
+        super::admission::verify_godot_handoff(args.gate_bin.as_deref(), &root, &env)
+    {
+        return refuse(&error);
     }
-
-    let godot_env = GodotEnv::from_process();
-    let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
-        Ok(godot) => godot,
-        Err(error) => return refuse(&error.to_string()),
-    };
-    let backends = match validate_optional_backends(args, &env) {
-        Ok(backends) => backends,
-        Err(error) => return refuse(&error),
-    };
-
-    let receipt = receipt_target;
-    if let Err(error) = fs::create_dir_all(&receipt) {
-        return refuse(&format!("cannot create {}: {error}", receipt.display()));
-    }
-
-    emit_line(
-        args.progress,
-        false,
-        &format!(
-            "certify: {} pairs in {launches} launch(es) on {jobs} worker(s), {holding_phrase} {lock_class} {lock_path}",
-            plan.pairs.len()
-        ),
-    );
-
-    if let Some(sig) = stopped_signal() {
-        reap_descendants();
-        return signal_exit_code(sig);
-    }
-
-    let run_root = match create_run_root(
-        &receipt.join("run-root"),
-        &RunRootOptions::new(&root)
-            .with_profile(BuildProfile::Debug)
-            .with_projects(jobs),
-    ) {
-        Ok(run_root) => run_root,
-        Err(error) => {
-            reap_descendants();
-            if let Some(sig) = stopped_signal() {
-                return signal_exit_code(sig);
-            }
-            return refuse(&error.to_string());
-        }
-    };
-    let guard = RunRootGuard::new(&run_root);
-
-    emit_line(
-        args.progress,
-        false,
-        &format!(
-            "certify: run root {}, library sha256 {} ({} s)",
-            display_path(&run_root.root, &root),
-            run_root.library_sha256,
-            run_root.record.created_s
-        ),
-    );
-
-    let self_exe = match std::env::current_exe() {
-        Ok(exe) => exe,
-        Err(error) => return refuse(&format!("cannot resolve current executable: {error}")),
-    };
-    let display_mode = if !args.displays.is_empty() {
-        DisplayMode::configured_displays(args.displays.iter().cloned())
-    } else {
-        let Some(xvfb_path) = backends.xvfb_bin else {
-            return refuse("missing Xvfb executable");
-        };
-        DisplayMode::xvfb_with(build_xvfb_config_with_trampoline(
-            &plan.flags,
-            &xvfb_path,
-            &self_exe,
-        ))
-    };
-
-    let mut exec_config = ExecutionConfig::new(&root, &receipt, jobs, &plan.flags)
-        .with_display(display_mode)
-        .with_compare(backends.compare)
-        .with_exit_leaks(backends.exit_leaks)
-        .with_launch_timeout(LaunchTimeout::Scaled)
-        .with_inherited_env(env.clone());
-    if let Some(flag) = &cancel {
-        exec_config = exec_config.with_cancel(Arc::clone(flag));
-    }
-
-    let mut regenerate = make_oracle_regenerator(
-        &root,
-        &env,
-        matches!(args.oracle, OracleOption::VerifyOnly),
-        backends.oracle_host,
-        args.oracle_timeout,
-        cancel.clone(),
-    );
-
-    let exec_result =
-        execute_plan_with_oracle(&plan, &run_root, &godot, &exec_config, &mut regenerate);
-
-    // Ensure zero Godot, timeout, Xvfb, oracle host, or detached descendants
-    // outlive this run before releasing the run root or writing certify.json.
-    reap_descendants();
-
-    let stop_sig = stopped_signal();
-    let outcome = match exec_result {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            if let Some(sig) = stop_sig {
-                interrupted_outcome(&plan, launches, sig)
-            } else {
-                let _ = guard.release_now();
-                return refuse(&error.to_string());
-            }
-        }
-    };
-
-    if let Err(error) = guard.release_now() {
-        if let Some(sig) = stop_sig {
-            let _ = writeln!(
-                crate::output::stderr(),
-                "certify: cannot release run root: {error}"
-            );
-            return signal_exit_code(sig);
-        }
-        return refuse(&format!("cannot release run root: {error}"));
-    }
-
-    finish_certify_run(
-        CertifyFinishContext {
-            progress: args.progress,
-            root: &root,
-            receipt: ReceiptTarget::Godot(&receipt),
-            plan: &plan,
-            jobs,
-            provenance,
-            backend: CaptureBackendKind::Godot,
-            run_root: Some(run_root.record.clone()),
-            bevy: None,
-            stop_sig,
-        },
-        &outcome,
-    )
+    run_locked_bevy_capture(LockedCaptureContext {
+        args,
+        plan: &plan,
+        root: &root,
+        env: &env,
+        cancel,
+        lock_class: &lock_class,
+        lock_path: &lock_path,
+        holding_phrase,
+        jobs,
+        provenance,
+        receipt_target,
+    })
 }
 
 pub(super) fn make_oracle_regenerator<'a>(

@@ -31,8 +31,7 @@ use crate::shell::{assignment, shell_words};
 use crate::text::{dirname, exists, fnmatch, join, normpath, read_text, splitlines, unquote};
 
 /// The top-level directories a command path is checked under.
-const CHECKED_PATH_PREFIXES: [&str; 6] =
-    ["docs/", "godot/", "oracle/", "rust/", "tests/", "tools/"];
+const CHECKED_PATH_PREFIXES: [&str; 6] = ["bevy/", "docs/", "oracle/", "rust/", "tests/", "tools/"];
 /// What a command path may start with before its repository path. `$PWD/`
 /// survives word splitting only when the quotes around it are stripped
 /// first, so both spellings are read.

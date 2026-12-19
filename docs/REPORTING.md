@@ -41,7 +41,7 @@ what is missing.
   the download folder name) or `git rev-parse --short HEAD` for a source checkout.
 - **OS and architecture:** e.g. Ubuntu 24.04 x86-64, Windows 11 x86-64, macOS 15
   Apple Silicon, SteamOS / Steam Deck.
-- **GPU / renderer & display:** Shown near the top of `logs/godot.log` (e.g.
+- **GPU / renderer & display:** Shown in the startup log output (e.g.
   renderer, GPU name, and on Linux whether running under X11, Wayland, or Gamescope).
 - **Input device:** Keyboard, or controller model (Xbox, DualSense, Steam Deck, etc.).
 - **ROM / pack check:** Did you launch with your US retail ROM (`511f35cc11f88316f8b8940e28ab298bd75a4da193672a80172884d6eb913b6a`), **Play Sandbox (No ROM)**, or mods in `mods/`? Include the exact setup error text if setup failed, plus relevant `settings.json` options (aspect, shader, Turbo, Battle RNG, audio source).
@@ -57,24 +57,24 @@ simulation digest, `settings.json` round-trip, save-directory writability
 ./psiv --headless --audio-driver Dummy -- --self-check
 
 # Source checkout:
-godot --headless --audio-driver Dummy --path godot -- --self-check
+cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy-preview -- --self-check
 ```
 
 Include the `PSIV self-check: PASS` / `FAIL` block (with per-check lines) in
 your bug report.
 
-### 3. Game log (`logs/godot.log`)
+### 3. Game log (`logs/psiv.log`)
 
 PSIV writes its runtime log inside the user data folder:
 
 | System | User data folder | Log file |
 | --- | --- | --- |
-| Linux / Steam Deck | `~/.local/share/PSIV` (or `$XDG_DATA_HOME/PSIV`) | `logs/godot.log` |
-| Windows | `%APPDATA%\PSIV` | `logs\godot.log` |
-| macOS | `~/Library/Application Support/PSIV` | `logs/godot.log` |
+| Linux / Steam Deck | `~/.local/share/PSIV` (or `$XDG_DATA_HOME/PSIV`) | `logs/psiv.log` |
+| Windows | `%APPDATA%\PSIV` | `logs\psiv.log` |
+| macOS | `~/Library/Application Support/PSIV` | `logs/psiv.log` |
 
 Include:
-- The engine/GPU startup lines near the top of `godot.log`.
+- The engine/GPU startup lines near the top of `psiv.log`.
 - Any `ERROR:`, `WARNING:`, `pack setup:`, `pack builder:`, or panic/backtrace lines.
 - The last ~40 lines if the game crashed or hung.
 
@@ -170,13 +170,13 @@ Match these headings (they mirror [`.github/ISSUE_TEMPLATE/bug.yml`](../.github/
 ### Environment
 - **PSIV version:** <!-- e.g. 1.0.0 release archive, or commit hash -->
 - **Platform:** <!-- e.g. Windows 11 x86-64 / macOS 15 arm64 / Ubuntu 24.04 x86-64 -->
-- **GPU / renderer / display:** <!-- from top of godot.log -->
+- **GPU / renderer / display:** <!-- from top of psiv.log -->
 - **Input:** <!-- keyboard / controller model -->
 - **ROM SHA-256 matched / Sandbox / Mods:** <!-- yes / Play Sandbox (No ROM) / failed on setup screen + active mods/options -->
 
 ### Log excerpt
 ```text
-<!-- Relevant lines from logs/godot.log (personal paths redacted), or "no errors in log". -->
+<!-- Relevant lines from logs/psiv.log (personal paths redacted), or "no errors in log". -->
 ```
 
 ### Attachments / save

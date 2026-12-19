@@ -6,13 +6,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use psiv_native_verify::certification::{HEAVY_LOCK_HELD_ENV, ORACLE_HOST_ENV};
+use psiv_native_verify::certification::{BEVY_HOST_ENV, HEAVY_LOCK_HELD_ENV, ORACLE_HOST_ENV};
 use psiv_oracle::host_binary::{DEFAULT_BINARY_REL, NO_REBUILD_ENV, source_fingerprint};
 use serde_json::Value;
 
-use crate::cli::{
-    BIN, setup_checkout_with_version, setup_fake_gate, setup_fake_godot, write_executable,
-};
+use crate::cli::{BIN, setup_checkout, setup_fake_bevy_host, write_executable};
 
 #[path = "../support/oracle_tools.rs"]
 mod oracle_tools;
@@ -124,9 +122,19 @@ EOF\n\
     write_executable(&trap_bin.join("gcc"), &body);
 }
 
+fn fake_gate(dir: &Path, slots: usize, log: &Path, lock: &Path) -> PathBuf {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = slots;
+        crate::replay::recording_gate(dir, log, lock)
+    }
+    #[cfg(not(target_os = "linux"))]
+    return crate::cli::setup_fake_gate(dir, slots, log, lock);
+}
+
 #[test]
 fn certify_default_auto_path_ensures_lazily_and_reuses_verified_host_without_python_or_cargo() {
-    let checkout = setup_checkout_with_version("certify-oracle-auto-reuse");
+    let checkout = setup_checkout("certify-oracle-auto-reuse");
     let host_dir = populate_synthetic_host_sources(&checkout.source);
     let expected_fp = source_fingerprint(&host_dir).expect("source fingerprint");
 
@@ -140,12 +148,8 @@ fn certify_default_auto_path_ensures_lazily_and_reuses_verified_host_without_pyt
     let cc_log = checkout.dir.join("cc.log");
     install_fake_gcc(&trap_bin, &cc_log, &dump_log, 1);
 
-    let fake_gate = setup_fake_gate(&checkout.dir, 2, &gate_log, &lock_file);
-    let fake_godot = setup_fake_godot(
-        &checkout.dir,
-        "fake-godot",
-        "4.7.1.stable.official.synthetic",
-    );
+    let fake_gate = fake_gate(&checkout.dir, 2, &gate_log, &lock_file);
+    let fake_host = setup_fake_bevy_host(&checkout.dir, "fake-bevy-host");
     install_synthetic_host_binary(
         &checkout.source,
         expected_fp.as_str(),
@@ -157,15 +161,11 @@ fn certify_default_auto_path_ensures_lazily_and_reuses_verified_host_without_pyt
     let output = Command::new(BIN)
         .args([
             "certify",
-            "--backend",
-            "godot",
             "--no-build",
             "--quiet",
             "--only",
             "meeting-rika",
             "anger-tower-barrier",
-            "--display",
-            ":71,:72",
             "--root",
             checkout.source.to_str().unwrap(),
             "--receipt-dir",
@@ -174,7 +174,9 @@ fn certify_default_auto_path_ensures_lazily_and_reuses_verified_host_without_pyt
             fake_gate.to_str().unwrap(),
         ])
         .env("PATH", guarded_path(&trap_bin))
-        .env("PSIV_GODOT", &fake_godot)
+        .env("PSIV_HEAVY_LOCK", &lock_file)
+        .env("PSIV_GODOT_SLOTS", "2")
+        .env(BEVY_HOST_ENV, &fake_host)
         .env_remove(ORACLE_HOST_ENV)
         .env_remove(NO_REBUILD_ENV)
         .env_remove(HEAVY_LOCK_HELD_ENV)
@@ -227,7 +229,7 @@ fn certify_default_auto_path_ensures_lazily_and_reuses_verified_host_without_pyt
 
 #[test]
 fn certify_default_auto_path_rebuilds_missing_host_without_python_or_cargo() {
-    let checkout = setup_checkout_with_version("certify-oracle-rebuild");
+    let checkout = setup_checkout("certify-oracle-rebuild");
     let host_dir = populate_synthetic_host_sources(&checkout.source);
     let expected_fp = source_fingerprint(&host_dir).expect("source fingerprint");
 
@@ -240,24 +242,16 @@ fn certify_default_auto_path_rebuilds_missing_host_without_python_or_cargo() {
     let (trap_bin, trap_log) = install_forbidden_tool_traps(&checkout.dir);
     install_fake_gcc(&trap_bin, &cc_log, &dump_log, 0);
 
-    let fake_gate = setup_fake_gate(&checkout.dir, 1, &gate_log, &lock_file);
-    let fake_godot = setup_fake_godot(
-        &checkout.dir,
-        "fake-godot",
-        "4.7.1.stable.official.synthetic",
-    );
+    let fake_gate = fake_gate(&checkout.dir, 1, &gate_log, &lock_file);
+    let fake_host = setup_fake_bevy_host(&checkout.dir, "fake-bevy-host");
 
     let output = Command::new(BIN)
         .args([
             "certify",
-            "--backend",
-            "godot",
             "--no-build",
             "--quiet",
             "--only",
             "meeting-rika",
-            "--display",
-            ":73",
             "--root",
             checkout.source.to_str().unwrap(),
             "--receipt-dir",
@@ -266,7 +260,9 @@ fn certify_default_auto_path_rebuilds_missing_host_without_python_or_cargo() {
             fake_gate.to_str().unwrap(),
         ])
         .env("PATH", guarded_path(&trap_bin))
-        .env("PSIV_GODOT", &fake_godot)
+        .env("PSIV_HEAVY_LOCK", &lock_file)
+        .env("PSIV_GODOT_SLOTS", "2")
+        .env(BEVY_HOST_ENV, &fake_host)
         .env_remove(ORACLE_HOST_ENV)
         .env_remove(NO_REBUILD_ENV)
         .env_remove(HEAVY_LOCK_HELD_ENV)
@@ -296,7 +292,7 @@ fn certify_default_auto_path_rebuilds_missing_host_without_python_or_cargo() {
 
 #[test]
 fn certify_no_regen_and_present_frame_never_touch_psiv_oracle() {
-    let checkout = setup_checkout_with_version("certify-oracle-lazy");
+    let checkout = setup_checkout("certify-oracle-lazy");
     let gate_log = checkout.dir.join("gate.log");
     let lock_file = checkout.dir.join("heavy.lock");
     let (trap_bin, trap_log) = install_forbidden_tool_traps(&checkout.dir);
@@ -304,12 +300,8 @@ fn certify_no_regen_and_present_frame_never_touch_psiv_oracle() {
     let dump_log = checkout.dir.join("host-dumps.log");
     install_fake_gcc(&trap_bin, &cc_log, &dump_log, 1);
 
-    let fake_gate = setup_fake_gate(&checkout.dir, 1, &gate_log, &lock_file);
-    let fake_godot = setup_fake_godot(
-        &checkout.dir,
-        "fake-godot",
-        "4.7.1.stable.official.synthetic",
-    );
+    let fake_gate = fake_gate(&checkout.dir, 1, &gate_log, &lock_file);
+    let fake_host = setup_fake_bevy_host(&checkout.dir, "fake-bevy-host");
 
     // 1. --no-oracle-regen with missing oracle/host and missing frame refuses regen
     // without touching psiv-oracle.
@@ -317,15 +309,11 @@ fn certify_no_regen_and_present_frame_never_touch_psiv_oracle() {
     let no_regen_out = Command::new(BIN)
         .args([
             "certify",
-            "--backend",
-            "godot",
             "--no-build",
             "--no-oracle-regen",
             "--quiet",
             "--only",
             "meeting-rika",
-            "--display",
-            ":74",
             "--root",
             checkout.source.to_str().unwrap(),
             "--receipt-dir",
@@ -334,7 +322,9 @@ fn certify_no_regen_and_present_frame_never_touch_psiv_oracle() {
             fake_gate.to_str().unwrap(),
         ])
         .env("PATH", guarded_path(&trap_bin))
-        .env("PSIV_GODOT", &fake_godot)
+        .env("PSIV_HEAVY_LOCK", &lock_file)
+        .env("PSIV_GODOT_SLOTS", "2")
+        .env(BEVY_HOST_ENV, &fake_host)
         .env_remove(ORACLE_HOST_ENV)
         .env_remove(NO_REBUILD_ENV)
         .env_remove(HEAVY_LOCK_HELD_ENV)
@@ -361,14 +351,10 @@ fn certify_no_regen_and_present_frame_never_touch_psiv_oracle() {
     let present_out = Command::new(BIN)
         .args([
             "certify",
-            "--backend",
-            "godot",
             "--no-build",
             "--quiet",
             "--only",
             "meeting-rika",
-            "--display",
-            ":75",
             "--root",
             checkout.source.to_str().unwrap(),
             "--receipt-dir",
@@ -377,7 +363,9 @@ fn certify_no_regen_and_present_frame_never_touch_psiv_oracle() {
             fake_gate.to_str().unwrap(),
         ])
         .env("PATH", guarded_path(&trap_bin))
-        .env("PSIV_GODOT", &fake_godot)
+        .env("PSIV_HEAVY_LOCK", &lock_file)
+        .env("PSIV_GODOT_SLOTS", "2")
+        .env(BEVY_HOST_ENV, &fake_host)
         .env_remove(ORACLE_HOST_ENV)
         .env_remove(NO_REBUILD_ENV)
         .env_remove(HEAVY_LOCK_HELD_ENV)
@@ -399,32 +387,24 @@ fn certify_no_regen_and_present_frame_never_touch_psiv_oracle() {
 
 #[test]
 fn certify_deliberate_failing_controls_and_explicit_override_precedence() {
-    let checkout = setup_checkout_with_version("certify-oracle-controls");
+    let checkout = setup_checkout("certify-oracle-controls");
     let gate_log = checkout.dir.join("gate.log");
     let lock_file = checkout.dir.join("heavy.lock");
     let (trap_bin, trap_log) = install_forbidden_tool_traps(&checkout.dir);
     let cc_log = checkout.dir.join("cc.log");
     let dump_log = checkout.dir.join("host-dumps.log");
-    let fake_gate = setup_fake_gate(&checkout.dir, 1, &gate_log, &lock_file);
-    let fake_godot = setup_fake_godot(
-        &checkout.dir,
-        "fake-godot",
-        "4.7.1.stable.official.synthetic",
-    );
+    let fake_gate = fake_gate(&checkout.dir, 1, &gate_log, &lock_file);
+    let fake_host = setup_fake_bevy_host(&checkout.dir, "fake-bevy-host");
 
     // Control 1: Missing oracle/host directory fails cleanly without invoking Python/Cargo.
     let receipt_no_host_dir = checkout.dir.join("receipt-no-host-dir");
     let out_missing = Command::new(BIN)
         .args([
             "certify",
-            "--backend",
-            "godot",
             "--no-build",
             "--quiet",
             "--only",
             "meeting-rika",
-            "--display",
-            ":76",
             "--root",
             checkout.source.to_str().unwrap(),
             "--receipt-dir",
@@ -433,7 +413,9 @@ fn certify_deliberate_failing_controls_and_explicit_override_precedence() {
             fake_gate.to_str().unwrap(),
         ])
         .env("PATH", guarded_path(&trap_bin))
-        .env("PSIV_GODOT", &fake_godot)
+        .env("PSIV_HEAVY_LOCK", &lock_file)
+        .env("PSIV_GODOT_SLOTS", "2")
+        .env(BEVY_HOST_ENV, &fake_host)
         .env_remove(ORACLE_HOST_ENV)
         .env_remove(NO_REBUILD_ENV)
         .env_remove(HEAVY_LOCK_HELD_ENV)
@@ -475,16 +457,12 @@ fn certify_deliberate_failing_controls_and_explicit_override_precedence() {
     let out_override = Command::new(BIN)
         .args([
             "certify",
-            "--backend",
-            "godot",
             "--no-build",
             "--quiet",
             "--only",
             "meeting-rika",
             "--oracle-host",
             override_host.to_str().unwrap(),
-            "--display",
-            ":77",
             "--root",
             checkout.source.to_str().unwrap(),
             "--receipt-dir",
@@ -493,7 +471,9 @@ fn certify_deliberate_failing_controls_and_explicit_override_precedence() {
             fake_gate.to_str().unwrap(),
         ])
         .env("PATH", guarded_path(&trap_bin))
-        .env("PSIV_GODOT", &fake_godot)
+        .env("PSIV_HEAVY_LOCK", &lock_file)
+        .env("PSIV_GODOT_SLOTS", "2")
+        .env(BEVY_HOST_ENV, &fake_host)
         .env(NO_REBUILD_ENV, "1")
         .env_remove(ORACLE_HOST_ENV)
         .env_remove(HEAVY_LOCK_HELD_ENV)
@@ -519,14 +499,10 @@ fn certify_deliberate_failing_controls_and_explicit_override_precedence() {
     let out_refused = Command::new(BIN)
         .args([
             "certify",
-            "--backend",
-            "godot",
             "--no-build",
             "--quiet",
             "--only",
             "meeting-rika",
-            "--display",
-            ":78",
             "--root",
             checkout.source.to_str().unwrap(),
             "--receipt-dir",
@@ -535,7 +511,9 @@ fn certify_deliberate_failing_controls_and_explicit_override_precedence() {
             fake_gate.to_str().unwrap(),
         ])
         .env("PATH", guarded_path(&trap_bin))
-        .env("PSIV_GODOT", &fake_godot)
+        .env("PSIV_HEAVY_LOCK", &lock_file)
+        .env("PSIV_GODOT_SLOTS", "2")
+        .env(BEVY_HOST_ENV, &fake_host)
         .env(NO_REBUILD_ENV, "1")
         .env_remove(ORACLE_HOST_ENV)
         .env_remove(HEAVY_LOCK_HELD_ENV)
@@ -565,14 +543,10 @@ fn certify_deliberate_failing_controls_and_explicit_override_precedence() {
     let out_compile_fail = Command::new(BIN)
         .args([
             "certify",
-            "--backend",
-            "godot",
             "--no-build",
             "--quiet",
             "--only",
             "meeting-rika",
-            "--display",
-            ":79",
             "--root",
             checkout.source.to_str().unwrap(),
             "--receipt-dir",
@@ -581,7 +555,9 @@ fn certify_deliberate_failing_controls_and_explicit_override_precedence() {
             fake_gate.to_str().unwrap(),
         ])
         .env("PATH", guarded_path(&trap_bin))
-        .env("PSIV_GODOT", &fake_godot)
+        .env("PSIV_HEAVY_LOCK", &lock_file)
+        .env("PSIV_GODOT_SLOTS", "2")
+        .env(BEVY_HOST_ENV, &fake_host)
         .env_remove(NO_REBUILD_ENV)
         .env_remove(ORACLE_HOST_ENV)
         .env_remove(HEAVY_LOCK_HELD_ENV)

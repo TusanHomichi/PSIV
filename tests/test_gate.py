@@ -631,8 +631,7 @@ with open(gate, "r") as lock:
                         self.assertIs(caught.exception, expected)
 
     def test_a_loaded_extension_does_not_refuse_the_gate(self):
-        """Run roots made the old refusal protect nothing (tools/godot.py):
-        a process mapping the checkout's library, the editor's case, leaves the
+        """A process mapping a shared library beside the checkout leaves the
         gate free to run and rebuild it."""
         extension = self.root / "rust" / "target" / "debug" / "libpsiv_godot.so"
         extension.parent.mkdir(parents=True)

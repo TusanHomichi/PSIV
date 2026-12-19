@@ -17,9 +17,10 @@ fn cli_help_and_parser_never_invoke_cargo_or_tools() {
     let RouteAction::Run(args) = parsed else {
         panic!("expected Run action");
     };
-    assert_eq!(args.backend, psiv_native_verify::tape::TapeBackend::Godot);
+    assert_eq!(args.bevy_host, None);
     assert_eq!(args.timeout, DEFAULT_ROUTE_TIMEOUT_SECS);
     assert!(!args.continue_probes);
+    assert!(!args.no_build);
 
     let root_help = Command::new(BIN).arg("--help").output().expect("root help");
     assert!(root_help.status.success());
@@ -38,7 +39,6 @@ fn cli_help_and_parser_never_invoke_cargo_or_tools() {
     let help = Command::new(BIN)
         .args(["route", "--help"])
         .env("PATH", scratch.path())
-        .env_remove("PSIV_GODOT")
         .env_remove("PSIV_GATE_BINARY")
         .output()
         .expect("route --help");
@@ -50,7 +50,8 @@ fn cli_help_and_parser_never_invoke_cargo_or_tools() {
     let stdout = String::from_utf8_lossy(&help.stdout);
     assert!(stdout.contains("--run-dir"));
     assert!(stdout.contains("--continue-probes"));
-    assert!(stdout.contains("--rss-bound-mb"));
+    assert!(stdout.contains("--bevy-host"));
+    assert!(stdout.contains("--no-build"));
 }
 
 #[test]
@@ -65,15 +66,14 @@ fn route_prefix_and_replay_controls_reach_the_parser() {
         "1",
         "--observations",
         "observations.json",
-        "--rss-every",
-        "60",
+        "--no-build",
     ];
     let RouteAction::Run(parsed) = parse_route_args(&args.map(String::from)).unwrap() else {
         panic!("expected route action")
     };
     assert_eq!(parsed.until_chapter.as_deref(), Some("academy"));
     assert_eq!(parsed.drop_pad_at, Some(1));
-    assert_eq!(parsed.rss_every, Some(60));
+    assert!(parsed.no_build);
     assert_eq!(
         parsed.observations.unwrap(),
         std::path::Path::new("observations.json")
@@ -82,35 +82,28 @@ fn route_prefix_and_replay_controls_reach_the_parser() {
 
 #[test]
 fn zero_frame_probes_reject_controls_that_would_go_unused() {
-    for option in [
+    let args = [
+        "--run-dir",
+        "saved",
+        "--out",
+        "fresh",
+        "--continue-probes",
         "--drop-pad-at=1",
-        "--rss-every=1",
-        "--rss-warmup-frames=10",
-        "--rss-bound-mb=8",
-    ] {
-        let args = [
-            "--run-dir",
-            "saved",
-            "--out",
-            "fresh",
-            "--continue-probes",
-            option,
-        ];
-        let RouteAction::Run(parsed) = parse_route_args(&args.map(String::from)).unwrap() else {
-            panic!("expected route action")
-        };
-        assert!(
-            parsed
-                .validate_options()
-                .unwrap_err()
-                .contains("--continue-probes")
-        );
-    }
+    ];
+    let RouteAction::Run(parsed) = parse_route_args(&args.map(String::from)).unwrap() else {
+        panic!("expected route action")
+    };
+    assert!(
+        parsed
+            .validate_options()
+            .unwrap_err()
+            .contains("--continue-probes")
+    );
 }
 
 #[cfg(not(target_os = "linux"))]
 #[test]
-fn unsupported_hosts_refuse_before_launch_without_mapping_evidence() {
+fn unsupported_hosts_refuse_before_launch_without_process_supervision() {
     let scratch = psiv_testkit::scratch_dir("route-platform-refusal");
     let out = scratch.join("receipt");
     let result = Command::new(BIN)
@@ -119,7 +112,11 @@ fn unsupported_hosts_refuse_before_launch_without_mapping_evidence() {
         .output()
         .unwrap();
     assert_eq!(result.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&result.stderr).contains("/proc"));
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        stderr.contains("Linux process supervision"),
+        "unexpected stderr: {stderr}"
+    );
     assert!(!out.exists());
 }
 
@@ -150,7 +147,6 @@ fn help_spelling_in_an_option_value_stays_data_during_handoff() {
 
 #[test]
 fn cpu_route_arguments_survive_handoff_with_absolute_host_and_prefix() {
-    use psiv_native_verify::tape::TapeBackend;
     let argv = [
         "--backend",
         "bevy",
@@ -168,10 +164,10 @@ fn cpu_route_arguments_survive_handoff_with_absolute_host_and_prefix() {
     };
     let args = parsed.absolutize().unwrap();
     args.validate_options().unwrap();
-    let TapeBackend::Bevy { host } = &args.backend else {
-        panic!("missing Bevy host")
-    };
-    assert_eq!(host, &std::path::absolute("bin/host").unwrap());
+    assert_eq!(
+        args.bevy_host.as_deref(),
+        Some(std::path::absolute("bin/host").unwrap().as_path())
+    );
     let root = std::env::current_dir().unwrap();
     let internal = args.to_internal_route_args(&root);
     assert_eq!(internal[0], "route");
@@ -186,11 +182,13 @@ fn cpu_route_arguments_survive_handoff_with_absolute_host_and_prefix() {
     assert!(inner.internal_held_route);
     assert_eq!(inner.root.take(), Some(root));
     inner.internal_held_route = false;
-    assert_eq!(*inner, args);
+    let mut expected = args;
+    expected.no_build = true;
+    assert_eq!(*inner, expected);
 }
 
 #[test]
-fn backend_specific_arguments_refuse_ambiguous_routes() {
+fn retired_godot_backend_and_flags_are_refused() {
     let parse = |extra: &[&str]| {
         let argv = ["--run-dir", "in", "--out", "out"]
             .into_iter()
@@ -200,33 +198,16 @@ fn backend_specific_arguments_refuse_ambiguous_routes() {
         parse_route_args(&argv)
     };
     for extra in [
-        &["--bevy-host", "host"][..],
-        &["--backend=bevy"],
+        &["--backend=godot"][..],
         &["--backend", "fake"],
         &["--backend=bevy", "--bevy-host=a", "--bevy-host=b"],
-        &["--backend=godot", "--backend=bevy", "--bevy-host=a"],
+        &["--library", "libpsiv_godot.so"],
+        &["--xvfb-run-bin", "xvfb-run"],
+        &["--exit-leaks-bin", "exit-leaks"],
+        &["--rss-every", "60"],
+        &["--rss-warmup-frames", "10"],
+        &["--rss-bound-mb", "8"],
     ] {
         assert!(parse(extra).is_err(), "{extra:?}");
-    }
-    for option in [
-        "--library",
-        "--xvfb-run-bin",
-        "--exit-leaks-bin",
-        "--rss-every",
-        "--rss-warmup-frames",
-        "--rss-bound-mb",
-    ] {
-        let RouteAction::Run(args) =
-            parse(&["--backend=bevy", "--bevy-host=host", option, "2500"]).unwrap()
-        else {
-            panic!("worker skipped")
-        };
-        let message = args
-            .validate_options()
-            .expect_err("Godot option cannot reach CPU replay");
-        assert!(
-            message.contains(option) && message.contains("Godot"),
-            "{message}"
-        );
     }
 }

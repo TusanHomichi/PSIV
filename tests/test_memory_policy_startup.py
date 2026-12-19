@@ -182,11 +182,11 @@ class StartupTests(unittest.TestCase):
             foreign_tools.mkdir()
             (foreign_tools / "__init__.py").write_text(
                 'raise AssertionError("imported tools from the caller checkout")\n')
-            for name in ("godot", "verify_native_tape", "verify_native_route",
+            for name in ("verify_native_tape", "verify_native_route",
                          "verify_native_flash_attack"):
                 with self.subTest(name=name):
                     launcher = native_verifier.ROOT / f"tools/{name}.py"
-                    args = ["run", "--help"] if name == "godot" else ["--help"]
+                    args = ["--help"]
                     result = subprocess.run(
                         [sys.executable, str(launcher), *args],
                         cwd=foreign, env=dict(os.environ, PYTHONPATH=temp),

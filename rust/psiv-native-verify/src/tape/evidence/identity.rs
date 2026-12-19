@@ -79,9 +79,9 @@ pub struct PackFingerprint {
 }
 
 /// Streaming SHA-256 hex digest of a regular file, reusing
-/// [`crate::run_root::sha256_file`].
+/// [`crate::scan::sha256_file`].
 pub fn sha256_file(path: &Path) -> Result<String, EvidenceError> {
-    crate::run_root::sha256_file(path).map_err(EvidenceError::from)
+    crate::scan::sha256_file(path).map_err(EvidenceError::new)
 }
 
 /// SHA-256 hex digest of an optional regular artifact file: returns `Ok(None)`
@@ -108,9 +108,7 @@ impl crate::scan::Scan<'_> {
                         path.display()
                     )));
                 }
-                self.sha256_file(path)
-                    .map(Some)
-                    .map_err(EvidenceError::from)
+                self.sha256_file(path).map(Some).map_err(EvidenceError::new)
             }
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
             Err(error) => Err(EvidenceError::new(format!(
@@ -134,7 +132,7 @@ impl crate::scan::Scan<'_> {
             EvidenceError::new(format!("cannot resolve {}: {error}", path.display()))
         })?;
         let canonical_utf8 = path_to_utf8(&canonical)?.to_owned();
-        let file = crate::run_root::open_input(&canonical).map_err(|error| {
+        let file = crate::scan::open_input(&canonical).map_err(|error| {
             EvidenceError::new(format!("cannot open {}: {error}", canonical.display()))
         })?;
         let meta = file.metadata().map_err(|error| {
@@ -220,7 +218,7 @@ impl crate::scan::Scan<'_> {
                 canonical.display()
             )));
         }
-        self.sha256_file(&manifest).map_err(EvidenceError::from)
+        self.sha256_file(&manifest).map_err(EvidenceError::new)
     }
 }
 
@@ -338,7 +336,7 @@ fn collect_pack_entries(
                 ))
             })?;
             let rel_utf8 = path_to_utf8(rel)?.replace('\\', "/");
-            let digest = scan.sha256_file(&child)?;
+            let digest = scan.sha256_file(&child).map_err(EvidenceError::new)?;
             out.insert(rel_utf8, digest);
         } else {
             return Err(EvidenceError::new(format!(

@@ -7,7 +7,7 @@ STATE screen's SAVE row and slot chooser. Every slot operation — the title's
 slot list, CONTINUE, ERASE DATA and the camp's SAVE — runs inside the session
 through one `SaveStore` (`rust/psiv-runtime/src/session/saves.rs`), which the
 shell constructs with the directory its policy resolved
-(`rust/psiv-shell/src/save_dir.rs`, bridged via `rust/psiv-godot/src/save_dir.rs`, `PSIV_SAVE_DIR`).
+(`rust/psiv-shell/src/save_dir.rs`, `PSIV_SAVE_DIR`).
 
 ## Evidence and menu flow
 

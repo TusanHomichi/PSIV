@@ -5,8 +5,7 @@ use psiv_core::StepFrames;
 use psiv_data::{BattleFiles, GameData, PackOverlay};
 use psiv_runtime::{Session, camp_fixture};
 
-/// The shell opens the camp at tick 30 (`debug_hooks_tick`,
-/// `psiv-godot/src/debug.rs`).
+/// The shell opens the camp at tick 30.
 pub const CAMP_TICK: u32 = 30;
 /// The pair's clone tick.
 pub const SHOT_TICK: u32 = 60;

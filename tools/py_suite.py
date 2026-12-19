@@ -89,7 +89,6 @@ SCHEDULE_SECONDS = {
     "test_gate_lanes": 8.4,
     "test_oracle_battle_fixture_reload": 7.7,
     "test_gate": 7.3,
-    "test_run_root": 6.0,
     "test_pr_gate_scope": 5.9,
 }
 

@@ -12,11 +12,9 @@ use psiv_native_verify::certification::{
     BEVY_HOST_ENV, CaptureBackendKind, GATE_BINARY_ENV, HEAVY_LOCK_CLASS_ENV, HEAVY_LOCK_HELD_ENV,
     HEAVY_LOCK_SLOTS_ENV,
 };
-use psiv_native_verify::flash_attack::{
-    DRIVER_RELATIVE_PATH, FlashAttackAction, parse_flash_attack_args,
-};
-use psiv_native_verify::run_root::sha256_file;
+use psiv_native_verify::flash_attack::{FlashAttackAction, parse_flash_attack_args};
 use psiv_native_verify::sha256;
+use psiv_native_verify::tape::evidence::sha256_file;
 use psiv_pack::png::encode_rgb;
 use serde_json::{Value, json};
 
@@ -302,16 +300,25 @@ fn bevy_backend_cli_validation_enforces_flag_contracts() {
         Some(Path::new("/tmp/psiv-bevy-preview"))
     );
 
-    let missing_backend = parse_flash_attack_args(&[
+    // Default backend is Bevy; --bevy-host works without --backend bevy.
+    let parsed_default = parse_flash_attack_args(&[
         "--bevy-host".to_owned(),
         "/tmp/psiv-bevy-preview".to_owned(),
     ])
-    .expect_err("refuse --bevy-host on godot");
-    assert!(missing_backend.contains("--bevy-host requires --backend bevy"));
+    .expect("default backend is Bevy");
+    let FlashAttackAction::Run(default_args) = parsed_default else {
+        panic!("expected Run action");
+    };
+    assert_eq!(default_args.backend, CaptureBackendKind::Bevy);
+    assert_eq!(
+        default_args.bevy_host.as_deref(),
+        Some(Path::new("/tmp/psiv-bevy-preview"))
+    );
 
     for bad in [
         vec!["--backend", "bevy", "--cargo-bin", "/bin/true"],
         vec!["--backend", "bevy", "--exit-leaks-bin", "/bin/true"],
+        vec!["--backend", "godot"],
         vec!["--backend", "unknown"],
         vec!["--backend", "bevy", "--backend", "godot"],
         vec!["--backend", "bevy", "--case", "receipt.json=12"],
@@ -327,15 +334,15 @@ fn bevy_backend_cli_validation_enforces_flag_contracts() {
         .expect("flash-attack --help");
     assert!(help.status.success());
     let help_stdout = String::from_utf8_lossy(&help.stdout);
-    assert!(help_stdout.contains("--backend NAME"), "{help_stdout}");
     assert!(help_stdout.contains("--bevy-host PATH"), "{help_stdout}");
 
     let fixture = FlashAttackFixture::new("flash-bevy-cli-preflight");
     let mut bare = bevy_base_command(&fixture);
+    bare.arg("--no-build");
     let out = bare.output().expect("missing bevy host");
     assert_eq!(out.status.code(), Some(2));
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("requires --bevy-host"),
+        String::from_utf8_lossy(&out.stderr).contains("--bevy-host"),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -347,10 +354,6 @@ fn bevy_backend_healthy_run_strips_host_env_ignores_godot_and_records_provenance
     let fixture = FlashAttackFixture::new("flash-bevy-healthy");
     let scratch = canonical_dir(&fixture.checkout.dir);
     let fake_host = write_fake_bevy_host(&scratch.join("bin/fake-bevy"));
-
-    // Remove Godot-only artifacts to prove --backend bevy never touches Godot or its driver.
-    fs::remove_file(fixture.checkout.source.join(DRIVER_RELATIVE_PATH))
-        .expect("remove native_flash_attack.gd");
 
     let trace_dir = scratch.join("bevy-traces");
     let receipt_dir = scratch.join("bevy-receipt");
@@ -373,7 +376,6 @@ fn bevy_backend_healthy_run_strips_host_env_ignores_godot_and_records_provenance
         "stdout:\n{stdout}\nstderr:\n{stderr}"
     );
     assert!(stdout.contains("flash attack: 2/2 cases pass"), "{stdout}");
-    assert!(!fixture.cargo_log.exists());
 
     for form in ["0x012", "0x013"] {
         let trace: Value = serde_json::from_str(

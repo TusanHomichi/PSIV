@@ -2,51 +2,21 @@
 
 [Build, run and verify](../DEVELOPMENT.md) · [Documentation index](../README.md)
 
-Detailed environment, Godot version bump, local-input preparation, Steam Deck,
-and release-packaging notes for [DEVELOPMENT.md](../DEVELOPMENT.md).
+Detailed environment, local-input preparation, Steam Deck, and
+release-packaging notes for [DEVELOPMENT.md](../DEVELOPMENT.md).
 
-## Nix development shell and Godot upgrades
+## Nix development shell
 
 On an x86-64 Nix host with flakes enabled, `nix develop` (or direnv reading
 `.envrc`) enters a shell with Python (Pillow, NumPy, and ruff), the Rust
 toolchain [`rust-toolchain.toml`](../../rust-toolchain.toml) pins, shellcheck,
-Xvfb with Mesa's software rasterizer, and the official Godot build that
-[`.godot-version`](../../.godot-version) pins, exported as `PSIV_GODOT`. That
-Godot is set up for headless and Xvfb runs (the checks' paths); for interactive
-play on a desktop GPU, set `PSIV_GODOT` to the host's own Godot.
-
-[`tools/godot-downloads.json`](../../tools/godot-downloads.json) holds the
-pinned release's downloads and Godot's published SHA-512 sums for them: the
-editor zip the shell runs and the export templates a release build uses.
-Renovate opens a PR when Godot releases, held until the checks
-[#133](https://github.com/TusanHomichi/PSIV/issues/133) sets for a bump pass on
-it ([`renovate.json`](../../renovate.json)); a bump of `.godot-version` also
-runs `python3 tools/godot.py pin`, which writes the new version's downloads
-there (`psiv-check docs` fails until it has:
-[`godot_pins.rs`](../../rust/psiv-check/src/godot_pins.rs)). The shell's Python links stock
+Xvfb with Mesa's software rasterizer, and the Bevy Linux build/runtime libraries
+with Mesa's Lavapipe Vulkan ICD. The shell's Python links stock
 zlib, whose PNG bytes differ from zlib-ng's for the same pixels. That changes
 no digest: every hash that names an image, in the tests and in the pack's
 `png_sha256` fields, is `image_sha256` from
 [`rust/psiv-pack/src/png.rs`](../../rust/psiv-pack/src/png.rs), taken over what
 the file decodes to.
-
-Godot patch releases are taken when they land. A bump changes `.godot-version`
-and runs `python3 tools/godot.py pin`. The Rust command uses `curl` to fetch
-the release's `SHA512-SUMS.txt`. Pass `--sums-file FILE` to check a local
-copy instead. A new minor version also moves gdext's
-`api-4-N` feature in [`rust/psiv-godot/Cargo.toml`](../../rust/psiv-godot/Cargo.toml)
-and `compatibility_minimum` in [`godot/psiv.gdextension`](../../godot/psiv.gdextension)
-to it. The bump is proven by the checks
-[#133](https://github.com/TusanHomichi/PSIV/issues/133) set: certify at
-0.000000, the whole-route native replay with the memory bracket
-(`tools/verify_native_route.py --rss-every ...`,
-[native tape replay](../campaign/CAMPAIGN_RUNNER.md#native-tape-replay)), the
-full gate, and an audio capture byte-identical between the old and the new
-engine: Godot's Movie Maker records the debug battle under Xvfb from a run root
-with `PSIV_SAVE_DIR` set to a fresh directory,
-`PSIV_DEBUG_BATTLE=0x88 python3 tools/godot.py run -- --rendering-driver opengl3 --fixed-fps 60 --write-movie OUT/f.png --quit-after 900`,
-once per engine with that engine's build of the extension, and the two `f.wav`
-files are compared by hash.
 
 ## Local pack and oracle inputs
 

@@ -67,10 +67,8 @@ fn identity_matches_current_build_input_contents() {
         "rust/psiv-native-verify/Cargo.toml",
         "rust/psiv-native-verify/build.rs",
         "rust/psiv-native-verify/build-inputs.txt",
-        "tools/certify_flags.json",
         "rust/psiv-compare/src/lib.rs",
         "rust/psiv-gate/src/supervise.rs",
-        "rust/psiv-exit-leaks/src/lib.rs",
         "rust/psiv-oracle/src/host_binary/launch.rs",
     ] {
         assert!(inputs.contains_key(name), "missing {name}");

@@ -7,26 +7,20 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-#[cfg(target_os = "linux")]
-use psiv_native_verify::certification::build_xvfb_config_with_trampoline;
-use psiv_native_verify::certification::{
-    CertifyFlags, DisplayMode, ORACLE_HOST_ENV, collect_git_provenance,
-};
+use psiv_native_verify::certification::{BEVY_HOST_ENV, ORACLE_HOST_ENV, collect_git_provenance};
 use psiv_native_verify::ending::{EndingError, EndingRunConfig, EndingScene, run_ending_with_plan};
 use psiv_oracle::host_binary::{DEFAULT_BINARY_REL, NO_REBUILD_ENV, source_fingerprint};
 use serde_json::json;
 
-use crate::pipeline_and_controls::{
-    FakeGodotOpts, resolve_fake_godot, setup_fake_ending_godot, write_oracle_and_capture_fixtures,
+use crate::bevy::{
+    FakeBevyHostOpts, build_bevy_receipt, canonical_dir, scene_bevy_captures, scene_pairs,
+    scene_plan, setup_fake_bevy_host, valid_adapter,
 };
 #[cfg(target_os = "linux")]
 use crate::signal_helpers::assert_lock_released;
-#[cfg(target_os = "linux")]
-use crate::{BIN, setup_fake_xvfb_simple};
 use crate::{
-    EndingFixture, sh_single_quote, synthetic_credits_captures, synthetic_credits_pairs,
-    synthetic_credits_plan, synthetic_staff_captures, synthetic_staff_pairs, synthetic_staff_plan,
-    write_executable,
+    EndingFixture, sh_single_quote, synthetic_staff_pairs, synthetic_staff_plan, write_executable,
+    write_oracle_and_capture_fixtures,
 };
 
 #[path = "../support/oracle_tools.rs"]
@@ -148,80 +142,50 @@ fn ending_default_path_uses_psiv_oracle_fresh_and_rebuilds_without_python_or_car
     for (scene, rebuild) in [(EndingScene::Staff, false), (EndingScene::Credits, true)] {
         let mode = if rebuild { "rebuild" } else { "fresh" };
         let fixture = EndingFixture::new(&format!("ending-oracle-{}-{mode}", scene.as_str()));
-        let host_dir = populate_synthetic_host_sources(&fixture.checkout.source);
+        let scratch = canonical_dir(&fixture.checkout.dir);
+        let repo_root = canonical_dir(&fixture.checkout.source);
+        let host_dir = populate_synthetic_host_sources(&repo_root);
         let expected_fp = source_fingerprint(&host_dir).expect("source fingerprint");
 
-        let pairs = match scene {
-            EndingScene::Staff => synthetic_staff_pairs(),
-            EndingScene::Credits => synthetic_credits_pairs(),
-        };
-        let plan = match scene {
-            EndingScene::Staff => synthetic_staff_plan(&pairs),
-            EndingScene::Credits => synthetic_credits_plan(&pairs),
-        };
-        let captures = match scene {
-            EndingScene::Staff => synthetic_staff_captures(&pairs),
-            EndingScene::Credits => synthetic_credits_captures(&pairs),
-        };
-        let png_fixtures = write_oracle_and_capture_fixtures(&fixture.checkout.dir, &pairs);
-        let (trap_bin, trap_log) = install_forbidden_tool_traps(&fixture.checkout.dir);
-        let cc_log = fixture.checkout.dir.join("cc.log");
-        let oracle_args_log = fixture.checkout.dir.join("oracle-args.log");
+        let pairs = scene_pairs(scene);
+        let plan = scene_plan(scene, &pairs);
+        let captures = scene_bevy_captures(scene, &pairs);
+        let png_fixtures = write_oracle_and_capture_fixtures(&scratch, &pairs);
+        let (trap_bin, trap_log) = install_forbidden_tool_traps(&scratch);
+        let cc_log = scratch.join("cc.log");
+        let oracle_args_log = scratch.join("oracle-args.log");
 
         if rebuild {
             install_fake_gcc_copying(&trap_bin, &cc_log, &png_fixtures, &oracle_args_log, 0);
         } else {
             install_fake_gcc_copying(&trap_bin, &cc_log, &png_fixtures, &oracle_args_log, 1);
             install_fresh_copying_host(
-                &fixture.checkout.source,
+                &repo_root,
                 expected_fp.as_str(),
                 &png_fixtures,
                 &oracle_args_log,
             );
         }
 
-        let fake_godot = setup_fake_ending_godot(
-            &fixture.checkout.dir,
-            "fake-godot",
-            &FakeGodotOpts {
-                fixtures: &png_fixtures,
-                captures_json: &captures,
-                output_env: scene.output_env(),
-                argv_log: None,
-                env_log: None,
-                driver_copy: None,
-                extra_body: "",
-                exit_code: 0,
-            },
+        let receipt_dir = scratch.join("receipt");
+        let bevy_receipt = build_bevy_receipt(&receipt_dir, &pairs, &captures, valid_adapter());
+        let fake_host = setup_fake_bevy_host(
+            &scratch,
+            "fake-bevy-host",
+            &FakeBevyHostOpts::new(&png_fixtures)
+                .with_captures(&captures)
+                .with_bevy_receipt(&bevy_receipt),
         );
-        let godot = resolve_fake_godot(&fixture.checkout.source, &fake_godot);
-        let flags = CertifyFlags::bundled().expect("bundled flags");
-        #[cfg(target_os = "linux")]
-        let display_mode = {
-            let fake_xvfb = setup_fake_xvfb_simple(&fixture.checkout.dir, 66, None);
-            DisplayMode::xvfb_with(build_xvfb_config_with_trampoline(
-                &flags,
-                &fake_xvfb,
-                Path::new(BIN),
-            ))
-        };
-        #[cfg(not(target_os = "linux"))]
-        let display_mode = DisplayMode::configured(":66");
 
         let mut inherited = BTreeMap::new();
         inherited.insert("PATH".to_owned(), guarded_path(&trap_bin));
 
         // No `.with_oracle_host(...)` override: exercises direct psiv-oracle API.
-        let config = EndingRunConfig::new(&fixture.checkout.source, godot)
+        let config = EndingRunConfig::for_bevy(&repo_root, &fake_host)
             .expect("config")
-            .with_flags(flags)
-            .with_display(display_mode)
             .with_inherited_env(inherited);
-        #[cfg(target_os = "linux")]
-        let config = config.with_pdeathsig_self_exe(BIN);
 
-        let receipt_dir = fixture.checkout.dir.join("receipt");
-        let provenance = collect_git_provenance(&fixture.checkout.source);
+        let provenance = collect_git_provenance(&repo_root);
         let outcome = run_ending_with_plan(&plan, &receipt_dir, provenance, &config)
             .expect("ending default psiv-oracle path must pass");
 
@@ -233,7 +197,7 @@ fn ending_default_path_uses_psiv_oracle_fresh_and_rebuilds_without_python_or_car
                     .expect("read cc log")
                     .contains(&format!("-DPSIV_ORACLE_BUILD_ID=\"{expected_fp}\""))
             );
-            assert!(fixture.checkout.source.join(DEFAULT_BINARY_REL).is_file());
+            assert!(repo_root.join(DEFAULT_BINARY_REL).is_file());
         } else {
             assert!(
                 !cc_log.exists(),
@@ -265,14 +229,11 @@ fn ending_deliberate_failing_controls_and_cli_default_path_without_python_or_car
     let oracle_args_log = fixture.checkout.dir.join("oracle-args.log");
     let godot_called = fixture.checkout.dir.join("godot-called");
 
-    let godot_probe = fixture.checkout.dir.join("bin/godot-probe");
+    let host_probe = fixture.checkout.dir.join("bin/host-probe");
     write_executable(
-        &godot_probe,
+        &host_probe,
         &format!(
-            "#!/bin/sh\n\
-             if [ \"${{1:-}}\" = '--version' ]; then echo '4.7.1.stable.official'; exit 0; fi\n\
-             touch {}\n\
-             exit 0\n",
+            "#!/bin/sh\ntouch {}\nexit 0\n",
             sh_single_quote(&godot_called.to_string_lossy()),
         ),
     );
@@ -308,7 +269,7 @@ fn ending_deliberate_failing_controls_and_cli_default_path_without_python_or_car
     let mut cmd = fixture.base_command("staff");
     cmd.args(["--no-build", "--receipt-dir", receipt_cli.to_str().unwrap()])
         .env("PATH", guarded_path(&trap_bin))
-        .env("PSIV_GODOT", &godot_probe)
+        .env(BEVY_HOST_ENV, &host_probe)
         .env_remove(NO_REBUILD_ENV)
         .stdin(Stdio::null());
     let out = cmd.output().expect("run ending staff cli default path");
@@ -364,7 +325,7 @@ fn ending_deliberate_failing_controls_and_cli_default_path_without_python_or_car
             receipt_no_rebuild.to_str().unwrap(),
         ])
         .env("PATH", guarded_path(&trap_bin))
-        .env("PSIV_GODOT", &godot_probe)
+        .env(BEVY_HOST_ENV, &host_probe)
         .env(NO_REBUILD_ENV, "1")
         .stdin(Stdio::null());
     let out_refuse = cmd_refuse.output().expect("run ending no-rebuild refusal");
@@ -405,7 +366,7 @@ fn ending_deliberate_failing_controls_and_cli_default_path_without_python_or_car
             receipt_cc_fail.to_str().unwrap(),
         ])
         .env("PATH", guarded_path(&trap_bin))
-        .env("PSIV_GODOT", &godot_probe)
+        .env(BEVY_HOST_ENV, &host_probe)
         .env_remove(NO_REBUILD_ENV)
         .stdin(Stdio::null());
     let out_cc_fail = cmd_cc_fail.output().expect("run ending failing gcc");
@@ -428,12 +389,10 @@ fn ending_deliberate_failing_controls_and_cli_default_path_without_python_or_car
     fs::remove_dir_all(&host_dir).expect("remove oracle/host");
     let pairs = synthetic_staff_pairs();
     let plan = synthetic_staff_plan(&pairs);
-    let godot = resolve_fake_godot(&fixture.checkout.source, &godot_probe);
     let mut inherited = BTreeMap::new();
     inherited.insert("PATH".to_owned(), guarded_path(&trap_bin));
-    let config = EndingRunConfig::new(&fixture.checkout.source, godot)
+    let config = EndingRunConfig::for_bevy(&fixture.checkout.source, &host_probe)
         .expect("config")
-        .with_display(DisplayMode::configured(":88"))
         .with_inherited_env(inherited);
     let receipt_missing_dir = fixture.checkout.dir.join("receipt-missing-host-dir");
     let err = run_ending_with_plan(
@@ -472,7 +431,7 @@ fn ending_deliberate_failing_controls_and_cli_default_path_without_python_or_car
             receipt_override.to_str().unwrap(),
         ])
         .env("PATH", guarded_path(&trap_bin))
-        .env("PSIV_GODOT", &godot_probe)
+        .env(BEVY_HOST_ENV, &host_probe)
         .env(ORACLE_HOST_ENV, &override_host)
         .env(NO_REBUILD_ENV, "1")
         .stdin(Stdio::null());

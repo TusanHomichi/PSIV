@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 
-use crate::run_root::RUN_ROOT_PACK;
+use crate::scan::RUNTIME_PACK_NAME;
 
 use super::admission::{build_pdeathsig_command, require_executable_path};
 use super::display::spawn_retrying_etxtbsy;
@@ -54,8 +54,14 @@ pub const BEVY_TARGET_DIR_ENV: &str = "PSIV_BEVY_TARGET_DIR";
 /// Cargo target directory override shared with the portable workspace.
 pub const CARGO_TARGET_DIR_ENV: &str = "CARGO_TARGET_DIR";
 
-/// Binary name of the headless Bevy certification capture host.
+/// Binary name of the headless Bevy certification/ending capture host.
 pub const BEVY_CAPTURE_BINARY: &str = "psiv-bevy-capture";
+
+/// Binary name of the headless Bevy preview/flash-attack host.
+pub const BEVY_PREVIEW_BINARY: &str = "psiv-bevy-preview";
+
+/// Binary name of the headless Bevy tape/route replay host.
+pub const BEVY_TAPE_BINARY: &str = "psiv-bevy-tape";
 
 pub use psiv_data::capture::{
     BEVY_BACKEND_NAME, BEVY_LIVE_PLANES_PATH, BEVY_REQUIRED_ADAPTER_BACKEND,
@@ -72,18 +78,14 @@ pub const BEVY_STRIPPED_INHERITED_ENV_KEYS: [&str; 4] = [
     "LIBGL_ALWAYS_SOFTWARE",
 ];
 
-/// Capture backend selected by `psiv-native-verify certify`.
+/// Capture backend selected by `psiv-native-verify`.
 ///
-/// `certify` defaults to [`Bevy`](Self::Bevy); `Godot` remains the default
-/// for the other presentation commands and is selected on `certify` with
-/// `--backend godot`.
+/// Headless Bevy software-Vulkan `live_planes` is the sole capture backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CaptureBackendKind {
-    /// Legacy native Godot software-GL X11 capture under `psiv-gate`.
-    #[default]
-    Godot,
     /// Headless Bevy software-Vulkan `live_planes` capture host.
+    #[default]
     Bevy,
 }
 
@@ -91,18 +93,14 @@ impl CaptureBackendKind {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Godot => "godot",
             Self::Bevy => "bevy",
         }
     }
 
     pub fn parse(value: &str) -> Result<Self, String> {
         match value {
-            "godot" => Ok(Self::Godot),
             "bevy" => Ok(Self::Bevy),
-            other => Err(format!(
-                "invalid --backend {other:?}; expected godot or bevy"
-            )),
+            other => Err(format!("invalid --backend {other:?}; expected bevy")),
         }
     }
 }
@@ -233,17 +231,84 @@ pub fn resolve_bevy_target_dir(
     })
 }
 
+/// Absolute path of a default Bevy binary under the resolved Bevy target directory.
+pub fn default_bevy_bin_path(
+    repo_root: &Path,
+    env: &BTreeMap<String, String>,
+    bin_name: &str,
+) -> Result<PathBuf, String> {
+    let target = resolve_bevy_target_dir(repo_root, env)?;
+    Ok(target
+        .join("debug")
+        .join(format!("{bin_name}{}", std::env::consts::EXE_SUFFIX)))
+}
+
 /// Absolute path of the default `psiv-bevy-capture` binary under the
 /// resolved Bevy target directory.
 pub fn default_bevy_host_path(
     repo_root: &Path,
     env: &BTreeMap<String, String>,
 ) -> Result<PathBuf, String> {
-    let target = resolve_bevy_target_dir(repo_root, env)?;
-    Ok(target.join("debug").join(format!(
-        "{BEVY_CAPTURE_BINARY}{}",
-        std::env::consts::EXE_SUFFIX
-    )))
+    default_bevy_bin_path(repo_root, env, BEVY_CAPTURE_BINARY)
+}
+
+/// Planned Bevy workspace build for a default host executable.
+pub(crate) struct DefaultBevyBuildPlan {
+    pub(crate) cargo_bin: PathBuf,
+    pub(crate) target_dir: PathBuf,
+    pub(crate) manifest: PathBuf,
+    pub(crate) bin_name: &'static str,
+    pub(crate) host_path: PathBuf,
+}
+
+/// Resolve an explicit Bevy host (`--bevy-host` / `PSIV_BEVY_HOST`) or the
+/// default `bevy/target/debug/<bin_name>` binary, planning an admitted build
+/// unless `no_build` is set.
+pub(crate) fn resolve_or_plan_bevy_host(
+    root: &Path,
+    explicit: Option<&Path>,
+    env: &BTreeMap<String, String>,
+    bin_name: &'static str,
+    no_build: bool,
+) -> Result<(PathBuf, Option<DefaultBevyBuildPlan>), String> {
+    if has_explicit_bevy_host(explicit, env) {
+        return Ok((resolve_bevy_host(explicit, env)?, None));
+    }
+    let default_host = default_bevy_bin_path(root, env, bin_name)?;
+    if no_build {
+        return require_executable_path(&default_host, "--bevy-host")
+            .map(|host| (host, None))
+            .map_err(|_| {
+                format!(
+                    "missing Bevy host {} (pass --bevy-host PATH or set {BEVY_HOST_ENV}, or omit --no-build to build {bin_name})",
+                    default_host.display()
+                )
+            });
+    }
+    let manifest = root.join("bevy/Cargo.toml");
+    if !manifest.is_file() {
+        return Err(format!(
+            "missing Cargo manifest {} (pass --bevy-host, --no-build, or --root)",
+            manifest.display()
+        ));
+    }
+    let cargo_bin = super::admission::resolve_tool(
+        None,
+        "cargo",
+        "cargo",
+        env.get("PATH").map(String::as_str),
+    )?;
+    let target_dir = resolve_bevy_target_dir(root, env)?;
+    Ok((
+        default_host.clone(),
+        Some(DefaultBevyBuildPlan {
+            cargo_bin,
+            target_dir,
+            manifest,
+            bin_name,
+            host_path: default_host,
+        }),
+    ))
 }
 
 /// Resolve and validate the explicit prebuilt Bevy host executable (`--bevy-host`
@@ -275,9 +340,9 @@ pub fn resolve_bevy_host(
 }
 
 /// Resolve the repository's `runtime-pack` directory to a canonical absolute
-/// UTF-8 directory path without requiring Godot or `libpsiv_godot.so`.
+/// UTF-8 directory path.
 pub fn resolve_runtime_pack(repo_root: &Path) -> Result<PathBuf, String> {
-    let pack = repo_root.join(RUN_ROOT_PACK);
+    let pack = repo_root.join(RUNTIME_PACK_NAME);
     let canonical = fs::canonicalize(&pack)
         .map_err(|error| format!("missing runtime pack {}: {error}", pack.display()))?;
     let meta = fs::metadata(&canonical).map_err(|error| {

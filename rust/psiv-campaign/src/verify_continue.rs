@@ -1,7 +1,6 @@
 //! The bytes a fresh-process CONTINUE, one harmless Down step and a SAVE may
-//! change: the check behind `psiv-campaign verify-continue`, which reads what
-//! `tools/native/native_continue.gd` leaves (the source slot, the resaved
-//! slot and the driver's receipt).
+//! change: the check behind `psiv-campaign verify-continue`, which reads the
+//! source slot, the resaved slot and the driver's receipt.
 //!
 //! Every gameplay byte but the `$F408` standing-Y word must stay; the header
 //! may change only its slot word and checksum table, gain the `SY` marker
@@ -220,8 +219,7 @@ fn check_receipt(receipt: &Value) -> Result<(), String> {
 
 /// A cell coordinate, a [`psiv_core::Cell`] `u16`, as the receipt holds it.
 ///
-/// `native_continue.gd` re-serializes the extension's integers through
-/// Godot's JSON, which parses every number as a float and writes `38` back
+/// Legacy JSON receipts can parse every number as a float and write `38` back
 /// as `38.0`, so an integral float is the same coordinate. A fractional,
 /// negative or out-of-range number is no cell.
 fn coordinate(value: &Value) -> Option<u16> {

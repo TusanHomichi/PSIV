@@ -12,7 +12,6 @@ kit-diag.workspace = true
 kit-oracle.workspace = true
 psiv-compare.workspace = true
 psiv-data.workspace = true
-psiv-exit-leaks = { path = "../psiv-exit-leaks" }
 psiv-gate.workspace = true
 psiv-oracle.workspace = true
 psiv-pack.workspace = true

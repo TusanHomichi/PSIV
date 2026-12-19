@@ -40,18 +40,7 @@ pub const DATED_ROWS_LIMIT: usize = 3;
 type PinReader = fn(&str) -> Result<String, String>;
 
 /// The files that own a toolchain version, and how to read it from each.
-const PIN_FILES: [(&str, PinReader); 2] = [
-    (".godot-version", godot_version),
-    ("rust-toolchain.toml", rust_channel),
-];
-
-/// `.godot-version`: one word, the version.
-fn godot_version(text: &str) -> Result<String, String> {
-    match text.split_whitespace().collect::<Vec<_>>()[..] {
-        [version] => Ok(version.to_owned()),
-        _ => Err("not one version word".to_owned()),
-    }
-}
+const PIN_FILES: [(&str, PinReader); 1] = [("rust-toolchain.toml", rust_channel)];
 
 /// `rust-toolchain.toml`: the `[toolchain]` table's `channel`.
 fn rust_channel(text: &str) -> Result<String, String> {
@@ -206,18 +195,16 @@ mod tests {
 
     #[test]
     fn pins_are_read_by_their_file_format() {
-        assert_eq!(godot_version("4.7.2\n").as_deref(), Ok("4.7.2"));
-        assert!(godot_version("4.7.2 stable\n").is_err());
         let toolchain = "# pin\n[toolchain]\nchannel = \"1.2.3\"\nprofile = \"minimal\"\n";
         assert_eq!(rust_channel(toolchain).as_deref(), Ok("1.2.3"));
         // A `channel` outside the `[toolchain]` table is not the pin.
         assert!(rust_channel("[other]\nchannel = \"1.2.3\"\n").is_err());
         assert!(rust_channel("[toolchain\nchannel = 1").is_err());
         let pin = Pin {
-            file: ".godot-version",
-            version: "4.7.2".to_owned(),
+            file: "rust-toolchain.toml",
+            version: "1.2.3".to_owned(),
         };
-        assert_eq!(pin.written_in("Godot v4.7.2."), Some("4.7.2"));
-        assert_eq!(pin.written_in("14.7.2 and 4.7.21 and 4.7.2.1"), None);
+        assert_eq!(pin.written_in("Rust v1.2.3."), Some("1.2.3"));
+        assert_eq!(pin.written_in("11.2.3 and 1.2.31 and 1.2.3.1"), None);
     }
 }

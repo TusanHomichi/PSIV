@@ -269,7 +269,7 @@ column scroll. Plane A reads the two 8×8 halves of each `RunText2` glyph
 from its assigned slots. Plane B reads the packed art at the same indices.
 `rust/psiv-frame/src/stage_plane.rs` decodes the font PNG through `HostArtSource`,
 refreshes the shared stage surface on first display or a change in view revision
-or CRAM words, and `rust/psiv-godot/src/stage_plane.rs` uploads that single
+or CRAM words, and the Bevy host (`bevy/`) uploads that single
 `StagePlane` (`z = 550`) texture.
 
 The shortcut and the normal path meet here. The routine is a real tile/plane
@@ -320,8 +320,8 @@ The four staff entries now use the shared `RunText2` plane-text consumer and
 software rasterizer in [psiv-frame](../../rust/psiv-frame/src/text_plane.rs).
 It selects the glyph halves, destinations and palette lines, advances the
 opening crawl's fade, tracks redraw state and rasterizes the 320×224 plane.
-The [Godot stage bridge](../../rust/psiv-godot/src/stage_plane.rs) uploads
-that composed `StagePlane` surface through `PlaneTexture`. The staff entries' buffer
+The [Bevy host](../../bevy/src/live_planes.rs) uploads
+that composed `StagePlane` surface. The staff entries' buffer
 origins are tile column 3, rows 8/11/14/17: pixels `(24,64)`, `(24,88)`,
 `(24,112)` and `(24,136)` in the 320×224 surface. The `vram` field is
 `RunText2`’s d3 tile/attribute word, not a screen address: `$C100/$C180/$C200/
@@ -332,7 +332,7 @@ has its own transfer before the fade out. The opening uses this same cell
 and pattern path with its own column-5 destinations and tile words.
 
 The two Python launchers select a scene in `psiv-native-verify ending`.
-Both commands regenerate the pinned references, launch the matching Godot
+Both commands regenerate the pinned references, launch the matching Bevy
 driver, and check the capture times, palette, viewport and image digests.
 Each fixture uses explicit RAM patches to reach the ending. The campaign
 ledger covers ordinary play through the ending.

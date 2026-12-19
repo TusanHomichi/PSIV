@@ -22,7 +22,7 @@ release pack.
 
 Durable player, pack-building, repository-check, and release-packaging tooling
 lives in Rust under `rust/` (`psiv-pack`, `psiv-check`, `psiv-compare`,
-`psiv-exit-leaks`, `psiv-native-verify`, `psiv-release`). Python remains in
+`psiv-native-verify`, `psiv-release`). Python remains in
 `oracle/` specifically for emulator-side research scripts and offline cartridge
 verification.
 

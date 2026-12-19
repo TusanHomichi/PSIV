@@ -204,39 +204,32 @@ mod tests {
 
     #[test]
     fn failed_interrupted_rewrite_withdraws_the_initial_passing_receipt() {
-        for bevy in [false, true] {
-            let tmp = psiv_testkit::scratch_dir("ending-stopped-rewrite");
-            let base = tmp.path().canonicalize().unwrap();
-            let dir = base.join("result");
-            let host = synthetic_host(&base);
-            let mut launch = if bevy {
-                Some(BevyLaunch::prepare(&host, &dir, crate::scan::Scan::Complete).unwrap())
-            } else {
-                fs::create_dir(&dir).unwrap();
-                None
-            };
-            let stopped = AtomicBool::new(false);
-            let result = Directory::pin(&dir).unwrap().publish_with(
-                json!({"pass": true}),
-                dir.join("comparisons.json"),
-                Some(&stopped),
-                launch.as_mut(),
-                |path, report| {
-                    if report["pass"] == false {
-                        return Err(error());
-                    }
-                    let file = write_result(path, report)?;
-                    stopped.store(true, Ordering::Release);
-                    Ok(file)
-                },
-            );
-            assert_eq!(result.unwrap_err().to_string(), error().to_string());
-            assert!(
-                !dir.join(NAME).exists(),
-                "stale pass remained authoritative"
-            );
-            assert!(dir.join("untrusted-0").join(NAME).is_file());
-        }
+        let tmp = psiv_testkit::scratch_dir("ending-stopped-rewrite");
+        let base = tmp.path().canonicalize().unwrap();
+        let dir = base.join("result");
+        let host = synthetic_host(&base);
+        let mut launch = BevyLaunch::prepare(&host, &dir, crate::scan::Scan::Complete).unwrap();
+        let stopped = AtomicBool::new(false);
+        let result = Directory::pin(&dir).unwrap().publish_with(
+            json!({"pass": true}),
+            dir.join("comparisons.json"),
+            Some(&stopped),
+            Some(&mut launch),
+            |path, report| {
+                if report["pass"] == false {
+                    return Err(error());
+                }
+                let file = write_result(path, report)?;
+                stopped.store(true, Ordering::Release);
+                Ok(file)
+            },
+        );
+        assert_eq!(result.unwrap_err().to_string(), error().to_string());
+        assert!(
+            !dir.join(NAME).exists(),
+            "stale pass remained authoritative"
+        );
+        assert!(dir.join("untrusted-0").join(NAME).is_file());
     }
 
     #[test]

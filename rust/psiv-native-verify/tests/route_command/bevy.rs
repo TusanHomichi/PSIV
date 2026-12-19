@@ -22,8 +22,7 @@ use psiv_native_verify::sha256;
 use psiv_runtime::tape::{Tape, TapeStart};
 use serde_json::{Value, json};
 
-use crate::replay::godot::sh_single_quote;
-use crate::signal_helpers::assert_lock_released;
+use crate::signal_helpers::{assert_lock_released, sh_single_quote};
 use crate::{BIN, RouteFixture, read_json, write_executable};
 
 use fake_host::{HostBehavior, HostInvocationRecord, write_fake_bevy_host};
@@ -66,17 +65,6 @@ pub(super) struct BevyRouteHarness {
 impl BevyRouteHarness {
     pub fn new(label: &str) -> Self {
         let fixture = RouteFixture::new(label);
-
-        // Remove the staged GDExtension library so every Bevy route test proves
-        // zero dependency on `libpsiv_godot.so`.
-        let target_dir = fixture.checkout.source.join("rust/target");
-        if target_dir.exists() {
-            fs::remove_dir_all(&target_dir).expect("remove synthetic rust/target");
-        }
-        assert!(
-            !fixture.checkout.library.exists(),
-            "Bevy route harness must have no GDExtension library on disk"
-        );
 
         // Replace the neutral default tape with a non-neutral 22-frame tape
         // matching DEFAULT_CHAPTERS (10 + 5 + 7 = 22) so `--drop-pad-at 1`
@@ -212,14 +200,6 @@ impl BevyRouteHarness {
         assert!(
             !self.decoy_xvfb_marker.exists(),
             "decoy xvfb-run on PATH was invoked during Bevy route"
-        );
-        assert!(
-            !self.fixture.xvfb_log.exists(),
-            "fake xvfb-run was invoked during Bevy route"
-        );
-        assert!(
-            !self.fixture.checkout.library.exists(),
-            "GDExtension library must remain absent during Bevy route"
         );
     }
 

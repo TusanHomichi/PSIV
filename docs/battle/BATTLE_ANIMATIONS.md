@@ -110,7 +110,7 @@ priority surfaces on one shared canvas and pivot. Opaque pixels claim their
 SAT position before priority is split: an earlier low-priority sprite hides
 an overlapping later high-priority sprite, while transparent colour zero
 claims nothing (`make_lut_bgobj`, `make_lut_obj` in the pinned GPGX renderer).
-Godot places the low surface above the enemy's low-priority plane and below
+Bevy places the low surface above the enemy's low-priority plane and below
 the party's high-priority plane, and the high surface above the party.
 An art pack without the priority surfaces is rejected with a rebuild message.
 
@@ -122,15 +122,11 @@ retail basis is in [source notes](../source-notes/README.md#other-recorded-devia
 The [shared sampler](../scenes/SOFTWARE_FRAME.md#the-battle-plane)
 selects the body flash for them at the proven attack beat.
 `python3 tools/verify_native_flash_attack.py` launches
-`psiv-native-verify flash-attack`. It drives Locusta and Sand Newt in
-a headless native battle, checks each flash against the fighter and enemy
-at rest, and fails on an incorrect final tint, an orphan or an added node
-(#92). Each run writes `receipt.json` in a fresh directory under
-`build/flash-attack/`. Use `--no-build` with an existing extension.
-The Bevy host checks the same formations through
-`psiv-native-verify flash-attack --backend bevy --bevy-host <psiv-bevy-preview>`
-(wrapping `psiv-bevy-preview flash-attack` on `--formation 0x12` and `0x13`),
-evaluated by `psiv_native_verify::flash_attack::bevy_verdict`.
+`psiv-native-verify flash-attack`, wrapping `psiv-bevy-preview flash-attack`
+on `--formation 0x12` and `0x13` (Locusta and Sand Newt) and evaluated by
+`psiv_native_verify::flash_attack::bevy_verdict`. Each run writes
+`receipt.json` in a fresh directory under `build/flash-attack/`. Pass
+`--bevy-host <psiv-bevy-preview>` to reuse a built host binary.
 
 ### Movement fields
 
@@ -212,7 +208,7 @@ durations are the resulting observed dwells. The fixture uses the one-enemy
 keeps HP at `$7FFF`, and records the unchanged first-slot `Enemy_Positions`
 byte `$0E`; it does not patch ROM or runtime state. Each receipt records the
 sampled `sprite_table`/`vdp_vram` frame offsets, observed clock durations, and
-the formation-relative `origin_pixels` needed by the Godot local attack layer.
+the formation-relative `origin_pixels` needed by the local attack layer.
 `rust/psiv-pack/src/battle/animations/receipts.rs` and
 `rust/psiv-pack/src/battle/animations/retail_tests.rs` verify those receipts
 directly against `oracle/fixtures/battle_animation_remainder.json` (superseding
@@ -267,17 +263,7 @@ pack never reads them.
 The live selector `PSIV_DEBUG_BATTLE=0x89` uses real formation `$0F7` from the
 pack (Slave + Worker Pod) and injects a deterministic attack-only timeline for
 the newly exact member. It does not mutate runtime battle state or alter scene,
-vehicle, save, or dialogue code (`tools/godot.py` resolves the Godot
-executable, as the [development guide](../DEVELOPMENT.md#launch-the-native-game)
-says):
-
-```text
-PSIV_DEBUG_BATTLE=0x89 \
-PSIV_DEBUG_SHOT=/tmp/psiv-newly-exact-battle.png \
-PSIV_DEBUG_SHOT_FRAME=108 \
-xvfb-run -a python3 tools/godot.py run -- \
-  --audio-driver Dummy
-```
+vehicle, save, or dialogue code.
 
 ## Verification
 

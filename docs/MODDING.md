@@ -62,7 +62,7 @@ replaces your game unasked. The order is checked against every mod's
 no mods and offers the order that fixes it
 ([When an edit does not fit](#when-an-edit-does-not-fit)). A mod whose folder
 or `mod.json` cannot be read, or a link in `mods/` whose target is gone, is
-skipped and named in `logs/godot.log` (under `PSIV_MODS` it is refused
+skipped and named in the game log (under `PSIV_MODS` it is refused
 instead), and the **Mods** screen keeps the saved list until every mod can be
 read. This also applies if the game cannot read `mods/` itself or its
 link points to a missing folder. An absent `mods/` counts as an empty folder.
@@ -472,7 +472,7 @@ example `assets/maps/010_Piata.png`, `assets/maps/010_Piata_over.png`, or
 ## When an edit does not fit
 
 The loader refuses any mod that violates the schema and names **the mod, the
-file, and the place** — in `psiv-pack mod check`, in `logs/godot.log`, and on
+file, and the place** — in `psiv-pack mod check`, in the game log, and on
 an in-game startup error screen. Its actions:
 
 - **Disable `<mod>` & Retry** turns the named mod off in `settings.json` and
@@ -561,10 +561,9 @@ with the debug environment variables:
 
 ```bash
 cargo run --release --manifest-path rust/Cargo.toml -p psiv-pack -- mod check runtime-pack mods/tough-zoran
-python3 tools/godot.py prepare
 PSIV_MODS="$PWD/mods/tough-zoran" \
   PSIV_DEBUG_BATTLE=0x8a PSIV_DEBUG_STATE="$PWD/state.json" PSIV_DEBUG_SHOT_FRAME=200 \
-  python3 tools/godot.py run -- --quit-after 400
+  cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy-preview
 ```
 
 Leaving `PSIV_SAVE_DIR` unset keeps automatic per-mod save isolation active;
@@ -582,4 +581,4 @@ In this order:
 
 When that directory holds no pack the game can load, it shows a setup screen
 that asks for the ROM and builds the pack there
-([`pack_setup.rs`](../rust/psiv-godot/src/pack_setup.rs)).
+([`pack_setup.rs`](../rust/psiv-shell/src/pack_setup.rs)).

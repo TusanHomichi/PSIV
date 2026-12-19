@@ -138,7 +138,7 @@ mod tests {
 
     #[test]
     fn comment_runs_join_and_python_dots_unescape() {
-        let source = "x = 1\n# see `docs/a.md` \"Post-Rika northern\n# crossing\".\ny = r\"tools/godot\\.py\"  # tail\n";
+        let source = "x = 1\n# see `docs/a.md` \"Post-Rika northern\n# crossing\".\ny = r\"tools/bevy\\.py\"  # tail\n";
         let texts: Vec<String> = pieces("a.py", source, &[])
             .unwrap_or_else(|error| panic!("{error}"))
             .into_iter()
@@ -148,7 +148,7 @@ mod tests {
             texts,
             [
                 "see `docs/a.md` \"Post-Rika northern crossing\".",
-                "tools/godot.py",
+                "tools/bevy.py",
                 " tail"
             ]
         );

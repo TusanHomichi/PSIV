@@ -10,8 +10,6 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::run_root::RunRootRecord;
-
 use super::EvidenceError;
 use super::checkpoints::ObservationRequest;
 use super::host_power::HostPower;
@@ -110,7 +108,7 @@ pub struct TapeReceipt {
     pub tape_sha256_before: String,
     pub effective_psiv_env: BTreeMap<String, String>,
     pub removed_inherited_psiv_keys: Vec<String>,
-    pub run_root: RunRootRecord,
+    pub run_root: Value,
     pub tape: String,
     pub tape_sha256: Option<String>,
     pub source_save: Option<String>,
@@ -158,16 +156,16 @@ impl TapeReceipt {
     /// The run root records the selected library before preflight. Compare
     /// that pin with the file fingerprint used to verify the mapped inode.
     pub(crate) fn verified_library_digest(&self) -> Option<&str> {
-        let digest = &self.run_root.library_sha256;
+        let digest = self.run_root.get("library_sha256")?.as_str()?;
         let before = self.code_identity_before.get("extension")?;
         let after = self.code_identity_after.get("extension")?;
-        (before.sha256 == *digest && after.sha256 == *digest).then_some(digest.as_str())
+        (before.sha256 == digest && after.sha256 == digest).then_some(digest)
     }
 
     /// Only attest to the pack when the launch snapshot and both input
     /// observations identify the same manifest.
     pub(crate) fn verified_pack_digest(&self) -> Option<&str> {
-        let digest = self.run_root.pack_sha256.as_deref()?;
+        let digest = self.run_root.get("pack_sha256")?.as_str()?;
         (!self.launch_pack_unverified
             && self.pack_manifest_sha256_before == digest
             && self.pack_manifest_sha256.as_deref() == Some(digest))
@@ -199,12 +197,6 @@ impl TapeReceipt {
                 tape_sha256,
             },
         )
-    }
-
-    pub(crate) fn interrupt(&mut self, reason: String) {
-        self.interrupted.get_or_insert(reason);
-        self.identity_stable = false;
-        self.pass = false;
     }
 
     /// Recompute identity, mapping and save checks so stale flags cannot mask drift.
@@ -319,7 +311,6 @@ impl TapeReceipt {
     /// Encode to a sorted-key JSON value, failing closed on non-finite timings.
     pub fn to_json(&self) -> Result<Value, EvidenceError> {
         let _ = round_elapsed_s(self.elapsed_s)?;
-        let _ = self.run_root.to_json()?;
         serde_json::to_value(self)
             .map_err(|error| EvidenceError::new(format!("cannot encode receipt.json: {error}")))
     }

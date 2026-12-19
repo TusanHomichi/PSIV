@@ -11,7 +11,7 @@
 //!   siblings (`a/03_A.md..11_B.md`) at both ends;
 //! - a Godot resource, `res://x`, under `godot/`;
 //! - a bare file name ending in a checked suffix, or a hyphenated dotfile
-//!   (`.godot-version`).
+//!   (`.z-version`).
 //!
 //! A template or a trailing `-` reads back to the whole file name before
 //! it, when that is one (`x.rs*`, `docs/a.md?plain=1`, `docs/a.md-`): for a
@@ -390,16 +390,13 @@ mod tests {
     #[test]
     fn a_whole_file_name_before_a_template_or_dash_is_checked_as_written() {
         assert_eq!(
-            read(
-                "x.gd[1] y.rs* .z-version[1] docs/a.md?plain=1 docs/a.md- res://f.tscn?x ../b.md{x}"
-            ),
+            read("x.gd[1] y.rs* .z-version[1] docs/a.md?plain=1 docs/a.md- ../b.md{x}"),
             [
                 one(Kind::Bare, "x.gd"),
                 one(Kind::Bare, "y.rs"),
                 one(Kind::Bare, ".z-version"),
                 one(Kind::Path, "docs/a.md"),
                 one(Kind::Path, "docs/a.md"),
-                one(Kind::Root, "godot/f.tscn"),
                 one(Kind::Parent, "../b.md"),
             ]
         );
@@ -431,7 +428,7 @@ mod tests {
     #[test]
     fn ranges_resources_bare_names_and_dotfiles() {
         assert_eq!(
-            read("docs/scenes/03_A.md..11_B.md res://field.tscn res://ui/*.tscn"),
+            read("docs/scenes/03_A.md..11_B.md rust/kit-*/src"),
             [
                 (
                     Kind::Path,
@@ -441,16 +438,14 @@ mod tests {
                     ],
                     None
                 ),
-                one(Kind::Root, "godot/field.tscn"),
-                one(Kind::Root, "godot/ui"),
+                one(Kind::Path, "rust"),
             ]
         );
         assert_eq!(
-            read("RUNNER_LOG.md, `.godot-version`. .godot-version-x. .gitignore"),
+            read("RUNNER_LOG.md, `.z-version`. .gitignore"),
             [
                 one(Kind::Bare, "RUNNER_LOG.md"),
-                one(Kind::Bare, ".godot-version"),
-                one(Kind::Bare, ".godot-version-x"),
+                one(Kind::Bare, ".z-version"),
             ]
         );
     }

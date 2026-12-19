@@ -72,7 +72,7 @@ pub(crate) const STAFF: Ending<'static, Pair> = Ending {
     count: "six",
     output_env: "PSIV_STAFF_OUTPUT",
     quit_after: 45_200,
-    driver: "tools/native/native_ending_staff.gd",
+    driver: "psiv-bevy-capture",
     tape: TAPE,
     patches: ENDING_PATCHES,
     region: REGION,

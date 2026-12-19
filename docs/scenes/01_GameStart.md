@@ -526,7 +526,7 @@ Phase 4 is a title-screen presentation: a palette blob, two compressed art
 assets, a direct plane-buffer blit, and a hand-rolled CRAM ramp on one colour
 entry. None of it touches game state; the only thing the engine needs to know is
 "the prologue takes this long and then we continue". Recommend the interpreter
-expose it as a single `PlayIntroPrologue{}` effect and let `psiv-godot` own the
+expose it as a single `PlayIntroPrologue{}` effect and let the renderer own the
 whole sequence, rather than growing the `SceneOp` enum by six presentation-only
 ops that no other scene will ever use. The exact frame counts (60, 20, 900, 20,
 90 / 20, 900, 20, 120, 40) are recorded above so the renderer can be faithful.

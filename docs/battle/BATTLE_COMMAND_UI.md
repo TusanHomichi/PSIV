@@ -23,9 +23,8 @@ coordinates. The frame crate builds the sheets in
 `rust/psiv-frame/src/battle/chrome.rs` and paints the windows over the
 assembled stage in `rust/psiv-frame/src/battle/stage.rs`. `psiv-frame`'s
 `StagePlane` (`rust/psiv-frame/src/stage_plane.rs`) composes the 320×224
-surface and `rust/psiv-godot/src/stage_plane.rs` uploads that single texture
-while `rust/psiv-godot/src/battle/mod.rs` configures battle art and viewport
-state.
+surface and the Bevy host (`bevy/`) uploads that single texture while
+`psiv-frame` configures battle art and viewport state.
 
 `PSIV_DEBUG_BATTLE=0x88` is the command-idle fixture: Chaz, Alys and Hahn with
 25/10, 53/40 and 21/25 HP/TP against two Zoran Bults at the decoded body
@@ -394,7 +393,7 @@ Fusion whatever it rolls. The two pieces sliding together and growing
 The runtime owns each live attack object's identity and absolute age in
 `BattleView.attacks`: dispatch starts at age zero and subsequent game frames
 advance it. Reading or applying the same view cannot advance an object.
-Godot advances the idle overlay art before applying the frame's runtime view,
+The host advances the idle overlay art before applying the frame's runtime view,
 then draws the attack's mapping and motion at the supplied age. The transition
 is covered by `an_attack_animation_cue_rides_the_first_frame_of_its_beat` and
 the pack-independent `battle::attacks` tests.
