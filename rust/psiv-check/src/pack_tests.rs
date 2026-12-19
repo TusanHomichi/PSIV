@@ -1,10 +1,11 @@
-//! flake.nix's `packTests` list names tests that exist.
+//! `rust/psiv-check/pack-tests.txt` names tests that exist.
 //!
-//! CI never has the ROM-derived runtime pack, so flake.nix skips by name the
-//! Rust tests that need one. A renamed or removed test leaves a stale entry
-//! that silently skips nothing, and the next test that needs the pack fails
-//! CI instead. This check reads the list and fails on an entry whose function
-//! (its last `::` segment) no Rust source of the change defines.
+//! CI never has the ROM-derived runtime pack, so `.github/workflows/ci.yml`
+//! skips by name the Rust tests listed in `rust/psiv-check/pack-tests.txt`.
+//! A renamed or removed test leaves a stale entry that silently skips nothing,
+//! and the next test that needs the pack fails CI instead. This check reads the
+//! list and fails on an entry whose function (its last `::` segment) no Rust
+//! source of the change defines.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -13,20 +14,19 @@ use std::path::Path;
 use ra_ap_rustc_lexer::TokenKind;
 
 use crate::Report;
-use crate::lex::{nix, rust};
+use crate::lex::rust;
 
 /// The file that owns the list.
-pub const SOURCE: &str = "flake.nix";
+pub const SOURCE: &str = "rust/psiv-check/pack-tests.txt";
 
-/// The test names `flake.nix`'s `packTests` list holds, read by the Nix
-/// lexer (comments are not entries); an error when the flake does not lex.
-pub fn names(flake: &str) -> Result<Vec<String>, String> {
-    let tokens = nix::tokens(flake)?;
-    Ok(nix::string_list(&tokens, &["packTests"])
-        .unwrap_or_default()
-        .into_iter()
+/// The test names listed in `pack-tests.txt`: one entry per non-empty,
+/// non-comment line (`#` starts a comment line).
+pub fn names(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .map(str::to_owned)
-        .collect())
+        .collect()
 }
 
 /// The `fn` names every Rust source in `sources` defines, read by the Rust
@@ -60,23 +60,13 @@ pub fn stale(names: &[String], functions: &BTreeSet<String>) -> Vec<String> {
 
 /// The check at `root` over the change's `files`.
 pub fn check(root: &Path, files: &[String]) -> Report {
-    let Ok(flake) = fs::read_to_string(root.join(SOURCE)) else {
+    let Ok(text) = fs::read_to_string(root.join(SOURCE)) else {
         return Report {
             problems: Vec::new(),
-            summary: vec!["pack tests: skipped (no flake.nix)".to_owned()],
+            summary: vec![format!("pack tests: skipped (no {SOURCE})")],
         };
     };
-    let names = match names(&flake) {
-        Ok(names) => names,
-        Err(error) => {
-            return Report {
-                problems: vec![format!(
-                    "{SOURCE}: does not lex, so packTests is unread: {error}"
-                )],
-                summary: vec!["pack tests: flake.nix unread".to_owned()],
-            };
-        }
-    };
+    let names = names(&text);
     let sources: Vec<String> = files
         .iter()
         .filter(|file| file.ends_with(".rs"))
@@ -86,7 +76,7 @@ pub fn check(root: &Path, files: &[String]) -> Report {
     let stale = stale(&names, &functions);
     let problems = stale
         .iter()
-        .map(|name| format!("{SOURCE}: packTests names {name}, which no Rust source defines"))
+        .map(|name| format!("{SOURCE}: names {name}, which no Rust source defines"))
         .collect();
     Report {
         problems,
@@ -102,17 +92,17 @@ pub fn check(root: &Path, files: &[String]) -> Report {
 mod tests {
     use super::*;
 
-    const FLAKE: &str = r#"
-      packTests = [
-        # a comment, not an entry
-        "a::b::real_one"
-        "gone_test"
-      ];
+    const LIST: &str = r#"
+# a comment, not an entry
+
+a::b::real_one
+  # indented comment
+gone_test
 "#;
 
     #[test]
     fn a_stale_pack_test_is_named_and_a_defined_one_is_not() {
-        let names = names(FLAKE).unwrap_or_default();
+        let names = names(LIST);
         assert_eq!(names, ["a::b::real_one", "gone_test"]);
         // A name in a comment or a string defines nothing.
         let defined = functions([
@@ -125,8 +115,7 @@ mod tests {
     }
 
     #[test]
-    fn a_flake_without_the_list_has_no_entries() {
-        assert_eq!(names("packages = [ ];"), Ok(Vec::new()));
-        assert!(names("packTests = [ \"open ];").is_err());
+    fn comments_and_blank_lines_have_no_entries() {
+        assert_eq!(names("# only comment\n\n   \n"), Vec::<String>::new());
     }
 }

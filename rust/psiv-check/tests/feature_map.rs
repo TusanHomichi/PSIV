@@ -9,7 +9,7 @@
 //!
 //! The cases that read this repository's change need its Git history and
 //! pass over a source tree without one; the documentation check runs the map
-//! there (flake.nix's `docs` check).
+//! there (`.github/workflows/ci.yml`'s `psiv-check docs` step).
 
 mod common;
 

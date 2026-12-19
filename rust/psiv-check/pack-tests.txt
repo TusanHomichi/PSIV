@@ -1,0 +1,58 @@
+# Rust tests that load the ROM-derived runtime-pack, which CI never has:
+# they panic without it instead of skipping (#15). The rest of the workspace
+# runs. Names are exact, so a renamed test runs again and fails until it is
+# listed, and a new test that needs the pack fails CI until it skips on its own
+# or is listed here. `psiv-check docs` fails an entry that no Rust source
+# defines.
+
+# rust/psiv-frame/src/battle/art.rs
+battle::art::tests::igglanova_boss_uses_pack_positions_palette_and_event_background
+battle::art::tests::retail_battle_art_pack_has_the_declared_shape
+# rust/psiv-runtime/src/effects.rs
+effects::tests::rescued_zema_and_petrified_birth_valley_select_their_actual_palette_sheets
+# rust/psiv-runtime/src/scene_crash_tests.rs
+scene_map_tests::crash::crash_landing_writes_five_live_bg_frames_before_flag_and_reload
+# rust/psiv-runtime/src/scene_map_tests.rs
+scene_map_tests::alarm_blocks_for_eight_stages_in_each_direction_before_dialogue
+scene_map_tests::birth_valley_door_animates_collision_then_warps_and_survives_reload
+scene_map_tests::elevators_open_ride_step_out_close_and_return_using_the_real_tables
+# rust/psiv-runtime/src/scene_strip_club_tests.rs
+scene_map_tests::strip_club::a_pan_with_nothing_to_do_takes_no_frame
+scene_map_tests::strip_club::an_empty_x_leg_goes_straight_to_y_and_the_pan_still_ends
+scene_map_tests::strip_club::both_pans_hold_the_scene_from_every_column_of_the_trigger_row
+# rust/psiv-runtime/src/scene_vahal_tests.rs
+scene_map_tests::vahal::belts_carry_the_party_to_the_first_cell_off_the_belt_and_the_terminal_flag_swaps_the_event
+scene_map_tests::vahal::the_dominators_aftermath_runs_from_its_trigger_with_the_real_party
+scene_map_tests::vahal::the_first_vahal_platform_rides_down_and_back_through_the_ordinary_trigger
+scene_map_tests::vahal::the_four_weapon_plant_platforms_carry_the_party_fourteen_rows_down
+scene_map_tests::vahal::the_second_vahal_platform_rises_from_the_bottom_when_its_flag_is_clear
+scene_map_tests::vahal::the_story_triggers_fire_once_on_their_flags_and_say_their_lines
+scene_map_tests::vahal::the_terminals_flip_the_belt_flag_of_the_half_the_leader_stands_in
+scene_map_tests::vahal::walking_the_belt_off_its_entry_box_starts_nothing
+scene_map_tests::vahal::wren_installs_the_burst_roc_and_the_positron_bolt_from_their_chests
+# rust/psiv-runtime/src/session/battle/player_tests.rs
+session::battle::player_tests::session_round_applies_arows_global_event_to_off_party_records
+session::battle::player_tests::tp_event_updates_only_its_recipient_at_the_played_beat
+# rust/psiv-runtime/src/suites/camp_equipment.rs
+suites::camp_equipment::alys_can_equip_two_slashers_and_keep_them_after_reload
+# rust/psiv-runtime/src/suites/camp_order.rs
+suites::camp_order::camp_order_is_atomic_preserves_positions_and_stats_and_survives_save
+# rust/psiv-runtime/src/suites/player_abilities.rs
+suites::player_abilities::player_ability_dispatch_inventory
+# rust/psiv-runtime/tests/session_map_updates.rs
+camera_damping_runs_between_driver_latch_and_camera_commit
+canceller_chest_input_defers_the_story_write_until_its_window_closes
+menu_and_dialogue_frames_park_updates_but_not_the_absolute_clock
+positional_encounter_override_preserves_the_unsigned_inclusive_boundary
+rykros_countdown_and_single_rng2_reload_share_the_field_seed
+tower_chest_conjunctions_set_story_flags_only_when_all_bits_hold
+tunnels_and_sine_scroll_emit_exact_sparse_presentation_writes
+unused_chest_clear_and_music_writes_reach_persistent_state
+zelan_canceller_requires_the_chest_bit_not_inventory_or_temporary_flags
+# rust/psiv-runtime/tests/session_map_updates_palette.rs
+edge_clear_rotate_and_blob_copies_follow_the_map_list_order
+edge_sliding_blob_and_signed_scroll_keep_separate_counters
+no_update_entry_has_no_palette_or_state_side_effects
+palette_counters_are_independent_and_wrap_at_their_own_table_bounds
+shutdown_gates_stop_counters_and_reunion_bypasses_both
+strip_lights_use_the_local_duration_byte_and_park_it_in_a_menu

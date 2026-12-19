@@ -274,6 +274,11 @@ pub fn fixture_with_bin(prefix: &str) -> (TempDir, PathBuf) {
 if test "$1" = -c; then
     exit 0
 fi
+if test "$1" = tools/certify.py; then
+    echo certify >> order
+    test "$PSIV_GODOT_SLOTS" = 4
+    exit
+fi
 echo suite >> order
 test "$PYTHONPATH" = . || exit 99
 echo "Ran 2 tests in 0.000s" >&2
@@ -306,14 +311,6 @@ if test "$subcmd" = test; then
 fi
 if test "$subcmd" = "$FAIL"; then echo "failed on purpose" >&2; exit 4; fi
 exit 0
-"#,
-    );
-    script(
-        &bin,
-        "nix",
-        r#"
-echo certify >> order
-test "$PSIV_GODOT_SLOTS" = 4
 "#,
     );
     (dir, bin)

@@ -593,7 +593,7 @@ pub fn run_cli(args: &[String]) -> ExitCode {
         }
         Err(GateError::Unequipped(missing)) => {
             eprintln!(
-                "gate: this environment can't run the gate, nothing was run: no {} (docs/DEVELOPMENT.md, \"Current environment\"; `nix develop` has all of it)",
+                "gate: this environment can't run the gate, nothing was run: no {} (docs/DEVELOPMENT.md, \"Current environment\")",
                 missing.join(", ")
             );
             ExitCode::from(preflight::EXIT_UNEQUIPPED)

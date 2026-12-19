@@ -1,6 +1,6 @@
 """Capture scene-load observations for the Rust psiv-scene-loads analyzer.
 
-    nix develop -c python3 -m oracle.scene_loads --out build/scene-loads
+    python3 -m oracle.scene_loads --out build/scene-loads
 
 Python owns fixture/host orchestration and provenance only. Rust verifies
 ROM identities, selects watches, analyzes traces and validates every result.

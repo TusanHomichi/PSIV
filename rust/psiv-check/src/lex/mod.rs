@@ -9,7 +9,6 @@
 
 pub mod c;
 pub mod json;
-pub mod nix;
 pub mod python;
 pub mod rust;
 

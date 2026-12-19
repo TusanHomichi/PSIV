@@ -190,7 +190,7 @@ class LauncherToolchainCase(unittest.TestCase):
             )
             self.assertEqual(res.returncode, EXIT_UNEQUIPPED, res.stderr)
             self.assertEqual(res.returncode, 126)
-            for words in ("nothing was run", "python3", "cargo", "nix develop", "Current environment"):
+            for words in ("nothing was run", "python3", "cargo", "Current environment"):
                 self.assertIn(words, res.stderr)
             self.assertFalse((root / "build").exists())
 
@@ -247,7 +247,7 @@ class LauncherToolchainCase(unittest.TestCase):
                     cwd=root, env=env, capture_output=True, text=True, timeout=15,
                 )
                 self.assertEqual(res.returncode, EXIT_UNEQUIPPED, f"{label}: {res.stderr}")
-                for words in ("nothing was run", "no cargo", "nix develop", "Current environment"):
+                for words in ("nothing was run", "no cargo", "Current environment"):
                     self.assertIn(words, res.stderr)
                 self.assertFalse((root / "build").exists())
                 self.assertFalse((root / "rust" / "target").exists())
@@ -319,6 +319,8 @@ class GateEndToEndCase(unittest.TestCase):
 import sys
 if len(sys.argv) > 1 and sys.argv[1] == "-c":
     raise SystemExit(0)
+if len(sys.argv) > 1 and sys.argv[1] == "tools/certify.py":
+    raise SystemExit(0)
 print("Ran 1 test in 0.000s", file=sys.stderr)
 print("OK", file=sys.stderr)
 """)
@@ -350,7 +352,6 @@ with open("build/lane-env.jsonl", "a") as out:
 if sys.argv[1] == os.environ.get("FAIL_SUB"):
     raise SystemExit(4)
 """)
-        self._write_bin("nix", "raise SystemExit(0)\n")
 
     def gate_env(self, **overrides):
         env = clean_gate_env(

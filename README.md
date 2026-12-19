@@ -94,8 +94,9 @@ cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy-preview
 1. `psiv-pack` builds the data pack from your ROM into `runtime-pack/` in a
    few seconds. The ROM can live anywhere.
 2. `cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy-preview` builds
-   and launches the native Bevy desktop runtime (`bevy/`). On Linux with Nix,
-   run inside `nix develop` so graphics and audio libraries are on the path.
+   and launches the native Bevy desktop runtime (`bevy/`). On Linux, install
+   the system graphics and audio development libraries listed in
+   [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#current-environment).
 3. To try the built-in zero-ROM MIT starter pack instead of building
    `runtime-pack/`, run:
    `PSIV_RUNTIME_PACK="$PWD/packs/sandbox" PSIV_SAVE_DIR="$PWD/build/sandbox-saves" cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy-preview`

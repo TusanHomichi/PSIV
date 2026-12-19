@@ -25,17 +25,16 @@ Supported platforms are a [roadmap](ROADMAP.md) decision.
 
 The extraction tools use Python's standard library. Pixel-comparison scripts
 also use Pillow and NumPy. The repository's own checks are the Rust binary
-`psiv-check` ([Run checks](#run-checks)). The Linux input audit uses `strace`
-(included in the development shell). The float source guard is built into
-`psiv-check` (`psiv-check float`), using the Rust lexer and `pulldown-cmark` for
-CommonMark Rustdoc code blocks. Windowed Bevy checks on Linux use Xvfb.
+`psiv-check` ([Run checks](#run-checks)). The Linux input audit uses `strace`.
+The float source guard is built into `psiv-check` (`psiv-check float`), using
+the Rust lexer and `pulldown-cmark` for CommonMark Rustdoc code blocks.
+Windowed Bevy checks on Linux use Xvfb and Mesa's Lavapipe Vulkan ICD.
 
-On x86-64 Linux with Nix flakes enabled, `nix develop` (or direnv reading
-`.envrc`) provides the pinned Rust toolchain, Python with Pillow/NumPy/ruff,
-shellcheck, Xvfb with Mesa llvmpipe, and the Bevy Linux build/runtime libraries
-with Mesa's Lavapipe Vulkan ICD (`VK_DRIVER_FILES` / `VK_ICD_FILENAMES` when
-unset, plus `PKG_CONFIG_PATH` and `LD_LIBRARY_PATH`). For Steam Deck packaging
-and release archives, see
+On x86-64 Linux, install the pinned Rust toolchain via rustup, Python with
+Pillow and NumPy, `cargo-deny`, `shellcheck`, `strace`, `pkg-config`, Xvfb with
+Mesa llvmpipe/Lavapipe, and the Bevy Linux build/runtime libraries (see
+`.github/workflows/ci.yml` for the exact apt package list). For Steam Deck
+packaging and release archives, see
 [toolchains and release builds](development/toolchains.md).
 
 ## Prepare the local pack
@@ -86,7 +85,7 @@ and the published desktop client. Certification, ending, flash-attack, route,
 and tape verification all run through the headless Bevy capture binaries
 (`psiv-bevy-capture`, `psiv-bevy-preview`, `psiv-bevy-tape`) over software
 Vulkan.
-On Linux, `nix build .#checks.x86_64-linux.bevy-test` runs the zero-ROM
+On Linux, the `bevy` job in `.github/workflows/ci.yml` runs the zero-ROM
 suite, including software Vulkan readbacks and a window under Xvfb.
 
 The release archives are packaged and checked with `psiv-release`:
@@ -291,7 +290,7 @@ PYTHONPATH=. python3 tools/py_suite.py
 cargo fmt --manifest-path rust/Cargo.toml --all --check
 cargo test --manifest-path rust/Cargo.toml --workspace --no-fail-fast
 cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
-PSIV_GODOT_SLOTS=4 nix develop --command python3 tools/certify.py --jobs 4
+PSIV_GODOT_SLOTS=4 python3 tools/certify.py --jobs 4
 ```
 
 `python3 tools/gate.py` runs this exact list from one entry point and writes a
@@ -466,4 +465,4 @@ python3 tools/heavy_lock.py run --class python -- python3 -m unittest tests.test
 The verifier checks an existing binary's embedded source identity before
 reusing it; a stale binary needs the prerequisite again. The tape and route
 commands reserve a `godot`-class capture slot after provisioning.
-Nix checks receive their helper binary as a declared derivation dependency.
+CI checks receive their helper binaries from the workspace build.

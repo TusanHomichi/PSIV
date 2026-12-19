@@ -1,4 +1,4 @@
-# Native Linux CI replacing the cold Nix flake workflow.
+# Native Linux CI.
 name: ci
 on:
   pull_request:
@@ -106,16 +106,7 @@ jobs:
           cargo deny --locked check licenses sources
       - name: Run asset-free Rust tests
         run: |
-          mapfile -t skip_args < <(python3 - <<'PY'
-          import re
-          text = open("flake.nix").read()
-          m = re.search(r"packTests\s*=\s*\[(.*?)\];", text, re.S)
-          assert m, "packTests not found in flake.nix"
-          for name in re.findall(r'"([^"]+)"', m.group(1)):
-              print("--skip")
-              print(name)
-          PY
-          )
+          mapfile -t skip_args < <(awk '!/^[[:space:]]*(#|$)/ { print "--skip"; print $1 }' rust/psiv-check/pack-tests.txt)
           cargo test --manifest-path rust/Cargo.toml --workspace --locked --no-fail-fast -- --exact "${skip_args[@]}"
       - name: Run psiv-check and asset-free Python tests
         run: |

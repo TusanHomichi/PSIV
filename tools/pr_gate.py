@@ -11,11 +11,12 @@ of the repository that has COMMIT and whose `origin/main` is fetched. Under
 DIR's lock (`DIR.lock`), so two runs never move the one worktree under each
 other:
 
-1. main's `psiv-gate` package is built from this repository's Git object
-   database via Nix (`git+file://<git-common-dir>?rev=<main>&allRefs=1#psiv-gate`)
-   into an isolated temporary `--out-link` GC root kept alive for the scope,
-   and `psiv-gate worktree` moves the kept worktree DIR to COMMIT (never using
-   the candidate checkout or inherited `PSIV_*_BINARY` overrides);
+1. main's `psiv-gate` binary is built from this repository's Git object
+   database via `git archive <main>` into an isolated temporary directory and
+   `cargo build --release --locked --manifest-path rust/Cargo.toml --bin psiv-gate`
+   (with an isolated `--target-dir` kept alive for the scope), and `psiv-gate
+   worktree` moves the kept worktree DIR to COMMIT (never using the candidate
+   checkout or inherited `PSIV_*_BINARY` overrides);
 2. when COMMIT doesn't have main yet, main is merged into it there, in a
    merge commit that stays in DIR and is never pushed: the gate then proves
    the pull request as it would land, and main's tools never meet a tree
@@ -109,9 +110,6 @@ GATE_DIR = Path("build") / "gate"
 
 #: What tells the gate where this run's receipt goes (tools/gate.py `RECEIPT_ENV`).
 RECEIPT_ENV = "PSIV_GATE_RECEIPT"
-
-#: The Nix flake package output providing pinned main's `psiv-gate` executable.
-MAIN_GATE_ATTR = "psiv-gate"
 
 #: The signals that stop a run, its steps first.
 STOPS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
@@ -303,46 +301,50 @@ def git_common_dir(here: Path) -> Path:
         raise Unsupervised("the repository's Git directory couldn't be found") from error
 
 
-def main_gate_installable(common: Path, main: str) -> str:
-    """The Git ODB flake installable for pinned `main`'s `psiv-gate` package."""
+def validate_main_sha(main: str) -> str:
+    """Validate that pinned `main` is a full lowercase hex Git commit SHA."""
     if not (40 <= len(main) <= 64 and all(ch in "0123456789abcdef" for ch in main)):
         raise Unsupervised("the pinned main revision isn't a full Git commit SHA")
-    return f"git+{common.as_uri()}?rev={main}&allRefs=1#{MAIN_GATE_ATTR}"
+    return main
 
 
-def build_main_gate(here: Path, main: str, scope: str, gc_root_dir: Path) -> Path:
-    """Build pinned `main`'s `psiv-gate` from the Git object database into an
-    isolated `--out-link` GC root under `gc_root_dir`, inside `scope`, and
-    return its validated executable."""
+def build_main_gate(here: Path, main: str, scope: str, build_dir: Path) -> Path:
+    """Archive pinned `main` from the Git object database into `build_dir` and
+    build its `psiv-gate` binary with Cargo inside `scope`."""
     common = git_common_dir(here)
-    installable = main_gate_installable(common, main)
-    out_link = gc_root_dir / "result"
-    command = [
-        "nix",
-        "--extra-experimental-features", "nix-command flakes",
-        "build",
-        "--out-link", str(out_link),
-        "--no-write-lock-file",
-        "--no-update-lock-file",
-        "--option", "accept-flake-config", "false",
-        "--option", "allow-import-from-derivation", "false",
-        "--option", "pure-eval", "true",
-        installable,
+    validate_main_sha(main)
+    tar_path = build_dir / "main.tar"
+    src_dir = build_dir / "src"
+    target_dir = build_dir / "target"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    env = scrubbed_env()
+    archive_cmd = [
+        "git", "--git-dir", str(common), "archive",
+        "--format=tar", "--output", str(tar_path), main,
     ]
-    code = run_step(command, gc_root_dir, scope, env=scrubbed_env())
-    if code != 0:
+    if run_step(archive_cmd, build_dir, scope, env=env) != 0:
+        raise Unsupervised(f"trusted main's tree at {main[:12]} couldn't be archived")
+    if run_step(["tar", "-xf", str(tar_path), "-C", str(src_dir)], build_dir, scope, env=env) != 0:
+        raise Unsupervised(f"trusted main's tree at {main[:12]} couldn't be extracted")
+    tar_path.unlink(missing_ok=True)
+    cargo_cmd = [
+        "cargo", "build", "--release", "--locked",
+        "--manifest-path", "rust/Cargo.toml",
+        "--target-dir", str(target_dir),
+        "--bin", "psiv-gate",
+    ]
+    if run_step(cargo_cmd, src_dir, scope, env=env) != 0:
         raise Unsupervised(f"trusted main's psiv-gate at {main[:12]} couldn't be built")
-    if not out_link.is_symlink():
-        raise Unsupervised(f"trusted main's psiv-gate at {main[:12]} left no GC root link")
-    binary = out_link / "bin" / "psiv-gate"
+    binary = target_dir / "release" / "psiv-gate"
+    if binary.is_symlink():
+        raise Unsupervised(f"trusted main's psiv-gate at {main[:12]} is a symlink")
     try:
-        resolved = binary.resolve(strict=True)
-        mode = resolved.stat().st_mode
-    except (OSError, RuntimeError) as error:
+        mode = binary.lstat().st_mode
+    except OSError as error:
         raise Unsupervised(f"trusted main's psiv-gate at {main[:12]} is missing its executable") from error
-    if not stat.S_ISREG(mode) or not os.access(resolved, os.X_OK):
+    if not stat.S_ISREG(mode) or not os.access(binary, os.X_OK):
         raise Unsupervised(f"trusted main's psiv-gate at {main[:12]} isn't executable")
-    return resolved
+    return binary.resolve(strict=True)
 
 
 def read_receipt(path: Path, commit: str) -> dict | None:
@@ -440,9 +442,9 @@ def pr_gate(here: Path, worktree: Path, commit: str, gate: list[str]) -> tuple[i
         try:
             # What a run killed outright left running.
             stop_scope(scope)
-            gc_root_dir = Path(tempfile.mkdtemp(prefix="pr-gate-main-"))
+            build_dir = Path(tempfile.mkdtemp(prefix="pr-gate-main-"))
             try:
-                main_bin = build_main_gate(here, main, scope, gc_root_dir)
+                main_bin = build_main_gate(here, main, scope, build_dir)
                 try:
                     worktree_exit = run_step(
                         [str(main_bin), "worktree", str(worktree), full],
@@ -481,7 +483,7 @@ def pr_gate(here: Path, worktree: Path, commit: str, gate: list[str]) -> tuple[i
             finally:
                 signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
                 try:
-                    shutil.rmtree(gc_root_dir, ignore_errors=True)
+                    shutil.rmtree(build_dir, ignore_errors=True)
                 finally:
                     signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
         except Unsupervised as error:

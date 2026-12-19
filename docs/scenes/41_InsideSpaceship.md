@@ -148,7 +148,7 @@ CRAM's one writer. `Pal_FadeIn` copies the target, clears the live buffer,
 waits a dark frame, enables the display, steps every nibble one per frame,
 and waits one unchanged terminal pass. It is not a screen-cover timer.
 
-`nix develop --command heavy -- python3 -m oracle.ship_flight --fades --out build/ship-fades` measures the
+`heavy -- python3 -m oracle.ship_flight --fades --out build/ship-fades` measures the
 five sites' six executions on tape 35's two fixtures. It checks call/return
 instruction boundaries, every live palette word against its saved target,
 and the display bit on every fade frame. Python owns capture orchestration and
