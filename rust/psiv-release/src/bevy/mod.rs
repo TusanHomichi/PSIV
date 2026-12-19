@@ -66,7 +66,7 @@ pub const BEVY_LINUX: BevyPlatform = BevyPlatform {
     targets: &["x86_64-unknown-linux-gnu"],
     arch: "x86_64",
     suffix: ".tar.gz",
-    executable: BEVY_BINARY,
+    executable: "psiv",
     builder: BUILDER_BINARY,
     cargo_bevy: BEVY_BINARY,
     cargo_builder: BUILDER_BINARY,
@@ -79,7 +79,7 @@ pub const BEVY_WINDOWS: BevyPlatform = BevyPlatform {
     targets: &["x86_64-pc-windows-msvc"],
     arch: "x86_64",
     suffix: ".zip",
-    executable: "psiv-bevy.exe",
+    executable: "PSIV.exe",
     builder: "psiv-pack.exe",
     cargo_bevy: "psiv-bevy.exe",
     cargo_builder: "psiv-pack.exe",
@@ -106,14 +106,24 @@ pub fn platform_by_name(name: &str) -> Result<&'static BevyPlatform, ReleaseErro
     BEVY_PLATFORMS
         .iter()
         .find(|p| p.name == name)
-        .ok_or_else(|| ReleaseError(format!("unknown Bevy platform: {name}")))
+        .ok_or_else(|| ReleaseError(format!("unknown platform: {name}")))
 }
 
 impl BevyPlatform {
-    /// Archive folder stem: `PSIV-bevy-<version>-<platform>-<arch>`.
+    /// Shipped executable and builder file names in `build` output.
+    #[must_use]
+    pub(crate) fn artifact_names(&self) -> (&'static str, &'static str) {
+        match self.id {
+            PlatformId::Linux => ("psiv", "psiv-pack"),
+            PlatformId::Windows => ("PSIV.exe", "psiv-pack.exe"),
+            PlatformId::MacOs => ("PSIV", "psiv-pack"),
+        }
+    }
+
+    /// Archive folder stem: `PSIV-<version>-<platform>-<arch>`.
     #[must_use]
     pub fn archive_name(&self, version: &str) -> String {
-        format!("PSIV-bevy-{version}-{}-{}", self.name, self.arch)
+        format!("PSIV-{version}-{}-{}", self.name, self.arch)
     }
 
     /// Required file paths below the archive's root folder.

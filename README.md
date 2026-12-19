@@ -27,7 +27,7 @@ your AI assistant at this repo and ask it to follow
    **macOS** from the
    [Releases page](https://github.com/TusanHomichi/PSIV/releases) and extract
    it anywhere.
-2. **Start the game** (`psiv.x86_64`, `PSIV.exe`, or `PSIV.app`). On Windows
+2. **Start the game** (`psiv`, `PSIV.exe`, or `PSIV.app`). On Windows
    SmartScreen, choose **More info → Run anyway**; on macOS, PSIV is ad-hoc
    signed and not notarized, so allow it once in **System Settings → Privacy &
    Security → Open Anyway**.

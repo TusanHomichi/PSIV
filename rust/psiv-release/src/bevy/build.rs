@@ -8,7 +8,7 @@ use crate::{CmdSpec, PlatformId, ReleaseError, Runner, set_executable, system_ru
 
 use super::{BEVY_BINARY, BUILDER_PACKAGE, BevyPlatform};
 
-/// Result of a full `bevy-build`, including Linux split debug symbols.
+/// Result of a full `build`, including Linux split debug symbols.
 #[derive(Debug, Clone)]
 pub struct BevyBuildOutcome {
     pub binaries: Vec<PathBuf>,
@@ -20,13 +20,6 @@ pub fn workspace_target_directory(env: &BTreeMap<String, String>, workspace_dir:
     env.get("CARGO_TARGET_DIR")
         .filter(|value| !value.is_empty())
         .map_or_else(|| workspace_dir.join("target"), PathBuf::from)
-}
-
-fn output_names(platform: &BevyPlatform) -> (&'static str, &'static str) {
-    match platform.id {
-        PlatformId::Windows => ("psiv-bevy.exe", "psiv-pack.exe"),
-        PlatformId::Linux | PlatformId::MacOs => ("psiv-bevy", "psiv-pack"),
-    }
 }
 
 fn add_target_rustflags(env: &mut BTreeMap<String, String>, platform: &BevyPlatform, target: &str) {
@@ -125,7 +118,7 @@ pub fn build_with(
         runner(&CmdSpec::new("cargo", rust_args).with_env(env))?;
     }
 
-    let (bevy_out, pack_out) = output_names(platform);
+    let (bevy_out, pack_out) = platform.artifact_names();
     let mut made = Vec::with_capacity(2);
     for (cargo_name, dest_name, target_dir) in [
         (platform.cargo_bevy, bevy_out, &bevy_target),

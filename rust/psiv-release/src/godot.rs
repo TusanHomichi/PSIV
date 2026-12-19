@@ -10,8 +10,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::{
-    CmdSpec, DOWNLOAD_TIMEOUT_SECS, PLATFORMS, ReleaseError, Runner, archive, host_is_linux,
-    is_executable, set_executable, sha256_file, sha512_file, system_capture, system_run,
+    CmdSpec, DOWNLOAD_TIMEOUT_SECS, ReleaseError, Runner, archive, host_is_linux, is_executable,
+    set_executable, sha256_file, sha512_file, system_capture, system_run,
 };
 
 pub const ENV: &str = "PSIV_GODOT";
@@ -129,7 +129,7 @@ pub fn download(kind: &str, version: &str, downloads_file: &Path) -> Result<Down
     })
 }
 
-/// Cross-platform pinned Godot metadata (used in `export-metadata.json` and `failure.json`).
+/// Cross-platform pinned Godot metadata.
 pub fn pinned_godot_info(
     version_file: &Path,
     downloads_file: &Path,
@@ -657,10 +657,14 @@ pub fn install_godot(directory: &Path, cache: &Path) -> Result<PathBuf, ReleaseE
     let target = templates_directory(&version_text);
     fs::create_dir_all(&target)?;
     fs::write(target.join("version.txt"), version_bytes)?;
-    for platform in PLATFORMS {
-        let entry = format!("templates/{}", platform.template);
+    for template in [
+        "linux_release.x86_64",
+        "windows_release_x86_64.exe",
+        "macos.zip",
+    ] {
+        let entry = format!("templates/{template}");
         let bytes = archive::read_zip_entry(&templates_zip, &entry)?;
-        fs::write(target.join(platform.template), bytes)?;
+        fs::write(target.join(template), bytes)?;
     }
     Ok(program)
 }

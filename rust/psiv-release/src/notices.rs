@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::{CmdSpec, ReleaseError, Runner, godot, system_capture};
+use crate::{CmdSpec, ReleaseError, Runner, system_capture};
 
 pub const NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
-/// Every file [`write_notices`] writes, relative to its output directory.
+/// Every file [`crate::bevy::write_bevy_notices`] writes, relative to its output directory.
 pub const FILES: [&str; 1] = [NOTICES];
 
 pub const PSIV_REPOSITORY: &str = "https://github.com/TusanHomichi/PSIV";
@@ -86,105 +86,6 @@ fn cites(numbers: impl IntoIterator<Item = usize>) -> String {
         .map(|n| format!("[{n}]"))
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct GodotVersionInfo {
-    pub major: Option<serde_json::Value>,
-    pub minor: Option<serde_json::Value>,
-    pub patch: Option<serde_json::Value>,
-    pub status: Option<String>,
-    pub string: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct CopyrightPart {
-    pub files: Vec<String>,
-    pub copyright: Vec<String>,
-    pub license: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct CopyrightComponent {
-    pub name: String,
-    pub parts: Vec<CopyrightPart>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct GodotRecords {
-    #[serde(default)]
-    pub version: Option<GodotVersionInfo>,
-    #[serde(default)]
-    pub license: String,
-    #[serde(default)]
-    pub copyright: Vec<CopyrightComponent>,
-    #[serde(default)]
-    pub licenses: BTreeMap<String, String>,
-}
-
-fn json_num_str(val: Option<&serde_json::Value>) -> String {
-    match val {
-        Some(serde_json::Value::Number(n)) => n.to_string(),
-        Some(serde_json::Value::String(s)) => s.clone(),
-        _ => "None".to_owned(),
-    }
-}
-
-/// Format Godot's license and copyright records; rejects mismatched Godot versions.
-pub fn godot_section(
-    records: &GodotRecords,
-    pinned: &str,
-    texts: &mut Texts,
-) -> Result<String, NoticeError> {
-    let ver = records.version.as_ref().ok_or_else(|| {
-        NoticeError(format!(
-            "the Godot records are of no version, not the pinned {pinned}-stable"
-        ))
-    })?;
-    let number = format!(
-        "{}.{}.{}",
-        json_num_str(ver.major.as_ref()),
-        json_num_str(ver.minor.as_ref()),
-        json_num_str(ver.patch.as_ref()),
-    );
-    let matches_ver = number == pinned || number == format!("{pinned}.0");
-    if !matches_ver || ver.status.as_deref() != Some("stable") {
-        let label = ver.string.as_deref().unwrap_or("of no version");
-        return Err(NoticeError(format!(
-            "the Godot records are {label}, not the pinned {pinned}-stable"
-        )));
-    }
-    let ver_str = ver.string.as_deref().unwrap_or(pinned);
-    let mut lines = vec![
-        format!("Godot Engine {ver_str}, https://godotengine.org"),
-        String::new(),
-        records.license.trim_matches('\n').to_owned(),
-        String::new(),
-        "Godot contains these components; their licenses are cited by name below.".to_owned(),
-        String::new(),
-    ];
-    for component in &records.copyright {
-        lines.push(component.name.clone());
-        for part in &component.parts {
-            lines.push(format!("  Files: {}", part.files.join(", ")));
-            for (idx, holder) in part.copyright.iter().enumerate() {
-                let prefix = if idx == 0 { "Copyright:" } else { "          " };
-                lines.push(format!("  {prefix} {holder}"));
-            }
-            lines.push(format!("  License: {}", part.license));
-        }
-        lines.push(String::new());
-    }
-    let cited: Vec<String> = records
-        .licenses
-        .iter()
-        .map(|(name, text)| {
-            let n = texts.cite(name, text);
-            format!("{name} {}", cites([n]))
-        })
-        .collect();
-    lines.push(format!("Godot's licenses: {}.", cited.join("; ")));
-    Ok(lines.join("\n"))
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -594,9 +495,7 @@ pub fn crate_source(package: &MetadataPackage) -> String {
     }
 }
 
-pub const RUST_SECTION_GODOT: &str = "These Rust crates are linked into the extension and psiv-pack,\nunchanged; each archive holds the ones its platform uses.";
-
-pub const RUST_SECTION_BEVY: &str = "These Rust crates are linked into psiv-bevy and psiv-pack,\nunchanged; each archive holds the ones its platform uses.";
+pub const RUST_SECTION_BEVY: &str = "These Rust crates are linked into psiv and psiv-pack,\nunchanged; each archive holds the ones its platform uses.";
 
 pub fn rust_section_packages(
     packages: &[MetadataPackage],
@@ -643,25 +542,6 @@ pub fn rust_section_packages(
     Ok(lines.join("\n"))
 }
 
-pub fn rust_section(
-    metadata: &CargoMetadata,
-    roots: &[&str],
-    rustc: &str,
-    sysroot: &Path,
-    kept_licenses: &Path,
-    texts: &mut Texts,
-) -> Result<String, NoticeError> {
-    let packages = linked(metadata, roots)?;
-    rust_section_packages(
-        &packages,
-        RUST_SECTION_GODOT,
-        rustc,
-        sysroot,
-        kept_licenses,
-        texts,
-    )
-}
-
 pub fn toolchain(rust_dir: &Path, runner: Runner<'_>) -> Result<(String, PathBuf), NoticeError> {
     let rustc_ver = runner(&CmdSpec::new("rustc", ["--version"]).with_cwd(rust_dir))?;
     let sysroot = runner(&CmdSpec::new("rustc", ["--print", "sysroot"]).with_cwd(rust_dir))?;
@@ -706,18 +586,6 @@ pub fn render(psiv_commit: &str, sections: &[(&str, String)], texts: &Texts) -> 
     lines.join("\n")
 }
 
-/// Optional overrides for deterministic tests of [`write_notices`].
-#[derive(Debug, Default)]
-pub struct WriteNoticesOptions<'a> {
-    pub targets: &'a [&'a str],
-    pub roots: &'a [&'a str],
-    pub pinned: &'a str,
-    pub metadata: Option<CargoMetadata>,
-    pub rust_toolchain: Option<(String, PathBuf)>,
-    pub psiv_commit: Option<&'a str>,
-    pub kept_licenses: Option<&'a Path>,
-}
-
 /// Resolve the full commit hash of the PSIV checkout at `root`.
 pub fn psiv_commit(root: &Path) -> Result<String, NoticeError> {
     let res = system_capture(&CmdSpec::new("git", ["rev-parse", "HEAD"]).with_cwd(root)).map_err(
@@ -739,79 +607,4 @@ pub fn psiv_commit(root: &Path) -> Result<String, NoticeError> {
         ));
     }
     Ok(commit)
-}
-
-/// Write [`FILES`] (`THIRD-PARTY-NOTICES.txt`) into `out`.
-pub fn write_notices(
-    godot_json: &Path,
-    out: &Path,
-    opts: WriteNoticesOptions<'_>,
-) -> Result<Vec<PathBuf>, NoticeError> {
-    let root = psiv_testkit::repo_root();
-    let records_text = fs::read_to_string(godot_json)?;
-    let records: GodotRecords = serde_json::from_str(&records_text)
-        .map_err(|e| NoticeError(format!("invalid godot.json: {e}")))?;
-
-    let psiv_commit = match opts.psiv_commit {
-        Some(c) => c.to_owned(),
-        None => psiv_commit(&root)?,
-    };
-    if psiv_commit.len() != 40
-        || !psiv_commit
-            .chars()
-            .all(|c| matches!(c, '0'..='9' | 'a'..='f'))
-    {
-        return Err(NoticeError(
-            "the PSIV source revision must be a full commit hash".to_owned(),
-        ));
-    }
-
-    let kept_owned = kept_licenses_dir();
-    let kept = opts.kept_licenses.unwrap_or(&kept_owned);
-    let metadata = match opts.metadata {
-        Some(m) => m,
-        None => cargo_metadata(
-            opts.targets,
-            &root.join("rust/Cargo.toml"),
-            &mut system_capture,
-        )?,
-    };
-    let (rustc, sysroot) = match opts.rust_toolchain {
-        Some(r) => r,
-        None => toolchain(&root.join("rust"), &mut crate::system_run)?,
-    };
-
-    let mut texts = Texts::new();
-    let godot_sec = godot_section(&records, opts.pinned, &mut texts)?;
-    let rust_sec = rust_section(&metadata, opts.roots, &rustc, &sysroot, kept, &mut texts)?;
-
-    let body = render(
-        &psiv_commit,
-        &[("Godot Engine", godot_sec), ("Rust", rust_sec)],
-        &texts,
-    );
-    fs::create_dir_all(out)?;
-    fs::write(out.join(NOTICES), body)?;
-    Ok(FILES.iter().map(|name| out.join(name)).collect())
-}
-
-/// High-level `psiv-release notices` wrapper reading `.godot-version`.
-pub fn notices_cmd(godot_json: &Path, out: &Path) -> Result<Vec<PathBuf>, ReleaseError> {
-    let root = psiv_testkit::repo_root();
-    let pinned = godot::required_version(&root.join(godot::VERSION_FILE))?;
-    let targets: Vec<&str> = crate::PLATFORMS
-        .iter()
-        .flat_map(|p| p.targets.iter().copied())
-        .collect();
-    let roots = [crate::EXTENSION_PACKAGE, crate::BUILDER_PACKAGE];
-    Ok(write_notices(
-        godot_json,
-        out,
-        WriteNoticesOptions {
-            targets: &targets,
-            roots: &roots,
-            pinned: &pinned,
-            ..WriteNoticesOptions::default()
-        },
-    )?)
 }

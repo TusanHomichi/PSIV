@@ -46,7 +46,7 @@
           # drivers/egl/egl_manager.cpp:470 (#770). Each wrapper sets these paths
           # for its own process only, so other GL programs started from the shell
           # keep the host's drivers; godot-runtime-env.json shares the exact same
-          # closure with exported Linux binaries (rust/psiv-release/src/linux_runtime.rs).
+          # closure with the Nix shell's Godot wrapper and verifier.
           driPath = "${pkgs.mesa}/lib/dri";
           eglVendorDir = "${pkgs.mesa}/share/glvnd/egl_vendor.d";
 

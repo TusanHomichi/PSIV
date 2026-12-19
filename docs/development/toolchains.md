@@ -132,11 +132,11 @@ gh workflow run release.yml --ref <branch>
 gh run download <run-id> --name archive-linux
 ```
 
-Unpack the archive on the Deck and start `psiv.x86_64`. It reads its pack and
+Unpack the archive on the Deck and start `psiv`. It reads its pack and
 keeps its saves in `~/.local/share/PSIV`, so a pack there that suits this
 version is used as it is, and otherwise the setup screen asks for the ROM. The
 workflow builds Linux on the oldest Ubuntu runner GitHub offers. The Linux build
-checks both the extension and `psiv-pack` with `readelf` and refuses glibc
+checks both `psiv` and `psiv-pack` with `readelf` and refuses glibc
 requirements above SteamOS's 2.41; a build on a newer distribution can otherwise
 link symbols the Deck cannot load.
 
@@ -146,13 +146,16 @@ Players download one archive per system — Linux, Windows, and macOS — which 
 [player's guide](../PLAYING.md) describes. The
 [release workflow](../../.github/workflows/release.yml) builds them on GitHub's
 runners with [`psiv-release`](../../rust/psiv-release/src/lib.rs), which owns
-the steps: each system's extension and `psiv-pack`, the export of every platform
-from Linux, the [third-party notices](../../rust/psiv-release/src/notices.rs),
-and an archive per system that is checked for exactly the files a release holds
-and started headless, as a first run, on its own system. It runs on every pull
-request that touches the packaging, and pushing a version tag (for example
-`v1.1.0`) publishes the archives as that tag's GitHub release.
+the steps: each system's Bevy host (`psiv`, `PSIV.exe`, or `PSIV.app`) and
+`psiv-pack`, the Rust-only
+[third-party notices](../../rust/psiv-release/src/notices.rs), and an archive
+per system that is checked for exactly the files a release holds and smoked as
+a first run on its own system (under Xvfb with software Vulkan on Linux, and
+headless self-checks on every platform). It runs on every pull request that
+touches the packaging, and pushing a version tag (for example `v1.1.0`)
+publishes the archives as that tag's GitHub release.
 
-The notices identify the exact PSIV source revision, list Godot's and every
-linked Rust crate's license, and include the license texts. Pull-request and manual workflow runs validate archives
-without publishing a release; never send private ROM inputs to those runners.
+The notices identify the exact PSIV source revision, list every linked Rust
+crate's license, and include the license texts. Pull-request and manual workflow
+runs validate archives without publishing a release; never send private ROM
+inputs to those runners.

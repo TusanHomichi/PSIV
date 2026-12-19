@@ -23,7 +23,7 @@ If a player asks you (an AI assistant or coding agent) to get PSIV set up for th
    `https://github.com/TusanHomichi/PSIV/releases/latest` (via `gh release download`
    or `curl`/`Invoke-WebRequest`), and verify it against `SHA256SUMS.txt` on the
    same release:
-   - Linux (x86-64): `PSIV-*-linux-x86_64.tar.gz` → extract with `tar xzf`, run `./psiv.x86_64`.
+   - Linux (x86-64): `PSIV-*-linux-x86_64.tar.gz` → extract with `tar xzf`, run `./psiv`.
    - Windows (64-bit): `PSIV-*-windows-x86_64.zip` → extract with `Expand-Archive`, run `PSIV.exe`.
    - macOS (Apple silicon & Intel): `PSIV-*-macos-universal.zip` → extract `PSIV.app` (ad-hoc signed, not notarized; on first run, the player needs to allow it once in **System Settings → Privacy & Security → Open Anyway**).
 3. **Ask the player for the path to their own US Genesis/Mega Drive ROM.**
@@ -34,7 +34,7 @@ If a player asks you (an AI assistant or coding agent) to get PSIV set up for th
    their ROM on the setup screen (or click **Play Sandbox (No ROM)** if they want
    to explore PSIV's original MIT starter pack without a ROM), or pass their
    verified ROM path as the first command-line argument (e.g.
-   `./psiv.x86_64 "/path/to/rom.md"`) to build the pack automatically into their
+   `./psiv "/path/to/rom.md"`) to build the pack automatically into their
    user data folder and boot straight to the title screen.
 5. **Hand back a short summary:** where you extracted PSIV, where their saves
    and `settings.json` live ([below](#where-your-pack-and-saves-live)), the basic
@@ -70,12 +70,12 @@ anywhere, and launch the game:
 
 | System | Archive | Start |
 | --- | --- | --- |
-| Linux and the Steam Deck (x86-64) | `PSIV-<version>-linux-x86_64.tar.gz` | `psiv.x86_64` |
+| Linux and the Steam Deck (x86-64) | `PSIV-<version>-linux-x86_64.tar.gz` | `psiv` |
 | Windows (64-bit) | `PSIV-<version>-windows-x86_64.zip` | `PSIV.exe` |
 | macOS (Apple silicon and Intel) | `PSIV-<version>-macos-universal.zip` | `PSIV.app` |
 
 Everything needed to run is inside the archive. You do not need to install
-Godot, Rust, or Python, or download this project's source.
+Rust or Python, or download this project's source.
 
 The first launch opens the setup screen:
 
@@ -97,13 +97,13 @@ same pack with `psiv-pack sandbox <out-dir>` and launch with
 `PSIV_RUNTIME_PACK=<out-dir>`.
 
 **Linux.** Unpack with `tar xzf PSIV-<version>-linux-x86_64.tar.gz` and run
-`./psiv.x86_64` in the extracted folder. You can also launch it from another
+`./psiv` in the extracted folder. You can also launch it from another
 directory using its full path; the working directory does not affect where your
 pack or saves live.
 
-**Steam Deck.** In Desktop Mode, extract the archive and run `psiv.x86_64` once
+**Steam Deck.** In Desktop Mode, extract the archive and run `psiv` once
 to pick your ROM. Then open Steam, choose **Games → Add a Non-Steam Game to My
-Library**, and select `psiv.x86_64`. After that, it plays straight from Game
+Library**, and select `psiv`. After that, it plays straight from Game
 Mode with the Deck's controls.
 
 **Windows.** Extract the zip first (right-click → **Extract All**): the game
@@ -226,8 +226,9 @@ Where PSIV knowingly differs from the cartridge, there is an open issue: see
 For anything else, follow the
 [bug reporting guide](https://github.com/TusanHomichi/PSIV/blob/main/docs/REPORTING.md)
 or [open an issue](https://github.com/TusanHomichi/PSIV/issues/new/choose)
-with your system, PSIV's version, what happened and where in the game, and the
-game's log (`logs/godot.log` in the user data folder above). Using an AI
+with your system, PSIV's version, what happened and where in the game, and any
+terminal output or error message from launching PSIV or running
+`psiv --self-check`. Using an AI
 assistant? Point it at the bug reporting guide and it can collect your log,
 save slot info, and system details to file the report for you.
 

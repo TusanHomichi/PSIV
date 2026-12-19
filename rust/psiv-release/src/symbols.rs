@@ -13,7 +13,6 @@ use crate::{CmdSpec, ReleaseError, Runner, json_pretty_line, sha256_file};
 
 pub const ELF_MAGIC: [u8; 4] = *b"\x7fELF";
 pub const BUILD_SYMBOLS_FILE: &str = "build-symbols.json";
-pub const EXPORT_METADATA_FILE: &str = "export-metadata.json";
 pub const FAILURE_REPORT_FILE: &str = "failure.json";
 
 /// Error when extracting or verifying ELF symbols or staging crash directories.
@@ -46,7 +45,7 @@ impl From<ReleaseError> for SymbolError {
     }
 }
 
-/// One sidecar file entry recorded in `export-metadata.json` or `failure.json`.
+/// One sidecar file entry recorded in `failure.json`.
 #[derive(Debug, Clone, Serialize)]
 pub struct SidecarEntry {
     pub file: String,

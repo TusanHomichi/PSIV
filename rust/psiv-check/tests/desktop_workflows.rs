@@ -79,8 +79,17 @@ fn release_transitive_members() -> (BTreeSet<String>, BTreeSet<String>) {
         deps_by_name.insert(pkg_name, direct_deps);
     }
 
+    let bevy_manifest: toml::Table = toml::from_str(&read("bevy/Cargo.toml")).unwrap();
+    let bevy_pkg_name = bevy_manifest["package"]["name"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut bevy_deps = BTreeSet::new();
+    collect_dep_table_keys(&bevy_manifest, &mut bevy_deps);
+    deps_by_name.insert(bevy_pkg_name.clone(), bevy_deps);
+
     let mut visited = BTreeSet::new();
-    let mut stack: Vec<String> = ["psiv-godot", "psiv-pack", "psiv-release"]
+    let mut stack: Vec<String> = [bevy_pkg_name.as_str(), "psiv-pack", "psiv-release"]
         .into_iter()
         .map(str::to_owned)
         .collect();
@@ -150,25 +159,37 @@ fn release_workflow_scopes_rust_triggers_and_caches_non_tag_builds() {
 
     for required in [
         RELEASE_WORKFLOW,
-        ".godot-version",
+        "bevy/Cargo.toml",
+        "bevy/Cargo.lock",
+        "bevy/**",
+        "packs/sandbox/**",
+        "oracle/fixtures/battle_animation_remainder.json",
+        "rust/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust-toolchain.toml",
         "LICENSE",
         "docs/PLAYING.md",
+        ".gitattributes",
+    ] {
+        assert!(
+            paths.contains(required),
+            "{RELEASE_WORKFLOW}: missing pull_request trigger {required}"
+        );
+    }
+
+    for forbidden in [
+        ".godot-version",
         "godot/export_presets.cfg",
         "godot/field.tscn",
         "godot/project.godot",
         "godot/psiv.gdextension",
         "godot/psiv.gdextension.uid",
-        "oracle/fixtures/battle_animation_remainder.json",
-        "rust/Cargo.toml",
-        "rust/Cargo.lock",
-        "rust-toolchain.toml",
-        ".gitattributes",
         "tools/godot-downloads.json",
         "tools/godot.py",
     ] {
         assert!(
-            paths.contains(required),
-            "{RELEASE_WORKFLOW}: missing pull_request trigger {required}"
+            !paths.contains(forbidden),
+            "{RELEASE_WORKFLOW}: Godot trigger {forbidden} should not trigger Bevy release CI"
         );
     }
 
@@ -184,7 +205,7 @@ fn release_workflow_scopes_rust_triggers_and_caches_non_tag_builds() {
         "{RELEASE_WORKFLOW}: concurrency.group must distinguish PRs from tags/refs: {group}"
     );
 
-    for job_name in ["build", "export", "package"] {
+    for job_name in ["build", "notices", "package"] {
         let job = &workflow["jobs"][job_name];
         assert_eq!(
             job["env"]["CARGO_INCREMENTAL"].as_str(),
@@ -200,17 +221,19 @@ fn release_workflow_scopes_rust_triggers_and_caches_non_tag_builds() {
     );
     assert_eq!(build_cache["if"].as_str(), Some("github.ref_type != 'tag'"));
     let build_key = build_cache["with"]["key"].as_str().unwrap_or("");
-    let expected_build_key = "release-build-${{ matrix.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/Cargo.lock', 'rust-toolchain.toml') }}";
+    let expected_build_key = "release-build-${{ matrix.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bevy/Cargo.lock', 'rust/Cargo.lock', 'rust-toolchain.toml') }}";
     assert_eq!(build_key, expected_build_key);
     let build_path = build_cache["with"]["path"].as_str().unwrap_or("");
     assert!(
-        build_path.contains("rust/target") && build_path.contains("~/.cargo/registry/cache"),
+        build_path.contains("bevy/target")
+            && build_path.contains("rust/target")
+            && build_path.contains("~/.cargo/registry/cache"),
         "unexpected release build cache path: {build_path}"
     );
 
     for (job_name, expected_key) in [
         (
-            "export",
+            "notices",
             build_key.replace("${{ matrix.platform }}", "linux"),
         ),
         ("package", build_key.to_owned()),
@@ -228,7 +251,9 @@ fn release_workflow_scopes_rust_triggers_and_caches_non_tag_builds() {
         );
         let path = restore["with"]["path"].as_str().unwrap_or("");
         assert!(
-            path.contains("rust/target") && path.contains("~/.cargo/registry/cache"),
+            path.contains("bevy/target")
+                && path.contains("rust/target")
+                && path.contains("~/.cargo/registry/cache"),
             "unexpected restore path for {job_name}: {path}"
         );
     }
