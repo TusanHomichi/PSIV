@@ -88,11 +88,11 @@ jobs:
           shared-key: psiv-rust
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
-      - name: Install Xvfb and Python test packages
+      - name: Install Xvfb
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            xvfb xauth x11-xkb-utils xkb-data xfonts-base python3-pil python3-numpy
+            xvfb xauth x11-xkb-utils xkb-data xfonts-base
           xvfb-run -a true
       - name: Install cargo-deny
         uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15

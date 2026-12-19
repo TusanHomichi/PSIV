@@ -6,7 +6,7 @@ use nix::unistd::{AccessFlags, access};
 use psiv_gate::lock_reporting::RUNNER_WAIT_ENV;
 use psiv_gate::procfs::{PROC_ROOT, online_cpus};
 use psiv_gate::tree_rss::format_utc;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -32,25 +32,13 @@ pub(super) const RECEIPT_ENV: &str = "PSIV_GATE_RECEIPT";
 /// Executable override exported to lane commands so nested helpers reuse this binary.
 pub(super) const GATE_BINARY_ENV: &str = "PSIV_GATE_BINARY";
 
-/// Python modules the gate's commands import, paired with their installed names.
-pub(super) const GATE_PYTHON_MODULES: [(&str, &str); 2] =
-    [("PIL.Image", "Pillow"), ("numpy", "NumPy")];
-
-/// Rust toolchain commands probed in order (catches rustup shims without components).
-pub(super) const GATE_RUST_PROBES: [(&str, &[&str]); 3] = [
+/// Toolchain commands probed in order (catches missing interpreters and rustup shims without components).
+pub(super) const GATE_TOOLCHAIN_PROBES: [(&str, &[&str]); 4] = [
+    ("python3", &["python3", "--version"]),
     ("cargo", &["cargo", "--version"]),
     ("rustfmt", &["cargo", "fmt", "--version"]),
     ("clippy", &["cargo", "clippy", "--version"]),
 ];
-
-const IMPORT_PROBE: &str = concat!(
-    "import importlib, sys\n",
-    "for name in sys.argv[1:]:\n",
-    "    try:\n",
-    "        importlib.import_module(name)\n",
-    "    except Exception:\n",
-    "        print(name)\n",
-);
 
 /// Cores this process may run on, at least 1.
 pub(super) fn available_cores() -> usize {
@@ -171,39 +159,16 @@ pub(super) fn toolchain_missing(
     env: &BTreeMap<OsString, OsString>,
     root: &Path,
 ) -> io::Result<Vec<String>> {
-    toolchain_missing_with(env, root, &GATE_PYTHON_MODULES, &GATE_RUST_PROBES)
+    toolchain_missing_with(env, root, &GATE_TOOLCHAIN_PROBES)
 }
 
 pub(super) fn toolchain_missing_with(
     env: &BTreeMap<OsString, OsString>,
     root: &Path,
-    modules: &[(&str, &str)],
-    rust: &[(&str, &[&str])],
+    probes: &[(&str, &[&str])],
 ) -> io::Result<Vec<String>> {
-    let mut py_argv = Vec::with_capacity(3 + modules.len());
-    py_argv.extend(["python3", "-c", IMPORT_PROBE]);
-    py_argv.extend(modules.iter().map(|(import_name, _)| *import_name));
-    let mut missing = match probe(&py_argv, env, root)? {
-        None => vec!["python3".into()],
-        Some(output) => {
-            if output.status.success() {
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                let failed: HashSet<&str> = stdout.split_whitespace().collect();
-                modules
-                    .iter()
-                    .filter(|(import_name, _)| failed.contains(import_name))
-                    .map(|(_, installed)| (*installed).to_owned())
-                    .collect()
-            } else {
-                // A crashing probe cannot say which import failed, so none counts.
-                modules
-                    .iter()
-                    .map(|(_, installed)| (*installed).to_owned())
-                    .collect()
-            }
-        }
-    };
-    for &(name, argv) in rust {
+    let mut missing = Vec::new();
+    for &(name, argv) in probes {
         let ran = probe(argv, env, root)?;
         if ran.is_none_or(|out| !out.status.success()) {
             missing.push(name.to_owned());

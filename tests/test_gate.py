@@ -194,32 +194,37 @@ class LauncherToolchainCase(unittest.TestCase):
                 self.assertIn(words, res.stderr)
             self.assertFalse((root / "build").exists())
 
-    def test_prebuilt_import_probe_distinguishes_broken_packages_and_submodules(self):
-        # A missing Cargo stops even the healthy control before admission.
-        for image, numpy, missing in (
-            ("", "", ()),
-            ("raise ImportError('no _imaging')", "", ("Pillow",)),
-            ("", "raise RuntimeError('wrong abi')", ("NumPy",)),
-            ("raise ImportError", "raise RuntimeError", ("Pillow", "NumPy")),
-        ):
-            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp).resolve()
-                for module, content in (("PIL.__init__", ""), ("PIL.Image", image), ("numpy", numpy)):
-                    path = root.joinpath(*module.split(".")).with_suffix(".py")
-                    path.parent.mkdir(exist_ok=True)
-                    path.write_text(content)
-                bin_dir = root / "bin"
-                bin_dir.mkdir()
-                (bin_dir / "python3").symlink_to(sys.executable)
-                result = subprocess.run(
-                    [sys.executable, str(GATE_SCRIPT), "--wait"],
-                    cwd=root, env=clean_gate_env(PATH=str(bin_dir), PYTHONPATH=""),
-                    capture_output=True, text=True, timeout=15,
-                )
-                self.assertEqual(result.returncode, EXIT_UNEQUIPPED, result.stderr)
-                expected = ", ".join((*missing, "cargo", "rustfmt", "clippy"))
-                self.assertIn(f"nothing was run: no {expected} (", result.stderr)
-                self.assertFalse((root / "build").exists())
+    def test_prebuilt_python_probe_requires_working_python_without_extra_packages(self):
+        # A missing Cargo stops even the healthy Python control before admission.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            (bin_dir / "python3").symlink_to(sys.executable)
+            result = subprocess.run(
+                [sys.executable, str(GATE_SCRIPT), "--wait"],
+                cwd=root, env=clean_gate_env(PATH=str(bin_dir), PYTHONPATH=""),
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(result.returncode, EXIT_UNEQUIPPED, result.stderr)
+            self.assertIn("nothing was run: no cargo, rustfmt, clippy (", result.stderr)
+            self.assertFalse((root / "build").exists())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            broken_python = bin_dir / "python3"
+            broken_python.write_text("#!/bin/sh\nexit 1\n")
+            broken_python.chmod(0o755)
+            result = subprocess.run(
+                [sys.executable, str(GATE_SCRIPT), "--wait"],
+                cwd=root, env=clean_gate_env(PATH=str(bin_dir), PYTHONPATH=""),
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(result.returncode, EXIT_UNEQUIPPED, result.stderr)
+            self.assertIn("nothing was run: no python3, cargo, rustfmt, clippy (", result.stderr)
+            self.assertFalse((root / "build").exists())
 
     def test_cold_bootstrap_missing_or_broken_cargo_exits_126_without_side_effects(self):
         cases = [

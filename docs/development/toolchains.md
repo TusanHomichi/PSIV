@@ -9,7 +9,7 @@ release-packaging notes for [DEVELOPMENT.md](../DEVELOPMENT.md).
 
 On x86-64 Linux, install the packages listed in `.github/workflows/ci.yml`
 alongside rustup (which reads [`rust-toolchain.toml`](../../rust-toolchain.toml)):
-Python with Pillow and NumPy, `cargo-deny`, `shellcheck`, Xvfb with Mesa's
+Python 3, `cargo-deny`, `shellcheck`, Xvfb with Mesa's
 software rasterizer, and the Bevy Linux build/runtime libraries with Mesa's
 Lavapipe Vulkan ICD. Python's zlib variant does not change any image digest:
 every hash that names an image, in the tests and in the pack's `png_sha256`
