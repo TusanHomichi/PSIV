@@ -114,7 +114,7 @@ pub const TAPE_32_STATUS_2: Recipe<'static> = Recipe {
 };
 
 /// Tape 33 is a forced battle: tape 07's own field prefix, with the three RAM
-/// patches `python3 -m oracle.force --formation 0xD2` writes (the Passageway's
+/// patches `psiv-oracle force --formation 0xD2` writes (the Passageway's
 /// encounter group at the encounter, the seed word that lands the draw on
 /// formation $D2, the map cells back), then its attack policy. Round 1 is the
 /// two Zol slugs' Fusion; the options reopen over the MetaSlug about frame 25496.

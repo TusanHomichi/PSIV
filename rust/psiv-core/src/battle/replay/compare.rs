@@ -318,7 +318,7 @@ fn effect_divergence(
         }
         // The cells a port event reports: battle agility (`agi_bat`, both
         // sides' fixtures) and the party's battle attack and defence
-        // (`atk_bat`, `dfs_bat`, which `oracle/sweep/arc.py` adds because the
+        // (`atk_bat`, `dfs_bat`, which `rust/psiv-oracle/src/sweep/arc.rs` adds because the
         // extractor reads the derived cells instead).
         let stat = match field.as_str() {
             "agi_bat" => TechniqueStat::Agility,
@@ -403,7 +403,7 @@ pub(crate) fn divergence(round: &Round, timeline: &[BattleEvent]) -> Option<Dive
         // byte is the one the action's **last** pass wrote - `loc_B6A2` presets
         // all nine before every pass (`ps4.asm:17493-17498`), so an earlier
         // pass's verdicts are overwritten - which is the frame
-        // `oracle/fixture/observations.py`'s `pass_frame` picks and what makes
+        // `rust/psiv-oracle/src/fixture/observations/`'s `pass_frame` picks and what makes
         // the verdict comparison below a strict one.
         let entry =
             |wanted: FighterId| action.targets.iter().find(|target| id(target.id) == wanted);
@@ -528,8 +528,8 @@ pub(crate) fn divergence(round: &Round, timeline: &[BattleEvent]) -> Option<Dive
         } else {
             // The log's action ran the ability roll, so the port's own arm has
             // to be what answers it. `Wasted` is the log's reading of an
-            // ability that left nothing behind - and `oracle/fixture/
-            // enemies.py` says why that reading cannot be a strict one: a turn
+            // ability that left nothing behind - and `rust/psiv-oracle/src/fixture/
+            // enemies.rs` says why that reading cannot be a strict one: a turn
             // whose arm ran and found nothing to do (a status the target
             // already carries) is the same log as a turn whose arm does not
             // exist, so the port may answer either way. What it may not do is
@@ -550,7 +550,7 @@ pub(crate) fn divergence(round: &Round, timeline: &[BattleEvent]) -> Option<Dive
                 (Kind::Wasted, EnemyTurn::Ability(skill)) if Some(*skill) == action.ability => {
                     // The log cannot tell this turn from one the arm spent:
                     // both draw the ability roll and nothing else, and neither
-                    // leaves a cell behind (`oracle/fixture/enemies.py`). What
+                    // leaves a cell behind (`rust/psiv-oracle/src/fixture/enemies.rs`). What
                     // it *can* say is that nothing was resolved - so the arm is
                     // accepted only if nothing was.
                     let resolved =
@@ -666,7 +666,7 @@ pub(crate) fn divergence(round: &Round, timeline: &[BattleEvent]) -> Option<Dive
                     // The verdict is always compared; the damage word only
                     // where the log shows one moving. A word rewritten to the
                     // value it already held is invisible
-                    // (`oracle/fixture/assembly.py`'s undetermined list), and
+                    // (`rust/psiv-oracle/src/fixture/assembly.rs`'s undetermined list), and
                     // the HP left on the slot below is what pins the number
                     // either way.
                     let matches_damage = target.damage.is_none_or(|d| damage == Some(d));

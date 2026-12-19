@@ -31,15 +31,15 @@ oracle/bin/psiv_oracle \
 cargo run --locked --quiet --manifest-path rust/Cargo.toml -p psiv-oracle \
     -- rng-trace check oracle/logs/tape07_rolls.csv \
     oracle/logs/tape07_battle.csv
-python3 -m oracle.fixture --trace oracle/logs/tape07_rolls.csv \
+psiv-oracle fixture --trace oracle/logs/tape07_rolls.csv \
     --log oracle/logs/tape07_battle.csv \
     --out rust/psiv-core/src/battle/replay_fixtures/tape07_first_battle.json
 cargo test --manifest-path rust/Cargo.toml -p psiv-core \
     -- tape07
 ```
 
-The last two steps are the replay: `python3 -m oracle.fixture` (the CLI of the
-`oracle/fixture/` package) writes the battle's start state, its rolls with the
+The last two steps are the replay: `psiv-oracle fixture` (the CLI of the
+`rust/psiv-oracle/src/fixture/` package) writes the battle's start state, its rolls with the
 frame and role of each, and what the RAM log shows every action doing, and
 `psiv-core` replays it - `rust/psiv-core/src/battle/replay/`, whose
 `data.rs` is the one test that replays **every** fixture in
@@ -183,14 +183,14 @@ fixtures' provenance and both replays' draw accounting are in
 
 A tape can only meet the formations its own RNG path draws, which is a problem
 when the ability under test belongs to an enemy the tapes never reach.
-`python3 -m oracle.force` forces one:
+`psiv-oracle force` forces one:
 
 ```sh
-python3 -m oracle.force --formation 0x5E --out build/forced/helex \
+psiv-oracle force --formation 0x5E --out build/forced/helex \
     --require-ability 2
-python3 -m oracle.force --formation 0x53 --vehicle 2 \
+psiv-oracle force --formation 0x53 --vehicle 2 \
     --out build/forced/icedigger
-python3 -m oracle.force --event 8 --out build/forced/event8 --durable \
+psiv-oracle force --event 8 --out build/forced/event8 --durable \
     --max-rounds 12 --require-ability 0x4B
 ```
 
@@ -207,9 +207,9 @@ loading, rather than waiting N frames at the ready command menu. It can change
 fixed-policy captures (including the recorded Juza event capture), but it does
 **not guarantee a different RNG path for `--event N`**. Event battles select
 `Event_Battle_Index` directly, without a formation draw or a seed patch
-(`oracle/force/selectors.py:event_selector`). With `--party-script`, the pilot
+(`rust/psiv-oracle/src/force/selectors.rs:event_selector`). With `--party-script`, the pilot
 preserves the probe prefix through enemy loading, then supplies inputs when
-menus are ready (`oracle/force/phases.py`, `oracle/force/script_capture.py`).
+menus are ready (`rust/psiv-oracle/src/force/phases/`, `rust/psiv-oracle/src/force/script_capture.rs`).
 Idle frames during that load can leave both the seed and later inputs unchanged:
 the Dark Force 3 scripted case produced identical action frames at delays 1–5
 ([observation](../docs/battle/ENEMY_ABILITIES_ENDGAME.md)).
@@ -228,9 +228,9 @@ formation draw. To capture Juza's ZAN/FORCEFLASH and Zio's complete initial
 barrier → nightmare → BLACK WAVE sequence:
 
 ```sh
-python3 -m oracle.force --event 3 --prepare-script \
+psiv-oracle force --event 3 --prepare-script \
   --scout build/event-bosses/script-scout.json --out build/event-bosses/base
-python3 -m oracle.sweep.event_bosses --capture --extract
+psiv-oracle sweep event-bosses --capture --extract
 ```
 
 The recipe writes `commands.json` and passes explicit `--ram-patch` party
@@ -254,12 +254,12 @@ reproduces each:
 | directory or files | what | recipe |
 |---|---|---|
 | `tape07_first_battle.json`, `tape09_second_battle.json` | the first battles, natural tapes | `oracle/tapes/07_*`, `09_*` |
-| `forced_*.json` | single forced formations | `python3 -m oracle.force` ([forced](../docs/oracle/BATTLE_ORACLE_FORCED.md)) |
-| `sweep_motavia/` | every Motavia formation | `python3 -m oracle.sweep` ([sweep](../docs/oracle/BATTLE_ORACLE_SWEEP.md)) |
-| `arc_motavia/`, `arc_zelan/` | status and stat abilities | `python3 -m oracle.sweep.arc`, `oracle.sweep.zelan` |
+| `forced_*.json` | single forced formations | `psiv-oracle force` ([forced](../docs/oracle/BATTLE_ORACLE_FORCED.md)) |
+| `sweep_motavia/` | every Motavia formation | `psiv-oracle sweep` ([sweep](../docs/oracle/BATTLE_ORACLE_SWEEP.md)) |
+| `arc_motavia/`, `arc_zelan/` | status and stat abilities | `psiv-oracle sweep arc`, `oracle.sweep.zelan` |
 | `arc_zelan_damage/`, `air_castle/`, `endgame/` | later damage and effect pairs, bosses | `oracle.sweep.forced_cases` (`air_castle`, `endgame`) |
 | `siren386_*`, `browren486_*`, `zio_event06_psycho.json` | party-script captures | `oracle.force --party-script` |
-| `player/` | party techniques and skills | `python3 -m oracle.sweep.player_abilities` |
+| `player/` | party techniques and skills | `psiv-oracle sweep player-abilities` |
 
 What the status and stat captures show is
 [ENEMY_EFFECT_ABILITIES.md](../docs/battle/ENEMY_EFFECT_ABILITIES.md#10-what-the-captures-show).
@@ -273,7 +273,7 @@ provide named recipes; route damage and player cases use `--cases`.
 The region sweep supplies generated formation cases to that same runner.
 
 ```sh
-python3 -m oracle.sweep.forced_cases --cases build/cases.json \
+psiv-oracle sweep --cases build/cases.json \
   --work build/captures --out build/fixtures --capture --extract
 ```
 
@@ -314,9 +314,9 @@ COMD, lists and target cursors. First cache the base tape's actual party and
 inventory at its encounter seam:
 
 ```sh
-python3 -m oracle.force --formation 0x126 --prepare-script \
+psiv-oracle force --formation 0x126 --prepare-script \
   --scout build/scripted/scout.json --out build/scripted/base
-python3 -m oracle.force --formation 0x126 --durable --max-rounds 4 \
+psiv-oracle force --formation 0x126 --durable --max-rounds 4 \
   --party-script commands.json --scout build/scripted/scout.json \
   --require-ability 0x1D --out build/scripted/siren
 ```
@@ -365,12 +365,12 @@ They never write commands, menu cursors or list scratch. What a scripted capture
 guarantees is [BATTLE_ORACLE_FORCED.md](../docs/oracle/BATTLE_ORACLE_FORCED.md#9-party-command-scripts-what-a-capture-guarantees).
 
 For the complete party-side inventory, use
-`python3 -m oracle.sweep.player_abilities --require-captures` and the generated
+`psiv-oracle sweep player-abilities --require-captures` and the generated
 [player ledger](../docs/battle/PLAYER_ABILITIES.md). Its source-chain and
 negative-control rules are owned there. A recipe batch uses the same driver:
 
 ```sh
-python3 -m oracle.sweep.forced_cases --cases build/player/cases.json \
+psiv-oracle sweep --cases build/player/cases.json \
   --scout build/scripted/scout.json --work build/player/captures \
   --out rust/psiv-core/src/battle/replay_fixtures/player --capture --extract
 cargo test --manifest-path rust/Cargo.toml -p psiv-core \
@@ -414,9 +414,9 @@ its concrete item copy, inventory and end-of-round HP/TP/form/MDEF state; the
 replay reads the decoded definitions those commands need from the local runtime
 pack.
 
-### Sweeping a region: `python3 -m oracle.sweep`
+### Sweeping a region: `psiv-oracle sweep`
 
-`python3 -m oracle.sweep` runs `oracle.force` over a region's whole formation
+`psiv-oracle sweep` runs `oracle.force` over a region's whole formation
 list (computed from the local pack; `--list` writes it under `build/`) and extracts a
 fixture for each, three captures at a time, resuming where it stopped;
 `--reextract DIR` re-extracts an existing sweep without the emulator.

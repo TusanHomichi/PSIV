@@ -78,7 +78,7 @@ calls from power-on. Values are decimal, or fixed-width hex for fields flagged
 Every input is named by its file and not by the path the run was given:
 `# rom=`, `# tape=` and `# rng-trace=` all carry a basename
 (`oracle/host/provenance.h`), and a fixture stores them that way too
-(`oracle/fixture/logs.py`'s `provenance_lines`). Two runs that differ only in
+(`rust/psiv-oracle/src/fixture/logs.rs`'s `provenance_lines`). Two runs that differ only in
 their directories - where the ROM or the tape sits, where the run wrote -
 therefore produce byte-identical traces and byte-identical logs, which is what
 lets a ledger pin a capture by sha256 and compare it against another run

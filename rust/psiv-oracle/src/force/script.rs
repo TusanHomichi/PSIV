@@ -1,6 +1,4 @@
 //! Party scripts, validated against a previously observed base-tape RAM image.
-//!
-//! Direct port of `oracle/force/script.py`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

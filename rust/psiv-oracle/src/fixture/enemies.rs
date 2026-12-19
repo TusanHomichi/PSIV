@@ -1,6 +1,4 @@
 //! What an enemy's turn did: the ability it rolled, and what that left behind.
-//!
-//! Direct port of `oracle/fixture/enemies.py`.
 
 use super::errors::FixtureError;
 use super::logs::Log;

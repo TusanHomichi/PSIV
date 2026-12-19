@@ -553,7 +553,7 @@ normal hit's arithmetic — `((45+8)*200)>>6 + 200 = 365`, `365*2>>2 - 28 = 154`
 — and a critical's would be 204 (`365 + 2*50 = 465`, `465*2>>2 - 28 = 204`), so
 the flags the damage stage read were the *third* pass's. Its `hit` byte is
 `$01`, the *first* pass's, because the fixture samples that byte at the
-action's hit frame (`oracle/fixture/observations.py`'s `action_record`) and the
+action's hit frame (`rust/psiv-oracle/src/fixture/observations/`'s `action_record`) and the
 cartridge only overwrites it 12 and 24 frames later. Round 2 is the other
 direction: pass 2 read normal and pass 3 critical, and the log's `$01` and 234
 are the third pass's. The same arithmetic pins the vehicle's attack and element
@@ -601,7 +601,7 @@ Replay. `replay_fixtures/divergences.json` no longer carries an entry for
 and all 285 rolls exactly, and the manifest is now **empty** — the worklist
 this machinery existed to produce is closed. The fixture records each
 swing's per-target `hit` byte at the swing's **decisive** (last) `loc_B6A2`
-pass (`oracle/fixture/observations.py`, `pass_frame`), because
+pass (`rust/psiv-oracle/src/fixture/observations/`, `pass_frame`), because
 `loc_B6A2` presets every flag before each pass (`ps4.asm:17493-17498`) and the
 vehicle's three passes arrive in different frames. The comparator therefore
 checks every verdict strictly. (A first cut sampled the first hit frame and

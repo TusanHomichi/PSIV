@@ -1,6 +1,6 @@
 //! The probe phase: force the group, measure the draw, plan `--durable`.
 //!
-//! Direct port of `probe_phase` and `event_probe` in `oracle/force/phases.py`.
+//! Direct port of `probe_phase` and `event_probe` in `rust/psiv-oracle/src/force/phases/`.
 
 use std::fs;
 use std::path::Path;

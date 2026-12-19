@@ -71,21 +71,7 @@ oracle/
 ├── host/libretro.h         minimal libretro ABI subset
 ├── build_core.sh           fetches + builds the pinned emulation core
 ├── patches/*.patch         our patches to that checkout, applied in order
-├── force/                  forces a chosen formation into a battle and captures
-│                           it (tape, selectors, scout, draw, phases, durable,
-│                           the sustained-party patch); `__main__.py` is
-│                           `python3 -m oracle.force`
-├── sweep/                  captures every Motavia formation and extracts each
-│                           (the list, one formation's run, the batch);
-│                           `__main__.py` is `python3 -m oracle.sweep`;
-│                           `route_abilities` derives the abilities a route
-│                           stretch can meet (one tool: a named stretch or a map
-│                           pattern), `forced_cases` captures them, `zelan` and
-│                           `arc` are the status/stat recipes, `observed` lists
-│                           what a fixture directory shows running
-├── fixture/                the replay-fixture extractor (the two CSVs, the roll
-│                           derivation, the observations, the fixture's shape);
-│                           `__main__.py` is `python3 -m oracle.fixture`
+├── force/pilot_host.c      pilot host source used by `psiv-oracle force`
 ├── checks.py               shared helpers for verify.sh's two lanes
 ├── core/…_libretro.so      built core (not committed)
 ├── gpgx-src/               core source checkout (not committed)
@@ -96,24 +82,15 @@ oracle/
 └── verify.sh               the verification run
 ```
 
-`oracle/` is a package, and there is one way into it: **every entry point is a
-module run from the repository root** - `python3 -m oracle.force`,
-`python3 -m oracle.sweep`, `python3 -m oracle.fixture` - so no tool needs `oracle/` or the repository root
-on `PYTHONPATH`.
-Layout decoding, scroll state decoding, RAM-map TSV generation, forced
-field-reload measurements, RNG trace checking, priority-opening captures, route
-planning, scene-load captures, ship-flight measurements, and standalone scripts
-live in Rust (`psiv-oracle decode-layout`, `psiv-oracle gen-ram-map`,
-`psiv-oracle reload-frames`, `psiv-oracle rng-trace`,
-`psiv-oracle priority-openings`, `psiv-oracle route`,
-`psiv-oracle scene-loads`, `psiv-oracle ship-flight`,
+All oracle tools live in Rust (`psiv-oracle decode-layout`,
+`psiv-oracle gen-ram-map`, `psiv-oracle reload-frames`,
+`psiv-oracle rng-trace`, `psiv-oracle priority-openings`,
+`psiv-oracle route`, `psiv-oracle scene-loads`, `psiv-oracle ship-flight`,
 `psiv-oracle analyze-battle`, `psiv-oracle analyze-rng`,
 `psiv-oracle anim-sweep`, `psiv-oracle damage-census`,
 `psiv-oracle find-battle`, `psiv-oracle navigate`,
-`psiv-oracle sweep-encounter`). Running a module by its
-file path is not supported: no module under `oracle/` rewrites the interpreter's
-import path, so an import of a sibling oracle module resolves only through the
-package.
+`psiv-oracle sweep-encounter`, `psiv-oracle fixture`, `psiv-oracle force`,
+`psiv-oracle sweep`). Only `oracle/checks.py` remains for `oracle/verify.sh`.
 
 ### `.gitignore`
 

@@ -1,7 +1,7 @@
 //! `scene-scope`: every registered scene and what it loads and starts, read
-//! off the compiled registry rather than the Rust source, for the Python
-//! tool that scopes a stretch of the game by scene (`oracle/sweep/
-//! route_abilities.py`). No ROM is read.
+//! off the compiled registry rather than the Rust source, for the oracle
+//! tool that scopes a stretch of the game by scene (`rust/psiv-oracle/src/
+//! sweep/route_abilities`). No ROM is read.
 
 use psiv_pack::presentation::{SCENE_METADATA, SceneMeta, SceneRefs};
 use serde::Serialize;

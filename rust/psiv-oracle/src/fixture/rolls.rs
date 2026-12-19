@@ -1,6 +1,4 @@
 //! The cartridge's rolls: how one is derived, and how the trace is checked.
-//!
-//! Direct port of `oracle/fixture/rolls.py`.
 
 use serde::Serialize;
 

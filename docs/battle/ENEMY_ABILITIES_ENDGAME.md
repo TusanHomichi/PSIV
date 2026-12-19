@@ -11,9 +11,9 @@ the work is section 9, generated.
 
 ## 1. The stretch
 
-`python3 -m oracle.sweep.route_abilities --stretch air-castle-ending` derives the
+`psiv-oracle sweep route-abilities --stretch air-castle-ending` derives the
 work list. The route file does not reach these maps, so the stretch is the
-explicit kind (`oracle/sweep/route_abilities.py`, `STRETCHES`):
+explicit kind (`rust/psiv-oracle/src/sweep/route_abilities/`, `STRETCHES`):
 
 - **Scene documents 57-89** (`ENDGAME_SCENE_DOCS`): each document's **Data** row
   names the scene record whose `LoadMap`s and `StartBattle`s join the scope. A
@@ -35,7 +35,7 @@ explicit kind (`oracle/sweep/route_abilities.py`, `STRETCHES`):
   ProfoundDarkness2 (`loc_2F8D8`, `ps4.asm:61916`) and ProfoundDarkness3
   (`loc_2EDD8`, 61119) over `Enemy_Positions`.
 
-`tests/test_route_abilities.py` holds the stretch to every boss battle (Dark
+`rust/psiv-oracle/tests/sweep_route_abilities.rs` holds the stretch to every boss battle (Dark
 Force 2 and 3, Gy-Laguiah, D.Elm Lars, De Vars and Sa Lews at the tower tops,
 Ryre, Re Faze, Profound Darkness's three forms) and to every map with an
 encounter table whose event list holds an event of these scenes; dropping the
@@ -170,7 +170,7 @@ HP between their turns die an ordinary boss death (`$840`).
 
 ## 5. Captures
 
-`python3 -m oracle.sweep.endgame --capture --extract` reproduces the set (one case
+`psiv-oracle sweep endgame --capture --extract` reproduces the set (one case
 at a time, `--only NAME`; `--list` names them). The machinery is
 `oracle.sweep.forced_cases`, shared with `oracle.sweep.air_castle`. Every capture
 ran twice byte-identical and passed `psiv-oracle rng-trace check`; the
@@ -236,7 +236,7 @@ still empty.
 | `profound_darkness_long` | event 26 | `$21` (2), `$22` (5, 7), `$30` (13, 14), `$4C` (17, 30, 33), `$5E` (16, 19, 21, 24, 26, 27, 28, 34), `$64` (3, 4, 6), `$65` (10) | 34 | victory | 4798732f98bb |
 | `profound_darkness` | event 26 | `$21` (2), `$30` (7), `$4C` (12), `$5E` (9, 11, 14), `$64` (3, 4), `$65` (6) | 16 | victory | 8aaa46df1856 |
 
-`python3 -m oracle.sweep.endgame --table` prints this table from the committed
+`psiv-oracle sweep endgame --table` prints this table from the committed
 fixtures and the work directory's reports. The party is tape 07's (Alys, Chaz,
 Hahn; `spark` and `spark_two` seat Wren, and Wren and Demi, through the
 `characters` fixture), with `--durable` HP; scripted cases patch the stats their
@@ -301,7 +301,7 @@ diverges without it, section 7). What the route plays and where it stops are the
 
 ## 9. The census
 
-The tables below are `python3 -m oracle.sweep.route_abilities --stretch
+The tables below are `psiv-oracle sweep route-abilities --stretch
 air-castle-ending`'s output, regenerated with `--update-doc` (a test fails when
 they drift).
 

@@ -450,7 +450,7 @@ formation `$123` runs the SatMinion WAITING turns; it is not committed (§6).
 Nowhere: no regular or reachable conditional ability is unsupported for any
 carrier (§2, §3, and the per-pair census in
 `psiv-runtime/src/suites/enemy_dispatch_census.rs`). Where an ability can be met is the route
-census's (`python3 -m oracle.sweep.route_abilities`, any stretch).
+census's (`psiv-oracle sweep route-abilities`, any stretch).
 
 ## 5. Findings
 
@@ -803,7 +803,7 @@ and conditional-only damage routes:
 ## 6. The Zelan-to-Kuran route
 
 The abilities the campaign route can meet from Zelan to Kuran are derived by
-`python3 -m oracle.sweep.route_abilities`, never listed here. The census, the
+`psiv-oracle sweep route-abilities`, never listed here. The census, the
 damage-route chain corrections and their captures are in
 [`ENEMY_ABILITIES_ZELAN_TO_KURAN.md`](ENEMY_ABILITIES_ZELAN_TO_KURAN.md), and the
 status and stat captures in

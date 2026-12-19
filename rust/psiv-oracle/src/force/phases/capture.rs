@@ -1,6 +1,6 @@
 //! The capture phase: preview, optional durable calibration, trim, capture, verify.
 //!
-//! Direct port of `capture_phase` in `oracle/force/phases.py`.
+//! Direct port of `capture_phase` in `rust/psiv-oracle/src/force/phases/`.
 
 use std::fs;
 use std::path::Path;

@@ -1,7 +1,4 @@
 //! What the RAM log shows: the fighters, the queue, and one action's effects.
-//!
-//! Direct port of `oracle/fixture/observations.py`, split into focused
-//! submodules so every non-test file stays comfortably under 1,000 lines.
 
 pub mod effects;
 pub mod windows;
@@ -198,7 +195,7 @@ pub fn battle_start(
 
 /// Join every array that holds only scalars onto one line.
 ///
-/// Mirrors `oracle/fixture/observations.py`'s `compact_leaf_arrays`.
+/// Matches the fixture formatter's compact scalar array layout.
 #[must_use]
 pub fn compact_leaf_arrays(text: &str) -> String {
     let lines: Vec<&str> = text.split('\n').collect();

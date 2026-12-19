@@ -1,6 +1,4 @@
 //! Window-font charset table (`general/tables/wincharset.asm`) and name decoder.
-//!
-//! Direct port of `oracle/text_decode.py`.
 
 use std::fmt;
 

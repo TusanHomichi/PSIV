@@ -1,6 +1,4 @@
 //! What each of an action's RNG calls was for.
-//!
-//! Direct port of `oracle/fixture/roles.py`.
 
 use std::collections::BTreeSet;
 

@@ -1,6 +1,4 @@
 //! Attach independently captured party RAM, never reconstruct it from recipes.
-//!
-//! Direct port of `oracle/fixture/player_state.py`.
 
 use std::fs;
 use std::path::Path;

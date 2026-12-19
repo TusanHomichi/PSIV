@@ -1,6 +1,4 @@
 //! Reading the oracle's two CSVs, at the widths `oracle/ram_map.json` gives.
-//!
-//! Direct port of `oracle/fixture/logs.py`.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};

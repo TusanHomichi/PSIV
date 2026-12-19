@@ -1,6 +1,4 @@
 //! The five runs a capture is: plan, probe, preview, capture, verify.
-//!
-//! Direct port of `oracle/force/phases.py`, split into `mod.rs`, `probe.rs`,
 //! and `capture.rs` so every file stays concise and modular.
 
 mod capture;
@@ -127,7 +125,7 @@ pub fn plan(
 /// Build the final `report.json` document.
 #[expect(
     clippy::too_many_arguments,
-    reason = "direct port of oracle/force/phases.py build_report"
+    reason = "direct port of rust/psiv-oracle/src/force/phases/ build_report"
 )]
 pub fn build_report(
     args: &ForceArgs,

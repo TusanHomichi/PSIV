@@ -324,7 +324,7 @@ fn barrier_capture_rejects_a_wrong_mdef_or_party_command() {
 /// The test above is one fixture at a time: a missing entry is a panic, so
 /// harvesting a whole directory's entries would take one test run per fixture.
 /// This is that walk with the panic replaced by a line in the dump -
-/// `oracle/sweep/manifest.py` reads the dump, assigns each finding to its
+/// `rust/psiv-oracle/src/sweep/manifest.rs` reads the dump, assigns each finding to its
 /// cluster and writes `divergences.json`, and `ledger` (and a clearer `action`)
 /// are a reading of the evidence rather than something the harness can derive,
 /// which is why the manifest module carries those and not this. It is off by
@@ -344,7 +344,7 @@ fn barrier_capture_rejects_a_wrong_mdef_or_party_command() {
 /// names a fixture that exists.
 ///
 /// Unlike the tests above it does not skip without a runtime pack: a pass that
-/// wrote nothing would leave the previous dump for `manifest.py` to rebuild
+/// wrote nothing would leave the previous dump for `manifest.rs` to rebuild
 /// `divergences.json` from. A missing, unreadable or invalid pack fails the run
 /// before the dump is touched.
 #[test]
@@ -469,7 +469,7 @@ fn manifest_dump_path() -> PathBuf {
 /// over the dump, so a run that fails halfway through the walk, or halfway
 /// through the write, leaves the previous dump rather than a short one.
 /// No findings at all still writes a dump - an empty file is a tree whose every
-/// fixture replays exactly, which is what `oracle/sweep/manifest.py` builds the
+/// fixture replays exactly, which is what `rust/psiv-oracle/src/sweep/manifest.rs` builds the
 /// empty manifest from, while a *missing* dump is the error it reports.
 fn write_manifest_dump(path: &Path, lines: &[String]) {
     if let Some(parent) = path

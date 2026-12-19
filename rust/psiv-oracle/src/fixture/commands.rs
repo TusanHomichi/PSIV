@@ -1,6 +1,4 @@
 //! `Character_Command_Data`, as written by the cartridge's own menus.
-//!
-//! Direct port of `oracle/fixture/commands.py`.
 
 use serde::Serialize;
 

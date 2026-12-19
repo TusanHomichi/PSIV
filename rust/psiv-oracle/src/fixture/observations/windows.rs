@@ -1,7 +1,5 @@
 //! Turn-order, round boundary, formation load, action window, and wipe/victory
 //! observations over the RAM log.
-//!
-//! Ported from `oracle/fixture/observations.py`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

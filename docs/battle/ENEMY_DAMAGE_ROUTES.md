@@ -512,7 +512,7 @@ all (see the call-site census below). The frame count is a literal: 60 frames,
 #### What the capture shows
 
 The capture's RNG trace (`forced_3B_attack_rolls.csv`, from
-`python3 -m oracle.force --formation 0x3B`) holds exactly those calls. SandWorm's action opens at
+`psiv-oracle force --formation 0x3B`) holds exactly those calls. SandWorm's action opens at
 f26155 with one call, then:
 
 ```text
@@ -529,7 +529,7 @@ frame,call,pc,hv,frame_count,seed_before,roll,seed_after
 
 Two calls a frame, every fourth frame, from f26541 to f26593 — fourteen frames,
 28 calls, and the damage runs at f26599, 48 calls (16 per slot, three slots).
-The extractor's own labels (`oracle/fixture/roles.py`) read those 28 as
+The extractor's own labels (`rust/psiv-oracle/src/fixture/roles.rs`) read those 28 as
 `ability` + `ability_reroll` because it has no other shape for an enemy action's
 non-16-multiple frame; the routine they come from is the one above, and the
 frame spacing is what says so: f26541 - f26155 = 386 frames of wind-up, then 4

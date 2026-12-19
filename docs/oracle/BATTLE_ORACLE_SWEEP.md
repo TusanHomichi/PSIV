@@ -41,7 +41,7 @@ PY
 
 67 on foot and 16 in the vehicle tables, 83 in all and no overlap: the two sets
 are disjoint in the pack as it stands. The sweep computes exactly that from the
-local pack on every run, and `--list` writes it out (`oracle/sweep/plan.py`). The
+local pack on every run, and `--list` writes it out (`rust/psiv-oracle/src/sweep/plan.rs`). The
 list is a table of the cartridge's ids, so it stays under the ignored `build/`
 (#149).
 
@@ -51,17 +51,17 @@ One command, from a checkout with the ROM linked in and the core built
 (`./oracle/build_core.sh`):
 
 ```sh
-python3 -m oracle.sweep --out build/sweep --jobs 3 \
+psiv-oracle sweep --out build/sweep --jobs 3 \
     --list build/sweep/motavia_formations.json
 ```
 
-Per formation that runs `python3 -m oracle.force` with two options this sweep
-exists to exercise, and then `python3 -m oracle.fixture` on the capture:
+Per formation that runs `psiv-oracle force` with two options this sweep
+exists to exercise, and then `psiv-oracle fixture` on the capture:
 
 | option | what it does | where |
 |---|---|---|
-| `--durable` | patches each **living** party-side fighter's current and maximum HP to 999 at the frame the extractor reads the battle's start state from, so a level-1 tape party survives a strong formation's opening round | [`oracle/force/durable.py`](../../oracle/force/durable.py) |
-| `--max-rounds 5` | stops the capture at round 5's end (the frame before the next round's queue is built) and the fixture records `outcome.truncated` with the rounds it kept; a battle that ends inside the cap simply ends | [`oracle/force/capture.py`](../../oracle/force/capture.py), [`oracle/fixture/assembly.py`](../../oracle/fixture/assembly.py) |
+| `--durable` | patches each **living** party-side fighter's current and maximum HP to 999 at the frame the extractor reads the battle's start state from, so a level-1 tape party survives a strong formation's opening round | [`rust/psiv-oracle/src/force/durable.rs`](../../rust/psiv-oracle/src/force/durable.rs) |
+| `--max-rounds 5` | stops the capture at round 5's end (the frame before the next round's queue is built) and the fixture records `outcome.truncated` with the rounds it kept; a battle that ends inside the cap simply ends | [`rust/psiv-oracle/src/force/capture.rs`](../../rust/psiv-oracle/src/force/capture.rs), [`rust/psiv-oracle/src/fixture/assembly.rs`](../../rust/psiv-oracle/src/fixture/assembly.rs) |
 
 Everything else is the tape's: the field prefix, the `attack` policy (one `C`
 press every 16 frames), the party's other stats, the enemies and their rolls.
@@ -114,7 +114,7 @@ cargo test --manifest-path rust/Cargo.toml -p psiv-core \
 The manifest this ledger describes is generated, not typed: the Rust side writes
 each diverging fixture's first divergence to the file `PSIV_MANIFEST_DUMP` names
 (one JSON object per line, with a one-line summary of the count and the path on
-stdout), and [`oracle/sweep/manifest.py`](../../oracle/sweep/manifest.py) reads
+stdout), and [`rust/psiv-oracle/src/sweep/manifest.rs`](../../rust/psiv-oracle/src/sweep/manifest.rs) reads
 that dump, assigns each finding to a cluster and writes `divergences.json`. A
 relative path is the repository root's, so the dump and the reader below name the
 same file; the directory above it is created if it is missing.
@@ -133,15 +133,15 @@ closing state, once every fixture replays exactly, and the manifest it builds is
 PSIV_MANIFEST_DUMP=build/findings.jsonl \
     cargo test --manifest-path rust/Cargo.toml -p psiv-core \
     -- --ignored --nocapture dump_manifest_entries
-python3 -m oracle.sweep.manifest --dump build/findings.jsonl \
+psiv-oracle sweep manifest --dump build/findings.jsonl \
     --manifest rust/psiv-core/src/battle/replay_fixtures/divergences.json
-python3 -m oracle.sweep.manifest --dump build/findings.jsonl --clusters
+psiv-oracle sweep manifest --dump build/findings.jsonl --clusters
 ```
 
 Two things about that pair of commands. The dump's own first line shares
 libtest's `test ... ` prefix ([#35](https://github.com/TusanHomichi/PSIV/issues/35)),
 so filter it before `--manifest` if the file is read by anything but
-`manifest.py` itself: `sed 's/^test .*\.\.\. //' findings.txt | grep '^{'`. And
+`manifest.rs` itself: `sed 's/^test .*\.\.\. //' findings.txt | grep '^{'`. And
 when there is nothing left to record the dump prints **no** finding lines, which
 `load_dump` refuses as a mistake (`no finding lines`); the empty document is
 `{"fixtures": {}}`, and the manifest holds exactly that.
@@ -151,12 +151,12 @@ every formation directory that holds a capture is extracted again, with the
 numbers its own `report.json` recorded, into `--fixtures`.
 
 ```sh
-python3 -m oracle.sweep --reextract build/sweep --jobs 3
+psiv-oracle sweep --reextract build/sweep --jobs 3
 ```
 
 Everything a fixture records about a capture is path-free - the tape by its file
 name, the log and trace headers with their path fields cut
-(`oracle/fixture/logs.py`'s `provenance_lines`, and `oracle/host/provenance.h`
+(`rust/psiv-oracle/src/fixture/logs.rs`'s `provenance_lines`, and `oracle/host/provenance.h`
 on the host's side) - so the same capture swept into another directory yields
 the same fixture bytes and the same `log_sha256`
 (`rust/psiv-oracle/tests/fixture_provenance.rs`).
@@ -268,11 +268,11 @@ log rows by frame, routines by `ps4.asm` line, the port by file.
 
 Every fix below is in a committed file with its own test, and the affected
 fixtures were re-extracted from the sweep's preserved captures
-(`python3 -m oracle.sweep --reextract build/sweep`; §5). The
+(`psiv-oracle sweep --reextract build/sweep`; §5). The
 captures themselves were not re-taken - nothing here is about the emulator.
 
 **H1. The start state was a half-written formation.**
-`oracle/fixture/observations.py`'s `enemies_loaded` took the first frame an
+`rust/psiv-oracle/src/fixture/observations/`'s `enemies_loaded` took the first frame an
 enemy record was intact. The load writes one slot per frame, so for 7 captures
 that frame held only the first enemy: `formation_13` f24821 (`enemy_count` = 2,
 one record) against f24822 (both). The start frame is now the first frame whose
@@ -351,7 +351,7 @@ capture swept into another directory produced different bytes and a different
 `log_sha256`. The host now names **every** input by its file alone
 (`oracle/host/psiv_oracle.c`, `provenance.h`), and the extractor records the
 tape's name and stores the header with its path fields cut
-(`oracle/fixture/logs.py`'s `provenance_lines`). Tests:
+(`rust/psiv-oracle/src/fixture/logs.rs`'s `provenance_lines`). Tests:
 `rust/psiv-oracle/tests/fixture_provenance.rs` extracts one capture twice, into two
 directories and with two tape spellings, and insists the bytes are equal;
 `rust/psiv-check/src/oracle_force_battle_provenance.rs` pins the host's two lines.
@@ -365,7 +365,7 @@ the turn engine copies it into `Current_Target_Index` (`ps4.asm:8051-8053`) and
 then moves it (`loc_5AE6`), and the sweep's captures do not carry the group:
 
 * `bcmd` is now in the group list every capture logs
-  (`oracle/force/runs.py`'s `GROUPS`), and `current_target` /
+  (`rust/psiv-oracle/src/force/runs.rs`'s `GROUPS`), and `current_target` /
   `current_command` (`$FFFF4144`/`$FFFF4146`, `constants:2017-2018`) are new
   cells in the map, so a capture can say what the swing was *aimed at* as well
   as what it hit;
@@ -376,7 +376,7 @@ then moves it (`loc_5AE6`), and the sweep's captures do not carry the group:
 Captures taken before the group existed cannot show it.
 
 A capture taken with the group, of cluster 1's own anchor fixtures, is what the
-rule looks like in the cells: `python3 -m oracle.sweep --only 0x02` writes a `formation_02` capture whose `current_target` reads `0006` on
+rule looks like in the cells: `psiv-oracle sweep --only 0x02` writes a `formation_02` capture whose `current_target` reads `0006` on
 Chaz's turn at f25665 - his own `cmd1_target`, so no retarget - and **`0008`**
 on Hahn's at f25669 while `cmd2_target` reads `0006`: the enemy slots read
 -12/9/8/9 of 20, the deficits 11/**12**/11, and the scan has moved the swing to
@@ -386,7 +386,7 @@ her round-2 turn at f25950: the whole-side window the Boomerang's command opens
 
 The twelve formations that need the cells (`formation_02`, `04`, `05`, `07`,
 `08`, `0B`, `0C`, `17`, `18`, `19`, `1B`, `1D`) are captured with the group
-(`python3 -m oracle.sweep --only 0x02,0x04,0x05,0x07,0x08,0x0B,0x0C,0x17,0x18,0x19,0x1B,0x1D --jobs 3`),
+(`psiv-oracle sweep --only 0x02,0x04,0x05,0x07,0x08,0x0B,0x0C,0x17,0x18,0x19,0x1B,0x1D --jobs 3`),
 so each carries a `target` per party action and the replay reads it
 (`replay/build.rs`'s `orders`). The other 69 fixtures' captures predate the
 group: their entries carry no target, which is a different claim from `-1` and
@@ -456,7 +456,7 @@ the route table carries it as `ObjectDraws::EarthquakeShake`.
 ## 5. Re-extraction
 
 After the harness fixes above, every captured formation is re-extracted from
-its preserved capture (`python3 -m oracle.sweep --reextract <sweep dir>`), and
+its preserved capture (`psiv-oracle sweep --reextract <sweep dir>`), and
 each fixture's `log_sha256` still matches the hash the sweep's record pins for
 its capture. The twelve retarget formations of §4.3 are the exception: they
 were captured again with the `bcmd` group.

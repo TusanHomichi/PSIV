@@ -1,6 +1,4 @@
 //! Observe menus through a read-only pilot, then freeze an ordinary-input tape.
-//!
-//! Direct port of `oracle/force/script_capture.py`.
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
