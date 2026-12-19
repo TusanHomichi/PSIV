@@ -54,7 +54,7 @@ Two independent confirmations:
 
 - An NPC standing at pixel row R blocks a character trying to enter pixel
   row R+1, so **objects occupy a two-row footprint**, not one cell.
-  `python3 -m oracle.scripts.navigate` encodes this as `OBJ_FOOTPRINT`.
+  `psiv-oracle navigate` encodes this as `OBJ_FOOTPRINT`.
 - Object blocking is invisible to the terrain grid. Walking west along the
   map-$13 corridor stops dead with `coll_left` reading `00`.
 

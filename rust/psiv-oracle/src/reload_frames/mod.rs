@@ -17,7 +17,7 @@ pub use cli::{ReloadCli, emit_rust, merge_receipts, parse_args, run_cli, run_wit
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -28,6 +28,7 @@ use sha2::{Digest, Sha256};
 use crate::host_binary::{
     DEFAULT_CORE_REL, DEFAULT_RAM_MAP_REL, DEFAULT_ROM_NAME, HostBinary, HostConfig, ensure,
 };
+use crate::paths::join_rel;
 
 pub const DEFAULT_PACK_REL: &str = "runtime-pack";
 pub const DEFAULT_OUT_REL: &str = "build/s8-reload/oracle";
@@ -80,27 +81,6 @@ pub struct ReloadConfig {
     pub rom_rel: PathBuf,
     pub ram_map_rel: PathBuf,
     pub source_tape_rel: PathBuf,
-}
-
-/// Join `rel` onto `base` component-by-component so verbatim Windows paths
-/// (`\\?\...`) never inherit `/` separators or unresolved `..` segments.
-pub(crate) fn join_rel(base: &Path, rel: impl AsRef<Path>) -> PathBuf {
-    let rel = rel.as_ref();
-    if rel.is_absolute() {
-        return rel.to_path_buf();
-    }
-    let mut out = base.to_path_buf();
-    for component in rel.components() {
-        match component {
-            Component::Normal(part) => out.push(part),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::RootDir | Component::Prefix(_) => return rel.to_path_buf(),
-        }
-    }
-    out
 }
 
 impl ReloadConfig {
@@ -741,24 +721,4 @@ pub fn measure_map(
         "rows_music_written": b,
         "via": "first_load",
     }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn join_rel_normalizes_separators_dots_and_preserves_absolute_paths() {
-        let base = Path::new("repo").join("root");
-        assert_eq!(
-            join_rel(&base, "oracle/ram_map.tsv"),
-            base.join("oracle").join("ram_map.tsv")
-        );
-        assert_eq!(
-            join_rel(&base, "oracle/./unused/../ram_map.tsv"),
-            base.join("oracle").join("ram_map.tsv")
-        );
-        let abs = std::path::absolute(Path::new("psiv-abs-target")).unwrap();
-        assert_eq!(join_rel(&base, &abs), abs);
-    }
 }

@@ -3,13 +3,22 @@
 //! adapters and all private media stay outside the workspace.
 #![forbid(unsafe_code)]
 
+pub mod checks;
 mod compare;
 pub mod decode_layout;
 pub mod gen_ram_map;
 mod host;
 pub mod host_binary;
+pub mod paths;
+pub mod priority_openings;
 pub mod reload_frames;
+pub mod rng_trace;
+pub mod route;
+pub mod scene_loads;
+pub mod scripts;
 pub mod scroll_state;
+pub mod ship_flight;
+pub mod tape;
 pub mod text_decode;
 
 pub use compare::{At, Changes, First, Images, Pixel, Report, Source, Stop, Vdp, Work};

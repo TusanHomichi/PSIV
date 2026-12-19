@@ -16,14 +16,14 @@ there: a 68000 word operand at that address reads bytes `$EF0C`/`$EF0D`, and
 
 This module derives every roll from the trace's raw `hv`, `frame_count` and
 `seed_before` columns, which are not in doubt (the seed chain and the HV reads
-were verified by `python3 -m oracle.rng_trace check`), and **insists** that the
+were verified by `psiv-oracle rng-trace check`), and **insists** that the
 trace's own `roll` column is that same derivation - row by row, naming the
 frame and call of the first one that is not:
 
     "roll_column": {"agrees": n, "subtracts_low_word": 0, "neither": 0}
 
 A trace that carries the *low* half instead (what `oracle/host/rng_trace.c`
-wrote before it was fixed, and what `oracle/rng_trace.py`'s `roll_for` used to
+wrote before it was fixed, and what `rust/psiv-oracle/src/rng_trace.rs`'s `roll_for` used to
 re-derive, so neither could see it) is rejected rather than replayed, because
 its column is a per-frame-constant shift of the cartridge's rolls. The reading
 is settled by the cartridge, not by preference: the high-word derivation

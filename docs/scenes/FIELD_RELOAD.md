@@ -77,7 +77,7 @@ are the reload, `Pal_FadeIn` included. Two runs per map:
 
 Both landings took the music branch for real (`Saved_Sound_Index` goes `$9B` to
 `$89` with `$FFFFECED` raised, frames 9086-9087 and 8831-8832 of tape 35, read
-with two extra RAM-map rows over `oracle/ship_flight.py`'s two legs), and still spent 52 and 42: the extra frame
+with two extra RAM-map rows over `psiv-oracle ship-flight`'s two legs), and still spent 52 and 42: the extra frame
 was absorbed by the load's alignment there, while the principal's own load
 spent it. The table therefore pins those three maps' music column to the
 organic counts (`ORGANIC_MUSIC_TAKEN` in `rust/psiv-oracle/src/reload_frames/mod.rs`: 55, 52, 42).

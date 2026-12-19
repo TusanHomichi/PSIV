@@ -91,7 +91,7 @@ of its frame (the load calls nothing else), and the run's `--rng-trace` carries
 Three details the tool insists on, because each was found the hard way:
 
 1. **The patch lands one frame *before* the draw**, not on it.
-   `python3 -m oracle.rng_trace check` requires a frame's first call to start
+   `psiv-oracle rng-trace check` requires a frame's first call to start
    from the seed the log holds for the frame before, so a patch applied at the
    draw's own frame fails the check that proves the trace is the cartridge's
    arithmetic.
@@ -132,7 +132,7 @@ battle runs to f25760 - longer than the attack policy's f25616, as defending
 should be - and the defender's `physical_prop` goes `514 -> 258` for the
 surviving member at f25439, which is the same retail DEFEND clobber
 `verify.sh`'s full lane measures for tape 14. FLAME BOLT still fires
-(`e2=0x02` at f25269), `python3 -m oracle.rng_trace check` passes and the two
+(`e2=0x02` at f25269), `psiv-oracle rng-trace check` passes and the two
 runs are byte-identical.
 
 `--delay N` inserts N idle frames between the field prefix and the policy. The
@@ -162,7 +162,7 @@ Each capture is a full run of `python3 -m oracle.force`: scout, probe, preview,
 capture, verify. All four start from tape 07's own field prefix - frames
 1..24794, i.e. everything up to and including the frame its encounter fires on -
 then the attack policy; each was checked with
-`python3 -m oracle.rng_trace check` (passed) and the capture was run twice with
+`psiv-oracle rng-trace check` (passed) and the capture was run twice with
 the same tape path and output basenames, byte-identical both times (traces and
 logs). Three of them force a formation under the Land Rover; the fourth is the
 same formation as the third, forced with `--vehicle 2` so the battle loads the
@@ -246,7 +246,7 @@ formation cannot overwrite each other. The tool prints the same summary and
 exits non-zero if any of its checks fails: the probe's formation does not match
 the group table, a required ability never fired, two runs of the capture differ,
 an unreachable vehicle/group pair was asked for, or
-`python3 -m oracle.rng_trace check` fails.
+`psiv-oracle rng-trace check` fails.
 
 A single capture is ~90 seconds of wall clock (five oracle runs over ~40k frames
 of tape). The scout is cached in the output directory, so a re-run of the same

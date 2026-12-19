@@ -357,7 +357,7 @@
     {
       "id": "aiedo",
       "title": "North bank to Aiedo",
-      "source": "AIEDO (commit 0faa91b^) sections 1-3 (route derived with oracle/route.py: one warp, record 0x100706 transition 7, 67 steps)",
+      "source": "AIEDO (commit 0faa91b^) sections 1-3 (route derived with rust/psiv-oracle/src/route.rs: one warp, record 0x100706 transition 7, 67 steps)",
       "random_battle_policy": "attack_all",
       "objectives": [
         {"do": "go_to_map", "map": 84, "via_warp": 7, "note": "Motavia warp record 0x100706 (transition index 7) to Aiedo; arrival (47,83) facing up; ~1.4 random fights expected on the walk (AIEDO (commit 0faa91b^) section 3)"},

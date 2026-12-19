@@ -28,7 +28,7 @@ excepted: the battle reads it every frame). The entry is forced by patching
 `RNG_Seed`'s high word to `K - entry`, where `K` is the roll's unpatched
 `hv + frame_count` sum, measured by a probe run - the draw is the first
 `UpdateRNGSeed2` call of its frame. That patch lands one frame *before* the
-draw, because `python3 -m oracle.rng_trace check` insists a frame's first
+draw, because `psiv-oracle rng-trace check` insists a frame's first
 call start from the seed the log holds for the frame before it.
 
 `attack` (default) is tape 07's own fight input - one `C` press every 16 frames,

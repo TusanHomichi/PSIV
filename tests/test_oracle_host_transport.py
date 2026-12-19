@@ -28,14 +28,6 @@ ROOT = Path(__file__).resolve().parents[1]
 PYTHON_LAUNCHERS = (
     "oracle/force/runs.py",
     "oracle/force/script_capture.py",
-    "oracle/priority_openings.py",
-    "oracle/scene_loads.py",
-    "oracle/ship_flight.py",
-    "oracle/scripts/anim_sweep.py",
-    "oracle/scripts/damage_census.py",
-    "oracle/scripts/find_battle.py",
-    "oracle/scripts/navigate.py",
-    "oracle/scripts/sweep_encounter.py",
 )
 
 EXPECTED_HOST_CALLS = frozenset({"ensure", "ensure_once", "build"})

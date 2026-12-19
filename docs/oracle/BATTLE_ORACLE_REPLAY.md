@@ -88,7 +88,7 @@ oracle/bin/psiv_oracle \
     --groups core,battle,bhit,enemy,chars,rng \
     --rng-trace build/tape07_rolls.csv \
     --out  build/tape07_battle.csv
-python3 -m oracle.rng_trace check build/tape07_rolls.csv build/tape07_battle.csv
+psiv-oracle rng-trace check build/tape07_rolls.csv build/tape07_battle.csv
 python3 -m oracle.fixture --trace build/tape07_rolls.csv \
     --log build/tape07_battle.csv \
     --out rust/psiv-core/src/battle/replay_fixtures/tape07_first_battle.json
@@ -103,7 +103,7 @@ oracle/bin/psiv_oracle \
     --groups core,battle,bhit,enemy,chars,rng \
     --rng-trace build/tape09_rolls.csv \
     --out  build/tape09_battle.csv
-python3 -m oracle.rng_trace check build/tape09_rolls.csv build/tape09_battle.csv
+psiv-oracle rng-trace check build/tape09_rolls.csv build/tape09_battle.csv
 python3 -m oracle.fixture --trace build/tape09_rolls.csv \
     --log build/tape09_battle.csv --tape oracle/tapes/09_second_battle.tape \
     --battle-first 25002 --battle-last 31908 \
@@ -133,7 +133,7 @@ identical either way.
 | battle window | frames 24794-30428; the party's first action is f29489 | frames 25002-31908 |
 | start state | frame 24808, the frame the formation was written into RAM | frame 25016 |
 | trace | 136 calls in 15 frames, f24807-f30306 | 137 calls in 16 frames, f25015-f31786 |
-| trace check | `python3 -m oracle.rng_trace check` passes: every row is `hv + frame_count - seed_high`, the seed chain closes on the log's `rng_seed`, and the VBlank counter step agrees | passes |
+| trace check | `psiv-oracle rng-trace check` passes: every row is `hv + frame_count - seed_high`, the seed chain closes on the log's `rng_seed`, and the VBlank counter step agrees | passes |
 | battle roll stream | 134 of the 136; the encounter's formation draw (f24807) and the post-victory item drop draw (f30306) are recorded outside it | 135 of the 137; formation f25015, item drop f31786 |
 | formation | two ZoranBult (enemy id 10) | Xanafalgue (id 9) and ZoranBult (id 10) |
 | party | Alys lvl 7, Chaz lvl 1, Hahn lvl 1 | same |
@@ -204,10 +204,10 @@ of those same rows differs from the cartridge's roll in all 137 of them.
 The host wrote `roll = hv + frame_count - seed_lo` (the word at `$FFFFEF0E`,
 which no instruction reads as the subtrahend) until it was fixed where it
 was written, in `rng_trace_roll` (`oracle/host/rng_trace.h`, called by
-`oracle/host/rng_trace.c`), and in `oracle/rng_trace.py`'s `roll_for`. The two
+`oracle/host/rng_trace.c`), and in `rust/psiv-oracle/src/rng_trace.rs`'s `roll_for`. The two
 halves differ by a per-frame constant, so every row of the pre-fix column was a
 per-frame-constant shift of the cartridge's roll - and
-`python3 -m oracle.rng_trace check` could not see it, because its own `roll_for`
+`psiv-oracle rng-trace check` could not see it, because its own `roll_for`
 repeated the same subtraction: the host wrote it, `check` re-derived it, and the
 two agreed with each other and with nothing else. That is the shape of failure
 two of the fixes block, and a third makes a capture pinnable across
@@ -219,7 +219,7 @@ checkouts:
   carrying the low half cannot reach a fixture at all
   (`provenance.roll_column` is `{"agrees": n, "subtracts_low_word": 0,
   "neither": 0}`).
-- `tests/test_oracle_rng_trace.py` builds a probe from
+- `rust/psiv-oracle/tests/rng_trace.rs` builds a probe from
   `oracle/host/rng_trace.h` and compares what the C host computes with the
   checker's `roll_for` against numbers written out from the disassembly, so the
   two cannot drift into the same mistake again.
@@ -268,7 +268,7 @@ alone, which is the whole of the difference the defect made; the two commands
 below then run against that flipped file:
 
 ```text
-$ python3 -m oracle.rng_trace check build/tape07_rolls_lowword.csv build/tape07_battle.csv
+$ psiv-oracle rng-trace check build/tape07_rolls_lowword.csv build/tape07_battle.csv
   FAIL  f24807 call 0: roll 1CA6 is not (hv + frame_count - seed_high) & $FFFF = 1814
 $ python3 -m oracle.fixture --trace build/tape07_rolls_lowword.csv --log build/tape07_battle.csv --out /tmp/f.json
 FixtureError: trace f24807 call 0: the roll column reads 1CA6, the low-half
@@ -277,11 +277,11 @@ roll is (hv + frame_count - seed_high) & $FFFF = 1814
 ```
 
 The suite has the same control without needing a capture:
-`tests/test_oracle_rng_trace.py`'s
-`TestCheckRejects::test_a_low_word_roll_column_is_rejected` and
-`::test_the_low_word_column_is_rejected_at_the_row_that_uses_it` (the checker,
+`rust/psiv-oracle/tests/rng_trace.rs`'s
+`a_low_word_roll_column_is_rejected` and
+`the_low_word_column_is_rejected_at_the_row_that_uses_it` (the checker,
 naming the frame and call),
-`HostAgreement::test_the_host_does_not_subtract_the_seeds_low_half` (the C host
+`the_host_does_not_subtract_the_seeds_low_half` (the C host
 probe), and
 `tests/test_oracle_battle_fixture.py::test_a_low_word_roll_column_is_rejected_with_its_frame_and_call`
 (the extractor).

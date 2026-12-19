@@ -22,8 +22,8 @@
  * `frame_count` the words the two earlier instructions saw, and the result the
  * word `d0` holds when the routine returns - the roll its caller gets.
  *
- * This is the one place the host computes a roll, and oracle/rng_trace.py's
- * `roll_for` re-derives it independently: tests/test_oracle_rng_trace.py
+ * This is the one place the host computes a roll, and rust/psiv-oracle/src/rng_trace.rs's
+ * `roll_for` re-derives it independently: rust/psiv-oracle/tests/rng_trace.rs
  * builds a program against this header and compares the two, so the host and
  * the checker cannot drift into agreeing on a convention the tests pin. */
 static inline uint16_t rng_trace_roll(uint32_t seed, unsigned hv,

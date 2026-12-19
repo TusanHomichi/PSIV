@@ -29,7 +29,7 @@ timing model these observations support, see
 
 ### Scene-load measurements
 
-`python3 -m oracle.scene_loads --out build/scene-loads` measures
+`psiv-oracle scene-loads --out build/scene-loads` measures
 the panel loads in certify's tape-46 Eclipse Torch and tape-43 Rykros
 fixtures, plus the Torch's standalone `$1D712C` art load. Add `--scenes 46 43
 38` to include the ending's inline dialogue panels. The output directory must
@@ -94,10 +94,10 @@ overwrite existing result files; each capture run needs its own directory.
 After building the current patched core, run from the repository root:
 
 ```sh
-python3 -m oracle.priority_openings capture --kind preemptive --out /durable/local/path/preemptive
-python3 -m oracle.priority_openings capture --kind ambush --out /durable/local/path/ambush
-python3 -m oracle.priority_openings analyze --kind preemptive --capture /durable/local/path/preemptive --out /durable/local/path/preemptive.json
-python3 -m oracle.priority_openings analyze --kind ambush --capture /durable/local/path/ambush --out /durable/local/path/ambush.json
+psiv-oracle priority-openings capture --kind preemptive --out /durable/local/path/preemptive
+psiv-oracle priority-openings capture --kind ambush --out /durable/local/path/ambush
+psiv-oracle priority-openings analyze --kind preemptive --capture /durable/local/path/preemptive --out /durable/local/path/preemptive.json
+psiv-oracle priority-openings analyze --kind ambush --capture /durable/local/path/ambush --out /durable/local/path/ambush.json
 ```
 
 Choose a new directory on durable **local** storage when a runner disposes of
@@ -119,14 +119,14 @@ records the exact tape, map, patches, command, UTC times, statuses and input/
 source/output hashes, and uses the existing PC/HV/video hooks. The analyzer
 checks artifact hashes, ordered boundaries, every frame's count/seed update
 (including holds without HV calls), window passes, timer progression and the
-enemy-only queue. It reuses `oracle.rng_trace` for HV arithmetic and rotation;
+enemy-only queue. It reuses `psiv_oracle::rng_trace` for HV arithmetic and rotation;
 at the seed patch only, the opening seed is the recorded fixture value.
 `schedule` is the per-sample table, and `boundaries` retains frame-relative
 master cycles. The first command **poll** and completed enemy queue are the
 endpoints; later actions in the raw log are excluded. Images require separate
 inspection: RAM widths do not assert visibility.
 
-`python3 -m unittest tests.test_oracle_priority_openings` runs the synthetic
+`cargo test --manifest-path rust/Cargo.toml -p psiv-oracle --test priority_openings` runs the synthetic
 trace/seed/window/queue controls and their deliberately broken counterparts;
 the US window check also runs when the local ROM exists. The actual measured
 schedules and inspected regions belong to
