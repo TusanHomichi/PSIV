@@ -388,7 +388,7 @@ fn gate_wait_reporter_defers_discovery_and_emits_pending_then_completed_still_li
                         4242,
                         "exclusive",
                         Some(Duration::from_secs(12)),
-                        "python3 tools/gate.py",
+                        "psiv-gate gate",
                     )])
                 },
                 DEFAULT_REFRESH_INTERVAL,
@@ -432,7 +432,7 @@ fn gate_wait_reporter_defers_discovery_and_emits_pending_then_completed_still_li
     let completed = reporter.poll(clock.now()).expect("completed still line");
     assert_eq!(
         completed,
-        "still waiting for /tmp/gate.lock after 2 min; held by pid 4242 (exclusive, up 12 s): python3 tools/gate.py"
+        "still waiting for /tmp/gate.lock after 2 min; held by pid 4242 (exclusive, up 12 s): psiv-gate gate"
     );
     reporter.close();
 }

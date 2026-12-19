@@ -628,7 +628,7 @@ pub(crate) fn lock_file(
 }
 
 /// Non-blocking exclusive `flock(2)` on `path`; returns `None` when locked or
-/// on OS error (matching `tools/local_inputs.py::_try_lock`).
+/// on OS error.
 pub(crate) fn try_lock_file(path: &Path) -> Option<FileLock> {
     let file = open_private_file(path, true).ok()?;
     match file.try_lock() {

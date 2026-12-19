@@ -4,7 +4,7 @@ A packaged `PSIV_GATE_BINARY` override (such as a Nix check) is verified as an
 executable regular file and returned directly without Cargo, Rust sources, or
 caching. Otherwise Cargo checks freshness and builds only `psiv-gate` at `-j1`
 into `<worktree>/rust/target/psiv-gate`, ignoring any outer `CARGO_TARGET_DIR`
-and never importing `heavy_lock.py`.
+and never importing a Python lock wrapper.
 """
 
 from __future__ import annotations

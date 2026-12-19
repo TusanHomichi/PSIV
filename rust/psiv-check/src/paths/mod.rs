@@ -229,6 +229,10 @@ pub const EXEMPT: &[Exempt] = &[
     ("rust/psiv-gate/tests/local_inputs/build_and_embed.rs", None),
     ("rust/psiv-gate/tests/local_inputs/cli_binary.rs", None),
     (
+        "rust/psiv-gate/tests/local_inputs/concurrency_and_prune.rs",
+        Some(&["tools/local_inputs.py"]),
+    ),
+    (
         "rust/psiv-gate/tests/local_inputs/production_embeds.rs",
         None,
     ),
@@ -270,7 +274,18 @@ pub const EXEMPT: &[Exempt] = &[
     ),
     (
         "tests/pr_gate_support.py",
-        Some(&["fake_gate.py", "summary.md", "pr_gate-main.py"]),
+        Some(&[
+            "fake_gate.py",
+            "summary.md",
+            "pr_gate-main.py",
+            "local_inputs.py",
+        ]),
+    ),
+    ("tests/test_gate_binary.py", Some(&["heavy_lock.py"])),
+    ("tests/test_gate_pr_worktree.py", Some(&["local_inputs.py"])),
+    (
+        "tests/test_pr_gate_verdict.py",
+        Some(&["tools/local_inputs.py"]),
     ),
     (
         "tests/test_pr_gate_steps.py",

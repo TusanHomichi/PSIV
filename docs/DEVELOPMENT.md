@@ -56,8 +56,7 @@ The accepted US ROM SHA-256 is:
 
 `psiv-pack` verifies the ROM's SHA-256 and builds all 361 real maps. In a
 secondary worktree, link shared local inputs and the content-addressed pack
-cache with `python3 tools/local_inputs.py link` (forwarding to `psiv-gate
-local-inputs link`). For zero-ROM development and CI
+cache with `cargo run --locked --quiet --manifest-path rust/Cargo.toml -p psiv-gate -- local-inputs link`. For zero-ROM development and CI
 smoke runs, `packs/sandbox/` holds the tracked MIT starter pack. See
 [local pack and oracle inputs](development/toolchains.md#local-pack-and-oracle-inputs)
 and [worktree local-input cache](development/toolchains.md#worktree-local-input-cache)
@@ -295,12 +294,12 @@ cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D war
 PSIV_CAPTURE_SLOTS=4 cargo run --locked --quiet --manifest-path rust/Cargo.toml -p psiv-native-verify -- certify --jobs 4
 ```
 
-`python3 tools/gate.py` runs this exact list from one entry point and writes a
+`cargo run --locked --quiet --manifest-path rust/Cargo.toml -p psiv-gate -- gate` runs this exact list from one entry point and writes a
 receipt ([Gate and coverage](#gate-and-coverage)). The `certify` command runs
 the Bevy capture backend by default; `PSIV_CAPTURE_SLOTS=4` sizes the
 capture-worker slot budget for the `capture` lock class.
 
-The per-commit fast tier is `python3 tools/gate.py --fast`. It runs this list,
+The per-commit fast tier is `cargo run --locked --quiet --manifest-path rust/Cargo.toml -p psiv-gate -- gate --fast`. It runs this list,
 in order, with the same receipt format (`tier: "fast"`, directory suffix
 `-fast`):
 
@@ -348,10 +347,10 @@ Python checks on every pull request and push to `main` from the tracked tree
 alone (`psiv-check`, `cargo fmt`, strict Clippy, non-pack Rust tests,
 gate/fixture/host/platform Python tests, and Bevy software Vulkan/Xvfb
 checks). On pull requests, once reviews are clean, the steward runs
-`tools/pr_gate.py` (`python3 tools/gate.py --wait`) on the machine with the
+`tools/pr_gate.py` (`rust/target/debug/psiv-gate gate --wait`) on the machine with the
 local inputs and publishes the `gate` status.
 
-`python3 tools/gate.py` runs the six full-gate commands across three concurrent
+`psiv-gate gate` runs the six full-gate commands across three concurrent
 lanes (`GATE_LANES`) under the gate lock (`build/gate/.lock`) and exclusive
 [heavy-run lock](#heavy-run-lock) (`build/continuation-heavy.lock`), writing
 logs and `receipt.json` under `build/gate/<UTC stamp>-<short sha>/`. Report a
@@ -367,7 +366,7 @@ tiers, flaky-test quarantine, and native/original-game comparison policy, see
 ### Heavy-run lock
 
 Heavy runs share one machine through `<main checkout>/build/continuation-heavy.lock`
-(`tools/heavy_lock.py`). Classes (`exclusive`, `build`, `extension`, `capture`,
+(`psiv-gate lock`). Classes (`exclusive`, `build`, `extension`, `capture`,
 `python`, `pack`), unit budgeting (`PSIV_LOCK_UNITS`, `PSIV_CAPTURE_SLOTS`),
 atomic pack swaps, lock ordering, priority queues, and diagnostics are
 documented in [heavy-run lock mechanics](development/heavy-lock.md).
@@ -460,8 +459,8 @@ when running the launcher checks or replaying a tape under an inherited
 reservation.
 
 ```bash
-python3 tools/heavy_lock.py run --class build -- cargo build --locked --manifest-path rust/Cargo.toml -p psiv-native-verify
-python3 tools/heavy_lock.py run --class python -- python3 -m unittest tests.test_memory_policy_startup
+rust/target/debug/psiv-gate lock run --class build -- cargo build --locked --manifest-path rust/Cargo.toml -p psiv-native-verify
+rust/target/debug/psiv-gate lock run --class python -- python3 -m unittest tests.test_memory_policy_startup
 ```
 
 The verifier checks an existing binary's embedded source identity before

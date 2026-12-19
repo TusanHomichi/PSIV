@@ -85,7 +85,7 @@ prepare_dialogue_shots() {
   work=$(mktemp -d "$(realpath build)/dialogue.XXXXXXXX")
   mkdir "$work/input" "$work/shots"
   PSIV_DIALOGUE_SMOKE_SAVE_DIR="$work/input" PSIV_DIALOGUE_SHOTS="$work/shots" \
-    python3 tools/heavy_lock.py run --class build -- \
+    rust/target/debug/psiv-gate lock run --class build -- \
     cargo test --manifest-path rust/Cargo.toml -p psiv-runtime --lib suites::dialogue_resume::
   test -s "$work/input/slot_1.sram"
   test -s "$work/shots/schedule.json"
@@ -105,7 +105,7 @@ driver used for [certification](../development/verification.md#compare-bevy-capt
 ```sh
 prepare_dialogue_shots
 PSIV_CAPTURE_SOURCE_SAVE="$work/input/slot_1.sram" \
-  python3 tools/heavy_lock.py run --class capture -- \
+  rust/target/debug/psiv-gate lock run --class capture -- \
   bevy/target/debug/psiv-bevy-capture --receipt "$work/shots/receipt.json"
 ```
 

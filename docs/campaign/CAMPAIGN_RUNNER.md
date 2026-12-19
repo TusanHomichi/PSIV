@@ -380,9 +380,9 @@ memory sampling, which require the continuous replay.
 
 ```bash
 # Build the release campaign runner, verifier, and headless Bevy capture host.
-CARGO_BUILD_JOBS=2 python3 tools/heavy_lock.py run --class build -- \
+CARGO_BUILD_JOBS=2 rust/target/debug/psiv-gate lock run --class build -- \
   cargo build --release --manifest-path rust/Cargo.toml -p psiv-campaign -p psiv-native-verify
-CARGO_BUILD_JOBS=2 python3 tools/heavy_lock.py run --class build -- \
+CARGO_BUILD_JOBS=2 rust/target/debug/psiv-gate lock run --class build -- \
   cargo build --release --manifest-path bevy/Cargo.toml --bin psiv-bevy-capture
 rust/target/release/psiv-campaign run rust/psiv-campaign/routes/main.json \
   --save-dir build/r2-route --tape build/r2-route/run.tape --report build/r2-route/report.json
@@ -448,7 +448,7 @@ its `run.tape`, `report.json` and chapter saves. The CONTINUE command also
 needs the campaign executable that cuts the zero-frame probes.
 
 ```bash
-python3 tools/heavy_lock.py run --class build -- \
+rust/target/debug/psiv-gate lock run --class build -- \
   cargo build --locked --manifest-path rust/Cargo.toml -p psiv-campaign
 host="$PWD/bevy/target/debug/psiv-bevy-tape"
 cargo run --locked --manifest-path rust/Cargo.toml -p psiv-native-verify -- route \

@@ -3,8 +3,8 @@
 //! `python3 -m unittest` runs, and whether it pins Cargo's jobs or test
 //! threads.
 //!
-//! A command that runs another after a `--` (`python3 tools/heavy_lock.py run
-//! --class build -- cargo test ...`) is read as the command it runs.
+//! A command that runs another after a `--` (`rust/target/debug/psiv-gate lock
+//! run --class build -- cargo test ...`) is read as the command it runs.
 
 use std::collections::{BTreeSet, HashSet};
 

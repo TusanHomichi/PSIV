@@ -4,8 +4,7 @@
 //! pruning, snapshot isolation, synthetic Cargo target isolation, embed audits,
 //! real CLI binary behavior, `.gitignore` symlink/pack-staging contracts, and
 //! trusted in-process heavy-lock admission using throwaway scratch repositories
-//! and fake/synthetic builders (the thin `tools/local_inputs.py` forwarder is
-//! covered by `tests/test_gate_local_inputs.py`).
+//! and fake/synthetic builders.
 //! Never opens retail ROMs, `runtime-pack/`, `reference/`, or other private data.
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]

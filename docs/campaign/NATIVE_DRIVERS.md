@@ -112,7 +112,7 @@ directory. Run from the repository root with the default Cargo target.
 work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
 mkdir -m 700 "$work/saves"
-python3 tools/heavy_lock.py run --class capture --slots 1 -- env \
+rust/target/debug/psiv-gate lock run --class capture --slots 1 -- env \
   PSIV_RUNTIME_PACK="$(cd runtime-pack && pwd -P)" PSIV_SAVE_DIR="$work/saves" \
   PSIV_DEBUG_EVENT=0x8007 PSIV_DEBUG_RETAIL_PACE=1 \
   PSIV_DEBUG_AUTOCLOSE_SCENE=1 \

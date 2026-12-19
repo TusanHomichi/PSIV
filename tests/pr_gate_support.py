@@ -8,11 +8,11 @@ Not a test module itself (its name is not `test*.py`): each case module imports
 `ScratchRepo` and the stand-ins it needs. Every case runs main's copy on stdin,
 as the steward does, in a scratch repository whose `origin/main` carries this
 checkout's `tools/pr_gate.py`, a tagged synthetic ODB descriptor
-(`synthetic/main-gate.json`), and poisoned `tools/local_inputs.py` and
+(`synthetic/main-gate.json`), and poisoned local-input and
 `tools/gate_binary.py` scripts (so a run that passes never executed checkout
 Python to obtain worktree preparation or local-input linking). The commit under
 test carries poisoned copies of the synthetic descriptor,
-`tools/gate_binary.py`, and `tools/local_inputs.py`, so a run that passes
+`tools/gate_binary.py`, and the legacy local-input script, so a run that passes
 archived and built pinned `origin/main`'s `psiv-gate` from the Git ODB alone
 for both `worktree` and `local-inputs link`.
 The stand-in `cargo` (`FAKE_CARGO`) checks the exact build flags and isolated
@@ -287,7 +287,7 @@ sys.exit(0)
 
 #: The stand-in gate: `python3 FAKE_GATE SPEC`. It records where it ran in the
 #: main checkout's build/ran.json, then writes the receipt SPEC describes where
-#: tools/gate.py would: the directory PSIV_GATE_RECEIPT names, or (`old`, a gate
+#: `psiv-gate gate` would: the directory PSIV_GATE_RECEIPT names, or (`old`, a gate
 #: from before it) one under build/gate/. With `hold`, it first starts a child
 #: (its pid in `child`), and with `detach` another that keeps none of its
 #: descriptors, in a session of its own (its pid there), and waits for the file

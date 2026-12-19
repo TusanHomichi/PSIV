@@ -66,8 +66,8 @@ cargo run --manifest-path rust/Cargo.toml -p psiv-pack -- sandbox packs/sandbox
 ## Worktree local-input cache
 
 A worktree takes local inputs from the main checkout: in the worktree, run
-`python3 tools/local_inputs.py link` (which forwards to `psiv-gate local-inputs
-link`; `psiv-gate local-inputs prune` reclaims expired cache entries and
+`cargo run --locked --quiet --manifest-path rust/Cargo.toml -p psiv-gate -- local-inputs link`
+(`psiv-gate local-inputs prune` reclaims expired cache entries and
 abandoned staging, and `rust/psiv-gate/src/local_inputs.rs` owns the cache
 policy). It links each local input the main
 checkout has, except `runtime-pack`, which belongs to a commit's builder rather
