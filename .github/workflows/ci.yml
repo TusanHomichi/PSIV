@@ -17,6 +17,7 @@ jobs:
       rust: ${{ steps.filter.outputs.rust }}
       bevy: ${{ steps.filter.outputs.bevy }}
       docs: ${{ steps.filter.outputs.docs }}
+      ci: ${{ steps.filter.outputs.ci }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: github.event_name == 'pull_request'
@@ -29,6 +30,7 @@ jobs:
             echo "rust=true" >> "$GITHUB_OUTPUT"
             echo "bevy=true" >> "$GITHUB_OUTPUT"
             echo "docs=false" >> "$GITHUB_OUTPUT"
+            echo "ci=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if ! git rev-parse --verify -q HEAD^2 >/dev/null || ! files=$(git diff --name-only --no-renames HEAD^1 HEAD) || [ -z "$files" ]; then
@@ -36,13 +38,20 @@ jobs:
             echo "rust=true" >> "$GITHUB_OUTPUT"
             echo "bevy=true" >> "$GITHUB_OUTPUT"
             echo "docs=false" >> "$GITHUB_OUTPUT"
+            echo "ci=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           rust=false
           bevy=false
           docs=false
+          ci=false
           while IFS= read -r f; do
             [ -z "$f" ] && continue
+            case "$f" in
+              .github/*)
+                ci=true
+                ;;
+            esac
             case "$f" in
               .github/workflows/house.yml|LICENSE*)
                 ;;
@@ -64,9 +73,10 @@ jobs:
           echo "rust=$rust" >> "$GITHUB_OUTPUT"
           echo "bevy=$bevy" >> "$GITHUB_OUTPUT"
           echo "docs=$docs" >> "$GITHUB_OUTPUT"
+          echo "ci=$ci" >> "$GITHUB_OUTPUT"
           echo "Changed files:"
           echo "$files"
-          echo "Selected: rust=$rust bevy=$bevy docs=$docs"
+          echo "Selected: rust=$rust bevy=$bevy docs=$docs ci=$ci"
 
   rust:
     needs: changes
@@ -192,3 +202,14 @@ jobs:
           save-if: false
       - name: Run psiv-check docs
         run: cargo run --manifest-path rust/Cargo.toml --locked -p psiv-check -- docs
+
+  attest:
+    needs: [changes, rust, bevy]
+    if: always() && needs.changes.result == 'success' && needs.rust.result == 'success' && needs.bevy.result == 'success' && (github.event_name == 'push' || needs.changes.outputs.ci != 'true')
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: FieldmouseWorks/Conary/.github/workflows/attest.yml@9d14f651927c06f7cbe202e33fa6f46725e78e09
+    with:
+      jobs: ${{ toJSON(needs) }}
