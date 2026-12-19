@@ -271,7 +271,7 @@ save overwrites it. The three-file disk model applies the same operation to
 
 `Runtime::from_save` remains the load seam: decode the slot, rebuild
 `GameState`, evaluate the selected map's load effects against it, construct the
-party at the saved cell, and default facing to Down. Godot's title Continue
+party at the saved cell, and default facing to Down. The title Continue
 path and the `PSIV_LOAD_SLOT=1..3` / `--psiv-load-slot=N` debug selectors use
 that seam.
 
@@ -283,7 +283,7 @@ character records and vehicle records. The only remaining save-format
 divergence is the disk representation:
 
 * The disk uses three per-slot files instead of one shared SRAM device. Files
-  are `saves/slot_1.sram` through `saves/slot_3.sram` under Godot's
+  are `saves/slot_1.sram` through `saves/slot_3.sram` under the host's
   [per-user data folder](../PLAYING.md#where-your-pack-and-saves-live). `PSIV_SAVE_DIR` overrides that directory for a run or test,
   and a scripted run (`--script`, every native driver) refuses to touch saves
   without it (`rust/psiv-shell/src/save_dir.rs`).

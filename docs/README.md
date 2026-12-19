@@ -124,7 +124,7 @@ Add a row here when a new rule gets an owner.
 | --- | --- |
 | Release bar and platforms | [Roadmap](ROADMAP.md#decisions-owner-2026-10-14) |
 | Retail fidelity and integer semantics | [AGENTS.md](../AGENTS.md#retail-and-layer-boundaries) |
-| Layer boundaries; Godot presents and sends input | [Runtime design](RUNTIME_DESIGN.md#data-and-runtime-layers) |
+| Layer boundaries; Bevy presents and sends input | [Runtime design](RUNTIME_DESIGN.md#data-and-runtime-layers) |
 | Retail deviations and provenance | [Source notes](source-notes/README.md) |
 | Protected inputs, local assets out of Git, saves and evidence safety | [AGENTS.md](../AGENTS.md#protect-local-inputs-and-evidence) |
 | Running a native driver safely: saves, run roots, library rebuilds | [Agent workflow](AGENT_WORKFLOW.md#reproduce-without-damaging-a-save) |
@@ -132,7 +132,7 @@ Add a row here when a new rule gets an owner.
 | Record policy: where work and its record live (issues, PRs, commits; no ledgers, logs or graphs in docs) | [Agent workflow](AGENT_WORKFLOW.md#where-work-and-its-record-live) |
 | Authority, permissions and the effort policy | [Agent workflow](AGENT_WORKFLOW.md#authority-effort-and-continuation) |
 | One paved path; gaps as issues | [Agent workflow](AGENT_WORKFLOW.md#the-codebase-is-memory) |
-| Toolchain and Godot version; build, pack and launch commands | [Development guide](DEVELOPMENT.md#current-environment) |
+| Toolchain and Rust version; build, pack and launch commands | [Development guide](DEVELOPMENT.md#current-environment) |
 | Gate commands, the heavy-run lock, coverage and repository-owned checks | [Development guide](DEVELOPMENT.md#gate-and-coverage) |
 | File size | [Development guide](DEVELOPMENT.md#file-size) |
 | Licenses and sources a Rust dependency may have | [rust/deny.toml](../rust/deny.toml) |

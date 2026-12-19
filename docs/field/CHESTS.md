@@ -3,7 +3,7 @@
 The field now loads all 155 extracted chest placements into the same object
 pool as NPCs. They block movement and answer normal talk input. Previously,
 the pack and core rules existed, but the runtime never attached the chests
-and Godot neither drew them nor handled their contents.
+and the retired Godot client neither drew them nor handled their contents.
 
 ## Original records and art
 
@@ -57,7 +57,7 @@ follows `loc_67CC6`: find the first matching item ID even if a later duplicate
 was selected, remove it, compact once, and put the found item in slot 39.
 It does not replace the selected slot in place.
 
-Godot uses the original window/font assets. Its normal ITEM list now pages
+The Bevy host uses the original window/font assets. Its normal ITEM list now pages
 all 40 items in eight-row pages, with matching text/cursor spacing. Child
 ITEM, target, STATE and SAVE windows draw only the moving hollow selection
 marker. The root keeps its separate red selection marker.

@@ -394,9 +394,9 @@ the same image with its pinned reference. It also checks that the cleared
 staff and the untoned credits baseline differ from their deliberately
 mismatched references. Each host gets a fresh empty save directory.
 
-Godot remains the default. Its 1280×800 viewport, extension and exit
-checks apply only to Godot. Bevy reads the 320×224 game plane and records
-the host executable, pack and adapter identities.
+Bevy is the sole certified ending backend (`--backend godot` is refused). It
+reads the 320×224 game plane and records the host executable, pack and adapter
+identities.
 
 The [software comparison](../../rust/psiv-native-verify/src/ending_compose.rs)
 starts event `$8021` on tick 30 and runs both probes through the sequence.

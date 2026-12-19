@@ -60,7 +60,7 @@ first try.
      saves, `settings.json`, captures, or copied tables (`psiv-check rom-tables` checks;
      only `packs/sandbox/`, pure MIT procedural art and tables, and sanitized
      replay fixtures are committed), and never write host-absolute home paths or
-     pinned Godot/Rust version literals in docs (`psiv-check docs` checks).
+     pinned Rust version literals in docs (`psiv-check docs` checks).
    - **Honest reporting:** Report only the exact commands you ran and their
      actual results; note clearly if pack-backed or visual checks were skipped
      for lack of a local ROM/oracle.

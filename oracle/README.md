@@ -17,7 +17,7 @@ captures described below continue to use Genesis Plus GX.
 `oracle/**/*.py` is an offline Genesis emulator research and forensic
 verification harness — tape authoring, RAM-log analysis, forced-battle sweeps,
 and replay-fixture extraction against the pinned Genesis Plus GX libretro core.
-None of `oracle/` is part of the shipped Rust/Godot runtime, player setup, or
+None of `oracle/` is part of the shipped Rust/Bevy runtime, player setup, or
 release pack.
 
 Durable player, pack-building, repository-check, and release-packaging tooling

@@ -87,7 +87,7 @@ sheets draw on CRAM line 3. `FieldObj_Animate2` decrements the initial duration
 Runtime's bespoke actors own those counters and visibility. The initial
 actor-motion loop and the forty main updates advance them; the scene then
 reveals all four and runs their routines once. The following palette ramp and
-sixty-frame map-only wait keep that last sprite pose. Godot reads the routine's
+sixty-frame map-only wait keep that last sprite pose. The Bevy host reads the routine's
 age and visibility, including during the scene's generic NPC draw pass.
 The full scene's beam/camera choreography is compared by the `zio-barrier-ramp`
 pair in [scene presentation](SCENE_PRESENTATION.md).

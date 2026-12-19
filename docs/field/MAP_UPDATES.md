@@ -14,7 +14,7 @@ US bytes, not the fork's assembled-address annotations.
 
 The pack carries every decoded update list and table; the runtime executes
 every modeled routine inside the field frame and reports the inputs it does not
-model yet (below); Godot draws the runtime-owned palette state.
+model yet (below); the Bevy host draws the runtime-owned palette state.
 
 ## Frame ownership and ordering
 
@@ -175,7 +175,7 @@ All **64 / 64** `MapUpdateJmpTbl` entries are decoded and executed by the
 runtime (**0 missing-input entries**).
 
 Horizontal/vertical scroll entries emit exact sparse word writes with the DMA
-destination class. Godot's composed-map renderer does not yet draw per-line or
+destination class. The host's composed-map renderer does not yet draw per-line or
 per-column scroll staging records. Their state/record tests pass independently
 of any visual claim. Scene glides and extra ice-loop calls have the caller gaps
 listed above.
@@ -191,7 +191,7 @@ needed `map_update_images` (original PNG → added index PNG).
 
 `rust/psiv-pack/src/png.rs` (`index_png`) retains indexed PNG IDAT and alpha bytes and
 replaces only PLTE with an index transport. Equal RGB colors remain distinct
-slots. Original PNGs are untouched. Godot maps those slots through the runtime
+slots. Original PNGs are untouched. The Bevy host maps those slots through the runtime
 CRAM shadow, using the measured [RGB565 ramps](COLOR_PIPELINE.md); all phase,
 flag, counter, RNG and state decisions live in Rust. The shader is installed
 for base, priority-overlay, layout-variant and patch-atlas images. Sprite-sheet
@@ -229,7 +229,7 @@ behavior. A new pack is required to enable the map updates.
   fail. Accepted packs and local owner assets are never edited.
 
 Correction ladder: **rung 1**, one runtime dispatcher and typed program/flag-bank
-representation with exhaustive execution matches; Godot consumes only the
+representation with exhaustive execution matches; the Bevy host consumes only the
 resulting palette. **Rung 2** guards reject malformed decoded tables and
 non-additive pack edits. The existing deterministic pack inventory guard now
 counts declared additive index images rather than treating every extra PNG as

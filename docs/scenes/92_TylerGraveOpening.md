@@ -102,7 +102,7 @@ initial index 0/countdown 4, updates 1..4 draw mapping 0, 5..9 mapping 1,
 these point at the final single-frame mappings. `SetActorAnimation` carries
 the literal selector/countdown, `DriftNpcs` advances it on object updates,
 and `Face` replaces it. Both pack builders include the two scripted selectors
-as `walk_facing_0x10/14`; Godot selects the runtime's mapping index.
+as `walk_facing_0x10/14`; the Bevy host selects the runtime's mapping index.
 
 Both camera pairs use `PanCamera`: `Event_MoveCamera` (`$05AAEE`) subtracts
 `$98/$58`, pans X before Y, and blocks at speed 4 until each target is reached.
@@ -141,7 +141,7 @@ off-screen skip.
 
 - **`SetActorAnimation { actor, animation }`**: object sequence
   selector and countdown writes before a `DriftNpcs` loop. The runner owns
-  advancement; Godot consumes its current mapping index.
+  advancement; the Bevy host consumes its current mapping index.
 
 - **`BranchIfActorCoord { actor, axis, cmp, value, if_true, if_false }`**: the
   `cmpi.w #value, $30/$34(a4)` / `Bcc` pair. `CoordCmp` is the unsigned-word

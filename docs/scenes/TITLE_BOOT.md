@@ -39,8 +39,8 @@ is present.
 The sampled animation is: Sega fade/logo through frame 200, the narrow title
 background transfer at frames 300-401, settled logo and subtitle at frame 450,
 Press Start/copyright from frame 500, and the no-save menu after acceptance.
-Godot keeps the same decoded phase boundaries and uses the existing 3x camera;
-the title frame is letterboxed with black outside the retail 320x224 surface.
+The Bevy host keeps the same decoded phase boundaries and positions the title
+surface with black letterboxing outside the retail 320x224 plane.
 
 The per-frame CRAM replay is emitted, not merely recorded. The pack carries
 16 frame states at tape 25's sampled frames (25 through 650) and re-encodes
@@ -109,7 +109,7 @@ range. `psiv-pack` emits these additively under `runtime-pack/title/` and
 adds the small `title` manifest fragment; no PNG or generated layout is
 tracked.
 
-## Menu gate and Godot flow
+## Menu gate and Bevy flow
 
 The empty SRAM capture opens a `14x3` window at `(13,12)` and decodes one
 option: `START` at `(16,13)`. A valid slot-0 SRAM capture opens the retail

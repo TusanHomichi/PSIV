@@ -111,7 +111,7 @@ then holds 16 more frames and no line names the MetaSlug. Every frame of tape
 33 from f25163 to f25255 fits these pieces, drawn from the pack's
 `battle/art/fusion.json` (`rust/psiv-pack/src/battle/art/fusion.rs`), with no pixel
 apart. The runtime's beat lasts until the seat and the view carries the
-pieces; Godot draws them. Tests: `rust/psiv-runtime/tests/battle_fusion.rs`
+pieces; the Bevy host draws them. Tests: `rust/psiv-runtime/tests/battle_fusion.rs`
 (the timeline) and `a_fusion_plays_the_slide_and_seats_the_metaslug_at_retail_frames`
 (through the session). The pieces' size bytes are read the VDP way, columns in
 bits 3-2 and tiles down each column first, by the same reader every battle

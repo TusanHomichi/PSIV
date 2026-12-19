@@ -15,8 +15,8 @@ The ordering contract is covered by
 [Scene planes](../../rust/psiv-frame/src/scene/planes.rs) keep staged
 pictures and panel backups separate from what the last DMA made visible, and
 compose visible panels, plane-A pictures and the opening stage onto reusable
-320×224 surfaces that Godot uploads. The dialogue flash clock advances once per
-client tick, including the redraw that removes the overlay; Godot selects its
+320×224 surfaces that the Bevy host uploads. The dialogue flash clock advances once per
+client tick, including the redraw that removes the overlay; the Bevy host selects its
 tint and applies the reduced-flash setting.
 
 Run the ROM-free snapshot, transfer and composition tests with
@@ -240,11 +240,10 @@ leave the native eight frames early. The
 those routine boundaries rather than charging all eight to Nemesis.
 
 Run every pair with `python3 tools/certify.py`. The launcher runs
-`psiv-native-verify certify`, which defaults to the Bevy live-planes capture
+`psiv-native-verify certify`, which runs the Bevy live-planes capture
 host (`psiv-bevy-capture`) over software Vulkan, rebuilds that host when needed,
 and writes a receipt under
-`build/certify/`. Explicit `--backend godot` keeps the legacy Godot/Xvfb
-capture available until Slice 12 retires it. The [certification plan](../../rust/psiv-native-verify/src/certification/plan.rs)
+`build/certify/` (`--backend godot` is refused). The [certification plan](../../rust/psiv-native-verify/src/certification/plan.rs)
 pins each pair's clone tick and oracle-frame hash. The [certification recipes](../../rust/psiv-native-verify/src/certification/recipes.rs)
 specify the tapes and patches for missing oracle frames. For example, `oracle/frames/opening/frame_4000.png` and `frame_5200.png` come
 from `oracle/tapes/27_opening_scene_presentation.tape` (`--dump-frames
@@ -288,25 +287,18 @@ recipe rebuilds both.
 
 ### Capture doctrine
 
-`psiv-native-verify certify` defaults to the headless Bevy live-planes host
-under software Vulkan (Lavapipe), reading back the settled `320x224` plane per
-scheduled tick without a window, Godot, or Xvfb. `--backend bevy` remains
-accepted explicitly; `--backend godot` selects the legacy backend, which
-starts one X server per Godot worker, `Xvfb -displayfd <fd> -screen 0
-640x480x24 -nolisten tcp`, and runs each launch as `DISPLAY=:<n>
-LIBGL_ALWAYS_SOFTWARE=1 … --display-driver x11 --rendering-method
-gl_compatibility --rendering-driver opengl3 --audio-driver Dummy --fixed-fps
-60` until Slice 12 retires it. Pairs with identical clone environments share
-one launch: the clone is deterministic, so they replay the same run. Each part
-is load-bearing:
+`psiv-native-verify certify` runs the headless Bevy live-planes host under
+software Vulkan (Lavapipe), reading back the settled `320x224` plane per
+scheduled tick without a window, Godot, or Xvfb (`--backend bevy` is accepted
+explicitly; `--backend godot` is refused). Pairs with identical clone
+environments share one launch: the clone is deterministic, so they replay the
+same run. Each part is load-bearing:
 
 - **Isolated display/offscreen.** A focused window on a real session receives
   real input, and the typewriter's hold-to-accelerate makes the timeline
-  input-dependent; the Bevy host runs without a display server, and the
-  legacy Godot path uses Xvfb.
+  input-dependent; the Bevy host runs without a display server.
 - **Software rendering.** The Bevy host requires a CPU Vulkan adapter
-  (Lavapipe), and the legacy Godot path needs `LIBGL_ALWAYS_SOFTWARE=1` so
-  Mesa's GPU probe cannot fall back to the live desktop.
+  (Lavapipe) so GPU differences cannot affect the comparison.
 - **Fixed tick pace (`--fixed-fps 60` / host tick loop)** for any pair whose
   content animates: without it, physics catch-up under uneven render pacing
   makes a captured frame reflect a load-dependent tick.
@@ -501,7 +493,7 @@ border at `(37,2)`.
 | `Panel_Create`, `Panel_Destroy`, `Panel_DestroyAll` | Implemented for scene ops and dialogue `$F2` actions | Retail panel records are decoded from all non-empty banked `PanelPtrs` ranges. Scene ids remain compatible with the typed scene stream; dialogue word ids include `$30` and the other 162 action-referenced records. Retail destroy is the operand-free typed `PanelDestroyLast` stack pop; loop counters are not panel-art IDs. Only an empty staged stack produces a destroy warning. |
 | `DmaPlanes` | Implemented | Staged panels, plane text and a staged plane-A picture become visible only at the DMA event. The scene spends the helper's `VInt_Prepare` frame there (`rust/psiv-core/src/scenes/dma_census.rs` ties each op to a retail call). |
 | `LoadSceneAsset` | Implemented for the decoded plane-A pictures; other assets logged | A source the pack decoded as a scene picture (`panels.json`, `scene_pictures`) stages it once its `LoadArt` ran; the next `DmaPlanes` shows it in place of the field map, under the sprites, drawn from the live CRAM with index 0 the backdrop (`psiv-frame/src/stage_plane.rs`, uploaded by the Bevy host). `ReloadMapChunks` and `InitVramAndCram` clear it, and so does every teardown that replaces the planes outside the scene's ops (the scene's end, a field reload, a map change, the return to title), staged or shown, through one `clear_planes`. The one picture is Le Roof's galaxy ([51](51_MeetingLeRoof.md), [52](52_LeRoofAgain.md)). |
-| `LoadPalette` | Implemented | Decoded word records are loaded and length-checked from `presentation/panels.json`. Pixel assets bake their retail palette for Godot's texture path. |
+| `LoadPalette` | Implemented | Decoded word records are loaded and length-checked from `presentation/panels.json`. Pixel assets bake their retail palette for the host's texture path. |
 | `LoadArt` | Implemented for all 7 decoded scene writes | `presentation/load_art/` carries each Nemesis payload, source address, destination tile, map context, consumed/decompressed size, and hash. The four object-consuming writes also feed the temporary-object sheets. |
 | `LoadTitleImage` | Implemented | Retail opening art/mapping/palette decode is emitted as a 320x128 background. |
 | `DrawTextToPlane` | Implemented for opening tree 17 | Four rows at the retail `$840A/$858A/$870A/$888A` positions; ordinary scene dialogue remains on `WindowPlane`. |
@@ -510,10 +502,10 @@ border at `(37,2)`.
 | `ObjectAnimation`, `SetObjectDestination`, `CreateFieldObject`, `WalkObject` | Implemented for map sprites and the 6 standalone object keys | MeetingRika's two Rika keys (`$18/$26A`, `$18/$55C`) use the raw field-art source at `$292D00`; Holt, RuneFlaeli, Igglanova, and the chest splinter use their decoded `LoadArt` payloads. Sheets require the matching art upload. [Holt](30_MeetingRika.md#holts-exit) walks from the initial position to the scene target. |
 | `PlaySound` | Implemented | Routes through the live `AudioOutput`/`SoundMachine` path, separate from battle SFX dispatch. |
 | dialogue `Ctrl::Action` | Implemented | `TextFlow` stops at the retail byte position; `DialogueRunner` releases the action after the preceding glyphs, and `PresentationState` routes panels, sounds, palette effects, and flags through the existing seams. See [`DIALOGUE_ACTIONS.md`](DIALOGUE_ACTIONS.md). |
-| `SetSavedMusic` | Implemented for scene writes | Runtime stores the persistent retail `Saved_Sound_Index` byte, including zero, and decides conditional writes before emitting audio ops. Real-session Godot restores read that word without consuming it; the one-shot cue is confined to runtime-less debug fixtures. Boarding retains the chosen sound at scene end without a synthetic restart. Exact map-transition replay timing still lacks the runtime's `$ECED` music-change edge; a still-zero word uses the shell's existing map fallback, not a certified cartridge zero/stop rule. |
-| `WaitFrames` | Implemented | Runtime owns the blocking count; Godot records the op and does not create a second timer. |
+| `SetSavedMusic` | Implemented for scene writes | Runtime stores the persistent retail `Saved_Sound_Index` byte, including zero, and decides conditional writes before emitting audio ops. Real-session Bevy restores read that word without consuming it; the one-shot cue is confined to runtime-less debug fixtures. Boarding retains the chosen sound at scene end without a synthetic restart. Exact map-transition replay timing still lacks the runtime's `$ECED` music-change edge; a still-zero word uses the shell's existing map fallback, not a certified cartridge zero/stop rule. |
+| `WaitFrames` | Implemented | Runtime owns the blocking count; the host records the op and does not create a second timer. |
 | `PresentationOp::RebuildSprites` / `ReloadMapChunks` | Implemented | Rebuilds map visuals at the ordered event. |
-| `ReplaceMapLayout` | Implemented through `MapRefreshed` | The runtime installs the pack's layout variant decoded from the two ROM sources and emits `MapRefreshed`; Godot's existing handler redraws the map from the runtime view, which names the variant's PNG. `Event_GaruberkTwEyeAction1` ([104](104_GaruberkTowerEyes.md)). |
+| `ReplaceMapLayout` | Implemented through `MapRefreshed` | The runtime installs the pack's layout variant decoded from the two ROM sources and emits `MapRefreshed`; the Bevy host's existing handler redraws the map from the runtime view, which names the variant's PNG. `Event_GaruberkTwEyeAction1` ([104](104_GaruberkTowerEyes.md)). |
 | Palette records: `PaletteIncreaseTone`, `PaletteRestoreTone`, `PaletteToneFlash`, `PaletteCopy`, `SetPaletteWords`, `AddPaletteWord`, `RykrosPaletteCycle`, `PaletteRampFromTable`, `PaletteCycleFromTable`, `CounterPaletteCycle`, `PaletteGrowIn`, `VariablePaletteFade`, `TwoLinePaletteFade`, `FadeToRed`/`FadeFromRed`, `LoadPalette`, `ReloadMapPalette`, `InitVramAndCram`, panel palettes | Implemented, drawn per line | The runtime's CRAM model applies every one frame by frame ([CRAM state](#cram-state)), and the map, field sprites, scene panels and native windows draw from it ([Drawing the CRAM](#drawing-the-cram)). Native captures of these scenes against oracle frames are [#162](https://github.com/TusanHomichi/PSIV/issues/162) and [#68](https://github.com/TusanHomichi/PSIV/issues/68). |
 | `GaruberkEyeArtCycle`, `ShadowHighlight` | Logged only | The presenter logs the Garuberk eyes' art cycle and the VDP register 12 writes in `Event_ZioNurvus` (`rust/psiv-frame/src/presenter/events.rs`). Scene waits supply their timing. |
 | palette-word/red-fade/window/portrait records | Implemented for the decoded generic set | Generic `WindowDestroy/Create`, `LoadWindowTiles`, `LoadPortrait`, and `DrawPortrait` drive the [generic scene window](SOFTWARE_FRAME.md#the-generic-scene-window). The Meseta window roles come from `dialogue/set.window.png`; `shopkeeper_2` is emitted as a 48x48, 36-tile portrait from art `$29DE1E`, mapping `$2A2B36`, destination tile `$55C`. |
@@ -559,7 +551,7 @@ coordinates, and the opening image addresses. That suite also invokes
 `oracle/decode_layout.py` against the committed frame-4000 state; its
 `self_check.passed` value is `true` and all four layout checks pass.
 
-Godot capture comparison uses `presentation-rmse`, described under the
+Capture comparison uses `presentation-rmse`, described under the
 capture doctrine above.
 
 ## Opening cinematic

@@ -42,7 +42,7 @@ The port builds on the held `Retained` page (entries and resumes, #686).
 pass calls the shared CRAM model's `Pal_IncreaseTone` before its DMA/VInt wait;
 it changes all 64 words when `Main_Frame_Count & 3` is zero. The Profound
 Darkness's separate arm (`loc_58482`) tones for forty frames without a band.
-Godot draws the runtime's opaque `$EEE` rows above the held page and field.
+The Bevy host draws the runtime's opaque `$EEE` rows above the held page and field.
 The dialogue runner drops the portrait once its packed rectangle is covered
 (pass 5), then the page when the text rectangle is covered (pass 12).
 

@@ -49,7 +49,7 @@ pack. It uses the window, font, portrait and arrow art, the runtime’s
 `dialogue_view` and CRAM line 2. `DialoguePlane` draws a transparent
 320×224 surface from the mounted RGBA sheets. The indexed verifier
 and this plane share the drawing order, atlas, offsets and source
-rectangles. Godot decodes custom images. `WindowPlane` blends the
+rectangles. The Bevy host decodes custom images. `WindowPlane` blends the
 dialogue art in straight alpha, recolours it on the CPU and combines it
 with the other visible windows for a single texture upload. A held page
 redraws when its live palette changes. A missing portrait leaves its
@@ -58,7 +58,7 @@ translucent art produces a palette colour, the plane recolours that result.
 
 Only the portraits requested by the current pack occupy the growing
 Rust cache. The native memory probe counts those sheets against the
-pack limit and tracks the one reusable Godot texture separately.
+pack limit and tracks the one reusable host texture separately.
 
 `rust/psiv-frame/tests/oracle_window.rs` plays the `retained-window-page`
 fixture headless: the event starts before session frame 30, `RetailPace`
@@ -161,7 +161,7 @@ fade does not grant coverage outside the hall.
 ## Scene panels, pictures and opening stage
 
 `psiv_frame::scene::planes` composes the three scene-picture planes onto
-reusable 320×224 RGBA surfaces shared with Godot's single plane upload:
+reusable 320×224 RGBA surfaces shared with the Bevy host's single plane upload:
 
 - `ScenePanels` composes the `PanelStack` in visible DMA order, tiling and
   clipping each panel into `(0, 0, 320, 224)` with straight-alpha compositing.
@@ -174,7 +174,7 @@ reusable 320×224 RGBA surfaces shared with Godot's single plane upload:
 Each plane registers compact metadata only (panel IDs, pack paths, palette
 layouts, picture offsets and opening band path — no eager pixel buffers at
 startup or while inactive) and loads pixels lazily through `SceneArtSource`
-(`PackOverlay` in engine-free code, with Godot's engine-format fallback for
+(`PackOverlay` in engine-free code, with the host's engine-format fallback for
 non-PNG or non-8-bit/interlaced mod images). Each visible image retains at most
 one pixel representation at a time: a live `IndexedSheet` when CRAM is live and
 the source is an 8-bit indexed PNG (`IndexLayout::Panel` for panels,
@@ -280,8 +280,8 @@ the prepared 320×224 surface. Headless runs record zero in `checked_uploads`.
 
 `PresentationState::viewport_plan` retains 320×224 until `SceneEnded` after
 a scripted battle. Regular encounters let the field expand immediately.
-Godot attaches four bars to the camera and updates their outer edges on
-zoom and resize even while paused.
+The Bevy host renders letterbox/pillarbox bars outside the active viewport
+on zoom and resize.
 
 ## The battle plane
 
@@ -305,7 +305,7 @@ fighter, then mirrors the two Fusion pieces around their anchors. A vehicle
 panel replaces the on-foot bodies. Both the client and the software tests
 present the whole battle through one reusable owned `battle::stage::Stage`,
 including pack art preparation, mounted window palettes, entry-sweep handoff
-and invalidation. Godot retains image decoding and uploads one reusable
+and invalidation. The Bevy host retains image decoding and uploads one reusable
 texture for the entry sweep and the battle, including the windows and cursor.
 Resetting a stage drops its encounter poses, attack sheets, overlay clocks
 and loader snapshot while keeping the prepared pack resources.
@@ -435,7 +435,7 @@ On redraw, `WindowPlane` rasterizes each layer's ordered list, recolours
 it through that layer's CRAM line and composites it onto one 320×224
 surface. This keeps the guild board's glyphs on separate lines from its
 fill and separators. A bad source rectangle discards the affected layer.
-Godot uploads the result to one reusable nearest-filtered texture.
+The Bevy host uploads the result to one reusable nearest-filtered texture.
 
 ```sh
 cargo test --manifest-path rust/Cargo.toml -p psiv-frame --lib camp::
@@ -491,7 +491,7 @@ honoring `tRNS` transparency keys) falls back to baked RGBA. With inactive CRAM
 (`Baked`), every 8-bit PNG decodes to baked RGBA. Base, priority overlay and
 conveyor-belt planes decide indexed vs baked independently; art-cycle frames
 and layout patch atlases follow their plane's mode and refuse a baked fallback
-on a live-indexed plane. Godot and software share image selection
+on a live-indexed plane. The host and software share image selection
 (`map_image_source`) and the 32-colour palette (`map_palette`).
 
 Only fully opaque pixels (`alpha == 255`) count as covered in `Layer`.
@@ -508,7 +508,7 @@ plane/cycle colour modes, malformed PNG/tRNS inputs, partial alpha on
 live-indexed pictures, opaque live slots above 31, or wrapping pictures whose
 dimensions disagree with the camera's wrapping extent.
 
-Godot positions one nearest-filtered texture at the integer viewport origin.
+The Bevy host positions one nearest-filtered texture at the integer viewport origin.
 The native viewport is 320×224. Widescreen with smooth camera motion uses
 up to 416×241 pixels to cover both ends of a 16-pixel step. The map, belts,
 art cycles and priority overlays use the same clamped or wrapping geometry
@@ -568,7 +568,7 @@ animated tiles, layout variants, the picture edge or wrapping overworlds
 and its priority overlay, as a `Layer` or viewport-aware `FieldCanvas`: base
 map, conveyor belts, `$124` moving platforms (z 4), field actors (z 5) and
 priority overlay, with every field sprite under the overlay because the pack's
-sheets carry no sprite priority bit. Godot displays the field at z 5,
+sheets carry no sprite priority bit. The Bevy host displays the field at z 5,
 above scene plane-A pictures at z 1. `psiv_frame::sprites` holds the
 placement and visibility rules: which party member, mounted vehicle or map
 object draws (`map_objects`, `member_sheet`, `vehicle_sheet`, `field_vehicle`,
@@ -616,7 +616,7 @@ packed temporary sheets:
   so CRAM mutations on unused lines or baked/unlined strips reuse cached frames
   while `cram.live` flips, overlay swaps and `invalidate()` reload cleanly.
 
-Godot calls `FieldCanvas::present_live` with immutable borrows of
+The Bevy host calls `FieldCanvas::present_live` with immutable borrows of
 `FieldAnimation` and `SceneVisuals` from the shared
 [`PresentationState`](#shared-presentation-observer) for both simulation-step
 uploads and wall-clock camera or viewport refreshes. Pose selection,
@@ -633,7 +633,7 @@ incomplete scenes and withholds coverage where layer state is uncertain.
 ### Shared presentation observer
 
 [`psiv_frame::presenter::PresentationState`](../../rust/psiv-frame/src/presenter.rs)
-owns the single per-tick observation boundary shared by `psiv-godot` and
+owns the single per-tick observation boundary shared by the Bevy host (`bevy/`) and
 portable engine-free Rust callers: `FieldAnimation` (with `FieldDisplay` and
 `FieldSpriteOrder`), `SceneVisuals`, `PanelStack`, `PicturePlane`, opening
 visibility, `SceneWindow`, `RedFlash`, `TextPlane`, flight caption, cinema
@@ -648,7 +648,7 @@ field or battle, including the field leader retained during a battle fixture.
 Title shots omit the state report. A foreign session or a missed output
 prevents the step from advancing either clock or consuming a one-shot hook.
 If a debug battle cannot be presented, the stepper aborts it before choosing
-the next driver. Godot retains file I/O, audio and viewport presentation.
+the next driver. The Bevy host retains file I/O, audio and viewport presentation.
 
 The [tape sequencer](../../rust/psiv-frame/src/harness/tape/sequencer.rs)
 drives START or CONTINUE before offering the first gameplay pad. The stepper
@@ -695,14 +695,14 @@ covers, retained windows and the final display-off and battle entry planes.
 A missing visible asset or conflicting plane returns `Unsupported`.
 Translucent pixels retain any underlying gaps in `Frame::covered`.
 
-At `z = 550`, Godot uploads the shared
+At `z = 550`, the Bevy host uploads the shared
 [`StagePlane`](../../rust/psiv-frame/src/stage_plane.rs) (title, battle or
 the cutscene-and-text stack) alongside the lazy `z = 1` plane-A picture
 plane. It shares the same scene, text, credits and scene-window caches with
 `compose_frame`, drops title and scene residency when hidden or reloaded,
 and is checked by `cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test stage_plane`.
 
-At z = 1000, Godot uploads the shared
+At z = 1000, the Bevy host uploads the shared
 [`WindowPlane`](../../rust/psiv-frame/src/window_plane.rs) for dialogue and
 choices, shops, destinations and arrival labels, the world map, job board
 and camp. The poison flash follows the windows. The strict software path
@@ -787,7 +787,7 @@ debug fixture passes `None` and advances those actors every tick. Native
 pre-input capture at tick `t` sees the last completed draw, after `t - 1`
 session frames in a one-frame-per-tick replay.
 
-Godot interleaves the same model's `event`, `routed` and `sample` calls with
+The Bevy host interleaves the same model's `event`, `routed` and `sample` calls with
 its other presentation effects. A step in progress walks while the field
 has input. A held direction on `StepCompleted` keeps the stride across a
 landing. Followers share that decision with independent facings and sequence
@@ -835,7 +835,7 @@ first, then feet-Y origin (`rect.y + rect.height`, matching
 `SpriteStrip::node_position`) within a tier, then `Field` child order on equal
 feet-Y (`FieldSpriteOrder`, tracked across NPC rebuilds, follower pool growth
 and any observed `temporary_nodes` allocations/reuses). Facing selects frames
-only and does not affect order. This models the Godot shell rather than
+only and does not affect order. This models the retired Godot shell rather than
 claiming cartridge VDP sprite-priority agreement. Without observed tree
 history, only cross-tier (`$124` moving platform behind `z_index = 5` actors),
 distinct feet-Y and history-invariant ties (`Follower` slots ascending behind
@@ -877,7 +877,7 @@ all three remain refused. `field_layer`, `field_sprites` and
 active or faulted scenes (including boarding pans and
 `Event_GettingOffVehicle`), retained character visibility hides, unobserved or
 out-of-sync scene-created field-object history, missing temporary sheets
-(including Godot's map-NPC fallback), unloaded `LoadArt` prerequisites,
+(including the former Godot map-NPC fallback), unloaded `LoadArt` prerequisites,
 unanchored active temporary objects, missing authored playback sequences,
 unmatched rewritten `(object_id, art_tile)` pairs, unobserved rewritten
 playback start ticks, stale beam playback, sprites on a wrapping map smaller
@@ -886,7 +886,7 @@ than 320×224, a sprite whose period-shifted alias intersects the screen outside
 frame, CRAM line or colour index the pack cannot draw (including a mounted
 vehicle whose sheet is absent). The session records the moving vehicle's
 elapsed ticks, so the same mapping is available on snapshots and observed
-draws. The Godot client keeps
+draws. The Bevy host keeps
 [scene visuals](../../rust/psiv-frame/src/scene.rs) alongside its music cues. A
 scene reset clears character hides, non-persistent `ObjectAnimation` entries,
 the VRAM blank and the dialogue selection. Persistent scene-created objects and

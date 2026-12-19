@@ -16,8 +16,8 @@ new side-quests, remixes, and standalone stories in the Algo universe.
   known differences (the `gameplay-fidelity` and `presentation` issues) and
   are fixed in maintenance.
 - **Platforms for 1.0:** Linux, the Steam Deck, Windows and macOS (owner,
-  2026-10-15, replacing "Linux and the Steam Deck"), on the latest stable
-  Godot with one pinned engine version. The project has no Windows or Mac
+  2026-10-15, replacing "Linux and the Steam Deck"), shipped on the native
+  Bevy runtime. The project has no Windows or Mac
   hardware, so testers on those platforms can run the built-in `--self-check`
   CLI smoke check (`-- --self-check`) and report its verdict.
 - **Active work is GitHub issues**, under the record policy the

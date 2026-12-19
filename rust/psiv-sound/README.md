@@ -2,8 +2,8 @@
 
 This crate is the live product path for the hybrid sound plan in
 `docs/sound/SOUND_DRIVER.md`. It deliberately does not read JSON or ROM bytes:
-`psiv-data::sound` loads the `runtime-pack/sound/` records and the Godot audio
-bridge maps them into `SoundSequence`:
+`psiv-data::sound` loads the `runtime-pack/sound/` records and the Bevy audio
+host maps them into `SoundSequence`:
 
 - `SoundSequence.id` is the dispatched PSIV sound ID (`$81..$FA`), and
   `tempo` is the scheduler tempo byte.

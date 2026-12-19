@@ -46,9 +46,8 @@ the same save boundary without a display.
 The [battle observation](../../rust/psiv-frame/src/harness/battle.rs)
 reports the command menu and enemy animation at the last completed tick.
 It reads the presentation stage, so a static battle fixture can have
-visible enemies even when the session has no live roster. Godot adds
-its stage child count to each enemy record. A client without a retained
-node tree leaves that count null.
+visible enemies even when the session has no live roster. The Bevy host
+leaves the legacy retained-node child count `null`.
 
 ## Inventory
 
@@ -293,7 +292,7 @@ The state file names the requested tick, completed step and last pad.
 It includes the ordinary gameplay state and the shared battle menu and
 enemy observations. `visible_enemies` lists the fighter slots shown by the
 stage. A resolved round can already have replaced a fighter while the stage
-is still showing its death. Bevy reports `null` for the Godot child count.
+is still showing its death. Bevy reports `null` for the legacy child count.
 The receipt wraps the scheduled capture in `capture` alongside the frame
 count, tape digest and pack digest. `formation` identifies an encounter.
 The Academy recording carries `event` and `event_battle` instead.
@@ -368,7 +367,7 @@ chapter starts at START and covers the gameplay state. This separate probe
 checks the return to player control in a rendered opening. It presses Up on
 shell tick 3344 and releases on 3352. An earlier press on 3300–3307 landed
 before the field accepted movement and left the player at the idle cell.
-Godot sends `ui_up` and Bevy samples its Arrow Up binding. The harness
+Bevy samples its Arrow Up binding. The harness
 checks the received button without supplying a missing press.
 
 Run in the development shell with the local pack and a clean environment.

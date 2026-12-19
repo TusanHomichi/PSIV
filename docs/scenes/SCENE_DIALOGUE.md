@@ -12,7 +12,7 @@ areas use the live world table (including Motavia's high-entry override);
 NPCs and default scenes retain the map tree. The historical scene-address
 repair below concerns explicit scene tree loads, not world-area selection.
 
-`SetDialogueTree` reached the presentation state, but the Godot lookup only
+`SetDialogueTree` reached the presentation state, but the retired Godot lookup only
 recognized trees 17, 39 and 42. Alshline explicitly selects tree 3 while
 standing in Zema, whose map uses tree 4. The renderer silently used tree 4's
 empty entries `$67..$69`, then reported that `RunDialogueResume` had no saved
