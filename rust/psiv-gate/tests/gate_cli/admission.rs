@@ -542,7 +542,7 @@ fn unvalidated_marker_is_never_trusted_for_gate_and_real_exclusive_ancestor_succ
         .unwrap();
     assert_eq!(fresh.status.code(), Some(0), "{fresh:?}");
     let log = fs::read_to_string(dir.join("build/fresh-over-foreign/01-cargo-run.log")).unwrap();
-    let expected_slots = psiv_gate::admission::DEFAULT_GODOT_SLOTS;
+    let expected_slots = psiv_gate::admission::DEFAULT_CAPTURE_SLOTS;
     assert!(
         log.contains(&format!(
             "class=exclusive slots={expected_slots} held={}",

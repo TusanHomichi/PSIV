@@ -5,7 +5,7 @@
 //! device matching, and recorded-class parsing have one source of truth.
 
 use crate::admission::{
-    CLASS_FILE_KIND, GODOT_FILE_KIND, LockClass, MAX_CLASS_UNITS, RecordedFile, UNIT_FILE_KIND,
+    CAPTURE_FILE_KIND, CLASS_FILE_KIND, LockClass, MAX_CLASS_UNITS, RecordedFile, UNIT_FILE_KIND,
     parse_numbered_index, read_recorded,
 };
 use crate::flock::{DeviceId, HeldLock, ProcEnv};
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum NumberedKind {
-    Godot,
+    Capture,
     Unit,
     Class,
 }
@@ -65,7 +65,7 @@ impl LockInventory {
             };
             let file_name = entry.file_name();
             let matched = [
-                (NumberedKind::Godot, GODOT_FILE_KIND),
+                (NumberedKind::Capture, CAPTURE_FILE_KIND),
                 (NumberedKind::Unit, UNIT_FILE_KIND),
                 (NumberedKind::Class, CLASS_FILE_KIND),
             ]
@@ -117,11 +117,11 @@ fn parse_canonical_index(raw: &str) -> Option<usize> {
 pub(super) struct PidEvidence {
     pub(super) main_read: bool,
     pub(super) main_write: bool,
-    pub(super) godot_slots_any: bool,
+    pub(super) capture_slots_any: bool,
     pub(super) shared_class: Option<LockClass>,
-    /// Distinct canonical `.godotN` indices held exclusively (`LOCK_EX`),
+    /// Distinct canonical `.captureN` indices held exclusively (`LOCK_EX`),
     /// grouped by recorded cap (`cap >= 1` and `index < cap`).
-    exclusive_godot_slots: BTreeMap<usize, BTreeSet<usize>>,
+    exclusive_capture_slots: BTreeMap<usize, BTreeSet<usize>>,
     /// Distinct canonical `.unitN` indices held exclusively (`LOCK_EX`),
     /// grouped by `(class, cap)` (`cap >= MAX_CLASS_UNITS` and `index < cap`).
     exclusive_units: HashMap<(LockClass, usize), BTreeSet<usize>>,
@@ -140,8 +140,8 @@ impl PidEvidence {
     pub(super) const fn status_label(&self) -> &'static str {
         if self.main_write {
             "exclusive"
-        } else if self.godot_slots_any {
-            "godot"
+        } else if self.capture_slots_any {
+            "capture"
         } else if let Some(class) = self.shared_class {
             class.as_str()
         } else {
@@ -165,12 +165,12 @@ impl PidEvidence {
         if outer.is_exclusive() || !self.main_read {
             return false;
         }
-        if outer == LockClass::Godot {
+        if outer == LockClass::Capture {
             if slots == 0 || slots > limit {
                 return false;
             }
             let held_slots = self
-                .exclusive_godot_slots
+                .exclusive_capture_slots
                 .get(&limit)
                 .map_or(0, BTreeSet::len);
             if held_slots < slots {
@@ -181,7 +181,7 @@ impl PidEvidence {
             return false;
         };
         let required_units = match outer {
-            LockClass::Godot => per_holder.saturating_mul(slots),
+            LockClass::Capture => per_holder.saturating_mul(slots),
             _ => per_holder,
         };
         match budget {
@@ -242,8 +242,8 @@ impl LockEvidence {
                 .or_insert_with(|| read_recorded(&sidecar.path).ok());
 
             match sidecar.kind {
-                NumberedKind::Godot => {
-                    entry.godot_slots_any = true;
+                NumberedKind::Capture => {
+                    entry.capture_slots_any = true;
                     if lock.mode.is_write()
                         && let Some(index) = sidecar.canonical_index
                         && let Some(RecordedFile::Slot { cap }) = recorded
@@ -251,7 +251,7 @@ impl LockEvidence {
                         && index < cap
                     {
                         entry
-                            .exclusive_godot_slots
+                            .exclusive_capture_slots
                             .entry(cap)
                             .or_default()
                             .insert(index);

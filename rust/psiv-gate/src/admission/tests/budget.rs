@@ -1,4 +1,4 @@
-//! Budget, Godot slot cap, cap-mismatch, all-or-none rollback, no-budget, and
+//! Budget, Capture slot cap, cap-mismatch, all-or-none rollback, no-budget, and
 //! killed-holder tests.
 
 use super::{
@@ -106,11 +106,11 @@ where
 }
 
 #[test]
-fn godot_holders_share_up_to_cap_and_larger_cap_admits_more() {
-    let fx = LockFixture::new("adm-godot-cap");
-    let one = own(&fx.lock, LockClass::Godot, 2, None);
-    let two = own(&fx.lock, LockClass::Godot, 2, None);
-    let (third, pos_third) = queue_wait(&fx.lock, LockClass::Godot, 2, None);
+fn capture_holders_share_up_to_cap_and_larger_cap_admits_more() {
+    let fx = LockFixture::new("adm-capture-cap");
+    let one = own(&fx.lock, LockClass::Capture, 2, None);
+    let two = own(&fx.lock, LockClass::Capture, 2, None);
+    let (third, pos_third) = queue_wait(&fx.lock, LockClass::Capture, 2, None);
     assert!(pos_third.is_head());
     let (exclusive, pos_excl) = queue_wait(&fx.lock, LockClass::Exclusive, 2, None);
     assert_eq!(pos_excl.ahead, 1);
@@ -123,11 +123,11 @@ fn godot_holders_share_up_to_cap_and_larger_cap_admits_more() {
     third_grant.release();
     retry_owned(exclusive).release();
 
-    // Negative control: cap=3 admits three godot holders simultaneously.
-    let g1 = own(&fx.lock, LockClass::Godot, 3, None);
-    let g2 = own(&fx.lock, LockClass::Godot, 3, None);
-    let g3 = own(&fx.lock, LockClass::Godot, 3, None);
-    assert_eq!(held_numbered_files(&fx.lock, GODOT_FILE_KIND).len(), 3);
+    // Negative control: cap=3 admits three capture holders simultaneously.
+    let g1 = own(&fx.lock, LockClass::Capture, 3, None);
+    let g2 = own(&fx.lock, LockClass::Capture, 3, None);
+    let g3 = own(&fx.lock, LockClass::Capture, 3, None);
+    assert_eq!(held_numbered_files(&fx.lock, CAPTURE_FILE_KIND).len(), 3);
     for g in [g1, g2, g3] {
         g.release();
     }
@@ -141,7 +141,7 @@ fn exclusive_excludes_every_shared_class_both_ways() {
     for class in [
         LockClass::Build,
         LockClass::Extension,
-        LockClass::Godot,
+        LockClass::Capture,
         LockClass::Python,
         LockClass::Pack,
     ] {
@@ -163,8 +163,8 @@ fn exclusive_excludes_every_shared_class_both_ways() {
 }
 
 #[test]
-fn godot_and_build_queue_behind_waiting_exclusive_no_starvation() {
-    for class in [LockClass::Godot, LockClass::Build] {
+fn capture_and_build_queue_behind_waiting_exclusive_no_starvation() {
+    for class in [LockClass::Capture, LockClass::Build] {
         let fx = LockFixture::new("adm-no-starve");
         let budget = Some(HOST_BUDGET);
 
@@ -185,34 +185,34 @@ fn godot_and_build_queue_behind_waiting_exclusive_no_starvation() {
 }
 
 #[test]
-fn build_shares_budget_with_godot_and_tight_budget_waits() {
-    let fx = LockFixture::new("adm-build-godot");
-    let godot = own(&fx.lock, LockClass::Godot, 3, Some(HOST_BUDGET));
+fn build_shares_budget_with_capture_and_tight_budget_waits() {
+    let fx = LockFixture::new("adm-build-capture");
+    let capture = own(&fx.lock, LockClass::Capture, 3, Some(HOST_BUDGET));
     let build = own(&fx.lock, LockClass::Build, 3, Some(HOST_BUDGET));
     assert_eq!(held_numbered_files(&fx.lock, UNIT_FILE_KIND).len(), 8);
     build.release();
-    godot.release();
+    capture.release();
 
-    // Negative control: under budget 12, extension (12) waits for godot (1).
+    // Negative control: under budget 12, extension (12) waits for capture (1).
     let tight = Some(MAX_CLASS_UNITS);
-    let godot = own(&fx.lock, LockClass::Godot, 3, tight);
+    let capture = own(&fx.lock, LockClass::Capture, 3, tight);
     let (ext_w, _) = queue_wait(&fx.lock, LockClass::Extension, 3, tight);
     let (ext_w, _) = retry_waiting(ext_w);
-    godot.release();
+    capture.release();
     retry_owned(ext_w).release();
 }
 
 #[test]
 fn full_budget_blocks_every_shared_arrival_until_release() {
     let fx = LockFixture::new("adm-full-budget");
-    let pair = Some(13); // extension (12) + godot (1)
+    let pair = Some(13); // extension (12) + capture (1)
     let ext = own(&fx.lock, LockClass::Extension, 3, pair);
-    let godot = own(&fx.lock, LockClass::Godot, 3, pair);
+    let capture = own(&fx.lock, LockClass::Capture, 3, pair);
     assert_eq!(held_numbered_files(&fx.lock, UNIT_FILE_KIND).len(), 13);
 
-    let (second_godot, _) = queue_wait(&fx.lock, LockClass::Godot, 3, pair);
-    godot.release();
-    retry_owned(second_godot).release();
+    let (second_capture, _) = queue_wait(&fx.lock, LockClass::Capture, 3, pair);
+    capture.release();
+    retry_owned(second_capture).release();
 
     let (second_ext, _) = queue_wait(&fx.lock, LockClass::Extension, 3, pair);
     ext.release();
@@ -222,12 +222,12 @@ fn full_budget_blocks_every_shared_arrival_until_release() {
 #[test]
 fn budget_is_never_exceeded_and_negative_control_overfills_without_all_or_none() {
     let fx = LockFixture::new("adm-all-or-none");
-    let budget = 8; // build (7) + godot (1)
+    let budget = 8; // build (7) + capture (1)
     let order = [
         LockClass::Build,
         LockClass::Build,
-        LockClass::Godot,
-        LockClass::Godot,
+        LockClass::Capture,
+        LockClass::Capture,
         LockClass::Build,
     ];
     assert_eq!(
@@ -245,12 +245,12 @@ fn mixed_classes_share_host_budget_and_boundary_controls() {
     let fx = LockFixture::new("adm-mixed");
     let budget = Some(HOST_BUDGET);
     let h_build = own(&fx.lock, LockClass::Build, 3, budget);
-    let h_g1 = own(&fx.lock, LockClass::Godot, 3, budget);
-    let h_g2 = own(&fx.lock, LockClass::Godot, 3, budget);
+    let h_g1 = own(&fx.lock, LockClass::Capture, 3, budget);
+    let h_g2 = own(&fx.lock, LockClass::Capture, 3, budget);
     let h_py = own(&fx.lock, LockClass::Python, 3, budget);
     assert_eq!(held_numbered_files(&fx.lock, UNIT_FILE_KIND).len(), 12);
 
-    // Pack (1) shares beside build + godot + python (13 <= 16).
+    // Pack (1) shares beside build + capture + python (13 <= 16).
     own(&fx.lock, LockClass::Pack, 3, budget).release();
 
     // Second build (7) would take 19 > 16 and must wait.
@@ -261,11 +261,11 @@ fn mixed_classes_share_host_budget_and_boundary_controls() {
         g.release();
     }
 
-    // Negative control: one unit short (16) blocks python beside extension + 2 godot.
+    // Negative control: one unit short (16) blocks python beside extension + 2 capture.
     let short = Some(16);
     let h_ext = own(&fx.lock, LockClass::Extension, 3, short);
-    let h_g1 = own(&fx.lock, LockClass::Godot, 3, short);
-    let h_g2 = own(&fx.lock, LockClass::Godot, 3, short);
+    let h_g1 = own(&fx.lock, LockClass::Capture, 3, short);
+    let h_g2 = own(&fx.lock, LockClass::Capture, 3, short);
     let (py_w, _) = queue_wait(&fx.lock, LockClass::Python, 3, short);
     h_ext.release();
     retry_owned(py_w).release();
@@ -276,8 +276,8 @@ fn mixed_classes_share_host_budget_and_boundary_controls() {
     let roomy = Some(19);
     let held = [
         own(&fx.lock, LockClass::Build, 3, roomy),
-        own(&fx.lock, LockClass::Godot, 3, roomy),
-        own(&fx.lock, LockClass::Godot, 3, roomy),
+        own(&fx.lock, LockClass::Capture, 3, roomy),
+        own(&fx.lock, LockClass::Capture, 3, roomy),
         own(&fx.lock, LockClass::Python, 3, roomy),
         own(&fx.lock, LockClass::Build, 3, roomy),
     ];
@@ -287,12 +287,12 @@ fn mixed_classes_share_host_budget_and_boundary_controls() {
 }
 
 #[test]
-fn extension_fits_beside_three_godot_and_waits_for_build() {
-    let fx = LockFixture::new("adm-ext-godot");
+fn extension_fits_beside_three_capture_and_waits_for_build() {
+    let fx = LockFixture::new("adm-ext-capture");
     let budget = Some(HOST_BUDGET);
-    let g1 = own(&fx.lock, LockClass::Godot, 3, budget);
-    let g2 = own(&fx.lock, LockClass::Godot, 3, budget);
-    let g3 = own(&fx.lock, LockClass::Godot, 3, budget);
+    let g1 = own(&fx.lock, LockClass::Capture, 3, budget);
+    let g2 = own(&fx.lock, LockClass::Capture, 3, budget);
+    let g3 = own(&fx.lock, LockClass::Capture, 3, budget);
     let ext = own(&fx.lock, LockClass::Extension, 3, budget);
     assert_eq!(held_numbered_files(&fx.lock, UNIT_FILE_KIND).len(), 15);
     for g in [ext, g1, g2, g3] {
@@ -307,19 +307,19 @@ fn extension_fits_beside_three_godot_and_waits_for_build() {
 }
 
 #[test]
-fn godot_arrival_queues_behind_build_head_waiting_for_units() {
+fn capture_arrival_queues_behind_build_head_waiting_for_units() {
     let fx = LockFixture::new("adm-head-units");
     let budget = Some(15); // extension (12) + python (3)
     let py = own(&fx.lock, LockClass::Python, 3, budget);
-    let g1 = own(&fx.lock, LockClass::Godot, 3, budget);
+    let g1 = own(&fx.lock, LockClass::Capture, 3, budget);
 
-    // Negative control: without an extension waiter at head, another godot fits immediately.
-    own(&fx.lock, LockClass::Godot, 3, budget).release();
+    // Negative control: without an extension waiter at head, another capture fits immediately.
+    own(&fx.lock, LockClass::Capture, 3, budget).release();
 
     // Extension (12) needs 1 more unit than the 11 free, so it queues at head.
     let (ext_w, _) = queue_wait(&fx.lock, LockClass::Extension, 3, budget);
-    // Later godot (1) would fit in 11 free units, but queues behind extension.
-    let (later_w, later_pos) = queue_wait(&fx.lock, LockClass::Godot, 3, budget);
+    // Later capture (1) would fit in 11 free units, but queues behind extension.
+    let (later_w, later_pos) = queue_wait(&fx.lock, LockClass::Capture, 3, budget);
     assert_eq!(later_pos.ahead, 1);
     g1.release();
     retry_owned(ext_w).release();
@@ -332,7 +332,7 @@ fn failed_or_mismatched_take_rolls_back_slots_and_main_lock() {
     let fx = LockFixture::new("adm-rollback");
     let budget = 7;
 
-    // All 7 units held -> godot take gets None and releases its slot.
+    // All 7 units held -> capture take gets None and releases its slot.
     let units = take_files(
         &fx.lock,
         ResourceKind::BudgetUnit,
@@ -342,9 +342,9 @@ fn failed_or_mismatched_take_rolls_back_slots_and_main_lock() {
     )
     .unwrap()
     .unwrap();
-    let need = Need::of(LockClass::Godot, 1, 3, Some(budget));
+    let need = Need::of(LockClass::Capture, 1, 3, Some(budget));
     assert!(need.take(&fx.lock).unwrap().is_none());
-    assert!(held_numbered_files(&fx.lock, GODOT_FILE_KIND).is_empty());
+    assert!(held_numbered_files(&fx.lock, CAPTURE_FILE_KIND).is_empty());
     drop(units);
 
     // Mismatch on units after taking slots rolls back slots AND main lock.
@@ -359,15 +359,15 @@ fn failed_or_mismatched_take_rolls_back_slots_and_main_lock() {
     .unwrap();
     let err = try_grant(&fx.lock, &need).unwrap_err();
     assert!(matches!(err, AdmissionError::CapMismatch(_)));
-    assert!(held_numbered_files(&fx.lock, GODOT_FILE_KIND).is_empty());
+    assert!(held_numbered_files(&fx.lock, CAPTURE_FILE_KIND).is_empty());
     assert!(is_lock_free_exclusive(&fx.lock));
     drop(theirs);
 
     // Negative control: when units are free, take keeps its slot.
     let taken = need.take(&fx.lock).unwrap().unwrap();
     assert_eq!(
-        held_numbered_files(&fx.lock, GODOT_FILE_KIND),
-        vec![format!("{HEAVY_LOCK_NAME}.godot0")]
+        held_numbered_files(&fx.lock, CAPTURE_FILE_KIND),
+        vec![format!("{HEAVY_LOCK_NAME}.capture0")]
     );
     drop(taken);
 }
@@ -376,10 +376,10 @@ fn failed_or_mismatched_take_rolls_back_slots_and_main_lock() {
 fn cap_mismatch_refusals_and_matching_controls() {
     let fx = LockFixture::new("adm-cap-mismatch");
 
-    // 1. Held empty `.godot3` refused under cap=3, accepted under cap=4.
-    let slot3 = open_or_create_rw(&numbered_path(&fx.lock, GODOT_FILE_KIND, 3)).unwrap();
+    // 1. Held empty `.capture3` refused under cap=3, accepted under cap=4.
+    let slot3 = open_or_create_rw(&numbered_path(&fx.lock, CAPTURE_FILE_KIND, 3)).unwrap();
     assert!(try_lock_exclusive(&slot3).unwrap());
-    let err = try_grant(&fx.lock, &Need::of(LockClass::Godot, 1, 3, None)).unwrap_err();
+    let err = try_grant(&fx.lock, &Need::of(LockClass::Capture, 1, 3, None)).unwrap_err();
     assert!(
         err.to_string()
             .contains("every process must use the same value"),
@@ -387,31 +387,31 @@ fn cap_mismatch_refusals_and_matching_controls() {
     );
     assert!(
         err.to_string()
-            .contains("PSIV_GODOT_SLOTS=above 3, this one has 3"),
+            .contains("PSIV_CAPTURE_SLOTS=above 3, this one has 3"),
         "{err}"
     );
-    try_grant(&fx.lock, &Need::of(LockClass::Godot, 1, 4, None))
+    try_grant(&fx.lock, &Need::of(LockClass::Capture, 1, 4, None))
         .unwrap()
         .unwrap()
         .release();
     drop(slot3);
-    // Unheld stale `.godot3` is ignored under cap=3.
-    try_grant(&fx.lock, &Need::of(LockClass::Godot, 1, 3, None))
+    // Unheld stale `.capture3` is ignored under cap=3.
+    try_grant(&fx.lock, &Need::of(LockClass::Capture, 1, 3, None))
         .unwrap()
         .unwrap()
         .release();
 
     // 2. Holder recording cap=3 refuses cap=5 arrival; matching cap=3 proceeds.
-    let holder3 = try_grant(&fx.lock, &Need::of(LockClass::Godot, 1, 3, None))
+    let holder3 = try_grant(&fx.lock, &Need::of(LockClass::Capture, 1, 3, None))
         .unwrap()
         .unwrap();
-    let err = try_grant(&fx.lock, &Need::of(LockClass::Godot, 1, 5, None)).unwrap_err();
+    let err = try_grant(&fx.lock, &Need::of(LockClass::Capture, 1, 5, None)).unwrap_err();
     assert!(
         err.to_string()
-            .contains("PSIV_GODOT_SLOTS=3, this one has 5"),
+            .contains("PSIV_CAPTURE_SLOTS=3, this one has 5"),
         "{err}"
     );
-    try_grant(&fx.lock, &Need::of(LockClass::Godot, 1, 3, None))
+    try_grant(&fx.lock, &Need::of(LockClass::Capture, 1, 3, None))
         .unwrap()
         .unwrap()
         .release();
@@ -486,14 +486,14 @@ fn no_budget_shared_grants_class_files_and_budgeted_coexistence() {
 }
 
 #[test]
-fn multi_slot_godot_all_or_none_and_owned_fd_handoff() {
+fn multi_slot_capture_all_or_none_and_owned_fd_handoff() {
     let fx = LockFixture::new("adm-multi-slot");
-    let one = own(&fx.lock, LockClass::Godot, 2, Some(HOST_BUDGET));
+    let one = own(&fx.lock, LockClass::Capture, 2, Some(HOST_BUDGET));
 
     // Requesting 2 slots when only 1 of 2 is free returns None and leaves 0 extra slots held.
-    let two_need = Need::validated(LockClass::Godot, 2, 2, Some(HOST_BUDGET)).unwrap();
+    let two_need = Need::validated(LockClass::Capture, 2, 2, Some(HOST_BUDGET)).unwrap();
     assert!(try_grant(&fx.lock, &two_need).unwrap().is_none());
-    assert_eq!(held_numbered_files(&fx.lock, GODOT_FILE_KIND).len(), 1);
+    assert_eq!(held_numbered_files(&fx.lock, CAPTURE_FILE_KIND).len(), 1);
     assert_eq!(held_numbered_files(&fx.lock, UNIT_FILE_KIND).len(), 1);
     one.release();
 
@@ -502,29 +502,29 @@ fn multi_slot_godot_all_or_none_and_owned_fd_handoff() {
     assert_eq!(grant.granted_slots(), 2);
     assert_eq!(grant.units(), 2);
     assert_eq!(grant.files().len(), 5);
-    assert_eq!(held_numbered_files(&fx.lock, GODOT_FILE_KIND).len(), 2);
+    assert_eq!(held_numbered_files(&fx.lock, CAPTURE_FILE_KIND).len(), 2);
     assert_eq!(held_numbered_files(&fx.lock, UNIT_FILE_KIND).len(), 2);
 
     // Converting to OwnedFd preserves every flock until dropped.
     let fds = grant.into_owned_fds();
     assert_eq!(fds.len(), 5);
     assert!(!is_lock_free_exclusive(&fx.lock));
-    assert_eq!(held_numbered_files(&fx.lock, GODOT_FILE_KIND).len(), 2);
+    assert_eq!(held_numbered_files(&fx.lock, CAPTURE_FILE_KIND).len(), 2);
     assert_eq!(held_numbered_files(&fx.lock, UNIT_FILE_KIND).len(), 2);
     drop(fds);
     assert!(is_lock_free_exclusive(&fx.lock));
-    assert!(held_numbered_files(&fx.lock, GODOT_FILE_KIND).is_empty());
+    assert!(held_numbered_files(&fx.lock, CAPTURE_FILE_KIND).is_empty());
     assert!(held_numbered_files(&fx.lock, UNIT_FILE_KIND).is_empty());
 
-    // Multi-slot Godot with no budget takes 2 slot files + 1 class file + main (4 fds).
-    let no_budget = Need::validated(LockClass::Godot, 2, 3, None).unwrap();
+    // Multi-slot Capture with no budget takes 2 slot files + 1 class file + main (4 fds).
+    let no_budget = Need::validated(LockClass::Capture, 2, 3, None).unwrap();
     let grant = try_grant(&fx.lock, &no_budget).unwrap().unwrap();
     assert_eq!(grant.files().len(), 4);
-    assert_eq!(held_numbered_files(&fx.lock, GODOT_FILE_KIND).len(), 2);
+    assert_eq!(held_numbered_files(&fx.lock, CAPTURE_FILE_KIND).len(), 2);
     assert_eq!(held_numbered_files(&fx.lock, CLASS_FILE_KIND).len(), 1);
     assert_eq!(
         fs::read_to_string(numbered_path(&fx.lock, CLASS_FILE_KIND, 0)).unwrap(),
-        "none godot"
+        "none capture"
     );
     grant.release();
 }

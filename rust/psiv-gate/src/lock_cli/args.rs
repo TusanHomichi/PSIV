@@ -122,8 +122,8 @@ pub(super) fn parse(args: &[OsString]) -> Result<Action<'_>, &'static str> {
         }
     }
     let class = class.ok_or("missing --class")?;
-    if slots.is_some() && class != "godot" {
-        return Err("--slots needs --class godot");
+    if slots.is_some() && class != "capture" {
+        return Err("--slots needs --class capture");
     }
     if gate && class != "exclusive" {
         return Err("the full gate requires an exclusive lock");
@@ -190,7 +190,7 @@ mod tests {
             "run".into(),
             "--log".into(),
             path.clone(),
-            "--class=godot".into(),
+            "--class=capture".into(),
             "--priority".into(),
             "--slots".into(),
             "2".into(),
@@ -204,7 +204,7 @@ mod tests {
             action,
             Action::Run {
                 options: Request {
-                    class: "godot",
+                    class: "capture",
                     priority: true,
                     slots: 2
                 },
@@ -220,11 +220,11 @@ mod tests {
             "run --class build --log -- touch file",
             "run --log a --class --priority -- touch file",
             "run --slots 1 --class build -- sh",
-            "run --slots 0 --class godot -- sh",
-            "run --class godot --",
+            "run --slots 0 --class capture -- sh",
+            "run --class capture --",
             "run -- sh",
             "run --gate --class exclusive -- sh",
-            "acquire --class godot --gate 3",
+            "acquire --class capture --gate 3",
             "acquire --class exclusive 1",
             "acquire --class build --log path 5",
             "status --gate",

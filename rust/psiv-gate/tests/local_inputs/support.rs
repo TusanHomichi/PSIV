@@ -442,7 +442,7 @@ pub(super) fn clean_lock_env() -> Vec<(OsString, Option<OsString>)> {
         reservation::HELD,
         reservation::CLASS,
         reservation::SLOTS,
-        "PSIV_GODOT_SLOTS",
+        "PSIV_CAPTURE_SLOTS",
         "PSIV_LOCK_UNITS",
         "PSIV_LOCK_PRIORITY",
         "PROJ_WAIT_DIR",

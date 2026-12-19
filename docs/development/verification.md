@@ -23,7 +23,7 @@ The verifier reports SHA-256 digests of the production files in
 [its manifest](../../rust/psiv-native-verify/build-inputs.txt), including linked
 workspace modules and embedded inputs. The gate audits that list against the
 Cargo dependency and Rust module graphs. A matching local verifier can be
-used inside a Python or Godot reservation. Read-only validation uses
+used inside a Python or capture reservation. Read-only validation uses
 `helpers --check` and requires an explicit `PSIV_GATE_BINARY` or the current
 gate prepared in the same process. It never bootstraps Cargo or takes a
 build reservation.
@@ -336,9 +336,8 @@ host over software Vulkan (Lavapipe) and requires the local oracle frames; the
 Bevy build/runtime libraries and ICD come from the dev shell, which is why the
 step enters it. Pairs and doctrine are in
 [scene presentation](../scenes/SCENE_PRESENTATION.md).
-The gate runs it with four capture workers (`--jobs 4`, `PSIV_GODOT_SLOTS=4`)
-because it holds the machine exclusively; the capture-worker slot class is
-still named `godot` even for Bevy. Every pull request's gate runs every
+The gate runs it with four capture workers (`--jobs 4`, `PSIV_CAPTURE_SLOTS=4`)
+because it holds the machine exclusively. Every pull request's gate runs every
 pair, so a pair that drifts fails that merge rather than the next person to run
 certify ([#269](https://github.com/TusanHomichi/PSIV/issues/269)). Run it alone
 for any change to presentation paths while iterating, and report that apart
@@ -347,10 +346,10 @@ from the gate.
 The launcher runs `psiv-native-verify certify`. For a direct run on Linux,
 [build the verifier under the build lock](../DEVELOPMENT.md#memory-verdict-prerequisite)
 and run `rust/target/debug/psiv-native-verify certify --jobs 4` in the
-dev shell with `PSIV_GODOT_SLOTS=4`. By default it resolves and, unless
+dev shell with `PSIV_CAPTURE_SLOTS=4`. By default it resolves and, unless
 `--no-build` is passed, builds `bevy/Cargo.toml`'s `psiv-bevy-capture` (under
 `PSIV_BEVY_TARGET_DIR`, `CARGO_TARGET_DIR`, or `<root>/bevy/target`) before
-handing off to the Godot capture-slot lock; `--bevy-host` or `PSIV_BEVY_HOST`
+handing off to the capture-slot lock; `--bevy-host` or `PSIV_BEVY_HOST`
 uses an explicit prebuilt host and skips that Cargo build. The runner uses the linked reservation
 code unless an explicit gate helper is selected. Each run needs a fresh output
 directory. To compare two runs, check the candidate, pack and host/library
@@ -372,7 +371,7 @@ rust/target/debug/psiv-native-verify certify \
   --bevy-host "$PWD/bevy/target/debug/psiv-bevy-capture" --no-oracle-regen
 ```
 
-The verifier uses the checkout's `runtime-pack` and reserves one `godot`
+The verifier uses the checkout's `runtime-pack` and reserves one `capture`
 slot per worker. It creates private saves for each group and launches
 the host directly, without Godot or Xvfb. Use `--only title` for one
 comparison. Omit `--no-oracle-regen` to allow regeneration from the
@@ -404,7 +403,7 @@ rust/target/debug/psiv-native-verify tape --backend bevy \
   --out "$scratch/replay"
 ```
 
-The verifier reserves one `godot` slot, launches the host directly and
+The verifier reserves one `capture` slot, launches the host directly and
 waits for its descendants to exit. It compares `native/native.json` with the
 encoded input, requested prefix, title handoff and endpoint. It also checks
 each checkpoint against the expected save bytes and the final snapshot

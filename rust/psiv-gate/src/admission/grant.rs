@@ -16,7 +16,7 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
-/// Another holder holds a Godot slot or budget unit with a different cap or
+/// Another holder holds a capture slot or budget unit with a different cap or
 /// index `>= cap`, so sharing the lock could exceed the machine cap.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotCapMismatch {
@@ -44,7 +44,7 @@ impl fmt::Display for SlotCapMismatch {
 
 impl std::error::Error for SlotCapMismatch {}
 
-/// What one grant takes beside the main lock file: `slots` Godot slot files out
+/// What one grant takes beside the main lock file: `slots` capture slot files out
 /// of `cap`, and `units` budget unit files out of `budget` (or one class file
 /// when `budget` is `None` and `lock_class` is shared).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,12 +75,12 @@ impl Need {
             };
         }
         let slots = match lock_class {
-            LockClass::Godot => slots,
+            LockClass::Capture => slots,
             _ => 0,
         };
         let units = match (budget, lock_class.units_per_holder()) {
             (Some(_), Some(per_holder)) => match lock_class {
-                LockClass::Godot => per_holder.saturating_mul(slots),
+                LockClass::Capture => per_holder.saturating_mul(slots),
                 _ => per_holder,
             },
             _ => 0,
@@ -103,14 +103,14 @@ impl Need {
         budget: Option<usize>,
     ) -> Result<Self, ConfigError> {
         if cap < 1 {
-            return Err(ConfigError::InvalidGodotSlots(cap.to_string()));
+            return Err(ConfigError::InvalidCaptureSlots(cap.to_string()));
         }
         if let Some(budget_units) = budget
             && budget_units < MAX_CLASS_UNITS
         {
             return Err(ConfigError::InvalidLockUnits(budget_units.to_string()));
         }
-        if lock_class == LockClass::Godot && !(1..=cap).contains(&slots) {
+        if lock_class == LockClass::Capture && !(1..=cap).contains(&slots) {
             return Err(ConfigError::SlotsOutOfRange {
                 requested: slots,
                 cap,
@@ -137,12 +137,12 @@ impl Need {
     }
 
     /// Slot count exposed by a granted hold (`cap` for `exclusive`, `slots` for
-    /// `godot`, `0` for other shared classes).
+    /// `capture`, `0` for other shared classes).
     #[must_use]
     pub const fn granted_slots(&self) -> usize {
         match self.lock_class {
             LockClass::Exclusive => self.cap,
-            LockClass::Godot => self.slots,
+            LockClass::Capture => self.slots,
             _ => 0,
         }
     }
@@ -167,7 +167,7 @@ impl Need {
             Option<LockClass>,
         ) -> Result<Option<Vec<File>>, AdmissionError>,
     {
-        let Some(slots) = take_family(lock, ResourceKind::GodotSlot, self.slots, self.cap, None)?
+        let Some(slots) = take_family(lock, ResourceKind::CaptureSlot, self.slots, self.cap, None)?
         else {
             return Ok(None);
         };
@@ -214,7 +214,7 @@ pub struct TakenResources {
 }
 
 impl TakenResources {
-    /// Held `<lock>.godotN` handles.
+    /// Held `<lock>.captureN` handles.
     #[must_use]
     pub fn slots(&self) -> &[File] {
         &self.slots
@@ -312,8 +312,8 @@ impl Grant {
         self.lock_class
     }
 
-    /// Granted Godot slots (`cap` for `exclusive`, requested `slots` for
-    /// `godot`, `0` otherwise).
+    /// Granted capture slots (`cap` for `exclusive`, requested `slots` for
+    /// `capture`, `0` otherwise).
     #[must_use]
     pub const fn granted_slots(&self) -> usize {
         self.granted_slots

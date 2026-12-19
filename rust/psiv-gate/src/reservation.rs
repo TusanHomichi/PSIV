@@ -14,7 +14,7 @@ pub use gate_lock::{GateLock, GateLockError};
 
 use self::wait::WaitError;
 use crate::admission::{
-    GODOT_SLOTS_ENV, LockClass, Need, QueueRank, UNITS_ENV, parse_godot_slots, parse_lock_units,
+    CAPTURE_SLOTS_ENV, LockClass, Need, QueueRank, UNITS_ENV, parse_capture_slots, parse_lock_units,
 };
 use crate::flock::{self, AncestorScope, ProcEnv};
 use crate::handoff;
@@ -109,7 +109,7 @@ fn refusal(path: &Path, pid: u32) -> String {
 }
 
 fn cap_in(env: &EnvView<'_>) -> Result<usize, String> {
-    parse_godot_slots(env.text(GODOT_SLOTS_ENV)?.as_deref()).map_err(|e| e.to_string())
+    parse_capture_slots(env.text(CAPTURE_SLOTS_ENV)?.as_deref()).map_err(|e| e.to_string())
 }
 
 fn budget_in(env: &EnvView<'_>) -> Result<Option<usize>, String> {
@@ -210,7 +210,11 @@ fn validate_nested_ancestor(
     limit: usize,
     budget: Option<usize>,
 ) -> Result<(), ObtainError> {
-    let need_slots = if outer == LockClass::Godot { slots } else { 1 };
+    let need_slots = if outer == LockClass::Capture {
+        slots
+    } else {
+        1
+    };
     Need::validated(outer, need_slots, limit, budget)
         .map_err(|err| ObtainError::Refused(err.to_string()))?;
     let meta = match fs::metadata(path) {
@@ -433,7 +437,7 @@ impl Reservation {
             }
             let slots = match outer {
                 LockClass::Exclusive => limit,
-                LockClass::Godot => {
+                LockClass::Capture => {
                     env.text(SLOTS)
                         .map_err(ObtainError::Refused)?
                         .map_or(Ok(limit), |s| {
@@ -443,9 +447,9 @@ impl Reservation {
                 }
                 _ => 0,
             };
-            if class == LockClass::Godot && request.slots > slots {
+            if class == LockClass::Capture && request.slots > slots {
                 return Err(ObtainError::Refused(format!(
-                    "{} godot slots requested under a holder with {slots}",
+                    "{} capture slots requested under a holder with {slots}",
                     request.slots
                 )));
             }

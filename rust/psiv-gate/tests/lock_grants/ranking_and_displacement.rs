@@ -5,7 +5,7 @@
 //! of compatible queued shared waiters.
 
 use crate::harness::{
-    GODOT_SLOTS_ENV, HOST_BUDGET, LockFixture, RUNNER_WAIT_ENV, TIMEOUT, UNITS_ENV,
+    CAPTURE_SLOTS_ENV, HOST_BUDGET, LockFixture, RUNNER_WAIT_ENV, TIMEOUT, UNITS_ENV,
 };
 use crate::probes::{
     LockState, held_numbered_files, is_flock_held, live_queue_entries_for_pid, probe_lock_state,
@@ -204,7 +204,7 @@ fn acquire_fast_rank_without_gate_queues_below_priority_and_reports_on_stderr() 
 #[test]
 fn acquire_gate_displaces_resource_constrained_shared_head() {
     let fx = LockFixture::new("grant-displace-gate");
-    let env = [(GODOT_SLOTS_ENV, "3"), (UNITS_ENV, HOST_BUDGET)];
+    let env = [(CAPTURE_SLOTS_ENV, "3"), (UNITS_ENV, HOST_BUDGET)];
 
     // Hold `extension` (12 of 16 units; 4 units remain, shared main lock).
     let mut extension = independent_holder(&fx, "extension", &env);
@@ -261,7 +261,7 @@ fn acquire_gate_displaces_resource_constrained_shared_head() {
 fn acquire_priority_fitting_shared_waiter_displaces_resource_constrained_head_and_grants_immediately()
  {
     let fx = LockFixture::new("grant-displace-shared");
-    let env = [(GODOT_SLOTS_ENV, "3"), (UNITS_ENV, HOST_BUDGET)];
+    let env = [(CAPTURE_SLOTS_ENV, "3"), (UNITS_ENV, HOST_BUDGET)];
 
     // Hold `extension` (12 of 16 units; 4 units free).
     let mut extension = independent_holder(&fx, "extension", &env);
@@ -305,7 +305,7 @@ fn acquire_priority_fitting_shared_waiter_displaces_resource_constrained_head_an
 #[test]
 fn acquire_compatible_queued_shared_waiters_run_concurrently_after_exclusive_release() {
     let fx = LockFixture::new("grant-concurrent-shared");
-    let env = [(GODOT_SLOTS_ENV, "3"), (UNITS_ENV, HOST_BUDGET)];
+    let env = [(CAPTURE_SLOTS_ENV, "3"), (UNITS_ENV, HOST_BUDGET)];
 
     let mut exclusive = independent_holder(&fx, "exclusive", &env);
 
@@ -313,27 +313,27 @@ fn acquire_compatible_queued_shared_waiters_run_concurrently_after_exclusive_rel
     build_w.read_stderr_line(TIMEOUT);
     wait_for_queued(fx.lock(), build_w.pid(), TIMEOUT);
 
-    let mut godot_w = GrantChild::spawn(acquire_cmd(&fx, "godot", &["--slots", "2"], &env));
-    godot_w.read_stderr_line(TIMEOUT);
-    wait_for_queued(fx.lock(), godot_w.pid(), TIMEOUT);
+    let mut capture_w = GrantChild::spawn(acquire_cmd(&fx, "capture", &["--slots", "2"], &env));
+    capture_w.read_stderr_line(TIMEOUT);
+    wait_for_queued(fx.lock(), capture_w.pid(), TIMEOUT);
 
     // Once exclusive releases, both compatible shared waiters grant concurrently.
     exclusive.release_ok(TIMEOUT);
     let (build_grant, _) = build_w.recv_grant_ok(TIMEOUT);
-    let (godot_grant, _) = godot_w.recv_grant_ok(TIMEOUT);
+    let (capture_grant, _) = capture_w.recv_grant_ok(TIMEOUT);
 
     assert_eq!(build_grant.grant.lock_class, "build");
     assert_eq!(build_grant.grant.count, 8);
-    assert_eq!(godot_grant.grant.lock_class, "godot");
-    assert_eq!(godot_grant.grant.slots, 2);
-    assert_eq!(godot_grant.grant.count, 5);
+    assert_eq!(capture_grant.grant.lock_class, "capture");
+    assert_eq!(capture_grant.grant.slots, 2);
+    assert_eq!(capture_grant.grant.count, 5);
     assert_eq!(probe_lock_state(fx.lock()), LockState::HeldShared);
-    assert_eq!(held_numbered_files(fx.lock(), "godot").len(), 2);
+    assert_eq!(held_numbered_files(fx.lock(), "capture").len(), 2);
     assert_eq!(held_numbered_files(fx.lock(), "unit").len(), 9);
 
     build_grant.fds.close_all();
-    godot_grant.fds.close_all();
+    capture_grant.fds.close_all();
     crate::support::assert_released(fx.lock());
-    assert!(held_numbered_files(fx.lock(), "godot").is_empty());
+    assert!(held_numbered_files(fx.lock(), "capture").is_empty());
     assert!(held_numbered_files(fx.lock(), "unit").is_empty());
 }

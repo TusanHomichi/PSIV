@@ -44,9 +44,9 @@ pub const STATIC_CHECK_KEYS: [&str; 3] = ["checks", "fmt", "clippy"];
 pub const CERTIFY_KEY: &str = "certify";
 /// The full-gate certify command (#269: a pair drifted for three days because
 /// no merge ran certify). `certify` defaults to the Bevy capture backend;
-/// `PSIV_GODOT_SLOTS=4` still sizes the capture-worker slot budget because the
-/// lock class remains named `godot`.
-pub const CERTIFY_COMMAND: &str = "PSIV_GODOT_SLOTS=4 python3 tools/certify.py --jobs 4";
+/// `PSIV_CAPTURE_SLOTS=4` still sizes the capture-worker slot budget for the
+/// `capture` lock class.
+pub const CERTIFY_COMMAND: &str = "PSIV_CAPTURE_SLOTS=4 python3 tools/certify.py --jobs 4";
 
 /// Structured representation of `rust/psiv-gate/commands.json`.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]

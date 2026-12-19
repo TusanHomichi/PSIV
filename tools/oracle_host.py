@@ -104,7 +104,7 @@ def resolve_manager(
 
 
 def prepare(root: Path = ROOT) -> Path:
-    """Provision `psiv-oracle` before entering a Godot or Python lock holder."""
+    """Provision `psiv-oracle` before entering a capture or Python lock holder."""
     return resolve_manager(root)
 
 

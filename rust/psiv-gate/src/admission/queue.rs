@@ -25,7 +25,7 @@ pub struct QueueEntryInfo {
 
 impl QueueEntryInfo {
     /// Parse a queue entry filename matching
-    /// `^[0-2]-\d{12}-\d+-(?:exclusive|godot|build|extension|python|pack)$`.
+    /// `^[0-2]-\d{12}-\d+-(?:exclusive|capture|build|extension|python|pack)$`.
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
         let mut parts = name.split('-');

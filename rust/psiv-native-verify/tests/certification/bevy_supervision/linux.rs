@@ -402,7 +402,7 @@ fn bevy_multi_group_real_psiv_gate_cancel_preserves_first_pair_and_reaps_stubbor
                     "lock",
                     "run",
                     "--class",
-                    "godot",
+                    "capture",
                     "--slots",
                     "1",
                     "--",
@@ -757,13 +757,19 @@ fn bevy_internal_capture_refuses_forged_and_unheld_lock_markers() {
     let path_env = std::env::var_os("PATH").unwrap_or_default();
 
     for (name, marker, class, slots, pass_gate_bin) in [
-        ("wrong-path", &other, "godot", "1", false),
+        ("wrong-path", &other, "capture", "1", false),
         ("wrong-class", &lock_file, "build", "1", false),
         ("wrong-class-extension", &lock_file, "extension", "1", false),
-        ("zero-slots", &lock_file, "godot", "0", false),
-        ("bare-marker", &lock_file, "godot", "1", false),
+        ("zero-slots", &lock_file, "capture", "0", false),
+        ("bare-marker", &lock_file, "capture", "1", false),
         ("bare-exclusive", &lock_file, "exclusive", "1", false),
-        ("bare-marker-external-gate", &lock_file, "godot", "1", true),
+        (
+            "bare-marker-external-gate",
+            &lock_file,
+            "capture",
+            "1",
+            true,
+        ),
     ] {
         let receipt = dir.join(format!("forged-{name}"));
         let mut cmd = bevy_certify_cmd(

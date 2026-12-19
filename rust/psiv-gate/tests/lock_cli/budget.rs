@@ -2,7 +2,7 @@
 //! cross-class nesting, budget mismatches, and unbudgeted class-file behavior.
 
 use crate::harness::{
-    BUILD_UNITS, EXIT_HELD_BY_PARENT, EXTENSION_UNITS, GATE_BIN, GODOT_SLOTS_ENV, GODOT_UNITS,
+    BUILD_UNITS, CAPTURE_SLOTS_ENV, CAPTURE_UNITS, EXIT_HELD_BY_PARENT, EXTENSION_UNITS, GATE_BIN,
     HOST_BUDGET, LockFixture, PACK_UNITS, PYTHON_UNITS, SHARED_CLASSES, TIMEOUT, UNITS_ENV,
     run_output_timeout, wait_until,
 };
@@ -18,11 +18,11 @@ fn class_unit_counts_match_measured_table() {
     let cases: [(&str, &[&str], usize, usize, LockState); 7] = [
         ("build", &[], BUILD_UNITS, 0, LockState::HeldShared),
         ("extension", &[], EXTENSION_UNITS, 0, LockState::HeldShared),
-        ("godot", &[], GODOT_UNITS, 1, LockState::HeldShared),
+        ("capture", &[], CAPTURE_UNITS, 1, LockState::HeldShared),
         (
-            "godot",
+            "capture",
             &["--slots", "2"],
-            GODOT_UNITS * 2,
+            CAPTURE_UNITS * 2,
             2,
             LockState::HeldShared,
         ),
@@ -44,27 +44,27 @@ fn class_unit_counts_match_measured_table() {
             "unit count mismatch for class={lock_class} flags={flags:?}"
         );
         assert_eq!(
-            held_numbered_files(fx.lock(), "godot").len(),
+            held_numbered_files(fx.lock(), "capture").len(),
             expected_slots,
-            "godot slot count mismatch for class={lock_class} flags={flags:?}"
+            "capture slot count mismatch for class={lock_class} flags={flags:?}"
         );
         holder.release_ok(TIMEOUT);
         assert!(held_numbered_files(fx.lock(), "unit").is_empty());
-        assert!(held_numbered_files(fx.lock(), "godot").is_empty());
+        assert!(held_numbered_files(fx.lock(), "capture").is_empty());
         crate::probes::assert_released(fx.lock());
     }
 }
 
 #[test]
-fn build_and_godot_share_budget_and_insufficient_budget_waits() {
+fn build_and_capture_share_budget_and_insufficient_budget_waits() {
     let fx = LockFixture::new("lock-budget-share");
     let host = [(UNITS_ENV, HOST_BUDGET)];
-    let mut godot = fx.spawn_holder("godot", &[], &host);
+    let mut capture = fx.spawn_holder("capture", &[], &host);
     let fast = fx.immediate("build", "build", &[], &host);
     assert_eq!(fast.status.code(), Some(0), "stderr={:?}", fast.stderr);
     assert!(
         !fast.stderr.to_ascii_lowercase().contains("waiting"),
-        "build should not wait beside godot under host budget: {:?}",
+        "build should not wait beside capture under host budget: {:?}",
         fast.stderr
     );
     assert_eq!(fx.granted(), vec!["build"]);
@@ -72,16 +72,16 @@ fn build_and_godot_share_budget_and_insufficient_budget_waits() {
     let mut build = fx.spawn_holder("build", &[], &host);
     assert_eq!(
         held_numbered_files(fx.lock(), "unit").len(),
-        GODOT_UNITS + BUILD_UNITS
+        CAPTURE_UNITS + BUILD_UNITS
     );
     build.release_ok(TIMEOUT);
-    godot.release_ok(TIMEOUT);
+    capture.release_ok(TIMEOUT);
 
-    // Negative control: under budget=12 (extension alone), godot makes extension wait.
+    // Negative control: under budget=12 (extension alone), capture makes extension wait.
     let tight_fx = LockFixture::new("lock-budget-tight");
     let tight_str = EXTENSION_UNITS.to_string();
     let tight = [(UNITS_ENV, tight_str.as_str())];
-    let mut g = tight_fx.spawn_holder("godot", &[], &tight);
+    let mut g = tight_fx.spawn_holder("capture", &[], &tight);
     let (mut ext, _) = tight_fx.spawn_waiter("ext", "extension", &[], &tight);
     assert!(ext.is_alive());
     assert!(tight_fx.granted().is_empty());
@@ -126,47 +126,47 @@ fn exclusive_excludes_every_shared_class_and_shared_excludes_exclusive() {
 #[test]
 fn full_budget_makes_every_shared_arrival_wait() {
     let fx = LockFixture::new("lock-budget-full");
-    let pair_units = EXTENSION_UNITS + GODOT_UNITS;
+    let pair_units = EXTENSION_UNITS + CAPTURE_UNITS;
     let pair_str = pair_units.to_string();
     let pair = [(UNITS_ENV, pair_str.as_str())];
 
     let mut ext = fx.spawn_holder("extension", &[], &pair);
-    let mut godot = fx.spawn_holder("godot", &[], &pair);
+    let mut capture = fx.spawn_holder("capture", &[], &pair);
     assert_eq!(held_numbered_files(fx.lock(), "unit").len(), pair_units);
 
-    let (mut second_godot, _) = fx.spawn_waiter("second-godot", "godot", &[], &pair);
-    assert!(second_godot.is_alive());
+    let (mut second_capture, _) = fx.spawn_waiter("second-capture", "capture", &[], &pair);
+    assert!(second_capture.is_alive());
     assert!(held_numbered_files(fx.lock(), "unit").len() <= pair_units);
     assert!(fx.granted().is_empty());
 
-    godot.release_ok(TIMEOUT);
-    assert_eq!(fx.finish(&mut [second_godot]), vec!["second-godot"]);
+    capture.release_ok(TIMEOUT);
+    assert_eq!(fx.finish(&mut [second_capture]), vec!["second-capture"]);
 
     let (mut second_ext, _) = fx.spawn_waiter("second-ext", "extension", &[], &pair);
     assert!(second_ext.is_alive());
-    assert_eq!(fx.granted(), vec!["second-godot"]);
+    assert_eq!(fx.granted(), vec!["second-capture"]);
 
     ext.release_ok(TIMEOUT);
     assert_eq!(
         fx.finish(&mut [second_ext]),
-        vec!["second-godot", "second-ext"]
+        vec!["second-capture", "second-ext"]
     );
 }
 
 #[test]
 fn mixed_workload_shares_host_budget_with_negative_controls() {
-    // 1. Host budget 16: build (7) + 2 godot (2) + python (3) = 12 fit; second build waits.
+    // 1. Host budget 16: build (7) + 2 capture (2) + python (3) = 12 fit; second build waits.
     let fx = LockFixture::new("lock-budget-mixed");
     let host = [(UNITS_ENV, HOST_BUDGET)];
     let mut b = fx.spawn_holder("build", &[], &host);
-    let mut g1 = fx.spawn_holder("godot", &[], &host);
-    let mut g2 = fx.spawn_holder("godot", &[], &host);
+    let mut g1 = fx.spawn_holder("capture", &[], &host);
+    let mut g2 = fx.spawn_holder("capture", &[], &host);
     let mut py = fx.spawn_holder("python", &[], &host);
     assert_eq!(
         held_numbered_files(fx.lock(), "unit").len(),
-        BUILD_UNITS + 2 * GODOT_UNITS + PYTHON_UNITS
+        BUILD_UNITS + 2 * CAPTURE_UNITS + PYTHON_UNITS
     );
-    assert_eq!(held_numbered_files(fx.lock(), "godot").len(), 2);
+    assert_eq!(held_numbered_files(fx.lock(), "capture").len(), 2);
 
     let (mut b2, _) = fx.spawn_waiter("second-build", "build", &[], &host);
     assert!(b2.is_alive());
@@ -177,14 +177,14 @@ fn mixed_workload_shares_host_budget_with_negative_controls() {
     g2.release_ok(TIMEOUT);
     py.release_ok(TIMEOUT);
 
-    // 2. Negative control (1 unit short): extension (12) + 2 godot (2) = 14 under 16 makes python (3) wait.
+    // 2. Negative control (1 unit short): extension (12) + 2 capture (2) = 14 under 16 makes python (3) wait.
     let short_fx = LockFixture::new("lock-budget-short");
-    let short_units = EXTENSION_UNITS + 2 * GODOT_UNITS + PYTHON_UNITS - 1;
+    let short_units = EXTENSION_UNITS + 2 * CAPTURE_UNITS + PYTHON_UNITS - 1;
     let short_str = short_units.to_string();
     let short = [(UNITS_ENV, short_str.as_str())];
     let mut ext = short_fx.spawn_holder("extension", &[], &short);
-    let mut sg1 = short_fx.spawn_holder("godot", &[], &short);
-    let mut sg2 = short_fx.spawn_holder("godot", &[], &short);
+    let mut sg1 = short_fx.spawn_holder("capture", &[], &short);
+    let mut sg2 = short_fx.spawn_holder("capture", &[], &short);
     let (mut suite, _) = short_fx.spawn_waiter("suite", "python", &[], &short);
     assert!(suite.is_alive());
     assert!(short_fx.granted().is_empty());
@@ -195,12 +195,12 @@ fn mixed_workload_shares_host_budget_with_negative_controls() {
 
     // 3. Negative control (room for 2 builds): budget 19 admits second build immediately.
     let room_fx = LockFixture::new("lock-budget-room");
-    let room_units = BUILD_UNITS * 2 + 2 * GODOT_UNITS + PYTHON_UNITS;
+    let room_units = BUILD_UNITS * 2 + 2 * CAPTURE_UNITS + PYTHON_UNITS;
     let room_str = room_units.to_string();
     let room = [(UNITS_ENV, room_str.as_str())];
     let mut rb = room_fx.spawn_holder("build", &[], &room);
-    let mut rg1 = room_fx.spawn_holder("godot", &[], &room);
-    let mut rg2 = room_fx.spawn_holder("godot", &[], &room);
+    let mut rg1 = room_fx.spawn_holder("capture", &[], &room);
+    let mut rg2 = room_fx.spawn_holder("capture", &[], &room);
     let mut rpy = room_fx.spawn_holder("python", &[], &room);
     let fast = room_fx.immediate("second-build", "build", &[], &room);
     assert_eq!(fast.status.code(), Some(0), "stderr={:?}", fast.stderr);
@@ -212,12 +212,12 @@ fn mixed_workload_shares_host_budget_with_negative_controls() {
 }
 
 #[test]
-fn extension_fits_beside_three_godot_runs_and_multi_slot_godot_budget_accounting() {
-    let fx = LockFixture::new("lock-budget-ext-godot");
+fn extension_fits_beside_three_capture_runs_and_multi_slot_capture_budget_accounting() {
+    let fx = LockFixture::new("lock-budget-ext-capture");
     let host = [(UNITS_ENV, HOST_BUDGET)];
-    let mut g1 = fx.spawn_holder("godot", &[], &host);
-    let mut g2 = fx.spawn_holder("godot", &[], &host);
-    let mut g3 = fx.spawn_holder("godot", &[], &host);
+    let mut g1 = fx.spawn_holder("capture", &[], &host);
+    let mut g2 = fx.spawn_holder("capture", &[], &host);
+    let mut g3 = fx.spawn_holder("capture", &[], &host);
     let ext_fast = fx.immediate("ext", "extension", &[], &host);
     assert_eq!(
         ext_fast.status.code(),
@@ -228,7 +228,7 @@ fn extension_fits_beside_three_godot_runs_and_multi_slot_godot_budget_accounting
     assert!(!ext_fast.stderr.to_ascii_lowercase().contains("waiting"));
     assert_eq!(
         held_numbered_files(fx.lock(), "unit").len(),
-        3 * GODOT_UNITS
+        3 * CAPTURE_UNITS
     );
     g1.release_ok(TIMEOUT);
     g2.release_ok(TIMEOUT);
@@ -241,27 +241,27 @@ fn extension_fits_beside_three_godot_runs_and_multi_slot_godot_budget_accounting
     build.release_ok(TIMEOUT);
     assert_eq!(fx.finish(&mut [ext_wait]), vec!["ext", "ext-wait"]);
 
-    // Multi-slot godot budget accounting: 12 + 2 = 14 fits under budget 14.
-    let fit_fx = LockFixture::new("lock-budget-godot-slots-fit");
-    let fit_env = [(UNITS_ENV, "14"), (GODOT_SLOTS_ENV, "3")];
+    // Multi-slot capture budget accounting: 12 + 2 = 14 fits under budget 14.
+    let fit_fx = LockFixture::new("lock-budget-capture-slots-fit");
+    let fit_env = [(UNITS_ENV, "14"), (CAPTURE_SLOTS_ENV, "3")];
     let mut ext14 = fit_fx.spawn_holder("extension", &[], &fit_env);
-    let mut g2slot = fit_fx.spawn_holder("godot", &["--slots", "2"], &fit_env);
+    let mut g2slot = fit_fx.spawn_holder("capture", &["--slots", "2"], &fit_env);
     assert_eq!(held_numbered_files(fit_fx.lock(), "unit").len(), 14);
-    assert_eq!(held_numbered_files(fit_fx.lock(), "godot").len(), 2);
+    assert_eq!(held_numbered_files(fit_fx.lock(), "capture").len(), 2);
     g2slot.release_ok(TIMEOUT);
     ext14.release_ok(TIMEOUT);
 
-    // Under budget 13, extension (12) leaves only 1 unit so `godot --slots 2` must wait
-    // and release any probed godot slots while waiting.
-    let tight_fx = LockFixture::new("lock-budget-godot-slots-tight");
-    let tight_env = [(UNITS_ENV, "13"), (GODOT_SLOTS_ENV, "3")];
+    // Under budget 13, extension (12) leaves only 1 unit so `capture --slots 2` must wait
+    // and release any probed capture slots while waiting.
+    let tight_fx = LockFixture::new("lock-budget-capture-slots-tight");
+    let tight_env = [(UNITS_ENV, "13"), (CAPTURE_SLOTS_ENV, "3")];
     let mut ext13 = tight_fx.spawn_holder("extension", &[], &tight_env);
-    let (mut g2wait, _) = tight_fx.spawn_waiter("g2", "godot", &["--slots", "2"], &tight_env);
+    let (mut g2wait, _) = tight_fx.spawn_waiter("g2", "capture", &["--slots", "2"], &tight_env);
     wait_until(
         TIMEOUT,
-        "godot --slots 2 waiter to hold 0 godot slots while blocked on units",
+        "capture --slots 2 waiter to hold 0 capture slots while blocked on units",
         || {
-            held_numbered_files(tight_fx.lock(), "godot")
+            held_numbered_files(tight_fx.lock(), "capture")
                 .is_empty()
                 .then_some(())
         },
@@ -276,7 +276,7 @@ fn pack_shares_budget_with_readers_while_exclusive_waits() {
     let fx = LockFixture::new("lock-budget-pack");
     let host = [(UNITS_ENV, HOST_BUDGET)];
     let mut b = fx.spawn_holder("build", &[], &host);
-    let mut g = fx.spawn_holder("godot", &[], &host);
+    let mut g = fx.spawn_holder("capture", &[], &host);
     let mut py = fx.spawn_holder("python", &[], &host);
 
     let pack = fx.immediate("pack", "pack", &[], &host);
@@ -317,29 +317,29 @@ fn build_arrival_queues_behind_waiting_exclusive_run() {
 }
 
 #[test]
-fn godot_arrival_queues_behind_extension_head_waiting_for_units() {
+fn capture_arrival_queues_behind_extension_head_waiting_for_units() {
     let fx = LockFixture::new("lock-budget-head-fairness");
     let units = (EXTENSION_UNITS + PYTHON_UNITS).to_string();
     let env = [(UNITS_ENV, units.as_str())];
     let mut py = fx.spawn_holder("python", &[], &env);
-    let mut g = fx.spawn_holder("godot", &[], &env);
+    let mut g = fx.spawn_holder("capture", &[], &env);
 
     // 4 of 15 held (11 free): extension (12) waits as head for units.
     let (ext, _) = fx.spawn_waiter("extension", "extension", &[], &env);
-    // godot (1) would fit in 11 free units, but must queue behind extension head.
-    let (later, later_line) = fx.spawn_waiter("later-godot", "godot", &[], &env);
+    // capture (1) would fit in 11 free units, but must queue behind extension head.
+    let (later, later_line) = fx.spawn_waiter("later-capture", "capture", &[], &env);
     assert!(later_line.contains("1 waiter(s) ahead"));
     assert!(fx.granted().is_empty());
 
     g.release_ok(TIMEOUT);
     assert_eq!(
         fx.finish(&mut [ext, later]),
-        vec!["extension", "later-godot"]
+        vec!["extension", "later-capture"]
     );
 
-    // Negative control: without extension waiting, godot starts immediately.
-    let mut g2 = fx.spawn_holder("godot", &[], &env);
-    let fast = fx.immediate("fast-godot", "godot", &[], &env);
+    // Negative control: without extension waiting, capture starts immediately.
+    let mut g2 = fx.spawn_holder("capture", &[], &env);
+    let fast = fx.immediate("fast-capture", "capture", &[], &env);
     assert_eq!(fast.status.code(), Some(0), "stderr={:?}", fast.stderr);
     assert!(!fast.stderr.to_ascii_lowercase().contains("waiting"));
     g2.release_ok(TIMEOUT);
@@ -352,10 +352,10 @@ fn cross_class_nesting_refused_and_same_or_exclusive_nesting_allowed() {
     let host = [(UNITS_ENV, HOST_BUDGET)];
 
     for (held, requested) in [
-        ("godot", "build"),
-        ("build", "godot"),
+        ("capture", "build"),
+        ("build", "capture"),
         ("build", "exclusive"),
-        ("godot", "exclusive"),
+        ("capture", "exclusive"),
         ("python", "build"),
     ] {
         let mut cmd = fx.lock_cmd(
@@ -405,30 +405,30 @@ fn cross_class_nesting_refused_and_same_or_exclusive_nesting_allowed() {
 }
 
 #[test]
-fn godot_waiting_for_units_holds_no_slot_and_unit_mismatch_releases_slot_and_main_lock() {
-    // 1. All 12 units filled -> waiting godot releases any probed slot file.
+fn capture_waiting_for_units_holds_no_slot_and_unit_mismatch_releases_slot_and_main_lock() {
+    // 1. All 12 units filled -> waiting capture releases any probed slot file.
     let fx = LockFixture::new("lock-budget-slot-rollback");
     let tight = [(UNITS_ENV, "12")];
     let mut ext = fx.spawn_holder("extension", &[], &tight);
-    let (mut godot, _) = fx.spawn_waiter("godot", "godot", &[], &tight);
+    let (mut capture, _) = fx.spawn_waiter("capture", "capture", &[], &tight);
     wait_until(
         TIMEOUT,
-        "godot waiter blocked on units to release probed godot slots",
+        "capture waiter blocked on units to release probed capture slots",
         || {
-            held_numbered_files(fx.lock(), "godot")
+            held_numbered_files(fx.lock(), "capture")
                 .is_empty()
                 .then_some(())
         },
     );
-    assert!(godot.is_alive());
+    assert!(capture.is_alive());
     ext.release_ok(TIMEOUT);
-    assert_eq!(fx.finish(&mut [godot]), vec!["godot"]);
+    assert_eq!(fx.finish(&mut [capture]), vec!["capture"]);
 
     // 2. Unit budget mismatch after taking a slot releases both the slot and main lock file.
     let mis_fx = LockFixture::new("lock-budget-mismatch-cleanup");
     let unit0 = sidecar_path(mis_fx.lock(), ".unit0");
     let mut foreign = mis_fx.spawn_raw_holder(&unit0, true, Some("17 build"));
-    let refused = mis_fx.immediate("mismatch", "godot", &[], &[(UNITS_ENV, "16")]);
+    let refused = mis_fx.immediate("mismatch", "capture", &[], &[(UNITS_ENV, "16")]);
     assert_eq!(
         refused.status.code(),
         Some(EXIT_HELD_BY_PARENT),
@@ -437,19 +437,19 @@ fn godot_waiting_for_units_holds_no_slot_and_unit_mismatch_releases_slot_and_mai
     );
     assert!(mis_fx.granted().is_empty());
     assert!(
-        held_numbered_files(mis_fx.lock(), "godot").is_empty(),
-        "mismatch must release godot slot"
+        held_numbered_files(mis_fx.lock(), "capture").is_empty(),
+        "mismatch must release capture slot"
     );
     assert_ne!(probe_lock_state(mis_fx.lock()), LockState::HeldShared);
     assert_ne!(probe_lock_state(mis_fx.lock()), LockState::HeldExclusive);
     foreign.release_ok(TIMEOUT);
 
-    // 3. Negative control: a granted godot holder holds `.godot0`.
-    let mut ok = mis_fx.spawn_holder("godot", &[], &[(UNITS_ENV, "16")]);
+    // 3. Negative control: a granted capture holder holds `.capture0`.
+    let mut ok = mis_fx.spawn_holder("capture", &[], &[(UNITS_ENV, "16")]);
     assert_eq!(
-        held_numbered_files(mis_fx.lock(), "godot"),
+        held_numbered_files(mis_fx.lock(), "capture"),
         vec![format!(
-            "{}.godot0",
+            "{}.capture0",
             mis_fx.lock().file_name().expect("name").to_string_lossy()
         )]
     );
@@ -581,12 +581,12 @@ fn no_budget_shared_holders_never_wait_use_class_files_and_do_not_block_budgeted
     assert_eq!(fx.finish(&mut [excl]), vec!["pack", "budgeted-ext", "excl"]);
     assert!(held_numbered_files(fx.lock(), "class").is_empty());
 
-    // Exclusive takes only the main lock file (no class, unit, or godot sidecars).
+    // Exclusive takes only the main lock file (no class, unit, or capture sidecars).
     let mut solo = fx.spawn_holder("exclusive", &[], &[]);
     assert_eq!(probe_lock_state(fx.lock()), LockState::HeldExclusive);
     assert!(held_numbered_files(fx.lock(), "class").is_empty());
     assert!(held_numbered_files(fx.lock(), "unit").is_empty());
-    assert!(held_numbered_files(fx.lock(), "godot").is_empty());
+    assert!(held_numbered_files(fx.lock(), "capture").is_empty());
     solo.release_ok(TIMEOUT);
 
     // Negative control: under the host budget, a second extension build DOES wait.

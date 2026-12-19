@@ -105,7 +105,7 @@ driver used for [certification](../development/verification.md#compare-bevy-capt
 ```sh
 prepare_dialogue_shots
 PSIV_CAPTURE_SOURCE_SAVE="$work/input/slot_1.sram" \
-  python3 tools/heavy_lock.py run --class godot -- \
+  python3 tools/heavy_lock.py run --class capture -- \
   bevy/target/debug/psiv-bevy-capture --receipt "$work/shots/receipt.json"
 ```
 
@@ -282,7 +282,7 @@ capture and includes its hash in the receipt.
 ```bash
 prepare_house_shots yes
 PSIV_CAPTURE_SOURCE_SAVE="$work/input/slot_1.sram" \
-  "$gate" lock run --class godot --slots 1 -- \
+  "$gate" lock run --class capture --slots 1 -- \
   bevy/target/debug/psiv-bevy-capture --receipt "$work/shots/receipt.json"
 ```
 

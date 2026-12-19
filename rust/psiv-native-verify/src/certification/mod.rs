@@ -26,8 +26,8 @@ use serde_json::{Map, Value, json};
 
 pub use admission::{
     GATE_BINARY_ENV, GateAdmission, HEAVY_LOCK_CLASS_ENV, HEAVY_LOCK_HELD_ENV,
-    HEAVY_LOCK_SLOTS_ENV, ORACLE_HOST_ENV, PDEATHSIG_SUBCOMMAND, build_godot_lock_command,
-    build_pdeathsig_command, find_on_path, is_executable_file, query_godot_slots,
+    HEAVY_LOCK_SLOTS_ENV, ORACLE_HOST_ENV, PDEATHSIG_SUBCOMMAND, build_capture_lock_command,
+    build_pdeathsig_command, find_on_path, is_executable_file, query_capture_slots,
     query_heavy_lock_path, resolve_gate_admission, resolve_repo_root, resolve_tool,
     run_pdeathsig_trampoline,
 };

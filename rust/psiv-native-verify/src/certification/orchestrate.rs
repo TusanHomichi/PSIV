@@ -20,9 +20,9 @@ use super::CertificationPlan;
 use super::admission::{
     AdmissionOutcome, HEAVY_LOCK_CLASS_ENV, HEAVY_LOCK_HELD_ENV, HEAVY_LOCK_SLOTS_ENV,
     ORACLE_HOST_ENV, ReceiptDirectory, WorkerReceipt, build_certify_frame_dump,
-    ensure_oracle_host_lazy, is_heavy_lock_already_held, query_godot_slots,
+    ensure_oracle_host_lazy, is_heavy_lock_already_held, query_capture_slots,
     require_executable_path, resolve_explicit_oracle_host, resolve_gate_admission,
-    resolve_repo_root, run_admitted_bevy_bin_build, run_admitted_godot_handoff,
+    resolve_repo_root, run_admitted_bevy_bin_build, run_admitted_capture_handoff,
 };
 use super::bevy::{
     BEVY_CAPTURE_BINARY, BEVY_HOST_ENV, CaptureBackendKind, resolve_or_plan_bevy_host,
@@ -350,7 +350,7 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
         Ok(gate) => gate,
         Err(error) => return refuse(&error),
     };
-    let slot_cap = match query_godot_slots(&gate, &root) {
+    let slot_cap = match query_capture_slots(&gate, &root) {
         Ok(slots) => slots,
         Err(error) => return refuse(&error),
     };
@@ -371,7 +371,7 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
 
     if already_held
         && args.jobs.is_none()
-        && env.get(HEAVY_LOCK_CLASS_ENV).map(String::as_str) == Some("godot")
+        && env.get(HEAVY_LOCK_CLASS_ENV).map(String::as_str) == Some("capture")
         && let Some(held_slots) = env
             .get(HEAVY_LOCK_SLOTS_ENV)
             .and_then(|raw| raw.parse::<usize>().ok())
@@ -450,7 +450,7 @@ fn run_outer(args: &CertifyArgs, handoff: HandoffMode) -> u8 {
         }
     }
 
-    match run_admitted_godot_handoff(
+    match run_admitted_capture_handoff(
         &gate,
         &worker,
         jobs,
@@ -508,7 +508,7 @@ fn run_locked_capture(args: &CertifyArgs) -> u8 {
         .get(HEAVY_LOCK_CLASS_ENV)
         .filter(|value| !value.is_empty())
         .cloned()
-        .unwrap_or_else(|| "godot".to_owned());
+        .unwrap_or_else(|| "capture".to_owned());
     let held_slots = env
         .get(HEAVY_LOCK_SLOTS_ENV)
         .and_then(|value| value.parse::<usize>().ok())
@@ -551,7 +551,7 @@ fn run_locked_capture(args: &CertifyArgs) -> u8 {
     };
 
     if let Err(error) =
-        super::admission::verify_godot_handoff(args.gate_bin.as_deref(), &root, &env)
+        super::admission::verify_capture_handoff(args.gate_bin.as_deref(), &root, &env)
     {
         return refuse(&error);
     }

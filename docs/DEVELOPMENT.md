@@ -290,13 +290,13 @@ PYTHONPATH=. python3 tools/py_suite.py
 cargo fmt --manifest-path rust/Cargo.toml --all --check
 cargo test --manifest-path rust/Cargo.toml --workspace --no-fail-fast
 cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
-PSIV_GODOT_SLOTS=4 python3 tools/certify.py --jobs 4
+PSIV_CAPTURE_SLOTS=4 python3 tools/certify.py --jobs 4
 ```
 
 `python3 tools/gate.py` runs this exact list from one entry point and writes a
 receipt ([Gate and coverage](#gate-and-coverage)). The `certify` command runs
-the Bevy capture backend by default; `PSIV_GODOT_SLOTS=4` still sizes the
-capture-worker slot budget (the lock class is named `godot`).
+the Bevy capture backend by default; `PSIV_CAPTURE_SLOTS=4` sizes the
+capture-worker slot budget for the `capture` lock class.
 
 The per-commit fast tier is `python3 tools/gate.py --fast`. It runs this list,
 in order, with the same receipt format (`tier: "fast"`, directory suffix
@@ -365,8 +365,8 @@ tiers, flaky-test quarantine, and native/original-game comparison policy, see
 ### Heavy-run lock
 
 Heavy runs share one machine through `<main checkout>/build/continuation-heavy.lock`
-(`tools/heavy_lock.py`). Classes (`exclusive`, `build`, `extension`, `godot`,
-`python`, `pack`), unit budgeting (`PSIV_LOCK_UNITS`, `PSIV_GODOT_SLOTS`),
+(`tools/heavy_lock.py`). Classes (`exclusive`, `build`, `extension`, `capture`,
+`python`, `pack`), unit budgeting (`PSIV_LOCK_UNITS`, `PSIV_CAPTURE_SLOTS`),
 atomic pack swaps, lock ordering, priority queues, and diagnostics are
 documented in [heavy-run lock mechanics](development/heavy-lock.md).
 
@@ -413,7 +413,7 @@ Measured peaks that size each class (one run each on the 8-core 13.5 GB host;
 | the fast tier's Python step before the runner (`build/py-par/base-tools/gate.py --quick-unittest`, 1,593 tests), #166, 2.5 GHz | 154 s | 883 MB | - | reads | `exclusive` (the gate) |
 | `py_suite.py --fast`, 4 workers, #166, 2.9 GHz, load 2.9 | 56 s | 1,197 MB | - | reads | `exclusive` (the gate) |
 | a full pack build (`psiv-pack`, release), #216, 4.0 GHz, load 15 | 3.2 s | 320 MB | - | writes | `pack` |
-| one certify pair (`--only battle-0x88 --jobs 1`, Godot and Xvfb) | 8 s | 418 MB | 340 MB | reads | `godot` |
+| one certify pair (`--only battle-0x88 --jobs 1`, Godot and Xvfb) | 8 s | 418 MB | 340 MB | reads | `capture` |
 | one headless `psiv-campaign run` chapter (`academy`) | 0.4 s | - | 28 MB | reads | none |
 
 "Built" means the test binaries were compiled first, so the row is the test run
@@ -453,7 +453,7 @@ file the rule should pass.
 
 ### Memory-verdict prerequisite
 
-A Python or Godot reservation cannot compile the verifier. Build it first
+A Python or capture reservation cannot compile the verifier. Build it first
 when running the launcher checks or replaying a tape under an inherited
 reservation.
 
@@ -464,5 +464,5 @@ python3 tools/heavy_lock.py run --class python -- python3 -m unittest tests.test
 
 The verifier checks an existing binary's embedded source identity before
 reusing it; a stale binary needs the prerequisite again. The tape and route
-commands reserve a `godot`-class capture slot after provisioning.
+commands reserve a `capture`-class capture slot after provisioning.
 CI checks receive their helper binaries from the workspace build.

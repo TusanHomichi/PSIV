@@ -8,9 +8,9 @@ fn classify_dedup_precedence_no_unrelated_owners_and_no_stale_attribution() {
     let lock = base.join("continuation-heavy.lock");
     File::create(&lock).unwrap();
 
-    let godot0 = numbered_path(&lock, GODOT_FILE_KIND, 0);
-    let godot1 = numbered_path(&lock, GODOT_FILE_KIND, 1);
-    let stale_godot = numbered_path(&lock, GODOT_FILE_KIND, 9);
+    let capture0 = numbered_path(&lock, CAPTURE_FILE_KIND, 0);
+    let capture1 = numbered_path(&lock, CAPTURE_FILE_KIND, 1);
+    let stale_capture = numbered_path(&lock, CAPTURE_FILE_KIND, 9);
     let unit0 = numbered_path(&lock, UNIT_FILE_KIND, 0);
     let unit1 = numbered_path(&lock, UNIT_FILE_KIND, 1);
     let unit2 = numbered_path(&lock, UNIT_FILE_KIND, 2);
@@ -21,9 +21,9 @@ fn classify_dedup_precedence_no_unrelated_owners_and_no_stale_attribution() {
     let other_file = base.join("unrelated.lock");
     let mutex_file = mutex_path(&lock);
 
-    fs::write(&godot0, "3").unwrap();
-    fs::write(&godot1, "3").unwrap();
-    fs::write(&stale_godot, "3").unwrap();
+    fs::write(&capture0, "3").unwrap();
+    fs::write(&capture1, "3").unwrap();
+    fs::write(&stale_capture, "3").unwrap();
     fs::write(&unit0, "16 build").unwrap();
     fs::write(&unit1, "16 build").unwrap();
     fs::write(&unit2, "16 python").unwrap();
@@ -39,8 +39,8 @@ fn classify_dedup_precedence_no_unrelated_owners_and_no_stale_attribution() {
     fs::write(base.join("continuation-heavy.lock.unit0a"), "16 build").unwrap();
 
     let (dev, lock_ino) = real_dev_ino(&lock);
-    let (_, g0_ino) = real_dev_ino(&godot0);
-    let (_, g1_ino) = real_dev_ino(&godot1);
+    let (_, g0_ino) = real_dev_ino(&capture0);
+    let (_, g1_ino) = real_dev_ino(&capture1);
     let (_, u0_ino) = real_dev_ino(&unit0);
     let (_, u1_ino) = real_dev_ino(&unit1);
     let (_, u2_ino) = real_dev_ino(&unit2);
@@ -62,7 +62,7 @@ fn classify_dedup_precedence_no_unrelated_owners_and_no_stale_attribution() {
         ),
         held_lock(Some(201), dev, g0_ino, LockMode::Write, LockSource::Fdinfo),
         held_lock(Some(201), dev, u0_ino, LockMode::Write, LockSource::Fdinfo),
-        // PID 202: duplicate Read on main + slot + duplicate unit1 -> single `godot`, unit1 once.
+        // PID 202: duplicate Read on main + slot + duplicate unit1 -> single `capture`, unit1 once.
         held_lock(Some(202), dev, lock_ino, LockMode::Read, LockSource::Fdinfo),
         held_lock(
             Some(202),
@@ -110,7 +110,7 @@ fn classify_dedup_precedence_no_unrelated_owners_and_no_stale_attribution() {
         Sample {
             owners: vec![
                 LockOwner::new(201, "exclusive"),
-                LockOwner::new(202, "godot"),
+                LockOwner::new(202, "capture"),
                 LockOwner::new(204, "shared"),
             ],
             units: 4, // u0, u1 (deduped), u2, u3; stale_unit excluded
@@ -160,7 +160,7 @@ fn classify_and_sample_enforce_file_and_dir_devices_and_cap_reporting() {
     )
     .unwrap();
     let absent_text = String::from_utf8(absent_out).unwrap();
-    assert!(absent_text.contains("(godot slots: 4; budget: none (PSIV_LOCK_UNITS unset))"));
+    assert!(absent_text.contains("(capture slots: 4; budget: none (PSIV_LOCK_UNITS unset))"));
     assert!(absent_text.contains("holders: none"));
     assert!(!absent_text.contains("units in use"));
     assert!(!absent.exists() && !queue_dir(&absent).exists() && !mutex_path(&absent).exists());
@@ -168,15 +168,15 @@ fn classify_and_sample_enforce_file_and_dir_devices_and_cap_reporting() {
     // 2. Distinct `file_devices` (bind-mounted lock) vs `dir_devices` (lock directory).
     File::create(&lock).unwrap();
     let unit_over_cap = numbered_path(&lock, UNIT_FILE_KIND, 20);
-    let godot_over_cap = numbered_path(&lock, GODOT_FILE_KIND, 5);
+    let capture_over_cap = numbered_path(&lock, CAPTURE_FILE_KIND, 5);
     let class0 = numbered_path(&lock, CLASS_FILE_KIND, 0);
     fs::write(&unit_over_cap, "24 build").unwrap();
-    fs::write(&godot_over_cap, "8").unwrap();
+    fs::write(&capture_over_cap, "8").unwrap();
     fs::write(&class0, "none python").unwrap();
 
     let (st_dev, lock_ino) = real_dev_ino(&lock);
     let (_, u20_ino) = real_dev_ino(&unit_over_cap);
-    let (_, g5_ino) = real_dev_ino(&godot_over_cap);
+    let (_, g5_ino) = real_dev_ino(&capture_over_cap);
     let (_, c0_ino) = real_dev_ino(&class0);
     let dir_mount = if st_dev != DeviceId::new(0, 253) {
         DeviceId::new(0, 253)
@@ -232,7 +232,7 @@ fn classify_and_sample_enforce_file_and_dir_devices_and_cap_reporting() {
             LockMode::Write,
             LockSource::ProcLocks,
         ),
-        // st_dev on main + dir_mount on out-of-cap unit20 (`24 build`) & godot5 (`8`) accepted.
+        // st_dev on main + dir_mount on out-of-cap unit20 (`24 build`) & capture5 (`8`) accepted.
         held_lock(
             Some(504),
             st_dev,
@@ -269,7 +269,7 @@ fn classify_and_sample_enforce_file_and_dir_devices_and_cap_reporting() {
             owners: vec![
                 LockOwner::new(503, "shared"),
                 LockOwner::new(504, "build"),
-                LockOwner::new(505, "godot"),
+                LockOwner::new(505, "capture"),
             ],
             units: 1,
         }
@@ -292,13 +292,13 @@ fn classify_and_sample_enforce_file_and_dir_devices_and_cap_reporting() {
     let cap_text = String::from_utf8(cap_out).unwrap();
     assert!(
         cap_text.contains(
-            "(godot slots: 3; budget: 16 units of 512 MB; units per holder: godot 1, build 7, extension 12, python 3, pack 1)"
+            "(capture slots: 3; budget: 16 units of 512 MB; units per holder: capture 1, build 7, extension 12, python 3, pack 1)"
         ),
         "{cap_text}"
     );
     assert!(cap_text.contains("units in use: 1 of 16\n"), "{cap_text}");
     assert!(cap_text.contains("  504 build: ?\n"), "{cap_text}");
-    assert!(cap_text.contains("  505 godot: ?\n"), "{cap_text}");
+    assert!(cap_text.contains("  505 capture: ?\n"), "{cap_text}");
 
     // 3. Live unit files + foreign-device line on a free unit file's inode (and st_dev control).
     let live_tmp = scratch_dir("status-foreign-unit");
@@ -310,7 +310,7 @@ fn classify_and_sample_enforce_file_and_dir_devices_and_cap_reporting() {
         ResourceKind::BudgetUnit,
         3,
         16,
-        Some(LockClass::Godot),
+        Some(LockClass::Capture),
     )
     .unwrap()
     .expect("3 units available");
@@ -360,7 +360,7 @@ fn old_protocol_and_mixed_versions_classify_and_count_accurately() {
     let lock = base.join("continuation-heavy.lock");
     File::create(&lock).unwrap();
 
-    let godot0 = numbered_path(&lock, GODOT_FILE_KIND, 0);
+    let capture0 = numbered_path(&lock, CAPTURE_FILE_KIND, 0);
     let unit0 = numbered_path(&lock, UNIT_FILE_KIND, 0);
     let unit1 = numbered_path(&lock, UNIT_FILE_KIND, 1);
     let unit2 = numbered_path(&lock, UNIT_FILE_KIND, 2);
@@ -370,7 +370,7 @@ fn old_protocol_and_mixed_versions_classify_and_count_accurately() {
     let class1 = numbered_path(&lock, CLASS_FILE_KIND, 1);
     let class2 = numbered_path(&lock, CLASS_FILE_KIND, 2);
 
-    fs::write(&godot0, "3").unwrap();
+    fs::write(&capture0, "3").unwrap();
     // Old protocol: unit files with numeric cap only (no class token).
     fs::write(&unit0, "16").unwrap();
     fs::write(&unit1, "16").unwrap();
@@ -387,7 +387,7 @@ fn old_protocol_and_mixed_versions_classify_and_count_accurately() {
     fs::write(&class2, b"\xff\xfe").unwrap();
 
     let (dev, lock_ino) = real_dev_ino(&lock);
-    let (_, g0_ino) = real_dev_ino(&godot0);
+    let (_, g0_ino) = real_dev_ino(&capture0);
     let (_, u0_ino) = real_dev_ino(&unit0);
     let (_, u1_ino) = real_dev_ino(&unit1);
     let (_, u2_ino) = real_dev_ino(&unit2);
@@ -405,9 +405,9 @@ fn old_protocol_and_mixed_versions_classify_and_count_accurately() {
         serial += 1;
     };
     push(false, 301, lock_ino); // bare LOCK_SH (pre-budget checkout)
-    push(false, 302, lock_ino); // old-protocol unit0 ("16") without godot slot -> shared
+    push(false, 302, lock_ino); // old-protocol unit0 ("16") without capture slot -> shared
     push(true, 302, u0_ino);
-    push(false, 303, lock_ino); // old-protocol unit1 ("16") + godot0 -> godot
+    push(false, 303, lock_ino); // old-protocol unit1 ("16") + capture0 -> capture
     push(true, 303, g0_ino);
     push(true, 303, u1_ino);
     push(false, 304, lock_ino); // unbudgeted class0 ("none extension") -> extension, 0 units
@@ -430,7 +430,7 @@ fn old_protocol_and_mixed_versions_classify_and_count_accurately() {
             owners: vec![
                 LockOwner::new(301, "shared"),
                 LockOwner::new(302, "shared"),
-                LockOwner::new(303, "godot"),
+                LockOwner::new(303, "capture"),
                 LockOwner::new(304, "extension"),
                 LockOwner::new(305, "build"),
                 LockOwner::new(306, "shared"),
@@ -500,7 +500,7 @@ fn missing_and_adverse_process_metadata_degrades_gracefully() {
     proc.set_stat(p_full, "cargo", 1, 90_000);
     proc.set_cmdline(p_full, b"cargo\0test\0--workspace\0");
     proc.set_cmdline(p_no_stat, b"python3\0-m\0unittest\0");
-    proc.set_stat(p_no_cmd, "godot", 1, 95_000);
+    proc.set_stat(p_no_cmd, "capture", 1, 95_000);
     // p_vanished has neither stat nor cmdline.
     proc.set_cmdline(p_empty_cmd, b"\0\0");
     let mut adverse_cmd = b"tool\0line1\nline2\tbad\xff\0".to_vec();

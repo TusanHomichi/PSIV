@@ -458,7 +458,7 @@ impl CancelFixture {
         if self.heavy_lock.exists() {
             assert_unlocked(&self.heavy_lock);
         }
-        for kind in ["class", "unit", "godot"] {
+        for kind in ["class", "unit", "capture"] {
             assert!(
                 held_numbered_files(&self.heavy_lock, kind).is_empty(),
                 "leaked heavy-lock {kind} file(s) on {}: {:?}",

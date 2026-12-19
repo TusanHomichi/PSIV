@@ -112,7 +112,7 @@ class CliExecTests(unittest.TestCase):
                     "run",
                     "--priority",
                     "--class",
-                    "godot",
+                    "capture",
                     "--",
                     "echo",
                     "--class",
@@ -130,7 +130,7 @@ class CliExecTests(unittest.TestCase):
             self.assertEqual(observed["payload"], "inherited-secret")
             self.assertEqual(
                 observed["argv"],
-                ["lock", "run", "--priority", "--class", "godot", "--", "echo", "--class"],
+                ["lock", "run", "--priority", "--class", "capture", "--", "echo", "--class"],
             )
         finally:
             os.close(read_fd)

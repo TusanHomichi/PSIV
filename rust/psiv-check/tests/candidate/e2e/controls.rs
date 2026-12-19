@@ -258,7 +258,7 @@ fn write_canary_binary(path: &Path, marker: &Path, exit_code: u8) {
 
 #[test]
 fn e2e_build_refusal_spawn_errors_and_signals_continue_to_receipt() {
-    // 1) Real in-process build lock refusal (incompatible outer godot class):
+    // 1) Real in-process build lock refusal (incompatible outer capture class):
     //    exit 2, no build.log, downstream unbuilt binaries exit 127 without PATH fallback.
     let repo = clean_repo("e2e-refuse-and-127");
     let fake_bin = setup_fake_bin(&repo, true);
@@ -275,14 +275,14 @@ fn e2e_build_refusal_spawn_errors_and_signals_continue_to_receipt() {
                 "PSIV_HEAVY_LOCK_HELD",
                 canonical_lock.to_str().expect("utf8"),
             ),
-            ("PSIV_HEAVY_LOCK_CLASS", "godot"),
+            ("PSIV_HEAVY_LOCK_CLASS", "capture"),
             ("CARGO_TARGET_DIR", "build/empty target"),
         ],
     );
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("godot-class holder"),
+        stderr.contains("capture-class holder"),
         "expected real incompatible-class refusal on stderr:\n{stderr}"
     );
     assert!(!stderr.contains("POISON"), "stderr:\n{stderr}");

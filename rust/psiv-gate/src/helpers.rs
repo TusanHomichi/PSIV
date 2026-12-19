@@ -1,5 +1,5 @@
 //! Locate packaged helpers or build a verified set in a single reservation.
-//! A current verifier is usable from inside a narrower Godot or Python hold.
+//! A current verifier is usable from inside a narrower capture or Python hold.
 
 mod build;
 mod manifest;

@@ -27,7 +27,7 @@ const POLL_STEP: Duration = Duration::from_millis(10);
 
 const NARROW: [(&str, Option<usize>, &[&str]); 2] = [
     ("python", None, &["class0"]),
-    ("godot", Some(1), &["class0", "godot0"]),
+    ("capture", Some(1), &["capture0", "class0"]),
 ];
 const ELIGIBLE: [(&str, &[&str]); 2] = [("exclusive", &[]), ("build", &["class0"])];
 
@@ -112,7 +112,7 @@ fn with_fixture_env(fixture: &Fixture, mut command: Command) -> Command {
         "PSIV_HEAVY_LOCK_HELD",
         "PSIV_HEAVY_LOCK_CLASS",
         "PSIV_HEAVY_LOCK_SLOTS",
-        "PSIV_GODOT_SLOTS",
+        "PSIV_CAPTURE_SLOTS",
         "PSIV_LOCK_UNITS",
         "PSIV_LOCK_PRIORITY",
         "PROJ_WAIT_DIR",
@@ -172,7 +172,7 @@ fn numbered_sidecars(lock: &Path) -> Vec<String> {
         else {
             continue;
         };
-        for kind in ["class", "unit", "godot"] {
+        for kind in ["class", "unit", "capture"] {
             let Some(index) = rest.strip_prefix(kind) else {
                 continue;
             };

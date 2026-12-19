@@ -39,12 +39,12 @@ The units, under a budget:
 | `exclusive` | the whole machine | `tools/gate.py` (both tiers, the whole run: its receipt is a timed, reproducible run), and, through `python3 tools/heavy_lock.py run --class exclusive -- <command>`, the opt-level-3 extension build of the [native tape replay](../campaign/CAMPAIGN_RUNNER.md#native-tape-replay) |
 | `build` | 7 units | a cargo build, test or clippy invocation that does not take `extension`: `psiv-check candidate`'s release build and `heavy_lock.py run --class build -- cargo ...` |
 | `extension` | 12 units | a dev cargo invocation building capture/host binaries (certify, ending, flash-attack, route, tape auto-builds) and `heavy_lock.py run --class extension -- cargo ...` |
-| `godot` | 1 unit and one of `PSIV_GODOT_SLOTS` slots (default 3) per run | capture-worker slot class (name retained for lockfile compatibility): `psiv-native-verify certify` via `tools/certify.py` (one slot per `--jobs` worker), `psiv-native-verify tape` via `tools/verify_native_tape.py`, `psiv-native-verify route` (also through `tools/verify_native_route.py`), `psiv-native-verify ending staff`, `psiv-native-verify ending credits`, `psiv-native-verify flash-attack` (also through `tools/verify_native_flash_attack.py`), and `heavy_lock.py run --class godot -- <command>` |
+| `capture` | 1 unit and one of `PSIV_CAPTURE_SLOTS` slots (default 3) per run | capture-worker slot class: `psiv-native-verify certify` via `tools/certify.py` (one slot per `--jobs` worker), `psiv-native-verify tape` via `tools/verify_native_tape.py`, `psiv-native-verify route` (also through `tools/verify_native_route.py`), `psiv-native-verify ending staff`, `psiv-native-verify ending credits`, `psiv-native-verify flash-attack` (also through `tools/verify_native_flash_attack.py`), and `heavy_lock.py run --class capture -- <command>` |
 | `python` | 3 units | the Python suite or part of it: `heavy_lock.py run --class python -- python3 -m unittest ...` |
 | `pack` | 1 unit | a pack build with a built `psiv-pack`: `heavy_lock.py run --class pack -- rust/target/release/psiv-pack ...` (`cargo run`, which may compile it, is `build`) |
 
 The caller declares the class, and the lock trusts it. Under the host's budget,
-12 units fit beside three `godot`-class capture runs (15 of 16), while an
+12 units fit beside three `capture`-class capture runs (15 of 16), while an
 `extension` build waits for any `build` holder (12 + 7) and for a second
 `extension` build.
 
@@ -89,10 +89,10 @@ SIGTERM and have two seconds before SIGKILL. A stopped run exits with 128
 plus the first signal number, even when cleanup exits successfully.
 
 An exclusive holder excludes every shared holder and they exclude it. Under the
-host's budget, a cargo run, two Godot runs, and a Python suite fit together
+host's budget, a cargo run, two capture runs, and a Python suite fit together
 (12 units); a second cargo run then waits (19), and two cargo runs fit with one
-Godot run (15). The entry points in the table take their class themselves: never
-wrap them. A headless `psiv-campaign` run takes no lock. `PSIV_GODOT_SLOTS` and
+capture run (15). The entry points in the table take their class themselves: never
+wrap them. A headless `psiv-campaign` run takes no lock. `PSIV_CAPTURE_SLOTS` and
 `PSIV_LOCK_UNITS` must be the same for every process, so a machine sets them
 where every process inherits them (its login environment and its job runner's),
 not in one shell: each holder records them in its slot and unit files, and a
@@ -132,7 +132,7 @@ its peak, the wall time, the mean and fastest-core live clock, and the highest
 machine while it runs. `build` is sized by the cold
 `cargo test --workspace --exclude psiv-godot --no-run` (2,964 MB in 7 units,
 17% headroom), `extension` by the cold `cargo test --workspace --no-run` at 8
-jobs (4,979 MB in 12, 19%), `godot` by a certify pair (418 MB in 1, 18%),
+jobs (4,979 MB in 12, 19%), `capture` by a certify pair (418 MB in 1, 18%),
 `python` by the suite (926 MB in one process and 1,256 MB on four workers; 3
 units, 18%); the opt-level-3 extension build (5,582 MB, 13 units) is exclusive
 and sizes nothing. The full gate's two lanes overlap, so its peak is theirs
@@ -176,7 +176,7 @@ it never publishes a partial census as complete.
 The holder exports `PSIV_HEAVY_LOCK_HELD` and its class, so an entry point
 nested under an exclusive holder, or under a holder of its own class, takes
 nothing new; a request under a shared holder of another class (an exclusive run
-or a build under godot, a godot run under a build) exits 2, since that holder
+or a build under capture, a capture run under a build) exits 2, since that holder
 excludes nobody and reserved no units for it. A raw `flock(1)` wrapper sets no
 marker: a gate, candidate, certify, or native replay under one exits 2 naming
 the parent instead of waiting forever, and `psiv-check candidate` refuses it at

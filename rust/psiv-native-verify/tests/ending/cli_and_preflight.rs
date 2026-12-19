@@ -278,7 +278,7 @@ fn cli_oracle_contract_checks_args_and_rejects_mismatched_bytes_before_bevy() {
         let gate_lines = lock_run_lines(&fixture.gate_log);
         assert_eq!(gate_lines.len(), 1, "{gate_lines:?}");
         assert!(
-            gate_lines[0].contains("lock run --class godot --slots 1 -- "),
+            gate_lines[0].contains("lock run --class capture --slots 1 -- "),
             "{}",
             gate_lines[0]
         );
@@ -375,7 +375,7 @@ fn ending_default_host_auto_builds_under_extension_lock() {
         gate_lines[0]
     );
     assert!(
-        gate_lines[1].starts_with("lock run --class godot --slots 1 -- "),
+        gate_lines[1].starts_with("lock run --class capture --slots 1 -- "),
         "{}",
         gate_lines[1]
     );

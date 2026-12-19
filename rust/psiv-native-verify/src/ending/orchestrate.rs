@@ -2,7 +2,7 @@
 //!
 //! Coordinates preflight validation, optional default `psiv-bevy-capture` build
 //! under `psiv-gate lock run --class extension`, outer heavy-lock admission
-//! through `psiv-gate lock run --class godot --slots 1`, supervised
+//! through `psiv-gate lock run --class capture --slots 1`, supervised
 //! cancellation, and atomic receipt publication.
 
 use std::collections::BTreeMap;
@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime};
 use crate::certification::admission::{
     AdmissionOutcome, GateAdmission, HEAVY_LOCK_HELD_ENV, ORACLE_HOST_ENV, ReceiptDirectory,
     WorkerReceipt, require_executable_path, resolve_explicit_oracle_host, resolve_gate_admission,
-    resolve_repo_root, run_admitted_bevy_bin_build, run_admitted_godot_handoff,
+    resolve_repo_root, run_admitted_bevy_bin_build, run_admitted_capture_handoff,
 };
 use crate::certification::bevy::{self, BEVY_CAPTURE_BINARY};
 use crate::certification::cli::OracleOption;
@@ -179,7 +179,7 @@ fn run_outer(args: &EndingArgs, handoff: HandoffMode) -> u8 {
         }
     }
 
-    match run_admitted_godot_handoff(
+    match run_admitted_capture_handoff(
         &gate,
         &self_exe,
         1,
@@ -223,9 +223,11 @@ fn run_locked_ending(args: &EndingArgs) -> u8 {
         Ok(root) => root,
         Err(error) => return refuse(scene, &error),
     };
-    if let Err(error) =
-        crate::certification::admission::verify_godot_handoff(args.gate_bin.as_deref(), &root, &env)
-    {
+    if let Err(error) = crate::certification::admission::verify_capture_handoff(
+        args.gate_bin.as_deref(),
+        &root,
+        &env,
+    ) {
         return stopped_signal().map_or_else(|| refuse(scene, &error), signal_exit_code);
     }
     if let Some(receipt_dir) = args.receipt_dir.as_deref()

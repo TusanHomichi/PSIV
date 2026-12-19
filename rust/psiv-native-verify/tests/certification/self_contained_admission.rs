@@ -127,14 +127,14 @@ fn cold_target_in_process_gate_ignores_path_decoy_with_native_verify_binary_set(
         fs::read_to_string(&decoy_log).unwrap_or_default()
     );
     assert!(
-        stdout.contains(&format!("holding godot {}", lock_file.display())),
+        stdout.contains(&format!("holding capture {}", lock_file.display())),
         "{stdout}"
     );
 
     let marker = fs::read_to_string(&oracle_marker).expect("oracle lock marker");
     assert_eq!(
         marker.trim(),
-        format!("HELD={} CLASS=godot SLOTS=1", lock_file.display())
+        format!("HELD={} CLASS=capture SLOTS=1", lock_file.display())
     );
 
     let receipt_json: Value =
@@ -214,7 +214,7 @@ fn relative_gate_binary_override_resolves_against_cwd_and_invalid_overrides_refu
     let gate_calls = fs::read_to_string(&gate_log).expect("read fake gate log");
     assert!(gate_calls.contains("lock slots"), "{gate_calls}");
     assert!(
-        gate_calls.contains("lock run --class godot --slots 1 -- "),
+        gate_calls.contains("lock run --class capture --slots 1 -- "),
         "{gate_calls}"
     );
     assert!(

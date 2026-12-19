@@ -131,7 +131,7 @@ impl BevyRouteHarness {
             )
             .env("GIT_CEILING_DIRECTORIES", &self.fixture.checkout.dir)
             .env("PSIV_HEAVY_LOCK", &self.fixture.lock_file)
-            .env("PSIV_GODOT_SLOTS", "1")
+            .env("PSIV_CAPTURE_SLOTS", "1")
             .env("FAKE_CAMPAIGN_LOG", &self.fixture.campaign_log)
             .args(["route", "--backend", "bevy", "--root"])
             .arg(&self.fixture.checkout.source);
@@ -217,7 +217,7 @@ impl BevyRouteHarness {
         );
         for line in lock_run_lines {
             assert!(
-                line.contains("lock run --class godot --slots 1 --"),
+                line.contains("lock run --class capture --slots 1 --"),
                 "unexpected gate handoff line: {line}"
             );
         }

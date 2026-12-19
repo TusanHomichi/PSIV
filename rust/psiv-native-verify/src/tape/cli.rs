@@ -73,7 +73,7 @@ pub struct TapeArgs {
     pub drop_pad_at: Option<i64>,
     pub root: Option<PathBuf>,
     pub gate_bin: Option<PathBuf>,
-    /// Internal handoff flag set when invoked under `psiv-gate lock run --class godot --slots 1`.
+    /// Internal handoff flag set when invoked under `psiv-gate lock run --class capture --slots 1`.
     pub internal_held_replay: bool,
 }
 
@@ -140,7 +140,7 @@ impl TapeArgs {
     }
 
     /// Serialize into inner CLI arguments for the `psiv-gate lock run --class
-    /// godot --slots 1 -- <self> tape ...` handoff.
+    /// capture --slots 1 -- <self> tape ...` handoff.
     #[must_use]
     pub fn to_internal_replay_args(&self, resolved_root: &Path) -> Vec<OsString> {
         let mut out = vec![

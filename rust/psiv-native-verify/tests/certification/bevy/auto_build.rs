@@ -160,10 +160,10 @@ fn bevy_default_host_auto_builds_unless_explicit_host_or_no_build() {
     let extension_pos = gate_calls
         .find("lock run --class extension --")
         .unwrap_or_else(|| panic!("missing extension build: {gate_calls}"));
-    let godot_pos = gate_calls
-        .find("lock run --class godot --slots 1 --")
+    let capture_pos = gate_calls
+        .find("lock run --class capture --slots 1 --")
         .unwrap_or_else(|| panic!("missing capture lock: {gate_calls}"));
-    assert!(extension_pos < godot_pos, "{gate_calls}");
+    assert!(extension_pos < capture_pos, "{gate_calls}");
     let receipt_json: Value =
         serde_json::from_str(&fs::read_to_string(auto_receipt.join("certify.json")).unwrap())
             .unwrap();
@@ -331,7 +331,7 @@ fn bevy_default_host_refuses_diverted_cargo_artifact() {
         "{gate_calls}"
     );
     assert!(
-        !gate_calls.contains("lock run --class godot"),
+        !gate_calls.contains("lock run --class capture"),
         "must not acquire capture lock after diverted artifact: {gate_calls}"
     );
 }

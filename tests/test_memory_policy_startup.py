@@ -36,7 +36,7 @@ class ExistingArtifactTests(unittest.TestCase):
         # Resolve the lock client before making any Cargo invocation an error.
         # The child must still discover the verifier inside the reservation.
         gate = os.fspath(gate_binary())
-        for lock_class in ("godot", "python"):
+        for lock_class in ("capture", "python"):
             with self.subTest(stale=stale, lock_class=lock_class), \
                     tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)

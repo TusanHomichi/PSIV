@@ -126,7 +126,7 @@ fn start_tree(fx: &LockFixture, signal: i32) -> (ManagedChild, UnixListener, [i3
     let listener =
         UnixListener::bind_addr(&SocketAddr::from_abstract_name(address.as_bytes()).unwrap())
             .unwrap();
-    let class = if signal < 0 { "build" } else { "godot" };
+    let class = if signal < 0 { "build" } else { "capture" };
     let mut cmd = fx.lock_cmd(&["run", "--class", class, "--"], &[]);
     cmd.args(self_helper_argv())
         .env(HELPER_MODE_ENV, "stop_child")
@@ -217,7 +217,7 @@ fn lock_run_signals_mid_wait_leave_queue_clean_wait_dir_and_preserve_exit_code()
         let mut holder = fx.spawn_holder("exclusive", &[], &[]);
         let (mut waiter, _) = fx.spawn_waiter(
             "cancelled-waiter",
-            "godot",
+            "capture",
             &["--slots", "1", "--log", log.to_str().unwrap()],
             &[(RUNNER_WAIT_ENV, waits_str.as_str())],
         );

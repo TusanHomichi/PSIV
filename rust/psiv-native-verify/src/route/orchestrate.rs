@@ -2,7 +2,7 @@
 //!
 //! Coordinates preflight validation, optional default `psiv-bevy-tape` build
 //! under `psiv-gate lock run --class extension`, outer heavy-lock admission
-//! through `psiv-gate lock run --class godot --slots 1`, and supervised
+//! through `psiv-gate lock run --class capture --slots 1`, and supervised
 //! execution over [`super::bevy::run`].
 
 use std::fs;
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use crate::certification::admission::{
     AdmissionOutcome, GateAdmission, HEAVY_LOCK_HELD_ENV, WorkerReceipt, is_executable_file,
     require_executable_path, resolve_gate_admission, resolve_repo_root,
-    run_admitted_bevy_bin_build, run_admitted_godot_handoff,
+    run_admitted_bevy_bin_build, run_admitted_capture_handoff,
 };
 use crate::certification::bevy::{self, BEVY_TAPE_BINARY};
 use crate::certification::orchestrate::{
@@ -214,7 +214,8 @@ fn run_outer(args: &RouteArgs, handoff: HandoffMode) -> u8 {
     args.bevy_host = Some(host);
     let worker_receipt = WorkerReceipt::new(args.summary_path(), |report| report["pass"] == true);
     let inner_args = args.to_internal_route_args(&root);
-    match run_admitted_godot_handoff(&gate, &self_exe, 1, &inner_args, &root, &[], worker_receipt) {
+    match run_admitted_capture_handoff(&gate, &self_exe, 1, &inner_args, &root, &[], worker_receipt)
+    {
         AdmissionOutcome::Exit(code) => code,
         AdmissionOutcome::Refused(error) => refuse_cli(&error),
     }
@@ -246,9 +247,11 @@ fn run_locked_route(args: &RouteArgs) -> u8 {
         Err(error) => return refuse_cli(&error),
     };
     #[cfg(target_os = "linux")]
-    if let Err(error) =
-        crate::certification::admission::verify_godot_handoff(args.gate_bin.as_deref(), &root, &env)
-    {
+    if let Err(error) = crate::certification::admission::verify_capture_handoff(
+        args.gate_bin.as_deref(),
+        &root,
+        &env,
+    ) {
         return refuse_cli(&error);
     }
     let preflighted = match preflight_route(args, &root) {
