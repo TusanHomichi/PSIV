@@ -1,20 +1,19 @@
-# Toolchains, Nix shell, and release builds
+# Toolchains and release builds
 
 [Build, run and verify](../DEVELOPMENT.md) · [Documentation index](../README.md)
 
 Detailed environment, local-input preparation, Steam Deck, and
 release-packaging notes for [DEVELOPMENT.md](../DEVELOPMENT.md).
 
-## Nix development shell
+## Linux environment
 
-On an x86-64 Nix host with flakes enabled, `nix develop` (or direnv reading
-`.envrc`) enters a shell with Python (Pillow, NumPy, and ruff), the Rust
-toolchain [`rust-toolchain.toml`](../../rust-toolchain.toml) pins, shellcheck,
-Xvfb with Mesa's software rasterizer, and the Bevy Linux build/runtime libraries
-with Mesa's Lavapipe Vulkan ICD. The shell's Python links stock
-zlib, whose PNG bytes differ from zlib-ng's for the same pixels. That changes
-no digest: every hash that names an image, in the tests and in the pack's
-`png_sha256` fields, is `image_sha256` from
+On x86-64 Linux, install the packages listed in `.github/workflows/ci.yml`
+alongside rustup (which reads [`rust-toolchain.toml`](../../rust-toolchain.toml)):
+Python with Pillow and NumPy, `cargo-deny`, `shellcheck`, Xvfb with Mesa's
+software rasterizer, and the Bevy Linux build/runtime libraries with Mesa's
+Lavapipe Vulkan ICD. Python's zlib variant does not change any image digest:
+every hash that names an image, in the tests and in the pack's `png_sha256`
+fields, is `image_sha256` from
 [`rust/psiv-pack/src/png.rs`](../../rust/psiv-pack/src/png.rs), taken over what
 the file decodes to.
 
@@ -88,8 +87,8 @@ refused: build the pack in place there
 `psiv-pack` replaces a link at its output with the worktree's own directory
 rather than write through it. The steward's gate job runs pinned
 `origin/main`'s `psiv-gate local-inputs link` directly from the same Git
-ODB-built executable used for `psiv-gate worktree`, so a commit from before it
-still gets the cache without executing candidate or working-tree Python.
+archive-built executable used for `psiv-gate worktree`, so a commit from before
+it still gets the cache without executing candidate or working-tree Python.
 
 ## A build for the Steam Deck
 

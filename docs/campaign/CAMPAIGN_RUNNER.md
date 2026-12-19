@@ -570,7 +570,7 @@ standalone validation remains read-only and never builds inside the host.
 Standalone suite startup needs a build reservation; prepare the binary before
 entering a narrow Python or host holder. A stale local binary is rejected by a
 source-identity handshake. `PSIV_NATIVE_VERIFY_BINARY` selects an explicit
-packaged binary (as the Nix platform check does).
+explicit prebuilt binary (as CI does).
 
 `tools/native/campaign_presentations.json` declares the 69 captures for a
 continuous New Game prefix through the BioPlant alarm. It pins the tape hash;

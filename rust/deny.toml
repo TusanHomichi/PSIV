@@ -1,5 +1,5 @@
 # What the workspace may depend on (`cargo deny check licenses sources`,
-# the flake's rust-deny check). Only the licences below: no GPL, LGPL or
+# CI's rust job). Only the licences below: no GPL, LGPL or
 # AGPL crate can reach the game or its tools, a crate with no licence
 # fails, and crates come from crates.io except for reborn-kit,
 # pinned by commit in Cargo.toml. Every target is checked, so Windows- and

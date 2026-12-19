@@ -77,7 +77,7 @@ def _cold_cli(args: list[str]) -> int | None:
 def _unequipped(tool: str) -> int:
     print(
         f"gate: this environment can't run the gate, nothing was run: no {tool} "
-        '(docs/DEVELOPMENT.md, "Current environment"; `nix develop` has all of it)',
+        '(docs/DEVELOPMENT.md, "Current environment")',
         file=sys.stderr,
         flush=True,
     )

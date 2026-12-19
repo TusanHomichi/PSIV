@@ -8,7 +8,7 @@
 //! records `psiv_runtime::battle_data` builds the game's own battles from. The
 //! pack is built from the cartridge and never committed (#149), so without it
 //! the replay tests skip, saying so, and the hosted check skips them by name
-//! (`packTests` in `flake.nix`). The manifest dump tool does not skip: with no
+//! (`rust/psiv-check/pack-tests.txt`). The manifest dump tool does not skip: with no
 //! pack it fails and leaves the previous dump alone. The fixture supplies the
 //! *live* battle state the RAM log shows, the pack supplies the records, and
 //! [`super::start`] is where the two are held against each other.

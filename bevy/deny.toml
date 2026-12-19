@@ -1,5 +1,5 @@
 # What the standalone Bevy host workspace may depend on
-# (`cargo deny check licenses sources`, the flake's bevy-deny check).
+# (`cargo deny check licenses sources`, CI's bevy job).
 # Permissive licences only: no GPL, LGPL, AGPL or MPL can reach the Bevy
 # host, a crate with no licence fails, and crates come from crates.io
 # except for reborn-kit, pinned by revision.

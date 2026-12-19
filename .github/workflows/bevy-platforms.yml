@@ -1,4 +1,4 @@
-# Linux runs these tests plus lavapipe and Xvfb in nix/bevy.nix.
+# Linux runs these tests plus lavapipe and Xvfb in .github/workflows/ci.yml.
 # The separate preview workspace needs native checks on the other hosts.
 name: bevy platforms
 on:

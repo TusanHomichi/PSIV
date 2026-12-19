@@ -103,7 +103,6 @@ fn missing_toolchain_exits_126_without_running_or_locking() {
     for needle in [
         "nothing was run",
         "no python3, cargo, rustfmt, clippy",
-        "nix develop",
         "Current environment",
     ] {
         assert!(stderr.contains(needle), "{stderr}");

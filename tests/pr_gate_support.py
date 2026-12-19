@@ -1,6 +1,6 @@
 """The harness shared by the tests.test_pr_gate_* and tests.test_gate_pr_*
 modules: a scratch repository running main's tools/pr_gate.py with stand-ins
-for Nix, the gate, systemd and the local inputs.
+for Cargo, the gate, systemd and the local inputs.
 
     PYTHONPATH=. python3 -m unittest discover -s tests -p 'test_pr_gate*.py'
 
@@ -11,12 +11,14 @@ checkout's `tools/pr_gate.py`, a tagged synthetic ODB descriptor
 (`synthetic/main-gate.json`), and poisoned `tools/local_inputs.py` and
 `tools/gate_binary.py` scripts (so a run that passes never executed checkout
 Python to obtain worktree preparation or local-input linking). The commit under
-test carries poisoned copies of the synthetic descriptor, `flake.nix`,
+test carries poisoned copies of the synthetic descriptor,
 `tools/gate_binary.py`, and `tools/local_inputs.py`, so a run that passes
-materialized and ran pinned `origin/main`'s `psiv-gate` from Git ODB alone for
-both `worktree` and `local-inputs link`.
-The stand-in `nix` (`FAKE_NIX`) checks the exact evaluation flags and Git ODB
-URI and materializes a stand-in `psiv-gate` executable behind `--out-link`.
+archived and built pinned `origin/main`'s `psiv-gate` from the Git ODB alone
+for both `worktree` and `local-inputs link`.
+The stand-in `cargo` (`FAKE_CARGO`) checks the exact build flags and isolated
+`--target-dir`, reads the descriptor extracted by `git archive` into the
+temporary source directory, and emits a stand-in `psiv-gate` executable at
+`<target-dir>/release/psiv-gate`.
 The gate is a stand-in too (`FAKE_GATE`): it writes the receipt a spec asks for
 under `build/gate/`, records where it ran, and exits as told. So are the user's
 systemd manager's two commands (`FAKE_SYSTEMD_RUN`, `FAKE_SYSTEMCTL`), which
@@ -42,7 +44,8 @@ IGNORED = """/rust/target
 /build
 """
 
-#: Tagged synthetic ODB spec read only by `FAKE_NIX` via `git --git-dir show`.
+#: Tagged synthetic descriptor extracted from the Git ODB by `git archive` and
+#: read by `FAKE_CARGO` from the temporary source directory.
 MAIN_GATE_SPEC_PATH = "synthetic/main-gate.json"
 TRUSTED_MAIN_SPEC = json.dumps({"tag": "trusted-main-v1", "mode": "worktree"}) + "\n"
 POISONED_CANDIDATE_SPEC = json.dumps({"tag": "poisoned-candidate", "mode": "worktree_fail"}) + "\n"
@@ -52,10 +55,11 @@ POISONED_INPUTS_SPEC = json.dumps({"tag": "poisoned-inputs", "mode": "inputs_fai
 #: of tools that pr_gate must never execute.
 BROKEN_TOOL = "import sys\nsys.exit(9)\n"
 
-#: Stand-in `psiv-gate` script emitted by `FAKE_NIX` into `<store>/bin/psiv-gate`.
-#: Logs its tag, pinned rev, resolved executable path, GC-root liveness, and any
-#: leaked `PSIV_*_BINARY` variables, then performs kept-worktree preparation
-#: (`worktree DIR COMMIT`) or local-input linking (`local-inputs link`).
+#: Stand-in `psiv-gate` script emitted by `FAKE_CARGO` into
+#: `<target-dir>/release/psiv-gate`. Logs its tag, resolved executable path,
+#: binary liveness, and any leaked `PSIV_*_BINARY` variables, then performs
+#: kept-worktree preparation (`worktree DIR COMMIT`) or local-input linking
+#: (`local-inputs link`).
 FAKE_PSIV_GATE_TEMPLATE = """#!{python}
 import json, os, subprocess, sys
 from pathlib import Path
@@ -63,7 +67,7 @@ from pathlib import Path
 TAG = {tag!r}
 REV = {rev!r}
 MODE = {mode!r}
-OUT_LINK = {out_link!r}
+BUILD_DIR = {build_dir!r}
 MARKER = "psiv-gate-worktree"
 
 log_path = os.environ.get("FAKE_WORKTREE_LOG")
@@ -76,8 +80,8 @@ if log_path:
         "exe": os.path.realpath(__file__),
         "argv": sys.argv[1:],
         "cwd": os.getcwd(),
-        "out_link": OUT_LINK,
-        "out_link_exists": os.path.lexists(OUT_LINK),
+        "build_dir": BUILD_DIR,
+        "build_dir_exists": os.path.isdir(BUILD_DIR),
         "leaked_binary_env": leaked,
     }}
     with open(log_path, "a") as handle:
@@ -148,13 +152,27 @@ else:
 sys.exit(0)
 """
 
-#: Stand-in `nix` command validating restricted evaluation flags, absence of
-#: `--offline`, `--out-link`, and exact `git+file://<common>?rev=<sha>&allRefs=1#psiv-gate`
-#: URI, reading only from the target Git ODB revision.
-FAKE_NIX = f"""import json, os, subprocess, sys, time
+#: Thin `git` wrapper that delegates every command to the real `git` binary
+#: and records the commit SHA passed to `git archive` for `FAKE_CARGO`.
+FAKE_GIT = f"""import json, os, sys
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
-from urllib.request import url2pathname
+
+REAL_GIT = {shutil.which("git")!r}
+args = sys.argv[1:]
+log_path = os.environ.get("FAKE_ARCHIVE_LOG")
+if log_path and "archive" in args:
+    idx = args.index("archive")
+    if idx + 1 < len(args):
+        with open(log_path, "a") as handle:
+            handle.write(json.dumps({{"rev": args[-1], "argv": args}}) + "\\n")
+os.execv(REAL_GIT, [REAL_GIT, *args])
+"""
+
+#: Stand-in `cargo` command validating `build --release --locked
+#: --manifest-path rust/Cargo.toml --target-dir <dir> --bin psiv-gate` inside
+#: the isolated directory extracted by `git archive`.
+FAKE_CARGO = f"""import json, os, subprocess, sys, time
+from pathlib import Path
 
 TEMPLATE = {FAKE_PSIV_GATE_TEMPLATE!r}
 SPEC_PATH = {MAIN_GATE_SPEC_PATH!r}
@@ -163,65 +181,48 @@ args = sys.argv[1:]
 leaked = {{k: v for k, v in os.environ.items() if k.startswith("PSIV_") and k.endswith("_BINARY")}}
 
 def die(msg, code=1):
-    print(f"fake nix: {{msg}}", file=sys.stderr, flush=True)
+    print(f"fake cargo: {{msg}}", file=sys.stderr, flush=True)
     sys.exit(code)
 
-if "--offline" in args:
-    die("--offline must not be passed to nix build")
-if "build" not in args:
-    die(f"expected build subcommand in {{args!r}}")
+if args[:3] != ["build", "--release", "--locked"]:
+    die(f"expected build --release --locked in {{args!r}}")
 
-options = []
-out_link = None
-idx = 0
+manifest = None
+target_dir = None
+bin_name = None
+idx = 3
 while idx < len(args):
     token = args[idx]
-    if token == "--option" and idx + 2 < len(args):
-        options.append((args[idx + 1], args[idx + 2]))
-        idx += 3
-        continue
-    if token == "--out-link" and idx + 1 < len(args):
-        out_link = Path(args[idx + 1])
+    if token == "--manifest-path" and idx + 1 < len(args):
+        manifest = args[idx + 1]
         idx += 2
         continue
-    idx += 1
+    if token == "--target-dir" and idx + 1 < len(args):
+        target_dir = Path(args[idx + 1])
+        idx += 2
+        continue
+    if token == "--bin" and idx + 1 < len(args):
+        bin_name = args[idx + 1]
+        idx += 2
+        continue
+    die(f"unexpected argument {{token!r}} in {{args!r}}")
 
-for required in ("--no-write-lock-file", "--no-update-lock-file"):
-    if required not in args:
-        die(f"missing required flag {{required}}")
-for opt in (("allow-import-from-derivation", "false"),
-            ("accept-flake-config", "false"),
-            ("pure-eval", "true")):
-    if opt not in options:
-        die(f"missing required option {{opt!r}} in {{options!r}}")
-if out_link is None:
-    die("missing --out-link")
+if manifest != "rust/Cargo.toml":
+    die(f"unexpected --manifest-path {{manifest!r}}")
+if bin_name != "psiv-gate":
+    die(f"unexpected --bin {{bin_name!r}}")
+if target_dir is None:
+    die("missing --target-dir")
 
-installable = args[-1]
-if not installable.startswith("git+file://"):
-    die(f"unexpected installable {{installable!r}}")
-parsed = urlsplit(installable[4:])
-if parsed.scheme != "file" or parsed.fragment != "psiv-gate":
-    die(f"unexpected flake URI parts {{parsed!r}}")
-query = parse_qs(parsed.query, strict_parsing=True)
-if query.get("allRefs") != ["1"] or len(query.get("rev", [])) != 1:
-    die(f"unexpected flake query {{query!r}}")
-rev = query["rev"][0]
-if not (40 <= len(rev) <= 64 and all(c in "0123456789abcdef" for c in rev)):
-    die(f"invalid rev {{rev!r}}")
-common_dir = Path(url2pathname(parsed.path))
-
-log_path = os.environ.get("FAKE_NIX_LOG")
+src_dir = Path.cwd()
+log_path = os.environ.get("FAKE_CARGO_LOG")
 def record(extra=None):
     if not log_path:
         return
     entry = {{
         "argv": args,
-        "cwd": os.getcwd(),
-        "common_dir": str(common_dir),
-        "rev": rev,
-        "out_link": str(out_link),
-        "installable": installable,
+        "cwd": str(src_dir),
+        "target_dir": str(target_dir),
         "leaked_binary_env": leaked,
     }}
     if extra:
@@ -229,56 +230,58 @@ def record(extra=None):
     with open(log_path, "a") as handle:
         handle.write(json.dumps(entry) + "\\n")
 
-if os.environ.get("FAKE_NIX_HOLD"):
+if os.environ.get("FAKE_CARGO_HOLD"):
     record({{"held": True}})
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
-    if os.environ.get("FAKE_NIX_CHILD"):
-        Path(os.environ["FAKE_NIX_CHILD"]).write_text(str(child.pid))
-    if os.environ.get("FAKE_NIX_PID"):
-        Path(os.environ["FAKE_NIX_PID"]).write_text(str(os.getpid()))
-    hold = Path(os.environ["FAKE_NIX_HOLD"])
+    if os.environ.get("FAKE_CARGO_CHILD"):
+        Path(os.environ["FAKE_CARGO_CHILD"]).write_text(str(child.pid))
+    if os.environ.get("FAKE_CARGO_PID"):
+        Path(os.environ["FAKE_CARGO_PID"]).write_text(str(os.getpid()))
+    hold = Path(os.environ["FAKE_CARGO_HOLD"])
     deadline = time.monotonic() + 60
     while not hold.exists() and time.monotonic() < deadline:
         time.sleep(0.05)
     child.kill()
 
-if os.environ.get("FAKE_NIX_FAIL"):
+if os.environ.get("FAKE_CARGO_FAIL"):
     record({{"failed": True}})
-    die("simulated nix build failure", int(os.environ["FAKE_NIX_FAIL"]))
+    die("simulated cargo build failure", int(os.environ["FAKE_CARGO_FAIL"]))
 
-shown = subprocess.run(["git", "--git-dir", str(common_dir), "show", f"{{rev}}:{{SPEC_PATH}}"],
-                       capture_output=True, text=True, check=False)
-if shown.returncode != 0:
-    record({{"odb_error": shown.stderr.strip()}})
-    die(f"missing {{SPEC_PATH}} at {{rev}} in {{common_dir}}: {{shown.stderr.strip()}}")
-spec = json.loads(shown.stdout)
+spec_file = src_dir / SPEC_PATH
+if not spec_file.is_file():
+    record({{"spec_error": "missing"}})
+    die(f"missing {{SPEC_PATH}} in archived tree {{src_dir}}")
+spec = json.loads(spec_file.read_text())
 tag = spec["tag"]
 mode = spec["mode"]
-record({{"tag": tag, "mode": mode}})
+archive_log = os.environ.get("FAKE_ARCHIVE_LOG")
+rev = ""
+if archive_log and Path(archive_log).exists():
+    lines = [line for line in Path(archive_log).read_text().splitlines() if line.strip()]
+    if lines:
+        rev = json.loads(lines[-1])["rev"]
+record({{"tag": tag, "mode": mode, "rev": rev}})
 
 if mode == "build_fail":
-    die(f"simulated poisoned flake build failure ({{tag}})")
+    die(f"simulated poisoned build failure ({{tag}})")
 
-if os.environ.get("FAKE_NIX_NO_LINK"):
-    sys.exit(0)
-
-store = Path(os.environ["FAKE_NIX_STORE"])
-pkg = store / f"{{rev[:12]}}-{{tag}}"
-bin_dir = pkg / "bin"
-bin_dir.mkdir(parents=True, exist_ok=True)
-bad_bin = os.environ.get("FAKE_NIX_BAD_BIN", "")
-exe = bin_dir / "psiv-gate"
+release_dir = target_dir / "release"
+release_dir.mkdir(parents=True, exist_ok=True)
+exe = release_dir / "psiv-gate"
+bad_bin = os.environ.get("FAKE_CARGO_BAD_BIN", "")
 if bad_bin == "missing":
     if exe.exists():
         exe.unlink()
+elif bad_bin == "symlink":
+    target = release_dir / "real-psiv-gate"
+    target.write_text("#!/bin/sh\\nexit 0\\n")
+    target.chmod(0o755)
+    exe.symlink_to(target)
 else:
     exe.write_text(TEMPLATE.format(
-        python=sys.executable, tag=tag, rev=rev, mode=mode, out_link=str(out_link),
+        python=sys.executable, tag=tag, rev=rev, mode=mode, build_dir=str(target_dir.parent),
     ))
     exe.chmod(0o644 if bad_bin == "nonexec" else 0o755)
-if os.path.lexists(out_link):
-    out_link.unlink()
-out_link.symlink_to(pkg)
 sys.exit(0)
 """
 
@@ -449,7 +452,6 @@ class ScratchRepo(unittest.TestCase):
         shutil.copy(ROOT / "tools" / "pr_gate.py", self.repo / "tools" / "pr_gate.py")
         (self.repo / "tools" / "local_inputs.py").write_text(BROKEN_TOOL)
         (self.repo / "tools" / "gate_binary.py").write_text(BROKEN_TOOL)
-        (self.repo / "flake.nix").write_text("{ description = \"trusted main\"; }\n")
         (self.repo / MAIN_GATE_SPEC_PATH).write_text(TRUSTED_MAIN_SPEC)
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-q", "-m", "main")
@@ -457,7 +459,6 @@ class ScratchRepo(unittest.TestCase):
         git(self.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
         (self.repo / "tools" / "local_inputs.py").write_text(BROKEN_TOOL)
         (self.repo / "tools" / "gate_binary.py").write_text(BROKEN_TOOL)
-        (self.repo / "flake.nix").write_text("throw \"poisoned candidate flake\"\n")
         (self.repo / MAIN_GATE_SPEC_PATH).write_text(POISONED_CANDIDATE_SPEC)
         (self.repo / "change.txt").write_text("the pull request\n")
         git(self.repo, "add", "-A")
@@ -472,14 +473,14 @@ class ScratchRepo(unittest.TestCase):
         self.bin.mkdir()
         for name, source in (("systemd-run", FAKE_SYSTEMD_RUN),
                              ("systemctl", FAKE_SYSTEMCTL),
-                             ("nix", FAKE_NIX)):
+                             ("git", FAKE_GIT),
+                             ("cargo", FAKE_CARGO)):
             (self.bin / name).write_text(f"#!{sys.executable}\n{source}")
             (self.bin / name).chmod(0o755)
         self.systemd_log = self.tmp / "systemd.log"
-        self.nix_log = self.tmp / "nix.log"
+        self.archive_log = self.tmp / "archive.log"
+        self.cargo_log = self.tmp / "cargo.log"
         self.worktree_log = self.tmp / "worktree.log"
-        self.fake_store = self.tmp / "fake-store"
-        self.fake_store.mkdir()
         self.isolated_tmp = self.tmp / "tmp"
         self.isolated_tmp.mkdir()
 
@@ -514,9 +515,9 @@ class ScratchRepo(unittest.TestCase):
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "TMPDIR": str(self.isolated_tmp),
             "FAKE_SYSTEMD_LOG": str(self.systemd_log),
-            "FAKE_NIX_LOG": str(self.nix_log),
+            "FAKE_ARCHIVE_LOG": str(self.archive_log),
+            "FAKE_CARGO_LOG": str(self.cargo_log),
             "FAKE_WORKTREE_LOG": str(self.worktree_log),
-            "FAKE_NIX_STORE": str(self.fake_store),
             **(env or {}),
         }
         with open(source) as stdin:
@@ -548,11 +549,11 @@ class ScratchRepo(unittest.TestCase):
         path = self.repo / "build" / "ran.json"
         return json.loads(path.read_text()) if path.exists() else None
 
-    def nix_calls(self):
-        """Structured invocations recorded by `FAKE_NIX`."""
-        if not self.nix_log.exists():
+    def cargo_calls(self):
+        """Structured invocations recorded by `FAKE_CARGO`."""
+        if not self.cargo_log.exists():
             return []
-        return [json.loads(line) for line in self.nix_log.read_text().splitlines() if line.strip()]
+        return [json.loads(line) for line in self.cargo_log.read_text().splitlines() if line.strip()]
 
     def main_gate_calls(self):
         """All structured invocations recorded by the fake `psiv-gate` binary."""

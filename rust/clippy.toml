@@ -1,7 +1,7 @@
 # Clippy's settings for every crate in the workspace: Clippy looks for this
 # file from each crate's manifest directory upward, so a run from the
 # repository root (`--manifest-path rust/Cargo.toml`) and one from `rust/`
-# (the Nix `rust-clippy` check) both read it.
+# (CI's rust job) both read it.
 
 # Tests on parallel threads and concurrent `cargo test` processes share the
 # system temp directory; `psiv_testkit::scratch_dir` is the one way in, and its

@@ -38,7 +38,7 @@ rust/target/
 /oracle/states
 /oracle/layouts
 /build
-# direnv's cache of the Nix dev shell (flake.nix, .envrc).
+# Local direnv cache, if present.
 /.direnv
 oracle/tmp_*
 oracle/fixtures/battle_animation_art/*.png

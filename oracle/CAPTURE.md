@@ -29,7 +29,7 @@ timing model these observations support, see
 
 ### Scene-load measurements
 
-`nix develop -c python3 -m oracle.scene_loads --out build/scene-loads` measures
+`python3 -m oracle.scene_loads --out build/scene-loads` measures
 the panel loads in certify's tape-46 Eclipse Torch and tape-43 Rykros
 fixtures, plus the Torch's standalone `$1D712C` art load. Add `--scenes 46 43
 38` to include the ending's inline dialogue panels. The output directory must

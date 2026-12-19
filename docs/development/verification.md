@@ -93,9 +93,9 @@ python3 tools/heavy_lock.py run --class build -- cargo test --manifest-path rust
 
 The repository checks need no local inputs. `psiv-check all` (the
 `rust/psiv-check` crate) runs the documentation check — links, anchors, command
-paths, `yaml` blocks, the code paths each source file names, `flake.nix`'s
-`packTests` entries against the Rust functions that exist, the
-[feature map](../FEATURE_MAP.md) with the guides' serial form
+paths, `yaml` blocks, the code paths each source file names,
+`rust/psiv-check/pack-tests.txt` entries against the Rust functions that exist,
+the [feature map](../FEATURE_MAP.md) with the guides' serial form
 (`rust/psiv-check/src/feature_map/`) — the
 [file-size rule](../DEVELOPMENT.md#file-size), and the float guard. With the
 disassembly present the documentation check also reads every `ps4.asm:N`
@@ -177,7 +177,7 @@ no local input, from the tracked tree alone. That is `psiv-check docs`
 (citations, the table comparison and the event census's coverage skipped),
 `psiv-check size`, `psiv-check float`, `cargo fmt --check`, strict Clippy, the
 Rust workspace tests except those that load `runtime-pack` (listed by name in
-`packTests` in `flake.nix`), the gate and lock launcher tests
+`rust/psiv-check/pack-tests.txt`), the gate and lock launcher tests
 (`tests/test_gate*.py` and `tests/test_heavy_lock*.py` run once each), the
 native platform tests, the battle fixture extractor's tests (every
 `tests/test_oracle_battle_fixture*.py`: fake logs and the tracked fixtures), the
@@ -217,9 +217,9 @@ doesn't merge cleanly fails before anything runs; the steward posts the summary
 it gives (each command's exit, time, and test counts) and merges only once it is
 green. It runs in the one worktree the steward keeps for gates, under that
 worktree's lock: pinned main's `psiv-gate worktree` (built from the repository's
-Git object database via `nix build` with restricted flake evaluation into an
-isolated `--out-link` GC root kept alive for the scope, ignoring inherited
-`PSIV_*_BINARY` overrides) moves it to that commit with
+Git object database via `git archive` and `cargo build --release --locked`
+into an isolated temporary directory kept alive for the scope, ignoring
+inherited `PSIV_*_BINARY` overrides) moves it to that commit with
 every untracked and ignored file gone but `rust/target`, so the gate's Rust
 build usually starts warm. This is a cache for reviewed heads on one trusted
 machine. The helper discards it if it exceeds the size limit, contains a link
@@ -237,10 +237,10 @@ partial gate is recorded as a failure: green takes the full tier, on a clean
 tree, with every command exiting 0 and no input missing.
 
 To build just the gate executable from a trusted checkout, use
-`nix build --no-link --print-out-paths .#psiv-gate`. The output contains
-`bin/psiv-gate`, the same executable used by the gate, platform and
-certification test sandboxes. The development shell leaves
-`PSIV_GATE_BINARY` unset so local changes still reach the gate.
+`cargo build --release --locked --manifest-path rust/Cargo.toml --bin psiv-gate`.
+The output is `rust/target/release/psiv-gate`, the same executable used by the
+gate, platform and certification test sandboxes. Leave `PSIV_GATE_BINARY` unset
+during local development so local changes still reach the gate.
 
 On Linux, `python3 tools/gate.py` replaces itself with `psiv-gate gate`
 and forwards its arguments. The runner reads the plan from its compiled
@@ -249,9 +249,9 @@ checkout without Rust installed, use `--list` or `--fast --list`. With no
 configured runner, the launcher reads that same file directly and handles
 help and argument errors before invoking Cargo.
 
-For a run, `tools/gate_binary.py` uses the packaged `PSIV_GATE_BINARY` in
-Nix tests. Otherwise it asks Cargo to check or build just `psiv-gate` with
-`--locked -j1` in the worktree's `rust/target/psiv-gate`, independent of
+For a run, `tools/gate_binary.py` uses an explicit `PSIV_GATE_BINARY` override
+when set (as in CI). Otherwise it asks Cargo to check or build just `psiv-gate`
+with `--locked -j1` in the worktree's `rust/target/psiv-gate`, independent of
 the caller's target directory. An unavailable Cargo or a failed build
 with a missing compiler exits 126. A stopped bootstrap reaps detached
 compiler processes. The launcher blocks stop signals across exec until
@@ -362,7 +362,7 @@ paths.
 
 Bevy is the default certified presentation backend. On Linux with the
 [Bevy development host](../DEVELOPMENT.md#bevy-development-host) dependencies
-from `nix develop`, `tools/certify.py` builds `psiv-bevy-capture` and runs the
+installed, `tools/certify.py` builds `psiv-bevy-capture` and runs the
 whole 62-pair plan itself; for a direct verifier run with prebuilt binaries:
 
 ```bash
@@ -491,8 +491,7 @@ and is reported as one.
 
 ## Float source guard
 
-`psiv-check float` (run by `psiv-check all` in the gate and by the flake's
-`float` check) rejects float types and literals throughout `psiv-core`,
+`psiv-check float` (run by `psiv-check all` in the gate and by CI) rejects float types and literals throughout `psiv-core`,
 `psiv-data`, and `psiv-runtime`, including test bodies and Rustdoc examples
 that Clippy does not lint. Documentation comments and literal doc attributes
 use the same Rust token boundaries as code. CommonMark fenced and indented
