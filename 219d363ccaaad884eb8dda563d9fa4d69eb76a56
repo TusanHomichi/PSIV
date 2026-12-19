@@ -1,0 +1,79 @@
+{
+  "conary": "note v1",
+  "change": "2t74gvzbtw6cqfsnjm7vnf7bh2",
+  "repo": {
+    "owner": "TusanHomichi",
+    "name": "PSIV"
+  },
+  "pr": 1108,
+  "url": "https://github.com/TusanHomichi/PSIV/pull/1108",
+  "summary": "ci: adopt conary reusable attestation workflow",
+  "task": null,
+  "author": {
+    "kind": "person",
+    "login": "TusanHomichi",
+    "id": 41281403,
+    "session": null
+  },
+  "landing": {
+    "revision": "abf38c55dbc46da56183167cc13808ea3890a40ca8e7cae64d78ad7ddb11eba2",
+    "before": "479020f76ade93f215102e981fc1acf021988ad2",
+    "after": "219d363ccaaad884eb8dda563d9fa4d69eb76a56",
+    "by": {
+      "kind": "merge",
+      "login": "TusanHomichi",
+      "id": 41281403
+    },
+    "at": 1797709145000
+  },
+  "evidence": [
+    {
+      "kind": "ci",
+      "check": "changes",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50529182096/job/155911557101"
+    },
+    {
+      "kind": "ci",
+      "check": "house",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50529181548/job/155911555962"
+    },
+    {
+      "kind": "ci",
+      "check": "house/title (#1108)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50529181548"
+    },
+    {
+      "kind": "ci",
+      "check": "house/file-size (#1108)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50529181548"
+    },
+    {
+      "kind": "ci",
+      "check": "house/branch (#1108)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50529181548"
+    },
+    {
+      "kind": "ci",
+      "check": "house/mention (#1108)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50529181548"
+    },
+    {
+      "kind": "ci",
+      "check": "rust",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50529182096/job/155911628378"
+    },
+    {
+      "kind": "ci",
+      "check": "bevy",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50529182096/job/155911628373"
+    }
+  ]
+}
