@@ -170,7 +170,7 @@ fn build_command_refuses_incompatible_class_forged_markers_self_hold_and_bad_con
     // 6. Invalid lock configuration refuses with exact config error before spawning.
     for (env_key, env_val, expected_needle) in [
         ("PSIV_LOCK_UNITS", "4", "PSIV_LOCK_UNITS='4'"),
-        ("PSIV_GODOT_SLOTS", "0", "PSIV_GODOT_SLOTS='0'"),
+        ("PSIV_CAPTURE_SLOTS", "0", "PSIV_CAPTURE_SLOTS='0'"),
     ] {
         let opts = BuildOptions {
             heavy_lock_env: Some(Some(lock_os.clone())),

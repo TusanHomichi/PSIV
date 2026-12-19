@@ -104,13 +104,16 @@ pub(super) fn expect_waiting(admission: Admission) -> (Waiter, QueuePosition) {
 }
 
 #[test]
-fn config_parsing_godot_slots_and_lock_units_validation() {
-    assert_eq!(parse_godot_slots(None).unwrap(), DEFAULT_GODOT_SLOTS);
-    assert_eq!(parse_godot_slots(Some("")).unwrap(), DEFAULT_GODOT_SLOTS);
-    assert_eq!(parse_godot_slots(Some("4")).unwrap(), 4);
-    assert!(parse_godot_slots(Some("0")).is_err());
-    assert!(parse_godot_slots(Some("-2")).is_err());
-    assert!(parse_godot_slots(Some("abc")).is_err());
+fn config_parsing_capture_slots_and_lock_units_validation() {
+    assert_eq!(parse_capture_slots(None).unwrap(), DEFAULT_CAPTURE_SLOTS);
+    assert_eq!(
+        parse_capture_slots(Some("")).unwrap(),
+        DEFAULT_CAPTURE_SLOTS
+    );
+    assert_eq!(parse_capture_slots(Some("4")).unwrap(), 4);
+    assert!(parse_capture_slots(Some("0")).is_err());
+    assert!(parse_capture_slots(Some("-2")).is_err());
+    assert!(parse_capture_slots(Some("abc")).is_err());
 
     assert_eq!(parse_lock_units(None).unwrap(), None);
     assert_eq!(parse_lock_units(Some("")).unwrap(), None);
@@ -125,12 +128,13 @@ fn config_parsing_godot_slots_and_lock_units_validation() {
         assert_eq!(LockClass::from_str(class.as_str()).unwrap(), class);
     }
     assert!(LockClass::from_str("unknown").is_err());
+    assert!(LockClass::from_str("godot").is_err());
 
     // Validated Need enforces slot bounds and budget fit.
-    assert!(Need::validated(LockClass::Godot, 0, 3, Some(16)).is_err());
-    assert!(Need::validated(LockClass::Godot, 4, 3, Some(16)).is_err());
-    assert!(Need::validated(LockClass::Godot, 13, 13, Some(12)).is_err());
-    let valid = Need::validated(LockClass::Godot, 2, 3, Some(16)).unwrap();
+    assert!(Need::validated(LockClass::Capture, 0, 3, Some(16)).is_err());
+    assert!(Need::validated(LockClass::Capture, 4, 3, Some(16)).is_err());
+    assert!(Need::validated(LockClass::Capture, 13, 13, Some(12)).is_err());
+    let valid = Need::validated(LockClass::Capture, 2, 3, Some(16)).unwrap();
     assert_eq!(valid.slots, 2);
     assert_eq!(valid.units, 2);
     assert_eq!(valid.granted_slots(), 2);
@@ -157,7 +161,7 @@ fn class_units_match_sizing_formula() {
     assert_eq!(ceiling_units(1_256), 3);
     assert_eq!(LockClass::Python.units_per_holder(), Some(3));
     assert_eq!(ceiling_units(418), 1);
-    assert_eq!(LockClass::Godot.units_per_holder(), Some(1));
+    assert_eq!(LockClass::Capture.units_per_holder(), Some(1));
     assert_eq!(ceiling_units(129), 1);
     assert_eq!(LockClass::Pack.units_per_holder(), Some(1));
     assert_eq!(LockClass::Exclusive.units_per_holder(), None);
@@ -651,7 +655,7 @@ fn retry_with_head_lock_handles_busy_displaced_owned_and_mismatch() {
     assert!(queue_names(&fx.lock).is_empty());
 
     // Mismatch while holding head lock drops `main` and leaves queue.
-    let bad_godot = Need::of(LockClass::Godot, 1, 3, Some(20));
+    let bad_capture = Need::of(LockClass::Capture, 1, 3, Some(20));
     ext_grant.release();
     let excl = expect_owned(
         try_own_or_wait(
@@ -665,14 +669,14 @@ fn retry_with_head_lock_handles_busy_displaced_owned_and_mismatch() {
     let (bad_waiter, _) = expect_waiting(
         try_own_or_wait(
             &fx.lock,
-            bad_godot,
+            bad_capture,
             QueueRank::Normal,
             HolderObservation::default(),
         )
         .unwrap(),
     );
     excl.release();
-    // Hold 1 unit under budget 16 so bad_godot (budget 20) hits CapMismatch.
+    // Hold 1 unit under budget 16 so bad_capture (budget 20) hits CapMismatch.
     let foreign = take_files(
         &fx.lock,
         ResourceKind::BudgetUnit,
@@ -700,10 +704,10 @@ fn retry_with_head_lock_handles_busy_displaced_owned_and_mismatch() {
 fn on_disk_flock_fdinfo_and_filename_compatibility() {
     let fx = LockFixture::new("adm-ondisk");
     let budget = Some(16);
-    let godot = expect_owned(
+    let capture = expect_owned(
         try_own_or_wait(
             &fx.lock,
-            Need::of(LockClass::Godot, 1, 3, budget),
+            Need::of(LockClass::Capture, 1, 3, budget),
             QueueRank::Normal,
             HolderObservation::default(),
         )
@@ -712,7 +716,7 @@ fn on_disk_flock_fdinfo_and_filename_compatibility() {
     // Verify kernel lock lines in /proc/self/fdinfo/<fd> match flock(2) READ/WRITE.
     let main_info = fs::read_to_string(format!(
         "/proc/self/fdinfo/{}",
-        godot.main_file().as_raw_fd()
+        capture.main_file().as_raw_fd()
     ))
     .unwrap();
     assert!(
@@ -721,7 +725,7 @@ fn on_disk_flock_fdinfo_and_filename_compatibility() {
         }),
         "expected shared flock in fdinfo, got:\n{main_info}"
     );
-    let slot_fd = godot.resources().slots()[0].as_raw_fd();
+    let slot_fd = capture.resources().slots()[0].as_raw_fd();
     let slot_info = fs::read_to_string(format!("/proc/self/fdinfo/{slot_fd}")).unwrap();
     assert!(
         slot_info.lines().any(|line| {
@@ -730,10 +734,10 @@ fn on_disk_flock_fdinfo_and_filename_compatibility() {
         "expected exclusive flock on slot in fdinfo, got:\n{slot_info}"
     );
     // Verify exact slot and unit file payloads and headers.
-    let slot_path = numbered_path(&fx.lock, GODOT_FILE_KIND, 0);
+    let slot_path = numbered_path(&fx.lock, CAPTURE_FILE_KIND, 0);
     let unit_path = numbered_path(&fx.lock, UNIT_FILE_KIND, 0);
     assert_eq!(fs::read_to_string(&slot_path).unwrap(), "3");
-    assert_eq!(fs::read_to_string(&unit_path).unwrap(), "16 godot");
+    assert_eq!(fs::read_to_string(&unit_path).unwrap(), "16 capture");
     assert_eq!(
         read_recorded(&slot_path).unwrap(),
         RecordedFile::Slot { cap: 3 }
@@ -742,7 +746,7 @@ fn on_disk_flock_fdinfo_and_filename_compatibility() {
         read_recorded(&unit_path).unwrap(),
         RecordedFile::Unit {
             cap: 16,
-            class: LockClass::Godot
+            class: LockClass::Capture
         }
     );
     // Queue entry uses `<rank>-<seq:012>-<pid>-<class>`.
@@ -759,7 +763,7 @@ fn on_disk_flock_fdinfo_and_filename_compatibility() {
     assert_eq!(waiter.entry().name, expected);
     assert_eq!(QueueEntryInfo::parse(&expected).unwrap(), *waiter.entry());
     waiter.release().unwrap();
-    godot.release();
+    capture.release();
 }
 
 #[test]
@@ -774,7 +778,7 @@ fn concurrent_threads_respect_budget_exclusivity_and_clean_queue() {
     let specs = [
         (LockClass::Build, QueueRank::Normal),
         (LockClass::Build, QueueRank::Normal),
-        (LockClass::Godot, QueueRank::Normal),
+        (LockClass::Capture, QueueRank::Normal),
         (LockClass::Python, QueueRank::Priority),
         (LockClass::Exclusive, QueueRank::Gate),
         (LockClass::Pack, QueueRank::Normal),
@@ -841,7 +845,7 @@ fn concurrent_threads_respect_budget_exclusivity_and_clean_queue() {
     assert!(queue_names(&fx.lock).is_empty());
     assert!(is_lock_free_exclusive(&fx.lock));
     assert!(held_numbered_files(&fx.lock, UNIT_FILE_KIND).is_empty());
-    assert!(held_numbered_files(&fx.lock, GODOT_FILE_KIND).is_empty());
+    assert!(held_numbered_files(&fx.lock, CAPTURE_FILE_KIND).is_empty());
 }
 
 /// Helper used by `budget::killed_holder_units_return` when re-exec'd as a child

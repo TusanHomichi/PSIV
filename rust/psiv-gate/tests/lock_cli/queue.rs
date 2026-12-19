@@ -149,18 +149,18 @@ fn priority_waiter_yields_to_live_rank_zero_gate_entry() {
 }
 
 #[test]
-fn godot_arrival_queues_behind_waiting_exclusive_run() {
+fn capture_arrival_queues_behind_waiting_exclusive_run() {
     let fx = LockFixture::new("lock-queue-no-starve");
-    let mut godot = fx.spawn_holder("godot", &[], &[]);
+    let mut capture = fx.spawn_holder("capture", &[], &[]);
     let (exclusive, _) = fx.spawn_waiter("exclusive", "exclusive", &[], &[]);
-    // Must queue behind `exclusive` rather than sharing immediately with `godot`.
-    let (later, later_line) = fx.spawn_waiter("later", "godot", &[], &[]);
+    // Must queue behind `exclusive` rather than sharing immediately with `capture`.
+    let (later, later_line) = fx.spawn_waiter("later", "capture", &[], &[]);
     assert!(
         later_line.contains("1 waiter(s) ahead"),
-        "godot arrival should queue behind waiting exclusive run: {later_line:?}"
+        "capture arrival should queue behind waiting exclusive run: {later_line:?}"
     );
 
-    godot.release_ok(TIMEOUT);
+    capture.release_ok(TIMEOUT);
     assert_eq!(
         fx.finish(&mut [exclusive, later]),
         vec!["exclusive", "later"]

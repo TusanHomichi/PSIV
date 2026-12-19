@@ -1,7 +1,7 @@
 //! Verify nested admission against ancestor descriptors, class records and budgets.
 
 use super::*;
-use crate::admission::{CLASS_FILE_KIND, GODOT_FILE_KIND, UNIT_FILE_KIND, numbered_path};
+use crate::admission::{CAPTURE_FILE_KIND, CLASS_FILE_KIND, UNIT_FILE_KIND, numbered_path};
 use crate::flock::DeviceId;
 use psiv_testkit::scratch_dir;
 use std::os::unix::ffi::OsStrExt;
@@ -86,7 +86,7 @@ fn env_overrides(pairs: &[(&str, Option<&str>)]) -> Vec<(OsString, Option<OsStri
         (OsString::from(HELD), None),
         (OsString::from(CLASS), None),
         (OsString::from(SLOTS), None),
-        (OsString::from(GODOT_SLOTS_ENV), None),
+        (OsString::from(CAPTURE_SLOTS_ENV), None),
         (OsString::from(UNITS_ENV), None),
         (OsString::from(PRIORITY), None),
         (OsString::from(RUNNER_WAIT_ENV), None),
@@ -253,7 +253,7 @@ fn nested_ancestor_class_and_budget_enforced_against_forgeries_and_siblings() {
     let proc_env = ProcEnv::synthetic(&proc_root, 300);
     let lock_str = lock.to_str().unwrap();
 
-    // Create numbered unit, class, godot, and non-canonical files.
+    // Create numbered unit, class, capture, and non-canonical files.
     let mut build_units = Vec::new();
     for idx in 0..7usize {
         let p = numbered_path(&lock, UNIT_FILE_KIND, idx);
@@ -282,21 +282,21 @@ fn nested_ancestor_class_and_budget_enforced_against_forgeries_and_siblings() {
     fs::write(&build_class, "none build").unwrap();
     let build_class_di = real_dev_ino(&build_class);
 
-    let godot_class = numbered_path(&lock, CLASS_FILE_KIND, 1);
-    fs::write(&godot_class, "none godot").unwrap();
-    let godot_class_di = real_dev_ino(&godot_class);
+    let capture_class = numbered_path(&lock, CLASS_FILE_KIND, 1);
+    fs::write(&capture_class, "none capture").unwrap();
+    let capture_class_di = real_dev_ino(&capture_class);
 
-    let mut godot_slots = Vec::new();
+    let mut capture_slots = Vec::new();
     for idx in 0..2usize {
-        let p = numbered_path(&lock, GODOT_FILE_KIND, idx);
+        let p = numbered_path(&lock, CAPTURE_FILE_KIND, idx);
         fs::write(&p, "3").unwrap();
-        godot_slots.push(real_dev_ino(&p));
+        capture_slots.push(real_dev_ino(&p));
     }
-    let mut godot_units = Vec::new();
+    let mut capture_units = Vec::new();
     for idx in 10..12usize {
         let p = numbered_path(&lock, UNIT_FILE_KIND, idx);
         // Reuse 10..11 later after mismatched_units checks.
-        godot_units.push(p);
+        capture_units.push(p);
     }
 
     let build_req = Request {
@@ -490,120 +490,120 @@ fn nested_ancestor_class_and_budget_enforced_against_forgeries_and_siblings() {
     ));
     assert!(msg.contains("without an exclusive ancestor lock"), "{msg}");
 
-    // 9. Godot slot count, cap, and budget enforcement.
+    // 9. Capture slot count, cap, and budget enforcement.
     clear_fdinfo(&proc_root, 100);
-    let mut godot_unit_di = Vec::new();
-    for p in &godot_units {
-        fs::write(p, "12 godot").unwrap();
-        godot_unit_di.push(real_dev_ino(p));
+    let mut capture_unit_di = Vec::new();
+    for p in &capture_units {
+        fs::write(p, "12 capture").unwrap();
+        capture_unit_di.push(real_dev_ino(p));
     }
-    let mut parent_godot = vec![(false, "200", dev, main_ino)];
-    parent_godot.extend(godot_slots.iter().map(|&(d, i)| (true, "200", d, i)));
-    parent_godot.extend(godot_unit_di.iter().map(|&(d, i)| (true, "200", d, i)));
-    set_fdinfo_locks(&proc_root, 200, &parent_godot);
-    let godot_req = Request {
-        class: "godot",
+    let mut parent_capture = vec![(false, "200", dev, main_ino)];
+    parent_capture.extend(capture_slots.iter().map(|&(d, i)| (true, "200", d, i)));
+    parent_capture.extend(capture_unit_di.iter().map(|&(d, i)| (true, "200", d, i)));
+    set_fdinfo_locks(&proc_root, 200, &parent_capture);
+    let capture_req = Request {
+        class: "capture",
         priority: false,
         slots: 1,
     };
-    let godot_ok_env = env_overrides(&[
+    let capture_ok_env = env_overrides(&[
         (HELD, Some(lock_str)),
-        (CLASS, Some("godot")),
+        (CLASS, Some("capture")),
         (SLOTS, Some("2")),
-        (GODOT_SLOTS_ENV, Some("3")),
+        (CAPTURE_SLOTS_ENV, Some("3")),
         (UNITS_ENV, Some("12")),
     ]);
-    let ok_godot = Reservation::obtain_with_proc_env(
+    let ok_capture = Reservation::obtain_with_proc_env(
         &lock,
-        godot_req,
+        capture_req,
         Client::LocalBuild,
-        &EnvView::new(&godot_ok_env),
+        &EnvView::new(&capture_ok_env),
         &proc_env,
         Box::new(|| false),
     )
     .unwrap();
-    assert_eq!(ok_godot.slots(), 2);
+    assert_eq!(ok_capture.slots(), 2);
 
     // Forged higher slot count (3 > held 2) -> REFUSED.
-    let godot_forged_slots = env_overrides(&[
+    let capture_forged_slots = env_overrides(&[
         (HELD, Some(lock_str)),
-        (CLASS, Some("godot")),
+        (CLASS, Some("capture")),
         (SLOTS, Some("3")),
-        (GODOT_SLOTS_ENV, Some("3")),
+        (CAPTURE_SLOTS_ENV, Some("3")),
         (UNITS_ENV, Some("12")),
     ]);
     let _ = expect_refused(Reservation::obtain_with_proc_env(
         &lock,
-        godot_req,
+        capture_req,
         Client::LocalBuild,
-        &EnvView::new(&godot_forged_slots),
+        &EnvView::new(&capture_forged_slots),
         &proc_env,
         Box::new(|| false),
     ));
 
-    // Mismatched PSIV_GODOT_SLOTS (4 vs recorded 3) -> REFUSED.
-    let godot_bad_cap = env_overrides(&[
+    // Mismatched PSIV_CAPTURE_SLOTS (4 vs recorded 3) -> REFUSED.
+    let capture_bad_cap = env_overrides(&[
         (HELD, Some(lock_str)),
-        (CLASS, Some("godot")),
+        (CLASS, Some("capture")),
         (SLOTS, Some("2")),
-        (GODOT_SLOTS_ENV, Some("4")),
+        (CAPTURE_SLOTS_ENV, Some("4")),
         (UNITS_ENV, Some("12")),
     ]);
     let _ = expect_refused(Reservation::obtain_with_proc_env(
         &lock,
-        godot_req,
+        capture_req,
         Client::LocalBuild,
-        &EnvView::new(&godot_bad_cap),
+        &EnvView::new(&capture_bad_cap),
         &proc_env,
         Box::new(|| false),
     ));
 
-    // Unbudgeted godot (.class1 + 2 .godot slots) succeeds without budget, refuses with budget.
-    let mut parent_godot_nobudget = vec![(false, "200", dev, main_ino)];
-    parent_godot_nobudget.extend(godot_slots.iter().map(|&(d, i)| (true, "200", d, i)));
-    parent_godot_nobudget.push((true, "200", godot_class_di.0, godot_class_di.1));
-    set_fdinfo_locks(&proc_root, 200, &parent_godot_nobudget);
-    let godot_nobudget_env = env_overrides(&[
+    // Unbudgeted capture (.class1 + 2 .capture slots) succeeds without budget, refuses with budget.
+    let mut parent_capture_nobudget = vec![(false, "200", dev, main_ino)];
+    parent_capture_nobudget.extend(capture_slots.iter().map(|&(d, i)| (true, "200", d, i)));
+    parent_capture_nobudget.push((true, "200", capture_class_di.0, capture_class_di.1));
+    set_fdinfo_locks(&proc_root, 200, &parent_capture_nobudget);
+    let capture_nobudget_env = env_overrides(&[
         (HELD, Some(lock_str)),
-        (CLASS, Some("godot")),
+        (CLASS, Some("capture")),
         (SLOTS, Some("2")),
-        (GODOT_SLOTS_ENV, Some("3")),
+        (CAPTURE_SLOTS_ENV, Some("3")),
     ]);
     Reservation::obtain_with_proc_env(
         &lock,
-        godot_req,
+        capture_req,
         Client::LocalBuild,
-        &EnvView::new(&godot_nobudget_env),
+        &EnvView::new(&capture_nobudget_env),
         &proc_env,
         Box::new(|| false),
     )
     .unwrap();
     let _ = expect_refused(Reservation::obtain_with_proc_env(
         &lock,
-        godot_req,
+        capture_req,
         Client::LocalBuild,
-        &EnvView::new(&godot_ok_env),
+        &EnvView::new(&capture_ok_env),
         &proc_env,
         Box::new(|| false),
     ));
 
-    // Impossible SLOTS (> PSIV_GODOT_SLOTS) refuses even under exclusive ancestor.
+    // Impossible SLOTS (> PSIV_CAPTURE_SLOTS) refuses even under exclusive ancestor.
     set_fdinfo_locks(&proc_root, 200, &[(true, "200", dev, main_ino)]);
-    let godot_over_cap = env_overrides(&[
+    let capture_over_cap = env_overrides(&[
         (HELD, Some(lock_str)),
-        (CLASS, Some("godot")),
+        (CLASS, Some("capture")),
         (SLOTS, Some("5")),
-        (GODOT_SLOTS_ENV, Some("3")),
+        (CAPTURE_SLOTS_ENV, Some("3")),
     ]);
     let msg = expect_refused(Reservation::obtain_with_proc_env(
         &lock,
-        godot_req,
+        capture_req,
         Client::LocalBuild,
-        &EnvView::new(&godot_over_cap),
+        &EnvView::new(&capture_over_cap),
         &proc_env,
         Box::new(|| false),
     ));
-    assert!(msg.contains("PSIV_GODOT_SLOTS allows 1 to 3"), "{msg}");
+    assert!(msg.contains("PSIV_CAPTURE_SLOTS allows 1 to 3"), "{msg}");
 }
 
 #[test]

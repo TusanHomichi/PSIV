@@ -27,16 +27,23 @@ pub const HELD_ENV: &str = "PSIV_HEAVY_LOCK_HELD";
 pub const HELD_CLASS_ENV: &str = "PSIV_HEAVY_LOCK_CLASS";
 pub const HELD_SLOTS_ENV: &str = "PSIV_HEAVY_LOCK_SLOTS";
 pub const PRIORITY_ENV: &str = "PSIV_LOCK_PRIORITY";
-pub const GODOT_SLOTS_ENV: &str = "PSIV_GODOT_SLOTS";
+pub const CAPTURE_SLOTS_ENV: &str = "PSIV_CAPTURE_SLOTS";
 pub const UNITS_ENV: &str = "PSIV_LOCK_UNITS";
 pub const RUNNER_WAIT_ENV: &str = "PROJ_WAIT_DIR";
 
-pub const LOCK_CLASSES: [&str; 6] = ["exclusive", "godot", "build", "extension", "python", "pack"];
-pub const SHARED_CLASSES: [&str; 5] = ["build", "extension", "godot", "python", "pack"];
+pub const LOCK_CLASSES: [&str; 6] = [
+    "exclusive",
+    "capture",
+    "build",
+    "extension",
+    "python",
+    "pack",
+];
+pub const SHARED_CLASSES: [&str; 5] = ["build", "extension", "capture", "python", "pack"];
 
 pub const BUILD_UNITS: usize = 7;
 pub const EXTENSION_UNITS: usize = 12;
-pub const GODOT_UNITS: usize = 1;
+pub const CAPTURE_UNITS: usize = 1;
 pub const PYTHON_UNITS: usize = 3;
 pub const PACK_UNITS: usize = 1;
 pub const HOST_BUDGET: &str = "16";
@@ -47,7 +54,7 @@ const LOCK_ENV_KEYS: [&str; 8] = [
     HELD_CLASS_ENV,
     HELD_SLOTS_ENV,
     PRIORITY_ENV,
-    GODOT_SLOTS_ENV,
+    CAPTURE_SLOTS_ENV,
     UNITS_ENV,
     RUNNER_WAIT_ENV,
 ];

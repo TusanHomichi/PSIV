@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::admission::{
-    CLASS_FILE_KIND, GODOT_FILE_KIND, QueueRank, ResourceKind, UNIT_FILE_KIND, mutex_path,
+    CAPTURE_FILE_KIND, CLASS_FILE_KIND, QueueRank, ResourceKind, UNIT_FILE_KIND, mutex_path,
     numbered_path, queue_dir, take_files,
 };
 use crate::flock::{DeviceId, LockMode, LockSource, parse_lock_lines};

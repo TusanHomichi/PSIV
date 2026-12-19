@@ -190,7 +190,7 @@ impl BevyTapeFixture {
             .env("GIT_CONFIG_GLOBAL", self.checkout.home.join("gitconfig"))
             .env("GIT_CEILING_DIRECTORIES", &self.checkout.dir)
             .env("PSIV_HEAVY_LOCK", &self.lock_file)
-            .env("PSIV_GODOT_SLOTS", "1")
+            .env("PSIV_CAPTURE_SLOTS", "1")
             .args(["tape", "--backend", "bevy", "--root"])
             .arg(&self.checkout.source);
         cmd

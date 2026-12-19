@@ -276,7 +276,7 @@ if test "$1" = -c; then
 fi
 if test "$1" = tools/certify.py; then
     echo certify >> order
-    test "$PSIV_GODOT_SLOTS" = 4
+    test "$PSIV_CAPTURE_SLOTS" = 4
     exit
 fi
 echo suite >> order
@@ -322,7 +322,7 @@ pub fn scrub_gate_env(cmd: &mut Command) {
         .env_remove("PSIV_HEAVY_LOCK_CLASS")
         .env_remove("PSIV_HEAVY_LOCK_SLOTS")
         .env_remove("PSIV_LOCK_PRIORITY")
-        .env_remove("PSIV_GODOT_SLOTS")
+        .env_remove("PSIV_CAPTURE_SLOTS")
         .env_remove("PSIV_LOCK_UNITS")
         .env_remove("PSIV_GATE_RECEIPT")
         .env_remove("PSIV_GATE_BINARY")

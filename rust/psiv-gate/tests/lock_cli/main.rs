@@ -1,6 +1,6 @@
 //! Black-box Linux integration tests for the `psiv-gate lock` CLI.
 //!
-//! Covers CLI contracts, queue ordering, Godot slot caps (`run --slots N`),
+//! Covers CLI contracts, queue ordering, Capture slot caps (`run --slots N`),
 //! memory budgets, worktree path resolution, raw-ancestor checks, and
 //! `PROJ_WAIT_DIR` wait notices. Unit and injectable tests for admission,
 //! reporting, metadata, and holder discovery live in their library modules.

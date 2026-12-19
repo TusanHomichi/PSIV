@@ -406,9 +406,9 @@ fn live_held_locks_fdinfo_siblings_page_race_recovery_and_read_policies() {
     let lock = base.join("continuation-heavy.lock");
     let unit0 = base.join("continuation-heavy.lock.unit0");
     let unit1 = base.join("continuation-heavy.lock.unit1");
-    let godot0 = base.join("continuation-heavy.lock.godot0");
+    let capture0 = base.join("continuation-heavy.lock.capture0");
 
-    let extra = env::join_paths([&unit0, &unit1, &godot0]).unwrap();
+    let extra = env::join_paths([&unit0, &unit1, &capture0]).unwrap();
     let mut holder = ChildGuard::new(
         helper_cmd("hold_until_eof")
             .env(LOCK_ENV, &lock)
@@ -425,7 +425,7 @@ fn live_held_locks_fdinfo_siblings_page_race_recovery_and_read_policies() {
     let lock_ino = fs::metadata(&lock).unwrap().ino();
     let u0_ino = fs::metadata(&unit0).unwrap().ino();
     let u1_ino = fs::metadata(&unit1).unwrap().ino();
-    let g0_ino = fs::metadata(&godot0).unwrap().ino();
+    let g0_ino = fs::metadata(&capture0).unwrap().ino();
 
     // Never policy sees lock + all sibling files through fdinfo alone.
     let never = held_locks(&lock, ProcLocksRead::Never).unwrap();

@@ -321,7 +321,7 @@ must account for each requested memory sample through the stop frame and
 produce decodable 1280×800 PNGs for requested captures. An interrupted
 receipt leaves unmeasured hashes null and cannot pass.
 
-The verifier takes one godot-class slot of the repository's heavy-run lock
+The verifier takes one capture-class slot of the repository's heavy-run lock
 itself, so it needs no wrapper; a raw `flock(1)` around it makes it exit 2
 ([heavy-run lock](../DEVELOPMENT.md#heavy-run-lock)).
 
@@ -362,7 +362,7 @@ presentation evidence, not proof of input or persistent state.
 `psiv-native-verify route` on the Bevy host (`psiv-bevy-tape`). The launcher
 resolves a current verifier before admission and uses its own checkout for
 default tools and pack paths. Relative arguments still resolve from the
-caller's working directory. The verifier reserves one `godot` heavy-lock slot,
+caller's working directory. The verifier reserves one `capture` heavy-lock slot,
 replays a completed tape once from New Game and checks every chapter save at
 the frame its chapter ended on. See [replay a campaign with Bevy](#replay-a-campaign-with-bevy).
 
@@ -387,7 +387,7 @@ CARGO_BUILD_JOBS=2 python3 tools/heavy_lock.py run --class build -- \
   cargo build --release --manifest-path bevy/Cargo.toml --bin psiv-bevy-capture
 rust/target/release/psiv-campaign run rust/psiv-campaign/routes/main.json \
   --save-dir build/r2-route --tape build/r2-route/run.tape --report build/r2-route/report.json
-# Each verifier takes its own godot-class slot of the heavy-run lock.
+# Each verifier takes its own capture-class slot of the heavy-run lock.
 python3 tools/verify_native_route.py --run-dir build/r2-route --out build/r2-native \
   --bevy-host bevy/target/release/psiv-bevy-capture
 python3 tools/verify_native_route.py \
@@ -459,7 +459,7 @@ python3 tools/verify_native_route.py --backend bevy --bevy-host "$host" \
   --campaign-bin "$PWD/rust/target/debug/psiv-campaign"
 ```
 
-Each command reserves one `godot` slot for its entire run. Give each a
+Each command reserves one `capture` slot for its entire run. Give each a
 fresh `--out`. The continuous replay checks each checkpoint file against
 the corresponding chapter save. If a complete route includes
 `route/slot_1.sram`, it also requires a camp SAVE acknowledgement and

@@ -118,7 +118,7 @@ where
     };
     writeln!(
         out,
-        "heavy lock {} (godot slots: {}; budget: {shown})",
+        "heavy lock {} (capture slots: {}; budget: {shown})",
         request.path.display(),
         request.cap
     )?;

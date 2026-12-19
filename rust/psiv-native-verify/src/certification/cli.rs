@@ -17,7 +17,7 @@ Options:
   --backend BACKEND         capture backend: bevy (default)
   --bevy-host PATH          prebuilt headless Bevy capture host executable (or PSIV_BEVY_HOST)
   --no-build                skip building psiv-bevy-capture
-  --jobs N                  capture workers, one godot slot each (default: min(3, godot slot cap))
+  --jobs N                  capture workers, one capture slot each (default: min(3, capture slot cap))
   --only NAME [NAME ...]    run only these pairs (repeatable)
   --list                    print the certified pairs and exit
   --progress[=MODE]         progress output: plain (default), verbose (--progress), or quiet
@@ -94,7 +94,7 @@ pub struct CertifyArgs {
     pub receipt_dir: Option<PathBuf>,
     pub gate_bin: Option<PathBuf>,
     pub compare_bin: Option<PathBuf>,
-    /// Internal handoff flag set when invoked under `psiv-gate lock run --class godot`.
+    /// Internal handoff flag set when invoked under `psiv-gate lock run --class capture`.
     pub internal_held_capture: bool,
     /// Internal handoff flag indicating the outer caller was already inside a heavy lock.
     pub internal_lock_nested: bool,
@@ -126,7 +126,7 @@ impl CertifyArgs {
     pub const DEFAULT_JOBS: usize = DEFAULT_JOBS;
 
     /// Build the `certify` subcommand arguments passed to `<self> certify ...`
-    /// inside `psiv-gate lock run --class godot --slots <jobs> -- ...`.
+    /// inside `psiv-gate lock run --class capture --slots <jobs> -- ...`.
     #[must_use]
     pub fn to_internal_capture_args(
         &self,

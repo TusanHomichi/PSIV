@@ -8,7 +8,8 @@ use nix::sys::signal::{Signal, kill};
 use nix::sys::stat::Mode;
 use nix::unistd::{Pid, mkfifo};
 use psiv_gate::admission::{
-    CLASS_FILE_KIND, DEFAULT_GODOT_SLOTS, LockClass, MAX_CLASS_UNITS, UNIT_FILE_KIND, numbered_path,
+    CLASS_FILE_KIND, DEFAULT_CAPTURE_SLOTS, LockClass, MAX_CLASS_UNITS, UNIT_FILE_KIND,
+    numbered_path,
 };
 use psiv_gate::flock::{LockMode, held_by_pid};
 use rustix::event::{PollFd, PollFlags, poll};
@@ -116,7 +117,7 @@ impl Holder {
             release,
         };
         let slots = if class == LockClass::Exclusive {
-            DEFAULT_GODOT_SLOTS
+            DEFAULT_CAPTURE_SLOTS
         } else {
             0
         };
@@ -253,7 +254,7 @@ fn assert_fast_exclusive_receipt(dir: &Path, receipt_rel: &str, head: &str, heav
 
     let expected_bin = fs::canonicalize(EXE).unwrap();
     let expected_marker = format!(
-        "class=exclusive slots={DEFAULT_GODOT_SLOTS} held={} bin={}",
+        "class=exclusive slots={DEFAULT_CAPTURE_SLOTS} held={} bin={}",
         heavy.display(),
         expected_bin.display()
     );

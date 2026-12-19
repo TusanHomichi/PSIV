@@ -52,7 +52,7 @@ pub fn assert_released(lock: &Path) {
         "descriptor and resource release",
         || {
             (probe_lock_state(lock) == LockState::Free
-                && ["class", "unit", "godot"]
+                && ["class", "unit", "capture"]
                     .iter()
                     .all(|kind| held_numbered_files(lock, kind).is_empty()))
             .then_some(())

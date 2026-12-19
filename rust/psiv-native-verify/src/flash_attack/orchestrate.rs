@@ -2,7 +2,7 @@
 //!
 //! Coordinates preflight validation, optional default `psiv-bevy-preview` build
 //! under `psiv-gate lock run --class extension`, outer heavy-lock admission
-//! through `psiv-gate lock run --class godot --slots 1`, and supervised
+//! through `psiv-gate lock run --class capture --slots 1`, and supervised
 //! execution over [`super::bevy::run_bevy_flash_attack_cases`].
 
 use std::io::Write;
@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 use crate::certification::admission::{
     AdmissionOutcome, GateAdmission, HEAVY_LOCK_HELD_ENV, ReceiptDirectory, WorkerReceipt,
     require_executable_path, resolve_gate_admission, resolve_repo_root,
-    run_admitted_bevy_bin_build, run_admitted_godot_handoff,
+    run_admitted_bevy_bin_build, run_admitted_capture_handoff,
 };
 use crate::certification::bevy::{self, BEVY_PREVIEW_BINARY};
 use crate::certification::orchestrate::{
@@ -150,7 +150,8 @@ fn run_outer(args: &FlashAttackArgs, handoff: HandoffMode) -> u8 {
             })
     });
     let inner_args = args.to_internal_args(&root);
-    match run_admitted_godot_handoff(&gate, &self_exe, 1, &inner_args, &root, &[], worker_receipt) {
+    match run_admitted_capture_handoff(&gate, &self_exe, 1, &inner_args, &root, &[], worker_receipt)
+    {
         AdmissionOutcome::Exit(code) => code,
         AdmissionOutcome::Refused(error) => refuse(&error),
     }
@@ -184,9 +185,11 @@ fn run_locked_flash_attack(args: &FlashAttackArgs) -> u8 {
         Ok(root) => root,
         Err(error) => return refuse(&error),
     };
-    if let Err(error) =
-        crate::certification::admission::verify_godot_handoff(args.gate_bin.as_deref(), &root, &env)
-    {
+    if let Err(error) = crate::certification::admission::verify_capture_handoff(
+        args.gate_bin.as_deref(),
+        &root,
+        &env,
+    ) {
         return stopped_signal().map_or_else(|| refuse(&error), signal_exit_code);
     }
     let self_exe = match std::env::current_exe() {

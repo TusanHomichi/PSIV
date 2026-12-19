@@ -277,7 +277,7 @@ impl Fixture {
             "PSIV_HEAVY_LOCK_HELD",
             "PSIV_HEAVY_LOCK_CLASS",
             "PSIV_HEAVY_LOCK_SLOTS",
-            "PSIV_GODOT_SLOTS",
+            "PSIV_CAPTURE_SLOTS",
             "PSIV_LOCK_UNITS",
             "PSIV_LOCK_PRIORITY",
             "PROJ_WAIT_DIR",

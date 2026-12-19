@@ -26,7 +26,7 @@ pub const TIMEOUT_TICK_DIVISOR: u64 = 4;
 /// Seconds Xvfb is given to report its `-displayfd` display number.
 pub const XVFB_START_S: u64 = 30;
 
-/// Default capture workers when `--jobs` is omitted, before the Godot slot cap applies.
+/// Default capture workers when `--jobs` is omitted, before the capture slot cap applies.
 pub const DEFAULT_JOBS: usize = 3;
 
 /// Retail Mega Drive frame dimensions in pixels.

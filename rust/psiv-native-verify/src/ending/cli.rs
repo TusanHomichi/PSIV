@@ -46,7 +46,7 @@ pub struct EndingArgs {
     pub receipt_dir: Option<PathBuf>,
     pub gate_bin: Option<PathBuf>,
     pub compare_bin: Option<PathBuf>,
-    /// Internal handoff flag set when invoked under `psiv-gate lock run --class godot --slots 1`.
+    /// Internal handoff flag set when invoked under `psiv-gate lock run --class capture --slots 1`.
     pub internal_held_ending: bool,
 }
 
@@ -96,7 +96,7 @@ impl EndingArgs {
     }
 
     /// Serialize into inner CLI arguments for the `psiv-gate lock run --class
-    /// godot --slots 1 -- <self> ending <scene> ...` handoff.
+    /// capture --slots 1 -- <self> ending <scene> ...` handoff.
     #[must_use]
     pub fn to_internal_args(&self, resolved_root: &Path) -> Vec<OsString> {
         let mut out = vec![

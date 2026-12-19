@@ -13,20 +13,20 @@ use std::str::FromStr;
 /// Default filename for the repository-wide heavy lock under `<main>/build/`.
 pub const HEAVY_LOCK_NAME: &str = "continuation-heavy.lock";
 
-/// Environment variable setting the concurrent Godot slot cap.
-pub const GODOT_SLOTS_ENV: &str = "PSIV_GODOT_SLOTS";
+/// Environment variable setting the concurrent capture slot cap.
+pub const CAPTURE_SLOTS_ENV: &str = "PSIV_CAPTURE_SLOTS";
 
 /// Environment variable setting the shared memory budget in [`UNIT_MB`] units.
 pub const UNITS_ENV: &str = "PSIV_LOCK_UNITS";
 
-/// Default concurrent Godot slot cap when [`GODOT_SLOTS_ENV`] is unset.
-pub const DEFAULT_GODOT_SLOTS: usize = 3;
+/// Default concurrent capture slot cap when [`CAPTURE_SLOTS_ENV`] is unset.
+pub const DEFAULT_CAPTURE_SLOTS: usize = 3;
 
 /// Megabytes represented by one budget unit.
 pub const UNIT_MB: usize = 512;
 
-/// Filename prefix kind for Godot slot files (`<lock>.godot<index>`).
-pub const GODOT_FILE_KIND: &str = "godot";
+/// Filename prefix kind for capture slot files (`<lock>.capture<index>`).
+pub const CAPTURE_FILE_KIND: &str = "capture";
 
 /// Filename prefix kind for budget unit files (`<lock>.unit<index>`).
 pub const UNIT_FILE_KIND: &str = "unit";
@@ -44,7 +44,7 @@ pub const MAX_CLASS_UNITS: usize = 12;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LockClass {
     Exclusive,
-    Godot,
+    Capture,
     Build,
     Extension,
     Python,
@@ -55,7 +55,7 @@ impl LockClass {
     /// All valid lock classes in canonical order.
     pub const ALL: [Self; 6] = [
         Self::Exclusive,
-        Self::Godot,
+        Self::Capture,
         Self::Build,
         Self::Extension,
         Self::Python,
@@ -67,7 +67,7 @@ impl LockClass {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Exclusive => "exclusive",
-            Self::Godot => "godot",
+            Self::Capture => "capture",
             Self::Build => "build",
             Self::Extension => "extension",
             Self::Python => "python",
@@ -91,7 +91,7 @@ impl LockClass {
         }
     }
 
-    /// Budget units per holder (or per slot for [`Self::Godot`]), or `None` for
+    /// Budget units per holder (or per slot for [`Self::Capture`]), or `None` for
     /// [`Self::Exclusive`].
     #[must_use]
     pub const fn units_per_holder(self) -> Option<usize> {
@@ -99,7 +99,7 @@ impl LockClass {
             Self::Exclusive => None,
             Self::Build => Some(7),
             Self::Extension => Some(12),
-            Self::Godot => Some(1),
+            Self::Capture => Some(1),
             Self::Python => Some(3),
             Self::Pack => Some(1),
         }
@@ -118,7 +118,7 @@ impl FromStr for LockClass {
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "exclusive" => Ok(Self::Exclusive),
-            "godot" => Ok(Self::Godot),
+            "capture" => Ok(Self::Capture),
             "build" => Ok(Self::Build),
             "extension" => Ok(Self::Extension),
             "python" => Ok(Self::Python),
@@ -179,7 +179,7 @@ impl QueueRank {
 /// Resource file family guarded by a process-wide cap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ResourceKind {
-    GodotSlot,
+    CaptureSlot,
     BudgetUnit,
 }
 
@@ -188,7 +188,7 @@ impl ResourceKind {
     #[must_use]
     pub const fn kind_name(self) -> &'static str {
         match self {
-            Self::GodotSlot => GODOT_FILE_KIND,
+            Self::CaptureSlot => CAPTURE_FILE_KIND,
             Self::BudgetUnit => UNIT_FILE_KIND,
         }
     }
@@ -197,7 +197,7 @@ impl ResourceKind {
     #[must_use]
     pub const fn env_name(self) -> &'static str {
         match self {
-            Self::GodotSlot => GODOT_SLOTS_ENV,
+            Self::CaptureSlot => CAPTURE_SLOTS_ENV,
             Self::BudgetUnit => UNITS_ENV,
         }
     }
@@ -206,7 +206,7 @@ impl ResourceKind {
     #[must_use]
     pub const fn display_name(self) -> &'static str {
         match self {
-            Self::GodotSlot => "godot slot",
+            Self::CaptureSlot => "capture slot",
             Self::BudgetUnit => "budget unit",
         }
     }
@@ -216,7 +216,7 @@ impl ResourceKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
     InvalidLockClass(String),
-    InvalidGodotSlots(String),
+    InvalidCaptureSlots(String),
     InvalidLockUnits(String),
     SlotsOutOfRange {
         requested: usize,
@@ -235,10 +235,10 @@ impl fmt::Display for ConfigError {
         match self {
             Self::InvalidLockClass(raw) => write!(
                 f,
-                "lock class '{raw}': expected one of ('exclusive', 'godot', 'build', 'extension', 'python', 'pack')"
+                "lock class '{raw}': expected one of ('exclusive', 'capture', 'build', 'extension', 'python', 'pack')"
             ),
-            Self::InvalidGodotSlots(raw) => {
-                write!(f, "{GODOT_SLOTS_ENV}='{raw}': need at least one slot")
+            Self::InvalidCaptureSlots(raw) => {
+                write!(f, "{CAPTURE_SLOTS_ENV}='{raw}': need at least one slot")
             }
             Self::InvalidLockUnits(raw) => write!(
                 f,
@@ -246,7 +246,7 @@ impl fmt::Display for ConfigError {
             ),
             Self::SlotsOutOfRange { requested, cap } => write!(
                 f,
-                "{requested} godot slots requested; {GODOT_SLOTS_ENV} allows 1 to {cap}"
+                "{requested} capture slots requested; {CAPTURE_SLOTS_ENV} allows 1 to {cap}"
             ),
             Self::UnitsExceedBudget {
                 lock_class,
@@ -263,20 +263,20 @@ impl fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
-/// Parse `PSIV_GODOT_SLOTS`.
+/// Parse `PSIV_CAPTURE_SLOTS`.
 ///
-/// Unset or empty selects [`DEFAULT_GODOT_SLOTS`]. Values below `1` or
+/// Unset or empty selects [`DEFAULT_CAPTURE_SLOTS`]. Values below `1` or
 /// non-integers are rejected.
-pub fn parse_godot_slots(raw: Option<&str>) -> Result<usize, ConfigError> {
+pub fn parse_capture_slots(raw: Option<&str>) -> Result<usize, ConfigError> {
     let Some(raw) = raw.filter(|value| !value.is_empty()) else {
-        return Ok(DEFAULT_GODOT_SLOTS);
+        return Ok(DEFAULT_CAPTURE_SLOTS);
     };
     let parsed = raw
         .trim()
         .parse::<isize>()
-        .map_err(|_| ConfigError::InvalidGodotSlots(raw.to_owned()))?;
+        .map_err(|_| ConfigError::InvalidCaptureSlots(raw.to_owned()))?;
     if parsed < 1 {
-        return Err(ConfigError::InvalidGodotSlots(raw.to_owned()));
+        return Err(ConfigError::InvalidCaptureSlots(raw.to_owned()));
     }
     Ok(parsed as usize)
 }
@@ -319,7 +319,7 @@ pub fn mutex_path(lock: &Path) -> PathBuf {
     suffixed_path(lock, ".mutex")
 }
 
-/// `<lock>.<kind><index>` path for slot (`godot`), budget (`unit`), or class
+/// `<lock>.<kind><index>` path for slot (`capture`), budget (`unit`), or class
 /// (`class`) files.
 #[must_use]
 pub fn numbered_path(lock: &Path, kind: &str, index: usize) -> PathBuf {

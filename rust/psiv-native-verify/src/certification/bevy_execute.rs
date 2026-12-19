@@ -536,7 +536,7 @@ where
 }
 
 /// Locked CLI capture entry point for `psiv-native-verify certify --backend bevy`
-/// invoked inside `psiv-gate lock run --class godot --slots <jobs>`.
+/// invoked inside `psiv-gate lock run --class capture --slots <jobs>`.
 pub(crate) fn run_locked_bevy_capture(ctx: LockedCaptureContext<'_>) -> u8 {
     let LockedCaptureContext {
         args,

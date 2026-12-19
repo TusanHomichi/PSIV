@@ -238,32 +238,32 @@ fn query_gate_lock(gate_bin: &Path, root: &Path, args: &[&str]) -> Result<String
     })
 }
 
-fn query_external_godot_slots(gate_bin: &Path, root: &Path) -> Result<usize, String> {
+fn query_external_capture_slots(gate_bin: &Path, root: &Path) -> Result<usize, String> {
     let raw = query_gate_lock(gate_bin, root, &["slots"])?;
     let trimmed = raw
         .strip_suffix('\n')
-        .ok_or_else(|| format!("malformed godot slots output from lock helper: {raw:?}"))?;
+        .ok_or_else(|| format!("malformed capture slots output from lock helper: {raw:?}"))?;
     if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
         return Err(format!(
-            "malformed godot slots output from lock helper: {raw:?}"
+            "malformed capture slots output from lock helper: {raw:?}"
         ));
     }
     let slots: usize = trimmed
         .parse()
-        .map_err(|_| format!("malformed godot slots output from lock helper: {raw:?}"))?;
+        .map_err(|_| format!("malformed capture slots output from lock helper: {raw:?}"))?;
     if slots == 0 {
         return Err(format!(
-            "malformed godot slots output from lock helper: {raw:?}"
+            "malformed capture slots output from lock helper: {raw:?}"
         ));
     }
     Ok(slots)
 }
 
-/// Query the configured Godot slot cap via explicit external `psiv-gate` or
+/// Query the configured capture slot cap via explicit external `psiv-gate` or
 /// linked `psiv_gate::reservation::cap()`.
-pub fn query_godot_slots(gate: &GateAdmission, root: &Path) -> Result<usize, String> {
+pub fn query_capture_slots(gate: &GateAdmission, root: &Path) -> Result<usize, String> {
     match gate {
-        GateAdmission::External(gate_bin) => query_external_godot_slots(gate_bin, root),
+        GateAdmission::External(gate_bin) => query_external_capture_slots(gate_bin, root),
         GateAdmission::InProcess => {
             #[cfg(target_os = "linux")]
             {
@@ -305,7 +305,7 @@ pub fn query_heavy_lock_path(gate: &GateAdmission, root: &Path) -> Result<PathBu
 
 /// Verify the real reservation before an internal worker creates files.
 #[cfg(target_os = "linux")]
-pub(crate) fn verify_godot_handoff(
+pub(crate) fn verify_capture_handoff(
     gate_bin: Option<&Path>,
     root: &Path,
     env: &BTreeMap<String, String>,
@@ -317,7 +317,7 @@ pub(crate) fn verify_godot_handoff(
     Reservation::verify_inherited(
         &path,
         Request {
-            class: "godot",
+            class: "capture",
             slots: 1,
             priority: false,
         },
@@ -327,7 +327,7 @@ pub(crate) fn verify_godot_handoff(
 /// The portable helper reports its lock path and the compatible class it
 /// granted. Only Linux has the additional ancestor descriptor checks.
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn verify_godot_handoff(
+pub(crate) fn verify_capture_handoff(
     gate_bin: Option<&Path>,
     root: &Path,
     env: &BTreeMap<String, String>,
@@ -336,7 +336,7 @@ pub(crate) fn verify_godot_handoff(
     let held = is_heavy_lock_already_held(&gate, root, env)?;
     let compatible = match env.get(HEAVY_LOCK_CLASS_ENV).map(String::as_str) {
         Some("exclusive") => true,
-        Some("godot") => env
+        Some("capture") => env
             .get(HEAVY_LOCK_SLOTS_ENV)
             .and_then(|n| n.parse::<usize>().ok())
             .is_some_and(|n| n > 0),
@@ -345,7 +345,7 @@ pub(crate) fn verify_godot_handoff(
     if held && compatible {
         Ok(())
     } else {
-        Err("worker requires a matching Godot reservation from the lock helper".into())
+        Err("worker requires a matching capture reservation from the lock helper".into())
     }
 }
 
@@ -402,10 +402,10 @@ pub fn build_pdeathsig_command(trampoline: Option<&Path>, program: &Path) -> Com
     Command::new(program)
 }
 
-/// Build the `psiv-gate lock run --class godot --slots <jobs> -- <self> certify ...`
+/// Build the `psiv-gate lock run --class capture --slots <jobs> -- <self> certify ...`
 /// outer admission command.
 #[must_use]
-pub fn build_godot_lock_command(
+pub fn build_capture_lock_command(
     gate_bin: &Path,
     self_exe: &Path,
     jobs: usize,
@@ -413,7 +413,7 @@ pub fn build_godot_lock_command(
     root: &Path,
 ) -> Command {
     let mut cmd = Command::new(gate_bin);
-    cmd.args(["lock", "run", "--class", "godot", "--slots"])
+    cmd.args(["lock", "run", "--class", "capture", "--slots"])
         .arg(jobs.to_string())
         .arg("--")
         .arg(self_exe)
@@ -595,10 +595,10 @@ impl Drop for ReceiptDirectory {
     }
 }
 
-/// Hand off `self_exe <inner_args...>` under a `godot`-class heavy-lock
+/// Hand off `self_exe <inner_args...>` under a `capture`-class heavy-lock
 /// reservation with `jobs` slots (either explicit external helper or
 /// self-contained linked `psiv-gate` reservation).
-pub(crate) fn run_admitted_godot_handoff(
+pub(crate) fn run_admitted_capture_handoff(
     gate: &GateAdmission,
     self_exe: &Path,
     jobs: usize,
@@ -616,7 +616,8 @@ pub(crate) fn run_admitted_godot_handoff(
 
     match gate {
         GateAdmission::External(gate_bin) => {
-            let mut lock_cmd = build_godot_lock_command(gate_bin, self_exe, jobs, inner_args, root);
+            let mut lock_cmd =
+                build_capture_lock_command(gate_bin, self_exe, jobs, inner_args, root);
             for (key, value) in extra_env {
                 lock_cmd.env(key, value);
             }
@@ -649,7 +650,7 @@ pub(crate) fn run_admitted_godot_handoff(
             for (key, value) in extra_env {
                 inner_cmd.env(key, value);
             }
-            run_in_process_reservation(root, "godot", jobs, &mut inner_cmd)
+            run_in_process_reservation(root, "capture", jobs, &mut inner_cmd)
         }
     }
 }

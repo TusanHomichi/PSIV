@@ -112,7 +112,7 @@ directory. Run from the repository root with the default Cargo target.
 work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
 mkdir -m 700 "$work/saves"
-python3 tools/heavy_lock.py run --class godot --slots 1 -- env \
+python3 tools/heavy_lock.py run --class capture --slots 1 -- env \
   PSIV_RUNTIME_PACK="$(cd runtime-pack && pwd -P)" PSIV_SAVE_DIR="$work/saves" \
   PSIV_DEBUG_EVENT=0x8007 PSIV_DEBUG_RETAIL_PACE=1 \
   PSIV_DEBUG_AUTOCLOSE_SCENE=1 \
@@ -350,7 +350,7 @@ for suite in techniques skills items acid fission; do
   fi
   dir="$work/$suite"
   mkdir -m 700 "$dir/shots/saves"
-  "$gate" lock run --class godot --slots 1 -- env \
+  "$gate" lock run --class capture --slots 1 -- env \
     PSIV_RUNTIME_PACK="$(realpath runtime-pack)" \
     PSIV_CAPTURE_SOURCE_SAVE="$dir/slot_1.sram" PSIV_LOAD_SLOT=1 \
     PSIV_SAVE_DIR="$dir/shots/saves" "${entry[@]}" \
@@ -388,7 +388,7 @@ out=$(mktemp -d "$PWD/build/native-opening/run.XXXXXXXX")
 mkdir "$out/saves"
 printf '[{"tick":3360,"shot":"%s/field.png","state":"%s/state.json"}]\n' \
   "$out" "$out" > "$out/schedule.json"
-"$gate" lock run --class godot --slots 1 -- env -u PSIV_SETTINGS \
+"$gate" lock run --class capture --slots 1 -- env -u PSIV_SETTINGS \
   PSIV_SAVE_DIR="$out/saves" \
   PSIV_DEBUG_TITLE_SHOT=1 PSIV_DEBUG_TITLE_AUTOSTART=1 \
   PSIV_DEBUG_AUTOCLOSE_SCENE=1 PSIV_DEBUG_SCENE_TICKS=1 PSIV_DEBUG_INPUT=1 \

@@ -2,7 +2,7 @@
 //! codes for signals/spawn failures, and `status` output.
 
 use crate::harness::{
-    EXIT_HELD_BY_PARENT, GATE_BIN, GODOT_SLOTS_ENV, HOST_BUDGET, LOCK_CLASSES, LockFixture,
+    CAPTURE_SLOTS_ENV, EXIT_HELD_BY_PARENT, GATE_BIN, HOST_BUDGET, LOCK_CLASSES, LockFixture,
     ManagedChild, TIMEOUT, UNITS_ENV, run_output_timeout,
 };
 use crate::helper::{
@@ -16,17 +16,20 @@ use std::os::unix::fs::PermissionsExt;
 fn slots_reports_capacity_without_creating_a_reservation() {
     let fx = LockFixture::new("lock-cli-slots");
     for (cap, expected) in [(None, "3\n"), (Some(""), "3\n"), (Some("2"), "2\n")] {
-        let env = cap.map(|n| (GODOT_SLOTS_ENV, n));
+        let env = cap.map(|n| (CAPTURE_SLOTS_ENV, n));
         let out = run_output_timeout(fx.lock_cmd(&["slots"], env.as_slice()), TIMEOUT);
         assert!(out.status.success(), "{out:?}");
         assert_eq!(out.stdout, expected);
         assert!(out.stderr.is_empty(), "{out:?}");
     }
     for cap in ["0", "-1", "bad"] {
-        let out = run_output_timeout(fx.lock_cmd(&["slots"], &[(GODOT_SLOTS_ENV, cap)]), TIMEOUT);
+        let out = run_output_timeout(
+            fx.lock_cmd(&["slots"], &[(CAPTURE_SLOTS_ENV, cap)]),
+            TIMEOUT,
+        );
         assert_eq!(out.status.code(), Some(2), "{out:?}");
         assert!(out.stdout.is_empty(), "{out:?}");
-        assert!(out.stderr.contains(GODOT_SLOTS_ENV), "{out:?}");
+        assert!(out.stderr.contains(CAPTURE_SLOTS_ENV), "{out:?}");
     }
     assert!(!fx.lock().exists());
 }
@@ -63,16 +66,23 @@ fn run_without_class_or_command_or_invalid_class_exits_2_and_creates_no_lock() {
     );
     assert!(!fx.lock().exists());
 
-    // Invalid class name.
-    let mut bogus = fx.lock_cmd(&["run", "--class", "bogus"], &[]);
-    fx.attach_append_order(&mut bogus, "bogus");
-    let bogus_out = run_output_timeout(bogus, TIMEOUT);
-    assert_eq!(
-        bogus_out.status.code(),
-        Some(2),
-        "stderr={:?}",
-        bogus_out.stderr
-    );
+    // Invalid class names, including the retired `godot` class.
+    for invalid in ["bogus", "godot"] {
+        let mut bad = fx.lock_cmd(&["run", "--class", invalid], &[]);
+        fx.attach_append_order(&mut bad, invalid);
+        let bad_out = run_output_timeout(bad, TIMEOUT);
+        assert_eq!(
+            bad_out.status.code(),
+            Some(2),
+            "class={invalid} stderr={:?}",
+            bad_out.stderr
+        );
+        assert!(
+            bad_out.stderr.contains(&format!("lock class '{invalid}'")),
+            "class={invalid} stderr={:?}",
+            bad_out.stderr
+        );
+    }
     assert!(fx.granted().is_empty());
     assert!(!fx.lock().exists());
 
@@ -340,7 +350,7 @@ fn status_reports_absent_held_shared_unbudgeted_budgeted_and_waiters() {
     // 4. Budgeted holders report `units in use` and each holder's class.
     let budgeted_fx = LockFixture::new("lock-status-budgeted");
     let budget = [(UNITS_ENV, HOST_BUDGET)];
-    let mut g = budgeted_fx.spawn_holder("godot", &[], &budget);
+    let mut g = budgeted_fx.spawn_holder("capture", &[], &budget);
     let mut b = budgeted_fx.spawn_holder("build", &[], &budget);
     let budgeted = budgeted_fx.run_status(&budget);
     assert_eq!(
@@ -360,8 +370,8 @@ fn status_reports_absent_held_shared_unbudgeted_budgeted_and_waiters() {
         budgeted
             .stdout
             .lines()
-            .any(|line| line.contains(&g_pid) && line.contains("godot")),
-        "expected godot holder {g_pid}: {:?}",
+            .any(|line| line.contains(&g_pid) && line.contains("capture")),
+        "expected capture holder {g_pid}: {:?}",
         budgeted.stdout
     );
     assert!(

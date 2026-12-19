@@ -127,7 +127,7 @@ fn formatting_consumes_completed_values_and_matches_python_examples() {
     let multiple = [
         HolderObservation::new(
             10,
-            "godot",
+            "capture",
             Some(Duration::from_secs(5)),
             "godot --headless",
         ),
@@ -135,7 +135,7 @@ fn formatting_consumes_completed_values_and_matches_python_examples() {
     ];
     assert_eq!(
         still_line(lock, Some(Duration::from_secs(60)), Some(&multiple)),
-        "still waiting for lock after 1 min; held by pid 10 (godot, up 5 s): godot --headless; pid 20 (python, up ?): ?"
+        "still waiting for lock after 1 min; held by pid 10 (capture, up 5 s): godot --headless; pid 20 (python, up ?): ?"
     );
     let summary = QueueSummary::from_ahead_ranks([
         WaitRank::Gate,
@@ -151,7 +151,7 @@ fn formatting_consumes_completed_values_and_matches_python_examples() {
             summary,
             Some(&multiple),
         ),
-        "waiting for lock; held by pid 10 (godot), 20 (python); 4 waiter(s) ahead, 2 of them priority, 1 gate(s); this waiter: exclusive, priority"
+        "waiting for lock; held by pid 10 (capture), 20 (python); 4 waiter(s) ahead, 2 of them priority, 1 gate(s); this waiter: exclusive, priority"
     );
     assert_eq!(
         waiter_description("exclusive", WaitRank::Gate),

@@ -113,7 +113,7 @@ fn handoff_child_entry() {
             }
             let grant = Grant {
                 path: lock_file_path(&dir, 0),
-                lock_class: "godot".into(),
+                lock_class: "capture".into(),
                 slots: 4,
                 nested: false,
                 count,
@@ -221,7 +221,7 @@ fn live_child_to_parent_more_than_253_descriptors_across_batches() {
     assert!(status.success(), "child failed: {status}");
     assert_eq!(received.grant.count, count);
     assert_eq!(received.fds.len(), count);
-    assert_eq!(received.grant.lock_class, "godot");
+    assert_eq!(received.grant.lock_class, "capture");
     assert_eq!(received.grant.slots, 4);
     assert!(!received.grant.nested);
 

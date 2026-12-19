@@ -4,7 +4,7 @@ Local executables are explicit build prerequisites, like the campaign runner;
 prepare() provisions one, and the Python suite provisions it with the other
 Rust helpers before its workers start (psiv-gate helpers).
 The build-digest handshake rejects stale local builds; packaged overrides are
-explicit dependencies and need neither Cargo nor a build inside a Godot lock.
+explicit dependencies and need neither Cargo nor a build inside a capture lock.
 """
 from __future__ import annotations
 

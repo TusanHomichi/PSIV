@@ -404,7 +404,7 @@ fn no_build_quiet_and_oracle_host_override_verify_regeneration_and_hash_pin() {
             fake_host.to_str().unwrap(),
         ])
         .env("PSIV_HEAVY_LOCK", &lock_file)
-        .env("PSIV_GODOT_SLOTS", "3")
+        .env("PSIV_CAPTURE_SLOTS", "3")
         .env(ORACLE_HOST_ENV, &fake_oracle)
         .env_remove(HEAVY_LOCK_HELD_ENV)
         .stdin(Stdio::null())
@@ -428,7 +428,7 @@ fn no_build_quiet_and_oracle_host_override_verify_regeneration_and_hash_pin() {
     let gate_calls = fs::read_to_string(&gate_log).unwrap();
     assert!(!gate_calls.contains("--class extension"), "{gate_calls}");
     assert!(
-        gate_calls.contains("--class godot --slots 1"),
+        gate_calls.contains("--class capture --slots 1"),
         "{gate_calls}"
     );
 
@@ -445,7 +445,7 @@ fn no_build_quiet_and_oracle_host_override_verify_regeneration_and_hash_pin() {
 }
 
 #[test]
-fn nested_godot_lock_prints_under_holder_and_clamps_default_jobs() {
+fn nested_capture_lock_prints_under_holder_and_clamps_default_jobs() {
     let checkout = setup_checkout("certify-cli-nested-lock");
     let gate_log = checkout.dir.join("gate.log");
     let lock_file = checkout.dir.join("heavy.lock");
@@ -463,7 +463,9 @@ fn nested_godot_lock_prints_under_holder_and_clamps_default_jobs() {
         let mut wrapped = Command::new("/bin/sh");
         wrapped
             .arg(&fake_gate)
-            .args(["lock", "run", "--class", "godot", "--slots", "2", "--", BIN])
+            .args([
+                "lock", "run", "--class", "capture", "--slots", "2", "--", BIN,
+            ])
             .args([
                 "certify",
                 "--no-build",
@@ -480,7 +482,7 @@ fn nested_godot_lock_prints_under_holder_and_clamps_default_jobs() {
                 fake_gate.to_str().unwrap(),
             ])
             .env("PSIV_HEAVY_LOCK", &lock_file)
-            .env("PSIV_GODOT_SLOTS", "4")
+            .env("PSIV_CAPTURE_SLOTS", "4")
             .env(BEVY_HOST_ENV, &fake_host)
             .env_remove(HEAVY_LOCK_HELD_ENV)
             .env_remove(HEAVY_LOCK_CLASS_ENV)
@@ -488,7 +490,7 @@ fn nested_godot_lock_prints_under_holder_and_clamps_default_jobs() {
             .stdin(Stdio::null());
         wrapped
             .output()
-            .expect("run nested certify under godot lock")
+            .expect("run nested certify under capture lock")
     };
     #[cfg(not(target_os = "linux"))]
     let output = {
@@ -510,10 +512,10 @@ fn nested_godot_lock_prints_under_holder_and_clamps_default_jobs() {
                 fake_gate.to_str().unwrap(),
             ])
             .env("PSIV_HEAVY_LOCK", &lock_file)
-            .env("PSIV_GODOT_SLOTS", "4")
+            .env("PSIV_CAPTURE_SLOTS", "4")
             .env(BEVY_HOST_ENV, &fake_host)
             .env(HEAVY_LOCK_HELD_ENV, &lock_file)
-            .env(HEAVY_LOCK_CLASS_ENV, "godot")
+            .env(HEAVY_LOCK_CLASS_ENV, "capture")
             .env(HEAVY_LOCK_SLOTS_ENV, "2")
             .stdin(Stdio::null());
         command.output().expect("run nested certify")
@@ -529,12 +531,12 @@ fn nested_godot_lock_prints_under_holder_and_clamps_default_jobs() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         stdout.contains("3 pairs in 3 launch(es) on 2 worker(s), backend bevy")
-            && stdout.contains("under the holder of godot"),
+            && stdout.contains("under the holder of capture"),
         "{stdout}"
     );
     let gate_calls = fs::read_to_string(&gate_log).unwrap();
     assert!(
-        gate_calls.contains("--class godot --slots 2"),
+        gate_calls.contains("--class capture --slots 2"),
         "{gate_calls}"
     );
 }

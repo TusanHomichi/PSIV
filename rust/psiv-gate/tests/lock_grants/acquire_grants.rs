@@ -4,8 +4,8 @@
 //! shared/exclusive raw self-held descriptor refusal.
 
 use crate::harness::{
-    GATE_BIN, GODOT_SLOTS_ENV, HELD_CLASS_ENV, HELD_ENV, HELD_SLOTS_ENV, HOST_BUDGET, LockFixture,
-    RUNNER_WAIT_ENV, TIMEOUT, UNITS_ENV, clean_command,
+    CAPTURE_SLOTS_ENV, GATE_BIN, HELD_CLASS_ENV, HELD_ENV, HELD_SLOTS_ENV, HOST_BUDGET,
+    LockFixture, RUNNER_WAIT_ENV, TIMEOUT, UNITS_ENV, clean_command,
 };
 use crate::probes::{LockState, held_numbered_files, probe_lock_state, wait_for_queued};
 use crate::support::{
@@ -28,7 +28,7 @@ fn acquire_grant_metadata_fd_counts_and_survival_across_classes_and_budgets() {
         "exclusive",
         &[],
         &[
-            (GODOT_SLOTS_ENV, "4"),
+            (CAPTURE_SLOTS_ENV, "4"),
             (UNITS_ENV, HOST_BUDGET),
             (RUNNER_WAIT_ENV, waits_str.as_str()),
         ],
@@ -110,35 +110,39 @@ fn acquire_grant_metadata_fd_counts_and_survival_across_classes_and_budgets() {
         assert!(held_numbered_files(fx.lock(), "unit").is_empty());
     }
 
-    // 4. Multi-slot `godot` with budget (1 main + 2 slots + 2 units = 5) and without (1 + 2 + 1 = 4).
-    let (godot_budgeted, _) = acquire_immediate(
+    // 4. Multi-slot `capture` with budget (1 main + 2 slots + 2 units = 5) and without (1 + 2 + 1 = 4).
+    let (capture_budgeted, _) = acquire_immediate(
         &fx,
-        "godot",
+        "capture",
         &["--slots", "2"],
-        &[(GODOT_SLOTS_ENV, "3"), (UNITS_ENV, HOST_BUDGET)],
+        &[(CAPTURE_SLOTS_ENV, "3"), (UNITS_ENV, HOST_BUDGET)],
     );
-    assert_eq!(godot_budgeted.grant.lock_class, "godot");
-    assert_eq!(godot_budgeted.grant.slots, 2);
-    assert!(!godot_budgeted.grant.nested);
-    assert_eq!(godot_budgeted.grant.count, 5);
-    assert_eq!(godot_budgeted.fds.len(), 5);
-    assert_eq!(held_numbered_files(fx.lock(), "godot").len(), 2);
+    assert_eq!(capture_budgeted.grant.lock_class, "capture");
+    assert_eq!(capture_budgeted.grant.slots, 2);
+    assert!(!capture_budgeted.grant.nested);
+    assert_eq!(capture_budgeted.grant.count, 5);
+    assert_eq!(capture_budgeted.fds.len(), 5);
+    assert_eq!(held_numbered_files(fx.lock(), "capture").len(), 2);
     assert_eq!(held_numbered_files(fx.lock(), "unit").len(), 2);
-    godot_budgeted.fds.close_all();
+    capture_budgeted.fds.close_all();
     crate::support::assert_released(fx.lock());
-    assert!(held_numbered_files(fx.lock(), "godot").is_empty());
+    assert!(held_numbered_files(fx.lock(), "capture").is_empty());
     assert!(held_numbered_files(fx.lock(), "unit").is_empty());
 
-    let (godot_no_budget, _) =
-        acquire_immediate(&fx, "godot", &["--slots", "2"], &[(GODOT_SLOTS_ENV, "3")]);
-    assert_eq!(godot_no_budget.grant.lock_class, "godot");
-    assert_eq!(godot_no_budget.grant.slots, 2);
-    assert!(!godot_no_budget.grant.nested);
-    assert_eq!(godot_no_budget.grant.count, 4);
-    assert_eq!(godot_no_budget.fds.len(), 4);
-    assert_eq!(held_numbered_files(fx.lock(), "godot").len(), 2);
+    let (capture_no_budget, _) = acquire_immediate(
+        &fx,
+        "capture",
+        &["--slots", "2"],
+        &[(CAPTURE_SLOTS_ENV, "3")],
+    );
+    assert_eq!(capture_no_budget.grant.lock_class, "capture");
+    assert_eq!(capture_no_budget.grant.slots, 2);
+    assert!(!capture_no_budget.grant.nested);
+    assert_eq!(capture_no_budget.grant.count, 4);
+    assert_eq!(capture_no_budget.fds.len(), 4);
+    assert_eq!(held_numbered_files(fx.lock(), "capture").len(), 2);
     assert_eq!(held_numbered_files(fx.lock(), "class").len(), 1);
-    godot_no_budget.fds.close_all();
+    capture_no_budget.fds.close_all();
     crate::support::assert_released(fx.lock());
 
     // 5. Exclusive `--gate` fast-grants with default slot cap (3).
@@ -160,7 +164,7 @@ fn acquire_nested_under_marked_holder_returns_zero_fds_and_outer_metadata() {
     let lock_str = fx.lock_str();
 
     // Outer exclusive grant actively held in this process.
-    let (outer_excl, _) = acquire_immediate(&fx, "exclusive", &[], &[(GODOT_SLOTS_ENV, "5")]);
+    let (outer_excl, _) = acquire_immediate(&fx, "exclusive", &[], &[(CAPTURE_SLOTS_ENV, "5")]);
 
     // Nested shared class under marked exclusive holder inherits outer class & cap with 0 fds.
     let (nested_build, out) = acquire_immediate(
@@ -170,7 +174,7 @@ fn acquire_nested_under_marked_holder_returns_zero_fds_and_outer_metadata() {
         &[
             (HELD_ENV, lock_str.as_str()),
             (HELD_CLASS_ENV, "exclusive"),
-            (GODOT_SLOTS_ENV, "5"),
+            (CAPTURE_SLOTS_ENV, "5"),
         ],
     );
     assert!(out.stdout.is_empty() && out.stderr.is_empty());
@@ -181,37 +185,37 @@ fn acquire_nested_under_marked_holder_returns_zero_fds_and_outer_metadata() {
     assert_eq!(nested_build.grant.count, 0);
     assert!(nested_build.fds.is_empty());
 
-    // Nested godot under exclusive honors raised slot cap and refuses excess slots.
-    let (nested_godot, _) = acquire_immediate(
+    // Nested capture under exclusive honors raised slot cap and refuses excess slots.
+    let (nested_capture, _) = acquire_immediate(
         &fx,
-        "godot",
+        "capture",
         &["--slots", "4"],
         &[
             (HELD_ENV, lock_str.as_str()),
             (HELD_CLASS_ENV, "exclusive"),
-            (GODOT_SLOTS_ENV, "5"),
+            (CAPTURE_SLOTS_ENV, "5"),
         ],
     );
-    assert_eq!(nested_godot.grant.lock_class, "exclusive");
-    assert_eq!(nested_godot.grant.slots, 5);
-    assert!(nested_godot.grant.nested);
-    assert_eq!(nested_godot.grant.count, 0);
+    assert_eq!(nested_capture.grant.lock_class, "exclusive");
+    assert_eq!(nested_capture.grant.slots, 5);
+    assert!(nested_capture.grant.nested);
+    assert_eq!(nested_capture.grant.count, 0);
 
     let too_many = GrantChild::spawn(acquire_cmd(
         &fx,
-        "godot",
+        "capture",
         &["--slots", "6"],
         &[
             (HELD_ENV, lock_str.as_str()),
             (HELD_CLASS_ENV, "exclusive"),
-            (GODOT_SLOTS_ENV, "5"),
+            (CAPTURE_SLOTS_ENV, "5"),
         ],
     ))
     .expect_refusal(TIMEOUT);
     assert!(
         too_many
             .stderr
-            .contains("6 godot slots requested under a holder with 5"),
+            .contains("6 capture slots requested under a holder with 5"),
         "unexpected stderr: {:?}",
         too_many.stderr
     );
@@ -221,48 +225,52 @@ fn acquire_nested_under_marked_holder_returns_zero_fds_and_outer_metadata() {
         &fx,
         "python",
         &[],
-        &[(HELD_ENV, lock_str.as_str()), (GODOT_SLOTS_ENV, "5")],
+        &[(HELD_ENV, lock_str.as_str()), (CAPTURE_SLOTS_ENV, "5")],
     );
     assert_eq!(nested_default.grant.lock_class, "exclusive");
     assert!(nested_default.grant.nested);
     assert_eq!(nested_default.grant.count, 0);
     outer_excl.fds.close_all();
 
-    // Outer godot grant with 2 slots: same class within slots nests; more slots or other classes refuse.
-    let (outer_godot, _) =
-        acquire_immediate(&fx, "godot", &["--slots", "2"], &[(GODOT_SLOTS_ENV, "4")]);
-    let (nested_same_godot, _) = acquire_immediate(
+    // Outer capture grant with 2 slots: same class within slots nests; more slots or other classes refuse.
+    let (outer_capture, _) = acquire_immediate(
         &fx,
-        "godot",
+        "capture",
+        &["--slots", "2"],
+        &[(CAPTURE_SLOTS_ENV, "4")],
+    );
+    let (nested_same_capture, _) = acquire_immediate(
+        &fx,
+        "capture",
         &["--slots", "2"],
         &[
             (HELD_ENV, lock_str.as_str()),
-            (HELD_CLASS_ENV, "godot"),
+            (HELD_CLASS_ENV, "capture"),
             (HELD_SLOTS_ENV, "2"),
-            (GODOT_SLOTS_ENV, "4"),
+            (CAPTURE_SLOTS_ENV, "4"),
         ],
     );
-    assert_eq!(nested_same_godot.grant.lock_class, "godot");
-    assert_eq!(nested_same_godot.grant.slots, 2);
-    assert!(nested_same_godot.grant.nested);
-    assert_eq!(nested_same_godot.grant.count, 0);
+    assert_eq!(nested_same_capture.grant.lock_class, "capture");
+    assert_eq!(nested_same_capture.grant.slots, 2);
+    assert!(nested_same_capture.grant.nested);
+    assert_eq!(nested_same_capture.grant.count, 0);
 
     let over_parent_slots = GrantChild::spawn(acquire_cmd(
         &fx,
-        "godot",
+        "capture",
         &["--slots", "3"],
         &[
             (HELD_ENV, lock_str.as_str()),
-            (HELD_CLASS_ENV, "godot"),
+            (HELD_CLASS_ENV, "capture"),
             (HELD_SLOTS_ENV, "2"),
-            (GODOT_SLOTS_ENV, "4"),
+            (CAPTURE_SLOTS_ENV, "4"),
         ],
     ))
     .expect_refusal(TIMEOUT);
     assert!(
         over_parent_slots
             .stderr
-            .contains("3 godot slots requested under a holder with 2"),
+            .contains("3 capture slots requested under a holder with 2"),
         "stderr={:?}",
         over_parent_slots.stderr
     );
@@ -274,18 +282,18 @@ fn acquire_nested_under_marked_holder_returns_zero_fds_and_outer_metadata() {
             &[],
             &[
                 (HELD_ENV, lock_str.as_str()),
-                (HELD_CLASS_ENV, "godot"),
+                (HELD_CLASS_ENV, "capture"),
                 (HELD_SLOTS_ENV, "2"),
             ],
         ))
         .expect_refusal(TIMEOUT);
         assert!(
-            cross.stderr.contains("godot-class holder"),
-            "cross-class {bad_class} under godot should refuse: {:?}",
+            cross.stderr.contains("capture-class holder"),
+            "cross-class {bad_class} under capture should refuse: {:?}",
             cross.stderr
         );
     }
-    outer_godot.fds.close_all();
+    outer_capture.fds.close_all();
 
     // Outer shared build grant: build nests with slots=0; python refuses.
     let (outer_build, _) = acquire_immediate(&fx, "build", &[], &[]);

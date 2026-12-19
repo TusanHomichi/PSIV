@@ -256,13 +256,13 @@ pub const fn capture_timeout_s(tick: u64) -> u64 {
 /// `requested` is outside `1..=slot_cap`.
 pub fn job_count(requested: Option<usize>, slot_cap: usize) -> Result<usize, String> {
     if slot_cap == 0 {
-        return Err("the godot slot cap must be at least 1".to_owned());
+        return Err("the capture slot cap must be at least 1".to_owned());
     }
     match requested {
         None => Ok(DEFAULT_JOBS.min(slot_cap)),
         Some(jobs) if (1..=slot_cap).contains(&jobs) => Ok(jobs),
         Some(jobs) => Err(format!(
-            "--jobs {jobs}: the godot slot cap is {slot_cap} (PSIV_GODOT_SLOTS raises it)"
+            "--jobs {jobs}: the capture slot cap is {slot_cap} (PSIV_CAPTURE_SLOTS raises it)"
         )),
     }
 }
@@ -277,8 +277,8 @@ pub fn worker_count(
     Ok(job_count(requested, slot_cap)?.min(launches))
 }
 
-/// Effective worker count once heavy-lock slots are held and per-worker Godot
-/// projects have been prepared.
+/// Effective worker count once heavy-lock slots are held and per-worker capture
+/// workspaces have been prepared.
 pub fn resolve_held_workers(
     planned_jobs: usize,
     launches: usize,
@@ -292,7 +292,7 @@ pub fn resolve_held_workers(
         return Err("planned workers must be at least 1 when launches exist".to_owned());
     }
     if held_slots == 0 {
-        return Err("held Godot slots must be at least 1 when launches exist".to_owned());
+        return Err("held capture slots must be at least 1 when launches exist".to_owned());
     }
     let workers = planned_jobs.min(launches).min(held_slots);
     if projects < workers {

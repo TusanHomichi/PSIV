@@ -233,7 +233,7 @@ exit 0
     );
     let expected_bin = fs::canonicalize(EXE).unwrap();
     let expected_held = fs::canonicalize(dir.join("build/continuation-heavy.lock")).unwrap();
-    let expected_slots = psiv_gate::admission::DEFAULT_GODOT_SLOTS;
+    let expected_slots = psiv_gate::admission::DEFAULT_CAPTURE_SLOTS;
     assert!(
         log.contains(&format!(
             "class=exclusive slots={expected_slots} held={} bin={}",

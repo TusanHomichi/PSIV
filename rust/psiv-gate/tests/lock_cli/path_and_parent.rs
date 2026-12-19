@@ -2,7 +2,7 @@
 //! ancestor vs unrelated-holder behavior.
 
 use crate::harness::{
-    EXIT_HELD_BY_PARENT, GATE_BIN, GODOT_SLOTS_ENV, HEAVY_LOCK_ENV, LockFixture, ManagedChild,
+    CAPTURE_SLOTS_ENV, EXIT_HELD_BY_PARENT, GATE_BIN, HEAVY_LOCK_ENV, LockFixture, ManagedChild,
     TIMEOUT, clean_command, run_output_timeout,
 };
 use crate::helper::{
@@ -370,7 +370,7 @@ fn run_exports_markers_and_nested_acquire_proceeds_without_blocking() {
             "exclusive",
             "--",
         ],
-        &[(GODOT_SLOTS_ENV, "4")],
+        &[(CAPTURE_SLOTS_ENV, "4")],
     );
     cmd.args(self_helper_argv());
     for (key, val) in probe_env_helper_envs("NESTED_OK", "", 0) {

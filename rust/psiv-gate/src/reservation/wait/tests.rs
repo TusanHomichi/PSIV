@@ -576,38 +576,38 @@ fn displaced_head_winning_kernel_wake_race_yields_main_lock_to_gate() {
 fn shared_resources_busy_holds_main_until_displaced_by_gate_then_grants() {
     let dir = scratch_dir("wait-shared-resources-busy");
     let lock = dir.join("heavy.lock");
-    let godot_need = Need::of(LockClass::Godot, 1, 1, None);
+    let capture_need = Need::of(LockClass::Capture, 1, 1, None);
     let initial = acquire_with(
         &lock,
-        godot_need,
+        capture_need,
         QueueRank::Normal,
         base_runtime(CaptureSink::default(), None),
     )
     .unwrap();
 
     let order = Arc::new(Mutex::new(Vec::<&'static str>::new()));
-    let godot_sink = CaptureSink::default();
-    let godot_order = Arc::clone(&order);
-    let godot_lock = lock.clone();
-    let godot_thread = thread::spawn(move || {
+    let capture_sink = CaptureSink::default();
+    let capture_order = Arc::clone(&order);
+    let capture_lock = lock.clone();
+    let capture_thread = thread::spawn(move || {
         let grant = acquire_with(
-            &godot_lock,
-            godot_need,
+            &capture_lock,
+            capture_need,
             QueueRank::Normal,
-            base_runtime(godot_sink.clone(), None),
+            base_runtime(capture_sink.clone(), None),
         )
         .unwrap();
-        godot_order.lock().unwrap().push("godot");
+        capture_order.lock().unwrap().push("capture");
         grant.release();
-        godot_sink.text()
+        capture_sink.text()
     });
 
     wait_until(
         TEST_TIMEOUT,
         || queue_entry_names(&lock).len() == 1,
-        "second godot waiter queued at head with ResourcesBusy",
+        "second capture waiter queued at head with ResourcesBusy",
     );
-    // Allow the second godot waiter to enter `HeadLock::Held(main)`.
+    // Allow the second capture waiter to enter `HeadLock::Held(main)`.
     thread::sleep(Duration::from_millis(60));
 
     let gate_order = Arc::clone(&order);
@@ -627,19 +627,19 @@ fn shared_resources_busy_holds_main_until_displaced_by_gate_then_grants() {
     wait_until(
         TEST_TIMEOUT,
         || queue_entry_names(&lock).len() == 2,
-        "gate waiter queued ahead of godot waiter",
+        "gate waiter queued ahead of capture waiter",
     );
-    // Wait for godot waiter to be displaced and drop its LOCK_SH head handle,
-    // then release the initial godot holder.
+    // Wait for capture waiter to be displaced and drop its LOCK_SH head handle,
+    // then release the initial capture holder.
     thread::sleep(Duration::from_millis(60));
     initial.release();
 
     gate_thread.join().unwrap();
-    let godot_out = godot_thread.join().unwrap();
-    assert_eq!(*order.lock().unwrap(), vec!["gate", "godot"]);
+    let capture_out = capture_thread.join().unwrap();
+    assert_eq!(*order.lock().unwrap(), vec!["gate", "capture"]);
     assert!(
-        godot_out.contains("1 waiter(s) ahead, 0 of them priority, 1 gate(s)"),
-        "{godot_out}"
+        capture_out.contains("1 waiter(s) ahead, 0 of them priority, 1 gate(s)"),
+        "{capture_out}"
     );
     assert!(queue_entry_names(&lock).is_empty());
 }
@@ -651,10 +651,10 @@ fn slot_cap_mismatch_refuses_and_leaves_queue_clean() {
     let waits = dir.join("waits");
     fs::create_dir(&waits).unwrap();
 
-    // Hold godot slot 0 with cap = 4.
+    // Hold capture slot 0 with cap = 4.
     let holder = acquire_with(
         &lock,
-        Need::of(LockClass::Godot, 1, 4, None),
+        Need::of(LockClass::Capture, 1, 4, None),
         QueueRank::Normal,
         base_runtime(CaptureSink::default(), None),
     )
@@ -662,12 +662,12 @@ fn slot_cap_mismatch_refuses_and_leaves_queue_clean() {
 
     let err = acquire_with(
         &lock,
-        Need::of(LockClass::Godot, 1, 2, None),
+        Need::of(LockClass::Capture, 1, 2, None),
         QueueRank::Normal,
         base_runtime(CaptureSink::default(), Some(waits.clone())),
     )
     .unwrap_err();
-    assert!(err.contains("PSIV_GODOT_SLOTS=4"), "{err}");
+    assert!(err.contains("PSIV_CAPTURE_SLOTS=4"), "{err}");
     assert!(queue_entry_names(&lock).is_empty());
     assert!(dir_files(&waits).is_empty());
     holder.release();

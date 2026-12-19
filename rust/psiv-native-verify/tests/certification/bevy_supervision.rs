@@ -182,7 +182,7 @@ fn bevy_cli_admission_uses_psiv_gate_lock_equivalent_to_godot_and_refuses_unheld
     );
     assert!(bevy_inner.contains(&"--internal-lock-nested".to_owned()));
 
-    // 3. Outer CLI acquires psiv-gate lock (--class godot --slots <cap>), skips
+    // 3. Outer CLI acquires psiv-gate lock (--class capture --slots <cap>), skips
     //    cargo extension build, and writes backend="bevy" certify.json.
     let (scratch, root, _pack) = setup_minimal_bevy_root("certify-bevy-gate-admission");
     let scratch_dir = fs::canonicalize(scratch.path()).unwrap();
@@ -212,7 +212,7 @@ fn bevy_cli_admission_uses_psiv_gate_lock_equivalent_to_godot_and_refuses_unheld
         ],
     )
     .env("PSIV_HEAVY_LOCK", &lock_file)
-    .env("PSIV_GODOT_SLOTS", "2")
+    .env("PSIV_CAPTURE_SLOTS", "2")
     .env_remove("PSIV_LOCK_UNITS")
     .env_remove(GATE_BINARY_ENV)
     .env_remove(HEAVY_LOCK_HELD_ENV)
@@ -232,12 +232,12 @@ fn bevy_cli_admission_uses_psiv_gate_lock_equivalent_to_godot_and_refuses_unheld
     assert!(!gate_calls.contains("--class extension"), "{gate_calls}");
     assert!(
         gate_calls.contains("lock slots")
-            && gate_calls.contains("lock run --class godot --slots 2 -- "),
+            && gate_calls.contains("lock run --class capture --slots 2 -- "),
         "{gate_calls}"
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("backend bevy") && stdout.contains("holding godot"),
+        stdout.contains("backend bevy") && stdout.contains("holding capture"),
         "{stdout}"
     );
     let r1 = read_json(&receipt_1.join("certify.json"));
@@ -247,10 +247,10 @@ fn bevy_cli_admission_uses_psiv_gate_lock_equivalent_to_godot_and_refuses_unheld
     assert_eq!(r1["launches"], 3);
     assert_eq!(r1["interrupted"], Value::Null);
 
-    // 4. Nested godot lock clamps default workers and resolves relative PSIV_BEVY_HOST.
+    // 4. Nested capture lock clamps default workers and resolves relative PSIV_BEVY_HOST.
     let gate_log_2 = scratch_dir.join("gate-nested.log");
     #[cfg(target_os = "linux")]
-    let holder = crate::replay::hold(&lock_file, "godot");
+    let holder = crate::replay::hold(&lock_file, "capture");
     #[cfg(target_os = "linux")]
     let fake_gate_2 = crate::replay::recording_gate(&scratch_dir, &gate_log_2, &lock_file);
     #[cfg(not(target_os = "linux"))]
@@ -271,7 +271,7 @@ fn bevy_cli_admission_uses_psiv_gate_lock_equivalent_to_godot_and_refuses_unheld
     .env(GATE_BINARY_ENV, &fake_gate_2)
     .env(BEVY_HOST_ENV, "bin/fake-bevy-host")
     .env(HEAVY_LOCK_HELD_ENV, &lock_file)
-    .env(HEAVY_LOCK_CLASS_ENV, "godot")
+    .env(HEAVY_LOCK_CLASS_ENV, "capture")
     .env(HEAVY_LOCK_SLOTS_ENV, "1")
     .output()
     .expect("run nested certify --backend bevy");
@@ -284,17 +284,17 @@ fn bevy_cli_admission_uses_psiv_gate_lock_equivalent_to_godot_and_refuses_unheld
     let stdout_2 = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout_2.contains("on 1 worker(s), backend bevy")
-            && stdout_2.contains("under the holder of godot"),
+            && stdout_2.contains("under the holder of capture"),
         "{stdout_2}"
     );
     let gate_calls_2 = fs::read_to_string(&gate_log_2).unwrap();
     assert!(
-        gate_calls_2.contains("lock run --class godot --slots 1 -- "),
+        gate_calls_2.contains("lock run --class capture --slots 1 -- "),
         "{gate_calls_2}"
     );
     #[cfg(target_os = "linux")]
     {
-        assert!(gate_calls_2.contains("NESTED godot"), "{gate_calls_2}");
+        assert!(gate_calls_2.contains("NESTED capture"), "{gate_calls_2}");
         assert!(crate::signal_helpers::is_lock_held(&lock_file));
         drop(holder);
         crate::signal_helpers::assert_lock_released(&lock_file);

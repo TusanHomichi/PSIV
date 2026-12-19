@@ -4,7 +4,7 @@
 //! - On-disk queue serialization (`<lock>.queue/<rank>-<seq>-<pid>-<class>`
 //!   under `<lock>.mutex`), FIFO arrival fairness, priority/gate ranks, and
 //!   dead-waiter pruning ([`queue`]).
-//! - Exclusive vs shared main-lock grants, Godot slot caps (`<lock>.godotN`),
+//! - Exclusive vs shared main-lock grants, capture slot caps (`<lock>.captureN`),
 //!   shared memory budgets (`<lock>.unitN`), no-budget class files
 //!   (`<lock>.classN`), and cap-mismatch refusal ([`grant`]).
 //! - High-level `own` / `wait` / `retry` / `release` admission primitives
@@ -20,11 +20,11 @@ pub mod queue;
 mod tests;
 
 pub use config::{
-    CLASS_FILE_KIND, ConfigError, DEFAULT_GODOT_SLOTS, GODOT_FILE_KIND, GODOT_SLOTS_ENV,
+    CAPTURE_FILE_KIND, CAPTURE_SLOTS_ENV, CLASS_FILE_KIND, ConfigError, DEFAULT_CAPTURE_SLOTS,
     HEAVY_LOCK_NAME, LockClass, MAX_CLASS_UNITS, MainLockMode, NO_BUDGET, QueueRank, RecordedFile,
-    ResourceKind, UNIT_FILE_KIND, UNIT_MB, UNITS_ENV, mutex_path, numbered_path, parse_godot_slots,
-    parse_lock_units, parse_numbered_index, parse_recorded_text, queue_dir, read_recorded,
-    suffixed_path,
+    ResourceKind, UNIT_FILE_KIND, UNIT_MB, UNITS_ENV, mutex_path, numbered_path,
+    parse_capture_slots, parse_lock_units, parse_numbered_index, parse_recorded_text, queue_dir,
+    read_recorded, suffixed_path,
 };
 pub use grant::{
     Grant, Need, SlotCapMismatch, TakenResources, check_cap, take_class_file, take_files, try_grant,
