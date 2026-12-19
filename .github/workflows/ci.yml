@@ -86,11 +86,14 @@ jobs:
         with:
           workspaces: rust -> target
           shared-key: psiv-rust
+          cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
       - name: Install Xvfb and Python test packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb python3-pil python3-numpy
+          sudo apt-get install -y --no-install-recommends \
+            xvfb xauth x11-xkb-utils xkb-data xfonts-base python3-pil python3-numpy
+          xvfb-run -a true
       - name: Install cargo-deny
         uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
         with:
@@ -159,12 +162,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: bevy -> target
+          cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
       - name: Install Linux desktop and software Vulkan libraries
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config libasound2-dev libudev-dev libx11-dev libxcursor-dev libxext-dev libxi-dev libxkbcommon-dev libxrandr-dev libxrender-dev libvulkan-dev libwayland-dev mesa-vulkan-drivers xvfb
+            pkg-config libasound2-dev libudev-dev libx11-dev libxcursor-dev libxext-dev libxi-dev libxkbcommon-dev libxrandr-dev libxrender-dev libvulkan-dev libwayland-dev mesa-vulkan-drivers xvfb xauth x11-xkb-utils xkb-data xfonts-base
+          xvfb-run -a true
       - name: Install cargo-deny
         uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
         with:
