@@ -13,13 +13,12 @@ fn parse(argv: &[&str]) -> Result<EndingAction, String> {
 }
 
 #[test]
-fn explicit_backend_and_host_survive_handoff_without_changing_the_default() {
+fn explicit_backend_and_host_survive_handoff_as_bevy_only() {
     let EndingAction::Run(defaults) = parse(&["staff"]).unwrap() else {
         panic!("missing run")
     };
-    assert_eq!(defaults.backend, CaptureBackendKind::Godot);
+    assert_eq!(defaults.backend, CaptureBackendKind::Bevy);
     assert!(!defaults.no_build);
-    assert!(parse(&["staff", "--bevy-host", "host"]).is_err());
     let EndingAction::Run(args) = parse(&[
         "credits",
         "--backend",
@@ -54,7 +53,6 @@ fn explicit_backend_and_host_survive_handoff_without_changing_the_default() {
     assert_eq!(inner.receipt_dir, args.receipt_dir);
     assert_eq!(inner.oracle_host, args.oracle_host);
     assert_eq!(inner.native_timeout_secs, 60);
-    assert!(inner.cargo_bin.is_none());
 }
 
 fn command(f: &EndingFixture) -> Command {
@@ -63,12 +61,11 @@ fn command(f: &EndingFixture) -> Command {
         .env_clear()
         .envs(crate::fixture_env())
         .env("PSIV_HEAVY_LOCK", &f.lock_file)
-        .env("PSIV_GODOT", "no-godot")
         .env("HOME", &f.checkout.home)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", f.checkout.home.join("gitconfig"))
         .env("GIT_CEILING_DIRECTORIES", &f.checkout.dir)
-        .args(["ending", "staff", "--backend", "bevy", "--root"])
+        .args(["ending", "staff", "--no-build", "--root"])
         .arg(&f.checkout.source)
         .args(["--receipt-dir", "proof"]);
     cmd
@@ -106,7 +103,6 @@ fn incompatible_options_and_missing_host_refuse_before_admission() {
     assert!(!fixture.checkout.dir.join("proof").exists());
     assert!(!fixture.lock_file.exists());
     assert!(!fixture.gate_log.exists());
-    assert!(!fixture.cargo_log.exists());
 }
 
 #[test]
@@ -115,10 +111,6 @@ fn linked_worker_reaches_the_oracle_without_godot_and_stops_before_capture() {
         let f = EndingFixture::new("ending-bevy-oracle");
         let checkout = &f.checkout;
         let dir = &checkout.dir;
-        fs::remove_dir_all(checkout.source.join("godot")).unwrap();
-        fs::remove_file(checkout.source.join(".godot-version")).unwrap();
-        fs::remove_dir_all(checkout.source.join("tools")).unwrap();
-        fs::remove_file(&checkout.library).unwrap();
         write_executable(
             &dir.join("bin/capture"),
             "#!/bin/sh\necho 'unexpected' > captured\nexit 1\n",
@@ -145,7 +137,6 @@ fn linked_worker_reaches_the_oracle_without_godot_and_stops_before_capture() {
         assert!(!dir.join("proof/receipt.json").exists());
         assert!(dir.join("proof/oracle.log").is_file());
         assert!(!dir.join("proof/run-root").exists());
-        assert!(!f.cargo_log.exists());
         #[cfg(target_os = "linux")]
         crate::signal_helpers::assert_lock_released(&f.lock_file);
     }

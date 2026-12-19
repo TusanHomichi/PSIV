@@ -17,11 +17,6 @@
 //!   (failed release probe receipt projection) -> [`release_probe_failure_receipt_serializes_cleanly_as_fail`]
 
 #[cfg(unix)]
-#[expect(dead_code, reason = "shared hermetic run-root test fixture")]
-#[path = "run_root_common/mod.rs"]
-mod run_root_common;
-
-#[cfg(unix)]
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -37,8 +32,6 @@ use psiv_native_verify::tape::evidence::{
     checkpoint_save_hashes, checkpoints_passed, load_checkpoints, load_observation_requests,
     observations_passed, read_json_report,
 };
-#[cfg(unix)]
-use run_root_common::Checkout;
 use serde_json::{Value, json};
 
 fn write_checkpoints_fixture(root: &Path, frames: &[u64]) -> PathBuf {
@@ -241,12 +234,19 @@ fn observations_wrapper_delegates_to_psiv_native_verify_contract() {
     assert!(observations_passed(&[], None, &obs_dir));
 }
 
+#[cfg(unix)]
+#[expect(dead_code, reason = "shared checkout fixture")]
+#[path = "support/checkout.rs"]
+mod checkout_mod;
+
 // These receipt tests take a real POSIX code and Git input snapshot.
 #[cfg(unix)]
 mod posix {
     use super::*;
+    use checkout_mod::Checkout;
+
     fn build_passing_receipt(checkout: &Checkout) -> (TapeReceipt, PathBuf) {
-        checkout.git(&["add", "."]);
+        checkout.git(&["add", "bevy/Cargo.toml", "rust/Cargo.toml"]);
         checkout.git(&[
             "-c",
             "user.name=Test",
@@ -257,12 +257,13 @@ mod posix {
             "base",
         ]);
 
-        let run_root = checkout.create("run-root").expect("create run root");
-        let driver = checkout.dir.join("native_tape.gd");
+        let ext_lib = checkout.dir.join("host_lib.so");
+        let driver = checkout.dir.join("tape_driver.bin");
         let verifier = checkout.dir.join("psiv-native-verify");
         let godot = checkout.dir.join("godot-bin");
         let tape = checkout.dir.join("run.tape");
         let snapshot = checkout.dir.join("slot_1.snapshot.sram");
+        fs::write(&ext_lib, b"library v1").expect("write library");
         fs::write(&driver, b"# driver\n").expect("write driver");
         fs::write(&verifier, b"verifier").expect("write verifier");
         fs::write(&godot, b"godot").expect("write godot");
@@ -270,7 +271,7 @@ mod posix {
         fs::write(&snapshot, b"slot bytes").expect("write snapshot");
 
         let code = collect_file_identities([
-            ("extension", run_root.library.as_path()),
+            ("extension", ext_lib.as_path()),
             ("driver", driver.as_path()),
             ("verifier", verifier.as_path()),
             ("godot", godot.as_path()),
@@ -294,15 +295,17 @@ mod posix {
         let mut env = BTreeMap::new();
         env.insert(
             "PSIV_RUNTIME_PACK".to_owned(),
-            run_root.pack().to_string_lossy().into_owned(),
+            pack.to_string_lossy().into_owned(),
         );
+        let run_root = json!({
+            "library": fs::canonicalize(&ext_lib).unwrap().to_string_lossy(),
+            "library_sha256": sha256(b"library v1"),
+            "pack": pack.to_string_lossy(),
+            "pack_sha256": pack_sha,
+        });
 
         let receipt = TapeReceipt {
-            command: vec![
-                godot.to_string_lossy().into_owned(),
-                "--path".to_owned(),
-                run_root.project().to_string_lossy().into_owned(),
-            ],
+            command: vec![godot.to_string_lossy().into_owned()],
             exit_code: 0,
             elapsed_s: round_elapsed_s(1.2345).expect("elapsed_s"),
             started_at_utc: "2026-12-14T00:00:00.000000+00:00".to_owned(),
@@ -319,7 +322,7 @@ mod posix {
             tape_sha256_before: tape_sha.clone(),
             effective_psiv_env: env,
             removed_inherited_psiv_keys: vec!["PSIV_OLD".to_owned()],
-            run_root: run_root.record.clone(),
+            run_root,
             tape: tape.to_string_lossy().into_owned(),
             tape_sha256: Some(tape_sha),
             source_save: None,
@@ -379,20 +382,16 @@ mod posix {
         assert_eq!(receipt.elapsed_s, 1.235);
         assert_eq!(
             receipt.code_identity_before["extension"].path,
-            fs::canonicalize(&receipt.run_root.library)
-                .expect("canonical run-root library")
-                .to_string_lossy()
+            receipt.run_root["library"].as_str().unwrap()
         );
         assert_eq!(
             receipt.effective_psiv_env["PSIV_RUNTIME_PACK"],
-            receipt
-                .run_root
-                .pack
-                .as_ref()
-                .expect("pack")
-                .to_string_lossy()
+            receipt.run_root["pack"].as_str().unwrap()
         );
-        assert_eq!(receipt.run_root.library_sha256, sha256(b"library v1"));
+        assert_eq!(
+            receipt.run_root["library_sha256"],
+            json!(sha256(b"library v1"))
+        );
 
         let written_path = write_receipt(&out_dir, &receipt).expect("write receipt.json");
         let text = fs::read_to_string(&written_path).expect("read receipt.json");
@@ -563,9 +562,9 @@ mod posix {
         assert!(receipt.compute_pass());
         assert_eq!(
             receipt.code_identity_before["extension"].sha256,
-            receipt.run_root.library_sha256
+            receipt.run_root["library_sha256"].as_str().unwrap()
         );
-        receipt.run_root.library_sha256 = sha256(b"library selected by the outer probe");
+        receipt.run_root["library_sha256"] = json!(sha256(b"library selected by the outer probe"));
         assert!(!receipt.compute_pass());
         assert!(!receipt.finalize().identity_stable);
     }
@@ -577,12 +576,12 @@ mod posix {
         assert!(base.compute_pass());
 
         assert_eq!(
-            base.run_root.pack_sha256.as_ref(),
-            Some(&base.pack_manifest_sha256_before)
+            base.run_root["pack_sha256"].as_str(),
+            Some(base.pack_manifest_sha256_before.as_str())
         );
-        for digest in [None, Some(sha256(b"foreign launch pack"))] {
+        for digest in [Value::Null, json!(sha256(b"foreign launch pack"))] {
             let mut other_pack = base.clone();
-            other_pack.run_root.pack_sha256 = digest;
+            other_pack.run_root["pack_sha256"] = digest;
             assert!(!other_pack.compute_pass());
             assert!(!other_pack.finalize().identity_stable);
         }

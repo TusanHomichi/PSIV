@@ -6,8 +6,6 @@ use psiv_native_verify::tape::{TapeAction, parse_int_auto, parse_tape_args};
 
 const BIN: &str = env!("CARGO_BIN_EXE_psiv-native-verify");
 
-/// Maps `NativeTapeIdentityGuard::test_direct_cli_imports_the_file_list_owner_without_pythonpath`
-/// and `NativeTapeIdentityGuard::test_cli_help_and_parser_never_invoke_native_verifier_or_cargo`.
 #[test]
 fn cli_help_and_parser_never_invoke_cargo_or_tools() {
     let parsed = parse_tape_args(&[
@@ -20,8 +18,9 @@ fn cli_help_and_parser_never_invoke_cargo_or_tools() {
     let TapeAction::Run(args) = parsed else {
         panic!("expected Run action");
     };
-    assert_eq!(args.rss_object_bound, None);
+    assert_eq!(args.bevy_host, None);
     assert_eq!(args.timeout, 600);
+    assert!(!args.no_build);
 
     let root_help = Command::new(BIN).arg("--help").output().expect("root help");
     assert!(root_help.status.success());
@@ -40,7 +39,6 @@ fn cli_help_and_parser_never_invoke_cargo_or_tools() {
     let help = Command::new(BIN)
         .args(["tape", "--help"])
         .env("PATH", scratch.path())
-        .env_remove("PSIV_GODOT")
         .env_remove("PSIV_GATE_BINARY")
         .output()
         .expect("tape --help");
@@ -51,7 +49,8 @@ fn cli_help_and_parser_never_invoke_cargo_or_tools() {
     );
     let stdout = String::from_utf8_lossy(&help.stdout);
     assert!(stdout.contains("--tape"));
-    assert!(stdout.contains("--rss-object-bound"));
+    assert!(stdout.contains("--bevy-host"));
+    assert!(stdout.contains("--no-build"));
 }
 
 /// Maps `NativeTapeIdentityGuard::test_frame_addressed_requests_are_accepted_by_the_replay_entrypoint`.
@@ -117,7 +116,7 @@ fn help_spelling_in_a_path_does_not_select_help() {
 }
 
 #[test]
-fn the_cpu_host_requires_an_explicit_backend_and_survives_the_worker_handoff() {
+fn bevy_host_rejects_retired_godot_flags_and_survives_the_worker_handoff() {
     fn parse(options: &[&str]) -> Result<Box<psiv_native_verify::tape::TapeArgs>, String> {
         let arguments = ["--tape", "input.tape", "--out", "my output"]
             .into_iter()
@@ -131,14 +130,12 @@ fn the_cpu_host_requires_an_explicit_backend_and_survives_the_worker_handoff() {
         Ok(parsed)
     }
 
-    assert_eq!(parse(&[]), parse(&["--backend=godot"]));
+    assert_eq!(parse(&[]), parse(&["--backend=bevy"]));
     for rejected in [
-        &["--bevy-host", "host"][..],
-        &["--backend", "bevy"],
+        &["--backend=godot"][..],
         &["--backend=other"],
         &["--backend=bevy", "--bevy-host="],
         &["--backend=godot", "--bevy-host=host"],
-        &["--backend=bevy", "--backend=godot", "--bevy-host=host"],
         &["--backend=bevy", "--bevy-host=a", "--bevy-host=b"],
     ] {
         assert!(parse(rejected).is_err(), "{rejected:?}");
@@ -175,6 +172,7 @@ fn the_cpu_host_requires_an_explicit_backend_and_survives_the_worker_handoff() {
     };
     let mut expected = parsed;
     expected.root = Some(root);
+    expected.no_build = true;
     expected.internal_held_replay = true;
     assert_eq!(*worker, expected);
     // Absolute paths normalize repeated and platform-specific separators.

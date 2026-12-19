@@ -15,25 +15,17 @@ use std::time::{Duration, Instant};
 use psiv_gate::locations::LockPaths;
 use psiv_gate::reservation::{Request, Reservation, cap};
 use psiv_gate::supervise;
-use psiv_native_verify::certification::{
-    CertificationPlan, CertifyFlags, CertifyReceipt, CompareBackend, DisplayMode, ExecutionConfig,
-    ExitLeakBackend, LaunchTimeout, Pair, build_xvfb_config_with_trampoline,
-    collect_git_provenance, execute_plan, write_receipt,
-};
-use psiv_native_verify::godot::{GodotEnv, VERSION_FILE, resolve};
-use psiv_native_verify::run_root::create_run_root;
-use psiv_pack::png::encode_rgb;
 use rustix::process::{Pid, Signal, kill_process, setsid};
 
-use crate::run_root_common::Checkout;
-
-pub(super) const BIN: &str = env!("CARGO_BIN_EXE_psiv-native-verify");
 const GATE_HELPER_ENV: &str = "PSIV_CERTIFY_TEST_GATE_LOCK";
-pub(super) const CAPTURE_HELPER_ENV: &str = "PSIV_CERTIFY_TEST_CAPTURE_HELPER";
 const ORPHAN_MODE_ENV: &str = "PSIV_CERTIFY_TEST_ORPHAN_MODE";
 const ORPHAN_PID_ENV: &str = "PSIV_CERTIFY_TEST_ORPHAN_PID";
 const ORPHAN_STUBBORN_ENV: &str = "PSIV_CERTIFY_TEST_ORPHAN_STUBBORN";
 pub(super) const TIMEOUT: Duration = Duration::from_secs(15);
+
+pub(super) fn sh_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\"'\"'"))
+}
 
 pub(super) fn write_executable(path: &Path, body: &str) {
     if let Some(parent) = path.parent() {
@@ -67,46 +59,6 @@ pub(super) fn assert_dead_soon(pid: u32, label: &str) {
         std::thread::sleep(Duration::from_millis(20));
     }
     panic!("{label} pid {pid} remained alive after cancellation");
-}
-
-pub(super) fn wait_for_pid(child: &mut Child, path: &Path) -> u32 {
-    let deadline = Instant::now() + TIMEOUT;
-    while Instant::now() < deadline {
-        if let Ok(text) = fs::read_to_string(path)
-            && let Ok(pid) = text.trim().parse::<u32>()
-            && pid > 0
-        {
-            return pid;
-        }
-        check_running(child, path, deadline);
-        std::thread::sleep(Duration::from_millis(15));
-    }
-    panic!("timed out waiting for pid file {}", path.display());
-}
-
-pub(super) fn wait_for_file(child: &mut Child, path: &Path) {
-    let deadline = Instant::now() + TIMEOUT;
-    while Instant::now() < deadline {
-        if path.is_file() {
-            return;
-        }
-        check_running(child, path, deadline);
-        std::thread::sleep(Duration::from_millis(15));
-    }
-    panic!("timed out waiting for {}", path.display());
-}
-
-fn check_running(child: &mut Child, path: &Path, deadline: Instant) {
-    if child.try_wait().expect("poll child").is_some() {
-        let out = collect_output(child, deadline.saturating_duration_since(Instant::now()));
-        panic!(
-            "child exited early ({}) before creating {}\nstdout:\n{}\nstderr:\n{}",
-            out.status,
-            path.display(),
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
 }
 
 pub(super) fn wait_child_output(child: Child) -> Output {
@@ -251,26 +203,6 @@ pub(super) fn orphan_spawn_snippet(pid_file: &Path, stubborn: bool) -> String {
     )
 }
 
-pub(super) fn setup_checkout_with_version(label: &str) -> Checkout {
-    let checkout = Checkout::new(label);
-    fs::write(checkout.source.join(VERSION_FILE), "4.7.1\n").expect("write .godot-version");
-    fs::create_dir_all(checkout.source.join("rust")).expect("create rust dir");
-    fs::write(
-        checkout.source.join("rust/Cargo.toml"),
-        "[workspace]\nmembers = []\n",
-    )
-    .expect("write dummy Cargo.toml");
-    let _ = Command::new("git")
-        .args(["add", VERSION_FILE, "rust/Cargo.toml"])
-        .current_dir(&checkout.source)
-        .output();
-    let _ = Command::new("git")
-        .args(["commit", "-m", "add version and manifest"])
-        .current_dir(&checkout.source)
-        .output();
-    checkout
-}
-
 /// Run the generated wrapper through its interpreter. Linux can refuse
 /// direct execution with ETXTBSY if a sibling fork inherited the writer.
 /// The script still execs the lock helper, preserving the signal target.
@@ -319,71 +251,6 @@ pub(super) fn setup_real_gate_wrapper(dir: &Path) -> PathBuf {
         ),
     );
     wrapper
-}
-
-pub(super) fn setup_fake_godot_version_only(dir: &Path) -> PathBuf {
-    let bin = dir.join("bin/fake-godot");
-    write_executable(
-        &bin,
-        "#!/bin/sh\n\
-         if [ \"${1:-}\" = '--version' ]; then\n\
-           echo '4.7.1.stable.official.synthetic'\n\
-           exit 0\n\
-         fi\n\
-         exit 0\n",
-    );
-    bin
-}
-
-pub(super) fn setup_fake_xvfb(
-    dir: &Path,
-    pid_file: &Path,
-    sleep_pid_file: &Path,
-    orphan_pid_file: &Path,
-    stubborn: bool,
-) -> PathBuf {
-    let bin = dir.join("bin/fake-xvfb");
-    let trap_line = if stubborn {
-        "trap '' TERM INT HUP"
-    } else {
-        "trap 'exit 0' TERM INT HUP"
-    };
-    let spawn_orphan = orphan_spawn_snippet(orphan_pid_file, stubborn);
-    write_executable(
-        &bin,
-        &format!(
-            "#!/bin/sh\n\
-             set -eu\n\
-             fd=''\n\
-             while [ \"$#\" -gt 0 ]; do\n\
-               if [ \"$1\" = '-displayfd' ]; then\n\
-                 fd=\"$2\"; shift 2\n\
-               else\n\
-                 shift\n\
-               fi\n\
-             done\n\
-             {trap_line}\n\
-             printf '%s\\n' \"$$\" > '{pid}.tmp'\n\
-             mv '{pid}.tmp' '{pid}'\n\
-             sleep 120 &\n\
-             printf '%s\\n' \"$!\" > '{sleep_pid}.tmp'\n\
-             mv '{sleep_pid}.tmp' '{sleep_pid}'\n\
-             {spawn_orphan}\n\
-             printf '89\\n' > \"/proc/self/fd/$fd\"\n\
-             while true; do sleep 1; done\n",
-            pid = pid_file.display(),
-            sleep_pid = sleep_pid_file.display(),
-        ),
-    );
-    bin
-}
-
-pub(super) fn solid_retail_png(rgb: [u8; 3]) -> Vec<u8> {
-    let mut pixels = Vec::with_capacity(320 * 224 * 3);
-    for _ in 0..(320 * 224) {
-        pixels.extend_from_slice(&rgb);
-    }
-    encode_rgb(320, 224, &pixels).expect("encode retail PNG")
 }
 
 /// Self-helper entrypoint backing `setup_real_gate_wrapper` through the shared
@@ -560,117 +427,4 @@ pub(crate) fn run_detached_orphan_helper_if_requested() {
         }
         other => panic!("unknown orphan helper mode: {other:?}"),
     }
-}
-
-/// Self-helper entrypoint exercising full multi-pair capture cancellation with
-/// real `psiv_gate::supervise`, real `RunRoot`, real `__exec-pdeathsig` fake
-/// Xvfb, production `LaunchTimeout::Scaled` (`timeout <N>s <godot>`),
-/// `execute_plan`, and atomic `write_receipt`.
-pub(crate) fn run_capture_helper_if_requested() {
-    let Some(root_raw) = std::env::var_os(CAPTURE_HELPER_ENV) else {
-        return;
-    };
-    supervise::install().expect("install supervision in capture helper");
-    let cancel = supervise::cancel_flag().expect("cancel flag armed");
-
-    let work_dir = PathBuf::from(root_raw);
-    let source = PathBuf::from(std::env::var_os("TEST_SOURCE").expect("TEST_SOURCE"));
-    let receipt = PathBuf::from(std::env::var_os("TEST_RECEIPT").expect("TEST_RECEIPT"));
-    let godot_bin = PathBuf::from(std::env::var_os("TEST_GODOT").expect("TEST_GODOT"));
-    let xvfb_bin = PathBuf::from(std::env::var_os("TEST_XVFB").expect("TEST_XVFB"));
-    let fixtures = PathBuf::from(std::env::var_os("TEST_FIXTURES").expect("TEST_FIXTURES"));
-    let expected_sha = std::env::var("TEST_EXPECTED_SHA").expect("TEST_EXPECTED_SHA");
-
-    let godot_env = GodotEnv::new().with_godot(godot_bin.to_string_lossy().as_ref());
-    let godot = resolve(&godot_env, &source.join(VERSION_FILE)).expect("resolve fake godot");
-    let run_root = create_run_root(
-        &receipt.join("run-root"),
-        &psiv_native_verify::run_root::RunRootOptions::new(&source).with_projects(1),
-    )
-    .expect("create run root");
-
-    let env_1: &[(&str, &str)] = &[("PSIV_DEBUG_PAIR", "first")];
-    let env_2: &[(&str, &str)] = &[("PSIV_DEBUG_PAIR", "second")];
-    let env_3: &[(&str, &str)] = &[("PSIV_DEBUG_PAIR", "third")];
-    let pairs = vec![
-        Pair {
-            name: "pair-first",
-            env: env_1,
-            tick: 300,
-            oracle_frame: "expected/frame_1.png",
-            oracle_sha256: &expected_sha,
-            recipe: None,
-        },
-        Pair {
-            name: "pair-second",
-            env: env_2,
-            tick: 200,
-            oracle_frame: "expected/frame_2.png",
-            oracle_sha256: &expected_sha,
-            recipe: None,
-        },
-        Pair {
-            name: "pair-third",
-            env: env_3,
-            tick: 100,
-            oracle_frame: "expected/frame_3.png",
-            oracle_sha256: &expected_sha,
-            recipe: None,
-        },
-    ];
-    let flags = CertifyFlags::bundled().expect("bundled flags");
-    let plan = CertificationPlan::from_pairs(pairs, flags.clone()).expect("build plan");
-    let xvfb_cfg = build_xvfb_config_with_trampoline(&flags, &xvfb_bin, Path::new(BIN));
-    let mut inherited: std::collections::BTreeMap<String, String> = std::env::vars().collect();
-    inherited.insert(
-        "FAKE_SHOT_FIXTURES".to_owned(),
-        fixtures.to_string_lossy().into_owned(),
-    );
-
-    // Exercise the actual production `LaunchTimeout::Scaled` path (`timeout <N>s <godot>`).
-    let mut config = ExecutionConfig::new(&work_dir, &receipt, 1, &flags)
-        .with_display(DisplayMode::xvfb_with(xvfb_cfg))
-        .with_launch_timeout(LaunchTimeout::Scaled)
-        .with_inherited_env(inherited)
-        .with_cancel(cancel);
-    if let Some(binary) = std::env::var_os("TEST_CERTIFY_COMPARE") {
-        config = config.with_compare(CompareBackend::Command(binary.into()));
-    }
-    if let Some(binary) = std::env::var_os("TEST_CERTIFY_SCANNER") {
-        config = config.with_exit_leaks(ExitLeakBackend::Command(binary.into()));
-    }
-
-    let outcome = execute_plan(&plan, &run_root, &godot, &config).expect("execute synthetic plan");
-    supervise::stop_descendants_within(Duration::from_secs(1));
-    run_root.release().expect("release run root");
-
-    let stop_sig = supervise::stopped().ok().flatten();
-    if stop_sig.is_some() {
-        assert!(outcome.interrupted.is_some(), "executor lost interruption");
-        assert!(!outcome.all_passed());
-    }
-    let interrupted = match stop_sig {
-        Some(sig) => Some(supervise::format_stop_reason(sig)),
-        None => outcome.interrupted.clone(),
-    };
-    let receipt_record = CertifyReceipt {
-        git: collect_git_provenance(&source),
-        jobs: 1,
-        launches: outcome.planned_launches,
-        oracle_s: outcome.oracle_s,
-        capture_s: outcome.capture_s,
-        interrupted,
-        backend: psiv_native_verify::certification::CaptureBackendKind::Godot,
-        run_root: Some(run_root.record.clone()),
-        bevy: None,
-        pairs: outcome.verdicts.clone(),
-    };
-    write_receipt(&receipt, &receipt_record).expect("write partial receipt");
-
-    let code = match stop_sig {
-        Some(sig) => 128i32 + i32::from(sig),
-        None if outcome.all_passed() => 0,
-        None => 1,
-    };
-    std::process::exit(code);
 }

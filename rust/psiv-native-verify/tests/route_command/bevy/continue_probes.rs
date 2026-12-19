@@ -10,13 +10,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use psiv_data::tape_replay::{ReplayResult, TapeReplayReport, TapeReplayRequest, TapeStartKind};
-use psiv_native_verify::run_root::sha256_file;
 use psiv_native_verify::sha256;
 use psiv_native_verify::tape::evidence::pack_manifest_sha256;
+use psiv_native_verify::tape::evidence::sha256_file;
 use psiv_runtime::tape::fnv1a64;
 use serde_json::{Value, json};
 
-use crate::replay::godot::sh_single_quote;
+use crate::signal_helpers::sh_single_quote;
 use crate::{read_json, write_executable};
 
 use super::fake_host::HostBehavior;

@@ -1,16 +1,14 @@
 //! Pair table contract tests ported from `tests/test_certify.py` (`PairTableCase`).
 
-use std::collections::BTreeSet;
 use std::path::Path;
 
 use psiv_native_verify::certification::recipes::{
     TAPE_27, TAPE_35, TAPE_38, TAPE_38_LOOP, TAPE_43, TAPE_43_TONE, TAPE_45, TAPE_46,
 };
 use psiv_native_verify::certification::{
-    CERTIFY_FLAGS_PATH, CertifyFlags, ENDING_ENV, PAIRS, PREEMPTIVE_ENV, RECIPES, Region,
-    SCENE_ENV, is_valid_sha256_hex, validate_pairs,
+    ENDING_ENV, PAIRS, PREEMPTIVE_ENV, RECIPES, Region, SCENE_ENV, is_valid_sha256_hex,
+    validate_pairs,
 };
-use serde_json::Value;
 
 use crate::{
     BATTLE, ECLIPSE_TORCH, ENDING_LOOP, EVENT_BATTLE_ENTRY, EVENT_BATTLE_FIELD, EVENT_BATTLE_SWEEP,
@@ -503,41 +501,4 @@ fn recipes_name_their_own_frame() {
             assert!(root.join(recipe.tape).is_file(), "{}", recipe.tape);
         }
     }
-}
-
-#[test]
-fn xvfb_args_and_godot_flags_come_from_certify_flags_json() {
-    let root = psiv_testkit::repo_root();
-    let on_disk = std::fs::read_to_string(root.join(CERTIFY_FLAGS_PATH)).unwrap();
-    let raw: Value = serde_json::from_str(&on_disk).unwrap();
-    let keys: BTreeSet<&str> = raw
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    assert_eq!(keys, BTreeSet::from(["xvfb_args", "godot_flags"]));
-
-    let parsed_disk = CertifyFlags::parse(&on_disk).unwrap();
-    let bundled = CertifyFlags::bundled().unwrap();
-    assert_eq!(bundled, parsed_disk);
-    assert_eq!(
-        bundled.xvfb_args,
-        ["-screen", "0", "640x480x24", "-nolisten", "tcp"]
-    );
-    assert_eq!(
-        bundled.godot_flags,
-        [
-            "--display-driver",
-            "x11",
-            "--rendering-method",
-            "gl_compatibility",
-            "--rendering-driver",
-            "opengl3",
-            "--audio-driver",
-            "Dummy",
-            "--fixed-fps",
-            "60",
-        ]
-    );
 }

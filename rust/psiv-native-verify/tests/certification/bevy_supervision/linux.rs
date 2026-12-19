@@ -9,12 +9,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use crate::replay::godot::sh_single_quote;
+use crate::signal_helpers::sh_single_quote;
 use psiv_gate::lock_reporting::RUNNER_WAIT_ENV;
 use psiv_gate::supervise;
 use psiv_native_verify::certification::{
     BEVY_HOST_ENV, BevyExecutionConfig, BevyLaunchRequest, CaptureTask, CertificationPlan,
-    CertifyFlags, GATE_BINARY_ENV, HEAVY_LOCK_CLASS_ENV, HEAVY_LOCK_HELD_ENV, HEAVY_LOCK_SLOTS_ENV,
+    GATE_BINARY_ENV, HEAVY_LOCK_CLASS_ENV, HEAVY_LOCK_HELD_ENV, HEAVY_LOCK_SLOTS_ENV,
     LaunchTimeout, capture_bevy_launch_group_supervised, execute_bevy_plan, group_tasks,
 };
 use psiv_native_verify::sha256;
@@ -117,32 +117,29 @@ pub(crate) fn run_bevy_multi_capture_helper_if_requested() {
         [("PSIV_DEBUG_EVENT", "0x30")],
         [("PSIV_DEBUG_EVENT", "0x40")],
     );
-    let plan = CertificationPlan::from_pairs(
-        vec![
-            synth_pair(
-                "pair-first",
-                &e1,
-                300,
-                "expected/frame_1.png",
-                &expected_sha,
-            ),
-            synth_pair(
-                "pair-second",
-                &e2,
-                200,
-                "expected/frame_2.png",
-                &expected_sha,
-            ),
-            synth_pair(
-                "pair-third",
-                &e3,
-                100,
-                "expected/frame_3.png",
-                &expected_sha,
-            ),
-        ],
-        CertifyFlags::bundled().unwrap(),
-    )
+    let plan = CertificationPlan::from_pairs(vec![
+        synth_pair(
+            "pair-first",
+            &e1,
+            300,
+            "expected/frame_1.png",
+            &expected_sha,
+        ),
+        synth_pair(
+            "pair-second",
+            &e2,
+            200,
+            "expected/frame_2.png",
+            &expected_sha,
+        ),
+        synth_pair(
+            "pair-third",
+            &e3,
+            100,
+            "expected/frame_3.png",
+            &expected_sha,
+        ),
+    ])
     .unwrap();
     let config = BevyExecutionConfig::new(&root, &receipt, &host, &pack, 1)
         .with_launch_timeout(LaunchTimeout::ScaledInProcess)

@@ -21,7 +21,8 @@ use psiv_native_verify::sha256;
 use psiv_pack::png::{encode_indexed, encode_rgb};
 use serde_json::{Value, json};
 
-use crate::pipeline_and_controls::{setup_fake_oracle_copying, write_oracle_and_capture_fixtures};
+use crate::setup_fake_oracle_copying;
+use crate::write_oracle_and_capture_fixtures;
 use crate::{
     EndingFixture, SyntheticPair, fixture_env, sh_single_quote, synthetic_credits_pairs,
     synthetic_credits_plan, synthetic_staff_pairs, synthetic_staff_plan, write_executable,

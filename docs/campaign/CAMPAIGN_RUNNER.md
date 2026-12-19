@@ -360,28 +360,17 @@ the Field physics callback and every input/Session boundary still run. Selected
 presentation evidence, not proof of input or persistent state.
 
 **The whole route.** On Linux, `tools/verify_native_route.py` runs
-`psiv-native-verify route`. The launcher resolves a current verifier before
-admission and uses its own checkout for default tools and pack paths. Relative
-arguments still resolve from the caller's working directory. The verifier
-reserves one Godot slot, replays a completed tape once from New Game and checks
-every chapter save at the frame its chapter ended on. Godot is the default.
-For state and save checks without the extension, use the
-[Bevy route backend](#replay-a-campaign-with-bevy).
+`psiv-native-verify route` on the Bevy host (`psiv-bevy-tape`). The launcher
+resolves a current verifier before admission and uses its own checkout for
+default tools and pack paths. Relative arguments still resolve from the
+caller's working directory. The verifier reserves one `godot` heavy-lock slot,
+replays a completed tape once from New Game and checks every chapter save at
+the frame its chapter ended on. See [replay a campaign with Bevy](#replay-a-campaign-with-bevy).
 
-On Godot, `native_tape.gd` takes
-a checkpoint list (`PSIV_TAPE_CHECKPOINTS`: frame, label, expected save) and
-compares `Runtime::slot_bytes` with each saved chapter the moment the Field has
-consumed that many Session frames; the first mismatch fails the run naming the
-chapter, its frame and the first differing byte, and keeps the native bytes next
-to the receipt. `--until-chapter ID` replays the prefix that ends with a chapter
-(`PSIV_TAPE_STOP_AT`). The verifier writes one receipt per chapter
-(`chapters/NN-id.json`: frames, wall time, native snapshot SHA-256, match) and a
-`summary.json`/`summary.md`, and refuses a run directory whose chapter saves no
-longer hash to the report's `save_fnv`. Pass `--library` with an
-opt-level-3 extension to replay the route in hours rather than a day (the
-extension-build paragraph below measures the plain debug build at 90 frames/s;
-the release build replayed the full 84-chapter route at 730 frames/s, 8,575.7 s
-for 6,260,544 frames). The flag reaches `--continue-probes` too.
+The verifier writes one receipt per chapter (`chapters/NN-id.json`: frames,
+wall time, native snapshot SHA-256, match) and a `summary.json`/`summary.md`,
+and refuses a run directory whose chapter saves no longer hash to the report's
+`save_fnv`. `--until-chapter ID` replays the prefix that ends with a chapter.
 
 Give each run a fresh `--out` directory. The verifier checks the entire
 tape length against the report even for a prefix, then compares each selected
@@ -392,29 +381,19 @@ save and consumes zero frames. It refuses input drops, observations and
 memory sampling, which require the continuous replay.
 
 ```bash
-# Once, in the worktree that will replay: an extension that replays at about
-# 1,000 frames/s. Its peak (5.6 GB) makes it exclusive. The variable sets the
-# profile, not the godot crates' own opt-level-0 overrides in rust/Cargo.toml,
-# so the two --config flags raise those.
-CARGO_BUILD_JOBS=2 CARGO_PROFILE_DEV_OPT_LEVEL=3 CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=false \
-  python3 tools/heavy_lock.py run --class exclusive -- cargo build --manifest-path rust/Cargo.toml -p psiv-godot \
-  --config 'profile.dev.package.godot-core.opt-level=3' --config 'profile.dev.package.godot-ffi.opt-level=3'
+# Build the release campaign runner, verifier, and headless Bevy capture host.
 CARGO_BUILD_JOBS=2 python3 tools/heavy_lock.py run --class build -- \
   cargo build --release --manifest-path rust/Cargo.toml -p psiv-campaign -p psiv-native-verify
+CARGO_BUILD_JOBS=2 python3 tools/heavy_lock.py run --class build -- \
+  cargo build --release --manifest-path bevy/Cargo.toml --bin psiv-bevy-capture
 rust/target/release/psiv-campaign run rust/psiv-campaign/routes/main.json \
   --save-dir build/r2-route --tape build/r2-route/run.tape --report build/r2-route/report.json
 # Each verifier takes its own godot-class slot of the heavy-run lock.
-python3 tools/verify_native_route.py --run-dir build/r2-route --out build/r2-native
-python3 tools/verify_native_route.py \
-  --run-dir build/r2-route --out build/r2-native-continue --continue-probes
-
-# Or a release extension passed explicitly, on the replay and the probes.
-python3 tools/heavy_lock.py run --class exclusive -- \
-  cargo build --release --manifest-path rust/Cargo.toml -p psiv-godot
 python3 tools/verify_native_route.py --run-dir build/r2-route --out build/r2-native \
-  --library rust/target/release/libpsiv_godot.so
-python3 tools/verify_native_route.py --run-dir build/r2-route --out build/r2-native-continue \
-  --continue-probes --library rust/target/release/libpsiv_godot.so
+  --bevy-host bevy/target/release/psiv-bevy-capture
+python3 tools/verify_native_route.py \
+  --run-dir build/r2-route --out build/r2-native-continue --continue-probes \
+  --bevy-host bevy/target/release/psiv-bevy-capture
 ```
 
 **Why one process, not one per chapter.** Replaying each chapter from the
@@ -423,24 +402,20 @@ and no frame counter, so a loaded game restarts both and the same pads play
 other battles. `psiv-campaign run --from-chapter holt` from the Academy save
 plays a different number of frames than the full run and writes a slot that
 differs from it; the split tape of that chapter, replayed natively from the
-same save, fails its slot comparison. This is the runtime's contract, not a Godot divergence (the
-headless replay shows the same), so the whole tape replays once and the
-checkpoints carry the chapter saves. `split-tape` is kept because the pieces
-add up to the tape, but no check replays one alone.
+same save, fails its slot comparison. This is the runtime's contract, not a
+client divergence (the headless replay shows the same), so the whole tape
+replays once and the checkpoints carry the chapter saves. `split-tape` is kept
+because the pieces add up to the tape, but no check replays one alone.
 
-**The extension build.** The plain debug extension replays chapter one
-(32,308 frames) in 359.7 s, 90 frames/s, which would take about nineteen hours
-for the current 84-chapter route (6,260,544 frames). Sampling the process showed the time in the YM2612 core
-(then Nuked OPN2's `ym3438.c`, compiled at -O0 in a dev profile, since
-replaced by the `opn2` crate) and in godot-rust's strict safeguards, not in
-the session. The same chapter takes 30.5 s, 1,059
-frames/s, with `CARGO_PROFILE_DEV_OPT_LEVEL=3` and debug assertions off. The
-library lands at the path the `.gdextension` names, so a later plain
-`cargo build -p psiv-godot` replaces it with the slow one again. The replay
-runs from a copy of that library made by `psiv-native-verify` in its own run
-root. A concurrent build leaves the copy intact. The
-receipt records the copy's SHA-256 and the mapped path and inode. Debug assertions are
-off in this build and on in the Rust suites.
+**Historical Godot extension timing.** Before the Bevy cutover, the plain
+debug Godot extension replayed chapter one (32,308 frames) in 359.7 s, 90
+frames/s, which would take about nineteen hours for the current 84-chapter
+route (6,260,544 frames). Sampling showed the time in the YM2612 core (then
+Nuked OPN2's `ym3438.c`, compiled at -O0 in a dev profile, since replaced by
+the `opn2` crate) and in godot-rust's strict safeguards, not in the session.
+The same chapter took 30.5 s, 1,059 frames/s, with
+`CARGO_PROFILE_DEV_OPT_LEVEL=3` and debug assertions off. That retired Godot
+extension path has been replaced by `psiv-bevy-capture`.
 
 The tape replay runs headless with the render loop off: it exercises input,
 state and the save writer, not the picture, and takes no mid-run capture. The
@@ -588,15 +563,14 @@ input tape before accepting the requests, so changed pads cannot silently
 reuse old addresses.
 
 Observation request schemas, pinned tape SHA-256, result frames and capture-file
-identity, [run-root preparation and snapshots](../../rust/psiv-native-verify/src/run_root.rs),
-and the standalone alarm, ORDER and Zema presentation verifiers
+identity, and the standalone alarm, ORDER and Zema presentation verifiers
 (including PNG decoding and pixel comparisons through `psiv-compare`) are owned
 by [`psiv-native-verify`](../../rust/psiv-native-verify/src/lib.rs). Build it
 under the build lock before the Python native entry points. The fast and full
 gates provision it once at Python-suite startup, before spawning workers;
-standalone validation remains read-only and never builds inside Godot.
+standalone validation remains read-only and never builds inside the host.
 Standalone suite startup needs a build reservation; prepare the binary before
-entering a narrow Python or Godot holder. A stale local binary is rejected by a
+entering a narrow Python or host holder. A stale local binary is rejected by a
 source-identity handshake. `PSIV_NATIVE_VERIFY_BINARY` selects an explicit
 packaged binary (as the Nix platform check does).
 

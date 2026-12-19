@@ -26,7 +26,7 @@ first try.
      owning files and focused test command.
    - [docs/RUNTIME_DESIGN.md](docs/RUNTIME_DESIGN.md#data-and-runtime-layers)
      defines the layer boundary: game rules live in `rust/psiv-core` /
-     `rust/psiv-runtime`, never duplicated in Godot (`rust/psiv-godot`) or test
+     `rust/psiv-runtime`, never duplicated in the Bevy host (`bevy/`) or test
      drivers.
    - [docs/README.md](docs/README.md) indexes all retail research docs and the
      single-owner rules table.
@@ -40,8 +40,8 @@ first try.
      polish, packaging, and core refactors.
    - **With your own US retail ROM:** Follow
      [Build from source](README.md#build-from-source) to build `runtime-pack/`
-     and compile `psiv-godot`, then run the pack-backed battle/field/runtime
-     tests and launch the game with `tools/godot.py run`.
+     and build the Bevy host (`bevy/`), then run the pack-backed
+     battle/field/runtime tests and launch the game with `cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy-preview`.
    - **External fork PRs vs. maintainer machine:** Some sections of
      [AGENTS.md](AGENTS.md) and [docs/AGENT_WORKFLOW.md](docs/AGENT_WORKFLOW.md)
      refer to the maintainer's internal pipeline (`steward`, `burrow`, `gate`,

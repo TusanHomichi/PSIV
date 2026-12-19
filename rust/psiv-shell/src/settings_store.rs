@@ -277,7 +277,7 @@ mod tests {
         let scratch = psiv_testkit::scratch_dir("settings-explicit");
         let custom = scratch.join("custom.json");
         let loc = resolve_settings_location(
-            &["--script", "/repo/tools/native/native_continue.gd"],
+            &["--script", "synthetic-script"],
             Some(custom.as_os_str()),
             true,
             &checkout(&scratch),
@@ -307,7 +307,7 @@ mod tests {
         let on_disk = std::fs::read(&disk_path).unwrap();
 
         let scripted = resolve_settings_location(
-            &["--script", "/repo/tools/native/native_continue.gd"],
+            &["--script", "synthetic-script"],
             None,
             false,
             &checkout(&scratch),
@@ -439,12 +439,8 @@ mod tests {
         assert!(!overridden.verification_neutral);
 
         // Scripted / verification isolation still wins over portable mode when `PSIV_SETTINGS` is unset.
-        let scripted = resolve_settings_location(
-            &["--script", "tools/native/native_continue.gd"],
-            None,
-            false,
-            &install,
-        );
+        let scripted =
+            resolve_settings_location(&["--script", "synthetic-script"], None, false, &install);
         assert_eq!(scripted.path, None);
         assert!(scripted.verification_neutral);
     }

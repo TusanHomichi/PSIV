@@ -109,8 +109,8 @@ mod posix {
     #[test]
     fn changed_extension_or_driver_cannot_keep_a_stable_receipt() {
         let scratch = psiv_testkit::scratch_dir("te-code-id");
-        let ext = scratch.join("libpsiv_godot.so");
-        let drv = scratch.join("native_tape.gd");
+        let ext = scratch.join("host_lib.so");
+        let drv = scratch.join("tape_driver.bin");
         fs::write(&ext, b"stub extension").expect("write extension");
         fs::write(&drv, b"stub driver").expect("write driver");
 
@@ -190,7 +190,7 @@ mod posix {
     fn code_paths_and_file_identity_negative_controls_fail_closed() {
         let scratch = psiv_testkit::scratch_dir("te-code-neg");
         let ext = scratch.join("ext.so");
-        let drv = scratch.join("native_tape.gd");
+        let drv = scratch.join("tape_driver.bin");
         let ver = scratch.join("verifier");
         let god = scratch.join("godot");
         for (p, body) in [

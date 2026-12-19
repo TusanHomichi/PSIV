@@ -121,7 +121,7 @@ shared `boarding_snap` rule, scene op and existing runtime camera glide carry
 that ordering. A scene-only body occupies the draw slot during the blocking
 pan, before the persistent selector is written. Runtime compares its
 `Saved_Sound_Index` word and emits the two sound writes only on a mismatch;
-Godot plays the chosen sound without deciding the branch. The selected
+the host plays the chosen sound without deciding the branch. The selected
 `Vehicle_Index` then draws the same machine from the pack's sheet and map
 palette. The Ice Digger is
 story-live:
@@ -237,7 +237,7 @@ random battles, input and object updates in that order.
 
 `FieldRoutine_Battle` (`ps4.asm:117926-117949`) selects music `$96`
 (`CyberneticCarnival`) while mounted and `$95` (`MeetThemHeadOn`) on foot.
-The Godot path dispatches `$96` for mounted random/debug battles. Retail's
+The runtime dispatches `$96` for mounted random/debug battles. Retail's
 `loc_78EE` (`ps4.asm:11408-11414`) replaces the ordinary party with one
 vehicle fighter whose id is `Vehicle_Index + $B` and sets `Obj_Fighters = 1`.
 The runtime uses `Battle::start_vehicle`, keeps the saved member's current
@@ -320,7 +320,7 @@ the selected element factor, and byte 4 as the power bonus. N-Spher first takes
 the same proven damage path, then runs `AbilityEffect_Death`'s separate chance
 roll (`ps4.asm:9098`, `9513-9608`) against mental resistance and the Destroy
 factor; a landed effect marks the target dead and emits the vehicle effect
-timeline event. The Godot timeline consumes that event without adding a fake
+timeline event. The presentation timeline consumes that event without adding a fake
 vehicle-specific damage number; the existing resolved-damage and death beats
 carry the visible result.
 
@@ -363,8 +363,8 @@ variant: map count
 ```
 
 `GameData::vehicle_sheet_for_map` resolves the map-specific three-sheet set,
-falling back to the base selector sheet only for filtered/older packs. Godot
-(`rust/psiv-godot/src/field_canvas.rs`) uploads the field through
+falling back to the base selector sheet only for filtered/older packs. The
+host uploads the field through
 `psiv_frame::field::FieldCanvas`, sharing the vehicle sheet, frame, placement
 and visibility model in `psiv_frame::sprites`. A mounted battle shows the machine's panel ([mounted windows](../battle/BATTLE_COMMAND_UI.md#mounted-windows-857)). Field sheets
 read their line-3 indices through the live CRAM path
@@ -374,36 +374,11 @@ copy replaces that line before the vehicle body is exposed. The palette
 counts are disassembly/data-backed extraction results; tape 29 is a movement
 and entry oracle, not a CRAM-capture tape.
 
-### Native palette fixture
+### Palette inspection tests
 
-`tools/native/native_vehicle_palette.gd` mounts a Land Rover in the existing
-Anger Tower `$99` fixture, where the tone holds line 2. This is an injected
-rendering fixture, not a campaign route or an original-game comparison. It
-queries the live `FieldCanvas` placement and full selected sheet through
-`Field.debug_field_palette_sprite("vehicle", -1)` (`PSIV_DEBUG_ROUTE=1`, backed
-by `FieldCanvas::inspect_sprite` without `Sprite2D` child scanning), captures
-the vehicle's full sheet, active frame and 1280×800 viewport before and during
-the tone, and requires live CRAM, live line 3 on every opaque sheet pixel, a
-changed line 3, unchanged line 2, an unchanged alpha channel, a stationary
-placement and matching unoccluded pixels in the captured viewport that change
-with line 3. `rust/psiv-native-verify/tests/vehicle_palette_driver.rs` runs it
-against a single-canvas stub game and faults each check in turn (held line 2,
-unchanged line 3, alpha, movement, stale viewport upload and wrong CRAM line);
-the wrong-line colour rule is also covered in `psiv-data`'s colour tests and
-`psiv-frame`'s `field_canvas` inspection tests.
-
-From the repository root, with the extension and local pack built:
-
-```bash
-mkdir -p build/vehicle-palette/saves
-PSIV_DEBUG_EVENT=0x99 PSIV_DEBUG_VEHICLE_INDEX=1 PSIV_DEBUG_ROUTE=1 \
-PSIV_DEBUG_AUTOCLOSE_SCENE=1 PSIV_DEBUG_RETAIL_PACE=1 \
-PSIV_SAVE_DIR="$PWD/build/vehicle-palette/saves" \
-PSIV_VEHICLE_OUTPUT="$PWD/build/vehicle-palette" \
-python3 tools/heavy_lock.py run --class godot -- xvfb-run -a \
-python3 tools/godot.py run -- --rendering-driver opengl3 --fixed-fps 60 \
-  --audio-driver Dummy --script "$PWD/tools/native/native_vehicle_palette.gd"
-```
+The wrong-line colour rule is covered in `psiv-data`'s colour tests and
+`psiv-frame`'s `field_canvas` inspection tests (`FieldCanvas::inspect_sprite`).
+The retired Godot vehicle palette driver and its stub test were removed with `psiv-godot`.
 
 ## Motavia battle backgrounds, on foot and mounted
 
@@ -417,7 +392,7 @@ python3 tools/godot.py run -- --rendering-driver opengl3 --fixed-fps 60 \
 
 The same rule serves a battle on foot and a mounted one. The runtime owns it
 (`Runtime::battle_background`, over `psiv_data::BattleBackgrounds`); the
-Godot stage only draws the index it is given.
+stage only draws the index it is given.
 
 `MotaBattleBGIndexes` is 214 bytes, `$0586EC..$0587C2`, not the 42 the
 disassembly lists under its label (#40). `GetMotaBattleBGIndex` indexes it
@@ -486,24 +461,6 @@ natural random encounter happened at a chosen frame.
 
 ## Verification status
 
-Headless debug boots (`tools/godot.py` resolves the Godot executable, as the
-[development guide](../DEVELOPMENT.md#launch-the-native-game) says; the binary
-exits successfully and reaches the field/battle surface):
-
-```sh
-env PSIV_DEBUG_VEHICLE=2 PSIV_DEBUG_VEHICLE_BATTLE=0x88 \
-  python3 tools/godot.py run -- --headless --audio-driver Dummy \
-  --quit-after 120
-env PSIV_DEBUG_VEHICLE=3 PSIV_DEBUG_VEHICLE_BATTLE=0x88 \
-  python3 tools/godot.py run -- --headless --audio-driver Dummy \
-  --quit-after 120
-```
-
-For visual integration, run the same command under
-`xvfb-run -a ... --display-driver x11` when the host permits X11 ownership.
-This sandbox does not permit the Xvfb server to own `/tmp/.X11-unix`, so the
-headless receipts are the integration proof available here.
-
 Implemented and tested:
 
 - all three selector profiles, masks, 32-pixel movement timing and footprint;
@@ -554,8 +511,8 @@ Still open:
 
 Ownership remains split cleanly: core movement and battle-member rules are in
 `rust/psiv-core/src/vehicle.rs`, mutable field/battle bridges in
-`rust/psiv-runtime/src/vehicle.rs` and `boss_battles.rs`, Godot vehicle/battle
-presentation in the runtime vehicle and battle modules, and additive extraction
+`rust/psiv-runtime/src/vehicle.rs` and `boss_battles.rs`, host presentation
+in `bevy/`, and additive extraction
 in `rust/psiv-pack/src/sprites/emit.rs` and `rust/psiv-pack/src/battle/art/mod.rs`. No scene
 runner, dialogue system, enemy animation code or save layout was changed for
 this slice. `title.rs` is touched only by the separate ERASE DATA closure.

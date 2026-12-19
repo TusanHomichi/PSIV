@@ -1,7 +1,6 @@
 //! Native observation contracts, standalone presentation verifiers (BioPlant
 //! alarm, BioPlant ORDER, Zema), recorded state validation, file identity,
-//! memory verdict calculations, run-root snapshots, Godot resolution, and
-//! certified presentation plans.
+//! memory verdict calculations, and certified Bevy presentation plans.
 #![forbid(unsafe_code)]
 
 use std::path::Path;
@@ -18,14 +17,12 @@ mod ending_compose;
 pub mod ending_credits;
 pub mod ending_staff;
 pub mod flash_attack;
-pub mod godot;
 pub mod identity;
 pub mod memory_verdict;
 pub mod native_rss;
 pub mod order;
 use psiv_gate::output;
 pub mod route;
-pub mod run_root;
 mod scan;
 pub mod tape;
 pub mod zema;

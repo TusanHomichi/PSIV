@@ -123,8 +123,7 @@ fn bevy_end_to_end_cli_and_plan_preserve_regions_env_isolation_and_receipt() {
             recipe: Some(&recipe_b),
         },
     ];
-    let plan =
-        CertificationPlan::from_pairs(pairs.clone(), CertifyFlags::bundled().unwrap()).unwrap();
+    let plan = CertificationPlan::from_pairs(pairs.clone()).unwrap();
 
     let receipt_dir = scratch.path().join("receipt-good");
     let caller_env = env_of(&[
@@ -208,7 +207,7 @@ fn bevy_end_to_end_cli_and_plan_preserve_regions_env_isolation_and_receipt() {
     // Write certify.json and verify backend provenance is recorded accurately.
     let bevy_prov = psiv_native_verify::certification::BevyReceiptProvenance {
         host: fake_host.clone(),
-        host_sha256: psiv_native_verify::run_root::sha256_file(&fake_host).unwrap(),
+        host_sha256: psiv_native_verify::tape::evidence::sha256_file(&fake_host).unwrap(),
         pack_manifest_sha256: sha256(&fs::read(canonical_pack.join("manifest.json")).unwrap()),
         runtime_pack: canonical_pack.clone(),
         path: "live_planes".to_owned(),
@@ -223,7 +222,6 @@ fn bevy_end_to_end_cli_and_plan_preserve_regions_env_isolation_and_receipt() {
         oracle_s: result.outcome.oracle_s,
         capture_s: result.outcome.capture_s,
         interrupted: result.outcome.interrupted.clone(),
-        run_root: None,
         bevy: Some(bevy_prov),
         pairs: result.outcome.verdicts.clone(),
     };
@@ -437,7 +435,7 @@ fn bevy_plain_certification_refuses_a_receipt_augmented_with_source_save() {
         oracle_sha256: &oracle_sha,
         recipe: None,
     }];
-    let plan = CertificationPlan::from_pairs(pairs, CertifyFlags::bundled().unwrap()).unwrap();
+    let plan = CertificationPlan::from_pairs(pairs).unwrap();
 
     let baseline_env = env_of(&[("PATH", &std::env::var("PATH").unwrap_or_default())]);
     let baseline_receipt = scratch_dir.join("receipt-source-save-baseline");
@@ -684,35 +682,6 @@ fn bevy_env_host_only_applies_when_opt_in_and_multi_group_cancel_preserves_compl
     let fake_host = scratch_dir.join("bin/env-bevy-host");
     write_executable(&fake_host, "#!/bin/sh\nexit 0\n");
 
-    // Explicit --backend godot keeps the legacy backend and never resolves
-    // PSIV_BEVY_HOST.
-    let godot_receipt = scratch_dir.join("receipt-godot");
-    let godot_default = Command::new(BIN)
-        .args([
-            "certify",
-            "--backend",
-            "godot",
-            "--no-build",
-            "--no-oracle-regen",
-            "--only",
-            "title",
-            "--root",
-            root.to_str().unwrap(),
-            "--receipt-dir",
-            godot_receipt.to_str().unwrap(),
-        ])
-        .env_clear()
-        .env("PATH", "")
-        .env(BEVY_HOST_ENV, &fake_host)
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert_eq!(godot_default.status.code(), Some(2));
-    assert!(
-        !godot_receipt.join("certify.json").exists(),
-        "--backend godot must ignore PSIV_BEVY_HOST and refuse missing Godot"
-    );
-
     // Default certify backend resolves PSIV_BEVY_HOST when no --bevy-host is given.
     let lock_file = scratch_dir.join("heavy.lock");
     let mut opt_in_cmd = Command::new(BIN);
@@ -769,7 +738,6 @@ fn bevy_env_host_only_applies_when_opt_in_and_multi_group_cancel_preserves_compl
         oracle_s: 0.0,
         capture_s: 0.0,
         interrupted: None,
-        run_root: None,
         bevy: None,
         pairs: Vec::new(),
     };
@@ -828,7 +796,7 @@ fn bevy_env_host_only_applies_when_opt_in_and_multi_group_cancel_preserves_compl
             recipe: None,
         },
     ];
-    let plan = CertificationPlan::from_pairs(pairs, CertifyFlags::bundled().unwrap()).unwrap();
+    let plan = CertificationPlan::from_pairs(pairs).unwrap();
 
     let (cancel, watcher) = cancel_at_marker(&second_started);
 

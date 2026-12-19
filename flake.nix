@@ -2,8 +2,7 @@
   # `nix develop` for the development shell (docs/DEVELOPMENT.md#current-environment),
   # or direnv through `.envrc`; `nix flake check` for the part of the gate that
   # needs no local inputs, which is what CI runs (.github/workflows/flake.yml).
-  # Versions keep their one owner: rust-toolchain.toml pins Rust, and the Godot
-  # below is the official build of the version .godot-version pins.
+  # Versions keep their one owner: rust-toolchain.toml pins Rust.
   description = "PSIV";
 
   inputs = {
@@ -25,76 +24,17 @@
         overlays = [ rust-overlay.overlays.default ];
       };
 
-      # Read as tools/godot.py reads it: the one token, whitespace stripped.
-      godotVersion = lib.trim (builtins.readFile ./.godot-version);
-      # The official downloads of each Godot version, with Godot's published
-      # SHA-512 sums: the editor zip here, the export templates for the
-      # release workflow (rust/psiv-release). A version bump in
-      # .godot-version fails here until its downloads are added, so the shell
-      # never runs a Godot nobody checked (rust/psiv-check/src/godot_pins.rs
-      # keeps the two in step).
-      godotDownloads = (builtins.fromJSON (builtins.readFile ./tools/godot-downloads.json)).${godotVersion}
-        or (throw "flake.nix: add Godot ${godotVersion}'s downloads to tools/godot-downloads.json");
-
-      godotFor = pkgs:
+      # Xvfb's GLX loads the software rasterizer from LIBGL_DRIVERS_PATH; its
+      # built-in path is NixOS's /run/opengl-driver, which a host without
+      # graphics configured lacks.
+      xvfbFor = pkgs:
         let
-          # Xvfb's GLX loads the software rasterizer from LIBGL_DRIVERS_PATH; its
-          # built-in path is NixOS's /run/opengl-driver, which a host without
-          # graphics configured lacks, and without GLX Godot falls back to EGL.
-          # libglvnd's EGL in turn needs __EGL_VENDOR_LIBRARY_DIRS pointing at
-          # Mesa's egl_vendor.d (50_mesa.json), or Godot 4.7.2 segfaults at
-          # drivers/egl/egl_manager.cpp:470 (#770). Each wrapper sets these paths
-          # for its own process only, so other GL programs started from the shell
-          # keep the host's drivers; godot-runtime-env.json shares the exact same
-          # closure with the Nix shell's Godot wrapper and verifier.
           driPath = "${pkgs.mesa}/lib/dri";
-          eglVendorDir = "${pkgs.mesa}/share/glvnd/egl_vendor.d";
-
-          # What the official binary loads at run time: X11 and software OpenGL
-          # for the captures under Xvfb (tools/certify.py), fonts, audio and input.
-          godotLibraries = with pkgs; [
-            libx11 libxcursor libxinerama libxext libxrandr libxrender libxi
-            libxkbcommon fontconfig libglvnd mesa vulkan-loader wayland
-            alsa-lib libpulseaudio dbus udev speechd-minimal
-          ];
-          godotLibraryPath = lib.makeLibraryPath godotLibraries;
-          runtimeEnvJson = pkgs.writeText "godot-runtime-env.json" (builtins.toJSON {
-            LD_LIBRARY_PATH = godotLibraryPath;
-            LIBGL_DRIVERS_PATH = driPath;
-            __GLX_VENDOR_LIBRARY_NAME = "mesa";
-            __EGL_VENDOR_LIBRARY_DIRS = eglVendorDir;
-            NIX_LD = "${pkgs.glibc}/lib/ld-linux-x86-64.so.2";
-          });
         in
-        {
-          godot = pkgs.stdenv.mkDerivation {
-            pname = "godot-official";
-            version = godotVersion;
-            src = pkgs.fetchurl {
-              url = "https://github.com/godotengine/godot/releases/download/${godotVersion}-stable/${godotDownloads.editor.file}";
-              sha512 = godotDownloads.editor.sha512;
-            };
-            nativeBuildInputs = [ pkgs.unzip pkgs.autoPatchelfHook pkgs.makeWrapper ];
-            dontConfigure = true;
-            dontBuild = true;
-            dontStrip = true;
-            unpackPhase = "unzip -q $src";
-            installPhase = ''
-              install -Dm755 Godot_v${godotVersion}-stable_linux.x86_64 $out/libexec/godot
-              makeWrapper $out/libexec/godot $out/bin/godot \
-                --prefix LD_LIBRARY_PATH : ${godotLibraryPath} \
-                --set __GLX_VENDOR_LIBRARY_NAME mesa \
-                --set LIBGL_DRIVERS_PATH ${driPath} \
-                --set __EGL_VENDOR_LIBRARY_DIRS ${eglVendorDir}
-              install -Dm644 ${runtimeEnvJson} $out/share/godot-runtime-env.json
-            '';
-          };
-
-          xvfb = pkgs.runCommand "xvfb-swrast" { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
-            makeWrapper ${pkgs.xvfb}/bin/Xvfb $out/bin/Xvfb --set LIBGL_DRIVERS_PATH ${driPath}
-            makeWrapper ${pkgs.xvfb-run}/bin/xvfb-run $out/bin/xvfb-run --set LIBGL_DRIVERS_PATH ${driPath}
-          '';
-        };
+        pkgs.runCommand "xvfb-swrast" { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
+          makeWrapper ${pkgs.xvfb}/bin/Xvfb $out/bin/Xvfb --set LIBGL_DRIVERS_PATH ${driPath}
+          makeWrapper ${pkgs.xvfb-run}/bin/xvfb-run $out/bin/xvfb-run --set LIBGL_DRIVERS_PATH ${driPath}
+        '';
 
       # The checks' Python, with what tools/ and tests/ import.
       pythonFor = pkgs: pkgs.python3.withPackages (ps: [ ps.pillow ps.numpy ]);
@@ -111,11 +51,6 @@
       # it skips on its own or is listed here. psiv-check fails an entry that
       # no Rust source defines.
       packTests = [
-        # rust/psiv-godot/src/audio.rs
-        "audio::tests::debug_track_bank_contains_the_pack_path"
-        "audio::tests::every_extracted_record_can_start_three_driver_ticks"
-        "audio::tests::real_piata_track_first_ticks_are_deterministic_and_include_dac"
-        "audio::tests::the_live_machine_keeps_no_trace_and_tracing_changes_no_pcm"
         # rust/psiv-frame/src/battle/art.rs
         "battle::art::tests::igglanova_boss_uses_pack_positions_palette_and_event_background"
         "battle::art::tests::retail_battle_art_pack_has_the_declared_shape"
@@ -234,9 +169,8 @@
           });
           rust-test = craneLib.cargoTest (common // {
             inherit cargoArtifacts;
-            # Use the same software display wrapper as the shipped client.
-            # The certification launch tests exercise real concurrent X servers.
-            nativeBuildInputs = [ pkgs.git (godotFor pkgs).xvfb ];
+            # Use the same software display wrapper as the Bevy desktop checks.
+            nativeBuildInputs = [ pkgs.git (xvfbFor pkgs) ];
             passthru.testFiles = [ "rust/**" ];
             cargoTestExtraArgs = "--no-fail-fast -- --exact "
               + lib.concatMapStringsSep " " (name: "--skip ${name}") packTests;
@@ -421,61 +355,6 @@
         export DISPLAY=":$number"
       '';
 
-      # The shell's Godot gets a software GLX context under the shell's Xvfb,
-      # started as tools/certify.py starts them (reading xvfb_args and
-      # godot_flags from tools/certify_flags.json), on a throwaway one-scene
-      # project. Every capture under Xvfb needs that context, and only a run
-      # shows it: a nixpkgs bump that breaks it (#538) fails here, at the
-      # bump's PR, instead of at the next certify run. Godot's wrapper puts its
-      # own Mesa first on LD_LIBRARY_PATH, so it never loads a Mesa built
-      # against a newer glibc than its own (the #538 crash: no fbconfig, then
-      # EGL, then SIGSEGV).
-      glCheck = pkgs:
-        let
-          g = godotFor pkgs;
-          certifyFlags = builtins.fromJSON (builtins.readFile ./tools/certify_flags.json);
-          godotFlags = lib.escapeShellArgs certifyFlags.godot_flags;
-        in
-        {
-          godot-gl = pkgs.runCommand "psiv-godot-gl" {
-            passthru.testFiles = [ ];
-            nativeBuildInputs = [ g.godot g.xvfb ];
-          } ''
-            set -euo pipefail
-            export HOME=$TMPDIR XDG_DATA_HOME=$TMPDIR/data XDG_CONFIG_HOME=$TMPDIR/config \
-              XDG_CACHE_HOME=$TMPDIR/cache
-            cd $TMPDIR
-            mkdir project
-            printf '%s\n' 'config_version=5' '[application]' 'config/name="gl-check"' \
-              'run/main_scene="res://main.tscn"' >project/project.godot
-            printf '%s\n' '[gd_scene format=3]' "" '[node name="Main" type="Node2D"]' >project/main.tscn
-
-            ${startXvfb certifyFlags.xvfb_args}
-            status=0
-            LIBGL_ALWAYS_SOFTWARE=1 timeout 120 \
-              godot --path project ${godotFlags} --quit-after 10 >godot.log 2>&1 || status=$?
-            egl_status=0
-            LIBGL_ALWAYS_SOFTWARE=1 timeout 120 \
-              godot --path project --display-driver x11 --rendering-driver opengl3_es \
-              --audio-driver Dummy --quit-after 10 >godot-egl.log 2>&1 || egl_status=$?
-            cat godot.log
-            if [ "$status" != 0 ]; then echo "Godot exited $status under Xvfb"; exit 1; fi
-            if grep -q '"fbc" is null' godot.log; then echo "GLX offered Godot no fbconfig"; exit 1; fi
-            if ! grep -q '^OpenGL API .*llvmpipe' godot.log; then
-              echo "Godot got no llvmpipe OpenGL context under Xvfb"; exit 1
-            fi
-            cat godot-egl.log
-            if [ "$egl_status" != 0 ]; then echo "Godot EGL exited $egl_status under Xvfb"; exit 1; fi
-            if grep -q 'EGL_EXT_platform_base not found' godot-egl.log; then
-              echo "EGL loaded no Mesa vendor driver under Xvfb"; exit 1
-            fi
-            if ! grep -q '^OpenGL API OpenGL ES .*llvmpipe' godot-egl.log; then
-              echo "Godot got no llvmpipe OpenGL ES (EGL) context under Xvfb"; exit 1
-            fi
-            touch $out
-          '';
-        };
-
       # Opt-in checks for the standalone Bevy workspace once bevy/Cargo.toml
       # lands, keeping its desktop/Vulkan graph out of the portable workspace.
       bevyChecks = pkgs:
@@ -483,11 +362,11 @@
           import ./nix/bevy.nix {
             inherit self crane pkgs startXvfb;
             toolchain = toolchainFor pkgs [ ];
-            xvfb = (godotFor pkgs).xvfb;
+            xvfb = xvfbFor pkgs;
           }
         );
 
-      g = godotFor pkgs;
+      xvfb = xvfbFor pkgs;
       bevyLibraries = with pkgs; [
         alsa-lib
         udev
@@ -507,7 +386,7 @@
         (lib.makeSearchPathOutput "dev" "share/pkgconfig" bevyLibraries)
       ];
       lavapipeIcd = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
-      checksSet = rustChecks pkgs // bevyChecks pkgs // docsCheck pkgs // glCheck pkgs;
+      checksSet = rustChecks pkgs // bevyChecks pkgs // docsCheck pkgs;
     in
     {
       checks.${system} = checksSet;
@@ -522,8 +401,7 @@
           (pythonFor pkgs)
           pkgs.curl
           (toolchainFor pkgs [ "rust-src" "rust-analyzer" ])
-          g.godot
-          g.xvfb
+          xvfb
           pkgs.cargo-deny
           pkgs.shellcheck
           pkgs.strace
@@ -532,8 +410,6 @@
           pkgs.ruff
         ] ++ bevyLibraries;
         shellHook = ''
-          export PSIV_GODOT=${g.godot}/bin/godot
-          export PSIV_LINUX_RUNTIME_ENV=${g.godot}/share/godot-runtime-env.json
           export PKG_CONFIG_PATH="${bevyPkgConfigPath}''${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
           export LD_LIBRARY_PATH="${bevyLibraryPath}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           if [ -z "''${VK_DRIVER_FILES:-}" ] && [ -z "''${VK_ICD_FILENAMES:-}" ]; then

@@ -82,7 +82,7 @@ const SOURCE_PATTERNS: [&str; 8] = [
 ];
 /// The top-level directories a repository path starts with.
 const PATH_PREFIXES: [&str; 7] = [
-    ".github", "docs", "godot", "oracle", "rust", "tests", "tools",
+    ".github", "bevy", "docs", "oracle", "rust", "tests", "tools",
 ];
 
 /// One source's exemption: every path in it (None), or these exact tokens.
@@ -109,8 +109,6 @@ pub const EXEMPT: &[Exempt] = &[
             "docs/b.md",
             "docs/scenes/03_A.md",
             "docs/scenes/11_B.md",
-            "godot/f.tscn",
-            "godot/ui",
             "rust/kit-",
             "tools/run.py",
             "b.md",
@@ -119,13 +117,12 @@ pub const EXEMPT: &[Exempt] = &[
             "x.rs",
             "y.rs",
             "RUNNER_LOG.md",
-            ".godot-version-x",
             ".z-version",
         ]),
     ),
     (
         "rust/psiv-check/src/paths/sources.rs",
-        Some(&["../x", "docs/a.md", "tools/godot", "a.py"]),
+        Some(&["../x", "docs/a.md", "tools/bevy", "tools/bevy.py", "a.py"]),
     ),
     // The other checks' unit tests name the files of the trees they build.
     ("rust/psiv-check/src/citations/mod.rs", Some(&["n.md"])),
@@ -143,7 +140,10 @@ pub const EXEMPT: &[Exempt] = &[
             "tools/b.sh",
         ]),
     ),
-    ("rust/psiv-check/src/lanes.rs", Some(&["a.rs"])),
+    (
+        "rust/psiv-check/src/lanes.rs",
+        Some(&["a.rs", "tools/native/stub.gd"]),
+    ),
     // The signature guard reads files it is only told the names of.
     (
         "rust/psiv-check/tests/rom_tables.rs",
@@ -197,6 +197,18 @@ pub const EXEMPT: &[Exempt] = &[
         ]),
     ),
     // These build throwaway repositories and name the files they write there.
+    (
+        "tests/test_python_compiles_clean.py",
+        Some(&["tools/example.py"]),
+    ),
+    (
+        "rust/psiv-check/tests/desktop_workflows.rs",
+        Some(&[
+            ".godot-version",
+            "tools/godot-downloads.json",
+            "tools/godot.py",
+        ]),
+    ),
     ("rust/psiv-check/tests/docs.rs", None),
     ("rust/psiv-check/tests/docs_records.rs", None),
     ("rust/psiv-check/tests/feature_map.rs", None),
@@ -276,43 +288,7 @@ pub const EXEMPT: &[Exempt] = &[
             "capture_route.py",
         ]),
     ),
-    // Snapshot staging folders and the throwaway projects built in tests.
-    (
-        "rust/psiv-native-verify/src/run_root/snapshot.rs",
-        Some(&[".run-root-stage"]),
-    ),
-    (
-        "rust/psiv-native-verify/tests/run_root.rs",
-        Some(&[
-            ".run-root-stage",
-            "res://addons/other/other.gdextension",
-            "res://psiv.gdextension.bak",
-        ]),
-    ),
-    (
-        "rust/psiv-native-verify/tests/run_root_safety.rs",
-        Some(&[
-            "godot/tracked.gd",
-            "godot/deleted.gd",
-            "godot/sub/unstaged.gd",
-            "godot/scratch.tmp",
-            "tracked.gd",
-            "sub/unstaged.gd",
-            "deleted.gd",
-            "godot/subrun",
-            "godot/escape.gd",
-            "godot/keep.txt",
-            "rust/owned-by-other",
-        ]),
-    ),
-    // The launcher census's cases: launchers it reads from strings, not files.
-    ("rust/psiv-check/src/godot_launch/tests.rs", None),
     ("tests/test_route_abilities.py", Some(&["scene.md"])),
-    // The stub game's script, written into a throwaway project.
-    (
-        "rust/psiv-native-verify/tests/support/palette_driver.rs",
-        Some(&["res://stub_field.gd", "stub_field.gd"]),
-    ),
     // Scripts and test modules the test writes and names in captured output.
     // The test rejects this chapter ID before resolving any save path.
     (
@@ -324,19 +300,6 @@ pub const EXEMPT: &[Exempt] = &[
         "rust/psiv-native-verify/tests/flash_attack_verdict.rs",
         Some(&["../escape"]),
     ),
-    (
-        "rust/psiv-native-verify/tests/flash_attack/command_and_controls.rs",
-        Some(&["../escape"]),
-    ),
-    // The test starts in a sibling of the checkout in its temporary directory.
-    (
-        "rust/psiv-native-verify/tests/flash_attack/signals.rs",
-        Some(&["../checkout"]),
-    ),
-    (
-        "rust/psiv-native-verify/tests/ending/signals.rs",
-        Some(&["../checkout"]),
-    ),
     // Scratch files a test or tool writes into its own output directory.
     ("tests/test_player_abilities.py", Some(&["ledger.md"])),
     (
@@ -344,7 +307,11 @@ pub const EXEMPT: &[Exempt] = &[
         Some(&["summary.md"]),
     ),
     (
-        "rust/psiv-native-verify/tests/route_command/cli_and_replay.rs",
+        "rust/psiv-native-verify/tests/route_command/bevy/continuous.rs",
+        Some(&["summary.md"]),
+    ),
+    (
+        "rust/psiv-native-verify/tests/route_command/bevy/controls.rs",
         Some(&["summary.md"]),
     ),
     ("docs/campaign/CAMPAIGN_RUNNER.md", Some(&["summary.md"])),

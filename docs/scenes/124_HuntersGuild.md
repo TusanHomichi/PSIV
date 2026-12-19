@@ -2,7 +2,7 @@
 
 | Event | Retail bytes | Pointer | Data |
 |---|---|---|---|
-| `$0066` `Event_HuntersGuild` | `$0718E6..$071D73` code, `$071D74..$071E55` tables and names | `EventPtrs[$66]` at `$05A2B4 + $198` | `hunters_guild.rs`, `HUNTERS_GUILD` (56 ops); the list window in `session/job_board.rs`, `psiv-frame/src/window_plane.rs`, and `psiv-godot/src/window_plane.rs`; `guild/guild.json` in the pack |
+| `$0066` `Event_HuntersGuild` | `$0718E6..$071D73` code, `$071D74..$071E55` tables and names | `EventPtrs[$66]` at `$05A2B4 + $198` | `hunters_guild.rs`, `HUNTERS_GUILD` (56 ops); the list window in `session/job_board.rs` and `psiv-frame/src/window_plane.rs`; `guild/guild.json` in the pack |
 
 - **Trigger:** interaction area `$09` on `HuntersGuild` (`$057`), the cell in front of the
   counter (29, 25): the leader stands at (29, 26) facing up (`Interaction_EventIndexes`).

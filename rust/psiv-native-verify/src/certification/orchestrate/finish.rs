@@ -1,9 +1,7 @@
-//! Emit progress and publish the same verdict for both capture backends.
+//! Emit progress and publish certified Bevy capture verdicts.
 
 use std::io::Write;
 use std::path::Path;
-
-use crate::run_root::RunRootRecord;
 
 use super::super::bevy::{BevyReceiptProvenance, ReceiptClaim};
 use super::super::provenance::{CertifyReceipt, display_path, publish_cancellable, write_receipt};
@@ -47,7 +45,6 @@ pub(crate) fn interrupted_outcome(
 
 #[derive(Clone, Copy)]
 pub(crate) enum ReceiptTarget<'a> {
-    Godot(&'a Path),
     Bevy(&'a ReceiptClaim),
 }
 
@@ -59,7 +56,6 @@ pub(crate) struct CertifyFinishContext<'a> {
     pub jobs: usize,
     pub provenance: GitProvenance,
     pub backend: CaptureBackendKind,
-    pub run_root: Option<RunRootRecord>,
     pub bevy: Option<BevyReceiptProvenance>,
     pub stop_sig: Option<u8>,
 }
@@ -73,7 +69,6 @@ pub(crate) fn finish_certify_run(ctx: CertifyFinishContext<'_>, outcome: &Execut
         jobs,
         provenance,
         backend,
-        run_root,
         bevy,
         stop_sig,
     } = ctx;
@@ -125,12 +120,10 @@ pub(crate) fn finish_certify_run(ctx: CertifyFinishContext<'_>, outcome: &Execut
         oracle_s: outcome.oracle_s,
         capture_s: outcome.capture_s,
         interrupted: interrupted.clone(),
-        run_root,
         bevy,
         pairs: outcome.verdicts.clone(),
     };
     let write = |record: &CertifyReceipt| match receipt {
-        ReceiptTarget::Godot(path) => write_receipt(path, record),
         ReceiptTarget::Bevy(claim) => {
             claim.check()?;
             write_receipt(claim.path(), record)
@@ -151,7 +144,6 @@ pub(crate) fn finish_certify_run(ctx: CertifyFinishContext<'_>, outcome: &Execut
     }
 
     let dir = match receipt {
-        ReceiptTarget::Godot(path) => path,
         ReceiptTarget::Bevy(claim) => claim.path(),
     };
     let receipt_disp = display_path(dir, root);
@@ -236,7 +228,6 @@ fn a_redirected_failed_capture_cannot_publish_or_remove_another_runs_files() {
                     git_error: None,
                 },
                 backend: CaptureBackendKind::Bevy,
-                run_root: None,
                 bevy: None,
                 stop_sig: Some(15),
             },

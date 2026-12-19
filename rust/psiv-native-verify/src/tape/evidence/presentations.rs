@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
 
 use super::{Directory, TapeReceipt};
-use crate::{Result, number, position, require, run_root::read_artifact, sha256};
+use crate::{Result, number, position, require, scan::read_artifact, sha256};
 
 pub(crate) fn json<T: DeserializeOwned>(bytes: &[u8], name: &str) -> Result<T> {
     let source = std::str::from_utf8(bytes).map_err(|e| format!("{name}: {e}"))?;

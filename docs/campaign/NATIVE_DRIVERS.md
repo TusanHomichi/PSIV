@@ -1,17 +1,17 @@
 # Native drivers: what the tape retires and what stays
 
-The generic replay driver (`tools/native/native_tape.gd`, entered through
+The Bevy replay driver (`psiv-bevy-tape`, entered through
 `psiv-native-verify tape` or `psiv-native-verify route`) replays the campaign
 runner's own pad tape and compares every chapter save byte for byte
 ([native tape replay](CAMPAIGN_RUNNER.md#native-tape-replay)). It replaced the
-bespoke per-hop Godot drivers that once covered the campaign. This document
-lists, driver by driver, what each one checks, which chapter of the tape covers
-it, and whether it stays in `tools/native/`.
+bespoke per-hop drivers (and the retired GDScript drivers) that once covered
+the campaign. This document lists, driver by driver, what each one checks,
+which chapter of the tape covers it, and what replaced it.
 
 The [shared tape sequencer](../scenes/SOFTWARE_FRAME.md#shared-presentation-observer)
 decides which pad to apply and verifies the handoff, consumed inputs and
-post-stop freeze. Godot applies those buttons through its input actions.
-The driver records the results in `native.json` for the verifier.
+post-stop freeze. The Bevy host applies those buttons through its input
+actions and records the results in `native.json` for the verifier.
 
 ## The rule behind the decisions
 
@@ -84,7 +84,7 @@ original game's frames and RAM.
 
 | Driver | What it proves | What the tape does not carry | Decision |
 | --- | --- | --- | --- |
-| `native_continue.gd` + `psiv-campaign verify-continue` | Fresh-process title CONTINUE from slot N, one field step, an ordinary SAVE into slot 2, and the exact bytes that may change between the two files | The tape reads and writes slot 1. The [Bevy resave check](../camp/SAVE_FORMAT.md#fresh-process-continue-and-resave) also exercises different source and destination slots and an optional inventory row | Kept for Godot input and viewport checks |
+| `psiv-campaign verify-continue` | Fresh-process title CONTINUE from slot N, one field step, an ordinary SAVE into slot 2, and the exact bytes that may change between the two files | The tape reads and writes slot 1. The [Bevy resave check](../camp/SAVE_FORMAT.md#fresh-process-continue-and-resave) also exercises different source and destination slots and an optional inventory row | Kept (Bevy host) |
 | [Field abilities](#field-abilities-and-chests) | Field RES and RECOVER from the camp: target cancel leaves HP and TP unchanged, exact TP and use costs | The route casts RES in recovery but never cancels, and never uses RECOVER | `camp-fixture --mode camp-abilities` |
 | [Chests](#field-abilities-and-chests) | Meseta, item and full-pack chests: the discard, compact, return and necessary-item protections, the "already open" message | The route opens three chests with room in the pack | `camp-fixture --mode chest\|chest-white\|chest-meseta\|chest-full` |
 | [Using pipes](../field/TRAVEL.md#record-both-journeys) | ESCAPIPE and TELEPIPE from ITEM: a blocked cast is not consumed, browsing and cancel are free, the right duplicate is spent | No route objective uses a pipe | `camp-fixture --mode pipes` |
@@ -95,10 +95,10 @@ original game's frames and RAM.
 | [CRASH and BROSE](#battle-rewards-and-party-status) | Spend a skill use and TP through the two command windows | The policies choose by estimated damage | `camp-fixture --mode death-abilities` |
 | [RIMIT](#battle-rewards-and-party-status) | Put enemies to sleep and check the TP cost | No policy casts RIMIT | `camp-fixture --mode rimit` |
 | [Battle recovery](#battle-rewards-and-party-status) | Cast ANTI, RIMPA, REVER and REGEN and check status before and after victory | The policies choose different recovery actions | `camp-fixture --mode battle-recovery` |
-| `native_flash_attack.gd` + `psiv-native-verify flash-attack` via `verify_native_flash_attack.py` | Formations `$12` (Locusta) and `$13` (Sand Newt), two enemies each whose attack art #214 defers, against the battle-window fixture's tape 07 party: at least three flash-only attacks under DEFEND until every body is at rest, with no orphan node and no node added to the battle display (#92) | No policy defends, and the tape reads no orphan count inside a battle | Kept for Godot; Bevy checks the same formations via `psiv-native-verify flash-attack --backend bevy` (`psiv-bevy-preview flash-attack`) |
+| `psiv-native-verify flash-attack` via `verify_native_flash_attack.py` | Formations `$12` (Locusta) and `$13` (Sand Newt), two enemies each whose attack art #214 defers, against the battle-window fixture's tape 07 party: at least three flash-only attacks under DEFEND until every body is at rest (#92) | No policy defends | Kept on Bevy (`psiv-bevy-preview flash-attack`) |
 | House dialogue | Yes, No and Cancel under retail-paced text, with viewport, state and optional X11 captures | `aiedo-chaz-house` (14) answers the prompt at its own pace | Replaced by a [shared input probe and shot schedule](../scenes/SCENE_DIALOGUE.md#capture-the-house-answers) |
-| `native_ending_staff.gd` + `psiv-native-verify ending staff` via `verify_ending_staff.py` | All four staff text entries at their retail plane destinations, six CRAM/clear observations against tape 47 | Isolated Ending fixture; pauses rendering between observations, without changing scene frames | Kept (capture observer) |
-| `native_ending_credits.gd` + `psiv-native-verify ending credits` via `verify_ending_credits.py` | All three credits stages, 2-cell column scroll, 14-step palette ramp and third tone rise against tape 48 (full 320×224 frame) | Isolated Ending fixture; pauses rendering between observations, without changing scene frames | Kept (capture observer) |
+| `psiv-native-verify ending staff` via `verify_ending_staff.py` | All four staff text entries at their retail plane destinations, six CRAM/clear observations against tape 47 | Isolated Ending fixture; pauses rendering between observations, without changing scene frames | Kept on Bevy (`psiv-bevy-capture`) |
+| `psiv-native-verify ending credits` via `verify_ending_credits.py` | All three credits stages, 2-cell column scroll, 14-step palette ramp and third tone rise against tape 48 (full 320×224 frame) | Isolated Ending fixture; pauses rendering between observations, without changing scene frames | Kept on Bevy (`psiv-bevy-capture`) |
 | Post-Igglanova dialogue | Seven viewport captures from the isolated `dialogue_resume` save, without driver acknowledgements | State only | Replaced by a [shared shot schedule](../scenes/SCENE_DIALOGUE.md#capture-the-resumed-dialogue) on both hosts |
 | Meeting Rika | Every distinct ready page, Holt’s exit and the end of the isolated join scene without player input | `bioplant-rika` (11) proves the join’s state | Replaced by the [shared scene observer](#capture-meeting-rika) and Bevy live planes |
 
@@ -377,50 +377,44 @@ Start a new directory for each run. Omit `PSIV_DEBUG_OPENING_INPUT` for the
 idle control. The probe requires title autostart and automatic scene
 acknowledgement. It refuses retail pacing and save or fixture starts.
 The opening input probe requires an explicit, nonempty `PSIV_SAVE_DIR`
-before Godot inspects slots. Use a fresh private directory for each run.
+before the host inspects slots. Use a fresh private directory for each run.
 
 ```bash
 cargo build --locked --manifest-path rust/Cargo.toml -p psiv-gate
 gate=rust/target/debug/psiv-gate
 "$gate" lock run --class extension -- cargo build --locked \
-  --manifest-path rust/Cargo.toml -p psiv-godot -p psiv-native-verify
+  --manifest-path bevy/Cargo.toml --bin psiv-bevy-capture
 mkdir -p build/native-opening
 out=$(mktemp -d "$PWD/build/native-opening/run.XXXXXXXX")
 mkdir "$out/saves"
-"$gate" lock run --class godot --slots 1 -- xvfb-run -a env -u PSIV_SETTINGS \
-  LIBGL_ALWAYS_SOFTWARE=1 PSIV_SAVE_DIR="$out/saves" \
+printf '[{"tick":3360,"shot":"%s/field.png","state":"%s/state.json"}]\n' \
+  "$out" "$out" > "$out/schedule.json"
+"$gate" lock run --class godot --slots 1 -- env -u PSIV_SETTINGS \
+  PSIV_SAVE_DIR="$out/saves" \
   PSIV_DEBUG_TITLE_SHOT=1 PSIV_DEBUG_TITLE_AUTOSTART=1 \
   PSIV_DEBUG_AUTOCLOSE_SCENE=1 PSIV_DEBUG_SCENE_TICKS=1 PSIV_DEBUG_INPUT=1 \
-  PSIV_DEBUG_OPENING_INPUT=up PSIV_DEBUG_SHOT_FRAME=3360 \
-  PSIV_DEBUG_STATE="$out/state.json" PSIV_DEBUG_SHOT="$out/field.png" \
-  rust/target/debug/psiv-native-verify godot run --dir "$out/run-root" \
-  --library "$PWD/rust/target/debug/libpsiv_godot.so" -- \
-  --display-driver x11 --rendering-method gl_compatibility \
-  --audio-driver Dummy --fixed-fps 60 --quit-after 3370 --log-file "$out/godot.log"
+  PSIV_DEBUG_OPENING_INPUT=up PSIV_DEBUG_SHOT_SCHEDULE="$out/schedule.json" \
+  bevy/target/debug/psiv-bevy-capture --receipt "$out/receipt.json"
 ```
 
 At tick 3360 require map `$13`, Chaz alone, no active scene and 500 meseta.
-Up reaches cell `(48,18)`. The idle control stays at `(48,19)`. The
-[Bevy capture host](../DEVELOPMENT.md#bevy-development-host) takes the same
-opening selectors with a `PSIV_DEBUG_SHOT_SCHEDULE` entry for tick 3360,
-its own fresh saves and a separate receipt. Compare the state fields and
-the tripled 320×224 capture to the 960×672 game area at (160,64) in Godot's
-1280×800 viewport. This checks input response and cross-host presentation.
-Dialogue pacing, sound, physical controllers and cartridge comparisons
-need separate evidence.
+Up reaches cell `(48,18)`. The idle control stays at `(48,19)`. This checks
+input response and live-planes presentation in the
+[Bevy capture host](../DEVELOPMENT.md#bevy-development-host). Dialogue pacing,
+sound, physical controllers and cartridge comparisons need separate evidence.
 
 ## Engine-specific checks
 
 At `65750c25`, all 29 tracked `native_*.gd` drivers totaled 4,012 lines.
 The [inventory](#inventory) groups them by what they do. The table below
-counts the 9 remaining tracked `native_*.gd` drivers. To decide whether
-another host could replace a driver, count each one by its remaining proof.
+records the final 9 historical `native_*.gd` drivers prior to their retirement
+in favor of Bevy and Rust verification.
 
 | Count | Drivers | What still needs a client |
 |---:|---|---|
 | 1 | Generic tape | Deliver pads through client input, verify fresh CONTINUE, sample memory and capture the requested campaign frames |
 | 2 | Ending staff and credits | Read back the live viewport at the same event phases as the [software comparisons](../scenes/SOFTWARE_FRAME.md) |
-| 1 | Flash attack | Check the displayed battle, uploaded colors and the live orphan count in Godot (`psiv-native-verify flash-attack --backend bevy` checks the same formations in Bevy under flat host telemetry, PNG verification and `bevy_verdict`) |
+| 1 | Flash attack | Check the displayed battle, uploaded colors and flat host telemetry (`psiv-native-verify flash-attack` checks the same formations in Bevy under PNG verification and `bevy_verdict`) |
 | 4 | Battle loading and the three palette drivers below | Inspect host textures, framing and viewport output |
 | 1 | CONTINUE | Exercise the other save slots, then compare saves and captures |
 
@@ -447,17 +441,12 @@ Party order is replaced by the shared generic tape
 ([ORDER validation](../camp/PARTY_ORDER.md#validation)); see
 [Retired through a separate input tape](#retired-through-a-separate-input-tape).
 
-Four checks inspect the layer uploads and camera directly. Keep each
-while its renderer ships.
+The four Godot-specific layer-upload GDScript drivers (`battle_load`,
+`temporary_palette`, `vehicle_palette`, and `window_palette`) were retired
+with `psiv-godot`; their underlying palette and frame rules are covered by
+`psiv-frame` and `psiv-data` tests and Bevy live-plane captures.
 
-| Driver | Observation a replacement needs |
-|---|---|
-| `native_battle_load.gd` | `StagePlane` (`z = 550`), enabled enemies and camera framing through 20 loading frames and the first frame after loading. A live renderer also checks the texture at every frame (`PSIV_LOAD_REQUIRE_UPLOADS=1` requires this). Fixtures with `PSIV_LOAD_REQUIRE_BARS=1` also require scene bars |
-| `native_temporary_palette.gd` | A temporary sprite placed in `FieldCanvas` retains full-sheet line-3 colours and matching viewport pixels while line 1 cycles |
-| `native_vehicle_palette.gd` | Mounted vehicle full-sheet pixels, captured viewport pixels and line 3 change together in `FieldCanvas` while line 2, transparency and placement stay fixed |
-| `native_window_palette.gd` | Hiding or changing one CRAM line on `WindowPlane` affects only window layers bound to that line, with live GPU upload parity and unbind/rebind negative controls |
-
-Keep the generic tape driver until ordinary input and fresh-process CONTINUE
+Keep the Bevy tape driver until ordinary input and fresh-process CONTINUE
 reproduce the saves and named captures described in the
 [campaign runner](CAMPAIGN_RUNNER.md#native-tape-replay).
 

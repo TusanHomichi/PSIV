@@ -55,7 +55,7 @@ pub const SHELL_UI_RENDER_LAYER: usize = 31;
 pub const SHELL_PAUSE_Z_INDEX: i32 = 100;
 
 /// Logical pixel scroll step per discrete D-Pad/key press or line-unit mouse wheel tick
-/// in `PauseView::ControlsLegend`, matching `rust/psiv-godot/src/pause_ui.rs`.
+/// in `PauseView::ControlsLegend`.
 pub const LEGEND_SCROLL_STEP_PX: f32 = 36.0;
 
 /// Dedicated overlay camera rendering desktop shell UI above `LivePlanesCamera`.

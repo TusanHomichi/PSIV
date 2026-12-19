@@ -11,12 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
-use crate::godot::GodotCommandOptions;
-
-use super::flags::{
-    CertifyFlags, DEFAULT_JOBS, LAUNCH_BASE_ENV, QUIT_MARGIN, STRIPPED_INHERITED_ENV_KEYS,
-    TIMEOUT_BASE_S, TIMEOUT_TICK_DIVISOR,
-};
+use super::flags::{DEFAULT_JOBS, QUIT_MARGIN, TIMEOUT_BASE_S, TIMEOUT_TICK_DIVISOR};
 use super::types::{Pair, Region, validate_clone_env_entry, validate_pair_name, validate_pairs};
 
 /// One pair's scheduling input: name, normalized clone environment, and shot tick.
@@ -138,50 +133,12 @@ impl LaunchGroup {
         Ok(Value::Array(entries))
     }
 
-    /// Exactly the bytes both capture backends pass to the host.
+    /// Exactly the bytes passed to the capture host.
     pub(super) fn schedule_bytes(&self, receipt: &Path) -> Result<Vec<u8>, String> {
         let mut bytes = serde_json::to_vec_pretty(&self.schedule_json(receipt)?)
             .map_err(|e| format!("cannot serialize capture schedule: {e}"))?;
         bytes.push(b'\n');
         Ok(bytes)
-    }
-
-    /// Godot command arguments for this launch (excluding prefix `timeout` and binary).
-    pub fn godot_args(&self, receipt: &Path, flags: &CertifyFlags) -> Result<Vec<String>, String> {
-        let paths = self.paths(receipt);
-        let godot_log = path_utf8(&paths.godot_log, "Godot log path")?;
-        let quit_after = self.quit_after()?;
-        let mut args = Vec::with_capacity(4 + flags.godot_flags.len());
-        args.push("--log-file".to_owned());
-        args.push(godot_log.to_owned());
-        args.extend(flags.godot_flags.iter().cloned());
-        args.push("--quit-after".to_owned());
-        args.push(quit_after.to_string());
-        Ok(args)
-    }
-
-    /// Timeout prefix arguments (`["timeout", "<N>s"]`).
-    #[must_use]
-    pub fn timeout_prefix(&self) -> [String; 2] {
-        ["timeout".to_owned(), format!("{}s", self.timeout_s())]
-    }
-
-    /// Build [`GodotCommandOptions`] (`timeout <N>s` prefix, `--log-file`,
-    /// bundled capture flags, `--quit-after`, and optional worker `project`)
-    /// ready for [`crate::godot::godot_command`].
-    pub fn godot_command_options(
-        &self,
-        receipt: &Path,
-        flags: &CertifyFlags,
-        project: Option<&Path>,
-    ) -> Result<GodotCommandOptions, String> {
-        let mut options = GodotCommandOptions::new()
-            .with_prefix(self.timeout_prefix())
-            .with_args(self.godot_args(receipt, flags)?);
-        if let Some(project) = project {
-            options = options.with_project(project);
-        }
-        Ok(options)
     }
 
     /// Serialize this launch group to canonical JSON.
@@ -344,62 +301,6 @@ pub fn resolve_held_workers(
         ));
     }
     Ok(workers)
-}
-
-/// Validate an Xvfb `DISPLAY` string (`:<digits>`).
-pub fn validate_display_name(display: &str) -> Result<(), String> {
-    let valid = display
-        .strip_prefix(':')
-        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()));
-    if valid {
-        Ok(())
-    } else {
-        Err(format!("invalid Xvfb display {display:?}: expected :<num>"))
-    }
-}
-
-/// Construct the sanitized environment for one Godot capture launch.
-///
-/// Strips `XAUTHORITY`, `PSIV_SETTINGS` (keeping scheduled captures
-/// verification-neutral), save inputs and single-shot selectors from `inherited`, applies
-/// software-GL/scene-tick/save/schedule variables and `group_env`, and pins
-/// `PSIV_RUNTIME_PACK` last so a caller override never reaches the capture.
-pub fn build_launch_env(
-    inherited: &BTreeMap<String, String>,
-    group_env: &BTreeMap<String, String>,
-    display: &str,
-    saves: &Path,
-    schedule: &Path,
-    runtime_pack: &Path,
-) -> Result<BTreeMap<String, String>, String> {
-    validate_display_name(display)?;
-    let saves_str = path_utf8(saves, "save directory")?;
-    let schedule_str = path_utf8(schedule, "schedule path")?;
-    let pack_str = path_utf8(runtime_pack, "runtime pack path")?;
-
-    let mut env = BTreeMap::new();
-    for (key, value) in inherited {
-        if !STRIPPED_INHERITED_ENV_KEYS.contains(&key.as_str()) {
-            env.insert(key.clone(), value.clone());
-        }
-    }
-    env.insert("DISPLAY".to_owned(), display.to_owned());
-    for (key, value) in LAUNCH_BASE_ENV {
-        env.insert(key.to_owned(), value.to_owned());
-    }
-    env.insert("PSIV_SAVE_DIR".to_owned(), saves_str.to_owned());
-    env.insert(
-        "PSIV_DEBUG_SHOT_SCHEDULE".to_owned(),
-        schedule_str.to_owned(),
-    );
-    for (key, value) in group_env {
-        validate_clone_env_entry(key, value)?;
-        env.insert(key.clone(), value.clone());
-    }
-    // The run root's pack, resolved once: a caller's override would win over
-    // `res://../runtime-pack` in the game (`rust/psiv-godot/src/lib.rs`).
-    env.insert("PSIV_RUNTIME_PACK".to_owned(), pack_str.to_owned());
-    Ok(env)
 }
 
 /// Build CLI arguments passed to `presentation-rmse` (`rust/psiv-compare`).

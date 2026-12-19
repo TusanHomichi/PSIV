@@ -1,31 +1,29 @@
 //! Production CLI orchestration for `psiv-native-verify route` (`#887`).
 //!
-//! Coordinates preflight validation, outer heavy-lock admission through
-//! `psiv-gate lock run --class godot --slots 1`, supervision via
-//! [`crate::certification::orchestrate`], in-process execution over
-//! [`super::runner`] and [`crate::tape::replay_tape`], and summary output.
+//! Coordinates preflight validation, optional default `psiv-bevy-tape` build
+//! under `psiv-gate lock run --class extension`, outer heavy-lock admission
+//! through `psiv-gate lock run --class godot --slots 1`, and supervised
+//! execution over [`super::bevy::run`].
 
 use std::fs;
-use std::io::{ErrorKind, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::certification::admission::{
-    AdmissionOutcome, GateAdmission, HEAVY_LOCK_HELD_ENV, WorkerReceipt, require_executable_path,
-    resolve_gate_admission, resolve_repo_root, run_admitted_godot_handoff,
+    AdmissionOutcome, GateAdmission, HEAVY_LOCK_HELD_ENV, WorkerReceipt, is_executable_file,
+    require_executable_path, resolve_gate_admission, resolve_repo_root,
+    run_admitted_bevy_bin_build, run_admitted_godot_handoff,
 };
+use crate::certification::bevy::{self, BEVY_TAPE_BINARY};
 use crate::certification::orchestrate::{
     HandoffMode, capture_environment, format_stop_signal, install_supervision, reap_descendants,
     signal_exit_code, stopped_signal,
 };
-use crate::certification::runner::ExitLeakBackend;
-use crate::godot::{GodotEnv, VERSION_FILE, is_executable_file, resolve};
 use crate::scan::Scan;
 use crate::tape::runner::resolve_regular_input;
-use crate::tape::{TapeBackend, TapeRunConfig};
 
 use super::chapters::{LoadedRun, load_scanned_chapters};
 use super::cli::{ROUTE_USAGE, RouteAction, RouteArgs, parse_route_args};
-use super::runner::{RouteRunConfig, run_continue_probes, verify_route_replay};
 
 const EXIT_OK: u8 = 0;
 const EXIT_FAIL: u8 = 1;
@@ -44,26 +42,6 @@ fn refuse_route(message: &str) -> u8 {
     let _ = writeln!(out, "native route: REFUSED: {message}");
     let _ = out.flush();
     stopped_signal().map_or(EXIT_FAIL, signal_exit_code)
-}
-
-struct ResolvedRouteBackends {
-    exit_leaks: ExitLeakBackend,
-    xvfb_run_bin: Option<PathBuf>,
-}
-
-fn validate_optional_backends(args: &RouteArgs) -> Result<ResolvedRouteBackends, String> {
-    let exit_leaks = match &args.exit_leaks_bin {
-        Some(path) => ExitLeakBackend::Command(require_executable_path(path, "--exit-leaks-bin")?),
-        None => ExitLeakBackend::InProcess,
-    };
-    let xvfb_run_bin = match &args.xvfb_run_bin {
-        Some(path) => Some(require_executable_path(path, "--xvfb-run-bin")?),
-        None => None,
-    };
-    Ok(ResolvedRouteBackends {
-        exit_leaks,
-        xvfb_run_bin,
-    })
 }
 
 enum PreflightError {
@@ -142,41 +120,16 @@ fn preflight_route(args: &RouteArgs, root: &Path) -> Result<PreflightedRoute, Pr
     let _ = scan
         .pack_manifest_sha256(&pack)
         .map_err(|error| PreflightError::Cli(error.to_string()))?;
+    let pack = pack
+        .canonicalize()
+        .map_err(|e| PreflightError::Cli(e.to_string()))?;
 
-    let mut resolved = PreflightedRoute {
+    Ok(PreflightedRoute {
         run_dir,
         loaded,
         tape,
         pack,
         campaign_bin,
-    };
-    if let TapeBackend::Bevy { host } = &args.backend {
-        resolved.pack = resolved
-            .pack
-            .canonicalize()
-            .map_err(|e| PreflightError::Cli(e.to_string()))?;
-        super::bevy::preflight(args, root, host, &resolved).map_err(PreflightError::Cli)?;
-    }
-    Ok(resolved)
-}
-
-fn create_fresh_output_dir(out: &Path) -> Result<(), PreflightError> {
-    if let Some(parent) = out.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent).map_err(|error| {
-            PreflightError::Route(format!("cannot create {}: {error}", parent.display()))
-        })?;
-    }
-    fs::create_dir(out).map_err(|error| {
-        if error.kind() == ErrorKind::AlreadyExists {
-            PreflightError::Cli(format!(
-                "output directory already exists: {}",
-                out.display()
-            ))
-        } else {
-            PreflightError::Route(format!("cannot create {}: {error}", out.display()))
-        }
     })
 }
 
@@ -205,53 +158,63 @@ fn run_outer(args: &RouteArgs, handoff: HandoffMode) -> u8 {
         Err(error) => return refuse_cli(&error),
     };
 
-    // Preflight run directory, chapters, tape, optional campaign binary, pack,
-    // Godot, and optional binaries before acquiring any heavy-lock slot so
-    // refusals never block on or disturb active holders.
-    if let Err(error) = preflight_route(&args, &root) {
-        return match error {
-            PreflightError::Cli(msg) => refuse_cli(&msg),
-            PreflightError::Route(msg) => refuse_route(&msg),
-        };
+    let preflighted = match preflight_route(&args, &root) {
+        Ok(value) => value,
+        Err(PreflightError::Cli(msg)) => return refuse_cli(&msg),
+        Err(PreflightError::Route(msg)) => return refuse_route(&msg),
+    };
+    let (host, bevy_build) = match bevy::resolve_or_plan_bevy_host(
+        &root,
+        args.bevy_host.as_deref(),
+        &env,
+        BEVY_TAPE_BINARY,
+        args.no_build,
+    ) {
+        Ok(value) => value,
+        Err(error) => return refuse_cli(&error),
+    };
+    if bevy_build.is_none()
+        && let Err(error) = super::bevy::preflight(&args, &root, &host, &preflighted)
+    {
+        return refuse_cli(&error);
     }
 
-    let mut extra_env = Vec::new();
-    if args.backend == TapeBackend::Godot {
-        let godot_env = GodotEnv::from_process();
-        let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
-            Ok(godot) => godot,
-            Err(error) => return refuse_cli(&error.to_string()),
-        };
-        if let Err(error) = validate_optional_backends(&args) {
-            return refuse_cli(&error);
-        }
-        extra_env.push((
-            crate::godot::ENV.to_owned(),
-            godot.path().as_os_str().to_os_string(),
-        ));
-    }
     let gate = match resolve_gate_admission(args.gate_bin.as_deref(), &env) {
         Ok(gate) => gate,
         Err(error) => return refuse_cli(&error),
     };
+    if let GateAdmission::External(path) = &gate {
+        args.gate_bin = Some(path.clone());
+    }
+    if let Some(build) = &bevy_build {
+        match run_admitted_bevy_bin_build(
+            &gate,
+            &build.cargo_bin,
+            &root,
+            &build.target_dir,
+            build.bin_name,
+            &build.host_path,
+        ) {
+            AdmissionOutcome::Exit(0) => {}
+            AdmissionOutcome::Exit(code) => return code,
+            AdmissionOutcome::Refused(error) => return refuse_cli(&error),
+        }
+        if let Err(error) = require_executable_path(&build.host_path, "built Bevy tape host") {
+            return refuse_cli(&error);
+        }
+        if let Err(error) = super::bevy::preflight(&args, &root, &build.host_path, &preflighted) {
+            return refuse_cli(&error);
+        }
+    }
+
     let self_exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(error) => return refuse_cli(&format!("cannot resolve current executable: {error}")),
     };
-    if let GateAdmission::External(path) = &gate {
-        args.gate_bin = Some(path.clone());
-    }
+    args.bevy_host = Some(host);
     let worker_receipt = WorkerReceipt::new(args.summary_path(), |report| report["pass"] == true);
     let inner_args = args.to_internal_route_args(&root);
-    match run_admitted_godot_handoff(
-        &gate,
-        &self_exe,
-        1,
-        &inner_args,
-        &root,
-        &extra_env,
-        worker_receipt,
-    ) {
+    match run_admitted_godot_handoff(&gate, &self_exe, 1, &inner_args, &root, &[], worker_receipt) {
         AdmissionOutcome::Exit(code) => code,
         AdmissionOutcome::Refused(error) => refuse_cli(&error),
     }
@@ -293,150 +256,24 @@ fn run_locked_route(args: &RouteArgs) -> u8 {
         Err(PreflightError::Cli(msg)) => return refuse_cli(&msg),
         Err(PreflightError::Route(msg)) => return refuse_route(&msg),
     };
-    if let TapeBackend::Bevy { host } = &args.backend {
-        let result = super::bevy::run(args, &root, host, &preflighted, &env, cancel.as_deref());
-        reap_descendants();
-        return result.unwrap_or_else(|error| {
-            if let Some(sig) = stopped_signal() {
-                signal_exit_code(sig)
-            } else if crate::driver::interruption_reason(cancel.as_deref()).is_some() {
-                EXIT_FAIL
-            } else {
-                refuse_route(&error)
-            }
-        });
-    }
-    let godot_env = GodotEnv::from_process();
-    let godot = match resolve(&godot_env, &root.join(VERSION_FILE)) {
-        Ok(godot) => godot,
-        Err(error) => return refuse_cli(&error.to_string()),
-    };
-    let backends = match validate_optional_backends(args) {
-        Ok(backends) => backends,
+    let host = match bevy::resolve_bevy_host(args.bevy_host.as_deref(), &env) {
+        Ok(path) => path,
         Err(error) => return refuse_cli(&error),
     };
-    let self_exe = match std::env::current_exe() {
-        Ok(exe) => exe,
-        Err(error) => return refuse_cli(&format!("cannot resolve current executable: {error}")),
-    };
-    if let Some(sig) = stopped_signal() {
-        reap_descendants();
-        return signal_exit_code(sig);
+    if let Err(error) = super::bevy::preflight(args, &root, &host, &preflighted) {
+        return refuse_cli(&error);
     }
-
-    let out = match std::path::absolute(&args.out) {
-        Ok(path) => path,
-        Err(error) => {
-            return refuse_cli(&format!(
-                "cannot resolve --out {}: {error}",
-                args.out.display()
-            ));
+    let result = super::bevy::run(args, &root, &host, &preflighted, &env, cancel.as_deref());
+    reap_descendants();
+    result.unwrap_or_else(|error| {
+        if let Some(sig) = stopped_signal() {
+            signal_exit_code(sig)
+        } else if crate::driver::interruption_reason(cancel.as_deref()).is_some() {
+            EXIT_FAIL
+        } else {
+            refuse_route(&error)
         }
-    };
-    if let Err(error) = create_fresh_output_dir(&out) {
-        return match error {
-            PreflightError::Cli(msg) => refuse_cli(&msg),
-            PreflightError::Route(msg) => refuse_route(&msg),
-        };
-    }
-
-    let mut tape_config = TapeRunConfig::new(&root, &self_exe, godot)
-        .with_exit_leaks(backends.exit_leaks)
-        .with_inherited_env(env)
-        .with_pdeathsig_self_exe(&self_exe);
-    if let Some(xvfb_run) = backends.xvfb_run_bin {
-        tape_config = tape_config.with_xvfb_run_bin(xvfb_run);
-    }
-    if let Some(flag) = cancel {
-        tape_config = tape_config.with_cancel(flag);
-    }
-    let config = RouteRunConfig::new(tape_config);
-
-    if args.continue_probes {
-        let campaign_bin = preflighted
-            .campaign_bin
-            .expect("campaign_bin validated for --continue-probes");
-        let result = run_continue_probes(
-            &preflighted.loaded,
-            &out,
-            &campaign_bin,
-            &preflighted.pack,
-            args,
-            &config,
-        );
-        reap_descendants();
-        let mut outcome = match result {
-            Ok(outcome) => outcome,
-            Err(error) => return refused_replay(error),
-        };
-        let passed = outcome
-            .summary
-            .chapters
-            .iter()
-            .filter(|item| item.passed())
-            .count();
-        let total = outcome.summary.chapters.len();
-        let report = RouteReport {
-            header: "native route: CONTINUE probes ".into(),
-            detail: format!(
-                "{passed}/{total} chapter saves load and re-encode identically; summary={}",
-                outcome.summary_path.display()
-            ),
-            pass: outcome.summary.pass,
-            interrupted: outcome.summary.interrupted.clone(),
-        };
-        report.finish(&mut crate::output::stdout(), stopped_signal, |reason| {
-            outcome.summary.interrupt(reason);
-            super::chapters::write_text_atomic(
-                &outcome.summary_path,
-                &outcome.summary.to_pretty_json_line()?,
-            )
-        })
-    } else {
-        let result = verify_route_replay(
-            args,
-            &preflighted.loaded,
-            &preflighted.run_dir,
-            &preflighted.tape,
-            &preflighted.pack,
-            &out,
-            &config,
-        );
-        reap_descendants();
-        let mut outcome = match result {
-            Ok(outcome) => outcome,
-            Err(error) => return refused_replay(error),
-        };
-        let diagnostic = outcome
-            .summary
-            .error
-            .as_deref()
-            .map(|msg| format!("native tape: {msg}\n"))
-            .unwrap_or_default();
-        let report = RouteReport {
-            header: format!("{diagnostic}{}native route: ", outcome.table),
-            detail: format!(
-                "{}/{} chapters match; {:.1}s; summary={}",
-                outcome.summary.chapters_matched,
-                outcome.summary.chapters_total,
-                outcome.wall_s,
-                outcome.summary_path.display()
-            ),
-            pass: outcome.summary.pass,
-            interrupted: outcome.summary.interrupted.clone(),
-        };
-        report.finish(&mut crate::output::stdout(), stopped_signal, |reason| {
-            outcome.summary.interrupt(reason);
-            super::chapters::write_text_atomic(
-                &outcome.summary_path,
-                &outcome.summary.to_pretty_json_line()?,
-            )
-        })
-    }
-}
-
-fn refused_replay(error: super::RouteError) -> u8 {
-    stopped_signal().map_or_else(|| refuse_route(&error.to_string()), signal_exit_code)
+    })
 }
 
 pub(super) struct RouteReport {
@@ -447,9 +284,6 @@ pub(super) struct RouteReport {
 }
 
 impl RouteReport {
-    /// Output can block even after the runner has atomically published its
-    /// result. Sample the stop request on both sides of each flush so the
-    /// saved verdict and the process status agree.
     pub(super) fn finish(
         self,
         out: &mut impl Write,

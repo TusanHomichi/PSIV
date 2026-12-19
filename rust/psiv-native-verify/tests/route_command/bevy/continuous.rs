@@ -77,7 +77,7 @@ fn full_continuous_route_passes_with_bevy_tape_layout_env_isolation_and_single_g
     assert_no_godot_only_fields(&summary, "full continuous summary.json");
 
     assert!(out.join("checkpoints.json").is_file());
-    assert!(out.join(crate::cli_and_replay::CHAPTER_TABLE).is_file());
+    assert!(out.join("summary.md").is_file());
     assert_eq!(
         sorted_names(&out.join("chapters")),
         vec!["00-academy.json", "01-holt.json", "02-rune-dorin.json"]

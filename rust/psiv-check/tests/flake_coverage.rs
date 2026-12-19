@@ -42,7 +42,7 @@ fn not_executing_shared_list_fails() {
     let shared = format!("${{{SHARED_LIST}}}");
     let fixture = |argument: &str| {
         format!(
-            r#"platformTests = [ "tests/test_godot.py" ]; # "tests.ignored"
+            r#"platformTests = [ "tests/test_certify.py" ]; # "tests.ignored"
                platform-tests = pkgs.runCommand "platform" {{ passthru.testFiles = platformTests; }} ''
                  # python3 -m unittest {shared}
                  shopt -s nullglob
@@ -54,7 +54,7 @@ fn not_executing_shared_list_fails() {
     for argument in [&shared, &format!("${{ {SHARED_LIST} }}")] {
         assert_eq!(
             platform_tests(&fixture(argument)),
-            Ok(vec!["tests/test_godot.py"])
+            Ok(vec!["tests/test_certify.py"])
         );
     }
     let annotated = fixture(&shared)

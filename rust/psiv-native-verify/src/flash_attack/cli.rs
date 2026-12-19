@@ -1,9 +1,4 @@
 //! Typed CLI parser and validation contract for `psiv-native-verify flash-attack` (`#887`).
-//!
-//! Preserves `--no-build` and repeatable `--case NAME=FORMATION` from
-//! `tools/verify_native_flash_attack.py`, plus non-conflicting root, receipt,
-//! timeout, and tool binary overrides for hermetic testing and `psiv-gate`
-//! outer heavy-lock admission.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -18,19 +13,17 @@ use super::{DEFAULT_CASE_TIMEOUT_SECS, DEFAULT_CASES};
 pub const FLASH_ATTACK_USAGE: &str = "\
 usage: psiv-native-verify flash-attack [OPTIONS]
 
-Run the flash-only enemy attack check natively through headless Godot or Bevy.
+Run the flash-only enemy attack check natively through headless Bevy.
 
 Options:
-  --backend NAME            godot (default) or bevy (prebuilt psiv-bevy-preview host)
-  --bevy-host PATH          psiv-bevy-preview for --backend bevy (or PSIV_BEVY_HOST)
-  --no-build                skip `cargo build -p psiv-godot -p psiv-native-verify`
+  --backend NAME            capture backend: bevy (default)
+  --bevy-host PATH          psiv-bevy-preview executable (or PSIV_BEVY_HOST)
+  --no-build                skip building psiv-bevy-preview
   --case NAME=FORMATION     run this formation (hex) instead of the default cases (repeatable)
   --case-timeout SECS       wall-clock timeout in seconds per case (default: 300)
   --root DIR                repository root directory (default: discover from working directory)
   --receipt-dir DIR         write receipt artifacts to DIR instead of build/flash-attack/<UTC>-<sha>
   --gate-bin PATH           override the psiv-gate lock helper (default: PSIV_GATE_BINARY or built-in)
-  --cargo-bin PATH          override the cargo executable used for the default build
-  --exit-leaks-bin PATH     use an external psiv-exit-leaks binary instead of in-process scan
   -h, --help                show this help message and exit";
 
 /// Parsed arguments for running `psiv-native-verify flash-attack`.
@@ -44,8 +37,6 @@ pub struct FlashAttackArgs {
     pub root: Option<PathBuf>,
     pub receipt_dir: Option<PathBuf>,
     pub gate_bin: Option<PathBuf>,
-    pub cargo_bin: Option<PathBuf>,
-    pub exit_leaks_bin: Option<PathBuf>,
     /// Internal handoff flag set when invoked under `psiv-gate lock run --class godot --slots 1`.
     pub internal_held_flash_attack: bool,
 }
@@ -53,7 +44,7 @@ pub struct FlashAttackArgs {
 impl Default for FlashAttackArgs {
     fn default() -> Self {
         Self {
-            backend: CaptureBackendKind::Godot,
+            backend: CaptureBackendKind::Bevy,
             bevy_host: None,
             no_build: false,
             cases: Vec::new(),
@@ -61,8 +52,6 @@ impl Default for FlashAttackArgs {
             root: None,
             receipt_dir: None,
             gate_bin: None,
-            cargo_bin: None,
-            exit_leaks_bin: None,
             internal_held_flash_attack: false,
         }
     }
@@ -82,26 +71,10 @@ impl FlashAttackArgs {
         }
     }
 
-    /// Validate pure argument invariants (backend combinations, positive timeout, valid & unique case names).
+    /// Validate pure argument invariants (positive timeout, valid & unique case names).
     pub fn validate_options(&self) -> Result<(), String> {
         let effective = self.effective_cases();
-        match self.backend {
-            CaptureBackendKind::Godot if self.bevy_host.is_some() => {
-                return Err("--bevy-host requires --backend bevy".into());
-            }
-            CaptureBackendKind::Bevy => {
-                for (flag, present) in [
-                    ("--cargo-bin", self.cargo_bin.is_some()),
-                    ("--exit-leaks-bin", self.exit_leaks_bin.is_some()),
-                ] {
-                    if present {
-                        return Err(format!("{flag} is incompatible with --backend bevy"));
-                    }
-                }
-                validate_bevy_cases(&effective)?;
-            }
-            CaptureBackendKind::Godot => {}
-        }
+        validate_bevy_cases(&effective)?;
         if self.case_timeout_secs == 0 {
             return Err("--case-timeout must be positive".to_owned());
         }
@@ -117,8 +90,6 @@ impl FlashAttackArgs {
         out.root = absolutize_opt(self.root.as_deref())?;
         out.receipt_dir = absolutize_opt(self.receipt_dir.as_deref())?;
         out.gate_bin = absolutize_opt(self.gate_bin.as_deref())?;
-        out.cargo_bin = absolutize_opt(self.cargo_bin.as_deref())?;
-        out.exit_leaks_bin = absolutize_opt(self.exit_leaks_bin.as_deref())?;
         Ok(out)
     }
 
@@ -134,11 +105,9 @@ impl FlashAttackArgs {
             resolved_root.as_os_str().to_os_string(),
             OsString::from("--case-timeout"),
             OsString::from(self.case_timeout_secs.to_string()),
+            OsString::from("--backend=bevy"),
         ];
-        if self.backend == CaptureBackendKind::Bevy {
-            out.push(OsString::from("--backend=bevy"));
-            push_opt_path(&mut out, "--bevy-host", self.bevy_host.as_deref());
-        }
+        push_opt_path(&mut out, "--bevy-host", self.bevy_host.as_deref());
         for case in &self.cases {
             out.push(OsString::from("--case"));
             out.push(OsString::from(format!(
@@ -148,7 +117,6 @@ impl FlashAttackArgs {
         }
         push_opt_path(&mut out, "--receipt-dir", self.receipt_dir.as_deref());
         push_opt_path(&mut out, "--gate-bin", self.gate_bin.as_deref());
-        push_opt_path(&mut out, "--exit-leaks-bin", self.exit_leaks_bin.as_deref());
         out
     }
 }
@@ -160,9 +128,8 @@ pub enum FlashAttackAction {
     Run(Box<FlashAttackArgs>),
 }
 
-/// Validate a case name so per-case output artifacts (`<name>-saves`,
-/// `<name>-report.json`, `<name>-run.log`, `<name>-godot.log`) stay strictly
-/// inside the receipt directory.
+/// Validate a case name so per-case output artifacts stay strictly inside the
+/// receipt directory.
 pub fn validate_case_name(name: &str) -> Result<(), String> {
     if name.is_empty()
         || name == "."
@@ -204,7 +171,7 @@ pub(super) fn validate_bevy_cases(cases: &[FlashAttackCase]) -> Result<(), Strin
 }
 
 /// Parse one `--case NAME=FORMATION` value where `FORMATION` is hexadecimal
-/// with an optional `0x` / `0X` prefix (matching `tools/verify_native_flash_attack.py`).
+/// with an optional `0x` / `0X` prefix.
 pub fn parse_case(text: &str) -> Result<FlashAttackCase, String> {
     let Some((name, formation_raw)) = text.split_once('=') else {
         return Err(format!("{text:?}: expected NAME=FORMATION (hex)"));
@@ -226,8 +193,6 @@ pub fn parse_case(text: &str) -> Result<FlashAttackCase, String> {
 }
 
 /// Parse CLI arguments following `psiv-native-verify flash-attack`.
-///
-/// Handling `-h` / `--help` never invokes `godot`, `psiv-gate`, or `cargo`.
 pub fn parse_flash_attack_args(args: &[String]) -> Result<FlashAttackAction, String> {
     let mut parsed = FlashAttackArgs::default();
     let mut backend = None;
@@ -273,10 +238,6 @@ pub fn parse_flash_attack_args(args: &[String]) -> Result<FlashAttackAction, Str
             "--root" => take_path(args, &mut index, flag, inline, &mut parsed.root)?,
             "--receipt-dir" => take_path(args, &mut index, flag, inline, &mut parsed.receipt_dir)?,
             "--gate-bin" => take_path(args, &mut index, flag, inline, &mut parsed.gate_bin)?,
-            "--cargo-bin" => take_path(args, &mut index, flag, inline, &mut parsed.cargo_bin)?,
-            "--exit-leaks-bin" => {
-                take_path(args, &mut index, flag, inline, &mut parsed.exit_leaks_bin)?;
-            }
             "--internal-held-flash-attack" => {
                 reject_inline(flag, inline)?;
                 parsed.internal_held_flash_attack = true;

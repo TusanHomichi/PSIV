@@ -7,7 +7,7 @@ use psiv_release::notices::{
     self, CRATES_IO, CargoMetadata, CargoResolve, DepKind, MetadataPackage, MetadataTarget,
     NodeDep, ResolveNode, Texts,
 };
-use psiv_release::{DIAGNOSTIC_ENV_KEYS, diagnostic_runtime_env, flake_egl_runtime_problems};
+use psiv_release::{DIAGNOSTIC_ENV_KEYS, diagnostic_runtime_env};
 use psiv_testkit::{repo_root, scratch_dir};
 
 fn make_pkg(
@@ -564,12 +564,4 @@ fn publish_step_combines_generated_notes_with_quick_start() {
     assert!(step.contains("docs/PLAYING.md"));
     assert!(step.contains("docs/MODDING.md"));
     assert!(step.contains("Launch \\`psiv\\`, \\`PSIV.exe\\`, or \\`PSIV.app\\`"));
-}
-
-#[test]
-fn flake_sets_egl_vendor_dir_emits_runtime_env_and_checks_egl() {
-    let flake = fs::read_to_string(repo_root().join("flake.nix")).unwrap();
-    assert_eq!(flake_egl_runtime_problems(&flake), Vec::<String>::new());
-    let broken = flake.replace("--set __EGL_VENDOR_LIBRARY_DIRS", "# omitted");
-    assert!(!flake_egl_runtime_problems(&broken).is_empty());
 }

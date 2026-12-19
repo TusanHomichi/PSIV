@@ -712,7 +712,6 @@ where
         git: provenance,
         attacks: config.attacks,
         interrupted,
-        run_root: None,
         bevy: Some(bevy_provenance),
         cases: results,
     };

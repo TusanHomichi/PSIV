@@ -1,11 +1,6 @@
 //! Certified presentation plan, typed pair/recipe definitions, grouping,
-//! timing, worker-count rules, verification helpers, native Rust execution,
+//! timing, worker-count rules, verification helpers, headless Bevy execution,
 //! provenance/receipts, and production CLI orchestration (`#887`).
-//!
-//! This module owns the checked static data, deterministic scheduling/verdict
-//! rules, composable execution layer (oracle preparation, Xvfb/configured
-//! displays, isolated Godot launches, worker pool, PNG comparison, and
-//! exit-leak scanning), and the `psiv-native-verify certify` command.
 
 pub mod admission;
 pub mod bevy;
@@ -25,28 +20,28 @@ pub mod schedule;
 pub mod types;
 pub mod verify;
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
 pub use admission::{
     GATE_BINARY_ENV, GateAdmission, HEAVY_LOCK_CLASS_ENV, HEAVY_LOCK_HELD_ENV,
-    HEAVY_LOCK_SLOTS_ENV, ORACLE_HOST_ENV, PDEATHSIG_SUBCOMMAND, build_extension_build_command,
-    build_godot_lock_command, build_pdeathsig_command, build_xvfb_config_with_trampoline,
-    query_godot_slots, query_heavy_lock_path, resolve_gate_admission, resolve_repo_root,
-    resolve_tool, run_pdeathsig_trampoline,
+    HEAVY_LOCK_SLOTS_ENV, ORACLE_HOST_ENV, PDEATHSIG_SUBCOMMAND, build_godot_lock_command,
+    build_pdeathsig_command, find_on_path, is_executable_file, query_godot_slots,
+    query_heavy_lock_path, resolve_gate_admission, resolve_repo_root, resolve_tool,
+    run_pdeathsig_trampoline,
 };
 pub use bevy::{
     BEVY_BACKEND_NAME, BEVY_CAPTURE_BINARY, BEVY_HOST_ENV, BEVY_LIVE_PLANES_PATH,
-    BEVY_REQUIRED_ADAPTER_BACKEND, BEVY_REQUIRED_ADAPTER_DEVICE_TYPE,
-    BEVY_STRIPPED_INHERITED_ENV_KEYS, BEVY_TARGET_DIR_ENV, BevyAdapterReceipt, BevyCaptureReceipt,
-    BevyGroupLaunchOutput, BevyGroupProvenance, BevyHostReceipt, BevyLaunchRequest,
-    BevyPairCapture, BevyReceiptProvenance, CARGO_TARGET_DIR_ENV, CaptureBackendKind,
-    ValidatedBevyCapture, ValidatedBevyReceipt, build_bevy_launch_env, capture_bevy_launch_group,
-    capture_bevy_launch_group_cancellable, capture_bevy_launch_group_supervised,
-    default_bevy_host_path, has_explicit_bevy_host, resolve_bevy_host, resolve_bevy_target_dir,
-    resolve_runtime_pack, validate_bevy_host_receipt,
+    BEVY_PREVIEW_BINARY, BEVY_REQUIRED_ADAPTER_BACKEND, BEVY_REQUIRED_ADAPTER_DEVICE_TYPE,
+    BEVY_STRIPPED_INHERITED_ENV_KEYS, BEVY_TAPE_BINARY, BEVY_TARGET_DIR_ENV, BevyAdapterReceipt,
+    BevyCaptureReceipt, BevyGroupLaunchOutput, BevyGroupProvenance, BevyHostReceipt,
+    BevyLaunchRequest, BevyPairCapture, BevyReceiptProvenance, CARGO_TARGET_DIR_ENV,
+    CaptureBackendKind, ValidatedBevyCapture, ValidatedBevyReceipt, build_bevy_launch_env,
+    capture_bevy_launch_group, capture_bevy_launch_group_cancellable,
+    capture_bevy_launch_group_supervised, default_bevy_bin_path, default_bevy_host_path,
+    has_explicit_bevy_host, resolve_bevy_host, resolve_bevy_target_dir, resolve_runtime_pack,
+    validate_bevy_host_receipt,
 };
 pub use bevy_execute::{
     BevyCaptureRunResult, BevyExecutionConfig, BevyExecutionOutcome, evaluate_bevy_prepared_pairs,
@@ -57,19 +52,10 @@ pub use cli::{
 };
 #[cfg(target_os = "linux")]
 pub use display::exec_with_parent_death_signal;
-pub use display::{
-    DisplayLease, DisplayMode, DisplayProvider, ModeDisplayProvider, XVFB_TERMINATE_TIMEOUT,
-    XvfbConfig, acquire_displays, acquire_displays_with, spawn_xvfb, spawn_xvfb_cancellable,
-};
-pub use execute::{
-    CaptureRunResult, ExecutionConfig, ExecutionOutcome, PreparedPair, evaluate_prepared_pairs,
-    execute_plan, execute_plan_with_oracle, prepare_oracle_frames_with, run_capture_groups_with,
-};
+pub use execute::{ExecutionOutcome, PreparedPair, prepare_oracle_frames_with};
 pub use flags::{
-    CERTIFY_FLAGS_JSON, CERTIFY_FLAGS_PATH, COMPARE_RELATIVE_PATH, CertifyFlags, DEFAULT_JOBS,
-    LAUNCH_BASE_ENV, ORACLE_CORE, ORACLE_RAM_MAP, QUIT_MARGIN, RESERVED_LAUNCH_ENV_KEYS,
-    RETAIL_HEIGHT, RETAIL_WIDTH, ROM, SINGLE_SHOT_ENV_KEYS, STRIPPED_INHERITED_ENV_KEYS,
-    TIMEOUT_BASE_S, TIMEOUT_TICK_DIVISOR, XVFB_START_S,
+    COMPARE_RELATIVE_PATH, DEFAULT_JOBS, ORACLE_CORE, ORACLE_RAM_MAP, QUIT_MARGIN, RETAIL_HEIGHT,
+    RETAIL_WIDTH, ROM, SINGLE_SHOT_ENV_KEYS, TIMEOUT_BASE_S, TIMEOUT_TICK_DIVISOR,
 };
 pub use orchestrate::{HandoffMode, run_certify};
 pub use plan::{
@@ -81,15 +67,14 @@ pub use provenance::{
 };
 pub use recipes::RECIPES;
 pub use runner::{
-    CaptureComparison, CompareBackend, ExecutionError, ExitLeakBackend, GroupLaunchOutput,
-    LaunchRequest, LaunchTimeout, OracleBackend, PairCapture, TIMEOUT_EXIT_CODE,
-    capture_launch_group, capture_launch_group_cancellable, compare_capture,
-    regenerate_oracle_with_command, regenerate_oracle_with_command_cancellable, scan_exit_leaks,
+    CaptureComparison, CompareBackend, ExecutionError, LaunchTimeout, OracleBackend,
+    TIMEOUT_EXIT_CODE, compare_capture, regenerate_oracle_with_command,
+    regenerate_oracle_with_command_cancellable,
 };
 pub use schedule::{
-    CaptureTask, LaunchGroup, LaunchPaths, ScheduleEntry, ScheduledItem, build_launch_env,
-    capture_timeout_s, compare_args, group_pairs, group_tasks, job_count, quit_after_ticks,
-    resolve_held_workers, validate_display_name, worker_count,
+    CaptureTask, LaunchGroup, LaunchPaths, ScheduleEntry, ScheduledItem, capture_timeout_s,
+    compare_args, group_pairs, group_tasks, job_count, quit_after_ticks, resolve_held_workers,
+    worker_count,
 };
 pub use types::{
     Pair, ParsedRamPatch, Recipe, Region, is_valid_sha256_hex, parse_oracle_frame_number,
@@ -102,17 +87,16 @@ pub use verify::{
     resolve_oracle_frame, verify_oracle_bytes, verify_oracle_file,
 };
 
-/// A validated certification plan pairing selected pairs, bundled capture flags,
-/// and their scheduled launch groups for either host.
+/// A validated certification plan pairing selected pairs and their scheduled
+/// launch groups for the headless Bevy capture host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CertificationPlan<'a> {
     pub pairs: Vec<Pair<'a>>,
-    pub flags: CertifyFlags,
     pub groups: Vec<LaunchGroup>,
 }
 
 impl CertificationPlan<'static> {
-    /// Build and validate the full 62-pair certification plan using bundled flags.
+    /// Build and validate the full certification plan.
     pub fn full() -> Result<Self, String> {
         Self::for_selection(&[])
     }
@@ -120,20 +104,15 @@ impl CertificationPlan<'static> {
     /// Build and validate a certification plan for `only` (or all pairs when empty).
     pub fn for_selection(only: &[&str]) -> Result<Self, String> {
         let pairs = select_pairs(PAIRS, only)?;
-        let flags = CertifyFlags::bundled()?;
-        Self::from_pairs(pairs, flags)
+        Self::from_pairs(pairs)
     }
 }
 
 impl<'a> CertificationPlan<'a> {
-    /// Build and validate a certification plan from arbitrary pairs and flags.
-    pub fn from_pairs(pairs: Vec<Pair<'a>>, flags: CertifyFlags) -> Result<Self, String> {
+    /// Build and validate a certification plan from arbitrary pairs.
+    pub fn from_pairs(pairs: Vec<Pair<'a>>) -> Result<Self, String> {
         let groups = group_pairs(&pairs)?;
-        Ok(Self {
-            pairs,
-            flags,
-            groups,
-        })
+        Ok(Self { pairs, groups })
     }
 
     /// Planned worker count for this plan under `requested` and `slot_cap`.
@@ -141,13 +120,9 @@ impl<'a> CertificationPlan<'a> {
         worker_count(requested, slot_cap, self.groups.len())
     }
 
-    /// Serialize the entire plan (constants, flags, pairs, and scheduled groups)
+    /// Serialize the entire plan (constants, pairs, and scheduled groups)
     /// into a deterministic JSON object.
     pub fn to_json(&self) -> Result<Value, String> {
-        let base_env: BTreeMap<String, String> = LAUNCH_BASE_ENV
-            .iter()
-            .map(|&(k, v)| (k.to_owned(), v.to_owned()))
-            .collect();
         let pairs = self
             .pairs
             .iter()
@@ -176,15 +151,8 @@ impl<'a> CertificationPlan<'a> {
             "timeout_tick_divisor".into(),
             Value::from(TIMEOUT_TICK_DIVISOR),
         );
-        object.insert("xvfb_start_s".into(), Value::from(XVFB_START_S));
         object.insert("default_jobs".into(), Value::from(DEFAULT_JOBS));
         object.insert("single_shot_env_keys".into(), json!(SINGLE_SHOT_ENV_KEYS));
-        object.insert(
-            "stripped_inherited_env_keys".into(),
-            json!(STRIPPED_INHERITED_ENV_KEYS),
-        );
-        object.insert("launch_base_env".into(), json!(base_env));
-        object.insert("flags".into(), self.flags.to_json());
         object.insert("pairs".into(), Value::Array(pairs));
         object.insert("groups".into(), Value::Array(groups));
         Ok(Value::Object(object))

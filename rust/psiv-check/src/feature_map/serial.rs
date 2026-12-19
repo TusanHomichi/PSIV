@@ -42,7 +42,7 @@ const SCOPE: [&str; 6] = [
 /// `CARGO_BUILD_JOBS=2` (CAMPAIGN_RUNNER.md, "Native tape replay"), and the
 /// sound slice's record of the checks it ran then. Anything else pinned there
 /// is the pre-#157 serial form.
-pub const ON_PURPOSE: [(&str, &str); 11] = [
+pub const ON_PURPOSE: [(&str, &str); 10] = [
     (
         "docs/DEVELOPMENT.md",
         "| the opt-level-3 extension build ([native tape replay](campaign/CAMPAIGN_RUNNER.md#native-tape-replay)), `CARGO_BUILD_JOBS=2`, cold, 0.1 s | 380 s | 4,817 MB | 3,018 MB | - | `exclusive` |",
@@ -70,10 +70,6 @@ pub const ON_PURPOSE: [(&str, &str); 11] = [
     (
         "docs/DEVELOPMENT.md",
         "| the same, `--test-threads=1`, #157, 2.5 GHz | 133 s | 305 MB | - | reads | `exclusive` |",
-    ),
-    (
-        "docs/campaign/CAMPAIGN_RUNNER.md",
-        "CARGO_BUILD_JOBS=2 CARGO_PROFILE_DEV_OPT_LEVEL=3 CARGO_PROFILE_DEV_DEBUG_ASSERTIONS=false \\",
     ),
     (
         "docs/campaign/CAMPAIGN_RUNNER.md",

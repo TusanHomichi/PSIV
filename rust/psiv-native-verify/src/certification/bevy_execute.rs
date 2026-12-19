@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use crate::run_root::sha256_file;
+use crate::scan::sha256_file;
 use crate::tape::evidence::pack_fingerprint;
 
 use super::CertificationPlan;
@@ -323,7 +323,7 @@ fn evaluate_bevy_prepared_pairs_cancellable(
                 failed_capture(reason)
             } else if let Some(host_error) = &captured.host_error {
                 failed_capture(host_error.clone())
-            } else if let Err(error) = crate::run_root::require_regular_non_symlink_file(
+            } else if let Err(error) = crate::scan::require_regular_non_symlink_file(
                 &captured.shot,
                 "capture shot artifact",
             ) {
@@ -619,7 +619,6 @@ pub(crate) fn run_locked_bevy_capture(ctx: LockedCaptureContext<'_>) -> u8 {
                 jobs,
                 provenance,
                 backend: CaptureBackendKind::Bevy,
-                run_root: None,
                 bevy: Some(bevy_provenance),
                 stop_sig: Some(sig),
             },
@@ -700,7 +699,6 @@ pub(crate) fn run_locked_bevy_capture(ctx: LockedCaptureContext<'_>) -> u8 {
             jobs,
             provenance,
             backend: CaptureBackendKind::Bevy,
-            run_root: None,
             bevy: Some(bevy_provenance),
             stop_sig,
         },

@@ -21,12 +21,13 @@ use psiv_native_verify::certification::{BevyAdapterReceipt, collect_git_provenan
 use psiv_native_verify::ending::{
     Ending, EndingError, EndingOutcome, EndingRunConfig, EndingScene, run_ending_with_plan,
 };
-use psiv_native_verify::run_root::sha256_file;
 use psiv_native_verify::sha256;
+use psiv_native_verify::tape::evidence::sha256_file;
 use psiv_pack::png::encode_rgb;
 use serde_json::{Value, json};
 
-use crate::pipeline_and_controls::{setup_fake_oracle_copying, write_oracle_and_capture_fixtures};
+use crate::setup_fake_oracle_copying;
+use crate::write_oracle_and_capture_fixtures;
 use crate::{
     EndingFixture, SyntheticPair, fixture_env, sh_single_quote, synthetic_credits_captures,
     synthetic_credits_pairs, synthetic_credits_plan, synthetic_staff_captures,
@@ -672,10 +673,7 @@ fn bevy_ending_runs_without_godot_files_driver_extension_and_respects_staff_crop
     let canonical_pack = canonical_dir(&repo_root.join("runtime-pack"));
 
     // Remove every Godot-only file from the checkout: Bevy ending must not require them.
-    fs::remove_file(repo_root.join(".godot-version")).expect("remove .godot-version");
-    fs::remove_dir_all(repo_root.join("godot")).expect("remove godot/");
-    fs::remove_dir_all(repo_root.join("tools")).expect("remove tools/");
-    fs::remove_file(&fixture.checkout.library).expect("remove synthetic gdextension library");
+    let _ = fs::remove_dir_all(repo_root.join("tools"));
 
     let pairs = synthetic_staff_pairs();
     let plan = synthetic_staff_plan(&pairs);

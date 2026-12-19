@@ -1,5 +1,5 @@
 //! Pure 4-tab view model, section layout, descriptions, and reset transitions
-//! for the live `F1` (`psiv_options`) overlay (`options_ui.rs`). Zero Godot
+//! for the live `F1` (`psiv_options`) overlay. Zero host engine
 //! dependencies so every tab, row, preset, and reset path has fast unit tests.
 
 use psiv_data::settings::{

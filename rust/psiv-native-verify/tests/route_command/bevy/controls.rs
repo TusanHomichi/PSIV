@@ -170,8 +170,7 @@ fn chapter_and_snapshot_mismatches_fail_despite_host_claiming_success() {
     assert_eq!(ch2["reached"], json!(true));
     assert_eq!(ch2["match"], json!(false));
     assert_eq!(ch2["first_differing_byte"], json!(44));
-    let md = fs::read_to_string(out3.join(crate::cli_and_replay::CHAPTER_TABLE))
-        .expect("read the chapter table");
+    let md = fs::read_to_string(out3.join("summary.md")).expect("read the chapter table");
     assert!(
         md.contains("DIFFERS at frame 22 (first byte 44)"),
         "md={md}"

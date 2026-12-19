@@ -74,6 +74,6 @@ body:
   - type: textarea
     id: log
     attributes:
-      label: Log excerpt (`logs/godot.log`)
-      description: Paste any `ERROR:` / `WARNING:` lines or the last ~40 lines from `logs/godot.log` in your user data folder (redact personal usernames in paths).
+      label: Terminal output / self-check log
+      description: Paste any error/warning lines from launching PSIV or the output of `psiv --self-check` (redact personal usernames in paths).
       render: text

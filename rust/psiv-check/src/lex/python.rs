@@ -601,32 +601,6 @@ pub(crate) fn token_lines(text: &str) -> Result<impl Iterator<Item = Vec<Token>>
         .chain(lexer.expressions))
 }
 
-/// As in `token_lines`, plus the first token of an actual docstring in
-/// the first statement. An inline suite can share its line with defaults
-/// or base classes, which are ordinary executable expressions.
-pub(crate) fn tokens_with_docs(
-    text: &str,
-) -> Result<impl Iterator<Item = (Vec<Token>, Option<usize>)>, String> {
-    let mut lexer = lexer(text);
-    let lines = lexer
-        .logical_lines()
-        .map_err(|_| format!("line {}: does not tokenize", lexer.line))?;
-    let docs = docstrings(&lines);
-    Ok(lines
-        .into_iter()
-        .map(move |line| {
-            let doc = docs.iter().any(|&(_, start, end)| {
-                line.tokens.iter().any(|t| (start..=end).contains(&t.line))
-            });
-            let start = doc.then(|| {
-                let first = statements(&line.tokens).into_iter().next().unwrap_or(&[]);
-                header_colon(first).map_or(0, |colon| colon + 1)
-            });
-            (line.tokens, start)
-        })
-        .chain(lexer.expressions.into_iter().map(|tokens| (tokens, None))))
-}
-
 fn lexer(text: &str) -> Lexer {
     Lexer {
         chars: text.chars().collect(),

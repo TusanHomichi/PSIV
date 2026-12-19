@@ -5,9 +5,8 @@ use std::path::Path;
 
 use psiv_native_verify::certification::recipes::TAPE_28;
 use psiv_native_verify::certification::{
-    CaptureTask, CertificationPlan, CertifyFlags, PAIRS, Pair, Recipe, Region,
-    SINGLE_SHOT_ENV_KEYS, STRIPPED_INHERITED_ENV_KEYS, build_launch_env, compare_args, exchange,
-    group_tasks, parse_ram_patch, select_pairs, validate_display_name, validate_pairs,
+    CaptureTask, CertificationPlan, PAIRS, Pair, Recipe, Region, SINGLE_SHOT_ENV_KEYS,
+    compare_args, exchange, group_tasks, parse_ram_patch, select_pairs, validate_pairs,
 };
 use serde_json::json;
 
@@ -197,20 +196,7 @@ fn synthetic_negative_tests_reject_corrupted_recipes_patches_and_regions() {
 }
 
 #[test]
-fn synthetic_negative_tests_reject_bad_flags_selection_tasks_and_displays() {
-    for bad_flags in [
-        "not json",
-        "[]",
-        "{}",
-        r#"{"xvfb_args": ["-a"]}"#,
-        r#"{"xvfb_args": [], "godot_flags": ["--a"]}"#,
-        r#"{"xvfb_args": [""], "godot_flags": ["--a"]}"#,
-        r#"{"xvfb_args": [1], "godot_flags": ["--a"]}"#,
-        r#"{"xvfb_args": ["-a"], "godot_flags": ["--b"], "extra": []}"#,
-    ] {
-        assert!(CertifyFlags::parse(bad_flags).is_err(), "{bad_flags}");
-    }
-
+fn synthetic_negative_tests_reject_bad_selection_tasks_and_env_keys() {
     assert!(select_pairs(PAIRS, &["does-not-exist"]).is_err());
     assert!(select_pairs(PAIRS, &["title", "does-not-exist"]).is_err());
 
@@ -242,50 +228,8 @@ fn synthetic_negative_tests_reject_bad_flags_selection_tasks_and_displays() {
     }];
     assert!(group_tasks(&reserved_group).is_err());
 
-    for bad_display in ["", "7", ":", ":7a", ":-1", "localhost:0"] {
-        assert!(
-            validate_display_name(bad_display).is_err(),
-            "{bad_display:?}"
-        );
-        assert!(
-            build_launch_env(
-                &BTreeMap::new(),
-                &BTreeMap::new(),
-                bad_display,
-                Path::new("/tmp/s"),
-                Path::new("/tmp/sched.json"),
-                Path::new("/tmp/pack"),
-            )
-            .is_err(),
-            "{bad_display:?}"
-        );
-    }
-
-    for bad_group_key in [
-        "PSIV_DEBUG_SHOT",
-        "PSIV_SETTINGS",
-        "XAUTHORITY",
-        "PSIV_LOAD_SLOT",
-        "PSIV_CAPTURE_SOURCE_SAVE",
-    ] {
-        assert!(
-            build_launch_env(
-                &BTreeMap::new(),
-                &env_of(&[(bad_group_key, "/blocked")]),
-                ":1",
-                Path::new("/tmp/s"),
-                Path::new("/tmp/sched.json"),
-                Path::new("/tmp/pack"),
-            )
-            .is_err(),
-            "{bad_group_key}"
-        );
-    }
-
-    assert!(STRIPPED_INHERITED_ENV_KEYS.contains(&"XAUTHORITY"));
-    assert!(STRIPPED_INHERITED_ENV_KEYS.contains(&"PSIV_SETTINGS"));
     for key in SINGLE_SHOT_ENV_KEYS {
-        assert!(STRIPPED_INHERITED_ENV_KEYS.contains(&key), "{key}");
+        assert!(!key.is_empty(), "{key}");
     }
 }
 

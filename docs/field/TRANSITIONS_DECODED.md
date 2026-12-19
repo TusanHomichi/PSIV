@@ -1,9 +1,9 @@
 # Transitions decoded from retail
 
-This is the frame evidence and renderer contract for state changes in the
-Godot field. The oracle PNGs are Genesis Plus GX output at 320x224; they are
-the authority for timing and shape. The renderer uses quantized `ColorRect`
-covers because the Godot presentation layer has no Genesis CRAM buffer to
+This is the frame evidence and renderer contract for state changes on the
+field. The oracle PNGs are Genesis Plus GX output at 320x224; they are
+the authority for timing and shape. The renderer uses quantized covers
+because the presentation layer has no Genesis CRAM buffer to
 rewrite. The cover levels are discrete, never a continuous alpha tween.
 
 ## Evidence captures
@@ -47,8 +47,8 @@ is visible as approximately:
 
 Each changed level is held for two frames. `psiv_frame::transitions` represents the
 seven increments as integer levels `0..=7`. Each intermediate black cover
-uses the same 256 rounded channel values in software, in the Godot screen
-shader and on Bevy uploads. Bevy maps the backdrop and the covered planes
+uses the same 256 rounded channel values in software and on Bevy uploads.
+Bevy maps the backdrop and the covered planes
 from their original bytes, preserving alpha. A doorway leaves the stage
 alone. A scene fade includes it. Windows remain above both. A held level
 can reuse the textures, and clearing the cover restores the original colours.
@@ -212,17 +212,13 @@ has its own comparison before the handoff.
   field cover while its clock continues. A scene fade still covers the stage.
   `InitVramAndCram` hides the map and actors, leaving a separate scene
   picture eligible to draw.
-- [Godot](../../rust/psiv-godot/src/display.rs)
-  places the cover, flash and blanking rectangles together after applying
-  camera zoom and framing. The wipe opens across the visible game field.
-  Only the widescreen option can extend it. Rounding the outer half-size
-  up before placing the rectangles keeps fractional margins off the
-  aperture at 3× zoom. The overlay uses the shared `CoverPlane::z_index`
-  and `TransitionVisual::fill` for layer order and flash attenuation.
-  [`transitions.rs`](../../rust/psiv-godot/src/transitions.rs) supplies the
-  Godot shader for the partial black steps.
+- The [Bevy host](../../bevy/src/live_planes/screen.wgsl)
+  places the cover, flash and blanking passes together in viewport coordinates.
+  The wipe opens across the visible game field.
+  Only the widescreen option can extend it. The overlay uses the shared
+  `CoverPlane::z_index` and `TransitionVisual::fill` for layer order and flash
+  attenuation.
 
 See the [observed field](../scenes/SOFTWARE_FRAME.md#the-observed-field)
 for pixel coverage and the sandbox comparison. Run
-`cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test transitions --test software_frame`
-and `cargo test --manifest-path rust/Cargo.toml -p psiv-godot --lib field_overlay`.
+`cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test transitions --test software_frame`.

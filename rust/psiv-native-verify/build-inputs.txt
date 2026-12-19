@@ -258,8 +258,6 @@ rust/psiv-data/src/tiled/mod.rs
 rust/psiv-data/src/tiled/objects.rs
 rust/psiv-data/src/title.rs
 rust/psiv-data/src/travel.rs
-rust/psiv-exit-leaks/Cargo.toml
-rust/psiv-exit-leaks/src/lib.rs
 rust/psiv-gate/Cargo.toml
 rust/psiv-gate/build.rs
 rust/psiv-gate/src/admission.rs
@@ -341,14 +339,6 @@ rust/psiv-native-verify/src/flash_attack/cli.rs
 rust/psiv-native-verify/src/flash_attack/orchestrate.rs
 rust/psiv-native-verify/src/flash_attack/runner.rs
 rust/psiv-native-verify/src/flash_attack/verdict.rs
-rust/psiv-native-verify/src/godot.rs
-rust/psiv-native-verify/src/godot/cli.rs
-rust/psiv-native-verify/src/godot/command.rs
-rust/psiv-native-verify/src/godot/launch.rs
-rust/psiv-native-verify/src/godot/pins.rs
-rust/psiv-native-verify/src/godot/probe.rs
-rust/psiv-native-verify/src/godot/resolve.rs
-rust/psiv-native-verify/src/godot/version.rs
 rust/psiv-native-verify/src/identity.rs
 rust/psiv-native-verify/src/lib.rs
 rust/psiv-native-verify/src/main.rs
@@ -364,12 +354,6 @@ rust/psiv-native-verify/src/route/chapters.rs
 rust/psiv-native-verify/src/route/cli.rs
 rust/psiv-native-verify/src/route/orchestrate.rs
 rust/psiv-native-verify/src/route/runner.rs
-rust/psiv-native-verify/src/run_root.rs
-rust/psiv-native-verify/src/run_root/cleanup.rs
-rust/psiv-native-verify/src/run_root/create.rs
-rust/psiv-native-verify/src/run_root/git_files.rs
-rust/psiv-native-verify/src/run_root/prepare.rs
-rust/psiv-native-verify/src/run_root/snapshot.rs
 rust/psiv-native-verify/src/scan.rs
 rust/psiv-native-verify/src/tape.rs
 rust/psiv-native-verify/src/tape/bevy.rs
@@ -378,7 +362,6 @@ rust/psiv-native-verify/src/tape/bevy/graphics.rs
 rust/psiv-native-verify/src/tape/bevy/inputs.rs
 rust/psiv-native-verify/src/tape/bevy/presentations.rs
 rust/psiv-native-verify/src/tape/cli.rs
-rust/psiv-native-verify/src/tape/env.rs
 rust/psiv-native-verify/src/tape/evidence.rs
 rust/psiv-native-verify/src/tape/evidence/artifacts.rs
 rust/psiv-native-verify/src/tape/evidence/checkpoints.rs
@@ -390,7 +373,6 @@ rust/psiv-native-verify/src/tape/evidence/proc_maps.rs
 rust/psiv-native-verify/src/tape/evidence/reports.rs
 rust/psiv-native-verify/src/tape/evidence/source.rs
 rust/psiv-native-verify/src/tape/orchestrate.rs
-rust/psiv-native-verify/src/tape/process.rs
 rust/psiv-native-verify/src/tape/runner.rs
 rust/psiv-native-verify/src/zema.rs
 rust/psiv-oracle/Cargo.toml
@@ -616,4 +598,3 @@ rust/psiv-runtime/src/tools/repair.rs
 rust/psiv-runtime/src/travel.rs
 rust/psiv-runtime/src/vehicle.rs
 rust/psiv-runtime/src/view.rs
-tools/certify_flags.json

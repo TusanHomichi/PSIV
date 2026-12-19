@@ -7,8 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::run_root::read_artifact;
 use crate::scan::Scan;
+use crate::scan::read_artifact;
 use psiv_data::capture::DebugState;
 
 use super::{

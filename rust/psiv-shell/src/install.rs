@@ -1,12 +1,11 @@
 //! What kind of run this is, and where it keeps its runtime pack and saves.
 //!
-//! An installed game (an exported build, Godot's `template` feature) keeps the
-//! pack and the saves in the per-user data folder Godot names for the project
-//! (`config/custom_user_dir_name` in `project.godot`): a release folder may be
-//! read-only, and a game started from a launcher has no useful working
-//! directory. It builds the pack in-process via `psiv-pack` (#216). A checkout run (the editor binary, from a run root or the
-//! editor) reads the checkout's `runtime-pack`. Every launch keeps saves in
-//! Godot's per-user data directory (`save_dir.rs`). `PSIV_RUNTIME_PACK` names a pack for either.
+//! An installed game keeps the pack and the saves in the per-user data folder
+//! (`APP_USER_DIR_NAME`): a release folder may be read-only, and a game
+//! started from a launcher has no useful working directory. It builds the pack
+//! in-process via `psiv-pack` (#216). A checkout run reads the checkout's
+//! `runtime-pack`. Every launch keeps saves in the per-user data directory
+//! (`save_dir.rs`). `PSIV_RUNTIME_PACK` names a pack for either.
 //!
 //! The rules are pure functions of their inputs, so they are tested here;
 //! host adapters feed OS/engine paths into [`Install::resolve`].
@@ -19,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// The environment variable that names a runtime pack directory.
 const PACK_ENV: &str = "PSIV_RUNTIME_PACK";
 
-/// Per-user application directory name matching Godot's `custom_user_dir_name`.
+/// Per-user application directory name.
 pub const APP_USER_DIR_NAME: &str = "PSIV";
 
 /// Target desktop OS family governing default per-user data directories.
@@ -114,13 +113,12 @@ const MODS_NAME: &str = "mods";
 /// How this run was started.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Install {
-    /// An exported build: `user_data` is Godot's user data folder.
+    /// An installed release build: `user_data` is the per-user data folder.
     Installed {
         user_data: PathBuf,
         executable: PathBuf,
     },
-    /// The editor binary running the project: `root` is the directory that
-    /// holds `godot/` (a checkout, or a run root).
+    /// Running from a source checkout: `root` is the repository root.
     Checkout { root: PathBuf },
 }
 

@@ -96,8 +96,7 @@ The repository checks need no local inputs. `psiv-check all` (the
 paths, `yaml` blocks, the code paths each source file names, `flake.nix`'s
 `packTests` entries against the Rust functions that exist, the
 [feature map](../FEATURE_MAP.md) with the guides' serial form
-(`rust/psiv-check/src/feature_map/`), and the Godot download pins against
-`.godot-version` and `flake.nix` (`rust/psiv-check/src/godot_pins.rs`) — the
+(`rust/psiv-check/src/feature_map/`) — the
 [file-size rule](../DEVELOPMENT.md#file-size), and the float guard. With the
 disassembly present the documentation check also reads every `ps4.asm:N`
 citation against it (`rust/psiv-check/src/citations/`) and prints
@@ -109,8 +108,7 @@ scan was skipped without one. With the ROM present it runs the
 against the compiled scene registry, and without it checks only the census's
 generated issue and ceiling block and counts. Each part also runs alone, as
 `cargo run --manifest-path rust/Cargo.toml -p psiv-check -- docs` (or `paths`,
-`feature-map`, `godot-pins`, `event-census`, `citations`, `rom-tables`, `size`,
-`float`). Use `--disasm`, `--rom` (`event-census` only) and `--pack` (or
+`feature-map`, `event-census`, `citations`, `rom-tables`, `size`, `float`). Use `--disasm`, `--rom` (`event-census` only) and `--pack` (or
 `PSIV_RUNTIME_PACK`) for inputs kept elsewhere. The census command requires
 files named explicitly with `--rom` or `--disasm`. The gate builds it in a
 target directory of its own, so it never waits on the workspace build. The
@@ -150,10 +148,7 @@ drops. `rust/clippy.toml` bans `std::env::temp_dir` everywhere else
 overflow checks and debug assertions kept on. `psiv-core/tests/build_profile.rs`
 exercises both checks at runtime. `psiv-check/tests/build_profiles.rs` requires
 both settings in dev and test and rejects any profile or package override that
-disables either. The dev profile builds the extension that certify and the
-native drivers load. Both profiles default to `opt-level = 1` and set
-`opt-level = 0` for `godot-core` and `godot-ffi` so they can share dependency
-builds. The built workspace suite took
+disables either. Both profiles default to `opt-level = 1`. The built workspace suite took
 47 s on 8 threads against 133 s on one (2026-10-18, mean clock 2.7 and 2.5 GHz);
 cargo runs its 57 test binaries one after another, and the `psiv-runtime` unit
 tests (16 s) and `psiv-campaign`'s `validator` (11 s) are most of what is left.
@@ -298,8 +293,7 @@ The full gate (`python3 tools/gate.py`) runs its six commands in three lanes
 side by side (`GATE_LANES`), each running its commands one at a time in order:
 cargo test and clippy in one, the Python checks and the repository checks in
 another, and cargo fmt followed by certify in the third. Certify builds the
-Bevy `psiv-bevy-capture` host in its own target directory (or, with `--backend godot`, the Godot
-extension in `rust/target`) under the extension lock class; the
+Bevy `psiv-bevy-capture` host in its own target directory under the extension lock class; the
 test lane never waits back, so the lanes cannot deadlock and the run takes its
 longest lane rather than the sum of all six. The fast tier is one lane.
 
@@ -341,8 +335,7 @@ The gate's last step is presentation certification,
 host over software Vulkan (Lavapipe) and requires the local oracle frames; the
 Bevy build/runtime libraries and ICD come from the dev shell, which is why the
 step enters it. Pairs and doctrine are in
-[scene presentation](../scenes/SCENE_PRESENTATION.md). `--backend godot` keeps
-the legacy Godot/Xvfb capture available until Slice 12 retires it.
+[scene presentation](../scenes/SCENE_PRESENTATION.md).
 The gate runs it with four capture workers (`--jobs 4`, `PSIV_GODOT_SLOTS=4`)
 because it holds the machine exclusively; the capture-worker slot class is
 still named `godot` even for Bevy. Every pull request's gate runs every
@@ -358,9 +351,7 @@ dev shell with `PSIV_GODOT_SLOTS=4`. By default it resolves and, unless
 `--no-build` is passed, builds `bevy/Cargo.toml`'s `psiv-bevy-capture` (under
 `PSIV_BEVY_TARGET_DIR`, `CARGO_TARGET_DIR`, or `<root>/bevy/target`) before
 handing off to the Godot capture-slot lock; `--bevy-host` or `PSIV_BEVY_HOST`
-uses an explicit prebuilt host and skips that Cargo build. An explicit
-`--backend godot` instead verifies and builds the extension prerequisites and
-hands off under the same lock class. The runner uses the linked reservation
+uses an explicit prebuilt host and skips that Cargo build. The runner uses the linked reservation
 code unless an explicit gate helper is selected. Each run needs a fresh output
 directory. To compare two runs, check the candidate, pack and host/library
 hashes, then each pair's capture and oracle hashes, region, metric, exit status
@@ -385,8 +376,7 @@ The verifier uses the checkout's `runtime-pack` and reserves one `godot`
 slot per worker. It creates private saves for each group and launches
 the host directly, without Godot or Xvfb. Use `--only title` for one
 comparison. Omit `--no-oracle-regen` to allow regeneration from the
-existing recipes. Explicit `--backend godot` uses the legacy Godot/Xvfb
-backend with the same pairs, regions and pins.
+existing recipes.
 
 Check `certify.json` for the host and pack manifest digests, the adapter
 reported by each group and each capture's RGB digest. The verifier checks
@@ -534,10 +524,11 @@ The gate does not cover:
 
 - tests skipped for a missing ROM, disassembly, or full pack: a checkout without
   them yields a partial gate, and the receipt's `missing_inputs` says which;
-- native Godot drivers (`tools/native/native_*.gd`,
-  `tools/native/verify_native_*.py`, `psiv-native-verify ending`, `psiv-native-verify tape` via `tools/verify_native_tape.py`,
-  `psiv-native-verify route` via `tools/verify_native_route.py`) and anything visual: their ledgers own those
-  runs;
+- native Bevy verification commands (`psiv-native-verify ending`,
+  `psiv-native-verify tape` via `tools/verify_native_tape.py`,
+  `psiv-native-verify route` via `tools/verify_native_route.py`,
+  `psiv-native-verify flash-attack` via `tools/verify_native_flash_attack.py`)
+  and anything visual: their records own those runs;
 - cartridge comparisons: `./oracle/verify.sh` (fast) and `--full` are separate
   lanes, described in the [oracle guide](../../oracle/README.md).
 
@@ -585,12 +576,10 @@ failure fails.
 
 ## Native and original-game comparisons
 
-`tools/native/native_*.gd` drives ordinary Godot input and reads runtime
-observations. The campaign itself is replayed by the generic tape driver; the
-bespoke drivers that remain use isolated fixtures and debug selectors for
-branches and captures the tape does not carry
-([native drivers](../campaign/NATIVE_DRIVERS.md) says which and why). A driver
-runs under Godot's `--script`, so it must name its run directory with
+`psiv-native-verify` drives ordinary input through the headless Bevy capture
+binaries (`psiv-bevy-capture`, `psiv-bevy-preview`, `psiv-bevy-tape`) and reads
+runtime observations ([native drivers](../campaign/NATIVE_DRIVERS.md)). Automated
+runs must name a private save directory with `PSIV_SAVE_DIR`.
 `PSIV_SAVE_DIR`
 ([repository instructions](../../AGENTS.md#protect-local-inputs-and-evidence)).
 Cartridge comparisons are described in the [oracle guide](../../oracle/README.md).

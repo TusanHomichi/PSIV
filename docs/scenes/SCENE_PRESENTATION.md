@@ -4,7 +4,7 @@ This slice is the renderer half of the typed scene seam. `SceneRunner` still
 owns scene control, blocking, actor semantics, flags, and map changes. The
 runtime translates each `SceneEffect::Presentation` into one
 `RuntimeEvent::ScenePresentation` at the same tick and in the same vector
-position. `rust/psiv-godot/src/runtime_events.rs` consumes that event in order;
+position. `PresentationState` consumes that event in order;
 it does not replay or infer scene operations. Each event captures
 `panel_dialogue_mode` at that operation, so the op’s sprite visibility never reads a
 later dialogue close or scene end from the completed frame.
@@ -500,7 +500,7 @@ border at `(37,2)`.
 | `FadeIn`, `FadeOut` | Implemented | `Pal_FadeIn` and `PalFadeOut_ClrSpriteTbl` on the runtime's CRAM model, one pass a frame, the scene waiting for them ([CRAM state](#cram-state)). Off a palette that is not live the shell's cover stands in: seven levels, two-frame stepping, 14 renderer ticks, above cutscene planes and below dialogue. |
 | `Panel_Create`, `Panel_Destroy`, `Panel_DestroyAll` | Implemented for scene ops and dialogue `$F2` actions | Retail panel records are decoded from all non-empty banked `PanelPtrs` ranges. Scene ids remain compatible with the typed scene stream; dialogue word ids include `$30` and the other 162 action-referenced records. Retail destroy is the operand-free typed `PanelDestroyLast` stack pop; loop counters are not panel-art IDs. Only an empty staged stack produces a destroy warning. |
 | `DmaPlanes` | Implemented | Staged panels, plane text and a staged plane-A picture become visible only at the DMA event. The scene spends the helper's `VInt_Prepare` frame there (`rust/psiv-core/src/scenes/dma_census.rs` ties each op to a retail call). |
-| `LoadSceneAsset` | Implemented for the decoded plane-A pictures; other assets logged | A source the pack decoded as a scene picture (`panels.json`, `scene_pictures`) stages it once its `LoadArt` ran; the next `DmaPlanes` shows it in place of the field map, under the sprites, drawn from the live CRAM with index 0 the backdrop (`psiv-frame/src/stage_plane.rs`, lazy `PicturePlane` at `z = 1` in `psiv-godot/src/stage_plane.rs`). `ReloadMapChunks` and `InitVramAndCram` clear it, and so does every teardown that replaces the planes outside the scene's ops (the scene's end, a field reload, a map change, the return to title), staged or shown, through one `clear_planes`. The one picture is Le Roof's galaxy ([51](51_MeetingLeRoof.md), [52](52_LeRoofAgain.md)). |
+| `LoadSceneAsset` | Implemented for the decoded plane-A pictures; other assets logged | A source the pack decoded as a scene picture (`panels.json`, `scene_pictures`) stages it once its `LoadArt` ran; the next `DmaPlanes` shows it in place of the field map, under the sprites, drawn from the live CRAM with index 0 the backdrop (`psiv-frame/src/stage_plane.rs`, uploaded by the Bevy host). `ReloadMapChunks` and `InitVramAndCram` clear it, and so does every teardown that replaces the planes outside the scene's ops (the scene's end, a field reload, a map change, the return to title), staged or shown, through one `clear_planes`. The one picture is Le Roof's galaxy ([51](51_MeetingLeRoof.md), [52](52_LeRoofAgain.md)). |
 | `LoadPalette` | Implemented | Decoded word records are loaded and length-checked from `presentation/panels.json`. Pixel assets bake their retail palette for Godot's texture path. |
 | `LoadArt` | Implemented for all 7 decoded scene writes | `presentation/load_art/` carries each Nemesis payload, source address, destination tile, map context, consumed/decompressed size, and hash. The four object-consuming writes also feed the temporary-object sheets. |
 | `LoadTitleImage` | Implemented | Retail opening art/mapping/palette decode is emitted as a 320x128 background. |
@@ -678,7 +678,7 @@ a battle (`GameMode_LoadBattle`, `ps4.asm:10062`) set it; a scene's
 ([source notes](../source-notes/README.md#other-recorded-deviations));
 `scenes::dark_display` walks every scene's ops, fails on a window drawn
 dark and lists the scenes that end dark. While it is clear the shell draws the backdrop alone,
-CRAM word 0, over the planes, sprites and windows (`rust/psiv-godot/src/display.rs`),
+CRAM word 0, over the planes, sprites and windows (`bevy/src/live_planes/screen.wgsl`),
 whatever the scene writes into the buffer: `Cutscene_LashiecDefeated`'s
 `Pal_Init` shows black through the forty frames of its explosion before
 panel `$10A` and `Pal_FadeIn` (`ps4.asm:156907-156918`), and the ending's
@@ -795,8 +795,7 @@ Corrections this model brought, each checked against the US image:
   composited into `FieldCanvas`;
 - scene panels, each layer on its art tile's line (bits 13-14);
 - the retail `z = 1000` windows (`psiv_frame::window_plane::WindowPlane`,
-  uploaded through one nearest-filtered `WindowPlane` `Sprite2D` in
-  `rust/psiv-godot/src/window_plane.rs`), whose tiles, glyphs and portraits
+  uploaded by the Bevy host), whose tiles, glyphs and portraits
   are baked in CRAM line 2: the dialogue window and its YES/NO choice, the
   camp and chest windows with the STATUS portraits, the shop and inn windows
   with the shopkeeper's portrait, the Hunter's Guild board, the ship's
@@ -837,89 +836,10 @@ pixel's colour through `WindowLine::recolor` (matching `baked[1..16]` ->
 screen-space red effect that stood in for them is gone, since it would now
 apply twice.
 
-`rust/psiv-godot/tests/window_palette.rs` checks every window layer without
-starting Godot. A live word change reaches only the pixels that use its
-index and line, preserving alpha. The checks reject line-2 art bound to
-line 3 and the guild's collected rows bound to line 2 or 3. Without a live
-palette the guild's rows keep the colours the pack carries for their lines.
-With the local pack the tests check the baked colours of the window strip,
-both fonts, scroll arrow and dialogue, shop and STATUS portraits against
-the palette records. They also check that the field boot loads these
-words onto line 2 and that lines 1 and 3 hold the guild's row colours in
-the `PSIV_DEBUG_EVENT=0x66` fixture. Run them with
-`cargo test --manifest-path rust/Cargo.toml -p psiv-godot --test window_palette`.
-
-`tools/native/native_window_palette.gd` checks the windows in the running
-shell. `PSIV_WINDOW_FAMILY` picks the camp's STATUS page
-(`PSIV_DEBUG_CAMP=1`), a shop counter (`PSIV_DEBUG_SHOP=<counter>`: 1 is an
-inn, 12 a store), a scene's YES/NO choice or a scene's first dialogue page
-(`PSIV_DEBUG_EVENT`: `0x3B` asks at Chaz's house, `0x8007` shows Chaz's
-portrait), the Hunter's Guild board (`jobs`, `PSIV_DEBUG_EVENT=0x66`) or the
-ship's destination list (`destination`, `PSIV_DEBUG_EVENT=0x800D`), and
-`PSIV_WINDOW_LINE` the line (2 by default; the board also draws on 1 and
-3). The driver pauses the game and changes that line through
-`Field.debug_window_line(line, words)`, `Field.debug_window_hide_line(line, hidden)`
-and `Field.debug_window_fault(kind, line, target)`, evaluation-only overrides
-on `WindowPlane` (`PSIV_DEBUG_ROUTE=1`) that leave the runtime's CRAM, the
-map, the sprites and the other lines' window layers alone. It is a controlled
-change at the shell's window seam, not a scene's palette op. From GPU viewport
-captures before, with the line's layers hidden (every visible layer on `line`,
-such as the message box under the board on line 2), during, hidden again
-during, and after, it requires `WindowPlane` to be a visible nearest-filtered
-`z = 1000` `Sprite2D` whose live GPU texture matches the CPU buffer, every
-footprint pixel of one of the line's colours to take its index's new colour,
-every changed pixel to take its index's new colour, the hidden frame to stay
-exactly the same under the override (nothing else follows it), and the frame
-to come back exactly when the override clears. It is a debug fixture, not a
-campaign route or an original-game comparison. Two wrong bindings must fail:
-`PSIV_WINDOW_UNBIND=1` injects `debug_window_fault("unbind", line, -1)`, and
-`PSIV_WINDOW_REBIND=1` injects `debug_window_fault("rebind", line, other_line)`
-(the board only):
-
-```bash
-mkdir -p build/window-palette/camp/saves
-PSIV_WINDOW_FAMILY=camp PSIV_DEBUG_CAMP=1 PSIV_DEBUG_ROUTE=1 \
-PSIV_SAVE_DIR="$PWD/build/window-palette/camp/saves" \
-PSIV_WINDOW_OUTPUT="$PWD/build/window-palette/camp" \
-python3 tools/heavy_lock.py run --class godot -- xvfb-run -a \
-python3 tools/godot.py run -- --rendering-driver opengl3 --fixed-fps 60 \
-  --audio-driver Dummy --script "$PWD/tools/native/native_window_palette.gd"
-```
-
-`tools/native/native_temporary_palette.gd` checks a temporary object in the
-running shell: `Cutscene_Alshline` from `PSIV_DEBUG_EVENT=0x8005` (the scene
-loads Zema itself). It queries the live `FieldCanvas` placement and full 64×32
-sheet through `Field.debug_field_palette_sprite("temporary", 0x188)`
-(`PSIV_DEBUG_ROUTE=1`, backed by `FieldCanvas::inspect_sprite` without
-`Sprite2D` child scanning). On Igglanova's build tick it requires a unique
-placement on live CRAM line 3, the line-3 copy, unchanged lines 0 and 2, and
-every opaque pixel a live line-3 colour; once the object's map rectangle is
-inside the camera's 320×224 view it captures the sheet, the active frame and
-the viewport before and during Zema's line-1 cycle, and requires line 3, every
-sheet pixel (alpha included), and every unoccluded pixel in the captured
-viewport to match live line 3 unchanged. It is a debug-event fixture, not a
-campaign route or an original-game comparison; the wrong-line negative control
-is in `cutscene/manifest.rs`'s tests and `psiv-frame`'s `field_canvas`
-inspection tests. The driver's first failure is final: it stops the run and no
-later capture can exit 0 over it.
-`rust/psiv-native-verify/tests/temporary_palette_driver.rs` runs it against a
-single-canvas stub game and faults each check in turn (the copy, line 3, a
-sheet pixel or a captured viewport pixel before the first capture and during
-the cycle, duplicate placements and a wrong CRAM line); each must exit nonzero.
-It resolves Godot through `tools/godot.py`, takes a `godot` heavy-lock slot for
-each run and skips without the pinned Godot or `xvfb-run`:
-`cargo test --manifest-path rust/Cargo.toml -p psiv-native-verify --test temporary_palette_driver`.
-From the repository root, with the extension and local pack built:
-
-```bash
-mkdir -p build/temporary-palette/saves
-PSIV_DEBUG_EVENT=0x8005 PSIV_DEBUG_ROUTE=1 PSIV_DEBUG_AUTOCLOSE_SCENE=1 \
-PSIV_DEBUG_RETAIL_PACE=1 PSIV_SAVE_DIR="$PWD/build/temporary-palette/saves" \
-PSIV_TEMPORARY_OUTPUT="$PWD/build/temporary-palette" \
-python3 tools/heavy_lock.py run --class godot -- xvfb-run -a \
-python3 tools/godot.py run -- --rendering-driver opengl3 --fixed-fps 60 \
-  --audio-driver Dummy --script "$PWD/tools/native/native_temporary_palette.gd"
-```
+Window and field palette line bindings are covered directly in `psiv-frame`'s
+`field_canvas` inspection tests and `psiv-data`'s colour tests. The retired
+Godot window-palette and temporary-palette GDScript drivers and their stub
+tests were removed with `psiv-godot`.
 
 On the cartridge this copy and the build run with the display off:
 `Event_RunDialogue5`'s fade-out cleared the bit and `$074494`'s

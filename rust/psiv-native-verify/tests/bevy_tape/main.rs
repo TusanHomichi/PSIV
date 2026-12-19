@@ -9,7 +9,7 @@
 //! post-launch evidence negative controls, and preflight refusals.
 
 #[expect(dead_code, reason = "shared hermetic run-root test fixture")]
-#[path = "../run_root_common/mod.rs"]
+#[path = "../support/checkout.rs"]
 mod run_root_common;
 
 #[expect(dead_code, reason = "shared signal and psiv-gate lock test helpers")]
@@ -37,7 +37,8 @@ use serde_json::{Value, json};
 use crate::fake_host::{HostBehavior, HostInvocationRecord, write_fake_bevy_host};
 use crate::run_root_common::Checkout;
 
-pub(crate) use signal_helpers::{BIN, assert_lock_released, write_executable};
+pub(crate) const BIN: &str = env!("CARGO_BIN_EXE_psiv-native-verify");
+pub(crate) use signal_helpers::{assert_lock_released, write_executable};
 
 pub(crate) const TAPE_FRAMES: u64 = 12;
 pub(crate) const FIRST_PAD: u8 = 0x80;
@@ -75,12 +76,7 @@ impl BevyTapeFixture {
             .expect("write synthetic Cargo.toml");
         checkout.git(&["config", "user.name", "Test User"]);
         checkout.git(&["config", "user.email", "test@example.invalid"]);
-        checkout.git(&[
-            "add",
-            "godot/project.godot",
-            "godot/psiv.gdextension",
-            "rust/Cargo.toml",
-        ]);
+        checkout.git(&["add", "bevy/Cargo.toml", "rust/Cargo.toml"]);
         checkout.git(&["commit", "-qm", "base"]);
 
         let lock_file = checkout.dir.join("heavy.lock");

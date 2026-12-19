@@ -157,11 +157,11 @@ mod tests {
     fn gdscript_comments_skip_strings() {
         assert_eq!(
             comments(
-                "tools/native/native_battle_load.gd",
+                "tools/native/stub.gd",
                 "var s = \"# lane A6\" # lane B2\n## doc\n"
             ),
             [(1, " lane B2".to_owned()), (2, "# doc".to_owned())]
         );
-        assert!(code_comments("tools/native/native_battle_load.gd", "var s = \"open\n").is_err());
+        assert!(code_comments("tools/native/stub.gd", "var s = \"open\n").is_err());
     }
 }

@@ -233,7 +233,7 @@ fn negative_control_tracked_dotfiles_and_other_names_are_not_ignored() {
         ".runtime-packs.v1",
         ".my-mod-pack.v2",
         ".gitignore",
-        ".godot-version",
+        ".envrc",
         ".github/ISSUE_TEMPLATE/bug.yml",
         ".github/pull_request_template.md",
         ".my-mod-pack.v20261018T114840029832Z",

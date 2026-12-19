@@ -12,35 +12,30 @@ building a checkout. Deep dives live beside this page:
 
 ## Current environment
 
-This section owns the toolchain versions. The committed GDExtension library
-paths cover Linux x86-64, Windows x86-64, and macOS universal. The Steam Deck
-build is the same Linux target
+This section owns the toolchain versions. The Bevy desktop host (`bevy/`) is
+the shipped and verification runtime across Linux x86-64, Windows x86-64, and
+macOS universal. The Steam Deck build is the same Linux target
 ([Steam Deck build](development/toolchains.md#a-build-for-the-steam-deck)).
-Godot's Compatibility renderer is the shipped client; presentation
-certification captures use the Bevy live-planes host over software Vulkan by
-default (`--backend godot` keeps the legacy Godot/Xvfb capture available until
-Slice 12 retires it). The supported Godot version is the one
-[`.godot-version`](../.godot-version) pins (a standard build), with a 1280×800
-viewport. Python 3.10 or newer. Rust is the toolchain
-[`rust-toolchain.toml`](../rust-toolchain.toml) pins, with edition 2024; rustup
-reads that file and installs the toolchain on first use. Each file is the
-version's one owner, so a version bump is a one-line change there. Supported
-platforms are a [roadmap](ROADMAP.md) decision.
+Presentation certification captures use the headless Bevy live-planes host
+(`psiv-bevy-capture`) over software Vulkan. Python 3.10 or newer. Rust is the
+toolchain [`rust-toolchain.toml`](../rust-toolchain.toml) pins, with edition
+2024; rustup reads that file and installs the toolchain on first use. Each file
+is the version's one owner, so a version bump is a one-line change there.
+Supported platforms are a [roadmap](ROADMAP.md) decision.
 
 The extraction tools use Python's standard library. Pixel-comparison scripts
 also use Pillow and NumPy. The repository's own checks are the Rust binary
 `psiv-check` ([Run checks](#run-checks)). The Linux input audit uses `strace`
 (included in the development shell). The float source guard is built into
 `psiv-check` (`psiv-check float`), using the Rust lexer and `pulldown-cmark` for
-CommonMark Rustdoc code blocks. Native automated checks on Linux use Xvfb.
+CommonMark Rustdoc code blocks. Windowed Bevy checks on Linux use Xvfb.
 
 On x86-64 Linux with Nix flakes enabled, `nix develop` (or direnv reading
 `.envrc`) provides the pinned Rust toolchain, Python with Pillow/NumPy/ruff,
-shellcheck, Xvfb with Mesa llvmpipe, the pinned Godot as `PSIV_GODOT`, and the
-Bevy Linux build/runtime libraries with Mesa's Lavapipe Vulkan ICD
-(`VK_DRIVER_FILES` / `VK_ICD_FILENAMES` when unset, plus `PKG_CONFIG_PATH` and
-`LD_LIBRARY_PATH`). For Godot upgrade checks, download pins
-(`tools/godot-downloads.json`), Steam Deck packaging, and release archives, see
+shellcheck, Xvfb with Mesa llvmpipe, and the Bevy Linux build/runtime libraries
+with Mesa's Lavapipe Vulkan ICD (`VK_DRIVER_FILES` / `VK_ICD_FILENAMES` when
+unset, plus `PKG_CONFIG_PATH` and `LD_LIBRARY_PATH`). For Steam Deck packaging
+and release archives, see
 [toolchains and release builds](development/toolchains.md).
 
 ## Prepare the local pack
@@ -72,56 +67,25 @@ for details.
 ## Launch the native game
 
 ```bash
-cargo build --manifest-path rust/Cargo.toml -p psiv-godot
-python3 tools/godot.py prepare
-PSIV_SAVE_DIR="$PWD/saves" python3 tools/godot.py run
+cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy-preview
 ```
 
-`python3 tools/godot.py run` starts the game from a run root created and
-cleaned up by `psiv-native-verify` (`rust/psiv-native-verify/src/run_root.rs`):
-a prepared copy of the project beside a snapshot of the built library, removed
-when Godot exits (`--keep` keeps it, `--dir` names it, and arguments after `--`
-go to Godot). `python3 tools/godot.py prepare` writes
-`godot/.godot/extension_list.cfg` through the same helper for opening the
-checkout in the editor (`run` prepares its own copy). `godot/run.sh` is a local
-convenience launcher with build/launch locking (`rg` and `flock`).
-
-`tools/godot.py` provisions and runs `psiv-native-verify godot`. With no
-arguments the command prints the pinned executable's path. The Python
-entry point selects its own checkout. For a direct Rust invocation from
-outside the checkout, pass `--root DIR` before the subcommand. The
-`exit-leaks` command takes only log paths. To test a built extension in the dev shell, use a fresh
-save directory and settings path under the Godot lock.
-
-```bash
-scratch=$(mktemp -d)
-PSIV_SAVE_DIR="$scratch/saves" PSIV_SETTINGS="$scratch/settings.json" \
-  python3 tools/heavy_lock.py run --class godot -- \
-  rust/target/debug/psiv-native-verify godot run -- --headless --quit
-```
-
-`run --dir DIR --replace` checks the extension and the existing run-root
-record before removing a kept snapshot. Use `pin --sums-file FILE` with
-the release's local SHA512-SUMS.txt or `pin` to fetch it with curl. Both
-write the [download pins](development/toolchains.md#nix-development-shell-and-godot-upgrades).
-
-`PSIV_GODOT` names the Godot executable (falling back to `godot` on `PATH`),
-verified against `.godot-version` via `tools/godot.py`
-(`python3 tools/godot.py check`). For campaign replay, `tools/verify_native_tape.py` launches
+For campaign replay, `tools/verify_native_tape.py` launches
 `psiv-native-verify tape` and `tools/verify_native_route.py` launches
-`psiv-native-verify route`. Both commands reserve the heavy-run lock ([native tape replay](campaign/CAMPAIGN_RUNNER.md#native-tape-replay),
+`psiv-native-verify route`. Both commands reserve the heavy-run lock
+([native tape replay](campaign/CAMPAIGN_RUNNER.md#native-tape-replay),
 [native drivers](campaign/NATIVE_DRIVERS.md)). Default bindings live in
-[PLAYING.md](PLAYING.md#controls) (`godot/project.godot` and
-`rust/psiv-data/src/settings.rs`). Set `PSIV_RUNTIME_PACK="$PWD/packs/sandbox"`
-to launch against the MIT starter pack without building `runtime-pack/`.
+[PLAYING.md](PLAYING.md#controls) (`rust/psiv-data/src/settings.rs`). Set
+`PSIV_RUNTIME_PACK="$PWD/packs/sandbox"` to launch against the MIT starter pack
+without building `runtime-pack/`.
 
 ### Bevy development host
 
 The separate [Bevy workspace](../bevy/) implements the shared display planes
-and the published desktop client. Certification defaults to the headless Bevy
-live-planes capture host (`psiv-bevy-capture`) over software Vulkan; Godot
-remains selectable as the legacy capture backend with `--backend godot` until
-Slice 12b retires it.
+and the published desktop client. Certification, ending, flash-attack, route,
+and tape verification all run through the headless Bevy capture binaries
+(`psiv-bevy-capture`, `psiv-bevy-preview`, `psiv-bevy-tape`) over software
+Vulkan.
 On Linux, `nix build .#checks.x86_64-linux.bevy-test` runs the zero-ROM
 suite, including software Vulkan readbacks and a window under Xvfb.
 
@@ -373,16 +337,8 @@ The legacy Python `psiv_tools/` package, Python extractor facades, emitters,
 installer, and duplicate Python extractor test suites are retired;
 `rust/psiv-pack/` owns all runtime extraction, contract tests, and retail
 checks, and the event census (`psiv-check event-census`) reads its map and
-dialogue inputs through `psiv_pack::event_inputs`. The Godot launcher census
-runs under `psiv-check docs` in `rust/psiv-check/src/godot_launch.rs`. Pack
-version and staging ignore checks live in
-`rust/psiv-gate/tests/local_inputs/gitignore_inputs.rs`.
-On Linux, `rust/psiv-native-verify/tests/godot/live.rs` checks that the real
-engine needs the prepared class index and maps only the run-root extension.
-With the pinned engine and the checkout's debug extension built, run
-`cargo test --manifest-path rust/Cargo.toml -p psiv-native-verify --test godot live:: -- --nocapture`.
-Each case reports completion or a missing prerequisite and reserves one Godot
-slot when run outside the gate.
+dialogue inputs through `psiv_pack::event_inputs`. Pack version and staging
+ignore checks live in `rust/psiv-gate/tests/local_inputs/gitignore_inputs.rs`.
 
 ### Gate and coverage
 
@@ -463,7 +419,7 @@ Measured peaks that size each class (one run each on the 8-core 13.5 GB host;
 
 "Built" means the test binaries were compiled first, so the row is the test run
 alone; compiling them is the `--no-run` row. Compilation, not the pack, sets a
-cargo invocation's memory (`build`, or `extension` when it can compile
+cargo invocation's memory (`build`, or `extension` when it historically compiled
 `psiv-godot`).
 
 ### Flaky tests
@@ -508,10 +464,6 @@ python3 tools/heavy_lock.py run --class python -- python3 -m unittest tests.test
 ```
 
 The verifier checks an existing binary's embedded source identity before
-reusing it; a stale binary needs the prerequisite again. The same
-`psiv-native-verify` binary serves run-root snapshots and `prepare`, so this
-prerequisite also covers `tests.test_run_root` and
-`tools/godot.py` calls under a narrow holder. The tape and route commands
-reserve a Godot slot after provisioning. For a direct `godot run` under a
-narrow lock, provision the verifier before taking the slot.
+reusing it; a stale binary needs the prerequisite again. The tape and route
+commands reserve a `godot`-class capture slot after provisioning.
 Nix checks receive their helper binary as a declared derivation dependency.

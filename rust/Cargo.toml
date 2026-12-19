@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["psiv-data", "psiv-core", "psiv-runtime", "psiv-sound", "psiv-shell", "psiv-godot", "psiv-campaign", "psiv-pack", "psiv-compare", "psiv-oracle", "psiv-frame", "psiv-exit-leaks", "psiv-native-verify", "psiv-check", "psiv-testkit", "psiv-release", "psiv-gate"]
+members = ["psiv-data", "psiv-core", "psiv-runtime", "psiv-sound", "psiv-shell", "psiv-campaign", "psiv-pack", "psiv-compare", "psiv-oracle", "psiv-frame", "psiv-native-verify", "psiv-check", "psiv-testkit", "psiv-release", "psiv-gate"]
 
 [workspace.package]
 version = "0.1.0"
@@ -32,9 +32,7 @@ psiv-frame = { path = "psiv-frame" }
 psiv-gate = { path = "psiv-gate" }
 psiv-oracle = { path = "psiv-oracle" }
 psiv-pack = { path = "psiv-pack" }
-psiv-release = { path = "psiv-release" }
 psiv-runtime = { path = "psiv-runtime" }
-psiv-shell = { path = "psiv-shell" }
 psiv-sound = { path = "psiv-sound" }
 psiv-testkit = { path = "psiv-testkit" }
 schemars = "1"
@@ -53,11 +51,8 @@ unimplemented = "deny"
 allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
 
-# The dev profile builds the GDExtension that certify and the native tape
-# drivers load: its checks are stated, not inherited by accident. It is
-# optimized as the test profile is, so the two profiles can share dependency
-# builds rather than compiling every crate at two optimization levels, and
-# certify's software-rendered captures run optimized code.
+# The dev profile shares its optimization settings with the test profile so
+# both profiles reuse dependency builds rather than compiling every crate twice.
 [profile.dev]
 opt-level = 1
 debug = "line-tables-only"
@@ -75,39 +70,17 @@ debug = "line-tables-only"
 debug-assertions = true
 overflow-checks = true
 
-# Only psiv-godot uses the godot crates and its tests take seconds; optimizing
-# them cost ~420 s of cold build (godot-core alone 326 s at CARGO_BUILD_JOBS=1).
-# The dev profile keeps them the same as the test profile, so both share them.
-# A profile-wide override (`CARGO_PROFILE_DEV_OPT_LEVEL`) does not reach these;
-# docs/campaign/CAMPAIGN_RUNNER.md's opt-level-3 build raises them by name.
-# External dependencies (Bevy, Godot bindings, wgpu) emit gigabytes of DWARF
-# per worktree target dir; drop their debuginfo while keeping line tables on
-# workspace crates for full file:line backtraces.
+# External dependencies (Bevy, wgpu) emit gigabytes of DWARF per worktree
+# target dir; drop their debuginfo while keeping line tables on workspace
+# crates for full file:line backtraces.
 [profile.dev.package."*"]
 debug = 0
 
 [profile.test.package."*"]
 debug = 0
 
-[profile.dev.package.godot-core]
-opt-level = 0
-debug = 0
-
-[profile.dev.package.godot-ffi]
-opt-level = 0
-debug = 0
-
-[profile.test.package.godot-core]
-opt-level = 0
-debug = 0
-
-[profile.test.package.godot-ffi]
-opt-level = 0
-debug = 0
-
-# The sound machine renders every frame, debug builds included (certify and the
-# native tape driver load the dev-profile extension), so the driver and the
-# opn2 and sn76489 chip models it clocks are optimized in both profiles.
+# The sound machine renders every frame, debug builds included, so the driver
+# and the opn2 and sn76489 chip models it clocks are optimized in both profiles.
 [profile.dev.package.psiv-sound]
 opt-level = 3
 

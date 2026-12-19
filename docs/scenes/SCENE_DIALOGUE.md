@@ -109,23 +109,9 @@ PSIV_CAPTURE_SOURCE_SAVE="$work/input/slot_1.sram" \
   bevy/target/debug/psiv-bevy-capture --receipt "$work/shots/receipt.json"
 ```
 
-For Godot, copy the slot into the fresh directory before launch.
-
-```sh
-prepare_dialogue_shots
-cp "$work/input/slot_1.sram" "$PSIV_SAVE_DIR/slot_1.sram"
-PSIV_DEBUG_ROUTE=1 LIBGL_ALWAYS_SOFTWARE=1 \
-  python3 tools/heavy_lock.py run --class godot -- xvfb-run -a \
-  python3 tools/godot.py run -- --display-driver x11 \
-  --rendering-method gl_compatibility --audio-driver Dummy \
-  --fixed-fps 60 --quit-after 3610 --log-file "$work/godot.log"
-```
-
-Check all seven `page-NNNN.png` and `page-NNNN.json` files. Compare
-Bevy's 320×224 image enlarged threefold with nearest-neighbour sampling
-to the 960×672 game rectangle at (160,64) in Godot's 1280×800 viewport.
-This checks the two hosts at the same event. Cartridge comparisons have
-their own [scene evidence](SCENE_PRESENTATION.md).
+Check all seven `page-NNNN.png` and `page-NNNN.json` files from the Bevy
+host capture. Cartridge comparisons have their own
+[scene evidence](SCENE_PRESENTATION.md).
 
 ## Field entrance and panel cleanup
 
@@ -213,9 +199,9 @@ only input type.
 scene recorded an address no packed tree claims; the dialogue barrier stays
 pending, as before).
 
-`psiv-frame/src/window_plane.rs` and `psiv-godot/src/window_plane.rs` compose
-and upload `DialogueView` onto the shared `z = 1000` window plane, drawing the
-pack's nine frame tiles, the glyph strip, the portrait and the arrow. `Field::physics_process` builds the `Pad`, hands it to
+`psiv-frame/src/window_plane.rs` composes `DialogueView` onto the shared
+`z = 1000` window plane, drawing the pack's nine frame tiles, the glyph strip,
+the portrait and the arrow, and the Bevy host (`bevy/`) uploads it. The host builds the `Pad`, hands it to
 `Runtime::dialogue_frame` before the field tick, runs the field, and calls
 `Runtime::dialogue_tick` afterwards, because a `$F2` flag write must land after
 the field tick that precedes it.
@@ -298,22 +284,6 @@ prepare_house_shots yes
 PSIV_CAPTURE_SOURCE_SAVE="$work/input/slot_1.sram" \
   "$gate" lock run --class godot --slots 1 -- \
   bevy/target/debug/psiv-bevy-capture --receipt "$work/shots/receipt.json"
-```
-
-For Godot the optional `PSIV_CAPTURE_X11=1` also saves the entire X11
-screen. Use it only on a private virtual display like this one.
-
-```bash
-prepare_house_shots yes
-cp "$work/input/slot_1.sram" "$PSIV_SAVE_DIR/slot_1.sram"
-"$gate" lock run --class godot --slots 1 -- xvfb-run -a \
-  -s "-screen 0 1280x960x24 -nolisten tcp" env PSIV_CAPTURE_X11=1 \
-  PSIV_DEBUG_ROUTE=1 LIBGL_ALWAYS_SOFTWARE=1 \
-  rust/target/debug/psiv-native-verify godot run --dir "$work/run-root" \
-  --library "$PWD/rust/target/debug/libpsiv_godot.so" -- \
-  --display-driver x11 --rendering-method gl_compatibility \
-  --audio-driver Dummy --fixed-fps 60 --quit-after 1240 --log-file "$work/godot.log"
-cmp "$work/input/slot_1.sram" "$PSIV_SAVE_DIR/slot_1.sram"
 ```
 
 ## Measured on the cartridge

@@ -44,9 +44,7 @@
 //! ([`actors`]). While a vehicle is mounted, it replaces the party leader and
 //! followers while leaving map objects visible; the runtime records consecutive
 //! movement ticks, so snapshots and [`AnimatedField`] resolve the same vehicle
-//! frame. On wrapping maps, `psiv-godot`'s `field_visuals.rs` currently places
-//! sprite nodes in unwrapped map coordinates, so native captures only match
-//! this layer while no sprite requires seam wrapping. With observed scene
+//! frame. With observed scene
 //! visuals and packed temporary sheets, [`temporary`] shares ordinary
 //! scene-created temporary-actor placement, playback, `$124` moving-platform
 //! layer, absence and lifetime decisions with the shell while continuing to

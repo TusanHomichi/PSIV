@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     PresentationBackend, Result,
-    run_root::read_artifact,
+    scan::read_artifact,
     sha256,
     tape::{
         bevy::presentations::Captures,

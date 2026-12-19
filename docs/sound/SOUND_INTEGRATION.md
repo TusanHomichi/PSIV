@@ -49,7 +49,7 @@ restoring the zero word leave playback alone.
 
 The [Bevy window](../../bevy/src/audio.rs) consumes the presenter's boot
 requests and every completed fixed tick, including multiple ticks before
-a redraw. It uses the same bank, cue router and default mix as Godot. A
+a redraw. It uses the shared bank, cue router and default mix. A
 persistent stereo stream pulls the chip at 44,100 Hz. The device handles
 conversion to its own sample rate.
 
@@ -139,7 +139,7 @@ claim that every internal menu write is a distinct new event: the
 direct-write census below records those writes, while run/flee and level-up
 confirmation have no additional retail SFX beyond the selection path.
 
-`PSIV_DEBUG_TRACK=<id>` starts any extracted record through the Godot output
+`PSIV_DEBUG_TRACK=<id>` starts any extracted record through the host output
 path. `PSIV_DEBUG_BATTLE=0x88` starts the oracle battle after boot and runs a
 non-mutating attack/second-attack/miss audio probe through the same battle
 screen queue. When both selectors are set, the debug track starts first and
@@ -329,31 +329,12 @@ The final local checks for the sound slice were:
 cargo fmt --manifest-path rust/Cargo.toml --all -- --check
 CARGO_BUILD_JOBS=2 cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets --all-features -- -D warnings
 CARGO_BUILD_JOBS=2 cargo test --manifest-path rust/Cargo.toml --workspace
-timeout 30s env PSIV_DEBUG_BATTLE=0x88 python3 tools/godot.py run -- --headless --audio-driver Dummy --quit-after 300
 ```
 
 Results for this slice: Rust workspace green, clippy zero, and the sound
 register-log fixture plus runtime battle-SFX ordering tests are green. The
-intended Godot headless proof prints the battle theme dispatch followed by the
-exact enemy attack IDs `0xd8` and `0xd6`, then miss effect `0xb8`; this
-workspace currently has no `godot` or `godot4` executable, so that last live
-engine command is environment-blocked and is not claimed green here. The
 real Piata track's existing first-three-tick fixture remains deterministic and
 includes YM DAC `$2A` data plus `$2B` enable writes.
 
-Headless Godot boots exit successfully and demonstrate normal Piata routing,
-debug-track routing, and combined debug-battle routing. They exit with no
-leak report: `stop` only marks the player's playback for deletion, which the
-server's next mix step carries out, and a quit before that step left the
-`AudioStreamGeneratorPlayback` on the server's list, reported leaked at exit
-([#123](https://github.com/TusanHomichi/PSIV/issues/123)). The server steps
-once per 512 frames and a driver call can end without a step (a 128-frame
-PulseAudio call can, and so can two or three of them), so the field's exit path
-(`AudioOutput::shutdown`) counts frames, not calls: it polls the driver under
-its lock until calls begun after its stop have run 512 frames between them,
-which always includes a step, waiting at most 500 ms
-(`rust/psiv-godot/src/audio_shutdown.rs`, checked against a model of the
-server's mix loop for every buffer phase in `rust/psiv-godot/tests/audio_shutdown.rs`). The native
-verifiers fail a run on any such report: `rust/psiv-exit-leaks` reads the run's
-logs inside `psiv-native-verify`. Run `python3 tools/godot.py exit-leaks LOG`
-to check an existing log with the same scanner.
+The retired Godot `audio_shutdown` path and `psiv-exit-leaks` scanner were
+removed with `psiv-godot`; Bevy owns desktop audio playback directly.

@@ -164,10 +164,9 @@ fn receipt_at(x: &Value, from: &Value, to: &Value) -> Value {
     ]})
 }
 
-/// `receipt` as `native_continue.gd` stores it: Godot's JSON parses every
-/// number of `debug_play_state()` as a float and writes an integral one back
-/// as `38.0`. The receipt is that text, read back.
-fn godot_receipt(row: i64) -> (String, Value) {
+/// `receipt` formatted with float-valued JSON numbers (legacy receipts parsed
+/// every number as a float and wrote an integral one back as `38.0`).
+fn float_receipt(row: i64) -> (String, Value) {
     fn floats(value: &Value) -> Value {
         match value {
             Value::Number(number) => json!(number.as_f64().unwrap()),
@@ -387,15 +386,15 @@ fn the_receipt_must_show_one_harmless_step() {
 }
 
 #[test]
-fn a_receipt_in_godots_float_numbers_passes() {
+fn a_receipt_in_float_numbers_passes() {
     let source = written(&save(&[0], 18), 0, 0);
     let resaved = resave(&source, 0);
-    let (text, godot) = godot_receipt(18);
+    let (text, receipt) = float_receipt(18);
     assert!(
         text.contains("38.0") && text.contains("18.0") && text.contains("19.0"),
         "{text}"
     );
-    verify(&source, &sha256_hex(&source), &resaved, &godot).unwrap();
+    verify(&source, &sha256_hex(&source), &resaved, &receipt).unwrap();
     // Zero is a coordinate in either form, and the forms may mix.
     let run = |receipt: Value| verify(&source, &sha256_hex(&source), &resaved, &receipt);
     for x in [json!(0), json!(0.0), json!(-0.0)] {
@@ -411,7 +410,7 @@ fn a_receipt_in_godots_float_numbers_passes() {
 }
 
 #[test]
-fn a_godot_receipt_still_needs_one_harmless_step() {
+fn a_float_receipt_still_needs_one_harmless_step() {
     let source = written(&save(&[0], 18), 0, 0);
     let resaved = resave(&source, 0);
     let run = |receipt: Value| verify(&source, &sha256_hex(&source), &resaved, &receipt);
@@ -420,14 +419,14 @@ fn a_godot_receipt_still_needs_one_harmless_step() {
         json!([38.0, 20.0]),
         json!([39.0, 19.0]),
     ] {
-        let mut stood = godot_receipt(18).1;
+        let mut stood = float_receipt(18).1;
         stood["observations"][1]["state"]["cell"] = moved.clone();
         assert!(
             run(stood).unwrap_err().contains("not one cell down"),
             "{moved}"
         );
     }
-    let mut resaved_elsewhere = godot_receipt(18).1;
+    let mut resaved_elsewhere = float_receipt(18).1;
     resaved_elsewhere["observations"][2]["state"]["cell"] = json!([38.0, 18.0]);
     assert!(
         run(resaved_elsewhere)
@@ -435,7 +434,7 @@ fn a_godot_receipt_still_needs_one_harmless_step() {
             .contains("not one cell down")
     );
     for key in ["money", "map", "leader"] {
-        let mut spent = godot_receipt(18).1;
+        let mut spent = float_receipt(18).1;
         let before = spent["observations"][2]["state"][key].as_f64().unwrap();
         spent["observations"][2]["state"][key] = json!(before + 1.0);
         assert!(
@@ -506,7 +505,7 @@ fn the_command_writes_its_report_and_exits_by_the_verdict() {
     std::fs::write(dir.join("resaved.sram"), resave(&source, 0)).unwrap();
     std::fs::write(dir.join("stepless.sram"), &source).unwrap();
     std::fs::write(dir.join("receipt.json"), receipt(18).to_string()).unwrap();
-    std::fs::write(dir.join("godot.json"), godot_receipt(18).0).unwrap();
+    std::fs::write(dir.join("float.json"), float_receipt(18).0).unwrap();
     let run_with = |resaved: &str, receipt: &str, out: &str| {
         common::bin()
             .arg("verify-continue")
@@ -530,7 +529,7 @@ fn the_command_writes_its_report_and_exits_by_the_verdict() {
     assert!(!dir.join("fail.json").exists());
     let usage = run("absent.sram", "usage.json");
     assert_eq!(usage.status.code(), Some(2));
-    let godot = run_with("resaved.sram", "godot.json", "godot-out.json");
-    assert_eq!(godot.status.code(), Some(0), "{godot:?}");
-    assert!(dir.join("godot-out.json").exists());
+    let float_out = run_with("resaved.sram", "float.json", "float-out.json");
+    assert_eq!(float_out.status.code(), Some(0), "{float_out:?}");
+    assert!(dir.join("float-out.json").exists());
 }

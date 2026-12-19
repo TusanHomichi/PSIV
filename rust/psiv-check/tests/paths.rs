@@ -494,16 +494,6 @@ fn a_retired_file_cited_by_commit() {
 }
 
 #[test]
-fn an_exempt_file_is_skipped() {
-    // The launcher test corpus embeds deliberate invalid source paths.
-    // The exemption itself is checked in the repository's own tree.
-    assert_passes(&[(
-        "rust/psiv-check/src/godot_launch/tests.rs",
-        "const EXAMPLE: &str = \"docs/gone.md\";\n",
-    )]);
-}
-
-#[test]
 fn climbing_crate_resource_and_root_paths_that_exist() {
     let test = concat!(
         "const R: &str = concat!(\n    env!(\"CARGO_MANIFEST_DIR\"),\n    \"/routes/main.json\"\n);\n",

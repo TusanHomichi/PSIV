@@ -14,7 +14,7 @@ use serde_json::json;
 use crate::{BIN, BevyTapeFixture, sh_single_quote, write_executable};
 
 #[test]
-fn explicit_bevy_host_required_with_no_implicit_env_fallback() {
+fn bevy_host_refuses_missing_with_no_build_and_ignores_bare_bevy_host() {
     let fixture = BevyTapeFixture::new("bevy-tape-host-refusals");
     let guard_marker = fixture.checkout.dir.join("guard-host-invoked");
     let guard_host = fixture.checkout.dir.join("bin/guard-host");
@@ -26,11 +26,11 @@ fn explicit_bevy_host_required_with_no_implicit_env_fallback() {
         ),
     );
 
-    // 1. Missing --bevy-host refused even when PSIV_BEVY_HOST / BEVY_HOST are set.
+    // 1. Missing --bevy-host with --no-build refused even when unrelated BEVY_HOST is set.
     let out_missing = fixture.checkout.dir.join("refused-missing-host");
     let missing = fixture
         .base_command()
-        .env("PSIV_BEVY_HOST", &guard_host)
+        .arg("--no-build")
         .env("BEVY_HOST", &guard_host)
         .arg("--pack")
         .arg(&fixture.pack)
@@ -47,6 +47,7 @@ fn explicit_bevy_host_required_with_no_implicit_env_fallback() {
         String::from_utf8_lossy(&missing.stderr)
     );
     assert!(!out_missing.exists());
+    assert!(!guard_marker.exists());
 
     // 2. Non-existent, non-executable, and directory --bevy-host paths are refused.
     let non_exec = fixture.checkout.dir.join("not-executable-host");
@@ -82,14 +83,14 @@ fn explicit_bevy_host_required_with_no_implicit_env_fallback() {
         assert!(!out.exists(), "case={name} must not create --out");
     }
 
-    // 3. Default backend (without --backend) stays Godot even if PSIV_BEVY_HOST is set.
-    let out_default = fixture.checkout.dir.join("refused-default-godot");
+    // 3. Retired --backend godot is refused even if PSIV_BEVY_HOST is set.
+    let out_default = fixture.checkout.dir.join("refused-retired-godot");
     let default_run = Command::new(BIN)
         .env_clear()
         .env("HOME", &fixture.checkout.home)
         .env("PSIV_HEAVY_LOCK", &fixture.lock_file)
         .env("PSIV_BEVY_HOST", &guard_host)
-        .args(["tape", "--root"])
+        .args(["tape", "--backend", "godot", "--root"])
         .arg(&fixture.checkout.source)
         .arg("--pack")
         .arg(&fixture.pack)
@@ -98,7 +99,7 @@ fn explicit_bevy_host_required_with_no_implicit_env_fallback() {
         .arg("--out")
         .arg(&out_default)
         .output()
-        .expect("run default backend without godot");
+        .expect("run retired godot backend");
     assert_eq!(
         default_run.status.code(),
         Some(2),

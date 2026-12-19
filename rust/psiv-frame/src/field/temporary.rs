@@ -469,8 +469,7 @@ pub(crate) fn temporary_history_refusal(
 }
 
 /// Fallback pose applied to an existing map NPC node when a scene temporary
-/// object has no packed temporary sheet (matching `psiv-godot`'s
-/// `field_visuals.rs` `TemporaryDecision::FallbackMapNpc` branch).
+/// object has no packed temporary sheet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FallbackMapNpcOverride {
     pub(crate) sequence: &'static str,

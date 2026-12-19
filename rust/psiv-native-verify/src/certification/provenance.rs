@@ -13,8 +13,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::run_root::RunRootRecord;
-
 use super::bevy::{BevyReceiptProvenance, CaptureBackendKind};
 use super::verify::PairVerdict;
 
@@ -192,7 +190,6 @@ pub struct CertifyReceipt {
     pub oracle_s: f64,
     pub capture_s: f64,
     pub interrupted: Option<String>,
-    pub run_root: Option<RunRootRecord>,
     pub bevy: Option<BevyReceiptProvenance>,
     pub pairs: Vec<PairVerdict>,
 }
@@ -206,25 +203,8 @@ impl CertifyReceipt {
         if !self.capture_s.is_finite() || self.capture_s < 0.0 {
             return Err(format!("non-finite capture_s: {}", self.capture_s));
         }
-        match self.backend {
-            CaptureBackendKind::Godot => {
-                if self.run_root.is_none() {
-                    return Err("godot certify receipt requires run_root provenance".to_owned());
-                }
-                if self.bevy.is_some() {
-                    return Err("godot certify receipt must not carry bevy provenance".to_owned());
-                }
-            }
-            CaptureBackendKind::Bevy => {
-                if self.bevy.is_none() {
-                    return Err("bevy certify receipt requires bevy provenance".to_owned());
-                }
-                if self.run_root.is_some() {
-                    return Err(
-                        "bevy certify receipt must not carry godot run_root provenance".to_owned(),
-                    );
-                }
-            }
+        if self.bevy.is_none() {
+            return Err("bevy certify receipt requires bevy provenance".to_owned());
         }
         let mut object = Map::new();
         object.insert(
@@ -270,12 +250,6 @@ impl CertifyReceipt {
                 .as_ref()
                 .map_or(Value::Null, |reason| Value::String(reason.clone())),
         );
-        if let Some(run_root) = &self.run_root {
-            let run_root_json = run_root
-                .to_json()
-                .map_err(|error| format!("cannot encode run_root record: {error}"))?;
-            object.insert("run_root".into(), run_root_json);
-        }
         if let Some(bevy) = &self.bevy {
             let bevy_json = serde_json::to_value(bevy)
                 .map_err(|error| format!("cannot encode bevy provenance: {error}"))?;

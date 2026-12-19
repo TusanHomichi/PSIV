@@ -1,23 +1,14 @@
-//! Shared hermetic real-Git checkout fixture for `run_root*` integration tests.
-//!
-//! Mirrors `tests/scratch_git.py` and `rust/psiv-check/tests/common/mod.rs`:
-//! real `git init` with `maintenance.auto = false`, isolated `HOME` and empty
-//! global/system Git config, and `psiv_testkit::scratch_dir` scratch roots.
+//! Shared hermetic real-Git checkout fixture for Bevy native-verify tests.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-use psiv_native_verify::run_root::{
-    BuildProfile, RunRoot, RunRootError, RunRootOptions, create_run_root, library_path,
-};
 
 pub struct Checkout {
     pub _scratch: psiv_testkit::TempDir,
     pub dir: PathBuf,
     pub home: PathBuf,
     pub source: PathBuf,
-    pub library: PathBuf,
     pub packs: PathBuf,
     pub pack_is_symlink: bool,
 }
@@ -31,28 +22,21 @@ impl Checkout {
         fs::write(home.join("gitconfig"), "").expect("create empty gitconfig");
 
         let source = dir.join("checkout");
-        fs::create_dir_all(source.join("godot")).expect("create checkout/godot");
+        fs::create_dir_all(source.join("bevy")).expect("create checkout/bevy");
+        fs::create_dir_all(source.join("rust")).expect("create checkout/rust");
         let mut checkout = Self {
             _scratch: scratch,
             dir: dir.clone(),
             home,
             source: source.clone(),
-            library: library_path(&source, BuildProfile::Debug),
             packs: dir.join("packs"),
             pack_is_symlink: false,
         };
 
         checkout.git(&["init", "-q"]);
         checkout.git(&["config", "maintenance.auto", "false"]);
-        write_file(
-            &checkout.source.join("godot/project.godot"),
-            b"[application]\n",
-        );
-        write_file(
-            &checkout.source.join("godot/psiv.gdextension"),
-            b"[configuration]\n",
-        );
-        write_file(&checkout.library, b"library v1");
+        write_file(&checkout.source.join("bevy/Cargo.toml"), b"[workspace]\n");
+        write_file(&checkout.source.join("rust/Cargo.toml"), b"[workspace]\n");
 
         for version in ["v1", "v2"] {
             write_file(
@@ -111,14 +95,6 @@ impl Checkout {
             String::from_utf8_lossy(&output.stderr)
         );
         String::from_utf8_lossy(&output.stdout).into_owned()
-    }
-
-    pub fn options(&self) -> RunRootOptions {
-        RunRootOptions::new(&self.source)
-    }
-
-    pub fn create(&self, name: &str) -> Result<RunRoot, RunRootError> {
-        create_run_root(&self.dir.join(name), &self.options())
     }
 
     pub fn default_pack_target(&self) -> PathBuf {

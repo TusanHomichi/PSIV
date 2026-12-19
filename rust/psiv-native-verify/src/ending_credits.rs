@@ -91,7 +91,7 @@ pub(crate) const CREDITS: Ending<'static, Pair> = Ending {
     count: "eight",
     output_env: "PSIV_CREDITS_OUTPUT",
     quit_after: 62_200,
-    driver: "tools/native/native_ending_credits.gd",
+    driver: "psiv-bevy-capture",
     tape: TAPE,
     patches: ENDING_PATCHES,
     region: REGION,

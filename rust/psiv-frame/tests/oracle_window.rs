@@ -29,7 +29,7 @@ use psiv_runtime::{RetailPace, Session, scene_fixture};
 /// `Event_FractOozeFound`, the pair's `PSIV_DEBUG_EVENT`.
 const EVENT: u16 = 0x7D;
 /// The shell starts a debug event at tick 30 (`PSIV_DEBUG_EVENT_FRAME`'s
-/// default, `psiv-godot/src/debug.rs`).
+/// default).
 const EVENT_TICK: u32 = 30;
 /// The pair's clone tick.
 const SHOT_TICK: u32 = 511;
@@ -47,8 +47,7 @@ const PORTRAIT: Rect = Rect::new(40, 104, 48, 48);
 
 /// The session the native capture shows at `SHOT_TICK`.
 ///
-/// Each shell tick (`psiv-godot/src/lib.rs`, `physics_process`) runs the
-/// debug hooks first — the event starts at `EVENT_TICK`, and the shot is taken
+/// Each shell tick runs the debug hooks first — the event starts at `EVENT_TICK`, and the shot is taken
 /// there, of the picture drawn after the previous tick — and then one session
 /// frame. So the shot at tick `t` shows the session after `t - 1` frames, the
 /// event started before the `EVENT_TICK`th. The pace is the retail pace

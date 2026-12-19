@@ -1,5 +1,4 @@
-//! PSIV keyboard-to-`Pad` mapping matching `godot/project.godot` and
-//! `rust/psiv-godot/src/input.rs`, with zero extra ticks or latches.
+//! PSIV keyboard-to-`Pad` mapping with zero extra ticks or latches.
 
 mod bindings;
 
@@ -13,7 +12,7 @@ use psiv_runtime::{Button, Pad};
 
 /// Canonical keyboard bindings for the eight cartridge joypad buttons.
 ///
-/// Mirrors `godot/project.godot`:
+/// Default bindings:
 /// - `ui_up`: ArrowUp / W
 /// - `ui_down`: ArrowDown / S
 /// - `ui_left`: ArrowLeft / A

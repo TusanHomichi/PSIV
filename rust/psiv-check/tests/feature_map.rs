@@ -203,11 +203,14 @@ fn a_moved_owning_path_is_reported() {
 
 #[test]
 fn an_unlisted_native_driver_is_reported() {
-    let Some(problems) = rotted(("native_continue.gd", "native_continue_replaced.gd")) else {
+    let Some(problems) = rotted((
+        "campaign_presentations.json",
+        "campaign_presentations_replaced.json",
+    )) else {
         return;
     };
     assert!(
-        names_item(&problems, "tools/native/native_continue.gd"),
+        names_item(&problems, "tools/native/campaign_presentations.json"),
         "{problems:?}"
     );
 }

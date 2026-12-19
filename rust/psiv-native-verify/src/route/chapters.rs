@@ -2,8 +2,7 @@
 //! projection, chapter/summary receipts, and Markdown table formatting (`#887`).
 //!
 //! Directly reuses [`crate::tape::evidence::CheckpointSpec`],
-//! [`crate::tape::evidence::HostPower`], and [`crate::run_root::RunRootRecord`]
-//! with zero duplicated schemas.
+//! [`crate::tape::evidence::HostPower`], with zero duplicated schemas.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -13,7 +12,6 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::run_root::RunRootRecord;
 use crate::scan::Scan;
 use crate::tape::evidence::{CheckpointSpec, HostPower, ReplayInput};
 
@@ -322,7 +320,7 @@ pub(super) fn load_scanned_chapters(
 }
 
 /// Project verified chapters into the shared [`CheckpointSpec`] list consumed
-/// by `psiv-native-verify tape` and `tools/native/native_tape.gd`.
+/// by `psiv-native-verify tape`.
 #[must_use]
 pub fn checkpoint_list(chapters: &[ChapterRecord]) -> Vec<CheckpointSpec> {
     chapters
@@ -569,12 +567,6 @@ pub struct RouteSummary {
 }
 
 impl RouteSummary {
-    pub(super) fn interrupt(&mut self, reason: String) {
-        self.pass = false;
-        self.interrupted = Some(reason);
-        self.identity_stable = Some(false);
-    }
-
     /// Encode as sorted-key pretty JSON with a trailing newline.
     pub fn to_pretty_json_line(&self) -> Result<String, RouteError> {
         to_sorted_pretty_json_line(self, "summary.json")
@@ -662,17 +654,12 @@ pub struct ContinueSummary {
     pub one_library: bool,
     pub pack_sha256: Option<String>,
     pub one_pack: bool,
-    pub run_root: RunRootRecord,
+    pub run_root: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interrupted: Option<String>,
 }
 
 impl ContinueSummary {
-    pub(super) fn interrupt(&mut self, reason: String) {
-        self.pass = false;
-        self.interrupted = Some(reason);
-    }
-
     /// Encode as sorted-key pretty JSON with a trailing newline.
     pub fn to_pretty_json_line(&self) -> Result<String, RouteError> {
         to_sorted_pretty_json_line(self, "continue-summary.json")

@@ -1,7 +1,6 @@
 //! The repository's own checks: documentation (links, anchors, command
 //! paths, YAML blocks, run records, lane names, home paths and pinned
-//! versions), the feature map and the guides' serial form, the Godot
-//! launch paths, download pins and the flake's reading of them, the paths tracked code
+//! versions), the feature map and the guides' serial form, the paths tracked code
 //! names, retail citations against the local disassembly, cartridge tables
 //! and tiles, the event census against the local ROM, and the file-size rule.
 //! Its tests also hold flake.nix's Python checks to the test files they
@@ -21,8 +20,6 @@ pub mod feature_map;
 pub mod flake_coverage;
 pub mod float_guard;
 pub mod gate_docs;
-mod godot_launch;
-pub mod godot_pins;
 pub mod issues;
 mod lanes;
 mod lex;
@@ -71,9 +68,9 @@ impl Report {
 /// The documentation check at `root` over `files`: the Markdown and lane-name
 /// rules, the code paths, Python Git ownership, the citations (against `disasm`, default the local
 /// disassembly), the cartridge tables (against `pack`, default the local
-/// runtime pack), the feature map with the guides' serial form, the Godot
-/// download pins, the gate documentation agreement, and the event census
-/// (against the local ROM). Err when the pack's enemy table cannot be read.
+/// runtime pack), the feature map with the guides' serial form, the gate
+/// documentation agreement, and the event census (against the local ROM). Err
+/// when the pack's enemy table cannot be read.
 pub fn docs_report(
     root: &Path,
     files: &[String],
@@ -93,11 +90,6 @@ pub fn docs_report(
     problems.extend(pack_report.problems);
     let map_report = feature_map::report(root, files, own);
     problems.extend(map_report.problems);
-    if own {
-        problems.extend(godot_launch::check(root, files));
-    }
-    let pins_report = godot_pins::report(root, own);
-    problems.extend(pins_report.problems);
     let gate_report = gate_docs::report(root, own);
     problems.extend(gate_report.problems);
     let census = event_census::report(root, &event_census::Paths::new(root, None, disasm), own);
@@ -114,7 +106,6 @@ pub fn docs_report(
     let mut summary = vec![citations, tables];
     summary.extend(pack_report.summary);
     summary.extend(map_report.summary);
-    summary.extend(pins_report.summary);
     summary.extend(gate_report.summary);
     summary.extend(census.summary);
     summary.push(checked);

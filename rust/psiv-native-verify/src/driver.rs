@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
@@ -16,7 +16,6 @@ use crate::certification::PDEATHSIG_SUBCOMMAND;
 use crate::certification::display::{spawn_retrying_etxtbsy, status_exit_code};
 use crate::certification::orchestrate::{format_stop_signal, reap_descendants, stopped_signal};
 use crate::certification::runner::TIMEOUT_EXIT_CODE;
-use crate::godot::GodotCommand;
 
 const POLL_STEP: Duration = Duration::from_millis(20);
 
@@ -188,16 +187,6 @@ impl DriverResult {
 }
 
 impl DriverRun<'_> {
-    pub(crate) fn run(
-        self,
-        godot_cmd: &GodotCommand,
-        env: &BTreeMap<String, String>,
-        run_log: &Path,
-        inspect: impl FnMut(u32),
-    ) -> Result<DriverResult, String> {
-        self.run_program(godot_cmd.program(), godot_cmd.args(), env, run_log, inspect)
-    }
-
     pub(crate) fn run_program(
         self,
         program: &OsStr,
@@ -290,10 +279,6 @@ impl DriverRun<'_> {
     }
 }
 
-pub(crate) fn read_regular_driver(path: &Path) -> Result<Vec<u8>, String> {
-    crate::tape::evidence::read_input(path, "driver").map_err(|error| error.to_string())
-}
-
 /// Validate a caller-supplied receipt directory path without creating it:
 /// must not exist as a symlink, non-directory, or non-empty directory.
 pub(crate) fn validate_receipt_dir_available(receipt_dir: &Path) -> Result<(), String> {
@@ -325,53 +310,6 @@ pub(crate) fn validate_receipt_dir_available(receipt_dir: &Path) -> Result<(), S
                 ));
             }
             Ok(())
-        }
-    }
-}
-
-pub(crate) struct FrozenDriverGuard {
-    dir: Option<PathBuf>,
-    script: PathBuf,
-}
-
-impl FrozenDriverGuard {
-    pub(crate) fn snapshot(
-        receipt_dir: &Path,
-        filename: &str,
-        driver_bytes: &[u8],
-    ) -> Result<Self, String> {
-        let dir = receipt_dir.join(".driver");
-        fs::create_dir(&dir)
-            .map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
-        let script = dir.join(filename);
-        if let Err(error) = fs::write(&script, driver_bytes) {
-            let _ = fs::remove_dir_all(&dir);
-            return Err(format!(
-                "cannot snapshot driver {}: {error}",
-                script.display()
-            ));
-        }
-        Ok(Self {
-            dir: Some(dir),
-            script,
-        })
-    }
-
-    pub(crate) fn script_path(&self) -> &Path {
-        &self.script
-    }
-
-    pub(crate) fn remove_now(mut self) {
-        if let Some(dir) = self.dir.take() {
-            let _ = fs::remove_dir_all(&dir);
-        }
-    }
-}
-
-impl Drop for FrozenDriverGuard {
-    fn drop(&mut self) {
-        if let Some(dir) = self.dir.take() {
-            let _ = fs::remove_dir_all(&dir);
         }
     }
 }

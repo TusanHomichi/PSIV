@@ -1,25 +1,6 @@
 use super::*;
 
 #[test]
-fn stopped_exit_scan_takes_precedence_over_a_broken_log() {
-    let temp = psiv_testkit::scratch_dir("exit-scan-stop");
-    let log = temp.path().join("log");
-    std::os::unix::fs::symlink(&log, &log).unwrap();
-    let stop = AtomicBool::new(true);
-    for backend in [
-        ExitLeakBackend::InProcess,
-        ExitLeakBackend::Command(log.clone()),
-    ] {
-        let check = |cancel| scan_exit_leaks_cancellable(&backend, &log, &log, cancel);
-        assert!(matches!(
-            check(Some(&stop)),
-            Err(ExecutionError::Interrupted(_))
-        ));
-        assert!(matches!(check(None), Err(ExecutionError::ExitLeak(_))));
-    }
-}
-
-#[test]
 fn verdict_command_times_out_even_after_printing_a_passing_metric() {
     let start = Instant::now();
     let error = run_verdict_command(

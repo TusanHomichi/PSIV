@@ -20,34 +20,34 @@ these crates:
 | [opn2](https://github.com/TusanHomichi/opn2) | Standalone MIT YM2612/YM3438 FM synthesizer. `psiv-sound` uses its discrete YM2612 mode from crates.io in [Cargo.toml](../rust/Cargo.toml). |
 | [sn76489](https://github.com/TusanHomichi/sn76489) | Standalone MIT SN76489/Sega VDP PSG synthesizer. `psiv-sound` uses its Sega VDP mode from crates.io in [Cargo.toml](../rust/Cargo.toml). |
 | [psiv-shell](../rust/psiv-shell/) | Engine-free desktop shell view models (`options_model`, `pause_model`, `mod_ui`), `settings.json` store (`settings_store`), mod boot/prevalidation (`mod_boot`), install/ROM candidate scanning (`install`, `pack_setup_scan`), and save-directory isolation policy (`save_dir`) shared cleanly below host bridges |
-| [psiv-godot](../rust/psiv-godot/) and [godot](../godot/) | Desktop bridge over [psiv-shell](../rust/psiv-shell/): rendering, viewport/aspect scaling (`viewport.rs`), CRT/shader post-processing (`post_process.rs`), stream decoding and device output (`audio.rs`), remappable pad/key input (`input_remap.rs`), `F1` 4-tab Options overlay (`options_ui.rs`) & `settings.json` host adapter (`settings_store.rs`), in-process ROM & MIT sandbox setup (`pack_setup.rs`), `--dev` hot reload (`hot_reload.rs` using `kit-watch`), per-mod save-store logging (`save_dir.rs`), and the title Mods manager (`mod_ui/`). The runtime `Session` owns every game mode — field, scenes, dialogue, shops, camp, battle, title and game over |
+| [bevy](../bevy/) | Native Bevy desktop host over [psiv-shell](../rust/psiv-shell/) and `kit-bevy-host`: rendering, viewport/aspect scaling, CRT/shader post-processing, audio output, remappable pad/key input, `F1` Options overlay, `settings.json` host adapter, in-process ROM & MIT sandbox setup, `--dev` hot reload, per-mod save-store logging, and title Mods manager, plus headless capture binaries (`psiv-bevy-capture`, `psiv-bevy-tape`, `psiv-bevy-preview`). The runtime `Session` owns every game mode — field, scenes, dialogue, shops, camp, battle, title and game over |
 | [psiv-campaign](../rust/psiv-campaign/) | The headless campaign runner: plays a route file through `Session::frame(pad)` with ordinary pad input and writes a replayable tape ([campaign runner](campaign/CAMPAIGN_RUNNER.md)) |
 | [psiv-compare](../rust/psiv-compare/) | Presentation comparison (`presentation-rmse`) and cartridge scene-load work/registry analysis (`psiv-scene-loads`) |
 | [psiv-oracle](../rust/psiv-oracle/) | Development-only [paired cartridge diagnostics](#paired-cartridge-diagnostics). The game defines the clock, memory layout and stop condition. The shared kit advances each emulator independently. |
 | [psiv-frame](../rust/psiv-frame/) | Engine-free rendering from a `Session` and the pack ([#886](https://github.com/TusanHomichi/PSIV/issues/886)). The [software frame](scenes/SOFTWARE_FRAME.md) draws the title and [composes an observed field](scenes/SOFTWARE_FRAME.md#the-observed-field) with covers, dialogue and the camp menu. The separate [map layer](scenes/SOFTWARE_FRAME.md#the-map-layer) samples the current layout, tile animation and conveyor blits at the camera (clamped or wrapping), and the [field layer](scenes/SOFTWARE_FRAME.md#the-field-layer) draws the field sprites the session determines between its base and priority overlay, using the placement rules the Godot bridge shares. Their coverage applies only to what each layer drew, since windows and other actors can obscure it. The [battle plane](scenes/SOFTWARE_FRAME.md#the-battle-plane) supplies ordered window, damage and cursor draws to Godot. The battle art module also draws dynamic enemy tiles and selects both attack priorities from the runtime age. The [ending credits compositor](scenes/89_Ending.md#credits-renderer-079d0c) supplies RGBA8 pixels to Godot. |
-| [psiv-exit-leaks](../rust/psiv-exit-leaks/) | Godot's leak reports at exit, read from a run's logs: the one check the native verifiers fail a run on ([#123](https://github.com/TusanHomichi/PSIV/issues/123)) |
 | [psiv-check](../rust/psiv-check/) | Repository checks (`docs`, `size`, and source-level `float` guard scanning Rust tokens and CommonMark Rustdoc examples across `psiv-core`, `psiv-data` and `psiv-runtime`) |
 | [psiv-gate](../rust/psiv-gate/) | [Gate execution and receipts](development/verification.md#hosted-ci-steward-gate-and-candidate-verification), kept-worktree preparation (`psiv-gate worktree`), and process-tree measurement (`psiv-gate tree-rss`, sampling `/proc` `VmRSS`, CPU clocks, and load average; [#887](https://github.com/TusanHomichi/PSIV/issues/887)) |
-| [psiv-native-verify](../rust/psiv-native-verify/) | Native observation contracts, standalone presentation verifiers (`alarm`, `order`, `zema`), recorded state validation, file identity checks, native RSS and release memory verdicts, and [run-root preparation, snapshots and cleanup](../rust/psiv-native-verify/src/run_root.rs) |
+| [psiv-native-verify](../rust/psiv-native-verify/) | Native observation contracts, standalone presentation verifiers (`alarm`, `order`, `zema`), recorded state validation, file identity checks, native RSS and release memory verdicts, and Bevy capture orchestration (`certify`, `ending`, `flash-attack`, `route`, `tape`) |
 | [psiv-testkit](../rust/psiv-testkit/) | Scratch directories for the workspace's tests and the campaign runner's replay save store: the one sanctioned `temp_dir()` call ([development](DEVELOPMENT.md#run-checks)); `EvidenceDir`, the pack input audit's run directory, kept when the run fails and removed when it passes, and `mirror_files`, the content mirror that audit builds in ([verification](development/verification.md)) |
 
-Game rules belong in the core; the runtime coordinates them, and Godot presents
+Game rules belong in the core; the runtime coordinates them, and the Bevy host presents
 results and sends input, deciding nothing about game state. Runtime pack
 extraction belongs in `psiv-pack` (`rust/psiv-pack/`); pack schema changes need
 matching extraction and consumer validation; see [extraction](EXTRACTION.md).
 The pack is a local input
 ([AGENTS.md](../AGENTS.md#protect-local-inputs-and-evidence)).
 
-### Where presentation still lives
+### Where presentation lives
 
 The [original inventory](https://github.com/TusanHomichi/PSIV/blob/65750c25/docs/RUNTIME_DESIGN.md#where-presentation-still-lives)
-counted 126 files and 42,981 lines under `rust/psiv-godot/src` at
+counted 126 files and 42,981 lines in the retired Godot adapter at
 `d46c095a`. Of those, 17,927 lines mixed retail presentation with engine
 plumbing. By `65750c25`, both hosts used the same field, stage and window
-compositors, capture clock and tape sequencer. The Godot adapter then
-contained 75 files and 27,739 lines.
+compositors, capture clock and tape sequencer, shrinking the Godot adapter
+to 75 files and 27,739 lines before it was retired in favour of the Bevy
+host (`bevy/`).
 
-| Godot responsibility at `65750c25` | Files | Lines | Module roots |
+| Retired Godot responsibility at `65750c25` | Files | Lines | Module roots |
 |---|---:|---:|---|
 | Player shell | 30 | 14,662 | `mod_ui`, `options_*`, `pack_setup*`, `pause_ui*`, `shell_*`, `pillarbox`, `post_process` |
 | Platform, packs and viewport | 11 | 4,913 | `install`, `mod_boot*`, `hot_reload`, `pack_assets`, `save_dir`, `self_check`, `settings_store`, `viewport`, `smooth_camera` |
@@ -57,15 +57,8 @@ contained 75 files and 27,739 lines.
 | Audio output | 3 | 1,319 | `audio`, `audio_router`, `audio_shutdown` |
 | Input | 2 | 521 | `input`, `input_remap` |
 
-Count each source file once, including inline tests, comments and blank lines.
-This reads both snapshots without changing the working tree.
-
-```sh
-for rev in d46c095a 65750c25; do
-    git ls-tree -r --name-only "$rev" rust/psiv-godot/src | wc -l
-    git grep -h -e '^' "$rev" -- 'rust/psiv-godot/src/*.rs' | wc -l
-done
-```
+Count each historical snapshot with `git ls-tree -r --name-only <rev>` and
+`git grep -h -e '^' <rev>` against the former adapter directory.
 
 [`PresentationState`](../rust/psiv-frame/src/presenter.rs) observes each
 runtime output once. `FieldCanvas` draws the map and sprites. `StagePlane`
@@ -141,7 +134,7 @@ repair a copied slot in and a repaired slot out — and neither hands out a
 `&mut Runtime`.
 
 What remains of the shell is pictures, input mapping and the directory policy:
-`rust/psiv-shell/src/save_dir.rs` (bridged via `rust/psiv-godot/src/save_dir.rs`)
+`rust/psiv-shell/src/save_dir.rs`
 resolves `PSIV_SAVE_DIR` (refusing a scripted run that names none) and hands
 `psiv_runtime::SaveStore` to the constructor, which owns every slot read, write
 and erase from then on.

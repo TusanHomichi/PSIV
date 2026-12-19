@@ -238,7 +238,7 @@ fn bevy_default_host_auto_builds_unless_explicit_host_or_no_build() {
     let out = cmd.output().expect("run certify --no-build");
     assert_eq!(out.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("missing Bevy capture host"), "{stderr}");
+    assert!(stderr.contains("missing Bevy host"), "{stderr}");
     assert!(stderr.contains("--bevy-host"), "{stderr}");
     assert!(!no_build_receipt.exists());
     assert!(!cargo_log.exists(), "--no-build must not invoke Cargo");

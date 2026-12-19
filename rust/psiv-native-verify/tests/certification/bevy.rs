@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use psiv_native_verify::certification::{
     BEVY_HOST_ENV, BevyExecutionConfig, BevyLaunchRequest, CaptureBackendKind, CaptureTask,
-    CertificationPlan, CertifyAction, CertifyFlags, CertifyReceipt, ExecutionError, LaunchTimeout,
-    Pair, Recipe, Region, build_bevy_launch_env, capture_bevy_launch_group,
+    CertificationPlan, CertifyAction, CertifyReceipt, ExecutionError, LaunchTimeout, Pair, Recipe,
+    Region, build_bevy_launch_env, capture_bevy_launch_group,
     capture_bevy_launch_group_cancellable, collect_git_provenance, execute_bevy_plan, group_tasks,
     parse_certify_args, validate_bevy_host_receipt, write_receipt,
 };
@@ -107,7 +107,7 @@ pub(super) fn setup_minimal_bevy_root(label: &str) -> (BevyScratch, PathBuf, Pat
         _guard: guard,
     };
     let root = scratch.path().join("repo");
-    // Deliberately NO godot/, NO .godot-version, NO libpsiv_godot.so, NO Xvfb, NO psiv-gate.
+    // Deliberately minimal checkout: NO Xvfb, NO psiv-gate, NO legacy host assets.
     let pack = scratch.path().join("pack-target");
     fs::create_dir_all(&root).unwrap();
     fs::create_dir_all(&pack).unwrap();
@@ -159,21 +159,24 @@ pub(super) fn cancel_at_marker(
 fn cli_parses_bevy_flags_and_rejects_invalid_combinations() {
     let args = |items: &[&str]| items.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
 
-    // Bevy is the default certification backend.
+    // Bevy is the sole certification backend.
     let CertifyAction::Run(default_parsed) = parse_certify_args(&args(&[])).unwrap() else {
         panic!("expected Run");
     };
     assert_eq!(default_parsed.backend, CaptureBackendKind::Bevy);
     assert_eq!(default_parsed.bevy_host, None);
 
-    // The legacy Godot backend remains selectable explicitly.
-    let CertifyAction::Run(godot_parsed) =
-        parse_certify_args(&args(&["--backend", "godot"])).unwrap()
-    else {
-        panic!("expected Run");
-    };
-    assert_eq!(godot_parsed.backend, CaptureBackendKind::Godot);
-    assert_eq!(godot_parsed.bevy_host, None);
+    // Retired Godot backend and flags are rejected.
+    for bad in [
+        &["--backend", "godot"][..],
+        &["--build"][..],
+        &["--cargo-bin", "/c"][..],
+        &["--display", ":9"][..],
+        &["--xvfb-bin", "/x"][..],
+        &["--exit-leaks-bin", "/e"][..],
+    ] {
+        assert!(parse_certify_args(&args(bad)).is_err(), "{bad:?}");
+    }
 
     // --bevy-host alone uses the default Bevy backend.
     let CertifyAction::Run(default_host) =
@@ -243,11 +246,11 @@ fn cli_parses_bevy_flags_and_rejects_invalid_combinations() {
         ),
         (
             &["--backend", "godot", "--bevy-host", "/a"][..],
-            "--backend bevy",
+            "invalid --backend",
         ),
         (
             &["--backend", "bevy", "--bevy-host", "/a", "--build"][..],
-            "--build conflicts",
+            "unknown option",
         ),
         (
             &[
@@ -258,15 +261,15 @@ fn cli_parses_bevy_flags_and_rejects_invalid_combinations() {
                 "--cargo-bin",
                 "/c",
             ][..],
-            "--cargo-bin conflicts",
+            "unknown option",
         ),
         (
             &["--backend", "bevy", "--bevy-host", "/a", "--display", ":9"][..],
-            "--display conflicts",
+            "unknown option",
         ),
         (
             &["--backend", "bevy", "--bevy-host", "/a", "--xvfb-bin", "/x"][..],
-            "--xvfb-bin conflicts",
+            "unknown option",
         ),
         (
             &[
@@ -277,7 +280,7 @@ fn cli_parses_bevy_flags_and_rejects_invalid_combinations() {
                 "--exit-leaks-bin",
                 "/e",
             ][..],
-            "--exit-leaks-bin conflicts",
+            "unknown option",
         ),
     ] {
         let error = parse_certify_args(&args(bad)).unwrap_err();
