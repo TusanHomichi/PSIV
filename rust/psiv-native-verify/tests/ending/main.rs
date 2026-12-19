@@ -200,7 +200,7 @@ pub(crate) fn setup_fake_xvfb_simple(
              done\n\
              {pid_write}\n\
              trap 'exit 0' TERM INT HUP\n\
-             printf '%s\\n' '{display_num}' >&\"$fd\"\n\
+             printf '%s\\n' '{display_num}' > \"/proc/self/fd/$fd\"\n\
              echo 'fake-xvfb-ready' >&2\n\
              while true; do sleep 1; done\n"
         ),

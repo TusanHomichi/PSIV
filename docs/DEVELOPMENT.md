@@ -386,12 +386,13 @@ slot when run outside the gate.
 
 ### Gate and coverage
 
-Hosted CI (`.github/workflows/flake.yml`) runs `nix flake check` on every pull
-request and push to `main` in the Nix sandbox from the tracked tree alone
-(`psiv-check`, `cargo fmt`, strict Clippy, non-pack Rust tests, gate/certify/
-fixture Python tests, `godot-gl`, and ruff). On pull requests, once reviews are
-clean, the steward runs `tools/pr_gate.py` (`python3 tools/gate.py --wait`) on
-the machine with the local inputs and publishes the `gate` status.
+Hosted CI (`.github/workflows/ci.yml`) runs native parallel Rust, Bevy, and
+Python checks on every pull request and push to `main` from the tracked tree
+alone (`psiv-check`, `cargo fmt`, strict Clippy, non-pack Rust tests,
+gate/certify/fixture/host/platform Python tests, and Bevy software Vulkan/Xvfb
+checks). On pull requests, once reviews are clean, the steward runs
+`tools/pr_gate.py` (`python3 tools/gate.py --wait`) on the machine with the
+local inputs and publishes the `gate` status.
 
 `python3 tools/gate.py` runs the six full-gate commands across three concurrent
 lanes (`GATE_LANES`) under the gate lock (`build/gate/.lock`) and exclusive

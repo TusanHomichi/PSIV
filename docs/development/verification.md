@@ -175,24 +175,22 @@ isolated warm measurement).
 
 ## Hosted CI, steward gate, and candidate verification
 
-Hosted CI (`.github/workflows/flake.yml`) runs `nix flake check` on every pull
-request and push to `main`: the part of the gate that needs no local input, in
-the Nix sandbox from the tracked tree alone. That is `psiv-check docs`
-(citations, the table comparison and the event census's coverage skipped), `psiv-check size`,
-`psiv-check float`, `cargo fmt --check`, strict Clippy, and the Rust workspace
-tests except those that load `runtime-pack` (listed by name in `packTests` in
-`flake.nix`), the gate and lock launcher tests (`tests/test_gate*.py`
-and `tests/test_heavy_lock*.py` run once each), the battle fixture extractor's
-tests (every
+Hosted CI (`.github/workflows/ci.yml`) runs native Rust, Bevy, and Python checks
+on every pull request and push to `main` (path-filtered on pull requests, so
+docs-only changes only run `psiv-check docs`): the part of the gate that needs
+no local input, from the tracked tree alone. That is `psiv-check docs`
+(citations, the table comparison and the event census's coverage skipped),
+`psiv-check size`, `psiv-check float`, `cargo fmt --check`, strict Clippy, the
+Rust workspace tests except those that load `runtime-pack` (listed by name in
+`packTests` in `flake.nix`), the gate and lock launcher tests
+(`tests/test_gate*.py` and `tests/test_heavy_lock*.py` run once each), the
+native platform tests, the battle fixture extractor's tests (every
 `tests/test_oracle_battle_fixture*.py`: fake logs and the tracked fixtures), the
-certify pair table's tests (every `tests/test_certify*.py`: the tracked recipes
-and tapes), `godot-gl` (the shell's Godot opening both a software OpenGL/GLX
-context and a software OpenGL ES/EGL context under the shell's Xvfb, so a
-nixpkgs bump that breaks either display path fails at its PR:
-[#538](https://github.com/TusanHomichi/PSIV/issues/538),
-[#770](https://github.com/TusanHomichi/PSIV/issues/770)), `cargo deny check
-licenses sources` against [`rust/deny.toml`](../../rust/deny.toml)'s licence and
-source allowlist, plus ruff's syntax and undefined-name rules over the Python.
+oracle host tests (every `tests/test_oracle_host*.py`), the certify pair
+table's tests (every `tests/test_certify*.py`: the tracked recipes and tapes),
+the Bevy workspace checks plus lavapipe/Xvfb GPU and window tests, and
+`cargo deny check licenses sources` against
+[`rust/deny.toml`](../../rust/deny.toml)'s licence and source allowlist.
 The Rust build fetches no third-party C: the YM2612 uses the pinned
 [`opn2`](https://github.com/TusanHomichi/opn2) crate. The rest of the Python
 suite, much of which reads the ROM, the disassembly, and the pack, does not run

@@ -137,7 +137,7 @@ fn setup_fake_xvfb(dir: &Path) -> PathBuf {
              shift\n\
            fi\n\
          done\n\
-         printf '88\\n' >&\"$fd\"\n\
+         printf '88\\n' > \"/proc/self/fd/$fd\"\n\
          trap 'exit 0' TERM INT\n\
          sleep 60 &\n\
          wait $!\n",

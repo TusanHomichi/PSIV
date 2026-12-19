@@ -1,0 +1,216 @@
+# Native Linux CI replacing the cold Nix flake workflow.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: psiv-ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: true
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      bevy: ${{ steps.filter.outputs.bevy }}
+      docs: ${{ steps.filter.outputs.docs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: filter
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "bevy=true" >> "$GITHUB_OUTPUT"
+            echo "docs=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git rev-parse --verify -q HEAD^2 >/dev/null || ! files=$(git diff --name-only --no-renames HEAD^1 HEAD) || [ -z "$files" ]; then
+            echo "Could not determine changed files; running rust and bevy jobs."
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "bevy=true" >> "$GITHUB_OUTPUT"
+            echo "docs=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          rust=false
+          bevy=false
+          docs=false
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            case "$f" in
+              .github/workflows/house.yml|LICENSE*)
+                ;;
+              *.md|docs/*)
+                docs=true
+                ;;
+              bevy/*)
+                bevy=true
+                ;;
+              packs/sandbox/*|oracle/fixtures/battle_animation_remainder.json|rust/psiv-campaign/*|rust/psiv-core/*|rust/psiv-data/*|rust/psiv-frame/*|rust/psiv-pack/*|rust/psiv-runtime/*|rust/psiv-shell/*|rust/psiv-sound/*|rust/psiv-testkit/*|rust/Cargo.toml|rust/Cargo.lock|rust-toolchain.toml|.gitattributes|.github/workflows/ci.yml)
+                rust=true
+                bevy=true
+                ;;
+              *)
+                rust=true
+                ;;
+            esac
+          done <<< "$files"
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
+          echo "bevy=$bevy" >> "$GITHUB_OUTPUT"
+          echo "docs=$docs" >> "$GITHUB_OUTPUT"
+          echo "Changed files:"
+          echo "$files"
+          echo "Selected: rust=$rust bevy=$bevy docs=$docs"
+
+  rust:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Verify Rust toolchain
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust -> target
+          shared-key: psiv-rust
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
+      - name: Install Xvfb and Python test packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb xauth x11-xkb-utils xkb-data xfonts-base python3-pil python3-numpy
+          xvfb-run -a true
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
+        with:
+          tool: cargo-deny
+      - name: Format, clippy, and deny
+        working-directory: rust
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo deny --locked check licenses sources
+      - name: Run asset-free Rust tests
+        run: |
+          mapfile -t skip_args < <(python3 - <<'PY'
+          import re
+          text = open("flake.nix").read()
+          m = re.search(r"packTests\s*=\s*\[(.*?)\];", text, re.S)
+          assert m, "packTests not found in flake.nix"
+          for name in re.findall(r'"([^"]+)"', m.group(1)):
+              print("--skip")
+              print(name)
+          PY
+          )
+          cargo test --manifest-path rust/Cargo.toml --workspace --locked --no-fail-fast -- --exact "${skip_args[@]}"
+      - name: Run psiv-check and asset-free Python tests
+        run: |
+          cargo build --manifest-path rust/Cargo.toml --locked \
+            -p psiv-native-verify -p psiv-check -p psiv-gate -p psiv-oracle
+          BIN_DIR="$PWD/rust/target/debug"
+          export PSIV_GATE_BINARY="$BIN_DIR/psiv-gate"
+          export PSIV_NATIVE_VERIFY_BINARY="$BIN_DIR/psiv-native-verify"
+          export PSIV_ORACLE_BINARY="$BIN_DIR/psiv-oracle"
+          "$BIN_DIR/psiv-check" docs
+          "$BIN_DIR/psiv-check" size
+          "$BIN_DIR/psiv-check" float
+          export HOME=$(mktemp -d)
+          shopt -s nullglob
+          test -f tests/test_gate.py
+          python3 -m unittest tests/test_gate*.py tests/test_heavy_lock*.py
+          python3 -m unittest \
+            tests/test_verify_native_tape.py \
+            tests/test_verify_native_route.py \
+            tests/test_verify_native_flash_attack.py \
+            tests/test_tape_observations.py \
+            tests/test_native_*.py \
+            tests/test_memory_policy_*.py
+          python3 -m unittest $(printf '%s\n' tests/test_oracle_battle_fixture*.py | sed 's/\.py$//; s#/#.#g')
+          host_files=(tests/test_oracle_host*.py)
+          test "${#host_files[@]}" -gt 0
+          python3 -m unittest $(printf '%s\n' "${host_files[@]}" | sed 's/\.py$//; s#/#.#g')
+          python3 -m unittest $(printf '%s\n' tests/test_certify*.py | sed 's/\.py$//; s#/#.#g')
+
+  bevy:
+    needs: changes
+    if: needs.changes.outputs.bevy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Verify Rust toolchain
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: bevy -> target
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' || github.event_name == 'pull_request' }}
+      - name: Install Linux desktop and software Vulkan libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev libx11-dev libxcursor-dev libxext-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-dev libxrandr-dev libxrender-dev libvulkan-dev libwayland-dev mesa-vulkan-drivers xvfb xauth x11-xkb-utils xkb-data xfonts-base
+          xvfb-run -a true
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
+        with:
+          tool: cargo-deny
+      - name: Format, clippy, deny, and test Bevy workspace
+        working-directory: bevy
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo deny --locked check licenses sources
+          cargo test --workspace --locked
+          unset DISPLAY WAYLAND_DISPLAY WGPU_ADAPTER_NAME WGPU_ADAPTER_NAME_SECONDARY
+          XDG_RUNTIME_DIR=$(mktemp -d)
+          export XDG_RUNTIME_DIR
+          export XDG_CACHE_HOME="$XDG_RUNTIME_DIR/cache"
+          export VK_DRIVER_FILES=$(find /usr/share/vulkan/icd.d /etc/vulkan/icd.d -name 'lvp_icd*.json' 2>/dev/null | head -n 1)
+          export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+          test -n "$VK_DRIVER_FILES" && test -r "$VK_DRIVER_FILES"
+          cargo test --workspace --locked --lib -- --ignored --test-threads=1
+          cargo test --workspace --locked --test gpu_suite --test capture_cli -- --ignored --test-threads=1
+          xvfb-run -a -s "-screen 0 1280x960x24 -nolisten tcp" \
+            cargo test --workspace --locked --test windowed_cli --test launcher_cli -- --ignored --test-threads=1
+
+  docs:
+    needs: changes
+    if: needs.changes.outputs.docs == 'true' && needs.changes.outputs.rust != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Verify Rust toolchain
+        run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust -> target
+          shared-key: psiv-rust
+          save-if: false
+      - name: Run psiv-check docs
+        run: cargo run --manifest-path rust/Cargo.toml --locked -p psiv-check -- docs
