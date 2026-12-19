@@ -32,6 +32,7 @@ usage:
   psiv-oracle route [--pack DIR] --from-map N --from-cell X,Y --to-map N [--out FILE]
   psiv-oracle scene-loads --out NEW_DIR [--scenes 46 43 ...]
   psiv-oracle ship-flight [--out DIR] [--fades]
+  psiv-oracle sweep [subcommand | options]
   psiv-oracle analyze-battle <log.csv> [--actions]
   psiv-oracle analyze-rng <log.csv> [--phases]
   psiv-oracle anim-sweep
@@ -363,6 +364,7 @@ fn run(args: &[String]) -> ExitCode {
         Some("route") => return psiv_oracle::route::run_cli(&args[1..]),
         Some("scene-loads") => return psiv_oracle::scene_loads::run_cli(&args[1..]),
         Some("ship-flight") => return psiv_oracle::ship_flight::run_cli(&args[1..]),
+        Some("sweep") => return dispatch_sweep(&args[1..]),
         Some("analyze-battle") => return psiv_oracle::scripts::analyze_battle::run_cli(&args[1..]),
         Some("analyze-rng") => return psiv_oracle::scripts::analyze_rng::run_cli(&args[1..]),
         Some("anim-sweep") => return psiv_oracle::scripts::anim_sweep::run_cli(&args[1..]),
@@ -420,6 +422,24 @@ fn run(args: &[String]) -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+    }
+}
+
+fn dispatch_sweep(args: &[String]) -> ExitCode {
+    match args.first().map(String::as_str) {
+        Some("air-castle") => psiv_oracle::sweep::air_castle::run_cli(&args[1..]),
+        Some("arc") => psiv_oracle::sweep::arc::run_cli(&args[1..]),
+        Some("coverage") => psiv_oracle::sweep::coverage::run_cli(&args[1..]),
+        Some("endgame") => psiv_oracle::sweep::endgame::run_cli(&args[1..]),
+        Some("event-bosses") => psiv_oracle::sweep::event_bosses::run_cli(&args[1..]),
+        Some("forced-cases") => psiv_oracle::sweep::forced_cases::run_cli(&args[1..]),
+        Some("manifest") => psiv_oracle::sweep::manifest::run_cli(&args[1..]),
+        Some("observed") => psiv_oracle::sweep::observed::run_cli(&args[1..]),
+        Some("player-abilities") => psiv_oracle::sweep::player_abilities::run_cli(&args[1..]),
+        Some("reextract") => psiv_oracle::sweep::reextract::run_cli(&args[1..]),
+        Some("route-abilities") => psiv_oracle::sweep::route_abilities::run_cli(&args[1..]),
+        Some("zelan") => psiv_oracle::sweep::zelan::run_cli(&args[1..]),
+        _ => psiv_oracle::sweep::cli::run_cli(args),
     }
 }
 

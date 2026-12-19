@@ -1,6 +1,4 @@
 //! Running `psiv_oracle`, and reading what its two CSVs hold.
-//!
-//! Direct port of `oracle/force/runs.py`.
 
 use std::collections::BTreeMap;
 use std::fs;

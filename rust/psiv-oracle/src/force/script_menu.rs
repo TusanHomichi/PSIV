@@ -1,6 +1,4 @@
 //! Read the cartridge's live list and cursor; expand a command to joypad presses.
-//!
-//! Direct port of `oracle/force/script_menu.py`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

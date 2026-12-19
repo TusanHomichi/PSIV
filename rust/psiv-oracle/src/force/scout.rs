@@ -1,6 +1,4 @@
 //! The scout: where the base tape's first battle starts, and what it wrote.
-//!
-//! Direct port of `oracle/force/scout.py`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -55,7 +53,7 @@ pub struct ScoutFacts {
 /// Run (or reuse cached) scout run with an injectable [`OracleRunner`].
 #[expect(
     clippy::too_many_arguments,
-    reason = "direct port of oracle/force/scout.py scout()"
+    reason = "preserves the scout parameter list"
 )]
 pub fn scout_with(
     base_tape: &Path,

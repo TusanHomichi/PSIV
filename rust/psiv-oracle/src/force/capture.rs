@@ -1,6 +1,4 @@
 //! Reading a capture: what the log says the battle did.
-//!
-//! Direct port of `oracle/force/capture.py`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

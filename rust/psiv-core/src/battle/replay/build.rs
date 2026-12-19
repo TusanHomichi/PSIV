@@ -37,7 +37,7 @@ pub(crate) fn member(record: &CharacterRecord, data: &BattleData) -> PartyMember
 /// the oracle's live RAM. They have to agree, and this is where a drift in
 /// either shows up. The one exception is a **durable** capture: when the
 /// fixture's provenance says the capture patched the party-side HP
-/// (`oracle/force/durable.py`), the entry whose two HP cells both read that
+/// (`rust/psiv-oracle/src/force/durable.rs`), the entry whose two HP cells both read that
 /// value is the patch rather than the record, and every other number is still
 /// held to the record's.
 pub(crate) fn party_member(

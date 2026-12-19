@@ -1,6 +1,4 @@
 //! Turn a tape's RNG trace and RAM log into a replay fixture for `psiv-core`.
-//!
-//! Direct port of `oracle/fixture/`.
 
 pub mod assembly;
 pub mod cli;

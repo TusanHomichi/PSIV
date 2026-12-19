@@ -1,6 +1,4 @@
 //! CLI entry point for `psiv-oracle fixture`.
-//!
-//! Direct port of `oracle/fixture/__main__.py`.
 
 use std::fs;
 use std::path::PathBuf;

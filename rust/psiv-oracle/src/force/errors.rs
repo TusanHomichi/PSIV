@@ -1,6 +1,4 @@
 //! The one error type the force tool raises for a request it cannot satisfy.
-//!
-//! Direct port of `oracle/force/errors.py`.
 
 use std::fmt;
 

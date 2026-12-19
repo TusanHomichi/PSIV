@@ -1,6 +1,4 @@
 //! Command-line parsing and exit statuses for `psiv-oracle force`.
-//!
-//! Direct port of `oracle/force/cli.py` and `oracle/force/__main__.py`.
 
 use std::path::PathBuf;
 use std::process::ExitCode;

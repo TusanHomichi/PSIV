@@ -77,7 +77,7 @@ pub(crate) fn play(
 /// `"action"` is the extractor's own marker for a call it could not attribute
 /// to a slot - a party swing whose frame holds a number of calls that is not a
 /// whole number of passes over the slots the log resolved
-/// (`oracle/fixture/roles.py`) - and it counts as the action's: the call is in
+/// (`rust/psiv-oracle/src/fixture/roles.rs`) - and it counts as the action's: the call is in
 /// the action's frames, and the tally below is what says so.
 pub(crate) fn action_rolls(fixture: &Fixture, round: &Round, action: &Action) -> Vec<Roll> {
     fixture
@@ -394,7 +394,7 @@ pub(crate) fn account_for_every_roll(fixture: &Fixture, tape: &str) {
                 if roll.role == "damage" {
                     // A run the extractor could not attribute to a slot - more
                     // runs in the action's frames than slots it resolved - is
-                    // written with no target (`oracle/fixture/roles.py`), and
+                    // written with no target (`rust/psiv-oracle/src/fixture/roles.rs`), and
                     // there is nothing to check it against; it still counts.
                     let Some(target) = roll.target else {
                         continue;

@@ -287,14 +287,14 @@ enemy could sleep or seal a party member, wrong the moment VOICE or SEALS landed
   effect `$08`) reaches the branch, and a capture shows it
   (`enemy_scripted/sealed_techmaster.json`, [section 10](#10-what-the-captures-show)).
 - **The enemies' battle attack and defence cells.** The extractor's
-  `EFFECT_FIELDS` (`oracle/fixture/observations.py`) read an enemy's `atk_bat`
+  `EFFECT_FIELDS` (`rust/psiv-oracle/src/fixture/observations/`) read an enemy's `atk_bat`
   and `dfs_bat` (`$26`, `$2A`) wherever the log has them, and a party-script
   capture's map logs them, so DEBAN's effect on its own side is direct there
   (`enemy_scripted/deban_bloodsaber.json`, below). The plain `oracle.force`
   captures' logs have no such column: `D8_d0`'s DEBAN is proven through the
   damage the party deals afterwards (a defence raised by one point instead of
   eighteen turns a hit of 1 into a hit of 4), and GELUN's, on the party, through
-  the party's `atk_bat` cells that `oracle/sweep/arc.py` adds from the log.
+  the party's `atk_bat` cells that `rust/psiv-oracle/src/sweep/arc.rs` adds from the log.
 - **Carriers no capture has seen use the ability** are not routed
   ([section 10](#10-what-the-captures-show) lists them).
 - **SoldrFiend's VOL kill** is observed: `replay_fixtures/endgame/soldrfiend.json`,
@@ -581,7 +581,7 @@ fixture round, the first frame of the action). "Rolls" is what the action drew (
 ability roll plus one chance roll per visited slot). `status` and `agi_bat` are the cells
 the log shows moving in the action; "nothing the log carries moves" is a landing on a
 target that already carried the status, a miss, or an arm that changes no cell. The
-table is generated: `python3 -m oracle.sweep.observed`.
+table is generated: `psiv-oracle sweep observed`.
 
 | fixture | ability | round | frame | actor | rolls | what the log shows |
 |---|---|---|---|---|---|---|
@@ -631,7 +631,7 @@ round's draw count.
 ShadowSabr's routine casts DEBAN on its conditional slot 7,
 `EnemyAI_PhysicalAtkReceived`: the sabre must have been *hit* since its last
 action. The tape party never hit a BloodSaber, so this capture scripts it:
-`python3 -m oracle.sweep.forced_cases` on formation `$1C6` (two BloodSaber),
+`psiv-oracle sweep` on formation `$1C6` (two BloodSaber),
 Chaz attacking enemy 6 with agility and dexterity 255 so his swing lands before
 its turn, the others defending, every member at 999 HP, two rounds. Its
 report records the cast (`e1=0x2D` at f25201).
@@ -642,7 +642,7 @@ report records the cast (`e1=0x2D` at f25201).
 
 ### A sealed caster, and DTHSPELL on 112 Illusionst (party-script captures, `enemy_scripted/`)
 
-Both are `python3 -m oracle.sweep.forced_cases` recipes over tape 07's
+Both are `psiv-oracle sweep` recipes over tape 07's
 party at 999 HP; DTHSPELL's is the `oracle.force` command the driver records
 in its `commands.jsonl`, rerun with `--delay 2` (the undelayed fight rolls
 `$52`, not DTHSPELL).
@@ -694,7 +694,7 @@ captured pair; no capture shows them.
 
 - The plain captures' logs carry no enemy `atk_bat` / `dfs_bat` cells, so in
   them DEBAN's size is proven through the damage later hits deal, GELUN's through
-  the party cells `oracle/sweep/arc.py` adds, and SHADOWBIND's only on the party
+  the party cells `rust/psiv-oracle/src/sweep/arc.rs` adds, and SHADOWBIND's only on the party
   side. The party-script capture of BloodSaber's DEBAN reads the cells directly.
 - The formations are real, but the party is not a campaign party and the
   encounters are not natural; event battles are random encounters with

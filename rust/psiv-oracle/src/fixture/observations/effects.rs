@@ -1,6 +1,4 @@
 //! Hit-flag reading, action target resolution, and cross-side effect diffs.
-//!
-//! Ported from `oracle/fixture/observations.py`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -161,7 +159,7 @@ fn stored_damage(log: &Log, frame: i64, col: &str) -> Result<Option<i64>, Fixtur
 /// Build the raw action record for one turn window.
 #[expect(
     clippy::too_many_arguments,
-    reason = "matches oracle/fixture/observations.py action_record signature directly"
+    reason = "preserves the action_record parameter list"
 )]
 pub fn action_record(
     log: &Log,

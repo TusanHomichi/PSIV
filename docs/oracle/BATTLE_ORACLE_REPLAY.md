@@ -10,8 +10,8 @@ action by action with what the oracle's RAM log shows the cartridge doing.
 | `oracle/tapes/09_second_battle.tape` | frames 25002-31908 | `rust/psiv-core/src/battle/engine_tests_replay_tape09.rs` |
 
 Each tape replays a fixture extracted from one oracle run's RNG trace and RAM
-log by [`oracle/fixture/__main__.py`](../../oracle/fixture/__main__.py), run as
-`python3 -m oracle.fixture`
+log by [`rust/psiv-oracle/src/fixture/cli.rs`](../../rust/psiv-oracle/src/fixture/cli.rs), run as
+`psiv-oracle fixture`
 ([`tape07_first_battle.json`](../../rust/psiv-core/src/battle/replay_fixtures/tape07_first_battle.json)
 and
 [`tape09_second_battle.json`](../../rust/psiv-core/src/battle/replay_fixtures/tape09_second_battle.json));
@@ -43,7 +43,7 @@ Three claims, and they are different claims:
 ## Method: a captured-roll replay
 
 The oracle replays a tape on the pinned core and logs the cartridge's work RAM
-frame by frame (`oracle/README.md`). `python3 -m oracle.fixture` turns one such
+frame by frame (`oracle/README.md`). `psiv-oracle fixture` turns one such
 run into a fixture: the battle's start state - the frame the formation was
 written into RAM - the rolls in the order the cartridge drew them, each with
 the frame and the role it played, the commands the party issued, and what the
@@ -89,7 +89,7 @@ oracle/bin/psiv_oracle \
     --rng-trace build/tape07_rolls.csv \
     --out  build/tape07_battle.csv
 psiv-oracle rng-trace check build/tape07_rolls.csv build/tape07_battle.csv
-python3 -m oracle.fixture --trace build/tape07_rolls.csv \
+psiv-oracle fixture --trace build/tape07_rolls.csv \
     --log build/tape07_battle.csv \
     --out rust/psiv-core/src/battle/replay_fixtures/tape07_first_battle.json
 
@@ -104,7 +104,7 @@ oracle/bin/psiv_oracle \
     --rng-trace build/tape09_rolls.csv \
     --out  build/tape09_battle.csv
 psiv-oracle rng-trace check build/tape09_rolls.csv build/tape09_battle.csv
-python3 -m oracle.fixture --trace build/tape09_rolls.csv \
+psiv-oracle fixture --trace build/tape09_rolls.csv \
     --log build/tape09_battle.csv --tape oracle/tapes/09_second_battle.tape \
     --battle-first 25002 --battle-last 31908 \
     --out rust/psiv-core/src/battle/replay_fixtures/tape09_second_battle.json
@@ -270,7 +270,7 @@ below then run against that flipped file:
 ```text
 $ psiv-oracle rng-trace check build/tape07_rolls_lowword.csv build/tape07_battle.csv
   FAIL  f24807 call 0: roll 1CA6 is not (hv + frame_count - seed_high) & $FFFF = 1814
-$ python3 -m oracle.fixture --trace build/tape07_rolls_lowword.csv --log build/tape07_battle.csv --out /tmp/f.json
+$ psiv-oracle fixture --trace build/tape07_rolls_lowword.csv --log build/tape07_battle.csv --out /tmp/f.json
 FixtureError: trace f24807 call 0: the roll column reads 1CA6, the low-half
 subtraction (hv + frame_count - seed_low) & $FFFF = 1CA6, ... the cartridge's
 roll is (hv + frame_count - seed_high) & $FFFF = 1814
@@ -294,7 +294,7 @@ like the FloatMine fall-through `loc_10406` (`ps4.asm:22781–22787`), clears
 both the target and ability before the frame is sampled. A zero ability byte
 alone therefore does not establish a physical attack.
 
-`oracle/fixture/enemies.py::ability_was_cleared` requires a cited carrier,
+`rust/psiv-oracle/src/fixture/enemies.rs::ability_was_cleared` requires a cited carrier,
 `Battle_Routine == $16`, `Current_Target_Index == 0`, all nine hit bytes `$FF`,
 and no target/effect movement. It records `kind: wasted` and additive
 `ability_cleared: true`, retaining the **observed zero** in `ability`; it does
@@ -368,8 +368,8 @@ One reading of the fixture changed with it, and the checker did not. A
 per-target `hit` byte is the one the swing's **last** pass wrote - `loc_B6A2`
 presets all nine `Fighters_Hit_Flags` to `$FF` before every pass
 (`ps4.asm:17493-17498`), and every pass walks the same window - so
-`oracle/fixture/observations.py`'s `sample_decisive_hits` (since replaced by
-`pass_frame`) reads the byte at the frame of the action's last `loc_B6A2` roll, which `oracle/fixture/roles.py`'s
+`rust/psiv-oracle/src/fixture/observations/`'s `sample_decisive_hits` (since replaced by
+`pass_frame`) reads the byte at the frame of the action's last `loc_B6A2` roll, which `rust/psiv-oracle/src/fixture/roles.rs`'s
 labels name. Rounds 3 and 6 of the capture are the case that made it necessary:
 their first pass came back critical and their third normal, and their damage -
 154 and 189 - is what only a normal hit's arithmetic produces. The fixture was
@@ -649,7 +649,7 @@ Not proved, and not claimed:
 
 ## Open follow-ups
 
-1. **Fixture the remaining battle tapes.** `python3 -m oracle.fixture` needs no
+1. **Fixture the remaining battle tapes.** `psiv-oracle fixture` needs no
    change for a new tape - `--tape`, `--battle-first`, `--battle-last` and the
    two logs are enough. Tape 10's three encounters in a row are the natural next
    one: three more battles on their own seed paths, and a chance at a second
@@ -674,7 +674,7 @@ moved" to a two-way check, in `replay/compare.rs`'s `effect_divergence`:
   queue's `$EE` test skips it, and the port answers it with the turn skip, which
   the round's draw count checks;
 - **battle stat cells** - `agi_bat` (both sides' fixtures), and the party's
-  `atk_bat` / `dfs_bat` (added by `oracle/sweep/arc.py`; the extractor reads the
+  `atk_bat` / `dfs_bat` (added by `rust/psiv-oracle/src/sweep/arc.rs`; the extractor reads the
   derived `$24` / `$28`) must equal the value of the port's `StatChanged` for that
   fighter, with the two cartridge rules the port reports differently pinned
   explicitly: `AbilityEffect_Paralyze` sets agility to 1 beside the status bit
@@ -707,13 +707,13 @@ needed three readings of the log the earlier fixtures never met:
   runs (`ps4.asm:21550`, `21621`), so the log files the turn as an attack that
   resolved no slot, as it does Dark Force's latch turns; the comparator accepts
   the port's `EnemiesFused` there.
-- **An emptied slot is not state.** `oracle/fixture/state.py` leaves out an enemy
+- **An emptied slot is not state.** `rust/psiv-oracle/src/fixture/state.rs` leaves out an enemy
   slot whose `Obj_Fighters` word (`menu_object_N`) reads zero at the round's end:
   its stats struct is a defeated or reloaded-away fighter's, not a fighter the
   battle has.
 
 An event capture records its `Event_Battle_Index` in the fixture's formation
-(`python3 -m oracle.fixture --event-battle N`), and `replay/build.rs` starts it as
+(`psiv-oracle fixture --event-battle N`), and `replay/build.rs` starts it as
 a boss battle: `loc_B62A` draws the opening roll and then discards its verdict
 (`ps4.asm:17444-17446`). The two earlier event fixtures (`arc_zelan/event_08_d9`,
 `event_09_d0`) predate the field; their verdicts (normal, and Dark Force 1's

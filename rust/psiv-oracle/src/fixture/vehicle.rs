@@ -1,6 +1,4 @@
 //! A vehicle battle: the party side is one fighter, and it is the vehicle.
-//!
-//! Direct port of `oracle/fixture/vehicle.py`.
 
 use std::collections::BTreeMap;
 

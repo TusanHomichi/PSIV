@@ -25,10 +25,7 @@ from tools.repo_files import repo_files
 
 ROOT = Path(__file__).resolve().parents[1]
 
-PYTHON_LAUNCHERS = (
-    "oracle/force/runs.py",
-    "oracle/force/script_capture.py",
-)
+PYTHON_LAUNCHERS: tuple[str, ...] = ()
 
 EXPECTED_HOST_CALLS = frozenset({"ensure", "ensure_once", "build"})
 RETIRED_MODULES = frozenset({"oracle.host_binary", "oracle.build_host"})

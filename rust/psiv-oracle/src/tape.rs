@@ -1,14 +1,11 @@
 //! Oracle tape format (`oracle/host/tape.c`) and composed input policies.
-//!
-//! Ported from `oracle/force/tape.py` (kept on disk for `oracle/force/` until
-//! Bucket 2.7).
 
 /// One `C` press per 16 frames: 4 held, 12 released.
 pub const PRESS_FRAMES: i64 = 4;
 pub const RELEASE_FRAMES: i64 = 12;
 /// Frames of log kept after the battle's last in-battle frame.
 pub const TAIL_FRAMES: i64 = 60;
-/// Bounded probe repeat count matching `oracle/force/tape.py`.
+/// Bounded probe repeat count for bounded probe captures.
 pub const PROBE_REPEATS: usize = 200;
 
 /// One expanded tape step.

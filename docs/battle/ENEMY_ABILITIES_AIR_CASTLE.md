@@ -98,7 +98,7 @@ shares the route uncaptured.
   **POSESSION makes no damage request**. The inventory's classes are corrected.
 - **Event battles in fixtures.** `loc_B62A` discards the opening roll's verdict for
   a non-negative `Event_Battle_Index` (`ps4.asm:17444-17446`), and the RAM log has
-  no column for that byte: `python3 -m oracle.fixture --event-battle N` records it,
+  no column for that byte: `psiv-oracle fixture --event-battle N` records it,
   and the replay starts such a fixture as a boss battle.
 
 ## 4. COMBINE and the inline formations
@@ -126,7 +126,7 @@ HakenLeft won the race (`$3B`).
 
 ## 5. Captures
 
-`python3 -m oracle.sweep.air_castle --capture --extract --work <dir>` reproduces
+`psiv-oracle sweep air-castle --capture --extract --work <dir>` reproduces
 the set (one case at a time, `--only NAME`); its cases are listed with `--list`.
 Party-script cases declare their party fixture (`oracle.sweep.party_fixture.patches`) and use a `--prepare-script` scout. Every capture ran twice
 byte-identical and passed `psiv-oracle rng-trace check`; the fixtures are in
@@ -160,7 +160,7 @@ the [campaign runner](../campaign/CAMPAIGN_RUNNER.md)'s.
 
 ## 7. The census
 
-The tables below are `python3 -m oracle.sweep.route_abilities --stretch
+The tables below are `psiv-oracle sweep route-abilities --stretch
 dezolis-air-castle`'s output, regenerated with `--update-doc` (a test fails when
 they drift). The census is static: it lists BladeRight's conditional COMBINE
 although no group-52 formation holds a HakenLeft, so the corrected arm never fires

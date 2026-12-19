@@ -1,6 +1,4 @@
 //! End-of-round state observed independently of transient hit/damage scratch.
-//!
-//! Direct port of `oracle/fixture/state.py`.
 
 use std::collections::BTreeSet;
 

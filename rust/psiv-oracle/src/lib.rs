@@ -20,6 +20,7 @@ pub mod scene_loads;
 pub mod scripts;
 pub mod scroll_state;
 pub mod ship_flight;
+pub mod sweep;
 pub mod tape;
 pub mod text_decode;
 

@@ -1,6 +1,4 @@
 //! The durable party patch: a capture every formation can be fought through.
-//!
-//! Direct port of `oracle/force/durable.py`.
 
 use std::collections::BTreeSet;
 

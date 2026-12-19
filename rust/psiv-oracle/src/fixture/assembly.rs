@@ -1,6 +1,4 @@
 //! Assembling one fixture: the start state, the stream, and what it did.
-//!
-//! Direct port of `oracle/fixture/assembly.py`.
 
 use std::collections::BTreeSet;
 
@@ -259,7 +257,7 @@ fn hp_patch_note(party: &[PartyMember], vehicle: Option<&VehicleSection>, hp: i6
         hp,
         members,
         vehicle: on_vehicle,
-        source: "oracle/force/durable.py: the capture patched `alys_hp`/`alys_maxhp` \
+        source: "rust/psiv-oracle/src/force/durable.rs: the capture patched `alys_hp`/`alys_maxhp` \
                  (and the other members', $FFFFF50E + $80k) - or the vehicle's \
                  `vehicle_fighter_hp`/`vehicle_fighter_max_hp` ($FFFF470E/$FFFF4710) \
                  in a vehicle battle - so the battle's start state in this fixture \
@@ -298,7 +296,7 @@ struct LabelledFrame<'a> {
 /// Assemble the whole fixture from the RNG trace, RAM log, and metadata.
 #[expect(
     clippy::too_many_arguments,
-    reason = "matches oracle/fixture/assembly.py build_fixture signature directly"
+    reason = "preserves the build_fixture parameter list"
 )]
 pub fn build_fixture(
     trace_rows: &[Row],

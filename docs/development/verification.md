@@ -183,7 +183,7 @@ Rust workspace tests except those that load `runtime-pack` (listed by name in
 `cargo test -p psiv-gate`), the
 native platform tests, the battle fixture extractor's Rust tests
 (`rust/psiv-oracle/tests/battle_fixture*.rs` and `fixture_*.rs`) plus the
-remaining `tests/test_oracle_battle_fixture_event_bosses.py`, the
+remaining `rust/psiv-oracle/tests/sweep_event_bosses.rs`, the
 oracle host tests (every `tests/test_oracle_host*.py`), the Bevy workspace
 checks plus lavapipe/Xvfb GPU and window tests, and
 `cargo deny check licenses sources` against

@@ -1,6 +1,6 @@
 # Forcing a formation: capturing any battle on demand
 
-What this ledger records: how `python3 -m oracle.force` makes a *chosen*
+What this ledger records: how `psiv-oracle force` makes a *chosen*
 formation reachable in the battle oracle, the four captures it produced (three
 for the enemy abilities `psiv-core` now implements, one for a second vehicle
 record), and what those captures do and do not prove. The replay side of the
@@ -158,7 +158,7 @@ the smallest deficit
 
 ## 2. The four captures
 
-Each capture is a full run of `python3 -m oracle.force`: scout, probe, preview,
+Each capture is a full run of `psiv-oracle force`: scout, probe, preview,
 capture, verify. All four start from tape 07's own field prefix - frames
 1..24794, i.e. everything up to and including the frame its encounter fires on -
 then the attack policy; each was checked with
@@ -211,18 +211,18 @@ From a checkout with the ROM linked in and the core built
 ([`oracle/README.md`](../../oracle/README.md#building-the-host-and-why-it-cannot-be-stale)):
 
 ```sh
-python3 -m oracle.force --formation 0x5E \
+psiv-oracle force --formation 0x5E \
     --out build/forced/helex --require-ability 2
-python3 -m oracle.force --formation 0x37 \
+psiv-oracle force --formation 0x37 \
     --out build/forced/fanbite --require-ability 8
-python3 -m oracle.force --formation 0x53 \
+psiv-oracle force --formation 0x53 \
     --out build/forced/desrtleach --require-ability 0x37
-python3 -m oracle.force --formation 0x53 --vehicle 2 \
+psiv-oracle force --formation 0x53 --vehicle 2 \
     --out build/forced/icedigger
 ```
 
 Its runs log `core,battle,bhit,enemy,chars,rng,vehicle,bcmd`
-(`oracle/force/runs.py`'s `GROUPS`) - the vehicle group because a vehicle
+(`rust/psiv-oracle/src/force/runs.rs`'s `GROUPS`) - the vehicle group because a vehicle
 battle's party side is built from `Vehicle_Stats` and its saved record, which a
 fixture's `vehicle` section reads, and `bcmd` (`Character_Command_Data`,
 `constants:2005-2011`) because the command a member chose is the only record of
@@ -270,9 +270,9 @@ holds a fixture that does not match to its entry in
 `replay_fixtures/divergences.json`:
 
 ```sh
-python3 -m oracle.fixture --trace build/forced/helex/capture/forced_5E_attack_rolls.csv \
+psiv-oracle fixture --trace build/forced/helex/capture/forced_5E_attack_rolls.csv \
     --log build/forced/helex/capture/forced_5E_attack.csv \
-    --tape "forced_5E_attack.tape (python3 -m oracle.force --formation 0x5E)" \
+    --tape "forced_5E_attack.tape (psiv-oracle force --formation 0x5E)" \
     --battle-first 24794 --battle-last 25616 \
     --out rust/psiv-core/src/battle/replay_fixtures/forced_5e_helex.json
 cargo test --manifest-path rust/Cargo.toml -p psiv-core \
@@ -325,7 +325,7 @@ What the port did, and what the cartridge does instead:
 * The fixture's per-target `hit` byte is the one the swing's **last** pass
   wrote: `loc_B6A2` presets all nine `Fighters_Hit_Flags` to `$FF` before every
   pass (`ps4.asm:17493-17498`), so an earlier pass's verdicts are overwritten,
-  and `oracle/fixture/observations.py`'s `pass_frame` reads the byte on the
+  and `rust/psiv-oracle/src/fixture/observations/`'s `pass_frame` reads the byte on the
   last frame the flags moved on that also drew - the action's own last
   `loc_B6A2` pass, an ability's auto-hit pass included. Rounds 3 and 6 of this
   capture are why it matters: their first pass came back critical (`$01`) and
@@ -351,7 +351,7 @@ The Ice Digger's fixture is the same reading on the second record, with one
 cell it cannot fill: the log's `vehicle_land_*` columns are
 `Saved_Vehicle_Stats`'s **first** record (`$FFFFFA80`, the Land Rover's - 740
 HP, mask 3), while the battle's fighter was built from `VehicleData[2]`, so
-`oracle/fixture/vehicle.py`'s `matches` test fails on purpose and the fixture
+`rust/psiv-oracle/src/fixture/vehicle.rs`'s `matches` test fails on purpose and the fixture
 carries `hp_matches_saved_record: false` with `max_hp: null` beside
 `hp: 960`. That is the extractor declining to call the saved Land Rover record
 the Ice Digger's maximum, which is exactly what the two records being different
@@ -360,7 +360,7 @@ when the fixture claims it, so the replay seats the fighter on the log's own
 960. The second record's columns exist
 (`vehicle_ice_hp`/`_max_hp`/`_skill_mask`/`_skill1_current`/`_skill1_max` at
 `$FFFFFAA0`+0/2/4/6/7, `Ice_Digger_Stats` `constants:2413`), and
-`oracle/fixture/vehicle.py` reads the record its `Vehicle_Index` names - index 1
+`rust/psiv-oracle/src/fixture/vehicle.rs` reads the record its `Vehicle_Index` names - index 1
 through the first record's columns, index 2 through these, and an index with no
 logged record (the Hydrofoil's 3) through the first record's, with a note saying
 so. The committed Ice Digger capture predates those columns, so its fixture
@@ -426,7 +426,7 @@ and the fourth capture is the same formation fought by the **Ice Digger**
 `ae50eaaeee6383f4cb0e7ddde9f702ae5fe9da1ef08d63a033ad7f999f6ff288`, log
 `5226afa4697307aa240a9fd047ab5a82a5975399e7648944463594116df6e2e9`). Two things
 about that choice are the cartridge's, and the tool checks both rather than
-assuming them (`oracle/force/selectors.py`).
+assuming them (`rust/psiv-oracle/src/force/selectors.rs`).
 
 **Which values exist.** `Vehicle_Index` selects a record in `VehicleData`
 (`ps4.asm:321152-321174`) and there are three: `loc_77AE` (`ps4.asm:11295-11307`)
@@ -558,7 +558,7 @@ FighterId(6): hit flag 00, damage Some(212), the port Normal with Some(214)`. Th
 disassembly reading: no capture has been fought by it.
 
 The sweep's own two options - `--durable` (the party-side HP patch,
-[`oracle/force/durable.py`](../../oracle/force/durable.py)) and `--max-rounds N`
+[`rust/psiv-oracle/src/force/durable.rs`](../../rust/psiv-oracle/src/force/durable.rs)) and `--max-rounds N`
 (stop at round N's end; the extractor records `outcome.truncated`) - and what a
 whole region's captures found with them are
 [`BATTLE_ORACLE_SWEEP.md`](BATTLE_ORACLE_SWEEP.md)'s.
@@ -583,10 +583,10 @@ these captures add is the option combination and the reason for it.
 ### 6.1 The four captures
 
 ```sh
-python3 -m oracle.force --formation 219 --out <dir> --max-rounds 3 --require-ability 33
-python3 -m oracle.force --formation 272 --out <dir> --max-rounds 1 --require-ability 71 --delay 19
-python3 -m oracle.force --formation 281 --out <dir> --max-rounds 1 --require-ability 86 --delay 5
-python3 -m oracle.force --formation 251 --out <dir> --max-rounds 1 --require-ability 77 --delay 53
+psiv-oracle force --formation 219 --out <dir> --max-rounds 3 --require-ability 33
+psiv-oracle force --formation 272 --out <dir> --max-rounds 1 --require-ability 71 --delay 19
+psiv-oracle force --formation 281 --out <dir> --max-rounds 1 --require-ability 86 --delay 5
+psiv-oracle force --formation 251 --out <dir> --max-rounds 1 --require-ability 77 --delay 53
 ```
 
 | ability | carrier and formation | forced through | the ability's own action | fixture | replay |
@@ -606,10 +606,10 @@ the `AllParty` class's `Fighters_Hit_Flags` gate doing exactly what
 The extraction is section 3a's recipe with the cap and without the HP patch:
 
 ```sh
-python3 -m oracle.fixture --trace <capture>/forced_110_attack_d19_rolls.csv \
+psiv-oracle fixture --trace <capture>/forced_110_attack_d19_rolls.csv \
     --log <capture>/forced_110_attack_d19.csv \
     --out rust/psiv-core/src/battle/replay_fixtures/forced_110_techmaster.json \
-    --tape "forced_110_attack_d19.tape (python3 -m oracle.force --formation 272 --max-rounds 1 --require-ability 71 --delay 19)" \
+    --tape "forced_110_attack_d19.tape (psiv-oracle force --formation 272 --max-rounds 1 --require-ability 71 --delay 19)" \
     --battle-first 24794 --battle-last 25308 --max-rounds 1 --minified
 cargo test --manifest-path rust/Cargo.toml -p psiv-core \
     -- every_fixture_replays_as_recorded
@@ -677,11 +677,11 @@ where the first draw missed), and each replays exactly
 (`replay_fixtures/routed_pairs/`):
 
 ```sh
-python3 -m oracle.force --out build/forced/stoneheads --formation 354 --max-rounds 3 --require-ability 33
-python3 -m oracle.force --out build/forced/bladeright_d1 --formation 362 --max-rounds 3 --require-ability 33 --delay 1
-python3 -m oracle.force --out build/forced/juza_zan --event 3 --max-rounds 1 --require-ability 71
-python3 -m oracle.force --out build/forced/juza_ff_d1 --event 3 --max-rounds 1 --require-ability 86 --delay 1
-python3 -m oracle.force --out build/forced/gylaguiah --event 5 --max-rounds 3 --require-ability 33
+psiv-oracle force --out build/forced/stoneheads --formation 354 --max-rounds 3 --require-ability 33
+psiv-oracle force --out build/forced/bladeright_d1 --formation 362 --max-rounds 3 --require-ability 33 --delay 1
+psiv-oracle force --out build/forced/juza_zan --event 3 --max-rounds 1 --require-ability 71
+psiv-oracle force --out build/forced/juza_ff_d1 --event 3 --max-rounds 1 --require-ability 86 --delay 1
+psiv-oracle force --out build/forced/gylaguiah --event 5 --max-rounds 3 --require-ability 33
 ```
 
 | ability | carrier | the ability's own action | fixture | outcome |
@@ -705,22 +705,22 @@ start state from, and that frame is the forced formation's own: the
 draw names, not the one being forced - and the load writes one enemy slot per
 frame (`loc_7F2E`, `ps4.asm:11911`). Forcing a two-enemy formation out of a
 three-enemy draw from the probe's frame would put the patch one frame after the
-start state (TechMaster, `$110`: written at f24818, read at f24817). `oracle/force/durable.py`'s `forced_start_frame` derives the
+start state (TechMaster, `$110`: written at f24818, read at f24817). `rust/psiv-oracle/src/force/durable.rs`'s `forced_start_frame` derives the
 forced formation's own frame (`probe_start - (probe_enemies - 1) + (forced_enemies
-- 1)`), `oracle/force/phases.py` passes the formation to `probe_phase`, and the
+- 1)`), `rust/psiv-oracle/src/force/phases/` passes the formation to `probe_phase`, and the
 `durable.verify` of the capture's start state is the guard. A formation whose probe draw happens to have the same
 enemy count gets the frame it always did.
 
 The Motavia arc's twelve captures
 (`replay_fixtures/arc_motavia/`) were taken with it; their
-recipe is `python3 -m oracle.sweep.arc`.
+recipe is `psiv-oracle sweep arc`.
 
 The durable patch's frame has a second case. The slot-per-frame
 arithmetic is exact when a formation's enemies are different records, and one
 frame late when some share a record: three GerotLux (`$11E`) read `enemy_count`
 3 from f24821 with one slot filled and **all three** filled on f24822, not
 f24823. The patch is therefore written on every frame from the
-one after the draw to the estimate (`oracle/force/durable.py`'s
+one after the draw to the estimate (`rust/psiv-oracle/src/force/durable.rs`'s
 `first_frame`, the report's `durable.frames`): `FillBattleStats` is the only
 writer of the party's HP cells and it runs before `Battle_SetupEnemyData`
 (`ps4.asm:10005-10008`), so the repeated write changes nothing the first one
@@ -736,17 +736,17 @@ grid cell, no vehicle table and no `UpdateRNGSeed2` call, so there is no entry
 to steer and nothing to measure. The scenes write the same byte before they
 start a battle (`ps4.asm:149140` `Event_DarkForce1`; the sabotage scene's index
 8) and leave it set for the fight; the map loader resets it to `$FF`
-(`ps4.asm:107595`, `121836`). `python3 -m oracle.force --event N` therefore
+(`ps4.asm:107595`, `121836`). `psiv-oracle force --event N` therefore
 writes that one cell one frame after the encounter fires, exactly where a
 group selector writes its cells, and nothing else.
 
 What differs from `--formation`, and where the code says so:
 
 * the formation is `battle/formations.json`'s `boss_formations` entry with
-  `event_battle_index` N; `oracle/force/pack.py` numbers it `0x1000 + N` so it
+  `event_battle_index` N; `rust/psiv-oracle/src/force/pack.rs` numbers it `0x1000 + N` so it
   shares the regular formations' readers (`enemies_of`, `describe`) and no
   group lists it (`EVENT_BASE`);
-* the cell has no column in the RAM log, so `oracle/force/pack.py`'s
+* the cell has no column in the RAM log, so `rust/psiv-oracle/src/force/pack.rs`'s
   `EXTRA_CELLS` supplies its address next to `ram_map.json`'s fields;
 * the probe **is** the forced battle: its log has to show exactly the boss
   formation's enemies (ids and HP) or the tool stops
@@ -765,10 +765,10 @@ The first captures: event 8 (the Chaos Sorcerer of the sabotage scene), event
 
 The format and menu rules have one owner:
 [battle capture guide](../../oracle/BATTLES.md#party-command-scripts).
-`script.py` validates every written round against a hashed observation of the
-base tape's actual party, TP, learned lists and inventory. `script_menu.py`
+`script.rs` validates every written round against a hashed observation of the
+base tape's actual party, TP, learned lists and inventory. `script_menu.rs`
 reads live cursor/list state and expands commands to joypad presses.
-`script_capture.py` uses a read-only frame hook, freezes the input tape, then
+`script_capture.rs` uses a read-only frame hook, freezes the input tape, then
 the existing capture/verify path runs the stock self-building host.
 
 The script never writes `Character_Command_Data`, `Current_Command`, target

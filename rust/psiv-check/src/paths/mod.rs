@@ -292,18 +292,23 @@ pub const EXEMPT: &[Exempt] = &[
         Some(&["second.md", "leave.py", "argv.py"]),
     ),
     ("tests/test_pr_gate_scope.py", Some(&["caller.py"])),
+    // Python package-detection helpers and tests name `__init__.py` directly.
+    ("tools/py_suite.py", Some(&["__init__.py"])),
+    ("tests/test_py_suite.py", Some(&["__init__.py"])),
+    (
+        "tests/test_memory_policy_startup.py",
+        Some(&["__init__.py"]),
+    ),
     // Capture-runner negative controls name a rejected path, a throwaway
     // duplicate driver, and the removed drivers whose absence they enforce.
     (
-        "tests/test_oracle_capture_runner.py",
-        Some(&[
-            "../escape",
-            "fifth_runner.py",
-            "player_capture.py",
-            "capture_route.py",
-        ]),
+        "rust/psiv-oracle/tests/sweep_capture_runner.rs",
+        Some(&["../escape", "player_capture.rs", "capture_route.rs"]),
     ),
-    ("tests/test_route_abilities.py", Some(&["scene.md"])),
+    (
+        "rust/psiv-oracle/tests/sweep_route_abilities.rs",
+        Some(&["scene.md"]),
+    ),
     // Scripts and test modules the test writes and names in captured output.
     // The test rejects this chapter ID before resolving any save path.
     (
@@ -316,7 +321,10 @@ pub const EXEMPT: &[Exempt] = &[
         Some(&["../escape"]),
     ),
     // Scratch files a test or tool writes into its own output directory.
-    ("tests/test_player_abilities.py", Some(&["ledger.md"])),
+    (
+        "rust/psiv-oracle/tests/sweep_player_abilities.rs",
+        Some(&["ledger.md"]),
+    ),
     (
         "rust/psiv-native-verify/src/route/runner.rs",
         Some(&["summary.md"]),

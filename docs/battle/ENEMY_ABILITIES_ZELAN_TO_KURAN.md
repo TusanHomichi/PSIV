@@ -19,7 +19,7 @@ sabotage battle 8 and DarkForce1 battle 9; scenes 43–46/48 add no other battle
 The static-record boundary is checked so a later scene cannot leak into scope.
 
 ```sh
-python3 -m oracle.sweep.route_abilities --data-dir runtime-pack \
+psiv-oracle sweep route-abilities --data-dir runtime-pack \
   --map-pattern '^(Zelan|Kuran|Dezolis$|DezoSpaceport|Hangar$|RajaTemple$|Ryuon|Tyler)' \
   --scene-doc docs/scenes/42_SpaceshipSabotage.md \
   --scene-doc docs/scenes/43_CrashLanding.md \
@@ -34,7 +34,7 @@ python3 -m oracle.sweep.route_abilities --data-dir runtime-pack \
 Result: **31 maps, groups 11/12/13/44/45, 61 random formations, 21 random
 enemy IDs, event enemy IDs 130/138, 24 ability IDs**. Group 13 is the Dezolis
 vehicle table; omitting it or the conditional lists fails the synthetic census
-controls (`tests/test_route_abilities.py`). The JSON output records every map,
+controls (`rust/psiv-oracle/tests/sweep_route_abilities.rs`). The JSON output records every map,
 formation, carrier, scene and input hash; it is not committed.
 
 | class | derived ability IDs | scope carriers |
@@ -107,7 +107,7 @@ record is copied into new committed fixtures.
 
 ### Cartridge evidence
 
-Captures use `python3 -m oracle.force`, `--require-ability`, durable HP, a
+Captures use `psiv-oracle force`, `--require-ability`, durable HP, a
 bounded round cap, and repeated byte-identical logs/traces. Only an ability
 **actually used in an extracted round** counts. `oracle.sweep.forced_cases`
 uses the case’s explicit `allowed` set to reject turns outside its scope. A forced preview's measured
@@ -162,10 +162,10 @@ The campaign route crosses Dezolis to Kuran and Dark Force 1. The set of abiliti
 will meet is **derived**, not listed, by
 
 ```
-python3 -m oracle.sweep.route_abilities            # markdown; --json for the data
+psiv-oracle sweep route-abilities            # markdown; --json for the data
 ```
 
-(`oracle/sweep/route_abilities.py`, the one census tool: the explicit map-pattern
+(`rust/psiv-oracle/src/sweep/route_abilities/`, the one census tool: the explicit map-pattern
 scope in section 1 is the same derivation with another scope reader, and both
 give identical abilities, carriers and classes on this route. An ability with no
 row in §2 or §3 is an error.) By default it

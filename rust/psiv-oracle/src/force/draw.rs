@@ -1,6 +1,4 @@
 //! The draw: the frame the formation is rolled, and the patch list that forces it.
-//!
-//! Direct port of `oracle/force/draw.py`.
 
 use super::errors::ForceError;
 use super::pack::FieldLayout;

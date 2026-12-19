@@ -45,7 +45,7 @@ pub(crate) struct Provenance {
     pub(crate) roll_column: RollColumn,
     /// The capture's own durable party patch, when it had one: the party-side
     /// fighter's two HP cells were written the same value at the battle's start
-    /// (`oracle/force/durable.py`), so the start state the fixture carries is
+    /// (`rust/psiv-oracle/src/force/durable.rs`), so the start state the fixture carries is
     /// the capture's rather than the tape's.
     #[serde(default)]
     pub(crate) hp_patch: Option<HpPatch>,
@@ -89,7 +89,7 @@ pub(crate) struct Formation {
     pub(crate) drop_rate: u8,
     pub(crate) priority: u16,
     /// The `Event_Battle_Index` a forced event capture wrote
-    /// (`python3 -m oracle.fixture --event-battle`); absent for an encounter.
+    /// (`psiv-oracle fixture --event-battle`); absent for an encounter.
     #[serde(default)]
     pub(crate) event_battle_index: Option<u8>,
     pub(crate) enemies: Vec<FormationEnemyEntry>,
@@ -231,7 +231,7 @@ pub(crate) struct Round {
     pub(crate) order: Vec<u8>,
     pub(crate) ordering: Vec<u16>,
     /// What each party-side fighter was told to do this round, one entry per
-    /// fighter the queue held (`oracle/fixture/assembly.py`'s `command_entry`).
+    /// fighter the queue held (`rust/psiv-oracle/src/fixture/assembly.rs`'s `command_entry`).
     ///
     /// The entries are the cartridge's own `Character_Command_Data` cells
     /// (`constants:2005-2011`): the `id` is the party-side fighter id and
@@ -352,7 +352,7 @@ pub(crate) struct Action {
     /// acting side's opponents, which is what a swing can touch; an enemy
     /// ability can touch its own side, and a status or stat effect leaves its
     /// mark in a byte rather than in a damage word
-    /// (`oracle/fixture/observations.py`'s `action_effects`).
+    /// (`rust/psiv-oracle/src/fixture/observations/`'s `action_effects`).
     #[serde(default)]
     pub(crate) effect: Effect,
 }
@@ -365,7 +365,7 @@ pub(crate) struct Action {
 /// the action took to zero is one the port's turn reports as `Died`). The HP a
 /// swing or a damage ability leaves is also compared through each target's
 /// `hp_after`; the other stat cells are recorded for a reader and for the extractor's own reading of *whether* an ability resolved
-/// (`oracle/fixture/enemies.py`) - the extractor logs the *derived* attack and
+/// (`rust/psiv-oracle/src/fixture/enemies.rs`) - the extractor logs the *derived* attack and
 /// defence cells (`$24`, `$28`), which a battle buff never moves, so an attack
 /// or defence change shows only in the damage a later action deals.
 #[derive(Debug, Clone, Default, Deserialize)]

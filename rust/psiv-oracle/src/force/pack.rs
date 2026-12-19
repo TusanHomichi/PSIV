@@ -1,6 +1,4 @@
 //! The runtime pack's battle tables (`runtime-pack/`) and `oracle/ram_map.json`'s fields.
-//!
-//! Direct port of `oracle/force/pack.py`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -122,7 +120,7 @@ pub fn cell_from_row(row: &Row, layout: &FieldLayout, name: &str) -> Result<i64,
     let raw = row.get(name).ok_or_else(|| {
         ForceError(format!(
             "the scout log has no {name} column; the scout runs with `--groups` \
-             (see oracle/force/scout.py, SCOUT_GROUPS)"
+             (see rust/psiv-oracle/src/force/scout.rs, SCOUT_GROUPS)"
         ))
     })?;
     let trimmed = raw.trim();

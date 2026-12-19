@@ -1,6 +1,4 @@
 //! How a group is forced, and which vehicle fights it.
-//!
-//! Direct port of `oracle/force/selectors.py`.
 
 use super::errors::ForceError;
 use super::pack::Pack;
