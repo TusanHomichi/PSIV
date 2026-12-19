@@ -1,12 +1,9 @@
-use std::path::Path;
-
-use psiv_native_verify::zema::{self, MAP_RELATIVE_PATH, OUTPUT_FILE};
+use psiv_native_verify::zema;
 use serde_json::{Value, json};
 
-use crate::helpers::{run_cli, solid_rgb_png};
+use crate::helpers::run_cli;
 
-fn write_zema_fixture(root: &Path) -> Value {
-    std::fs::create_dir_all(root.join("maps")).unwrap();
+fn zema_fixture() -> (Value, Value) {
     let words: Vec<u64> = (0..16).collect();
     let effect = json!({
         "at": "0x051E56",
@@ -18,18 +15,6 @@ fn write_zema_fixture(root: &Path) -> Value {
         },
     });
     let map = json!({"map_effects": [{"paths": [{"deferred_effects": [effect]}]}]});
-    std::fs::write(
-        root.join(MAP_RELATIVE_PATH),
-        serde_json::to_string(&map).unwrap(),
-    )
-    .unwrap();
-
-    let png_bytes = solid_rgb_png(1280, 800, [238, 0, 0]);
-    let write_shot = |label: &str| {
-        let path = root.join(format!("{label}.png"));
-        std::fs::write(&path, &png_bytes).unwrap();
-        path.to_string_lossy().into_owned()
-    };
 
     let mut rows: Vec<Value> = (1..=50)
         .map(|n| {
@@ -37,7 +22,7 @@ fn write_zema_fixture(root: &Path) -> Value {
             json!({
                 "label": label,
                 "frame": n,
-                "capture": write_shot(&label),
+                "capture": format!("/run/{label}.png"),
                 "state": {
                     "map": 0x24,
                     "dialogue_page": {
@@ -52,7 +37,7 @@ fn write_zema_fixture(root: &Path) -> Value {
     for (label, y) in [("igglanova-halfway", 176), ("igglanova-arrived", 192)] {
         rows.push(json!({
             "label": label,
-            "capture": write_shot(label),
+            "capture": format!("/run/{label}.png"),
             "state": {
                 "map": 0x24,
                 "temporary_objects": [{"id": 0x188, "position": [480, y]}],
@@ -63,7 +48,7 @@ fn write_zema_fixture(root: &Path) -> Value {
     cram_words.extend(words);
     rows.push(json!({
         "label": "zema-restored",
-        "capture": write_shot("zema-restored"),
+        "capture": "/run/zema-restored.png",
         "state": {
             "map": 0x24,
             "flags": [0x37],
@@ -75,20 +60,13 @@ fn write_zema_fixture(root: &Path) -> Value {
         },
     }));
 
-    let native = json!({"observations": rows});
-    std::fs::write(
-        root.join("native.json"),
-        serde_json::to_string(&native).unwrap(),
-    )
-    .unwrap();
-    native
+    (json!({"observations": rows}), map)
 }
 
 #[test]
 fn pages_entrance_and_resident_palette_with_negative_controls() {
-    let root = psiv_testkit::scratch_dir("zema-pages");
-    let good = write_zema_fixture(&root);
-    let verdict = zema::verify(&good, &root).unwrap();
+    let (good, map) = zema_fixture();
+    let verdict = zema::verify_state(&good, &map).unwrap();
     assert!(verdict.pass);
     assert_eq!(verdict.pages, 50);
     assert_eq!(verdict.resident_sheets, 7);
@@ -150,17 +128,19 @@ fn pages_entrance_and_resident_palette_with_negative_controls() {
     for (name, mutate) in mutations {
         let mut bad = good.clone();
         mutate(bad["observations"].as_array_mut().unwrap());
-        assert!(zema::verify(&bad, &root).is_err(), "{name}");
+        assert!(zema::verify_state(&bad, &map).is_err(), "{name}");
     }
 }
 
 #[test]
 fn replacement_mapping_covers_every_active_resident_with_negative_controls() {
-    let root = psiv_testkit::scratch_dir("zema-residents");
-    let native = write_zema_fixture(&root);
-    let map_path = root.join(MAP_RELATIVE_PATH);
-    let original: Value = serde_json::from_slice(&std::fs::read(&map_path).unwrap()).unwrap();
-    assert_eq!(zema::verify(&native, &root).unwrap().resident_sheets, 7);
+    let (native, original) = zema_fixture();
+    assert_eq!(
+        zema::verify_state(&native, &original)
+            .unwrap()
+            .resident_sheets,
+        7
+    );
 
     let pointer = "/map_effects/0/paths/0/deferred_effects/0/affects/npc_sheets";
     for count in [0_usize, 1, 6] {
@@ -171,7 +151,6 @@ fn replacement_mapping_covers_every_active_resident_with_negative_controls() {
             .as_array_mut()
             .unwrap()
             .truncate(count);
-        std::fs::write(&map_path, serde_json::to_string(&bad_map).unwrap()).unwrap();
 
         let mut petrified = native.clone();
         for sheet in petrified["observations"][52]["state"]["npc_sheets"]
@@ -180,41 +159,47 @@ fn replacement_mapping_covers_every_active_resident_with_negative_controls() {
         {
             sheet["sheet"] = json!("petrified");
         }
-        assert!(zema::verify(&native, &root).is_err(), "count={count}");
-        assert!(zema::verify(&petrified, &root).is_err(), "count={count}");
+        assert!(
+            zema::verify_state(&native, &bad_map).is_err(),
+            "count={count}"
+        );
+        assert!(
+            zema::verify_state(&petrified, &bad_map).is_err(),
+            "count={count}"
+        );
     }
 
     for index in [1_u64, 7] {
         let mut bad_map = original.clone();
         bad_map.pointer_mut(pointer).unwrap()[0]["npc_index"] = json!(index);
-        std::fs::write(&map_path, serde_json::to_string(&bad_map).unwrap()).unwrap();
-        assert!(zema::verify(&native, &root).is_err(), "index={index}");
+        assert!(
+            zema::verify_state(&native, &bad_map).is_err(),
+            "index={index}"
+        );
     }
-
-    std::fs::write(&map_path, serde_json::to_string(&original).unwrap()).unwrap();
 
     let mut dup_active = native.clone();
     dup_active["observations"][52]["state"]["active_npcs"][0] = json!(1);
-    assert!(zema::verify(&dup_active, &root).is_err());
+    assert!(zema::verify_state(&dup_active, &original).is_err());
 
     let mut dup_sheet = native.clone();
     dup_sheet["observations"][52]["state"]["npc_sheets"][0]["index"] = json!(1);
-    assert!(zema::verify(&dup_sheet, &root).is_err());
+    assert!(zema::verify_state(&dup_sheet, &original).is_err());
 
     let mut extra = native.clone();
     extra["observations"][52]["state"]["npc_sheets"]
         .as_array_mut()
         .unwrap()
         .push(json!({"index": 7, "sheet": "extra"}));
-    assert!(zema::verify(&extra, &root).is_err());
+    assert!(zema::verify_state(&extra, &original).is_err());
 
     let mut wrong = native.clone();
     wrong["observations"][52]["state"]["npc_sheets"][0]["index"] = json!(7);
-    assert!(zema::verify(&wrong, &root).is_err());
+    assert!(zema::verify_state(&wrong, &original).is_err());
 }
 
 #[test]
-fn verifying_a_missing_godot_replay_does_not_create_it() {
+fn verifying_a_missing_replay_does_not_create_it() {
     let root = psiv_testkit::scratch_dir("missing-replay");
     let missing = root.join("missing").join("replay");
     let output = run_cli(&[
@@ -225,76 +210,4 @@ fn verifying_a_missing_godot_replay_does_not_create_it() {
     ]);
     assert_eq!(output.status.code(), Some(1));
     assert!(!root.join("missing").exists());
-}
-
-#[test]
-fn capture_dimensions_corruption_and_cli_verdict_file_semantics() {
-    let root = psiv_testkit::scratch_dir("zema-cli");
-    let native = write_zema_fixture(&root);
-
-    // Passing CLI invocation writes zema-presentation.json without `captures`.
-    let pass = run_cli(&[
-        "zema",
-        root.to_str().unwrap(),
-        "--pack",
-        root.to_str().unwrap(),
-    ]);
-    assert_eq!(pass.status.code(), Some(0));
-    let output_path = root.join(OUTPUT_FILE);
-    assert!(
-        String::from_utf8_lossy(&pass.stdout).contains(&format!(
-            "Zema pages, entrance and resident palette: PASS ({})",
-            output_path.display()
-        )),
-        "{}",
-        String::from_utf8_lossy(&pass.stdout)
-    );
-    let report: Value = serde_json::from_slice(&std::fs::read(&output_path).unwrap()).unwrap();
-    assert_eq!(report["pass"], true);
-    assert_eq!(report["pages"], 50);
-    assert_eq!(report["resident_sheets"], 7);
-    assert!(report.get("captures").is_none());
-
-    // `--pack=<DIR>` before positional `<DIRECTORY>` also works.
-    let pack_flag = format!("--pack={}", root.display());
-    let reordered = run_cli(&["zema", &pack_flag, root.to_str().unwrap()]);
-    assert_eq!(reordered.status.code(), Some(0));
-
-    // Wrong capture dimensions fail both API and CLI, and CLI writes fail JSON.
-    let small = solid_rgb_png(640, 400, [238, 0, 0]);
-    std::fs::write(root.join("zema-restored.png"), small).unwrap();
-    let error = zema::verify(&native, &root).unwrap_err();
-    assert!(
-        error.contains("zema-restored: expected a 1280x800 rendered capture"),
-        "{error}"
-    );
-    let fail = run_cli(&[
-        "zema",
-        root.to_str().unwrap(),
-        "--pack",
-        root.to_str().unwrap(),
-    ]);
-    assert_eq!(fail.status.code(), Some(1));
-    assert!(
-        String::from_utf8_lossy(&fail.stdout)
-            .contains("Zema pages, entrance and resident palette: FAIL"),
-        "{}",
-        String::from_utf8_lossy(&fail.stdout)
-    );
-    let fail_report: Value = serde_json::from_slice(&std::fs::read(&output_path).unwrap()).unwrap();
-    assert_eq!(fail_report["pass"], false);
-    assert!(
-        fail_report["error"]
-            .as_str()
-            .unwrap()
-            .contains("expected a 1280x800 rendered capture")
-    );
-
-    // Corrupt PNG bytes fail decoding.
-    std::fs::write(root.join("zema-restored.png"), b"not a png").unwrap();
-    assert!(zema::verify(&native, &root).is_err());
-
-    // Missing PNG file fails.
-    std::fs::remove_file(root.join("zema-restored.png")).unwrap();
-    assert!(zema::verify(&native, &root).is_err());
 }

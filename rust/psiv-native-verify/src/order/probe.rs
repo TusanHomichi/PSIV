@@ -19,10 +19,7 @@ use crate::{
     PresentationBackend, Result,
     scan::read_artifact,
     sha256,
-    tape::{
-        bevy::presentations::Captures,
-        evidence::{Directory, presentations::load_godot},
-    },
+    tape::{bevy::presentations::Captures, evidence::Directory},
 };
 
 struct Probe {
@@ -149,11 +146,8 @@ pub fn run_replay(
     let probe = Probe::new(&source)?;
     let directory = std::path::absolute(replay).map_err(|e| e.to_string())?;
     let root = Directory::open_existing(directory)?;
-    let load = match backend {
-        PresentationBackend::Godot => load_godot,
-        PresentationBackend::Bevy => Captures::load_saved,
-    };
-    let mut captures = load(
+    let PresentationBackend::Bevy = backend;
+    let mut captures = Captures::load_saved(
         &root,
         &source,
         probe.tape.render().as_bytes(),

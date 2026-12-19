@@ -1,5 +1,5 @@
 //! Check tape-addressed Zema pages, Igglanova entrance, restored resident
-//! palette and rendered captures from Godot or Bevy.
+//! palette and rendered captures from Bevy.
 //!
 //! This proves captured presentation state and decoded viewport captures, not
 //! whole-scene retail pixel parity. The palette copy is
@@ -8,7 +8,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use psiv_compare::read_rgb;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -28,7 +27,6 @@ pub const PALETTE_COPY_ADDRESS: &str = "0x051E56";
 pub const CRAM_LINE: u8 = 3;
 pub const PAGE_COUNT: usize = 50;
 pub const RESIDENT_COUNT: usize = 7;
-pub const EXPECTED_VIEWPORT: (usize, usize) = (1280, 800);
 pub const MAP_RELATIVE_PATH: &str = "maps/024_Zema.json";
 pub const OUTPUT_FILE: &str = "zema-presentation.json";
 
@@ -275,34 +273,6 @@ pub fn verify_state(native: &Value, map: &Value) -> Result<ZemaStateVerdict> {
     })
 }
 
-/// Decode every capture through [`psiv_compare::read_rgb`] and require the
-/// rendered 1280x800 viewport size.
-pub fn verify_captures(captures: &[ZemaCapture]) -> Result<()> {
-    for capture in captures {
-        let path = Path::new(&capture.path);
-        let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let image = read_rgb(&bytes).map_err(|error| format!("{}: {error}", capture.label))?;
-        require(
-            (image.width, image.height) == EXPECTED_VIEWPORT,
-            &format!("{}: expected a 1280x800 rendered capture", capture.label),
-        )?;
-    }
-    Ok(())
-}
-
-/// Validate Zema recorded state against `pack/maps/024_Zema.json` and decode
-/// every referenced capture as a 1280x800 PNG.
-pub fn verify(native: &Value, pack: &Path) -> Result<ZemaVerdict> {
-    let map_path = pack.join(MAP_RELATIVE_PATH);
-    let map_bytes =
-        std::fs::read(&map_path).map_err(|error| format!("{}: {error}", map_path.display()))?;
-    let map: Value = serde_json::from_slice(&map_bytes)
-        .map_err(|error| format!("{}: {error}", map_path.display()))?;
-    let state = verify_state(native, &map)?;
-    verify_captures(&state.captures)?;
-    Ok(verdict(state))
-}
-
 fn verdict(state: ZemaStateVerdict) -> ZemaVerdict {
     ZemaVerdict {
         pass: state.pass,
@@ -314,29 +284,12 @@ fn verdict(state: ZemaStateVerdict) -> ZemaVerdict {
     }
 }
 
-/// Read `directory/native.json` and verify Zema state and captures against
-/// `pack`.
-pub fn verify_directory(directory: &Path, pack: &Path) -> Result<ZemaVerdict> {
-    let native_path = directory.join("native.json");
-    let native_bytes = std::fs::read(&native_path)
-        .map_err(|error| format!("{}: {error}", native_path.display()))?;
-    let native: Value = serde_json::from_slice(&native_bytes)
-        .map_err(|error| format!("{}: {error}", native_path.display()))?;
-    verify(&native, pack)
-}
-
-/// Verify `directory` against `pack` and write `zema-presentation.json` for
-/// both pass and fail verdicts, matching the standalone presentation contract.
-pub fn run_directory(directory: &Path, pack: &Path) -> Result<(ZemaReport, PathBuf)> {
-    publish(directory, verify_directory(directory, pack))
-}
-
 /// Check the Zema observations from a verified Bevy tape against its
 /// fingerprinted runtime pack and decoded native-size images.
 ///
 /// # Errors
-/// Return an error if the verdict file cannot be published. As for Godot,
-/// invalid state or missing capture evidence yields a failing report.
+/// Return an error if the verdict file cannot be published. Invalid state or
+/// missing capture evidence yields a failing report.
 pub fn run_bevy_directory(directory: &Path, pack: &Path) -> Result<(ZemaReport, PathBuf)> {
     let root = crate::tape::bevy::presentations::open_replay(directory)?;
     let result = verify_bevy(&root, pack);

@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use psiv_compare::{Rgb, read_rgb};
+use psiv_compare::Rgb;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -20,8 +20,7 @@ pub const GREEN: [u8; 8] = [0, 32, 68, 101, 137, 170, 206, 238];
 pub const BLUE: [u8; 8] = [0, 32, 65, 98, 139, 172, 205, 238];
 /// Restored native reference capture inside `observations/`.
 pub const REFERENCE_FILE: &str = "alarm-in-8.png";
-/// Output report written next to `receipt.json` in Bevy mode and next to
-/// `native.json` in Godot mode.
+/// Output report written next to `receipt.json` in the Bevy replay directory.
 pub const OUTPUT_FILE: &str = "alarm-pixels.json";
 /// Expected gameplay frames between consecutive alarm stages.
 pub const STAGE_CADENCE_FRAMES: i64 = 4;
@@ -239,54 +238,6 @@ pub fn verify_observations(
         stage_ticks,
         complete,
     })
-}
-
-fn read_png(path: &Path) -> Result<Rgb> {
-    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    read_rgb(&bytes).map_err(|error| format!("{}: {error}", path.display()))
-}
-
-/// Read `native.json` and `observations/alarm-*.png` from `directory` and judge
-/// them without writing `alarm-pixels.json`.
-pub fn verify_directory(directory: &Path) -> Result<AlarmVerdict> {
-    let receipt_path = directory.join("native.json");
-    let receipt_bytes = std::fs::read(&receipt_path)
-        .map_err(|error| format!("{}: {error}", receipt_path.display()))?;
-    let native: Value = serde_json::from_slice(&receipt_bytes)
-        .map_err(|error| format!("{}: {error}", receipt_path.display()))?;
-    require(
-        native.get("graphics").is_none(),
-        "use --backend bevy with the verified replay root",
-    )?;
-    let frames = parse_observation_frames(&native)?;
-
-    let observations_dir = directory.join("observations");
-    let reference = read_png(&observations_dir.join(REFERENCE_FILE))?;
-    // Check the restored reference before decoding the remaining stages so a
-    // blank reference fails immediately, matching the standalone contract.
-    check_reference_has_green_or_blue(&reference)?;
-
-    let mut captures = BTreeMap::new();
-    captures.insert("alarm-in-8".to_owned(), reference);
-    for direction in [AlarmDirection::Out, AlarmDirection::In] {
-        for stage in 1_u8..=8 {
-            let label = stage_label(direction, stage);
-            if label == "alarm-in-8" {
-                continue;
-            }
-            let image = read_png(&observations_dir.join(format!("{label}.png")))?;
-            captures.insert(label, image);
-        }
-    }
-
-    verify_observations(&frames, &captures)
-}
-
-/// Verify `directory` and write `alarm-pixels.json` alongside `native.json`.
-/// Structural, I/O, blank-reference, and size-change errors fail before writing
-/// the output file.
-pub fn run_directory(directory: &Path) -> Result<(AlarmVerdict, PathBuf)> {
-    publish(directory, verify_directory(directory)?)
 }
 
 /// Judge a Bevy replay from its verifier-owned output directory.

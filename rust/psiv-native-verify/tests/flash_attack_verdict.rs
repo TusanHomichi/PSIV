@@ -6,8 +6,8 @@ use std::fs;
 use std::path::Path;
 
 use psiv_native_verify::flash_attack::{
-    DEFAULT_ATTACKS, DEFAULT_CASES, FlashAttackCase, RECEIPTS_RELATIVE_PATH, WHITE, build_case_env,
-    load_receipt_enemy_ids, parse_case, verdict,
+    DEFAULT_ATTACKS, DEFAULT_CASES, FlashAttackCase, RECEIPTS_RELATIVE_PATH, WHITE, bevy_verdict,
+    build_case_env, load_receipt_enemy_ids, parse_case,
 };
 use serde_json::{Value, json};
 
@@ -17,75 +17,10 @@ fn receipt_set() -> BTreeSet<i64> {
     BTreeSet::from([14, 56])
 }
 
-fn body_float(fighter: f64, enemy_id: i64, attack: Value, tint: [i64; 4], children: i64) -> Value {
-    json!({
-        "fighter": fighter,
-        "enemy_id": enemy_id,
-        "attack": attack,
-        "tint": tint,
-        "children": children,
-    })
-}
-
-fn body_int(fighter: i64, enemy_id: i64, attack: Value, tint: [i64; 4], children: i64) -> Value {
-    json!({
-        "fighter": fighter,
-        "enemy_id": enemy_id,
-        "attack": attack,
-        "tint": tint,
-        "children": children,
-    })
-}
-
-fn attack_entry(
-    tick: i64,
-    fighter: i64,
-    enemy_id: i64,
-    kind: &str,
-    tint: [i64; 4],
-    children: i64,
-) -> Value {
-    json!({
-        "tick": tick,
-        "fighter": fighter,
-        "enemy_id": enemy_id,
-        "attack": kind,
-        "tint": tint,
-        "children": children,
-        "orphans": 0,
-    })
-}
-
-/// What the driver reports for formation $12 (two Locustas), with floats the
-/// way Godot's JSON writes numbers.
-fn passing_report() -> Value {
-    json!({
-        "complete": true,
-        "reason": "",
-        "orphan_monitor_alive": true,
-        "idle": [
-            body_float(6.0, 14, Value::Null, WHITE, 0),
-            body_float(7.0, 14, Value::Null, WHITE, 0),
-        ],
-        "attacks": [
-            attack_entry(152, 6, 14, "flash", PINK, 0),
-            attack_entry(224, 7, 14, "flash", PINK, 0),
-            attack_entry(524, 7, 14, "flash", PINK, 0),
-        ],
-        "orphans_battle_start": 0,
-        "orphans_max": 0,
-        "orphans_end": 0,
-        "final": [
-            body_float(6.0, 14, Value::Null, WHITE, 0),
-            body_float(7.0, 14, Value::Null, WHITE, 0),
-        ],
-    })
-}
-
 fn failures_after(mutate: impl FnOnce(&mut Value)) -> Vec<String> {
-    let mut report = passing_report();
+    let mut report = passing_bevy_report();
     mutate(&mut report);
-    verdict(&report, &receipt_set(), DEFAULT_ATTACKS)
+    bevy_verdict(&report, &receipt_set(), DEFAULT_ATTACKS)
 }
 
 #[test]
@@ -118,16 +53,25 @@ fn flash_color_channels_are_unsigned_bytes() {
     }
 }
 
+fn body_int(fighter: i64, enemy_id: i64, attack: Value, tint: [i64; 4], children: i64) -> Value {
+    json!({
+        "fighter": fighter,
+        "enemy_id": enemy_id,
+        "attack": attack,
+        "tint": tint,
+        "children": children,
+    })
+}
+
 #[test]
-fn flash_observations_require_distinct_starts_for_the_same_enemy_and_zero_orphans() {
-    for case in ["repeated", "swapped", "missing-tick", "orphan", "backwards"] {
+fn flash_observations_require_distinct_starts_for_the_same_enemy() {
+    for case in ["repeated", "swapped", "missing-tick", "backwards"] {
         let failures = failures_after(|report| match case {
             "repeated" => report["attacks"][2] = report["attacks"][1].clone(),
             "swapped" => report["attacks"][1]["enemy_id"] = json!(56),
             "missing-tick" => {
                 report["attacks"][1].as_object_mut().unwrap().remove("tick");
             }
-            "orphan" => report["attacks"][1]["orphans"] = json!(1),
             "backwards" => report["attacks"][1]["tick"] = json!(50),
             _ => unreachable!(),
         });
@@ -162,46 +106,7 @@ fn inherited_player_settings_and_tape_paths_are_never_passed_to_a_case() {
 
 #[test]
 fn clean_run_passes() {
-    assert!(verdict(&passing_report(), &receipt_set(), DEFAULT_ATTACKS).is_empty());
-}
-
-#[test]
-fn leaked_node_per_attack_fails() {
-    let fails = failures_after(|report| {
-        report["orphans_max"] = json!(3);
-        report["orphans_end"] = json!(3);
-    });
-    assert_eq!(
-        fails,
-        vec!["orphans_max = 3, not 0", "orphans_end = 3, not 0"]
-    );
-}
-
-#[test]
-fn orphan_freed_before_end_still_fails() {
-    let fails = failures_after(|report| {
-        report["orphans_max"] = json!(1);
-    });
-    assert_eq!(fails, vec!["orphans_max = 1, not 0"]);
-}
-
-#[test]
-fn orphan_before_battle_fails() {
-    let fails = failures_after(|report| {
-        report["orphans_battle_start"] = json!(2);
-    });
-    assert_eq!(fails, vec!["orphans_battle_start = 2, not 0"]);
-}
-
-#[test]
-fn dead_orphan_monitor_fails() {
-    let fails = failures_after(|report| {
-        report["orphan_monitor_alive"] = json!(false);
-    });
-    assert_eq!(
-        fails,
-        vec!["the orphan-node monitor did not count a test orphan"]
-    );
+    assert!(bevy_verdict(&passing_bevy_report(), &receipt_set(), DEFAULT_ATTACKS).is_empty());
 }
 
 #[test]
@@ -211,7 +116,7 @@ fn sheet_enemy_fails() {
             body_int(6, 10, Value::Null, WHITE, 0),
             body_int(7, 10, Value::Null, WHITE, 0),
         ]);
-        let atk = attack_entry(188, 6, 10, "sheet", WHITE, 2);
+        let atk = bevy_attack_entry(188, 6, 10, "sheet", WHITE);
         report["attacks"] = json!([atk.clone(), atk.clone(), atk]);
         report["final"] = json!([
             body_int(6, 10, Value::Null, WHITE, 0),
@@ -224,7 +129,6 @@ fn sheet_enemy_fails() {
             "tick 188 fighter 6 enemy 10: drew a sheet attack, not the flash branch".to_owned(),
         );
         expected.push("tick 188 fighter 6 enemy 10: enemy 10 is not a receipt enemy".to_owned());
-        expected.push("tick 188 fighter 6 enemy 10: 2 children, idle 0".to_owned());
     }
     assert_eq!(fails, expected);
 }
@@ -314,21 +218,16 @@ fn complete_run_with_no_final_bodies_fails() {
 }
 
 #[test]
-fn passing_report_is_not_mutated_and_non_object_or_bool_counts_fail_closed() {
-    let report = passing_report();
+fn passing_report_is_not_mutated_and_non_object_or_bad_tint_fail_closed() {
+    let report = passing_bevy_report();
     let snapshot = report.clone();
-    assert!(verdict(&report, &receipt_set(), DEFAULT_ATTACKS).is_empty());
+    assert!(bevy_verdict(&report, &receipt_set(), DEFAULT_ATTACKS).is_empty());
     assert_eq!(report, snapshot);
 
     assert_eq!(
-        verdict(&json!([1, 2, 3]), &receipt_set(), DEFAULT_ATTACKS),
+        bevy_verdict(&json!([1, 2, 3]), &receipt_set(), DEFAULT_ATTACKS),
         vec!["report is not a JSON object"]
     );
-
-    let bool_fails = failures_after(|bad| {
-        bad["orphans_max"] = json!(false);
-    });
-    assert_eq!(bool_fails, vec!["orphans_max = false, not 0"]);
 
     let bad_tint_fails = failures_after(|bad| {
         bad["attacks"][0]["tint"] = json!("pink");
@@ -588,11 +487,6 @@ fn malformed_receipts_and_report_shapes_fail_closed() {
             .any(|f| f.contains("final body entry is not an object"))
     );
 
-    let fractional_orphans = failures_after(|report| {
-        report["orphans_max"] = json!(1.5);
-    });
-    assert_eq!(fractional_orphans, vec!["orphans_max = 1.5, not 0"]);
-
     let string_complete = failures_after(|report| {
         report["complete"] = json!("true");
     });
@@ -667,10 +561,7 @@ fn passing_bevy_report() -> Value {
 }
 
 fn bevy_failures_after(mutate: impl FnOnce(&mut Value)) -> Vec<String> {
-    use psiv_native_verify::flash_attack::bevy_verdict;
-    let mut report = passing_bevy_report();
-    mutate(&mut report);
-    bevy_verdict(&report, &receipt_set(), DEFAULT_ATTACKS)
+    failures_after(mutate)
 }
 
 #[test]

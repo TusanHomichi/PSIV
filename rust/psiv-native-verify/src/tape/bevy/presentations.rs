@@ -6,8 +6,9 @@ use std::{collections::BTreeMap, path::Path};
 
 use psiv_compare::Rgb;
 use psiv_data::tape_replay::{
-    ReplayReportExpectation, ReplayResult, TapeReplayReport, TapeReplayRequest,
+    ObservationOutcome, ReplayReportExpectation, ReplayResult, TapeReplayReport, TapeReplayRequest,
 };
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::{
@@ -15,11 +16,22 @@ use super::{
     evidence::{Artifact, digest},
     graphics,
 };
-use crate::{
-    Result,
-    scan::Scan,
-    tape::evidence::presentations::{SavedReplay, json},
-};
+use crate::{Result, scan::Scan};
+
+fn json<T: DeserializeOwned>(bytes: &[u8], name: &str) -> Result<T> {
+    let source = std::str::from_utf8(bytes).map_err(|e| format!("{name}: {e}"))?;
+    if !source.trim_start().starts_with('{') {
+        return Err(format!("{name}: expected an object"));
+    }
+    kit_diag::from_str(source).map_err(|e| format!("{name}: {}", e.message))
+}
+
+/// Rows and original game-size images verified against one save-backed replay.
+pub(crate) struct SavedReplay {
+    pub(crate) rows: Vec<ObservationOutcome>,
+    pub(crate) images: BTreeMap<String, Rgb>,
+    pub(crate) slot: Vec<u8>,
+}
 
 pub(crate) fn open_replay(directory: &Path) -> Result<Directory> {
     let path = std::path::absolute(directory).map_err(|e| e.to_string())?;

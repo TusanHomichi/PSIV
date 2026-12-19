@@ -34,5 +34,5 @@ pub use runner::{FlashAttackError, FlashAttackOutcome};
 pub use verdict::{
     CaseVerdict, FlashAttackCase, FlashAttackReceipt, bevy_verdict, build_case_env,
     default_receipt_dir, flash_attack_count, format_case_line, format_interrupted_line,
-    format_summary_line, load_receipt_enemy_ids, verdict, write_receipt,
+    format_summary_line, load_receipt_enemy_ids, write_receipt,
 };

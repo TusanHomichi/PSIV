@@ -425,7 +425,7 @@ fn bevy_backend_healthy_run_strips_host_env_ignores_godot_and_records_provenance
     assert_eq!(cases.len(), 2);
     for case in cases {
         assert_eq!(case["pass"], json!(true));
-        assert!(case["godot_exit"].is_null());
+        assert!(case.get("godot_exit").is_none());
         assert_eq!(case["host_exit"], json!(0));
         let hashes = case["captures_sha256"]
             .as_object()

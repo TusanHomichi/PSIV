@@ -28,7 +28,7 @@ mod posix {
     use std::process::Command;
 
     use psiv_native_verify::tape::evidence::{
-        CodePaths, DirtyStatusEntry, IdentitySnapshot, SourceEntryKind, collect_file_identities,
+        DirtyStatusEntry, IdentitySnapshot, SourceEntryKind, collect_file_identities,
         file_identity, identities_stable, optional_sha256_file, parse_porcelain_z, repo_files,
         source_entry_identity, source_identity,
     };
@@ -187,32 +187,10 @@ mod posix {
     }
 
     #[test]
-    fn code_paths_and_file_identity_negative_controls_fail_closed() {
+    fn file_identity_negative_controls_fail_closed() {
         let scratch = psiv_testkit::scratch_dir("te-code-neg");
         let ext = scratch.join("ext.so");
-        let drv = scratch.join("tape_driver.bin");
-        let ver = scratch.join("verifier");
-        let god = scratch.join("godot");
-        for (p, body) in [
-            (&ext, b"ext".as_slice()),
-            (&drv, b"drv"),
-            (&ver, b"ver"),
-            (&god, b"god"),
-        ] {
-            fs::write(p, body).expect("write code file");
-        }
-
-        let code_paths = CodePaths {
-            extension: ext.clone(),
-            driver: drv,
-            verifier: ver,
-            godot: god,
-        };
-        let map = code_paths.collect_map().expect("collect 4-file code map");
-        assert_eq!(
-            map.keys().map(String::as_str).collect::<Vec<_>>(),
-            vec!["driver", "extension", "godot", "verifier"]
-        );
+        fs::write(&ext, b"ext").expect("write code file");
 
         // Replacing a file with identical bytes on a new inode still fails stability!
         let before = file_identity(&ext).expect("before inode");

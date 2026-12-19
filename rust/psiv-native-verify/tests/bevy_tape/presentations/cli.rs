@@ -41,6 +41,14 @@ fn alarm_and_zema_cli_usage_errors_exit_2_without_writing_reports() {
         ("alarm-missing-dir", vec!["alarm"]),
         ("alarm-missing-backend-value", vec!["alarm", "--backend"]),
         (
+            "alarm-godot-backend-refused",
+            vec!["alarm", "--backend", "godot", dir_str],
+        ),
+        (
+            "alarm-godot-backend-inline-refused",
+            vec!["alarm", "--backend=godot", dir_str],
+        ),
+        (
             "alarm-unknown-backend",
             vec!["alarm", "--backend", "invalid", dir_str],
         ),
@@ -60,6 +68,14 @@ fn alarm_and_zema_cli_usage_errors_exit_2_without_writing_reports() {
         ("alarm-unknown-option", vec!["alarm", "--bogus", dir_str]),
         ("zema-missing-args", vec!["zema"]),
         ("zema-missing-backend-value", vec!["zema", "--backend"]),
+        (
+            "zema-godot-backend-refused",
+            vec!["zema", "--backend", "godot", dir_str, "--pack", pack_str],
+        ),
+        (
+            "zema-godot-backend-inline-refused",
+            vec!["zema", "--backend=godot", dir_str, "--pack", pack_str],
+        ),
         (
             "zema-unknown-backend",
             vec!["zema", "--backend", "invalid", dir_str, "--pack", pack_str],

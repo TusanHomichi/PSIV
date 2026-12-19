@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::super::bevy::{BevyReceiptProvenance, ReceiptClaim};
 use super::super::provenance::{CertifyReceipt, display_path, publish_cancellable, write_receipt};
-use super::super::verify::{PairCaptureReport, evaluate_pair};
+use super::super::verify::{BevyPairCaptureReport, evaluate_bevy_pair};
 use super::{
     CaptureBackendKind, CertificationPlan, EXIT_FAIL, EXIT_OK, ExecutionOutcome, GitProvenance,
     ProgressMode, emit_line, format_stop_signal, signal_exit_code, stopped_signal,
@@ -20,9 +20,9 @@ pub(crate) fn interrupted_outcome(
         .pairs
         .iter()
         .filter_map(|pair| {
-            evaluate_pair(
+            evaluate_bevy_pair(
                 pair,
-                &PairCaptureReport {
+                &BevyPairCaptureReport {
                     oracle_error: None,
                     captured: None,
                 },

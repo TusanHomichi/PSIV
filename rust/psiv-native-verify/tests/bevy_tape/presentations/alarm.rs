@@ -411,8 +411,9 @@ fn alarm_bevy_rejects_missing_failing_forged_and_godot_layout_receipts() {
     )
     .expect("write godot alarm native.json");
 
+    // 3. Default backend (Bevy) also rejects a Godot-layout alarm directory.
     let godot_pass = run_cli(&["alarm", godot_dir.to_str().unwrap()]);
-    assert_eq!(godot_pass.status.code(), Some(0));
+    assert_eq!(godot_pass.status.code(), Some(1));
     assert_alarm_hard_rejected(&godot_dir, "godot-layout-dir-rejected-by-bevy");
 }
 
