@@ -82,9 +82,8 @@ pub use types::{
     validate_pairs, validate_sha256_hex,
 };
 pub use verify::{
-    BevyCapturedPair, BevyPairCaptureReport, CapturedPair, EXACT_ZERO_RMSE, PairCaptureReport,
-    PairVerdict, evaluate_bevy_pair, evaluate_pair, is_exact_zero_rmse, parse_rmse,
-    resolve_oracle_frame, verify_oracle_bytes, verify_oracle_file,
+    BevyCapturedPair, BevyPairCaptureReport, EXACT_ZERO_RMSE, PairVerdict, evaluate_bevy_pair,
+    is_exact_zero_rmse, parse_rmse, resolve_oracle_frame, verify_oracle_bytes, verify_oracle_file,
 };
 
 /// A validated certification plan pairing selected pairs and their scheduled

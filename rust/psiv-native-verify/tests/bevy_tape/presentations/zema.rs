@@ -556,8 +556,8 @@ fn zema_bevy_surfaces_pack_scan_failure_directly() {
 }
 
 #[test]
-fn godot_default_zema_rejects_bevy_native_size_captures() {
-    let fixture = BevyTapeFixture::new("bevy-zema-godot-default-neg");
+fn zema_refuses_godot_backend_and_non_bevy_native_layout() {
+    let fixture = BevyTapeFixture::new("bevy-zema-godot-refused");
     write_zema_pack_map(&fixture.pack);
     let tape_sha = expand_tape(&fixture, ZEMA_TAPE_FRAMES);
 
@@ -575,27 +575,17 @@ fn godot_default_zema_rejects_bevy_native_size_captures() {
     ]);
     assert_eq!(bevy_pass.status.code(), Some(0));
 
-    // 1. Default backend (Godot) pointed directly at `<out>/native` must reject
-    //    the 320x224 Bevy captures (Godot requires 1280x800 captures).
+    // Default backend (Bevy) pointed directly at `<out>/native` rejects the
+    // directory because it has no Bevy receipt.json.
     let native_dir = out.join("native");
-    let godot_default = run_cli(&["zema", native_dir.to_str().unwrap(), "--pack", pack_str]);
+    let default_native = run_cli(&["zema", native_dir.to_str().unwrap(), "--pack", pack_str]);
+    assert_eq!(default_native.status.code(), Some(1));
     assert_eq!(
-        godot_default.status.code(),
-        Some(1),
-        "stdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&godot_default.stdout),
-        String::from_utf8_lossy(&godot_default.stderr),
-    );
-    let default_report = read_json(&native_dir.join(OUTPUT_FILE));
-    assert_eq!(default_report["pass"], json!(false));
-    assert!(
-        default_report["error"]
-            .as_str()
-            .is_some_and(|msg| msg.contains("1280x800")),
-        "expected 1280x800 dimension rejection, got: {default_report}"
+        read_json(&native_dir.join(OUTPUT_FILE))["pass"],
+        json!(false)
     );
 
-    // 2. Explicit `--backend godot` on `<out>/native` also rejects 320x224 captures.
+    // Explicit `--backend godot` exits 2 without writing a report.
     fs::remove_file(native_dir.join(OUTPUT_FILE)).expect("remove prior native fail report");
     let explicit_godot = run_cli(&[
         "zema",
@@ -605,19 +595,12 @@ fn godot_default_zema_rejects_bevy_native_size_captures() {
         "--pack",
         pack_str,
     ]);
-    assert_eq!(explicit_godot.status.code(), Some(1));
-    let explicit_report = read_json(&native_dir.join(OUTPUT_FILE));
-    assert_eq!(explicit_report["pass"], json!(false));
-    assert!(
-        explicit_report["error"]
-            .as_str()
-            .is_some_and(|msg| msg.contains("1280x800")),
-        "expected 1280x800 dimension rejection, got: {explicit_report}"
-    );
+    assert_eq!(explicit_godot.status.code(), Some(2));
+    assert!(!native_dir.join(OUTPUT_FILE).exists());
 
-    // 3. Default backend (Godot) pointed at the Bevy `--out` root also fails.
+    // Default backend (Bevy) pointed at the Bevy `--out` root passes.
     fs::remove_file(out.join(OUTPUT_FILE)).expect("remove prior bevy zema report");
     let root_default = run_cli(&["zema", out.to_str().unwrap(), "--pack", pack_str]);
-    assert_eq!(root_default.status.code(), Some(1));
-    assert_eq!(read_json(&out.join(OUTPUT_FILE))["pass"], json!(false));
+    assert_eq!(root_default.status.code(), Some(0));
+    assert_eq!(read_json(&out.join(OUTPUT_FILE))["pass"], json!(true));
 }

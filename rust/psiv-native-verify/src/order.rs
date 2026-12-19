@@ -11,9 +11,9 @@ mod probe;
 pub use probe::{prepare, run_replay};
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use psiv_compare::{Region, first_mismatch, normalize_godot, read_rgb};
+use psiv_compare::{Region, first_mismatch, read_rgb};
 use serde::Serialize;
 use serde_json::{Map, Number, Value, json};
 
@@ -35,7 +35,6 @@ pub const ORIGINAL_PARTY: [u8; PARTY_SLOT_COUNT] = [1, 0, 2, 4, 255];
 pub const WANTED_PARTY: [u8; PARTY_SLOT_COUNT] = [4, 1, 0, 2, 255];
 /// New party leader id after committing ORDER (`Gryz = 4`).
 pub const WANTED_LEADER: u64 = 4;
-pub const EXPECTED_VIEWPORT: (usize, usize) = (1280, 800);
 
 const UNCHANGED_KEYS: [&str; 7] = [
     "map",
@@ -107,16 +106,6 @@ pub const MENU_REGION_SPECS: [OrderRegionSpec; 4] = [
     },
 ];
 
-/// Input paths for an ORDER verification run.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OrderPaths {
-    pub source: PathBuf,
-    pub ordered: PathBuf,
-    pub route: PathBuf,
-    pub oracle_ram: PathBuf,
-    pub oracle_frames: PathBuf,
-}
-
 /// Exact pixel match record for one ORDER menu window.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OrderMenuComparison {
@@ -140,10 +129,6 @@ pub struct OrderVerdict {
     pub changed_payload_offsets: Vec<String>,
     pub oracle_ram_sha256: String,
     pub menu_regions: Vec<OrderMenuComparison>,
-}
-
-fn read_bytes(path: &Path) -> Result<Vec<u8>> {
-    crate::scan::read_artifact(path, "ORDER input")
 }
 
 /// Verify retail SRAM save length, odd-byte party permutation at `$030A..$030F`,
@@ -305,40 +290,6 @@ fn required_field<'a>(state: &'a Map<String, Value>, label: &str, key: &str) -> 
         .ok_or_else(|| format!("{label}: missing state field {key}"))
 }
 
-/// Verify the ordinary-input ORDER route receipt checkpoints and invariants.
-pub fn verify_route_receipt(receipt: &Value) -> Result<()> {
-    require(
-        receipt["complete"].as_bool() == Some(true) && number(&receipt["battles"]) == Some(0),
-        "ORDER route receipt must be complete with zero battles",
-    )?;
-    let mut states: BTreeMap<&str, &Map<String, Value>> = BTreeMap::new();
-    let labels = std::iter::once("CONTINUE-BioPlant-order")
-        .chain(UNCHANGED_LABELS)
-        .chain(COMMITTED_LABELS);
-    let entries = array(&receipt["checkpoints"])?;
-    require(
-        entries
-            .iter()
-            .map(|row| row["name"].as_str())
-            .eq(labels.map(Some)),
-        "ORDER checkpoints are missing, extra or out of sequence",
-    )?;
-    for entry in entries {
-        let name = entry["name"]
-            .as_str()
-            .ok_or("ORDER checkpoint missing name")?;
-        let state = entry["state"]
-            .as_object()
-            .ok_or_else(|| format!("ORDER checkpoint {name} state must be an object"))?;
-        require(
-            states.insert(name, state).is_none(),
-            &format!("duplicate ORDER checkpoint {name}"),
-        )?;
-    }
-
-    verify_states(&states, "leader", "scene")
-}
-
 /// Judge the actual menu pages. An unchanged party until the commit alone
 /// cannot distinguish an undo and a cancel from an idle menu.
 fn check_menu(
@@ -469,30 +420,6 @@ fn verify_states(
     Ok(())
 }
 
-/// Compare the four bounded ORDER menu captures in `route_dir` against oracle
-/// frame ranges in `oracle_frames`, with zero masked pixels inside each region.
-pub fn verify_menu_regions(
-    route_dir: &Path,
-    oracle_frames: &Path,
-) -> Result<Vec<OrderMenuComparison>> {
-    compare_regions(oracle_frames, |spec| {
-        let native_path = route_dir.join(format!("{}.png", spec.label));
-        let native_bytes = read_bytes(&native_path)?;
-        let native_rgb = read_rgb(&native_bytes)
-            .map_err(|error| format!("{}: {error}", native_path.display()))?;
-        require(
-            (native_rgb.width, native_rgb.height) == EXPECTED_VIEWPORT,
-            &format!(
-                "{}: expected 1280x800 native capture, got {}x{}",
-                spec.label, native_rgb.width, native_rgb.height
-            ),
-        )?;
-        let normalized =
-            normalize_godot(&native_rgb).map_err(|error| format!("{}: {error}", spec.label))?;
-        Ok((normalized, sha256(&native_bytes)))
-    })
-}
-
 fn compare_regions(
     oracle_frames: &Path,
     mut image: impl FnMut(&OrderRegionSpec) -> Result<(psiv_compare::Rgb, String)>,
@@ -504,7 +431,7 @@ fn compare_regions(
         let mut first_match: Option<(u64, String)> = None;
         for frame in spec.frame_start..spec.frame_end_exclusive {
             let oracle_path = oracle_frames.join(format!("frame_{frame}.png"));
-            let oracle_bytes = read_bytes(&oracle_path)?;
+            let oracle_bytes = crate::scan::read_artifact(&oracle_path, "ORDER oracle frame")?;
             let header = psiv_pack::png::parse_header(&oracle_bytes)
                 .map_err(|error| format!("{}: {error}", oracle_path.display()))?;
             require(
@@ -534,27 +461,6 @@ fn compare_regions(
     Ok(comparisons)
 }
 
-/// Run the full ORDER verification against save bytes, oracle RAM, route
-/// receipt, and bounded menu captures without writing an output file.
-pub fn verify(paths: &OrderPaths) -> Result<OrderVerdict> {
-    let source = read_bytes(&paths.source)?;
-    let ordered = read_bytes(&paths.ordered)?;
-    verify_saves(&source, &ordered)?;
-
-    let oracle_ram = read_bytes(&paths.oracle_ram)?;
-    verify_oracle_ram(&oracle_ram)?;
-
-    let route_bytes = read_bytes(&paths.route)?;
-    let receipt: Value = serde_json::from_slice(&route_bytes)
-        .map_err(|error| format!("{}: {error}", paths.route.display()))?;
-    verify_route_receipt(&receipt)?;
-
-    let route_dir = paths.route.parent().unwrap_or_else(|| Path::new(""));
-    let menu_regions = verify_menu_regions(route_dir, &paths.oracle_frames)?;
-
-    Ok(verdict(&source, &ordered, &oracle_ram, menu_regions))
-}
-
 fn verdict(
     source: &[u8],
     ordered: &[u8],
@@ -573,14 +479,4 @@ fn verdict(
         oracle_ram_sha256: sha256(oracle_ram),
         menu_regions,
     }
-}
-
-/// Verify ORDER inputs and write the pretty JSON receipt to `out`. Failing
-/// verification never writes `out`.
-pub fn run(paths: &OrderPaths, out: &Path) -> Result<OrderVerdict> {
-    let verdict = verify(paths)?;
-    let body = serde_json::to_string_pretty(&verdict).map_err(|error| error.to_string())?;
-    std::fs::write(out, format!("{body}\n"))
-        .map_err(|error| format!("{}: {error}", out.display()))?;
-    Ok(verdict)
 }

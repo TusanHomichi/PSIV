@@ -4,8 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use psiv_native_verify::certification::{
-    CapturedPair, PairCaptureReport, Recipe, evaluate_pair, is_exact_zero_rmse, parse_rmse,
-    resolve_oracle_frame, verify_oracle_bytes, verify_oracle_file,
+    BevyCapturedPair, BevyPairCaptureReport, Recipe, evaluate_bevy_pair, is_exact_zero_rmse,
+    parse_rmse, resolve_oracle_frame, verify_oracle_bytes, verify_oracle_file,
 };
 use psiv_native_verify::{exchange, sha256};
 use serde_json::json;
@@ -148,59 +148,41 @@ fn rmse_parsing_and_exact_zero_policy_reject_nonzero_and_malformed_values() {
 }
 
 #[test]
-fn an_exit_leak_fails_every_pair_of_its_launch_only() {
+fn clean_bevy_pair_passes_and_omits_retired_godot_fields() {
     let digest = sha256(b"shot");
-    let clean = |group: &str| PairCaptureReport {
+    let rgb_digest = sha256(b"rgb");
+    let clean = BevyPairCaptureReport {
         oracle_error: None,
-        captured: Some(CapturedPair {
-            godot_exit: 0,
+        captured: Some(BevyCapturedPair {
+            host_exit: 0,
             seconds: 1.5,
-            capture_group: group.to_owned(),
-            capture_sha256: Some(digest.clone()),
+            capture_group: "title".to_owned(),
+            capture_sha256: Some(digest),
+            rgb_sha256: Some(rgb_digest),
             rmse: Some("0.000000".to_owned()),
             compare: Some("godot=1x1 rmse=0.000000".to_owned()),
-            exit_leaks: Vec::new(),
-        }),
-    };
-    let leaked = |group: &str| PairCaptureReport {
-        oracle_error: None,
-        captured: Some(CapturedPair {
-            godot_exit: 0,
-            seconds: 1.5,
-            capture_group: group.to_owned(),
-            capture_sha256: Some(digest.clone()),
-            rmse: Some("0.000000".to_owned()),
-            compare: Some("godot=1x1 rmse=0.000000".to_owned()),
-            exit_leaks: vec!["ObjectDB instances leaked at exit".to_owned()],
+            host_error: None,
         }),
     };
 
-    for name in ["retained-window-press", "retained-portrait-press"] {
-        let verdict = evaluate_pair(pair_named(name), &leaked("retained-window-press")).unwrap();
-        assert!(!verdict.pass, "{name}");
-        assert!(
-            verdict
-                .error
-                .as_deref()
-                .is_some_and(|e| e.contains("Godot reported at exit: ObjectDB")),
-            "{name}: {:?}",
-            verdict.error
-        );
-    }
-    let title = evaluate_pair(pair_named("title"), &clean("title")).unwrap();
+    let title = evaluate_bevy_pair(pair_named("title"), &clean).unwrap();
     assert!(title.pass);
     assert!(title.error.is_none());
-    assert_eq!(title.to_json()["pass"], true);
+    let json = title.to_json();
+    assert_eq!(json["pass"], true);
+    assert!(json.get("godot_exit").is_none());
+    assert!(json.get("exit_leaks").is_none());
 }
 
 #[test]
 fn missing_capture_interruption_nonzero_rmse_and_oracle_errors_fail_closed() {
     let title = pair_named("title");
     let digest = sha256(b"shot");
+    let rgb_digest = sha256(b"rgb");
 
-    let interrupted = evaluate_pair(
+    let interrupted = evaluate_bevy_pair(
         title,
-        &PairCaptureReport {
+        &BevyPairCaptureReport {
             oracle_error: None,
             captured: None,
         },
@@ -214,18 +196,19 @@ fn missing_capture_interruption_nonzero_rmse_and_oracle_errors_fail_closed() {
             .is_some_and(|e| e.contains("interrupted"))
     );
 
-    let missing_png = evaluate_pair(
+    let missing_png = evaluate_bevy_pair(
         title,
-        &PairCaptureReport {
+        &BevyPairCaptureReport {
             oracle_error: None,
-            captured: Some(CapturedPair {
-                godot_exit: 124,
+            captured: Some(BevyCapturedPair {
+                host_exit: 124,
                 seconds: 10.0,
                 capture_group: "title".to_owned(),
                 capture_sha256: None,
+                rgb_sha256: None,
                 rmse: None,
                 compare: None,
-                exit_leaks: Vec::new(),
+                host_error: None,
             }),
         },
     )
@@ -233,21 +216,22 @@ fn missing_capture_interruption_nonzero_rmse_and_oracle_errors_fail_closed() {
     assert!(!missing_png.pass);
     assert_eq!(
         missing_png.error.as_deref(),
-        Some("no capture (godot exit 124)")
+        Some("no capture (bevy exit 124)")
     );
 
-    let nonzero = evaluate_pair(
+    let nonzero = evaluate_bevy_pair(
         title,
-        &PairCaptureReport {
+        &BevyPairCaptureReport {
             oracle_error: None,
-            captured: Some(CapturedPair {
-                godot_exit: 0,
+            captured: Some(BevyCapturedPair {
+                host_exit: 0,
                 seconds: 2.0,
                 capture_group: "title".to_owned(),
                 capture_sha256: Some(digest),
+                rgb_sha256: Some(rgb_digest.clone()),
                 rmse: Some("0.000001".to_owned()),
                 compare: Some("godot=1x1 rmse=0.000001".to_owned()),
-                exit_leaks: Vec::new(),
+                host_error: None,
             }),
         },
     )
@@ -255,9 +239,9 @@ fn missing_capture_interruption_nonzero_rmse_and_oracle_errors_fail_closed() {
     assert!(!nonzero.pass);
     assert!(nonzero.error.is_none());
 
-    let oracle_failed = evaluate_pair(
+    let oracle_failed = evaluate_bevy_pair(
         title,
-        &PairCaptureReport {
+        &BevyPairCaptureReport {
             oracle_error: Some("missing oracle frame".to_owned()),
             captured: None,
         },
@@ -267,18 +251,19 @@ fn missing_capture_interruption_nonzero_rmse_and_oracle_errors_fail_closed() {
     assert_eq!(oracle_failed.error.as_deref(), Some("missing oracle frame"));
 
     // Invalid capture_sha256 or non-finite seconds are rejected as protocol errors.
-    let bad_digest = evaluate_pair(
+    let bad_digest = evaluate_bevy_pair(
         title,
-        &PairCaptureReport {
+        &BevyPairCaptureReport {
             oracle_error: None,
-            captured: Some(CapturedPair {
-                godot_exit: 0,
+            captured: Some(BevyCapturedPair {
+                host_exit: 0,
                 seconds: 1.0,
                 capture_group: "title".to_owned(),
                 capture_sha256: Some("not-a-sha".to_owned()),
+                rgb_sha256: Some(rgb_digest),
                 rmse: Some("0.000000".to_owned()),
                 compare: None,
-                exit_leaks: Vec::new(),
+                host_error: None,
             }),
         },
     );
@@ -307,21 +292,22 @@ fn verdict_rejects_ambiguous_or_malformed_metrics() {
 #[test]
 fn verdict_requires_a_successful_launch_even_if_a_png_survived() {
     for code in [0, 9, 124, 137] {
-        let captured = CapturedPair {
-            godot_exit: code,
+        let captured = BevyCapturedPair {
+            host_exit: code,
             seconds: 1.0,
             capture_group: "retained-window-press".into(),
             capture_sha256: Some(sha256(b"shot")),
+            rgb_sha256: Some(sha256(b"rgb")),
             rmse: Some("0.000000".into()),
             compare: Some("rmse=0.000000".into()),
-            exit_leaks: Vec::new(),
+            host_error: None,
         };
-        let report = PairCaptureReport {
+        let report = BevyPairCaptureReport {
             oracle_error: None,
             captured: Some(captured),
         };
-        let verdict = evaluate_pair(pair_named("retained-window-press"), &report).unwrap();
-        assert_eq!(verdict.godot_exit, Some(code));
+        let verdict = evaluate_bevy_pair(pair_named("retained-window-press"), &report).unwrap();
+        assert_eq!(verdict.host_exit, Some(code));
         assert_eq!(verdict.pass, code == 0, "{verdict:?}");
         assert_eq!(verdict.error.is_some(), code != 0, "{verdict:?}");
     }

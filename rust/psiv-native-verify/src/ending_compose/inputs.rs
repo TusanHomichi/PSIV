@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 
 use super::{CREDITS, Ending, HEIGHT, OracleFrame, PRESENTATION_FILE, Plan, Region, STAFF, WIDTH};
-use crate::exchange;
 
 pub(super) const STAFF_ORACLE_ENV: &str = "PSIV_ENDING_STAFF_ORACLE_DIR";
 pub(super) const CREDITS_ORACLE_ENV: &str = "PSIV_ENDING_CREDITS_ORACLE_DIR";
@@ -93,12 +92,12 @@ fn validate_oracle_dir(prefix: &str, directory: &Path) -> Result<(), String> {
     let utf8 = directory
         .to_str()
         .ok_or_else(|| format!("{prefix} oracle path is not UTF-8: {}", directory.display()))?;
-    exchange(&json!({
-        "operation": format!("{prefix}-oracle"),
-        "directory": utf8,
-    }))
-    .map(|_| ())
-    .map_err(|err| format!("{prefix} oracle identity failed at {utf8}: {err}"))
+    let check = match prefix {
+        "ending-staff" => STAFF.oracle_identity(directory),
+        "ending-credits" => CREDITS.oracle_identity(directory),
+        _ => Err(format!("unknown ending prefix: {prefix}")),
+    };
+    check.map_err(|err| format!("{prefix} oracle identity failed at {utf8}: {err}"))
 }
 
 pub(super) fn resolve_oracle_dir(
@@ -128,7 +127,7 @@ pub(super) fn resolve_oracle_dir(
 }
 
 fn check_plan<P: OracleFrame>(ending: &Ending<'static, P>, count: usize) {
-    let raw = exchange(&json!({"operation": format!("ending-{}-plan", ending.kind)})).unwrap();
+    let raw = ending.plan();
     let rows = raw["pairs"].as_array().unwrap();
     assert_eq!(rows.len(), count);
     assert_eq!(rows.len(), ending.pairs.len());

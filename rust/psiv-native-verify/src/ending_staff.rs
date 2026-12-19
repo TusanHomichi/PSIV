@@ -1,5 +1,5 @@
-//! Ending staff observation and comparison contracts. The launcher only runs
-//! the oracle, Godot and psiv-compare; this module owns their acceptance.
+//! Ending staff observation and comparison contracts. The verifier runs
+//! the oracle, Bevy live-planes host, and `psiv-compare`.
 
 use psiv_data::ending::{STAFF_PHASES, StaffState};
 use serde_json::Value;
@@ -71,7 +71,6 @@ pub(crate) const STAFF: Ending<'static, Pair> = Ending {
     kind: "staff",
     count: "six",
     output_env: "PSIV_STAFF_OUTPUT",
-    quit_after: 45_200,
     driver: "psiv-bevy-capture",
     tape: TAPE,
     patches: ENDING_PATCHES,

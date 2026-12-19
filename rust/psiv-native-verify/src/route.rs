@@ -10,9 +10,8 @@ pub mod orchestrate;
 pub mod runner;
 
 pub use chapters::{
-    ChapterReceipt, ChapterRecord, ContinueProbeResult, ContinueSummary, LoadedRun,
-    RECEIPT_VERSION, ReachedChapterDetail, RouteError, RouteSummary, chapter_receipts,
-    checkpoint_list, fnv1a64, load_chapters, summary_table,
+    ChapterReceipt, ChapterRecord, LoadedRun, RECEIPT_VERSION, ReachedChapterDetail, RouteError,
+    chapter_receipts, checkpoint_list, fnv1a64, load_chapters, summary_table,
 };
 pub use cli::{DEFAULT_ROUTE_TIMEOUT_SECS, ROUTE_USAGE, RouteAction, RouteArgs, parse_route_args};
 pub use orchestrate::run_route;

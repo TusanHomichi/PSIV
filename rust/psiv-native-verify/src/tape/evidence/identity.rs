@@ -22,54 +22,6 @@ pub struct FileIdentity {
     pub ctime_ns: i64,
 }
 
-/// Standard four-file code set pinned before and after a native tape replay.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CodePaths {
-    pub extension: PathBuf,
-    pub driver: PathBuf,
-    pub verifier: PathBuf,
-    pub godot: PathBuf,
-}
-
-impl CodePaths {
-    /// Fingerprint all four standard code files in deterministic order.
-    pub fn collect(&self) -> Result<CodeIdentity, EvidenceError> {
-        Ok(CodeIdentity {
-            extension: file_identity(&self.extension)?,
-            driver: file_identity(&self.driver)?,
-            verifier: file_identity(&self.verifier)?,
-            godot: file_identity(&self.godot)?,
-        })
-    }
-
-    /// Collect as a sorted map suitable for `code_identity_before`/`after`.
-    pub fn collect_map(&self) -> Result<BTreeMap<String, FileIdentity>, EvidenceError> {
-        Ok(self.collect()?.into_map())
-    }
-}
-
-/// Typed identities for the standard four code files of a native tape replay.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CodeIdentity {
-    pub extension: FileIdentity,
-    pub driver: FileIdentity,
-    pub verifier: FileIdentity,
-    pub godot: FileIdentity,
-}
-
-impl CodeIdentity {
-    /// Project to the sorted key map stored in `TapeReceipt`.
-    #[must_use]
-    pub fn into_map(self) -> BTreeMap<String, FileIdentity> {
-        let mut map = BTreeMap::new();
-        map.insert("extension".to_owned(), self.extension);
-        map.insert("driver".to_owned(), self.driver);
-        map.insert("verifier".to_owned(), self.verifier);
-        map.insert("godot".to_owned(), self.godot);
-        map
-    }
-}
-
 /// Complete deterministic fingerprint of a resolved runtime pack directory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PackFingerprint {

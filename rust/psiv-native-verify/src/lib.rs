@@ -6,7 +6,7 @@
 use std::path::Path;
 
 pub use kit_oracle::sha256;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 pub mod alarm;
 pub mod certification;
@@ -97,8 +97,6 @@ pub(crate) mod ending_shared {
         pub count: &'a str,
         /// Environment variable naming the output directory for the native driver.
         pub output_env: &'a str,
-        /// Tick Godot quits at, past the scene's last observation.
-        pub quit_after: u64,
         /// Repository-relative path to the SceneTree driver under `tools/native/`.
         pub driver: &'a str,
         pub tape: &'a str,
@@ -210,10 +208,6 @@ pub(crate) mod ending_shared {
             Ok(())
         }
 
-        pub fn validate_observations(&self, captures: &Value) -> Result<()> {
-            self.check_viewport(captures, [1280, 800])
-        }
-
         pub(crate) fn check_viewport(
             &self,
             captures: &Value,
@@ -249,31 +243,7 @@ pub(crate) mod ending_shared {
             Ok(())
         }
 
-        pub fn observations(&self, directory: &Path) -> Result<Value> {
-            self.read_observations(directory, Scan::Complete)
-        }
-
-        pub(crate) fn read_observations(&self, directory: &Path, scan: Scan<'_>) -> Result<Value> {
-            let path = directory.join("captures.json");
-            let bytes = scan
-                .read_regular_input(&path)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
-            let captures = scan.json(&bytes).map_err(|error| error.to_string())?;
-            self.validate_observations(&captures)?;
-            Ok(captures)
-        }
-
-        pub fn validate_comparisons(
-            &self,
-            comparisons: &Value,
-            negative: &Value,
-            leaks: &Value,
-        ) -> Result<()> {
-            require(array(leaks)?.is_empty(), "Godot reported exit leaks")?;
-            self.check_pixels(comparisons, negative)
-        }
-
-        fn check_pixels(&self, comparisons: &Value, negative: &Value) -> Result<()> {
+        pub(crate) fn check_pixels(&self, comparisons: &Value, negative: &Value) -> Result<()> {
             let kind = self.kind;
             let rows = array(comparisons)?;
             require(
@@ -330,27 +300,7 @@ pub(crate) mod ending_shared {
             Ok(Value::Object(inputs))
         }
 
-        /// All acceptance policy and file identities are decided here. Errors
-        /// exit nonzero through the JSON bridge; Python never interprets a
-        /// verdict.
-        pub fn verify(&self, request: &Value) -> Result<Value> {
-            self.verify_godot(request, Scan::Complete)
-        }
-
-        pub(crate) fn verify_godot(&self, request: &Value, scan: Scan<'_>) -> Result<Value> {
-            let captures = self.read_observations(directory(request)?, scan)?;
-            self.validate_comparisons(
-                &request["comparisons"],
-                &request["negative_control"],
-                &request["exit_leaks"],
-            )?;
-            let mut verdict = self.assemble(request, &captures, scan)?;
-            verdict["run_root"] = request["metadata"]["run_root"].clone();
-            Ok(verdict)
-        }
-
         /// Only the supervised Bevy path supplies checked live-plane evidence.
-        /// The JSON bridge always applies the Godot viewport and exit checks.
         pub(crate) fn verify_bevy(
             &self,
             request: &Value,
@@ -403,21 +353,6 @@ pub(crate) mod ending_shared {
             verdict.insert("elapsed_s".into(), request["metadata"]["elapsed_s"].clone());
             Ok(Value::Object(verdict))
         }
-
-        /// The bridge's `ending-<kind>[-plan|-oracle|-observations]`
-        /// operations, by the part after `ending-<kind>`.
-        pub fn exchange(&self, operation: &str, request: &Value) -> Result<Value> {
-            match operation {
-                "-plan" => Ok(self.plan()),
-                "-oracle" => {
-                    self.oracle_identity(directory(request)?)?;
-                    Ok(json!({"pass":true}))
-                }
-                "-observations" => self.observations(directory(request)?),
-                "" => self.verify(request),
-                _ => Err("unknown native verification operation".into()),
-            }
-        }
     }
 
     #[cfg(test)]
@@ -446,27 +381,27 @@ pub(crate) mod ending_shared {
             mut_index: usize,
             bad_values: &[(&str, Value)],
         ) {
-            assert!(ending.validate_observations(&valid()).is_ok());
+            assert!(ending.check_viewport(&valid(), [320, 224]).is_ok());
             for field in required_fields {
                 let mut bad = valid();
                 bad[mut_index].as_object_mut().unwrap().remove(*field);
                 assert!(
-                    ending.validate_observations(&bad).is_err(),
+                    ending.check_viewport(&bad, [320, 224]).is_err(),
                     "missing {field}"
                 );
             }
             let first = valid()[0].clone();
             for bad in [Value::Null, json!([]), json!([first])] {
-                assert!(ending.validate_observations(&bad).is_err());
+                assert!(ending.check_viewport(&bad, [320, 224]).is_err());
             }
             let mut reordered = valid();
             reordered.as_array_mut().unwrap().swap(swap.0, swap.1);
-            assert!(ending.validate_observations(&reordered).is_err());
+            assert!(ending.check_viewport(&reordered, [320, 224]).is_err());
             for (field, wrong) in bad_values {
                 let mut bad = valid();
                 bad[mut_index][*field] = wrong.clone();
                 assert!(
-                    ending.validate_observations(&bad).is_err(),
+                    ending.check_viewport(&bad, [320, 224]).is_err(),
                     "{field}: {bad}"
                 );
             }
@@ -478,11 +413,7 @@ pub(crate) mod ending_shared {
             rmse_index: usize,
         ) {
             let valid = ok_comparisons(ending);
-            assert!(
-                ending
-                    .validate_comparisons(&valid, negative, &json!([]))
-                    .is_ok()
-            );
+            assert!(ending.check_pixels(&valid, negative).is_ok());
             for metric in [
                 Value::Null,
                 json!(0),
@@ -492,31 +423,15 @@ pub(crate) mod ending_shared {
             ] {
                 let mut bad = valid.clone();
                 bad[rmse_index]["rmse"] = metric;
-                assert!(
-                    ending
-                        .validate_comparisons(&bad, negative, &json!([]))
-                        .is_err()
-                );
+                assert!(ending.check_pixels(&bad, negative).is_err());
             }
             let mut reordered = valid.clone();
             reordered.as_array_mut().unwrap().swap(1, 2);
-            assert!(
-                ending
-                    .validate_comparisons(&reordered, negative, &json!([]))
-                    .is_err()
-            );
-            assert!(
-                ending
-                    .validate_comparisons(&json!([]), negative, &json!([]))
-                    .is_err()
-            );
+            assert!(ending.check_pixels(&reordered, negative).is_err());
+            assert!(ending.check_pixels(&json!([]), negative).is_err());
             let mut missing_report = valid;
             missing_report[0]["comparison"] = json!("");
-            assert!(
-                ending
-                    .validate_comparisons(&missing_report, negative, &json!([]))
-                    .is_err()
-            );
+            assert!(ending.check_pixels(&missing_report, negative).is_err());
         }
 
         pub(crate) fn assert_negative_control_contract<P: Frame>(ending: &Ending<'_, P>) {
@@ -531,49 +446,24 @@ pub(crate) mod ending_shared {
                 json!("not a metric"),
             ] {
                 let bad = json!({"rmse": metric, "comparison": "report"});
-                assert!(
-                    ending
-                        .validate_comparisons(&valid, &bad, &json!([]))
-                        .is_err()
-                );
-            }
-            for leaks in [json!(["leak"]), Value::Null] {
-                assert!(
-                    ending
-                        .validate_comparisons(
-                            &valid,
-                            &json!({"rmse": "1.0", "comparison": "r"}),
-                            &leaks
-                        )
-                        .is_err()
-                );
+                assert!(ending.check_pixels(&valid, &bad).is_err());
             }
         }
 
-        pub(crate) fn assert_bridge_contract(
+        pub(crate) fn assert_plan_and_retired_bridge_contract<P: Frame>(
+            ending: &Ending<'_, P>,
             prefix: &str,
             pairs: usize,
             region: Value,
             tape: &str,
-            scratch: &str,
-            valid_captures: &Value,
-            bad_payloads: &[&str],
         ) {
-            let plan = crate::exchange(&json!({"operation": format!("{prefix}-plan")})).unwrap();
+            let plan = ending.plan();
             assert_eq!(plan["pairs"].as_array().unwrap().len(), pairs);
             assert_eq!(plan["region"], region);
             assert_eq!(plan["tape"], tape);
-            let directory = psiv_testkit::scratch_dir(scratch);
-            let file = directory.join("captures.json");
-            std::fs::write(&file, valid_captures.to_string()).unwrap();
-            let request = json!({
-                "operation": format!("{prefix}-observations"),
-                "directory": directory.path()
-            });
-            assert_eq!(&crate::exchange(&request).unwrap(), valid_captures);
-            for bad in bad_payloads {
-                std::fs::write(&file, bad).unwrap();
-                assert!(crate::exchange(&request).is_err());
+            for suffix in ["-plan", "-oracle", "-observations", ""] {
+                let request = json!({"operation": format!("{prefix}{suffix}")});
+                assert!(crate::exchange(&request).is_err(), "{prefix}{suffix}");
             }
         }
     }
@@ -585,16 +475,14 @@ pub(crate) type Result<T> = std::result::Result<T, String>;
 #[derive(Clone, Copy, Default)]
 pub enum PresentationBackend {
     #[default]
-    Godot,
     Bevy,
 }
 
 impl PresentationBackend {
     pub fn parse(value: &str) -> Result<Self> {
         match value {
-            "godot" => Ok(Self::Godot),
             "bevy" => Ok(Self::Bevy),
-            _ => Err("--backend expects godot or bevy".into()),
+            _ => Err("--backend expects bevy".into()),
         }
     }
 }
@@ -732,20 +620,8 @@ pub fn receipt(wanted: &Value, report: &Value, directory: &Path) -> Result<()> {
 pub fn exchange(request: &Value) -> Result<Value> {
     match request["operation"].as_str() {
         Some("requests") => requests(&request["manifest"], request["tape_sha256"].as_str()),
-        Some("receipt") => {
-            receipt(
-                &request["requests"],
-                &request["report"],
-                Path::new(request["directory"].as_str().ok_or("missing directory")?),
-            )?;
-            Ok(json!({"pass":true}))
-        }
         Some(operation) => {
-            if let Some(rest) = operation.strip_prefix("ending-staff") {
-                ending_staff::STAFF.exchange(rest, request)
-            } else if let Some(rest) = operation.strip_prefix("ending-credits") {
-                ending_credits::CREDITS.exchange(rest, request)
-            } else if let Some(rest) = operation.strip_prefix("rss") {
+            if let Some(rest) = operation.strip_prefix("rss") {
                 native_rss::exchange(rest, request)
             } else if let Some(rest) = operation.strip_prefix("certification") {
                 certification::exchange(rest, request)

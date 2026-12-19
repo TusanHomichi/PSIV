@@ -7,21 +7,19 @@ use std::process::ExitCode;
 
 use psiv_native_verify::PresentationBackend;
 use psiv_native_verify::certification::{HandoffMode, PDEATHSIG_SUBCOMMAND};
-use psiv_native_verify::order::OrderPaths;
 use serde_json::{Value, json};
 
 const USAGE: &str = "\
 usage: psiv-native-verify
-       psiv-native-verify alarm [--backend godot|bevy] <DIRECTORY>
+       psiv-native-verify alarm [--backend bevy] <DIRECTORY>
        psiv-native-verify certify [OPTIONS]
        psiv-native-verify ending <staff|credits> [OPTIONS]
        psiv-native-verify flash-attack [OPTIONS]
        psiv-native-verify order --source <FILE> --prepare <NEW_DIR>
-       psiv-native-verify order [--backend godot|bevy] --source <FILE> --replay <DIR> --oracle-ram <FILE> --oracle-frames <DIR> --out <NEW_FILE>
-       psiv-native-verify order [--backend godot] --source <FILE> --ordered <FILE> --route <FILE> --oracle-ram <FILE> --oracle-frames <DIR> --out <FILE>
+       psiv-native-verify order [--backend bevy] --source <FILE> --replay <DIR> --oracle-ram <FILE> --oracle-frames <DIR> --out <NEW_FILE>
        psiv-native-verify route [OPTIONS]
        psiv-native-verify tape [OPTIONS]
-       psiv-native-verify zema [--backend godot|bevy] <DIRECTORY> --pack <DIR>";
+       psiv-native-verify zema [--backend bevy] <DIRECTORY> --pack <DIR>";
 
 fn read_stdin() -> Result<String, String> {
     let mut text = String::new();
@@ -127,10 +125,8 @@ fn run_alarm(args: &[String]) -> ExitCode {
     let Some(directory) = opts.directory else {
         return usage_error(Some("alarm expects <DIRECTORY>"));
     };
-    let result = match opts.backend.unwrap_or_default() {
-        PresentationBackend::Godot => psiv_native_verify::alarm::run_directory(directory),
-        PresentationBackend::Bevy => psiv_native_verify::alarm::run_bevy_directory(directory),
-    };
+    let PresentationBackend::Bevy = opts.backend.unwrap_or_default();
+    let result = psiv_native_verify::alarm::run_bevy_directory(directory);
     match result {
         Ok((verdict, output)) => {
             let status = if verdict.complete { "PASS" } else { "FAIL" };
@@ -160,10 +156,8 @@ fn run_zema(args: &[String]) -> ExitCode {
     let (Some(directory), Some(pack)) = (opts.directory, opts.pack) else {
         return usage_error(Some("zema requires <DIRECTORY> and --pack <DIR>"));
     };
-    let result = match opts.backend.unwrap_or_default() {
-        PresentationBackend::Godot => psiv_native_verify::zema::run_directory(directory, pack),
-        PresentationBackend::Bevy => psiv_native_verify::zema::run_bevy_directory(directory, pack),
-    };
+    let PresentationBackend::Bevy = opts.backend.unwrap_or_default();
+    let result = psiv_native_verify::zema::run_bevy_directory(directory, pack);
     match result {
         Ok((report, output)) => {
             let status = if report.passed() { "PASS" } else { "FAIL" };
@@ -193,8 +187,6 @@ fn run_order(args: &[String]) -> ExitCode {
     let mut prepare = None;
     let mut replay = None;
     let mut backend = None;
-    let mut ordered = None;
-    let mut route = None;
     let mut oracle_ram = None;
     let mut oracle_frames = None;
     let mut out = None;
@@ -219,10 +211,8 @@ fn run_order(args: &[String]) -> ExitCode {
         }
         let slot = match flag {
             "--source" => &mut source,
-            "--ordered" => &mut ordered,
             "--prepare" => &mut prepare,
             "--replay" => &mut replay,
-            "--route" => &mut route,
             "--oracle-ram" => &mut oracle_ram,
             "--oracle-frames" => &mut oracle_frames,
             "--out" => &mut out,
@@ -236,7 +226,7 @@ fn run_order(args: &[String]) -> ExitCode {
         return usage_error(Some("order requires --source"));
     };
     if let Some(dir) = prepare {
-        if [ordered, route, oracle_ram, oracle_frames, replay, out]
+        if [oracle_ram, oracle_frames, replay, out]
             .iter()
             .any(Option::is_some)
             || backend.is_some()
@@ -259,34 +249,17 @@ fn run_order(args: &[String]) -> ExitCode {
             "order requires --oracle-ram, --oracle-frames and --out",
         ));
     };
-    let result = match (backend.unwrap_or_default(), ordered, route, replay) {
-        (PresentationBackend::Godot, Some(ordered), Some(route), None) => {
-            let paths = OrderPaths {
-                source,
-                ordered,
-                route,
-                oracle_ram,
-                oracle_frames,
-            };
-            psiv_native_verify::order::run(&paths, &out)
-        }
-        (backend, None, None, Some(replay)) => psiv_native_verify::order::run_replay(
-            backend,
-            &source,
-            &replay,
-            &oracle_ram,
-            &oracle_frames,
-            &out,
-        ),
-        (PresentationBackend::Godot, ..) => {
-            return usage_error(Some(
-                "Godot order takes either --replay or both --ordered and --route",
-            ));
-        }
-        (PresentationBackend::Bevy, ..) => {
-            return usage_error(Some("Bevy order takes --replay with the verified save"));
-        }
+    let Some(replay) = replay else {
+        return usage_error(Some("Bevy order takes --replay with the verified save"));
     };
+    let result = psiv_native_verify::order::run_replay(
+        backend.unwrap_or_default(),
+        &source,
+        &replay,
+        &oracle_ram,
+        &oracle_frames,
+        &out,
+    );
     match result {
         Ok(verdict) => match serde_json::to_string(&verdict) {
             Ok(line) => {

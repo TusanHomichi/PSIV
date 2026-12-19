@@ -1,6 +1,6 @@
 //! Ending credits observation and comparison contracts (`#641`, `#642`, `#635`).
-//! The launcher only runs the oracle, Godot and `psiv-compare`; this module
-//! owns oracle identities, observation ordering/state and acceptance.
+//! The verifier owns oracle identities, observation ordering/state, and
+//! acceptance for the Bevy live-planes host.
 
 use psiv_data::ending::{CREDITS_PHASES, CreditsState};
 use serde_json::Value;
@@ -90,7 +90,6 @@ pub(crate) const CREDITS: Ending<'static, Pair> = Ending {
     kind: "credits",
     count: "eight",
     output_env: "PSIV_CREDITS_OUTPUT",
-    quit_after: 62_200,
     driver: "psiv-bevy-capture",
     tape: TAPE,
     patches: ENDING_PATCHES,

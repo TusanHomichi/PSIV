@@ -2,8 +2,8 @@ use serde_json::json;
 
 use super::*;
 use crate::ending_shared::test_contract::{
-    assert_bridge_contract, assert_comparisons_contract, assert_negative_control_contract,
-    assert_observations_contract,
+    assert_comparisons_contract, assert_negative_control_contract, assert_observations_contract,
+    assert_plan_and_retired_bridge_contract,
 };
 
 fn captures() -> Value {
@@ -24,7 +24,7 @@ fn captures() -> Value {
                 "word30": pair.phase.state.word30 as f64,
                 "word47": pair.phase.state.word47 as f64,
                 "word50": pair.phase.state.word50 as f64,
-                "viewport": [1280, 800]
+                "viewport": [320, 224]
             }))
             .collect::<Vec<_>>()
     )
@@ -62,26 +62,24 @@ fn all_eight_phases_require_ordered_ticks_state_cram_and_viewport() {
             ("column_scroll", json!(false)),
             ("fg_y", json!(0)),
             ("word50", json!(0)),
-            ("viewport", json!([320, 224])),
+            ("viewport", json!([1280, 800])),
         ],
     );
 }
 
 #[test]
-fn missing_reordered_or_nonzero_comparisons_and_leaks_never_pass() {
+fn missing_reordered_or_nonzero_comparisons_never_pass() {
     assert_comparisons_contract(&CREDITS, &negative(), 4);
     assert_negative_control_contract(&CREDITS);
 }
 
 #[test]
-fn the_bridge_exposes_the_credits_plan_and_rejects_bad_observations() {
-    assert_bridge_contract(
+fn credits_plan_matches_contract_and_bridge_refuses_retired_operations() {
+    assert_plan_and_retired_bridge_contract(
+        &CREDITS,
         "ending-credits",
         8,
         json!([0, 0, 320, 224]),
         "oracle/tapes/48_ending_credits.tape",
-        "credits-rows",
-        &captures(),
-        &["[]"],
     );
 }

@@ -88,17 +88,5 @@ verify=rust/target/debug/psiv-native-verify
 The check rebuilds the tape and request list from the source save. It
 requires the recorded input, captures, SAVE acknowledgement, slot file and
 final snapshot to agree. On Unix the replay directory and the directories
-holding saves and observations must be private.
-
-For an existing Godot route receipt with its original captures and ordered
-save, use the historical input format.
-
-```sh
-rust/target/debug/psiv-native-verify order \
-  --source OUT/source.sram \
-  --ordered OUT/ordered.sram \
-  --route OUT/route.json \
-  --oracle-ram OUT/oracle_ram.bin \
-  --oracle-frames OUT/oracle-frames \
-  --out OUT/order-verdict.json
-```
+holding saves and observations must be private. (`--backend godot`,
+`--ordered`, and `--route` are refused.)

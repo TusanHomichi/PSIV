@@ -100,25 +100,6 @@ pub fn is_exact_zero_rmse(rmse: &str) -> bool {
     rmse == EXACT_ZERO_RMSE
 }
 
-/// Observed execution output for one captured pair within its launch group.
-#[derive(Debug, Clone, PartialEq)]
-pub struct CapturedPair {
-    pub godot_exit: i32,
-    pub seconds: f64,
-    pub capture_group: String,
-    pub capture_sha256: Option<String>,
-    pub rmse: Option<String>,
-    pub compare: Option<String>,
-    pub exit_leaks: Vec<String>,
-}
-
-/// Complete observation report handed to [`evaluate_pair`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct PairCaptureReport {
-    pub oracle_error: Option<String>,
-    pub captured: Option<CapturedPair>,
-}
-
 /// Observed execution output for one Bevy-captured pair within its launch group.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BevyCapturedPair {
@@ -148,7 +129,6 @@ pub struct PairVerdict {
     pub oracle_sha256: String,
     pub env: std::collections::BTreeMap<String, String>,
     pub region: Option<Region>,
-    pub godot_exit: Option<i32>,
     pub host_exit: Option<i32>,
     pub seconds: Option<f64>,
     pub capture_group: Option<String>,
@@ -156,7 +136,6 @@ pub struct PairVerdict {
     pub rgb_sha256: Option<String>,
     pub rmse: Option<String>,
     pub compare: Option<String>,
-    pub exit_leaks: Option<Vec<String>>,
     pub error: Option<String>,
     pub pass: bool,
 }
@@ -176,9 +155,6 @@ impl PairVerdict {
         object.insert("env".into(), json!(&self.env));
         if let Some(region) = self.region {
             object.insert("region".into(), region.to_json());
-        }
-        if let Some(code) = self.godot_exit {
-            object.insert("godot_exit".into(), Value::from(code));
         }
         if let Some(code) = self.host_exit {
             object.insert("host_exit".into(), Value::from(code));
@@ -203,12 +179,6 @@ impl PairVerdict {
         if let Some(compare) = &self.compare {
             object.insert("compare".into(), Value::String(compare.clone()));
         }
-        if let Some(leaks) = &self.exit_leaks {
-            object.insert(
-                "exit_leaks".into(),
-                Value::Array(leaks.iter().cloned().map(Value::String).collect()),
-            );
-        }
         object.insert(
             "error".into(),
             self.error
@@ -220,92 +190,13 @@ impl PairVerdict {
     }
 }
 
-/// Evaluate a pair's certification verdict.
+/// Evaluate a pair's certification verdict for a headless Bevy host launch.
 ///
 /// - Any oracle preparation error fails the pair.
 /// - A missing capture entry after preparation means interruption before capture finished.
-/// - A launch whose capture PNG was not written fails with `no capture (godot exit N)`.
-/// - Any exit leak reported for the pair's launch fails every pair of that launch.
-/// - An unsuccessful Godot launch fails even when a completed capture exists.
-/// - Only `error.is_none()` and `rmse == "0.000000"` with a valid capture digest passes.
-pub fn evaluate_pair(pair: &Pair<'_>, report: &PairCaptureReport) -> Result<PairVerdict, String> {
-    pair.validate()?;
-    let env = pair.env_map()?;
-    let mut verdict = PairVerdict {
-        pair: pair.name.to_owned(),
-        tick: pair.tick,
-        oracle: pair.oracle_frame.to_owned(),
-        oracle_sha256: pair.oracle_sha256.to_owned(),
-        env,
-        region: pair.region(),
-        godot_exit: None,
-        host_exit: None,
-        seconds: None,
-        capture_group: None,
-        capture_sha256: None,
-        rgb_sha256: None,
-        rmse: None,
-        compare: None,
-        exit_leaks: None,
-        error: report.oracle_error.clone(),
-        pass: false,
-    };
-
-    if verdict.error.is_none() {
-        match &report.captured {
-            None => {
-                verdict.error = Some("interrupted before its capture finished".to_owned());
-            }
-            Some(captured) => {
-                if !captured.seconds.is_finite() || captured.seconds < 0.0 {
-                    return Err(format!(
-                        "pair {} seconds must be finite and non-negative",
-                        pair.name
-                    ));
-                }
-                if captured.capture_group.is_empty() {
-                    return Err(format!(
-                        "pair {} capture_group must not be empty",
-                        pair.name
-                    ));
-                }
-                verdict.godot_exit = Some(captured.godot_exit);
-                verdict.seconds = Some(captured.seconds);
-                verdict.capture_group = Some(captured.capture_group.clone());
-                if let Some(digest) = &captured.capture_sha256 {
-                    validate_sha256_hex(digest)?;
-                    verdict.capture_sha256 = Some(digest.clone());
-                    verdict.rmse = captured.rmse.clone();
-                    verdict.compare = captured.compare.clone();
-                } else {
-                    verdict.error =
-                        Some(format!("no capture (godot exit {})", captured.godot_exit));
-                }
-                if verdict.error.is_none() && captured.godot_exit != 0 {
-                    verdict.error = Some(format!("Godot exited {}", captured.godot_exit));
-                }
-                verdict.exit_leaks = Some(captured.exit_leaks.clone());
-                if verdict.error.is_none() && !captured.exit_leaks.is_empty() {
-                    verdict.error = Some(format!(
-                        "Godot reported at exit: {}",
-                        captured.exit_leaks.join("; ")
-                    ));
-                }
-            }
-        }
-    }
-
-    verdict.pass = verdict.error.is_none()
-        && verdict.capture_sha256.is_some()
-        && verdict.rmse.as_deref().is_some_and(is_exact_zero_rmse);
-    Ok(verdict)
-}
-
-/// Evaluate a pair's certification verdict for a headless Bevy host launch.
-///
-/// Shares the exact same oracle-error, interruption, digest, and exact-zero
-/// RMSE acceptance policy as [`evaluate_pair`], and fails closed on any Bevy
-/// host exit error or receipt/artifact validation failure.
+/// - A launch whose capture PNG was not written fails with `no capture (bevy exit N)`.
+/// - Any Bevy host exit error or receipt/artifact validation failure fails closed.
+/// - Only `error.is_none()`, valid capture and RGB24 digests, and `rmse == "0.000000"` passes.
 pub fn evaluate_bevy_pair(
     pair: &Pair<'_>,
     report: &BevyPairCaptureReport,
@@ -319,7 +210,6 @@ pub fn evaluate_bevy_pair(
         oracle_sha256: pair.oracle_sha256.to_owned(),
         env,
         region: pair.region(),
-        godot_exit: None,
         host_exit: None,
         seconds: None,
         capture_group: None,
@@ -327,7 +217,6 @@ pub fn evaluate_bevy_pair(
         rgb_sha256: None,
         rmse: None,
         compare: None,
-        exit_leaks: None,
         error: report.oracle_error.clone(),
         pass: false,
     };

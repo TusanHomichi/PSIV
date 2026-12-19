@@ -11,8 +11,6 @@ mod checkpoints;
 mod directory;
 mod host_power;
 mod identity;
-pub(crate) mod presentations;
-mod proc_maps;
 mod reports;
 mod source;
 
@@ -30,18 +28,10 @@ pub use checkpoints::{
 pub(crate) use directory::Directory;
 pub use host_power::{HostPower, PowerSupply, host_power, host_power_at};
 pub use identity::{
-    CodeIdentity, CodePaths, FileIdentity, IdentitySnapshot, PackFingerprint,
-    collect_file_identities, file_identity, identities_stable, optional_sha256_file,
-    pack_fingerprint, pack_manifest_sha256, sha256_file,
+    FileIdentity, IdentitySnapshot, PackFingerprint, collect_file_identities, file_identity,
+    identities_stable, optional_sha256_file, pack_fingerprint, pack_manifest_sha256, sha256_file,
 };
-pub use proc_maps::{
-    MappedExtension, mapped_extension, mapped_extension_at, mapped_extension_in_process_tree,
-    mapped_extension_in_process_tree_at, mapped_library_matches_preflight,
-    parse_mapped_extension_from_maps,
-};
-pub use reports::{
-    TapeReceipt, ordinary_save_acknowledged, read_json_report, round_elapsed_s, write_receipt,
-};
+pub use reports::{ordinary_save_acknowledged, read_json_report, round_elapsed_s};
 pub(crate) use source::source_identity_for_run;
 pub use source::{
     DirtyStatusEntry, SourceEntryIdentity, SourceEntryKind, SourceIdentity, parse_porcelain_z,

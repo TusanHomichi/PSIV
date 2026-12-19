@@ -578,7 +578,6 @@ where
             let refused = CaseVerdict {
                 case: case.name.clone(),
                 formation: case.formation_hex(),
-                godot_exit: None,
                 host_exit: None,
                 seconds: 0.0,
                 flash_attacks: 0,
@@ -630,7 +629,6 @@ where
             let verdict = CaseVerdict {
                 case: case.name.clone(),
                 formation: case.formation_hex(),
-                godot_exit: None,
                 host_exit: Some(exec.exit_code()),
                 seconds: round_tenths(exec.elapsed),
                 flash_attacks: 0,
@@ -684,7 +682,6 @@ where
         let verdict = CaseVerdict {
             case: case.name.clone(),
             formation: case.formation_hex(),
-            godot_exit: None,
             host_exit: Some(exec.exit_code()),
             seconds: round_tenths(exec.elapsed),
             flash_attacks: flashes,

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::scan::Scan;
-use crate::tape::evidence::{CheckpointSpec, HostPower, ReplayInput};
+use crate::tape::evidence::{CheckpointSpec, ReplayInput};
 
 pub use psiv_runtime::tape::fnv1a64;
 
@@ -532,138 +532,6 @@ fn format_thousands(value: u64) -> String {
         out.push(ch);
     }
     out
-}
-
-/// Top-level route replay summary written to `<out>/summary.json`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RouteSummary {
-    pub version: u32,
-    pub pass: bool,
-    pub scope: String,
-    pub run_dir: String,
-    pub tape: String,
-    pub tape_sha256: Option<String>,
-    pub run_digest: Option<Value>,
-    pub frames: u64,
-    pub chapters_total: usize,
-    pub chapters_matched: usize,
-    pub wall_s: f64,
-    pub native_receipt: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    pub ordinary_save_acknowledged: Option<bool>,
-    pub camp_save_acks: Option<Value>,
-    pub final_pad_save_matches: Option<bool>,
-    pub extension_sha256: Option<String>,
-    pub pack_manifest_sha256: Option<String>,
-    pub identity_stable: Option<bool>,
-    pub mapped_library_matches_preflight: Option<bool>,
-    pub rss: Option<Value>,
-    pub host_power: Option<HostPower>,
-    pub source_head: Option<String>,
-    pub chapters: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub interrupted: Option<String>,
-}
-
-impl RouteSummary {
-    /// Encode as sorted-key pretty JSON with a trailing newline.
-    pub fn to_pretty_json_line(&self) -> Result<String, RouteError> {
-        to_sorted_pretty_json_line(self, "summary.json")
-    }
-}
-
-/// One chapter's outcome inside `<out>/continue-summary.json`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum ContinueProbeResult {
-    /// Preparing the probe or starting the tape replay failed.
-    StartError {
-        chapter: String,
-        pass: bool,
-        error: String,
-    },
-    /// A fresh Godot CONTINUE probe ran for this chapter save.
-    Probed {
-        chapter: String,
-        pass: bool,
-        wall_s: f64,
-        save_sha256: Option<String>,
-        snapshot_sha256: Option<String>,
-        library_sha256: Option<String>,
-        pack_sha256: Option<String>,
-        source_unchanged: bool,
-        receipt: String,
-    },
-}
-
-impl ContinueProbeResult {
-    #[must_use]
-    pub fn chapter(&self) -> &str {
-        match self {
-            Self::StartError { chapter, .. } | Self::Probed { chapter, .. } => chapter,
-        }
-    }
-
-    #[must_use]
-    pub fn is_error(&self) -> bool {
-        matches!(self, Self::StartError { .. })
-    }
-
-    #[must_use]
-    pub fn passed(&self) -> bool {
-        match self {
-            Self::StartError { pass, .. } | Self::Probed { pass, .. } => *pass,
-        }
-    }
-
-    #[must_use]
-    pub fn source_unchanged(&self) -> bool {
-        match self {
-            Self::StartError { .. } => false,
-            Self::Probed {
-                source_unchanged, ..
-            } => *source_unchanged,
-        }
-    }
-
-    #[must_use]
-    pub fn library_sha256(&self) -> Option<&str> {
-        match self {
-            Self::StartError { .. } => None,
-            Self::Probed { library_sha256, .. } => library_sha256.as_deref(),
-        }
-    }
-
-    #[must_use]
-    pub fn pack_sha256(&self) -> Option<&str> {
-        match self {
-            Self::StartError { .. } => None,
-            Self::Probed { pack_sha256, .. } => pack_sha256.as_deref(),
-        }
-    }
-}
-
-/// Top-level CONTINUE-probe summary written to `<out>/continue-summary.json`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ContinueSummary {
-    pub version: u32,
-    pub pass: bool,
-    pub chapters: Vec<ContinueProbeResult>,
-    pub library_sha256: String,
-    pub one_library: bool,
-    pub pack_sha256: Option<String>,
-    pub one_pack: bool,
-    pub run_root: Value,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub interrupted: Option<String>,
-}
-
-impl ContinueSummary {
-    /// Encode as sorted-key pretty JSON with a trailing newline.
-    pub fn to_pretty_json_line(&self) -> Result<String, RouteError> {
-        to_sorted_pretty_json_line(self, "continue-summary.json")
-    }
 }
 
 fn to_sorted_pretty_json_line<T: Serialize>(value: &T, label: &str) -> Result<String, RouteError> {

@@ -3,20 +3,20 @@ use serde_json::json;
 use super::*;
 use crate::ending_shared::pinned;
 use crate::ending_shared::test_contract::{
-    assert_bridge_contract, assert_comparisons_contract, assert_negative_control_contract,
-    assert_observations_contract,
+    assert_comparisons_contract, assert_negative_control_contract, assert_observations_contract,
+    assert_plan_and_retired_bridge_contract,
 };
 use crate::scan::Scan;
 use crate::sha256;
 
 fn captures() -> Value {
     json!([
-        {"label":"before","tick":1.0,"word47":3822.0,"visible":true,"viewport":[1280,800]},
-        {"label":"fall","tick":2.0,"word47":2184.0,"visible":true,"viewport":[1280,800]},
-        {"label":"dark","tick":3.0,"word47":546.0,"visible":true,"viewport":[1280,800]},
-        {"label":"rise","tick":4.0,"word47":2730.0,"visible":true,"viewport":[1280,800]},
-        {"label":"after","tick":5.0,"word47":3822.0,"visible":true,"viewport":[1280,800]},
-        {"label":"cleared","tick":6.0,"word47":3822.0,"visible":false,"viewport":[1280,800]}
+        {"label":"before","tick":1.0,"word47":3822.0,"visible":true,"viewport":[320,224]},
+        {"label":"fall","tick":2.0,"word47":2184.0,"visible":true,"viewport":[320,224]},
+        {"label":"dark","tick":3.0,"word47":546.0,"visible":true,"viewport":[320,224]},
+        {"label":"rise","tick":4.0,"word47":2730.0,"visible":true,"viewport":[320,224]},
+        {"label":"after","tick":5.0,"word47":3822.0,"visible":true,"viewport":[320,224]},
+        {"label":"cleared","tick":6.0,"word47":3822.0,"visible":false,"viewport":[320,224]}
     ])
 }
 
@@ -38,14 +38,14 @@ fn all_six_phases_require_ordered_ticks_palette_visibility_and_viewport() {
             ("tick", json!(-1)),
             ("word47", json!(0)),
             ("visible", json!(false)),
-            ("viewport", json!([320, 224])),
-            ("viewport", json!([1280, 800, 1])),
+            ("viewport", json!([1280, 800])),
+            ("viewport", json!([320, 224, 1])),
         ],
     );
     let mut bad = captures();
     bad[5]["visible"] = json!(true);
     assert!(
-        STAFF.validate_observations(&bad).is_err(),
+        STAFF.check_viewport(&bad, [320, 224]).is_err(),
         "clear must remove text"
     );
 }
@@ -77,14 +77,13 @@ fn oracle_identity_rejects_changed_or_missing_bytes() {
 }
 
 #[test]
-fn the_bridge_exposes_the_plan_and_rejects_invalid_observation_files() {
-    assert_bridge_contract(
+fn staff_plan_matches_contract_and_bridge_refuses_retired_operations() {
+    assert_plan_and_retired_bridge_contract(
+        &STAFF,
         "ending-staff",
         6,
         json!([24, 64, 256, 88]),
         "oracle/tapes/47_ending_staff.tape",
-        "staff-rows",
-        &captures(),
-        &["not JSON", "[]"],
     );
+    assert!(crate::exchange(&json!({"operation": "receipt"})).is_err());
 }

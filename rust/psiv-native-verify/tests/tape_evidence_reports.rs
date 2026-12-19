@@ -1,5 +1,5 @@
 //! Synthetic integration tests for native JSON report reading, chapter
-//! checkpoints, observation wrappers, and `TapeReceipt` projection/verdicts
+//! checkpoints, observation wrappers, and report helpers
 //! (`psiv_native_verify::tape::evidence`, `#887`).
 //!
 //! Python counterparts in `tests/test_verify_native_tape.py`
@@ -9,30 +9,16 @@
 //!   -> [`every_checkpoint_must_be_reached_and_match`]
 //! - `DriverCheckpoints::test_a_chapter_save_that_changes_during_the_replay_is_seen`
 //!   -> [`chapter_save_mutation_during_replay_is_detected`]
-//! - `NativeTapeReceiptRss::test_the_replay_runs_from_a_run_root_and_records_its_library`
-//!   (receipt/run-root evidence projection) -> [`receipt_projects_run_root_and_preserves_python_schema`]
-//! - `NativeTapeReceiptRss::test_a_flat_run_passes_and_a_failing_rss_verdict_fails_the_receipt`
-//!   (RSS verdict & probe save stability) -> [`flat_rss_verdict_passes_and_failing_rss_or_probe_mutation_fails_receipt`]
-//! - `NativeTapeReceiptRss::test_release_probe_failures_write_a_failed_receipt_and_report_without_crashing`
-//!   (failed release probe receipt projection) -> [`release_probe_failure_receipt_serializes_cleanly_as_fail`]
 
-#[cfg(unix)]
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use psiv_native_verify::sha256;
-#[cfg(unix)]
-use psiv_native_verify::tape::evidence::{
-    MappedExtension, TapeReceipt, collect_file_identities, host_power_at,
-    ordinary_save_acknowledged, pack_manifest_sha256, round_elapsed_s, sha256_file,
-    source_identity, write_receipt,
-};
 use psiv_native_verify::tape::evidence::{
     checkpoint_save_hashes, checkpoints_passed, load_checkpoints, load_observation_requests,
-    observations_passed, read_json_report,
+    observations_passed, ordinary_save_acknowledged, read_json_report, round_elapsed_s,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 fn write_checkpoints_fixture(root: &Path, frames: &[u64]) -> PathBuf {
     let mut entries = Vec::new();
@@ -234,449 +220,28 @@ fn observations_wrapper_delegates_to_psiv_native_verify_contract() {
     assert!(observations_passed(&[], None, &obs_dir));
 }
 
-#[cfg(unix)]
-#[expect(dead_code, reason = "shared checkout fixture")]
-#[path = "support/checkout.rs"]
-mod checkout_mod;
+#[test]
+fn ordinary_save_ack_and_elapsed_rounding_enforce_strict_types() {
+    assert!(!ordinary_save_acknowledged(None));
+    assert!(!ordinary_save_acknowledged(Some(
+        &json!({"camp_save_acks": [0, 0, 0]})
+    )));
+    assert!(!ordinary_save_acknowledged(Some(
+        &json!({"camp_save_acks": [true, 0, 0]})
+    )));
+    assert!(!ordinary_save_acknowledged(Some(
+        &json!({"camp_save_acks": [1.0, 0, 0]})
+    )));
+    assert!(!ordinary_save_acknowledged(Some(
+        &json!({"camp_save_acks": [1, 0]})
+    )));
+    assert!(ordinary_save_acknowledged(Some(
+        &json!({"camp_save_acks": [3, 0, 0]})
+    )));
 
-// These receipt tests take a real POSIX code and Git input snapshot.
-#[cfg(unix)]
-mod posix {
-    use super::*;
-    use checkout_mod::Checkout;
-
-    fn build_passing_receipt(checkout: &Checkout) -> (TapeReceipt, PathBuf) {
-        checkout.git(&["add", "bevy/Cargo.toml", "rust/Cargo.toml"]);
-        checkout.git(&[
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.invalid",
-            "commit",
-            "-qm",
-            "base",
-        ]);
-
-        let ext_lib = checkout.dir.join("host_lib.so");
-        let driver = checkout.dir.join("tape_driver.bin");
-        let verifier = checkout.dir.join("psiv-native-verify");
-        let godot = checkout.dir.join("godot-bin");
-        let tape = checkout.dir.join("run.tape");
-        let snapshot = checkout.dir.join("slot_1.snapshot.sram");
-        fs::write(&ext_lib, b"library v1").expect("write library");
-        fs::write(&driver, b"# driver\n").expect("write driver");
-        fs::write(&verifier, b"verifier").expect("write verifier");
-        fs::write(&godot, b"godot").expect("write godot");
-        fs::write(&tape, b"tape bytes").expect("write tape");
-        fs::write(&snapshot, b"slot bytes").expect("write snapshot");
-
-        let code = collect_file_identities([
-            ("extension", ext_lib.as_path()),
-            ("driver", driver.as_path()),
-            ("verifier", verifier.as_path()),
-            ("godot", godot.as_path()),
-        ])
-        .expect("code identities");
-        let git = source_identity(&checkout.source).expect("source identity");
-        let pack = checkout.packs.join("v1");
-        let pack_sha = pack_manifest_sha256(&pack).expect("pack manifest sha256");
-        let tape_sha = sha256_file(&tape).expect("tape sha256");
-        let snapshot_sha = sha256_file(&snapshot).expect("snapshot sha256");
-
-        let ext = &code["extension"];
-        let mapped = MappedExtension {
-            pid: 4321,
-            path: ext.path.clone(),
-            device_in_proc_maps: "08:01".to_owned(),
-            inode: ext.inode,
-            segment: "7f000000-7f001000".to_owned(),
-            observed_at_utc: "2026-12-14T00:00:00.000000+00:00".to_owned(),
-        };
-        let mut env = BTreeMap::new();
-        env.insert(
-            "PSIV_RUNTIME_PACK".to_owned(),
-            pack.to_string_lossy().into_owned(),
-        );
-        let run_root = json!({
-            "library": fs::canonicalize(&ext_lib).unwrap().to_string_lossy(),
-            "library_sha256": sha256(b"library v1"),
-            "pack": pack.to_string_lossy(),
-            "pack_sha256": pack_sha,
-        });
-
-        let receipt = TapeReceipt {
-            command: vec![godot.to_string_lossy().into_owned()],
-            exit_code: 0,
-            elapsed_s: round_elapsed_s(1.2345).expect("elapsed_s"),
-            started_at_utc: "2026-12-14T00:00:00.000000+00:00".to_owned(),
-            ended_at_utc: "2026-12-14T00:00:01.234500+00:00".to_owned(),
-            code_identity_before: code.clone(),
-            code_identity_after: code,
-            source_identity_before: git.clone(),
-            source_identity_after: Some(git),
-            identity_stable: true,
-            mapped_extension: Some(mapped),
-            mapped_library_matches_preflight: true,
-            pack_manifest_sha256_before: pack_sha.clone(),
-            launch_pack_unverified: false,
-            tape_sha256_before: tape_sha.clone(),
-            effective_psiv_env: env,
-            removed_inherited_psiv_keys: vec!["PSIV_OLD".to_owned()],
-            run_root,
-            tape: tape.to_string_lossy().into_owned(),
-            tape_sha256: Some(tape_sha),
-            source_save: None,
-            source_sha256_before: None,
-            source_sha256_after: None,
-            live_slot_sha256: None,
-            expected_save: None,
-            expected_sha256: None,
-            expected_written_save: None,
-            expected_written_sha256: None,
-            ordinary_save_matches: false,
-            ordinary_save_acknowledged: false,
-            snapshot_sha256: Some(snapshot_sha),
-            pack: pack.to_string_lossy().into_owned(),
-            pack_manifest_sha256: Some(pack_sha),
-            native_report: Some(json!({"result": "pass"})),
-            godot_log: checkout
-                .dir
-                .join("godot.log")
-                .to_string_lossy()
-                .into_owned(),
-            run_log: checkout
-                .dir
-                .join("godot-run.log")
-                .to_string_lossy()
-                .into_owned(),
-            capture: None,
-            exit_leaks: Vec::new(),
-            checkpoints_file: None,
-            checkpoint_saves_sha256: BTreeMap::new(),
-            checkpoint_saves_stable: true,
-            checkpoints_passed: true,
-            observations: Vec::new(),
-            observations_passed: true,
-            host_power: host_power_at(&checkout.dir.join("no-sys"), &checkout.dir.join("no-proc")),
-            rss_probe_save: None,
-            rss_probe_save_sha256_before: None,
-            rss_probe_save_sha256_after: None,
-            rss: None,
-            interrupted: None,
-            evidence_errors: Vec::new(),
-            pass: false,
-        }
-        .finalize();
-
-        let out_dir = checkout.dir.join("out");
-        (receipt, out_dir)
-    }
-
-    /// Maps `NativeTapeReceiptRss::test_the_replay_runs_from_a_run_root_and_records_its_library`
-    /// (receipt projection and exact 49-key Python schema).
-    #[test]
-    fn receipt_projects_run_root_and_preserves_python_schema() {
-        let checkout = Checkout::new("te-receipt-schema");
-        let (receipt, out_dir) = build_passing_receipt(&checkout);
-        assert!(receipt.pass);
-        assert_eq!(receipt.elapsed_s, 1.235);
-        assert_eq!(
-            receipt.code_identity_before["extension"].path,
-            receipt.run_root["library"].as_str().unwrap()
-        );
-        assert_eq!(
-            receipt.effective_psiv_env["PSIV_RUNTIME_PACK"],
-            receipt.run_root["pack"].as_str().unwrap()
-        );
-        assert_eq!(
-            receipt.run_root["library_sha256"],
-            json!(sha256(b"library v1"))
-        );
-
-        let written_path = write_receipt(&out_dir, &receipt).expect("write receipt.json");
-        let text = fs::read_to_string(&written_path).expect("read receipt.json");
-        assert!(text.ends_with('\n'));
-        let parsed: Value = serde_json::from_str(&text).expect("parse receipt.json");
-        let keys: Vec<&str> = parsed
-            .as_object()
-            .expect("object")
-            .keys()
-            .map(String::as_str)
-            .collect();
-        let expected_keys = vec![
-            "capture",
-            "checkpoint_saves_sha256",
-            "checkpoint_saves_stable",
-            "checkpoints_file",
-            "checkpoints_passed",
-            "code_identity_after",
-            "code_identity_before",
-            "command",
-            "effective_psiv_env",
-            "elapsed_s",
-            "ended_at_utc",
-            "exit_code",
-            "exit_leaks",
-            "expected_save",
-            "expected_sha256",
-            "expected_written_save",
-            "expected_written_sha256",
-            "godot_log",
-            "host_power",
-            "identity_stable",
-            "live_slot_sha256",
-            "mapped_extension",
-            "mapped_library_matches_preflight",
-            "native_report",
-            "observations",
-            "observations_passed",
-            "ordinary_save_acknowledged",
-            "ordinary_save_matches",
-            "pack",
-            "pack_manifest_sha256",
-            "pack_manifest_sha256_before",
-            "pass",
-            "removed_inherited_psiv_keys",
-            "rss",
-            "rss_probe_save",
-            "rss_probe_save_sha256_after",
-            "rss_probe_save_sha256_before",
-            "run_log",
-            "run_root",
-            "snapshot_sha256",
-            "source_identity_after",
-            "source_identity_before",
-            "source_save",
-            "source_sha256_after",
-            "source_sha256_before",
-            "started_at_utc",
-            "tape",
-            "tape_sha256",
-            "tape_sha256_before",
-        ];
-        assert_eq!(keys, expected_keys);
-
-        // Round-trip deserialization back into TapeReceipt preserves equality.
-        let roundtrip: TapeReceipt =
-            serde_json::from_value(parsed).expect("deserialize TapeReceipt");
-        assert_eq!(roundtrip, receipt);
-
-        // Negative control: write_receipt refuses overwriting a symlink and rejects non-finite elapsed_s.
-        let mut bad_time = receipt.clone();
-        bad_time.elapsed_s = f64::NAN;
-        assert!(write_receipt(&out_dir, &bad_time).is_err());
-        #[cfg(unix)]
-        {
-            let sym_out = checkout.dir.join("sym-out");
-            fs::create_dir(&sym_out).expect("create sym-out");
-            std::os::unix::fs::symlink(
-                checkout.dir.join("target.json"),
-                sym_out.join("receipt.json"),
-            )
-            .expect("symlink receipt.json");
-            assert!(write_receipt(&sym_out, &receipt).is_err());
-        }
-    }
-
-    /// Maps `NativeTapeReceiptRss::test_a_flat_run_passes_and_a_failing_rss_verdict_fails_the_receipt`.
-    #[test]
-    fn flat_rss_verdict_passes_and_failing_rss_or_probe_mutation_fails_receipt() {
-        let checkout = Checkout::new("te-receipt-rss");
-        let (base, _) = build_passing_receipt(&checkout);
-        let probe_sha = sha256(b"probe save");
-
-        let mut flat = base;
-        flat.rss_probe_save = Some(
-            checkout
-                .dir
-                .join("probe.sram")
-                .to_string_lossy()
-                .into_owned(),
-        );
-        flat.rss_probe_save_sha256_before = Some(probe_sha.clone());
-        flat.rss_probe_save_sha256_after = Some(probe_sha);
-        flat.rss = Some(json!({"pass": true, "bracket": {"pass": true, "static_growth_mb": 0.0}}));
-        let flat = flat.finalize();
-        assert!(flat.pass);
-
-        // Failing RSS verdict fails receipt.
-        let mut failing_rss = flat.clone();
-        failing_rss.rss =
-            Some(json!({"pass": false, "bracket": {"pass": false, "static_growth_mb": 40.0}}));
-        let failing_rss = failing_rss.finalize();
-        assert!(!failing_rss.pass);
-
-        // Mutated probe save fails receipt even when RSS verdict passed.
-        let mut mutated_probe = flat;
-        mutated_probe.rss_probe_save_sha256_after = Some(sha256(b"mutated"));
-        let mutated_probe = mutated_probe.finalize();
-        assert!(!mutated_probe.pass);
-    }
-
-    /// Maps `NativeTapeReceiptRss::test_release_probe_failures_write_a_failed_receipt_and_report_without_crashing`.
-    #[test]
-    fn release_probe_failure_receipt_serializes_cleanly_as_fail() {
-        let checkout = Checkout::new("te-receipt-release-probe");
-        let (base, out_dir) = build_passing_receipt(&checkout);
-        let probe_sha = sha256(b"probe save");
-
-        for defect in [
-            "end probe missing",
-            "end probe did not settle",
-            "unreadable RSS sample",
-            "malformed probe caches",
-            "orphan monitor capability mismatch",
-        ] {
-            let mut release_fail = base.clone();
-            release_fail.rss_probe_save = Some(
-                checkout
-                    .dir
-                    .join("probe.sram")
-                    .to_string_lossy()
-                    .into_owned(),
-            );
-            release_fail.rss_probe_save_sha256_before = Some(probe_sha.clone());
-            release_fail.rss_probe_save_sha256_after = Some(probe_sha.clone());
-            release_fail.rss = Some(json!({
-                "pass": false,
-                "static_available": false,
-                "bracket": {"pass": false, "reason": defect},
-            }));
-            let release_fail = release_fail.finalize();
-            assert!(!release_fail.pass, "{defect}");
-            let path =
-                write_receipt(&out_dir, &release_fail).expect("write failed release receipt");
-            let text = fs::read_to_string(path).expect("read written receipt");
-            let parsed: Value = serde_json::from_str(&text).expect("parse");
-            assert_eq!(parsed["pass"], false);
-            assert_eq!(parsed["rss"]["bracket"]["pass"], false);
-            assert_eq!(parsed["rss"]["bracket"]["reason"], defect);
-            assert!(parsed["rss"]["bracket"].get("static_growth_mb").is_none());
-        }
-    }
-
-    #[test]
-    fn matching_preflight_and_postflight_cannot_hide_a_different_launch_library() {
-        let checkout = Checkout::new("te-foreign-extension");
-        let (mut receipt, _) = build_passing_receipt(&checkout);
-        assert!(receipt.compute_pass());
-        assert_eq!(
-            receipt.code_identity_before["extension"].sha256,
-            receipt.run_root["library_sha256"].as_str().unwrap()
-        );
-        receipt.run_root["library_sha256"] = json!(sha256(b"library selected by the outer probe"));
-        assert!(!receipt.compute_pass());
-        assert!(!receipt.finalize().identity_stable);
-    }
-
-    #[test]
-    fn receipt_compute_pass_fails_closed_against_stale_booleans_and_defects() {
-        let checkout = Checkout::new("te-receipt-fail-closed");
-        let (base, _) = build_passing_receipt(&checkout);
-        assert!(base.compute_pass());
-
-        assert_eq!(
-            base.run_root["pack_sha256"].as_str(),
-            Some(base.pack_manifest_sha256_before.as_str())
-        );
-        for digest in [Value::Null, json!(sha256(b"foreign launch pack"))] {
-            let mut other_pack = base.clone();
-            other_pack.run_root["pack_sha256"] = digest;
-            assert!(!other_pack.compute_pass());
-            assert!(!other_pack.finalize().identity_stable);
-        }
-
-        let mut unobserved = base.clone();
-        unobserved.source_identity_after = None;
-        assert!(!unobserved.compute_pass());
-        let mut interrupted = base.clone();
-        interrupted.evidence_errors.push("snapshot missing".into());
-        assert!(!interrupted.compute_pass());
-
-        // Stale `identity_stable: true` cannot mask pack hash drift.
-        let mut pack_drift = base.clone();
-        pack_drift.pack_manifest_sha256 = Some(sha256(b"drifted"));
-        assert!(!pack_drift.compute_pass());
-
-        // Stale `mapped_library_matches_preflight: true` cannot mask missing or wrong-inode map.
-        let mut unmapped = base.clone();
-        unmapped.mapped_extension = None;
-        assert!(!unmapped.compute_pass());
-        let mut wrong_inode = base.clone();
-        wrong_inode.mapped_extension.as_mut().expect("mapped").inode += 1;
-        assert!(!wrong_inode.compute_pass());
-
-        // Exit leaks, nonzero exit code, missing snapshot, or failing checkpoints fail closed.
-        let mut leaked = base.clone();
-        leaked.exit_leaks = vec!["WARNING: ObjectDB instances leaked at exit".to_owned()];
-        assert!(!leaked.compute_pass());
-
-        let mut bad_exit = base.clone();
-        bad_exit.exit_code = 1;
-        assert!(!bad_exit.compute_pass());
-
-        let mut no_snapshot = base.clone();
-        no_snapshot.snapshot_sha256 = None;
-        assert!(!no_snapshot.compute_pass());
-
-        // Interrupted receipt always fails closed even with exit_code 0 and passing report.
-        let mut interrupted = base.clone();
-        interrupted.interrupted = Some("interrupted by SIGTERM".to_owned());
-        assert!(!interrupted.compute_pass());
-        let finalized_interrupted = interrupted.finalize();
-        assert!(!finalized_interrupted.pass);
-        assert!(!finalized_interrupted.identity_stable);
-        let interrupted_json = finalized_interrupted.to_json().expect("encode interrupted");
-        assert_eq!(interrupted_json["interrupted"], "interrupted by SIGTERM");
-        assert!(
-            base.to_json()
-                .expect("encode base")
-                .get("interrupted")
-                .is_none()
-        );
-
-        // Source save requires unchanged hash AND driver verification flags.
-        let mut with_source = base.clone();
-        with_source.source_save = Some("src.sram".to_owned());
-        with_source.source_sha256_before = Some(sha256(b"src"));
-        with_source.source_sha256_after = Some(sha256(b"src"));
-        assert!(!with_source.compute_pass()); // missing driver flags
-        with_source.native_report = Some(json!({
-            "result": "pass",
-            "source_hash_verified_before_copy": true,
-            "source_copied": true,
-        }));
-        assert!(with_source.compute_pass());
-
-        // Ordinary camp SAVE acknowledgement strict typing (bool/float/zero/wrong length rejected).
-        assert!(!ordinary_save_acknowledged(None));
-        assert!(!ordinary_save_acknowledged(Some(
-            &json!({"camp_save_acks": [0, 0, 0]})
-        )));
-        assert!(!ordinary_save_acknowledged(Some(
-            &json!({"camp_save_acks": [true, 0, 0]})
-        )));
-        assert!(!ordinary_save_acknowledged(Some(
-            &json!({"camp_save_acks": [1.0, 0, 0]})
-        )));
-        assert!(!ordinary_save_acknowledged(Some(
-            &json!({"camp_save_acks": [1, 0]})
-        )));
-        assert!(ordinary_save_acknowledged(Some(
-            &json!({"camp_save_acks": [3, 0, 0]})
-        )));
-
-        let mut written = base;
-        let slot_sha = sha256(b"written-slot");
-        written.expected_written_save = Some("expect.sram".to_owned());
-        written.expected_written_sha256 = Some(slot_sha.clone());
-        written.live_slot_sha256 = Some(slot_sha);
-        written.native_report = Some(json!({"result": "pass", "camp_save_acks": [1, 0, 0]}));
-        let written = written.finalize();
-        assert!(written.ordinary_save_acknowledged);
-        assert!(written.ordinary_save_matches);
-        assert!(written.pass);
-    }
+    assert_eq!(round_elapsed_s(1.2345).unwrap(), 1.235);
+    assert!(round_elapsed_s(-0.1).is_err());
+    assert!(round_elapsed_s(f64::NAN).is_err());
 }
 
 #[test]
