@@ -283,7 +283,7 @@ The suite has the same control without needing a capture:
 naming the frame and call),
 `the_host_does_not_subtract_the_seeds_low_half` (the C host
 probe), and
-`tests/test_oracle_battle_fixture.py::test_a_low_word_roll_column_is_rejected_with_its_frame_and_call`
+`rust/psiv-oracle/tests/battle_fixture.rs`'s `a_low_word_roll_column_is_rejected_with_its_frame_and_call`
 (the extractor).
 
 ## Same-frame ability clearing

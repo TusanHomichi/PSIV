@@ -96,7 +96,7 @@ writes when no victory boundary is observed.
 
 The owning regression families are `battle::player_tests`,
 `suites::player_abilities`, `session::battle::player_tests`,
-`tests.test_player_abilities` and `tests.test_oracle_battle_fixture_party`.
+`tests.test_player_abilities` and `rust/psiv-oracle/tests/battle_fixture_party.rs`.
 Existing field offerings remain unchanged; `suites::camp_abilities` covers
 their learned order, confirmation, costs, caster stat, human/android/dead
 eligibility and RNG consumption. No new field surface is introduced.

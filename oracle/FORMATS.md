@@ -82,7 +82,7 @@ Every input is named by its file and not by the path the run was given:
 their directories - where the ROM or the tape sits, where the run wrote -
 therefore produce byte-identical traces and byte-identical logs, which is what
 lets a ledger pin a capture by sha256 and compare it against another run
-(`tests/test_oracle_provenance.py`).
+(`rust/psiv-oracle/tests/fixture_provenance.rs`).
 
 ## RAM map
 

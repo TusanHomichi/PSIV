@@ -159,7 +159,7 @@ name, the log and trace headers with their path fields cut
 (`oracle/fixture/logs.py`'s `provenance_lines`, and `oracle/host/provenance.h`
 on the host's side) - so the same capture swept into another directory yields
 the same fixture bytes and the same `log_sha256`
-(`tests/test_oracle_provenance.py`).
+(`rust/psiv-oracle/tests/fixture_provenance.rs`).
 
 ## 3. Coverage
 
@@ -278,7 +278,7 @@ that frame held only the first enemy: `formation_13` f24821 (`enemy_count` = 2,
 one record) against f24822 (both). The start frame is now the first frame whose
 occupied slots are all of `enemy_count`, and a log where the two never agree is
 refused with the counts it saw. Tests:
-`test_oracle_battle_fixture.Segmentation`. Clusters 4 and the queue half of
+`rust/psiv-oracle/tests/battle_fixture.rs`. Clusters 4 and the queue half of
 nothing else; 7 fixtures.
 
 **H2. A window could open on a turn nothing drew.**
@@ -287,8 +287,8 @@ nothing else; 7 fixtures.
 (`ps4.asm:8033-8043`), so a fighter that fell before its turn arrived leaves its
 id in the field for the rest of the round with no call, no flag write and no
 damage behind it. A window now opens only on a frame the trace drew in. Tests:
-`test_oracle_battle_fixture.Segmentation`,
-`test_oracle_battle_fixture_forced.ActionWindows`. Clusters 6 (4 fixtures) and
+`rust/psiv-oracle/tests/battle_fixture.rs`,
+`rust/psiv-oracle/tests/battle_fixture_forced.rs`. Clusters 6 (4 fixtures) and
 `formation_4B`.
 
 **H3. The hit flags were read by change, at the wrong frame.**
@@ -301,8 +301,8 @@ whose nine bytes are all verdicts, falling back to the action's first roll
 frame. Reading *state* rather than *change* is what keeps a verdict that repeats
 the previous action's (`formation_37`), and the plausibility filter is what
 keeps the scratch out (`03`, `06`, `04` are not verdicts). Tests:
-`test_oracle_battle_fixture.Observations`,
-`test_oracle_battle_fixture_forced.ActionEffects`. Cluster 2 (13 fixtures),
+`rust/psiv-oracle/tests/battle_fixture.rs`,
+`rust/psiv-oracle/tests/battle_fixture_forced.rs`. Cluster 2 (13 fixtures),
 `formation_36`/`37`, and the coverage half of cluster 7.
 
 **H4. An ability's effect was only looked for on the opposing side.**
@@ -316,8 +316,7 @@ anything moved. The comparator in turn accepts either arm for a `wasted`
 reading, because the log genuinely cannot tell one whose arm ran and found
 nothing to do from one whose arm does not exist - and still refuses damage the
 log does not show. Tests:
-`test_oracle_battle_fixture_forced.ActionEffects`,
-`test_oracle_battle_fixture_forced.EnemyAbilities`. Cluster 3's `$11` findings
+`rust/psiv-oracle/tests/battle_fixture_forced.rs`. Cluster 3's `$11` findings
 (5 fixtures).
 
 **H5. The comparator asked for a swing a status arm does not make.**
@@ -331,7 +330,7 @@ flips `formation_3F`'s recorded status to another fighter and fails at f25035
 naming `FighterId(1) at status 01`. A hit whose damage word did not move is no longer compared as `None`
 either: the word was rewritten to the value it already held
 (`formation_37`), and the target's `hp_after` is what pins the number. Tests:
-`test_oracle_battle_fixture_forced.ActionEffects`; the comparator itself is
+`rust/psiv-oracle/tests/battle_fixture_forced.rs`; the comparator itself is
 exercised by the data-driven test. Clusters 7 (2 fixtures) and `formation_36`.
 
 Walking only the damaged slots left the other direction unread: a port ability
@@ -353,7 +352,7 @@ capture swept into another directory produced different bytes and a different
 (`oracle/host/psiv_oracle.c`, `provenance.h`), and the extractor records the
 tape's name and stores the header with its path fields cut
 (`oracle/fixture/logs.py`'s `provenance_lines`). Tests:
-`tests/test_oracle_provenance.py` extracts one capture twice, into two
+`rust/psiv-oracle/tests/fixture_provenance.rs` extracts one capture twice, into two
 directories and with two tape spellings, and insists the bytes are equal;
 `rust/psiv-check/src/oracle_force_battle_provenance.rs` pins the host's two lines.
 
