@@ -181,8 +181,9 @@ Rust workspace tests except those that load `runtime-pack` (listed by name in
 (`tests/test_gate_binary.py`, `tests/test_gate_native_verifier.py`, and
 `tests/test_gate_pr_worktree.py`; native gate and lock tests run inside
 `cargo test -p psiv-gate`), the
-native platform tests, the battle fixture extractor's tests (every
-`tests/test_oracle_battle_fixture*.py`: fake logs and the tracked fixtures), the
+native platform tests, the battle fixture extractor's Rust tests
+(`rust/psiv-oracle/tests/battle_fixture*.rs` and `fixture_*.rs`) plus the
+remaining `tests/test_oracle_battle_fixture_event_bosses.py`, the
 oracle host tests (every `tests/test_oracle_host*.py`), the Bevy workspace
 checks plus lavapipe/Xvfb GPU and window tests, and
 `cargo deny check licenses sources` against
