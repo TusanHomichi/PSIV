@@ -25,7 +25,7 @@ use psiv_runtime::{Pad, Session};
 
 pub const FULL: Rect = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
 
-/// One certified `tools/certify.py` pair pinned for whole-frame software
+/// One certified `psiv-native-verify certify` pair pinned for whole-frame software
 /// verification.
 ///
 /// `sha` pins the encoded PNG bytes; `rgb_sha` pins the decoded 320×224 RGB24

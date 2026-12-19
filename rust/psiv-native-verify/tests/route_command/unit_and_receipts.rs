@@ -1,6 +1,6 @@
 //! Direct Rust unit & library-contract tests porting `SaveHash`,
 //! `LoadChapters`, `Receipts`, `DriverCheckpoints`, and negative-control
-//! runner contracts from `tests/test_verify_native_route.py` (`#887`).
+//! runner contracts from the retired Python route tests (`#887`).
 
 use std::fs;
 
@@ -179,7 +179,7 @@ fn divergence_keeps_first_byte_and_later_chapters_not_reached() {
     );
 
     // Unreached chapter must omit the 5 reached-only JSON keys, while reached
-    // chapter includes all 5 keys (matching Python verify_native_route.py).
+    // chapter includes all 5 keys (matching the retired Python route wrapper).
     let unreached_json: Value = serde_json::to_value(&receipts[2]).unwrap();
     let unreached_obj = unreached_json.as_object().unwrap();
     assert!(!unreached_obj.contains_key("wall_s"));

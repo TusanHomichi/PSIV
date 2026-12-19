@@ -36,7 +36,7 @@ use psiv_runtime::{
 /// the released frames in between — the shape the oracle tapes use.
 const PRESS_PERIOD: u64 = 4;
 
-/// The certified title capture's clone tick (`tools/certify.py`, pair
+/// The certified title capture's clone tick (`psiv-native-verify certify`, pair
 /// `title`): oracle tape 25 frame 450, the settled logo and subtitle inside the
 /// Press Start hold.
 const CERTIFIED_TITLE_TICK: u32 = 480;

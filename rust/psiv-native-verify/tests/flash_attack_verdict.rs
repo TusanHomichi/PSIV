@@ -1,5 +1,5 @@
 //! Pure verdict, census, case-parsing, and case-environment tests porting every
-//! case in `tests/test_verify_native_flash_attack.py` (`#887`).
+//! case in the retired Python flash-attack tests (`#887`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

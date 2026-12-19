@@ -7,7 +7,7 @@
 //! runs, driven headless through the same retail pace, and the frame is drawn
 //! by `psiv_frame::software`. The oracle frame is only compared against.
 //!
-//! The pair (`tools/certify.py`, `retained-window-page`, TAPE_45) certifies
+//! The pair (`psiv-native-verify certify`, `retained-window-page`, TAPE_45) certifies
 //! the window's box at tick 511 against oracle frame 7797; the portrait is
 //! certified by `retained-portrait-press` over frame 7800, whose bytes are
 //! frame 7797's (the same SHA-256). Both regions are compared here. The rest

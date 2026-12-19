@@ -699,7 +699,7 @@ mod tests {
 
     #[test]
     fn strings_come_out_whole_and_fields_inside_them_once() {
-        let text = "x = f\"docs/{name['k']}.md\"  # see tools/certify.py\ny = '''one\ntwo'''\n";
+        let text = "x = f\"docs/{name['k']}.md\"  # see tools/py_suite.py\ny = '''one\ntwo'''\n";
         let found: Vec<(usize, Class, &str)> = spans(text)
             .unwrap_or_else(|error| panic!("{error}"))
             .into_iter()
@@ -709,7 +709,7 @@ mod tests {
             found,
             [
                 (1, Class::Str, "docs/{name['k']}.md"),
-                (1, Class::Comment, " see tools/certify.py"),
+                (1, Class::Comment, " see tools/py_suite.py"),
                 (2, Class::Str, "one"),
                 (3, Class::Str, "two"),
             ]

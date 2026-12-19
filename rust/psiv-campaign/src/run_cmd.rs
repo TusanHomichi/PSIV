@@ -130,7 +130,7 @@ fn run_inner(args: &[String]) -> Result<ExitCode, String> {
 /// `--map-every N` prints `map-sample <frames> <map> <activity>` after every N
 /// frames: the map and the session's activity the native RSS samples were
 /// taken on, for re-judging recorded
-/// samples (`tools/verify_native_tape.py`, #92).
+/// samples (`psiv-native-verify tape`, #92).
 pub fn cmd_replay(args: &[String]) -> ExitCode {
     run_cli(1, || replay_inner(args))
 }

@@ -337,10 +337,10 @@ driver, and check the capture times, palette, viewport and image digests.
 Each fixture uses explicit RAM patches to reach the ending. The campaign
 ledger covers ordinary play through the ending.
 
-- `python3 tools/verify_ending_staff.py` runs `psiv-native-verify ending staff`.
+- `cargo run --locked --manifest-path rust/Cargo.toml -p psiv-native-verify -- ending staff`
   It checks six samples from tape 47 in the 256×88 staff rectangle at (24,64).
   The cleared staff image must differ from frame 42,525 during the fade.
-- `python3 tools/verify_ending_credits.py` runs `psiv-native-verify ending credits`.
+- `cargo run --locked --manifest-path rust/Cargo.toml -p psiv-native-verify -- ending credits`
   It checks eight full 320×224 frames from tape 48 across the three credits
   stages, including two-cell column scroll, the 14-step palette ramp and the
   third `PaletteIncreaseTone(60)` loop. The untoned baseline must differ from

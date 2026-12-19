@@ -181,11 +181,12 @@ Rust workspace tests except those that load `runtime-pack` (listed by name in
 (`tests/test_gate*.py` and `tests/test_heavy_lock*.py` run once each), the
 native platform tests, the battle fixture extractor's tests (every
 `tests/test_oracle_battle_fixture*.py`: fake logs and the tracked fixtures), the
-oracle host tests (every `tests/test_oracle_host*.py`), the certify pair
-table's tests (every `tests/test_certify*.py`: the tracked recipes and tapes),
-the Bevy workspace checks plus lavapipe/Xvfb GPU and window tests, and
+oracle host tests (every `tests/test_oracle_host*.py`), the Bevy workspace
+checks plus lavapipe/Xvfb GPU and window tests, and
 `cargo deny check licenses sources` against
-[`rust/deny.toml`](../../rust/deny.toml)'s licence and source allowlist.
+[`rust/deny.toml`](../../rust/deny.toml)'s licence and source allowlist
+(certification pair table tests now run inside `cargo test -p psiv-native-verify`
+under `rust/psiv-native-verify/tests/certification/`).
 The Rust build fetches no third-party C: the YM2612 uses the pinned
 [`opn2`](https://github.com/TusanHomichi/opn2) crate. The rest of the Python
 suite, much of which reads the ROM, the disassembly, and the pack, does not run
@@ -331,7 +332,7 @@ file each for the whole repository, under the main checkout's `build/`
 (`build/gate/.lock` and `build/continuation-heavy.lock`).
 
 The gate's last step is presentation certification,
-`tools/certify.py [--jobs N]`, which defaults to the Bevy live-planes capture
+`cargo run --locked --quiet --manifest-path rust/Cargo.toml -p psiv-native-verify -- certify [--jobs N]`, which defaults to the Bevy live-planes capture
 host over software Vulkan (Lavapipe) and requires the local oracle frames; the
 Bevy build/runtime libraries and ICD come from the dev shell, which is why the
 step enters it. Pairs and doctrine are in
@@ -343,7 +344,7 @@ certify ([#269](https://github.com/TusanHomichi/PSIV/issues/269)). Run it alone
 for any change to presentation paths while iterating, and report that apart
 from the gate.
 
-The launcher runs `psiv-native-verify certify`. For a direct run on Linux,
+For a prebuilt run on Linux,
 [build the verifier under the build lock](../DEVELOPMENT.md#memory-verdict-prerequisite)
 and run `rust/target/debug/psiv-native-verify certify --jobs 4` in the
 dev shell with `PSIV_CAPTURE_SLOTS=4`. By default it resolves and, unless
@@ -361,7 +362,7 @@ paths.
 
 Bevy is the default certified presentation backend. On Linux with the
 [Bevy development host](../DEVELOPMENT.md#bevy-development-host) dependencies
-installed, `tools/certify.py` builds `psiv-bevy-capture` and runs the
+installed, `psiv-native-verify certify` builds `psiv-bevy-capture` and runs the
 whole 62-pair plan itself; for a direct verifier run with prebuilt binaries:
 
 ```bash
@@ -520,9 +521,9 @@ The gate does not cover:
 - tests skipped for a missing ROM, disassembly, or full pack: a checkout without
   them yields a partial gate, and the receipt's `missing_inputs` says which;
 - native Bevy verification commands (`psiv-native-verify ending`,
-  `psiv-native-verify tape` via `tools/verify_native_tape.py`,
-  `psiv-native-verify route` via `tools/verify_native_route.py`,
-  `psiv-native-verify flash-attack` via `tools/verify_native_flash_attack.py`)
+  `psiv-native-verify tape`,
+  `psiv-native-verify route`,
+  `psiv-native-verify flash-attack`)
   and anything visual: their records own those runs;
 - cartridge comparisons: `./oracle/verify.sh` (fast) and `--full` are separate
   lanes, described in the [oracle guide](../../oracle/README.md).

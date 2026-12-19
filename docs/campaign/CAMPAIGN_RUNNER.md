@@ -293,7 +293,8 @@ embedded build inputs and acquires a build reservation if it needs to
 rebuild. See the [development guide](../DEVELOPMENT.md#memory-verdict-prerequisite)
 before running inside an inherited Godot or Python reservation.
 
-`tools/verify_native_tape.py` launches `psiv-native-verify tape`. It opens one
+`cargo run --locked --manifest-path rust/Cargo.toml -p psiv-native-verify -- tape`
+opens one
 campaign tape through the runtime-owned `TapeFeed` codec, checks a save-start
 tape's FNV against the source bytes **before** copying them into a fresh,
 isolated `PSIV_SAVE_DIR`, and sends each byte via ordinary `Input` actions.
@@ -307,7 +308,8 @@ chapter save byte-for-byte. That read-only snapshot is the normal SAVE writer's
 encoding; equality does **not** by itself prove a camp SAVE action occurred.
 
 ```bash
-python3 tools/verify_native_tape.py --tape /path/to/run.tape \
+cargo run --locked --manifest-path rust/Cargo.toml -p psiv-native-verify -- tape \
+  --tape /path/to/run.tape \
   --expect-save /path/to/chapter/slot_1.sram --pack /path/to/runtime-pack \
   --out build/native-tape-academy
 ```
@@ -358,11 +360,8 @@ the Field physics callback and every input/Session boundary still run. Selected
 1280×800 captures use a separate rendered run and are separate
 presentation evidence, not proof of input or persistent state.
 
-**The whole route.** On Linux, `tools/verify_native_route.py` runs
-`psiv-native-verify route` on the Bevy host (`psiv-bevy-tape`). The launcher
-resolves a current verifier before admission and uses its own checkout for
-default tools and pack paths. Relative arguments still resolve from the
-caller's working directory. The verifier reserves one `capture` heavy-lock slot,
+**The whole route.** On Linux, `psiv-native-verify route` runs
+on the Bevy host (`psiv-bevy-tape`). It reserves one `capture` heavy-lock slot,
 replays a completed tape once from New Game and checks every chapter save at
 the frame its chapter ended on. See [replay a campaign with Bevy](#replay-a-campaign-with-bevy).
 
@@ -388,9 +387,9 @@ CARGO_BUILD_JOBS=2 python3 tools/heavy_lock.py run --class build -- \
 rust/target/release/psiv-campaign run rust/psiv-campaign/routes/main.json \
   --save-dir build/r2-route --tape build/r2-route/run.tape --report build/r2-route/report.json
 # Each verifier takes its own capture-class slot of the heavy-run lock.
-python3 tools/verify_native_route.py --run-dir build/r2-route --out build/r2-native \
+rust/target/release/psiv-native-verify route --run-dir build/r2-route --out build/r2-native \
   --bevy-host bevy/target/release/psiv-bevy-capture
-python3 tools/verify_native_route.py \
+rust/target/release/psiv-native-verify route \
   --run-dir build/r2-route --out build/r2-native-continue --continue-probes \
   --bevy-host bevy/target/release/psiv-bevy-capture
 ```
@@ -423,8 +422,8 @@ drivers ([native drivers](NATIVE_DRIVERS.md)) cover what it does not.
 `cargo test --manifest-path rust/Cargo.toml -p psiv-native-verify --test route_command`
 checks stale inputs, admission, per-chapter receipts, the first divergent byte,
 failure despite a passing driver, and the CONTINUE summaries.
-`tests/test_verify_native_route.py` exercises argument forwarding, checkout
-selection and process exit status.
+`cargo test --manifest-path rust/Cargo.toml -p psiv-native-verify --test route_cli`
+exercises CLI parsing, help, and argument handoff.
 
 **Tests.** `cargo test --manifest-path rust/Cargo.toml -p psiv-campaign` runs the planner and validator suites and
 `rust/psiv-campaign/tests/runner.rs`: chapter one twice gives identical tapes, digests and saves;
@@ -452,9 +451,11 @@ needs the campaign executable that cuts the zero-frame probes.
 python3 tools/heavy_lock.py run --class build -- \
   cargo build --locked --manifest-path rust/Cargo.toml -p psiv-campaign
 host="$PWD/bevy/target/debug/psiv-bevy-tape"
-python3 tools/verify_native_route.py --backend bevy --bevy-host "$host" \
+cargo run --locked --manifest-path rust/Cargo.toml -p psiv-native-verify -- route \
+  --backend bevy --bevy-host "$host" \
   --run-dir build/r2-route --out build/bevy-route
-python3 tools/verify_native_route.py --backend bevy --bevy-host "$host" \
+cargo run --locked --manifest-path rust/Cargo.toml -p psiv-native-verify -- route \
+  --backend bevy --bevy-host "$host" \
   --run-dir build/r2-route --out build/bevy-continue --continue-probes \
   --campaign-bin "$PWD/rust/target/debug/psiv-campaign"
 ```
@@ -488,8 +489,8 @@ The Bevy report and native-size images are under `native-tape/native/`.
 
 ### Frame-addressed presentation observations
 
-`verify_native_route.py --observations REQUESTS.json` passes the same request
-list as `verify_native_tape.py --observations`. Each entry names the number of
+`psiv-native-verify route --observations REQUESTS.json` passes the same request
+list as `psiv-native-verify tape --observations`. Each entry names the number of
 **consumed gameplay Session frames**, not a zero-based pad offset or a host
 shell tick. For example:
 
@@ -531,7 +532,7 @@ The presentation comparators read a completed tape replay. Bevy is the
 default replay backend and records native 320×224 live-plane captures.
 
 ```sh
-python3 tools/verify_native_route.py --run-dir RUN --out OUT \
+rust/target/debug/psiv-native-verify route --run-dir RUN --out OUT \
   --observations REQUESTS.json --pack runtime-pack
 rust/target/debug/psiv-native-verify alarm OUT/native-tape
 rust/target/debug/psiv-native-verify zema OUT/native-tape --pack runtime-pack
@@ -594,7 +595,7 @@ heavy -- rust/target/debug/psiv-campaign run build/presentation-prefix/route.jso
   --pack runtime-pack --save-dir build/presentation-prefix/run \
   --tape build/presentation-prefix/run/run.tape \
   --report build/presentation-prefix/run/report.json
-heavy -- python3 tools/verify_native_route.py --run-dir build/presentation-prefix/run \
+heavy -- rust/target/debug/psiv-native-verify route --run-dir build/presentation-prefix/run \
   --out build/presentation-prefix/native --pack runtime-pack --timeout 4800 \
   --observations tools/native/campaign_presentations.json
 rust/target/debug/psiv-native-verify alarm build/presentation-prefix/native/native-tape

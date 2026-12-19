@@ -268,3 +268,22 @@ class NativeVerifierClient(unittest.TestCase):
                     native_verifier.verify({"operation": "requests"})
         self.assertEqual(_reads(gate_log), [])
         self.assertFalse(verifier_log.exists())
+
+
+class CertificationRecipesTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # The suite prepares once for its workers. Standalone runs also
+        # provision before issuing any check-only protocol requests.
+        native_verifier.prepare()
+
+    def test_oracle_tools_use_the_same_ship_and_scene_recipes_as_certification(self):
+        names = ["ship-menu", "ending-elsydeon", "rykros-palette-cycle", "eclipse-torch-white"]
+        plan = native_verifier.verify({"operation": "certification-plan"})
+        rom, recipes = native_verifier.certification_recipes(*names)
+        self.assertEqual(rom, plan["rom"])
+        self.assertEqual(recipes, {pair["name"]: pair["recipe"] for pair in plan["pairs"]
+                                   if pair["name"] in names})
+        self.assertEqual(set(recipes), set(names))
+        with self.assertRaises(ValueError):
+            native_verifier.certification_recipes("title")

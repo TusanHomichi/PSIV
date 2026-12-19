@@ -124,17 +124,12 @@ jobs:
           test -f tests/test_gate.py
           python3 -m unittest tests/test_gate*.py tests/test_heavy_lock*.py
           python3 -m unittest \
-            tests/test_verify_native_tape.py \
-            tests/test_verify_native_route.py \
-            tests/test_verify_native_flash_attack.py \
             tests/test_tape_observations.py \
-            tests/test_native_*.py \
             tests/test_memory_policy_*.py
           python3 -m unittest $(printf '%s\n' tests/test_oracle_battle_fixture*.py | sed 's/\.py$//; s#/#.#g')
           host_files=(tests/test_oracle_host*.py)
           test "${#host_files[@]}" -gt 0
           python3 -m unittest $(printf '%s\n' "${host_files[@]}" | sed 's/\.py$//; s#/#.#g')
-          python3 -m unittest $(printf '%s\n' tests/test_certify*.py | sed 's/\.py$//; s#/#.#g')
 
   bevy:
     needs: changes

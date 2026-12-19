@@ -322,9 +322,7 @@ class GateEndToEndCase(unittest.TestCase):
     def _install_standins(self):
         self._write_bin("python3", """
 import sys
-if len(sys.argv) > 1 and sys.argv[1] == "-c":
-    raise SystemExit(0)
-if len(sys.argv) > 1 and sys.argv[1] == "tools/certify.py":
+if len(sys.argv) > 1 and sys.argv[1] in ("-c", "--version"):
     raise SystemExit(0)
 print("Ran 1 test in 0.000s", file=sys.stderr)
 print("OK", file=sys.stderr)

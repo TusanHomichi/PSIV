@@ -488,7 +488,7 @@ impl FlashAttackReceipt {
         self.cases.iter().filter(|case| case.pass).count()
     }
 
-    /// Encode to the JSON object shape emitted by `tools/verify_native_flash_attack.py`
+    /// Encode to the JSON object shape emitted by the retired Python flash-attack wrapper
     /// for Godot (adding `interrupted` only on signal/cancellation), or the Bevy
     /// extension with `backend: "bevy"`, `bevy` provenance, and omitted `run_root`.
     pub fn to_json(&self) -> Result<Value, String> {
@@ -566,7 +566,7 @@ pub fn write_receipt(receipt_dir: &Path, receipt: &FlashAttackReceipt) -> Result
     write_json_atomic(receipt_dir, "receipt.json", &payload)
 }
 
-/// Format one case's stdout line matching `tools/verify_native_flash_attack.py`.
+/// Format one case's stdout line matching the retired Python flash-attack wrapper.
 #[must_use]
 pub fn format_case_line(case: &CaseVerdict) -> String {
     let status = if case.pass { "PASS" } else { "FAIL" };
@@ -581,7 +581,7 @@ pub fn format_case_line(case: &CaseVerdict) -> String {
     line
 }
 
-/// Format the final summary line matching `tools/verify_native_flash_attack.py`.
+/// Format the final summary line matching the retired Python flash-attack wrapper.
 #[must_use]
 pub fn format_summary_line(
     receipt: &FlashAttackReceipt,

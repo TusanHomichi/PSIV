@@ -121,8 +121,8 @@ captures are shared across bodies, so they are not each routine's art (the
 retail basis is in [source notes](../source-notes/README.md#other-recorded-deviations)).
 The [shared sampler](../scenes/SOFTWARE_FRAME.md#the-battle-plane)
 selects the body flash for them at the proven attack beat.
-`python3 tools/verify_native_flash_attack.py` launches
-`psiv-native-verify flash-attack`, wrapping `psiv-bevy-preview flash-attack`
+`cargo run --locked --manifest-path rust/Cargo.toml -p psiv-native-verify -- flash-attack`
+runs `psiv-bevy-preview flash-attack`
 on `--formation 0x12` and `0x13` (Locusta and Sand Newt) and evaluated by
 `psiv_native_verify::flash_attack::bevy_verdict`. Each run writes
 `receipt.json` in a fresh directory under `build/flash-attack/`. Pass

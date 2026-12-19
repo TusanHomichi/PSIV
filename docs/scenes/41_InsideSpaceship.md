@@ -13,7 +13,7 @@
 - **Pack:** `ship_menu/` (`rust/psiv-pack/src/ship_menu.rs`): the strings, the
   `WinGroup_Event` records, the palette and eight backgrounds.
 - **Evidence:** oracle tape `oracle/tapes/35_ship_destination_menu.tape` and the
-  certified pair `ship-menu` (`tools/certify.py`): native tick 101 against
+  certified pair `ship-menu` (`psiv-native-verify certify`): native tick 101 against
   oracle frame 7293, with state and image checks reported separately.
 
 ## Clone audit
@@ -296,8 +296,9 @@ sleep or timing workaround.
 before the scene's `InitVRAMAndCRAM` and `Pal_FadeIn` spent their 15 and 16
 frames ([#637](https://github.com/TusanHomichi/PSIV/issues/637)).
 The runtime's tick-30 event fixture verifies at tick 101: Choosing, both windows
-fully uploaded, cursor hidden and marker blink off. `python3 tools/certify.py
---only ship-menu` is the image comparison; a state-pin pass is not an
+fully uploaded, cursor hidden and marker blink off.
+`cargo run --locked --manifest-path rust/Cargo.toml -p psiv-native-verify -- certify --only ship-menu`
+is the image comparison; a state-pin pass is not an
 image-parity pass.
 
 ## Not modelled

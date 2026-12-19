@@ -1,7 +1,7 @@
 //! Synthetic integration tests for `host_power` observation
 //! (`psiv_native_verify::tape::evidence`, `#887`).
 //!
-//! Old Python test mapping (`tests/test_verify_native_tape.py`):
+//! Old Python test mapping (retired Python tape tests):
 //! - `NativeTapeHostPower::test_host_power_reads_supplies_the_cpu_cap_and_the_load`
 //!   -> [`host_power_reads_supplies_the_cpu_cap_and_the_load`]
 

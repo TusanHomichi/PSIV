@@ -1,4 +1,4 @@
-//! Pair table contract tests ported from `tests/test_certify.py` (`PairTableCase`).
+//! Pair table contract tests ported from the retired Python certification tests (`PairTableCase`).
 
 use std::path::Path;
 

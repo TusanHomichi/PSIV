@@ -37,7 +37,7 @@ read-only state probes observe those pads ([presentation observations](CAMPAIGN_
 
 What the tape proves and does not prove follows
 [AGENTS.md](../../AGENTS.md#verify-the-claim-you-intend-to-make). The continuous replay never loads a save, so persistence is checked by its own
-entry point: `tools/verify_native_route.py --continue-probes` loads each chapter
+entry point: `psiv-native-verify route --continue-probes` loads each chapter
 save in a fresh process through the title's CONTINUE and requires the
 snapshot to re-encode the same bytes. The
 [Bevy route backend](CAMPAIGN_RUNNER.md#replay-a-campaign-with-bevy) checks
@@ -94,10 +94,10 @@ original game's frames and RAM.
 | [CRASH and BROSE](#battle-rewards-and-party-status) | Spend a skill use and TP through the two command windows | The policies choose by estimated damage | `camp-fixture --mode death-abilities` |
 | [RIMIT](#battle-rewards-and-party-status) | Put enemies to sleep and check the TP cost | No policy casts RIMIT | `camp-fixture --mode rimit` |
 | [Battle recovery](#battle-rewards-and-party-status) | Cast ANTI, RIMPA, REVER and REGEN and check status before and after victory | The policies choose different recovery actions | `camp-fixture --mode battle-recovery` |
-| `psiv-native-verify flash-attack` via `verify_native_flash_attack.py` | Formations `$12` (Locusta) and `$13` (Sand Newt), two enemies each whose attack art #214 defers, against the battle-window fixture's tape 07 party: at least three flash-only attacks under DEFEND until every body is at rest (#92) | No policy defends | Kept on Bevy (`psiv-bevy-preview flash-attack`) |
+| `psiv-native-verify flash-attack` | Formations `$12` (Locusta) and `$13` (Sand Newt), two enemies each whose attack art #214 defers, against the battle-window fixture's tape 07 party: at least three flash-only attacks under DEFEND until every body is at rest (#92) | No policy defends | Kept on Bevy (`psiv-bevy-preview flash-attack`) |
 | House dialogue | Yes, No and Cancel under retail-paced text, with viewport, state and optional X11 captures | `aiedo-chaz-house` (14) answers the prompt at its own pace | Replaced by a [shared input probe and shot schedule](../scenes/SCENE_DIALOGUE.md#capture-the-house-answers) |
-| `psiv-native-verify ending staff` via `verify_ending_staff.py` | All four staff text entries at their retail plane destinations, six CRAM/clear observations against tape 47 | Isolated Ending fixture; pauses rendering between observations, without changing scene frames | Kept on Bevy (`psiv-bevy-capture`) |
-| `psiv-native-verify ending credits` via `verify_ending_credits.py` | All three credits stages, 2-cell column scroll, 14-step palette ramp and third tone rise against tape 48 (full 320×224 frame) | Isolated Ending fixture; pauses rendering between observations, without changing scene frames | Kept on Bevy (`psiv-bevy-capture`) |
+| `psiv-native-verify ending staff` | All four staff text entries at their retail plane destinations, six CRAM/clear observations against tape 47 | Isolated Ending fixture; pauses rendering between observations, without changing scene frames | Kept on Bevy (`psiv-bevy-capture`) |
+| `psiv-native-verify ending credits` | All three credits stages, 2-cell column scroll, 14-step palette ramp and third tone rise against tape 48 (full 320×224 frame) | Isolated Ending fixture; pauses rendering between observations, without changing scene frames | Kept on Bevy (`psiv-bevy-capture`) |
 | Post-Igglanova dialogue | Seven viewport captures from the isolated `dialogue_resume` save, without driver acknowledgements | State only | Replaced by a [shared shot schedule](../scenes/SCENE_DIALOGUE.md#capture-the-resumed-dialogue) on both hosts |
 | Meeting Rika | Every distinct ready page, Holt’s exit and the end of the isolated join scene without player input | `bioplant-rika` (11) proves the join’s state | Replaced by the [shared scene observer](#capture-meeting-rika) and Bevy live planes |
 

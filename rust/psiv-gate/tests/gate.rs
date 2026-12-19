@@ -94,7 +94,7 @@ fn complete_receipt_has_every_log_count_and_measurement_in_gate_order_even_on_fa
             "out/03-cargo-fmt.log",
             "out/04-cargo-test.log",
             "out/05-cargo-clippy.log",
-            "out/06-python3-tools-certify.py.log",
+            "out/06-cargo-run.log",
         ];
         let inventory: Value = serde_json::from_str(include_str!("../commands.json")).unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
