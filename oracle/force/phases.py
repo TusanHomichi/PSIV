@@ -23,6 +23,8 @@ import pathlib
 import subprocess
 import sys
 
+from tools import oracle_host
+
 from .. import fixture
 from . import durable as durable_patch
 from . import runs, script_capture
@@ -484,10 +486,7 @@ def run(args) -> int:
                      f"{', '.join(durable.cells)} - measured from the forced preview")
         patch_file.write_text("\n".join(lines) + "\n" + "\n".join(specs) + "\n")
     checked = subprocess.run(
-        # `python3 -m oracle.rng_trace`, from the repository root the tools are
-        # modules of - the same convention the sweep's own commands use
-        # (`oracle/sweep/jobs.py`'s `run`).
-        [sys.executable, "-m", "oracle.rng_trace", "check",
+        [str(oracle_host.resolve_manager(ROOT)), "rng-trace", "check",
          str(final.trace_path), str(final.log_path)],
         cwd=ROOT, capture_output=True, text=True)
     sys.stdout.write(checked.stdout)

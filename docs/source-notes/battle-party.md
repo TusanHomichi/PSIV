@@ -105,7 +105,7 @@ These measurements supply the cartridge basis for
 ordinary-options opening in [#705](https://github.com/TusanHomichi/PSIV/pull/705).
 They do not change first-round rules; the [runtime opening](../battle/BATTLE_COMMAND_UI.md#preemptive-opening) consumes the preemptive measurement.
 
-`oracle/priority_measurement.py` verifies full-ROM identity and SHA-256 windows
+`rust/psiv-oracle/src/priority_openings/measurement.rs` verifies full-ROM identity and SHA-256 windows
 at `$00B62A..$00B6A1`, `$0052C2..$005365`, `$0048F6..$0049AB`,
 `$000FBE..$001027`, `$001228..$00127B`, `$005380..$0053E1`,
 `$0054CC..$0056EF` and `$04236C..$0423AF`. Only offsets, lengths and hashes

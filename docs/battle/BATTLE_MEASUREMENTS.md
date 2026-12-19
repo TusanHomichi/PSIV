@@ -18,7 +18,7 @@ generators are two *algorithms* over the same 32-bit word.
   Substitute `$2A6D365B` when the low word is zero, multiply the longword by
   41, then store `(low16 + high16)` of the product in the high word and the
   product's low word in the low word. Transcribed in
-  `python3 -m oracle.scripts.analyze_rng`.
+  `psiv-oracle analyze-rng`.
 - **`UpdateRNGSeed2`** (`ps4.asm:86098-86102`) is not a generator at all in the
   usual sense: it `ror`s the *high word* by one bit and returns a value mixed
   from `Main_Frame_Count` and the pre-rotation seed.
@@ -229,7 +229,7 @@ tape 07 reproduces on a different formation, and the run supplies the first
 ### Miss and critical samples
 
 The action-level view
-(`python3 -m oracle.scripts.analyze_battle <log> --actions`) enumerates each
+(`psiv-oracle analyze-battle <log> --actions`) enumerates each
 acting fighter and then checks whether any HP moved, which is what makes a miss
 visible at all — a miss produces no HP change and is invisible to HP-change
 scanning.
@@ -335,6 +335,6 @@ C every 16 frames. `Battle_Total_Comd_Input` counts commands entered and
 whose character is dead, paralysed or asleep.
 
 `Battle_Routine` values decoded from `BattleRoutines` (`ps4.asm:7524`) are in
-`python3 -m oracle.scripts.analyze_battle`; the observed fight ran init ->
+`psiv-oracle analyze-battle`; the observed fight ran init ->
 ProcessCOMD (three times, once per living member) -> OrderTurns -> the action
 routines -> victory.

@@ -15,7 +15,7 @@
  * it was written or re-run from. What identifies the ROM is the size the
  * `# rom=` line carries beside the name, not the directory it was read from.
  *
- * tests/test_oracle_rng_trace.py compiles this header into a probe and checks
+ * rust/psiv-oracle/tests/rng_trace.rs compiles this header into a probe and checks
  * the basenames it returns. rust/psiv-check/src/oracle_force_battle_provenance.rs
  * probes the ROM and tape paths and checks both fprintf calls. */
 static inline const char *path_basename(const char *path)

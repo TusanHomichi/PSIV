@@ -476,7 +476,7 @@ fn flight_captions(rom: &[u8]) -> Result<Vec<CaptionOut>, PackError> {
 mod tests {
     use super::*;
 
-    /// Ported from tests/test_ship_flight.py (#216): pointer order, the
+    /// Ported from the retired Python ship-flight test (#216): pointer order, the
     /// dialogue charset (`$1B` is `a` there and blank in the window's), the
     /// leading space kept; a dangling pointer and an unbounded line refused.
     #[test]

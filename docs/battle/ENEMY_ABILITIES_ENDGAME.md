@@ -173,7 +173,7 @@ HP between their turns die an ordinary boss death (`$840`).
 `python3 -m oracle.sweep.endgame --capture --extract` reproduces the set (one case
 at a time, `--only NAME`; `--list` names them). The machinery is
 `oracle.sweep.forced_cases`, shared with `oracle.sweep.air_castle`. Every capture
-ran twice byte-identical and passed `python3 -m oracle.rng_trace check`; the
+ran twice byte-identical and passed `psiv-oracle rng-trace check`; the
 fixtures are in `rust/psiv-core/src/battle/replay_fixtures/endgame/` and replay
 exactly through `every_fixture_replays_as_recorded`, with `divergences.json`
 still empty.

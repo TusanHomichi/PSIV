@@ -127,7 +127,7 @@ into each character's `exp` field, so the award is observed as a delta on
 `chaz_exp` / `alys_exp`. Meseta accumulates in `$FFFF41D0` and is added to
 `Current_Money` at `ps4.asm:4801`.
 
-`python3 -m oracle.scripts.analyze_battle` reads a battle log and reports the
+`psiv-oracle analyze-battle` reads a battle log and reports the
 formation and stats, the routine timeline, the turn order, every HP change
 with the hit flags, damage list and RNG seed at that frame, and the
 EXP/meseta deltas.

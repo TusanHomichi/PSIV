@@ -439,7 +439,7 @@ the faced cell and the "beside" test becomes a facing test.
 
 ### Accept press during the window-open animation
 
-Sweeping the press offset across the animation (`python3 -m oracle.scripts.anim_sweep`) and then
+Sweeping the press offset across the animation (`psiv-oracle anim-sweep`) and then
 holding the button (tape 15) shows what is really happening, and it is
 simpler.
 

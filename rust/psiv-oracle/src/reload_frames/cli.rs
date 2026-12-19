@@ -325,7 +325,7 @@ pub fn run_with(
     let out_dir = cli
         .out
         .clone()
-        .unwrap_or_else(|| super::join_rel(&root, DEFAULT_OUT_REL));
+        .unwrap_or_else(|| crate::paths::join_rel(&root, DEFAULT_OUT_REL));
 
     if let Some(target) = &cli.write_table {
         let table_path = out_dir.join("table.json");

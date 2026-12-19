@@ -28,7 +28,8 @@ oracle/bin/psiv_oracle \
     --groups core,battle,bhit,enemy,chars,rng,vehicle \
     --rng-trace oracle/logs/tape07_rolls.csv \
     --out  oracle/logs/tape07_battle.csv
-python3 -m oracle.rng_trace check oracle/logs/tape07_rolls.csv \
+cargo run --locked --quiet --manifest-path rust/Cargo.toml -p psiv-oracle \
+    -- rng-trace check oracle/logs/tape07_rolls.csv \
     oracle/logs/tape07_battle.csv
 python3 -m oracle.fixture --trace oracle/logs/tape07_rolls.csv \
     --log oracle/logs/tape07_battle.csv \
@@ -105,7 +106,7 @@ seed between calls, and both are accounted for:
   following the frame's last call. Tape 07's rolls sit in the visible lines
   (V counter `$14-$55`), where the game's attack code runs.
 
-**What `python3 -m oracle.rng_trace check` proves.** It re-derives each row's
+**What `psiv-oracle rng-trace check` proves.** It re-derives each row's
 `seed_after` and insists that a frame's calls chain into each other, that its
 first call starts from the log's seed for the frame before it or from that seed
 after one `UpdateRNGSeed`, that its last `seed_after` is the log's `rng_seed`
@@ -125,7 +126,7 @@ tapes 07 and 09.
 `$0423A6` reads the word at `$FFFFEF0C`, which on a big-endian 68000 is the
 **high** half of the `RNG_Seed` longword (`ps4.constants.asm:2328`) - the same
 word `ror (RNG_Seed).w` at `$0423AA` rotates. The host's `rng_trace_roll`
-(`oracle/host/rng_trace.h`) subtracts that word, and `oracle/rng_trace.py`'s
+(`oracle/host/rng_trace.h`) subtracts that word, and `rust/psiv-oracle/src/rng_trace.rs`'s
 `roll_for` re-derives the same arithmetic, as `oracle.fixture`'s `--trace`
 reading insists row by row: a capture whose column subtracts the low half at
 `$FFFFEF0E` is rejected with the frame and call of the first row that does,
@@ -133,7 +134,7 @@ rather than replayed.
 
 That was not always so, and the capture was wrong for a while. O1 built the
 host with `seed_lo`, O2 found the column was a per-frame-constant shift of the
-cartridge's rolls, and `python3 -m oracle.rng_trace check` could not see it
+cartridge's rolls, and `psiv-oracle rng-trace check` could not see it
 because its own `roll_for` repeated the same subtraction - the two agreed with
 each other and with nothing else. The cartridge settled it against tape 07's
 RAM log: the high-half derivation reproduces the battle's nine turn-order
@@ -141,7 +142,7 @@ addends and all six of its damage values, the low-half one reproduces none of
 them
 ([`BATTLE_ORACLE_REPLAY.md`](../docs/oracle/BATTLE_ORACLE_REPLAY.md)). The fix landed
 in the host and in the checker, the capture was regenerated, and the two can no
-longer drift apart unnoticed: `tests/test_oracle_rng_trace.py` compiles
+longer drift apart unnoticed: `rust/psiv-oracle/tests/rng_trace.rs` compiles
 `oracle/host/rng_trace.h` into a probe and compares it with the checker's
 `roll_for` against numbers written out from the disassembly, and
 `oracle.fixture` refuses a trace whose column is not the cartridge's.

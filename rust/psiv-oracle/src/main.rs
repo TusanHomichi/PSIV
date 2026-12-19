@@ -25,6 +25,18 @@ usage:
   psiv-oracle gen-ram-map [--repo-root DIR]
   psiv-oracle decode-layout <STATE> --output PATH [--label LABEL] [--expect-text TEXT]... [--title] [--grand-cross N]
   psiv-oracle reload-frames [options]
+  psiv-oracle rng-trace check <trace.csv> <ram-log.csv>
+  psiv-oracle priority-openings <capture|analyze> [options]
+  psiv-oracle route [--pack DIR] --from-map N --from-cell X,Y --to-map N [--out FILE]
+  psiv-oracle scene-loads --out NEW_DIR [--scenes 46 43 ...]
+  psiv-oracle ship-flight [--out DIR] [--fades]
+  psiv-oracle analyze-battle <log.csv> [--actions]
+  psiv-oracle analyze-rng <log.csv> [--phases]
+  psiv-oracle anim-sweep
+  psiv-oracle damage-census [--runs N]
+  psiv-oracle find-battle --prelude PATH --out PATH [options]
+  psiv-oracle navigate --prelude PATH --to-map N --out PATH [options]
+  psiv-oracle sweep-encounter <tape> <mark> <lo> <hi> <step> [options]
   psiv-oracle rpc
 
 options:
@@ -342,6 +354,20 @@ fn run(args: &[String]) -> ExitCode {
         Some("gen-ram-map") => return psiv_oracle::gen_ram_map::run_cli(&args[1..]),
         Some("decode-layout") => return psiv_oracle::decode_layout::run_cli(&args[1..]),
         Some("reload-frames") => return psiv_oracle::reload_frames::run_cli(&args[1..]),
+        Some("rng-trace") => return psiv_oracle::rng_trace::run_cli(&args[1..]),
+        Some("priority-openings") => return psiv_oracle::priority_openings::run_cli(&args[1..]),
+        Some("route") => return psiv_oracle::route::run_cli(&args[1..]),
+        Some("scene-loads") => return psiv_oracle::scene_loads::run_cli(&args[1..]),
+        Some("ship-flight") => return psiv_oracle::ship_flight::run_cli(&args[1..]),
+        Some("analyze-battle") => return psiv_oracle::scripts::analyze_battle::run_cli(&args[1..]),
+        Some("analyze-rng") => return psiv_oracle::scripts::analyze_rng::run_cli(&args[1..]),
+        Some("anim-sweep") => return psiv_oracle::scripts::anim_sweep::run_cli(&args[1..]),
+        Some("damage-census") => return psiv_oracle::scripts::damage_census::run_cli(&args[1..]),
+        Some("find-battle") => return psiv_oracle::scripts::find_battle::run_cli(&args[1..]),
+        Some("navigate") => return psiv_oracle::scripts::navigate::run_cli(&args[1..]),
+        Some("sweep-encounter") => {
+            return psiv_oracle::scripts::sweep_encounter::run_cli(&args[1..]);
+        }
         _ => {}
     }
     let cli = match parse_args(args) {

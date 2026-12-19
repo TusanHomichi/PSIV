@@ -29,7 +29,7 @@ ROM = ROOT / "Phantasy Star IV (USA).md"
 DEFAULT_RAM_MAP_TSV = ORACLE / "ram_map.tsv"
 
 #: What every evidence run logs: the fight's own columns, the RNG chain
-#: `python3 -m oracle.rng_trace check` re-derives, and the vehicle cells a
+#: `psiv-oracle rng-trace check` re-derives, and the vehicle cells a
 #: vehicle battle's party-side fighter is built from (`Vehicle_Index` and the
 #: saved `Vehicle_Stats` record), which a fixture's `vehicle` section reads.
 #: The groups every capture logs. `bcmd` is `Character_Command_Data` /

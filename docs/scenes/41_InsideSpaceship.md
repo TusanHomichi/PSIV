@@ -62,7 +62,7 @@ Three tables, each six rows (`ps4.asm:134540-134610`, `scenes/flight.rs`):
 All durations below include the initiating frame and exclude the next step's
 first frame. The reference is **US retail**, ROM SHA-256
 `511f35cc11f88316f8b8940e28ab298bd75a4da193672a80172884d6eb913b6a`.
-`oracle/ship_flight.py` runs tape 35 through `tools/oracle_host.py`'s `psiv-oracle` host,
+`psiv-oracle ship-flight` runs tape 35 through `psiv-oracle`'s host manager,
 with frame-end CPU registers/return stacks (`--cpu-trace`) and RAM. For the
 return leg it changes only the origin map/world of the frame-7000 fixture;
 the tape's Speak remains frame **7401**. Source line citations here refer to
@@ -148,7 +148,7 @@ CRAM's one writer. `Pal_FadeIn` copies the target, clears the live buffer,
 waits a dark frame, enables the display, steps every nibble one per frame,
 and waits one unchanged terminal pass. It is not a screen-cover timer.
 
-`heavy -- python3 -m oracle.ship_flight --fades --out build/ship-fades` measures the
+`heavy -- psiv-oracle ship-flight --fades --out build/ship-fades` measures the
 five sites' six executions on tape 35's two fixtures. It checks call/return
 instruction boundaries, every live palette word against its saved target,
 and the display bit on every fade frame. Python owns capture orchestration and
