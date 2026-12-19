@@ -6,7 +6,7 @@ report. It drives the same `Session` the native game runs
 (`Session::frame(pad)`, one call per 60 Hz frame; the layers are in the
 [runtime design](../RUNTIME_DESIGN.md)), so a headless run exercises the shipped
 game's rules and input path. Each run writes a pad tape, and the native game
-replays that tape in Godot and compares every chapter save byte for byte. The
+replays that tape in Bevy and compares every chapter save byte for byte. The
 runner reaches no `&mut Runtime` member: runtime mutators are crate-private
 behind `Session`.
 
@@ -281,11 +281,11 @@ chosen from such a table and the table goes in the chapter's `source`
 ### Native tape replay
 
 Resident memory is sampled through the extension using the host OS process
-API. The memory verdict counts the extension's live Rust allocation bytes,
-Godot objects outside the named caches, and cache entry ceilings. A debug
-engine also judges Godot static bytes and checks orphan nodes. Release export
-templates provide neither counter: the receipt marks both unavailable rather
-than interpreting zero as a measurement. RSS remains diagnostic in both
+API. Historical Godot verdicts counted live Rust allocation bytes, Godot
+objects outside the named caches, and cache entry ceilings (debug builds also
+judged static bytes and orphan nodes). Release export templates provided
+neither counter: the receipt marked both unavailable rather than interpreting
+zero as a measurement. RSS remains diagnostic in both
 builds because the system allocator can retain freed pages; it is never used
 as a substitute for counted Rust bytes. The Rust verifier judges each available
 counter and selects the verdict. The launcher checks the local executable's
@@ -342,17 +342,16 @@ snapshot. It also requires the successful slot-1 SAVE edge returned by
 save-start tape's pre-copied slot cannot pass on byte equality alone.
 `--expect-map` and `--expect-cell x,y` guard the endpoint. The entry point
 requires a fresh output directory and retains `receipt.json`, the native
-report, exact snapshot bytes, and Godot logs. Its receipt records source-save
+report, exact snapshot bytes, and host logs. Its receipt records source-save
 SHA-256 before and after, the final live slot hash, selected pack hash, command,
 effective replay configuration and elapsed time. It also records the Git HEAD,
 dirty diff and authoritative tracked-plus-untracked repository-entry identities
 (symlink targets are never opened),
-exact pre/post GDExtension, driver, verifier and Godot identities, and the
-extension path/inode observed in the Godot process map. A changed source,
+exact pre/post host, driver, and verifier identities, and the process identity
+observed by the verifier. A changed source,
 tape, pack manifest or executable artifact fails the receipt. A timed-out
-launch terminates its own Godot/Xvfb process group and records exit 124. On a
-fresh checkout it first runs a local one-shot headless Godot editor scan to
-register the GDExtension. It strips inherited `PSIV_*` selectors, then
+launch terminates its own host process group and records exit 124. It strips
+inherited `PSIV_*` selectors, then
 enables only the read-only probes and explicit local inputs.
 Headless checks disable only the render loop;
 the Field physics callback and every input/Session boundary still run. Selected
@@ -486,13 +485,12 @@ and Markdown table are written.
 On a continuous replay, use `--observations` for state and optional
 [verified live-plane screenshots](../development/verification.md#verify-bevy-replay).
 The Bevy report and native-size images are under `native-tape/native/`.
-Select Godot for viewport, extension or memory checks.
 
 ### Frame-addressed presentation observations
 
 `verify_native_route.py --observations REQUESTS.json` passes the same request
 list as `verify_native_tape.py --observations`. Each entry names the number of
-**consumed gameplay Session frames**, not a zero-based pad offset or a Godot
+**consumed gameplay Session frames**, not a zero-based pad offset or a host
 shell tick. For example:
 
 ```json
@@ -509,16 +507,16 @@ labels within 251 bytes, avoid reserved Windows device names (`CON`, `PRN`,
 when case is ignored. Every request records the state after the addressed
 input. Requests past the end of a replay prefix fail.
 
-Godot writes the state under `observations` in `native-tape/native.json`.
-With `capture: true` it uses Xvfb and the Compatibility renderer to write
-`native-tape/observations/LABEL.png`. State-only requests work headlessly.
+The Bevy host writes the state under `observations` in `native-tape/native.json`.
+With `capture: true` it renders over software Vulkan (Lavapipe) to write
+`native-tape/observations/LABEL.png`. State-only requests work without a display
+or graphics device.
 
-Godot and the [Bevy tape host](../DEVELOPMENT.md#replay-a-tape-without-a-display)
-read [campaign state](../../rust/psiv-frame/src/harness/campaign.rs) from the
+The [Bevy tape host](../DEVELOPMENT.md#replay-a-tape-without-a-display)
+reads [campaign state](../../rust/psiv-frame/src/harness/campaign.rs) from the
 same completed session frame. This includes dialogue pages, menu selections,
 event and temporary flags, moving objects, active NPC slots and their sprite
 sheets. A mismatched session or an unfinished tick cannot supply these fields.
-Godot reports its own texture visibility and battle nodes separately.
 
 The Field physics callback stops at the requested boundary while the renderer
 finishes drawing. The capture is read after `frame_post_draw`, the consumed
@@ -529,8 +527,8 @@ gameplay state after pad byte `frame - 1`, including at the final tape frame.
 
 ### Compare the campaign presentations
 
-The presentation comparators read a completed tape replay. Godot is the
-default and records a 1280×800 viewport.
+The presentation comparators read a completed tape replay. Bevy is the
+default replay backend and records native 320×224 live-plane captures.
 
 ```sh
 python3 tools/verify_native_route.py --run-dir RUN --out OUT \
@@ -586,7 +584,7 @@ finishes, and ends on arrival at `$A4`. It refuses missing or ambiguous
 doorways. Inputs match the main tape until that wait. Later elevators and
 Rika are outside this check.
 
-Use a fresh output directory. The timeout covers one continuous Godot
+Use a fresh output directory. The timeout covers one continuous Bevy
 replay, which can take more than half an hour on a busy machine.
 
 ```sh

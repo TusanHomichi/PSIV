@@ -207,7 +207,7 @@ the map may lack software coverage. The default `load-and-walk` control still
 requires full coverage and checks the effect of the step.
 
 For scheduled checks, `psiv-bevy-capture --receipt PATH` takes the same
-debug selectors and `PSIV_DEBUG_SHOT_SCHEDULE` as the Godot harness.
+debug selectors and `PSIV_DEBUG_SHOT_SCHEDULE` as the former Godot harness.
 Set `PSIV_RUNTIME_PACK` explicitly and leave `PSIV_SETTINGS` unset. Use
 a private directory outside the pack for the schedule, receipt and each
 new PNG or state file, with an empty private child for `PSIV_SAVE_DIR`.
@@ -227,9 +227,9 @@ Use [scheduled battle replay](campaign/NATIVE_DRIVERS.md#replay-battle-inputs-at
 to observe command menus on both sides of an ordinary pad press.
 
 To run the full comparison plan, use
-`python3 tools/certify.py`, which defaults to the [Bevy capture
-backend](development/verification.md#compare-bevy-captures); pass `--backend
-godot` only for the legacy Godot comparison.
+`python3 tools/certify.py`, which runs the [Bevy capture
+backend](development/verification.md#compare-bevy-captures) (`--backend godot`
+is refused by `certify`).
 
 The [ending capture mode](scenes/89_Ending.md) reads back completed phases
 selected from the live plane and palette state.
@@ -270,8 +270,8 @@ before replay applies the next one. Labels at the same frame share a single
 `graphics` record in `native.json` identifies the adapter, readback count,
 completed ticks and RGB hashes. Observation rows pin the PNG file hashes.
 Without capture requests the app needs no graphics device. Use the
-[native replay driver](campaign/CAMPAIGN_RUNNER.md) for Godot viewport
-captures and memory measurements.
+[native replay driver](campaign/CAMPAIGN_RUNNER.md) for scheduled
+campaign captures and continuous-route checks.
 
 For an independent check of the report, saved files and captured PNGs, run
 the [Bevy tape verifier](development/verification.md#verify-bevy-replay).

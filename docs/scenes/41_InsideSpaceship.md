@@ -176,7 +176,7 @@ on the same three ticks, and the native driver restarts an SFX the same way
 uses the shortest wrapped route. This call selects only Y, speed 2, with the
 subject at `start_y*8+$100`; from RefreshMap's initial camera that is 256 pixels,
 or 128 frames (`:121550-121600`, `:134324-134332`). Runtime camera glide owns the
-state and clock; Godot reads that camera.
+state and clock; the Bevy host reads that camera.
 
 **Caption:** US ROM `$064C62` (pointer operand `$064C64`) reads `SpaceTravel_PlaceNamePtrs` at `$2AAADE`;
 `$064C78` is `moveq #1,d4`. `RunText2`'s `tst.w d4 / bne loc_6A9CE`
@@ -192,7 +192,7 @@ place-name window; control begins in field mode `$0C`, routine zero. The
 measurement rejects a tape ending at the map write/reload/window. This accounts
 for the extra 209/190 frames beyond the old landing-write boundary. The VInt
 advances field RNG on the frame clock (`:617`); presentation/setup waits spend
-that same runtime clock, not a Godot timer.
+that same runtime clock, not a host timer.
 
 ### Opening window and ignored input (#78)
 
@@ -209,7 +209,7 @@ opening is frames **7246..7257**, with the first pad-reading loop at **7258**
 | 7257 | final odd list column (11 total), text/cursor DMA (1) |
 
 Session exposes `Opening`, uploaded column counts and prompt readiness for
-Godot. It consumes pad edges throughout all 12 frames, including the last;
+the Bevy host. It consumes pad edges throughout all 12 frames, including the last;
 a held Speak is not queued for Choosing. Cursor updates start only afterward.
 Close timing remains the measured 55-frame Cancel or 25-frame confirm teardown;
 the close window shape animation is still not modelled.

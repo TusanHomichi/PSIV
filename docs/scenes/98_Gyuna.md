@@ -59,7 +59,7 @@ be the one case it could not rebuild; the test finds none.
 - **`BranchIfSavedDialogueByte { value, if_equal, if_not }`**: `popdlg` followed
   by `cmpi.b #value, (a0)`. The runner holds the byte its runtime last reported
   (`SceneRunner::set_dialogue_stop_byte`, called when the window closes), and
-  nothing is equal before any dialogue has run. The Godot cutscene consumer
+  nothing is equal before any dialogue has run. The cutscene consumer
   ignores it (control flow).
 
 Tests: `rust/psiv-core/tests/dezolis_scenes.rs` (the flag set only on `$35`,

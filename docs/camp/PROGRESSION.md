@@ -13,7 +13,7 @@ The US source's `BattleResults_PartyExp` copies the eight maximum skill uses.
 `loc_42BA` appends the earned technique to the first empty slot. `loc_4358`
 appends the earned skill and initializes that slot's current uses from its
 new maximum. Existing party uses remain spent. HP and TP do not refill.
-Godot now displays an acknowledged learned-ability message after the
+The Bevy host displays an acknowledged learned-ability message after the
 character's level-up message.
 
 The separate benched-character pass (`loc_3F4C` through `loc_3FC0`) learns

@@ -45,6 +45,6 @@ scene content and treat the fork's scene files as adversarial. (Dialogue tree
 
 ## Implementation and verification
 
-Scene rules live in `rust/psiv-core/`; runtime and Godot consume their effects.
+Scene rules live in `rust/psiv-core/`; the runtime and Bevy host consume their effects.
 The implemented oracle uses a headless Genesis Plus GX host; see
 [oracle setup](../../oracle/README.md).

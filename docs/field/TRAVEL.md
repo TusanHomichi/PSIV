@@ -2,7 +2,7 @@
 
 `rust/psiv-pack/src/travel.rs` extracts the ROM tables into the ordinary JSON runtime
 pack. `psiv-data` validates their version, ROM hash, selectors and uniqueness.
-The Rust runtime now consumes those tables; Godot's TECH menu exposes HINAS
+The Rust runtime now consumes those tables; the TECH menu exposes HINAS
 and RYUKA when the character has learned them. ITEM exposes TELEPIPE and
 ESCAPIPE without a character picker. Runtime play reads JSON, with
 no ROM or emulator access.
@@ -175,7 +175,7 @@ pack's, `dialogue/window.json`'s `menu_windows`, which
 step, and the runtime's teleport tail (`travel.rs`) holds the field through
 `RuntimeEvent::TeleportFadeOut`'s fade, loads the destination on the
 fourteenth frame with `MapChanged` and `RuntimeEvent::Teleported`, and
-returns control when the load's rows run out. Godot fades the field it
+returns control when the load's rows run out. The Bevy host fades the field it
 still shows with `SceneFadeOut` and draws the load as `SceneFadeIn` of its
 rows, the cutscene return's ramp (`transitions.rs`,
 `a_teleport_fades_out_then_spends_the_destinations_load_rows`).

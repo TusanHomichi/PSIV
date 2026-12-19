@@ -28,7 +28,7 @@ is the exit, read from the image (`$5AC66..$5AE73`), and each exit is one
 
 `Cutscene5` is `Event_RunDialogue5`'s resume (`RunDialogueResumeWithWindow`)
 and `EndingIntro` an inline `RunText3` window; neither is a `Get` entry. The
-Godot presenter destroys panels on close only for `Standard`, `Cutscene` and
+presenter destroys panels on close only for `Standard`, `Cutscene` and
 `Cutscene5`, so `Retained` and `Cutscene3` leave them up as the cartridge does.
 
 The runtime keeps a `Retained` window's last page and portrait drawn after

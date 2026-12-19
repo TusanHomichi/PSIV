@@ -4,7 +4,7 @@
 of your own copy of the US Sega Genesis/Mega Drive cartridge and runs it
 natively: a built-in pack builder extracts the maps, graphics, sound, dialogue
 and battle tables into a local data pack, Rust reproduces the game's rules
-frame by frame, and Godot draws it and reads your controller. No emulator runs
+frame by frame, and Bevy draws it and reads your controller. No emulator runs
 while you play, and the goal is the original game's behavior, quirks included.
 
 | I want to… | Start here |
@@ -19,7 +19,7 @@ while you play, and the goal is the original game's behavior, quirks included.
 
 ## Quick start
 
-Play in three steps — **no Godot, Rust or Python install required** (or point
+Play in three steps — **no Rust or Python install required** (or point
 your AI assistant at this repo and ask it to follow
 [Setting up with an AI assistant](docs/PLAYING.md#setting-up-with-an-ai-assistant)):
 
@@ -192,4 +192,3 @@ Third-party code is fetched at build time, never committed:
 - **The `ps4disasm` disassembly**
   ([alechenninger/ps4disasm](https://github.com/alechenninger/ps4disasm)) is a
   research reference for developers; the game does not use it.
-- **Godot** is under the MIT license, with its own third-party notices.

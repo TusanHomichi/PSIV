@@ -77,16 +77,12 @@ directory or verdict needs a new path. Prepare the tape once for both hosts.
 ```sh
 verify=rust/target/debug/psiv-native-verify
 "$verify" order --source OUT/source.sram --prepare OUT/input
-"$verify" tape --from-save OUT/source.sram --tape OUT/input/order.tape \
-  --observations OUT/input/observations.json --out OUT/godot
 "$verify" tape --backend bevy --bevy-host bevy/target/debug/psiv-bevy-tape \
   --from-save OUT/source.sram --tape OUT/input/order.tape \
   --observations OUT/input/observations.json --out OUT/bevy
-for backend in godot bevy; do
-  "$verify" order --backend "$backend" --source OUT/source.sram \
-    --replay "OUT/$backend" --oracle-ram OUT/oracle_ram.bin \
-    --oracle-frames OUT/oracle-frames --out "OUT/$backend-verdict.json"
-done
+"$verify" order --backend bevy --source OUT/source.sram \
+  --replay OUT/bevy --oracle-ram OUT/oracle_ram.bin \
+  --oracle-frames OUT/oracle-frames --out OUT/bevy-verdict.json
 ```
 
 The check rebuilds the tape and request list from the source save. It

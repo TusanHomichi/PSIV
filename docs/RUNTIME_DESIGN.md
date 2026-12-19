@@ -24,7 +24,7 @@ these crates:
 | [psiv-campaign](../rust/psiv-campaign/) | The headless campaign runner: plays a route file through `Session::frame(pad)` with ordinary pad input and writes a replayable tape ([campaign runner](campaign/CAMPAIGN_RUNNER.md)) |
 | [psiv-compare](../rust/psiv-compare/) | Presentation comparison (`presentation-rmse`) and cartridge scene-load work/registry analysis (`psiv-scene-loads`) |
 | [psiv-oracle](../rust/psiv-oracle/) | Development-only [paired cartridge diagnostics](#paired-cartridge-diagnostics). The game defines the clock, memory layout and stop condition. The shared kit advances each emulator independently. |
-| [psiv-frame](../rust/psiv-frame/) | Engine-free rendering from a `Session` and the pack ([#886](https://github.com/TusanHomichi/PSIV/issues/886)). The [software frame](scenes/SOFTWARE_FRAME.md) draws the title and [composes an observed field](scenes/SOFTWARE_FRAME.md#the-observed-field) with covers, dialogue and the camp menu. The separate [map layer](scenes/SOFTWARE_FRAME.md#the-map-layer) samples the current layout, tile animation and conveyor blits at the camera (clamped or wrapping), and the [field layer](scenes/SOFTWARE_FRAME.md#the-field-layer) draws the field sprites the session determines between its base and priority overlay, using the placement rules the Godot bridge shares. Their coverage applies only to what each layer drew, since windows and other actors can obscure it. The [battle plane](scenes/SOFTWARE_FRAME.md#the-battle-plane) supplies ordered window, damage and cursor draws to Godot. The battle art module also draws dynamic enemy tiles and selects both attack priorities from the runtime age. The [ending credits compositor](scenes/89_Ending.md#credits-renderer-079d0c) supplies RGBA8 pixels to Godot. |
+| [psiv-frame](../rust/psiv-frame/) | Engine-free rendering from a `Session` and the pack ([#886](https://github.com/TusanHomichi/PSIV/issues/886)). The [software frame](scenes/SOFTWARE_FRAME.md) draws the title and [composes an observed field](scenes/SOFTWARE_FRAME.md#the-observed-field) with covers, dialogue and the camp menu. The separate [map layer](scenes/SOFTWARE_FRAME.md#the-map-layer) samples the current layout, tile animation and conveyor blits at the camera (clamped or wrapping), and the [field layer](scenes/SOFTWARE_FRAME.md#the-field-layer) draws the field sprites the session determines between its base and priority overlay, using the placement rules the Bevy host shares. Their coverage applies only to what each layer drew, since windows and other actors can obscure it. The [battle plane](scenes/SOFTWARE_FRAME.md#the-battle-plane) supplies ordered window, damage and cursor draws to the Bevy host. The battle art module also draws dynamic enemy tiles and selects both attack priorities from the runtime age. The [ending credits compositor](scenes/89_Ending.md#credits-renderer-079d0c) supplies RGBA8 pixels to the Bevy host. |
 | [psiv-check](../rust/psiv-check/) | Repository checks (`docs`, `size`, and source-level `float` guard scanning Rust tokens and CommonMark Rustdoc examples across `psiv-core`, `psiv-data` and `psiv-runtime`) |
 | [psiv-gate](../rust/psiv-gate/) | [Gate execution and receipts](development/verification.md#hosted-ci-steward-gate-and-candidate-verification), kept-worktree preparation (`psiv-gate worktree`), and process-tree measurement (`psiv-gate tree-rss`, sampling `/proc` `VmRSS`, CPU clocks, and load average; [#887](https://github.com/TusanHomichi/PSIV/issues/887)) |
 | [psiv-native-verify](../rust/psiv-native-verify/) | Native observation contracts, standalone presentation verifiers (`alarm`, `order`, `zema`), recorded state validation, file identity checks, native RSS and release memory verdicts, and Bevy capture orchestration (`certify`, `ending`, `flash-attack`, `route`, `tape`) |
@@ -79,7 +79,7 @@ The [Bevy development host](DEVELOPMENT.md#bevy-development-host) uses
 `kit-bevy-host` for keyboard edges, texture uploads and GPU readback.
 PSIV supplies the 60 Hz session clock, camera and layer ordering. Scheduled
 captures draw the live field, picture, stage, window and cover planes
-at the same pre-input boundary as Godot. Sandbox controls also upload
+at the same pre-input boundary as the retired Godot host. Sandbox controls also upload
 the strict software frame to a single sprite so they can check rendering
 independently of the live layers.
 
@@ -185,10 +185,10 @@ pan is `SceneOp::PanCamera`: `Event_MoveCamera` runs X then Y on the runtime's
 glide, and the scene waits for the arrival as the cartridge does.
 The persistent `Saved_Sound_Index` byte lives in runtime: START clears it,
 CONTINUE/field entry seed it from the loaded map, ordinary field loads update
-it, and scene writes update or compare it before Godot receives a chosen
-sound op. Real-session Godot restores read that runtime word without consuming
+it, and scene writes update or compare it before the Bevy host receives a chosen
+sound op. Real-session Bevy restores read that runtime word without consuming
 it, so repeated battle returns retain the selected track. Boarding also tells
-Godot to retain that sound through scene end without a synthetic restart. A
+the Bevy host to retain that sound through scene end without a synthetic restart. A
 one-shot cue survives only for runtime-less debug fixtures. See
 [Map-music transition boundary](#map-music-transition-boundary) below for the
 `$ECED` map-load edge and zero-word restore rule.
@@ -196,7 +196,7 @@ The directions and the talk button resolve in the cartridge's order
 (`Pad::field_input`, `rust/psiv-runtime/src/pad.rs`: `FieldObj_MovementsTbl`'s
 sixteen d-pad masks — an opposing pair cancels, a horizontal beats a vertical —
 and `FieldControls_GetInput`'s talk press taking the frame); the menus read
-presses as edges against the previous frame's pad. Godot sends the pad and
+presses as edges against the previous frame's pad. The Bevy host sends the pad and
 presents the frame; there is no mode left in front of the call.
 
 ## The front door and the end of play
@@ -230,7 +230,7 @@ the frame the map refresh returns on. `Frame::battle` carries the loop's
 read-only `BattleView` — the menu and its cursor, the narration window, the
 damage block, the party strip, the enemies with their visibility, the beat and
 its progress, live enemy attack objects with absolute ages and poses, plus the
-retail sound cues the frame raised — and Godot draws it,
+retail sound cues the frame raised — and the Bevy host draws it,
 deciding nothing. The buttons are the cartridge's own where its routines name
 them (`Battle_MainOptions`, `Battle_CharCommand`, the tech/skill/item windows,
 `Battle_VehSkills`; dispatched from `RunBattleRoutines2`, `ps4.asm:1123`), and the per-character window's
@@ -264,7 +264,7 @@ internal data-driven scenes prototype,
 owned data scenes, updating state and emitting effects; the runtime owns the
 dialogue continuation —
 the byte walk, the yes/no answers, the `$FA`/`$F2`/`$F6`/`$F7` codes and every
-frame count that gates them — while Godot handles actor motion and pixels.
+frame count that gates them — while the Bevy host handles actor motion and pixels.
 The runtime's `DialogueRunner` (`rust/psiv-runtime/src/dialogue/`) owns the
 message box: the open animation (nine frames, derived from the pack's window
 geometry), the typewriter (one glyph per three frames, one per frame while

@@ -382,8 +382,7 @@ Check `certify.json` for the host and pack manifest digests, the adapter
 reported by each group and each capture's RGB digest. The verifier checks
 the schedule, host receipt, PNGs and state files again after the capture
 processes exit. Shots at the same tick must agree on pixels and state.
-Use a fresh directory for each run. Keep the Godot gate result alongside
-this separate development check.
+Use a fresh directory for each run.
 
 ### Verify Bevy replay
 
@@ -429,8 +428,6 @@ pixels. A state-only run has no graphics block or screenshot directory.
 The [campaign presentation checks](../campaign/CAMPAIGN_RUNNER.md#compare-the-campaign-presentations)
 use those verified images to check the BioPlant alarm and Zema sequence.
 
-The default Godot backend handles the final `--render-capture` viewport,
-memory samples, extension mapping and leak checks.
 For continuous chapter checks and separate fresh-process CONTINUE probes,
 see [Replay a campaign with Bevy](../campaign/CAMPAIGN_RUNNER.md#replay-a-campaign-with-bevy).
 

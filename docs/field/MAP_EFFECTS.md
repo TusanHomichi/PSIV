@@ -321,7 +321,7 @@ contain none. Old overworld packs missing the resolved data fail with rebuild
 guidance. Regenerate the **full** pack using [DEVELOPMENT.md](../DEVELOPMENT.md#prepare-the-local-pack).
 
 `effects::evaluate` applies these results before MapDataManager effects on map
-construction, normal entry and battle refresh. Godot uses its existing atlas
+construction, normal entry and battle refresh. The Bevy host uses its existing atlas
 blitter; it owns no story flag or collision rule. This full-map representation
 does **not** reproduce retail page streaming after a flag changes while the
 same map remains loaded. Later dynamic chunk-definition writes, live object

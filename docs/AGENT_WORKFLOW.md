@@ -56,9 +56,8 @@ checkout.
   `PSIV_SETTINGS` is explicitly set). Use a separate output directory under `build/`.
 - Inspect a driver's config and stop conditions before launch and note any
   fixture injection explicitly.
-- Rebuilding the GDExtension during a Godot run is safe via `cargo` (mold
-  writes a new inode), and repository tools run from a run root with their own
-  library copy; never copy over a mapped library in place.
+- Build and run the Bevy host from its own binary copy under a run root when
+  running automated checks; never overwrite a running executable in place.
 - Keep failed run logs and state separate from verified saves, and never patch
   party resources/flags mid-run and call it ordinary play.
 
