@@ -7,6 +7,7 @@ pub mod checks;
 mod compare;
 pub mod decode_layout;
 pub mod fixture;
+pub mod force;
 pub mod gen_ram_map;
 mod host;
 pub mod host_binary;
