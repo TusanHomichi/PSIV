@@ -387,8 +387,8 @@ fn commands_name_a_crate_a_target_and_a_module() {
         ["no such Python test module: tests/test_gone.py"]
     );
     assert_eq!(
-        problems("python3 tools/gate.py"),
-        ["names no crate or Python module to check: python3 tools/gate.py"]
+        problems("rust/target/debug/psiv-gate gate"),
+        ["names no crate or Python module to check: rust/target/debug/psiv-gate gate"]
     );
 }
 
@@ -425,7 +425,7 @@ fn a_lib_filter_names_a_module_the_crate_has() {
 #[test]
 fn a_wrapped_command_is_read_as_the_command_it_runs() {
     let focused = Focused::parse(
-        "python3 tools/heavy_lock.py run --class build -- cargo test --manifest-path rust/Cargo.toml -ppsiv-runtime --lib pad:: -- --skip slow --exact",
+        "rust/target/debug/psiv-gate lock run --class build -- cargo test --manifest-path rust/Cargo.toml -ppsiv-runtime --lib pad:: -- --skip slow --exact",
     );
     assert_eq!(
         focused,

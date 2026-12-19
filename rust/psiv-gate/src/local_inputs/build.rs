@@ -260,7 +260,7 @@ impl Drop for SourceCleanup {
 ///
 /// Git runs with the caller's normal trust boundary unchanged (no
 /// `safe.directory` override or config suppression); only `GIT_INDEX_FILE` is
-/// set for the temporary index, matching `tools/local_inputs.py`.
+/// set for the temporary index.
 pub fn snapshot(
     worktree: &Path,
     trees: &BTreeMap<String, String>,

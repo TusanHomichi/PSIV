@@ -187,8 +187,8 @@ it does not establish native drawing or visual parity.
 Focused checks, through the [documented locks](DEVELOPMENT.md#heavy-run-lock):
 
 ```bash
-python3 tools/heavy_lock.py run --class build -- cargo test --manifest-path rust/Cargo.toml -p psiv-pack --lib presentation::credits
-python3 tools/heavy_lock.py run --class build -- cargo test --manifest-path rust/Cargo.toml -p psiv-data --lib
+rust/target/debug/psiv-gate lock run --class build -- cargo test --manifest-path rust/Cargo.toml -p psiv-pack --lib presentation::credits
+rust/target/debug/psiv-gate lock run --class build -- cargo test --manifest-path rust/Cargo.toml -p psiv-data --lib
 ```
 
 Retail tests require the verified ROM at the repository root. The independent

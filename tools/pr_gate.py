@@ -26,10 +26,10 @@ other:
 3. the same pinned main `psiv-gate` binary runs `psiv-gate local-inputs link`
    in DIR (with inherited `PSIV_*_BINARY` overrides scrubbed) to link the local
    inputs and shared pack cache into it;
-4. GATE runs there (`python3 tools/gate.py --wait`, or a wrapper around it
+4. GATE runs there (`psiv-gate gate --wait`, or a wrapper around it
    such as burrow's `flaky run ... --`), its output passing through, with
    inherited `PSIV_*_BINARY` overrides scrubbed and told where to write its
-   receipt (`PSIV_GATE_RECEIPT`, tools/gate.py): a directory of this run's own,
+   receipt (`PSIV_GATE_RECEIPT`, `rust/psiv-gate/src/gate/preflight.rs`): a directory of this run's own,
    since every worktree links the main checkout's `build/gate/`, which holds
    every other run's;
 5. that receipt is read back, and FILE gets a Markdown summary of it: each
@@ -62,7 +62,7 @@ when it didn't have main yet: every command exited 0, on a
 clean tree that had every input (the receipt's `missing_inputs` is empty:
 a partial gate is a failure). 1 when it failed, a step before it failed, or
 it wrote no full receipt for COMMIT where it was asked to (a `--fast` run,
-or a branch whose `tools/gate.py` is older than this, is a failure). A gate
+or a branch whose gate runner is older than this, is a failure). A gate
 killed by a signal, or this stopped by one, exits 128 plus the signal, and
 one that can't start, or exits 126 or more itself, passes that through: the
 machine failing, not the commit, so a runner can try again; so does a step
@@ -105,10 +105,10 @@ EXIT_UNSUPERVISED = 126
 TOOLS_FROM = "origin/main"
 
 #: Where the gate writes its receipts, relative to the worktree's root
-#: (tools/gate.py `GATE_DIR`).
+#: (`rust/psiv-gate/src/gate/preflight.rs` `receipt_dir_for`).
 GATE_DIR = Path("build") / "gate"
 
-#: What tells the gate where this run's receipt goes (tools/gate.py `RECEIPT_ENV`).
+#: What tells the gate where this run's receipt goes (`rust/psiv-gate/src/gate/preflight.rs` `RECEIPT_ENV`).
 RECEIPT_ENV = "PSIV_GATE_RECEIPT"
 
 #: The signals that stop a run, its steps first.

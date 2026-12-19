@@ -103,7 +103,7 @@ impl<'a> EnvView<'a> {
 
 fn refusal(path: &Path, pid: u32) -> String {
     format!(
-        "heavy lock {} is already held by your parent pid {pid}; use `python3 tools/heavy_lock.py run --class CLASS -- <command>` or run without a wrapper",
+        "heavy lock {} is already held by your parent pid {pid}; use `psiv-gate lock run --class CLASS -- <command>` or run without a wrapper",
         path.display()
     )
 }

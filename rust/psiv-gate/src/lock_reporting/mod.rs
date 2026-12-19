@@ -33,7 +33,7 @@ pub const DEFAULT_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 /// Default interval between periodic `still waiting` lines.
 pub const DEFAULT_WAIT_REPORT_INTERVAL: Duration = Duration::from_secs(60);
 
-/// Default deadline for `heavy_lock.py status` diagnostic output.
+/// Default deadline for `psiv-gate lock status` diagnostic output.
 pub const DEFAULT_STATUS_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Default deadline for bounded diagnostic output writes.

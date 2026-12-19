@@ -1,5 +1,4 @@
-//! Lane validation, sampler rendezvous and parser controls formerly in
-//! tests/test_gate.py and tests/test_gate_lanes.py.
+//! Lane validation, sampler rendezvous and parser controls for `psiv-gate gate`.
 
 use super::*;
 use counts::Counts;

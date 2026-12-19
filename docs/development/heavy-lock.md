@@ -3,14 +3,12 @@
 [Build, run and verify](../DEVELOPMENT.md) · [Documentation index](../README.md)
 
 The Linux command `psiv-gate lock` owns the paths, admission rules, queue
-and diagnostics. The existing `python3 tools/heavy_lock.py` command starts
-that executable with the same arguments. For build details and the order
+and diagnostics. For build details and the order
 of the two gate locks, see [gate verification](verification.md). The
 [peak-RSS table](../DEVELOPMENT.md#heavy-run-lock) gives the measurements
 behind the classes.
 
-The checkout launcher replaces itself with the Rust command. For
-`lock run`, that process holds the reservation and supervises the child
+For `lock run`, that process holds the reservation and supervises the child
 until it exits. Nested commands verify the inherited reservation.
 Python callers do not receive lock descriptors.
 
@@ -36,12 +34,12 @@ The units, under a budget:
 
 | Class | Holds | Taken by |
 | --- | --- | --- |
-| `exclusive` | the whole machine | `tools/gate.py` (both tiers, the whole run: its receipt is a timed, reproducible run), and, through `python3 tools/heavy_lock.py run --class exclusive -- <command>`, the opt-level-3 extension build of the [native tape replay](../campaign/CAMPAIGN_RUNNER.md#native-tape-replay) |
-| `build` | 7 units | a cargo build, test or clippy invocation that does not take `extension`: `psiv-check candidate`'s release build and `heavy_lock.py run --class build -- cargo ...` |
-| `extension` | 12 units | a dev cargo invocation building capture/host binaries (certify, ending, flash-attack, route, tape auto-builds) and `heavy_lock.py run --class extension -- cargo ...` |
-| `capture` | 1 unit and one of `PSIV_CAPTURE_SLOTS` slots (default 3) per run | capture-worker slot class: `psiv-native-verify certify` (one slot per `--jobs` worker), `psiv-native-verify tape`, `psiv-native-verify route`, `psiv-native-verify ending staff`, `psiv-native-verify ending credits`, `psiv-native-verify flash-attack`, and `heavy_lock.py run --class capture -- <command>` |
-| `python` | 3 units | the Python suite or part of it: `heavy_lock.py run --class python -- python3 -m unittest ...` |
-| `pack` | 1 unit | a pack build with a built `psiv-pack`: `heavy_lock.py run --class pack -- rust/target/release/psiv-pack ...` (`cargo run`, which may compile it, is `build`) |
+| `exclusive` | the whole machine | `psiv-gate gate` (both tiers, the whole run: its receipt is a timed, reproducible run), and, through `rust/target/debug/psiv-gate lock run --class exclusive -- <command>`, the opt-level-3 extension build of the [native tape replay](../campaign/CAMPAIGN_RUNNER.md#native-tape-replay) |
+| `build` | 7 units | a cargo build, test or clippy invocation that does not take `extension`: `psiv-check candidate`'s release build and `psiv-gate lock run --class build -- cargo ...` |
+| `extension` | 12 units | a dev cargo invocation building capture/host binaries (certify, ending, flash-attack, route, tape auto-builds) and `psiv-gate lock run --class extension -- cargo ...` |
+| `capture` | 1 unit and one of `PSIV_CAPTURE_SLOTS` slots (default 3) per run | capture-worker slot class: `psiv-native-verify certify` (one slot per `--jobs` worker), `psiv-native-verify tape`, `psiv-native-verify route`, `psiv-native-verify ending staff`, `psiv-native-verify ending credits`, `psiv-native-verify flash-attack`, and `psiv-gate lock run --class capture -- <command>` |
+| `python` | 3 units | the Python suite or part of it: `psiv-gate lock run --class python -- python3 -m unittest ...` |
+| `pack` | 1 unit | a pack build with a built `psiv-pack`: `psiv-gate lock run --class pack -- rust/target/release/psiv-pack ...` (`cargo run`, which may compile it, is `build`) |
 
 The caller declares the class, and the lock trusts it. Under the host's budget,
 12 units fit beside three `capture`-class capture runs (15 of 16), while an
@@ -67,12 +65,12 @@ and no older version is kept.
 `run` requires `--class`: without one it prints the classes with their units and
 exits 2, so no command takes the whole machine by default.
 
-Before creating output, a driver can call `python3 tools/heavy_lock.py check-parent`.
+Before creating output, a driver can call `rust/target/debug/psiv-gate lock check-parent`.
 It checks for a raw shared or exclusive flock on the heavy lock by an ancestor.
 It names that parent on stderr and exits 2, or succeeds silently under a marked
 holder or with no such parent. It neither creates lock files nor joins the queue.
 
-`python3 tools/heavy_lock.py run --class build --log FILE -- <command>` opens
+`rust/target/debug/psiv-gate lock run --class build --log FILE -- <command>` opens
 and truncates `FILE` after the grant for the child's combined stdout and stderr.
 Lock waits and refusals stay live on stderr. Without `--log`, the child inherits
 both streams. Either way, `run` returns the child's exit code or 128 plus the
@@ -119,7 +117,7 @@ Measure a job, to size a class or to remeasure a row in
 [the measurement table](../DEVELOPMENT.md#heavy-run-lock), with:
 
 ```bash
-python3 tools/heavy_lock.py run --priority --class exclusive -- cargo run --locked --quiet --manifest-path rust/Cargo.toml --target-dir rust/target/psiv-gate -p psiv-gate -- tree-rss --json <file> -- <job>
+rust/target/debug/psiv-gate lock run --priority --class exclusive -- cargo run --locked --quiet --manifest-path rust/Cargo.toml --target-dir rust/target/psiv-gate -p psiv-gate -- tree-rss --json <file> -- <job>
 ```
 
 The separate target directory keeps sampler dependencies out of cold build
@@ -146,13 +144,13 @@ runs, and any job that peaks above its measurement.
 
 A gate takes the gate lock first and the heavy lock second, as every deployed
 gate does; the reverse order deadlocks against them. So never wrap the gate in
-`heavy_lock.py run`: the full gate queues first by itself (below), a priority
-fast tier is `PSIV_LOCK_PRIORITY=1 python3 tools/gate.py --fast`, and a gate
+`psiv-gate lock run`: the full gate queues first by itself (below), a priority
+fast tier is `PSIV_LOCK_PRIORITY=1 rust/target/debug/psiv-gate gate --fast`, and a gate
 nested under a heavy holder refuses (exit 2, naming the holder) when the gate
 lock is busy instead of waiting.
 
 Waiters queue in arrival order, with two ranks ahead of the rest. The full gate
-(`tools/gate.py` without `--fast`), which a pull request waits on to merge, goes
+(`psiv-gate gate` without `--fast`), which a pull request waits on to merge, goes
 ahead of every other waiter. `--priority` (or `PSIV_LOCK_PRIORITY=1` for an
 entry point that takes the lock itself, such as the fast tier) puts a waiter
 ahead of every normal waiter, including earlier ones. A holder is never
@@ -169,7 +167,7 @@ runs beside the granting loop; formatting never reads `/proc`. Observations
 refresh once per minute, and pending discovery is not a free-lock verdict. A
 gate waiting for its lock with `--wait` reports the same way, so a job runner
 that stops a job gone quiet sees it waiting. Without `--wait`, a held gate still
-refuses and names its holder (#387). `python3 tools/heavy_lock.py status` prints
+refuses and names its holder (#387). `rust/target/debug/psiv-gate lock status` prints
 a complete holder/waiter census or an explicit pending notice after one second;
 it never publishes a partial census as complete.
 

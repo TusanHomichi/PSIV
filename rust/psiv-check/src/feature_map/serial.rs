@@ -73,7 +73,7 @@ pub const ON_PURPOSE: [(&str, &str); 10] = [
     ),
     (
         "docs/campaign/CAMPAIGN_RUNNER.md",
-        "CARGO_BUILD_JOBS=2 python3 tools/heavy_lock.py run --class build -- \\",
+        "CARGO_BUILD_JOBS=2 rust/target/debug/psiv-gate lock run --class build -- \\",
     ),
     (
         "docs/sound/SOUND_INTEGRATION.md",

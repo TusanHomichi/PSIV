@@ -11,11 +11,12 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import time
 
-from tools import native_verifier, oracle_host
+from tools import gate_binary, native_verifier, oracle_host
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIRM_FRAME = 7401
@@ -55,7 +56,7 @@ def measure(rows: list[dict[str, str]], landing: int) -> dict:
 
 def fade_tool(arguments: list[str], output: Path, name: str) -> object:
     """Run the Rust analyzer under the build lock and retain its receipt."""
-    command = ["python3", "tools/heavy_lock.py", "run", "--class", "build", "--",
+    command = [os.fspath(gate_binary.gate_binary()), "lock", "run", "--class", "build", "--",
                "cargo", "run", "--quiet", "--manifest-path", "rust/Cargo.toml",
                "-p", "psiv-compare", "--bin", "flight-fades", "--", *arguments]
     started = time.monotonic()

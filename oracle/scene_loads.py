@@ -11,11 +11,12 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 import subprocess
 import time
 from pathlib import Path
 
-from tools import native_verifier, oracle_host
+from tools import gate_binary, native_verifier, oracle_host
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "oracle/core/genesis_plus_gx_libretro.so"
@@ -26,7 +27,7 @@ def sha(path: Path) -> str:
 
 
 def run_tool(arguments: list[str], out: Path, name: str) -> None:
-    command = ["python3", "tools/heavy_lock.py", "run", "--class", "build", "--",
+    command = [os.fspath(gate_binary.gate_binary()), "lock", "run", "--class", "build", "--",
                "cargo", "run", "--quiet", "--manifest-path", "rust/Cargo.toml",
                "-p", "psiv-compare", "--bin", "psiv-scene-loads", "--", *arguments]
     started = time.monotonic()
