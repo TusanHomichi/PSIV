@@ -103,7 +103,7 @@ fn zero_frame_probes_reject_controls_that_would_go_unused() {
 
 #[cfg(not(target_os = "linux"))]
 #[test]
-fn unsupported_hosts_refuse_before_launch_without_mapping_evidence() {
+fn unsupported_hosts_refuse_before_launch_without_process_supervision() {
     let scratch = psiv_testkit::scratch_dir("route-platform-refusal");
     let out = scratch.join("receipt");
     let result = Command::new(BIN)
@@ -112,7 +112,11 @@ fn unsupported_hosts_refuse_before_launch_without_mapping_evidence() {
         .output()
         .unwrap();
     assert_eq!(result.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&result.stderr).contains("/proc"));
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        stderr.contains("Linux process supervision"),
+        "unexpected stderr: {stderr}"
+    );
     assert!(!out.exists());
 }
 

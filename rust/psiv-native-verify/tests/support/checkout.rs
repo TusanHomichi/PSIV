@@ -16,6 +16,9 @@ pub struct Checkout {
 impl Checkout {
     pub fn new(label: &str) -> Self {
         let scratch = psiv_testkit::scratch_dir(label);
+        #[cfg(unix)]
+        let dir = fs::canonicalize(scratch.path()).expect("canonicalize checkout scratch dir");
+        #[cfg(not(unix))]
         let dir = scratch.path().to_path_buf();
         let home = dir.join("home");
         fs::create_dir_all(&home).expect("create test home");

@@ -90,7 +90,7 @@ fn parser_accepts_observations_hex_map_and_optional_controls() {
 
 #[cfg(not(target_os = "linux"))]
 #[test]
-fn unsupported_hosts_refuse_before_launch_without_mapping_evidence() {
+fn unsupported_hosts_refuse_before_launch_without_process_supervision() {
     let scratch = psiv_testkit::scratch_dir("tape-platform-refusal");
     let out = scratch.join("receipt");
     let result = Command::new(BIN)
@@ -99,7 +99,11 @@ fn unsupported_hosts_refuse_before_launch_without_mapping_evidence() {
         .output()
         .unwrap();
     assert_eq!(result.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&result.stderr).contains("/proc"));
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        stderr.contains("Linux process supervision"),
+        "unexpected stderr: {stderr}"
+    );
     assert!(!out.exists());
 }
 

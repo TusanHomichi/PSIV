@@ -340,7 +340,7 @@ pub fn run_route(args: &[String], handoff: HandoffMode) -> u8 {
             EXIT_OK
         }
         RouteAction::Run(_) if !cfg!(target_os = "linux") => {
-            refuse_cli("native route verification requires Linux /proc mapping evidence")
+            refuse_cli("native route verification requires Linux process supervision")
         }
         RouteAction::Run(parsed) => {
             if parsed.internal_held_route {
