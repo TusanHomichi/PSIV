@@ -13,8 +13,7 @@ test-support = ["dep:psiv-testkit"]
 [dependencies]
 kit-pack.workspace = true
 kit-settings.workspace = true
-kit-watch.workspace = true
-notify.workspace = true
+kit-watch-notify.workspace = true
 psiv-data.workspace = true
 psiv-frame.workspace = true
 psiv-pack.workspace = true
@@ -24,6 +23,7 @@ psiv-testkit = { workspace = true, optional = true }
 serde_json.workspace = true
 
 [dev-dependencies]
+notify.workspace = true
 psiv-testkit.workspace = true
 
 [lints]
