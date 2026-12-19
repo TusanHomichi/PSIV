@@ -1,0 +1,91 @@
+{
+  "conary": "note v1",
+  "change": "2z04khwtbyx20ycwqs1wefhnr8",
+  "repo": {
+    "owner": "TusanHomichi",
+    "name": "PSIV"
+  },
+  "pr": 1090,
+  "url": "https://github.com/TusanHomichi/PSIV/pull/1090",
+  "summary": "ci: replace linux nix flake workflow with native parallel ci",
+  "task": null,
+  "author": {
+    "kind": "person",
+    "login": "TusanHomichi",
+    "id": 41281403,
+    "session": null
+  },
+  "landing": {
+    "revision": "8ea826ddc8c7b25d86f201d20c946c613c06652d66cae3549ca99d33faad96df",
+    "before": "8bff4c0f5e33a698b505de331650d9761a0be4b5",
+    "after": "927ea7f65080881784d6a5ee19abe6853c91eb6f",
+    "by": {
+      "kind": "merge",
+      "login": "TusanHomichi",
+      "id": 41281403
+    },
+    "at": 1797640979000
+  },
+  "evidence": [
+    {
+      "kind": "ci",
+      "check": "bevy",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50417671208/job/155559847878"
+    },
+    {
+      "kind": "ci",
+      "check": "rust",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50417671208/job/155559847873"
+    },
+    {
+      "kind": "ci",
+      "check": "rust (windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50417671187/job/155559762093"
+    },
+    {
+      "kind": "ci",
+      "check": "changes",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50417671208/job/155559761502"
+    },
+    {
+      "kind": "ci",
+      "check": "house",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50417671253/job/155559761256"
+    },
+    {
+      "kind": "ci",
+      "check": "house/title (#1090)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50417671253"
+    },
+    {
+      "kind": "ci",
+      "check": "house/file-size (#1090)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50417671253"
+    },
+    {
+      "kind": "ci",
+      "check": "house/branch (#1090)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50417671253"
+    },
+    {
+      "kind": "ci",
+      "check": "house/mention (#1090)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50417671253"
+    },
+    {
+      "kind": "ci",
+      "check": "rust (macos-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50417671187/job/155559761837"
+    }
+  ]
+}
