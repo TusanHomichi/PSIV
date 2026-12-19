@@ -96,14 +96,10 @@ oracle/
 ├── fixture/                the replay-fixture extractor (the two CSVs, the roll
 │                           derivation, the observations, the fixture's shape);
 │                           `__main__.py` is `python3 -m oracle.fixture`
-├── decode_layout.py        decodes a --dump-state receipt into a layout
-├── reload_frames.py       forced field-reload measurements and retained evidence
-├── scroll_state.py         the camera and VDP scroll receipt that reads
 ├── checks.py               shared helpers for verify.sh's two lanes
 ├── core/…_libretro.so      built core (not committed)
 ├── gpgx-src/               core source checkout (not committed)
 ├── ram_map.json            RAM map, source of truth, with disassembly cites
-├── gen_ram_map.py          emits ram_map.tsv from the json
 ├── ram_map.tsv             generated flat map the C host reads
 ├── tapes/*.tape            input tapes
 ├── logs/*.csv              output logs (not committed)
@@ -113,12 +109,15 @@ oracle/
 `oracle/` is a package, and there is one way into it: **every entry point is a
 module run from the repository root** - `python3 -m oracle.force`,
 `python3 -m oracle.sweep`, `python3 -m oracle.fixture`,
-`python3 -m oracle.rng_trace`, `python3 -m oracle.decode_layout`, and
-`python3 -m oracle.scripts.<name>` for the analysis tools - so no tool needs
-`oracle/` or the repository root on `PYTHONPATH`, and every oracle import is
-absolute (`from oracle import route`). Running a module by its file path is not
-supported: no module under `oracle/` rewrites the interpreter's import path, so
-an import of a sibling oracle module resolves only through the package.
+`python3 -m oracle.rng_trace`, and `python3 -m oracle.scripts.<name>` for the
+analysis tools - so no tool needs `oracle/` or the repository root on
+`PYTHONPATH`, and every oracle import is absolute (`from oracle import route`).
+Layout decoding, scroll state decoding, RAM-map TSV generation, and forced
+field-reload measurements live in Rust (`psiv-oracle decode-layout`,
+`psiv-oracle gen-ram-map`, `psiv-oracle reload-frames`). Running a module by its
+file path is not supported: no module under `oracle/` rewrites the interpreter's
+import path, so an import of a sibling oracle module resolves only through the
+package.
 
 ### `.gitignore`
 
@@ -133,9 +132,10 @@ oracle/bin/
 oracle/frames/
 ```
 
-`host/`, `tapes/`, `ram_map.json`, `ram_map.tsv`, `gen_ram_map.py`,
+`host/`, `tapes/`, `ram_map.json`, `ram_map.tsv`,
 `build_core.sh` and `verify.sh` are harness code and **are** committed.
-Host building and freshness verification live in Rust (`rust/psiv-oracle/`).
+Host building, freshness verification, `gen-ram-map`, `decode-layout`, and
+`reload-frames` live in Rust (`rust/psiv-oracle/`).
 
 ## Running it
 

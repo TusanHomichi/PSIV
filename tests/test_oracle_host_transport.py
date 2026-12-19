@@ -29,7 +29,6 @@ PYTHON_LAUNCHERS = (
     "oracle/force/runs.py",
     "oracle/force/script_capture.py",
     "oracle/priority_openings.py",
-    "oracle/reload_frames.py",
     "oracle/scene_loads.py",
     "oracle/ship_flight.py",
     "oracle/scripts/anim_sweep.py",

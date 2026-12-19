@@ -69,9 +69,7 @@ PATTERN = "test*.py"
 #: Values are those historical seconds, with warmed research fixtures. Every
 #: name must be a module under tests/ (tests/test_py_suite.py checks), so a
 #: rename cannot leave a stale entry here.
-SLOW_PYTHON_MODULES = {
-    "test_oracle_battle_fixture_reload": 32.0,
-}
+SLOW_PYTHON_MODULES = {}
 
 #: Seconds each module of 3 s or more took in one full Python suite, plus every
 #: module in SLOW_PYTHON_MODULES whatever it took, so a module declared slow
@@ -86,7 +84,6 @@ SLOW_PYTHON_MODULES = {
 SCHEDULE_SECONDS = {
     "test_pr_gate_verdict": 15.9,
     "test_pr_gate_steps": 15.1,
-    "test_oracle_battle_fixture_reload": 7.7,
     "test_pr_gate_scope": 5.9,
 }
 

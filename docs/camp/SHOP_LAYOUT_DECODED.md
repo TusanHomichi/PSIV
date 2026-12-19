@@ -119,7 +119,7 @@ The single displayed row does not establish multi-page list geometry.
 
 ## Decoder delta and provisional surfaces
 
-The existing `oracle/decode_layout.py` and `oracle/host` were run read-only.
+The existing `psiv-oracle decode-layout` (`rust/psiv-oracle/src/decode_layout/`) and `oracle/host` were run read-only.
 The decoder's generic self-check passes for all ten state files, but its output
 is not a shop layout contract:
 

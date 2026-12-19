@@ -340,7 +340,7 @@ their oracle checks, are in [the software frame](SOFTWARE_FRAME.md).
 - **The plane scroll.** The `--dump-state` receipt of the MeetingRika fixture at retail frame 7250
 gives the scroll. The host resolves the
 Genesis Plus GX local VDP symbols from the loaded ELF; it does not change the
-third-party core ABI. `oracle/decode_layout.py` reports these numbers with
+third-party core ABI. `psiv-oracle decode-layout` reports these numbers with
 `grand_cross=0`:
 
 | input | decoded value | provenance |
@@ -549,7 +549,7 @@ in `psiv_core::scenes::SCENES`, with a missing-id negative control in
 destination pairs, the 10 temporary-object keys, the generic portrait's art /
 mapping / tile contract, both Enigma planes for each panel, their retail
 coordinates, and the opening image addresses. That suite also invokes
-`oracle/decode_layout.py` against the committed frame-4000 state; its
+`psiv-oracle decode-layout` against the committed frame-4000 state; its
 `self_check.passed` value is `true` and all four layout checks pass.
 
 Capture comparison uses `presentation-rmse`, described under the

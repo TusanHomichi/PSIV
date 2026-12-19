@@ -34,7 +34,7 @@ shell.
 The oracle state dump's `regions.cram` is the game-owned
 `Palette_Table_Buffer` shadow: 64 big-endian CRAM words at `$FFFFFB00`, not a
 guessed palette reconstructed from GPGX source. The paired PNG is from the
-same oracle frame. `oracle.scroll_state.decode_cram_shadow` preserves every
+same oracle frame. `psiv_oracle::scroll_state::decode_cram_shadow` preserves every
 raw word plus its `(r, g, b)` 0–7 levels, and `decode_scroll_state` includes it
 under `cram_shadow`.
 
@@ -115,7 +115,7 @@ oracle/bin/psiv_oracle \
   --dump-ram 7250:/tmp/psiv-scroll-check.ram \
   --dump-state 7250:/tmp/psiv-scroll-check.json
 
-python3 -m oracle.decode_layout \
+cargo run --locked --manifest-path rust/Cargo.toml -p psiv-oracle -- decode-layout \
   /tmp/psiv-scroll-check.json \
   --label meeting-rika-7250 \
   --output /tmp/psiv-scroll-check-layout.json \

@@ -464,7 +464,7 @@ load a save.
 
 `enemy_ability_index` was added to `oracle/ram_map.json` (`$FFFFEEA8`, size 2,
 group `battle`; see [oracle formats](../../oracle/FORMATS.md#ram-map)) and
-`ram_map.tsv` regenerated with `oracle/gen_ram_map.py`. With it in the log the
+`ram_map.tsv` regenerated with `psiv-oracle gen-ram-map`. With it in the log the
 word's whole life is visible frame by frame - the transitions below are read
 from captures of these tapes with the current map:
 

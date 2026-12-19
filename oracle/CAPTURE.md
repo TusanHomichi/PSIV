@@ -196,7 +196,7 @@ bank was found after a mapped-column search returned a confident wrong answer.
 
 `--dump-state <frame>:<path>` (up to 128 frame receipts per oracle run) writes
 the named plane/CRAM/sprite buffers plus
-the scroll receipt used by `oracle/decode_layout.py`: camera position and step
+the scroll receipt used by `psiv-oracle decode-layout`: camera position and step
 counters, H-int state, the generated H-scroll work buffer, the
 `Chunk_Table`/VSRAM-shadow source, VDP registers, VSRAM, and the active VDP
 H-scroll table and a raw `vdp_vram` 64 KiB receipt. The VDP words are emitted in Genesis big-endian order and the
@@ -209,7 +209,7 @@ For the MeetingRika receipt, add this flag to the Tape 28 command below:
 ```sh
 --dump-ram 7250:/tmp/psiv-scroll-check.ram \
 --dump-state 7250:/tmp/psiv-scroll-check.json
-python3 -m oracle.decode_layout \
+cargo run --locked --manifest-path rust/Cargo.toml -p psiv-oracle -- decode-layout \
   /tmp/psiv-scroll-check.json --label meeting-rika-7250 \
   --output /tmp/psiv-scroll-check-layout.json --grand-cross 0
 ```
