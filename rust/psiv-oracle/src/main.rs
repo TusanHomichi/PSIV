@@ -40,6 +40,7 @@ usage:
   psiv-oracle find-battle --prelude PATH --out PATH [options]
   psiv-oracle navigate --prelude PATH --to-map N --out PATH [options]
   psiv-oracle sweep-encounter <tape> <mark> <lo> <hi> <step> [options]
+  psiv-oracle verify-checks <findings|battle-findings> <out-dir> [--repo-root DIR]
   psiv-oracle rpc
 
 options:
@@ -374,6 +375,7 @@ fn run(args: &[String]) -> ExitCode {
         Some("sweep-encounter") => {
             return psiv_oracle::scripts::sweep_encounter::run_cli(&args[1..]);
         }
+        Some("verify-checks") => return psiv_oracle::verify_checks::run_cli(&args[1..]),
         _ => {}
     }
     let cli = match parse_args(args) {

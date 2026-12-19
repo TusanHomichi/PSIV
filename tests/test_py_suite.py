@@ -251,7 +251,6 @@ class PlanCase(unittest.TestCase):
                 with self.subTest(argv=argv), \
                         patch.object(py_suite, "SCHEDULE_SECONDS", {"test_zeta": 90.0, "test_slow": 7.0}), \
                         patch.object(py_suite, "SLOW_PYTHON_MODULES", {"test_slow": 7.0}), \
-                        patch.object(py_suite, "prepare_helpers", return_value={}), \
                         patch("sys.stderr", new_callable=io.StringIO) as report:
                     code = py_suite.main([*argv, "--start", str(suite.start), "--jobs", "1"])
                 self.assertEqual(code, 0, report.getvalue())

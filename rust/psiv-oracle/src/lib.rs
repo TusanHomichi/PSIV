@@ -23,6 +23,7 @@ pub mod ship_flight;
 pub mod sweep;
 pub mod tape;
 pub mod text_decode;
+pub mod verify_checks;
 
 pub use compare::{At, Changes, First, Images, Pixel, Report, Source, Stop, Vdp, Work};
 use host::{CLOCK, Sampled, counter};

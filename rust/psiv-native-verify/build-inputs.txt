@@ -464,6 +464,10 @@ rust/psiv-oracle/src/sweep/route_abilities/scope.rs
 rust/psiv-oracle/src/sweep/zelan.rs
 rust/psiv-oracle/src/tape.rs
 rust/psiv-oracle/src/text_decode.rs
+rust/psiv-oracle/src/verify_checks/battle.rs
+rust/psiv-oracle/src/verify_checks/chests.rs
+rust/psiv-oracle/src/verify_checks/findings.rs
+rust/psiv-oracle/src/verify_checks/mod.rs
 rust/psiv-pack/Cargo.toml
 rust/psiv-pack/src/battle/abilities.rs
 rust/psiv-pack/src/battle/animations/mapping.rs

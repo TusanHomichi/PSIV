@@ -205,8 +205,8 @@ into the run's own exit status.
 ## 3. Reproducing one of them
 
 From a checkout with the ROM linked in and the core built
-(`oracle/build_core.sh`). The host needs no preparation: `oracle.force` asks
-`tools/oracle_host.py` (`psiv-oracle`) for a `psiv_oracle` compiled from
+(`oracle/build_core.sh`). The host needs no preparation: `psiv-oracle` builds
+and verifies a `psiv_oracle` compiled from
 `oracle/host/` as it stands, and rebuilds it when it is not
 ([`oracle/README.md`](../../oracle/README.md#building-the-host-and-why-it-cannot-be-stale)):
 

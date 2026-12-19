@@ -47,7 +47,7 @@ fn git_command(root: &Path, args: &[&str]) -> Result<std::process::Output, Strin
 /// Inspect `root`'s candidate SHA, dirty flag, and `git status --porcelain`
 /// paths. A directory git cannot describe still yields a valid provenance
 /// record (`candidate_sha: null`, `short_sha: "nogit"`, `dirty: null`, and
-/// `git_error`), matching `tools/native_verifier.py::git_info`.
+/// `git_error`).
 #[must_use]
 pub fn collect_git_provenance(root: &Path) -> GitProvenance {
     let head_output = match git_command(root, &["rev-parse", "HEAD"]) {
@@ -137,7 +137,7 @@ pub fn collect_git_provenance(root: &Path) -> GitProvenance {
     }
 }
 
-/// Format `when` as `YYYYmmddTHHMMSSZ` (matching `tools/native_verifier.py::utc_stamp`).
+/// Format `when` as `YYYYmmddTHHMMSSZ`.
 #[must_use]
 pub fn utc_stamp(when: SystemTime) -> String {
     let secs = when

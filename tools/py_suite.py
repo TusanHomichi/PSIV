@@ -11,13 +11,6 @@ is empty, so one-time research fixtures are paid once per worker, not
 once per module. `--fast` leaves out SLOW_PYTHON_MODULES: the per-commit
 tier. The full gate runs every module.
 
-Before any worker starts, the Rust helpers the modules run are provisioned
-once by prepare_helpers. The gate builds missing products together in
-the helpers' own target (psiv-gate helpers),
-and each worker gets their paths in the helpers' `PSIV_*_BINARY` variables. So
-no module builds one in its worker, waiting on the gate's Rust lane for
-Cargo's lock on the workspace target.
-
 The pool has min(available cores, PYTHON_MEASURED_WORKERS) workers, or
 `--jobs N`; the cap is the worker count measured to fit the gate's lock class.
 Modules go out longest first: those in SCHEDULE_SECONDS by their measured
@@ -338,21 +331,6 @@ def _spawn_pool(workers, start, cwd):
                                initializer=_worker_setup, initargs=(start, cwd))
 
 
-def prepare_helpers():
-    """Resolve the lock client once, then the helpers under its reservation."""
-    if __package__:
-        from . import gate_binary, native_verifier, oracle_host, rust_helper
-    else:
-        import gate_binary
-        import native_verifier
-        import oracle_host
-        import rust_helper
-    gate = gate_binary.gate_binary()
-    helpers = rust_helper.provision(Path(TOOLS_DIR).parent, (
-        native_verifier.HELPER, rust_helper.SCENE_LOADS, oracle_host.HELPER), gate=gate)
-    return {gate_binary.GATE_BINARY_ENV: str(gate), **helpers}
-
-
 def main(argv=None):
     """`python3 tools/py_suite.py [--fast] [--jobs N] [--start DIR]`, run from the root."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -362,24 +340,8 @@ def main(argv=None):
                         f"cores, at most {PYTHON_MEASURED_WORKERS})")
     parser.add_argument("--start", default="tests", help="the test directory (default tests)")
     args = parser.parse_args(argv)
-    try:
-        binaries = prepare_helpers()
-    except (OSError, ValueError) as error:
-        print(f"Python suite prerequisite failed: {error}", file=sys.stderr)
-        return 1
-    # One attested artifact per helper for this frozen suite, including spawned
-    # workers. Leave the caller's environment intact when main() runs in-process.
-    previous = {key: os.environ.get(key) for key in binaries}
-    os.environ.update({key: str(binary) for key, binary in binaries.items()})
-    try:
-        excluded = SLOW_PYTHON_MODULES if args.fast else ()
-        return run_suite(args.start, excluded, workers=args.jobs)
-    finally:
-        for key, value in previous.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
+    excluded = SLOW_PYTHON_MODULES if args.fast else ()
+    return run_suite(args.start, excluded, workers=args.jobs)
 
 
 if __name__ == "__main__":

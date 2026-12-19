@@ -1,7 +1,6 @@
 //! Shared helpers for reading oracle CSV logs and stepping the cartridge RNG.
 //!
-//! Ported from `oracle/checks.py` (kept on disk while `oracle/verify.sh` still
-//! imports it).
+//! Shared CSV log loading and `UpdateRNGSeed` helpers for `oracle/verify.sh` checks.
 
 use std::collections::HashMap;
 use std::fs;
