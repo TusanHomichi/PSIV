@@ -46,7 +46,7 @@ pub const CERTIFY_KEY: &str = "certify";
 /// no merge ran certify). `certify` defaults to the Bevy capture backend;
 /// `PSIV_CAPTURE_SLOTS=4` still sizes the capture-worker slot budget for the
 /// `capture` lock class.
-pub const CERTIFY_COMMAND: &str = "PSIV_CAPTURE_SLOTS=4 python3 tools/certify.py --jobs 4";
+pub const CERTIFY_COMMAND: &str = "PSIV_CAPTURE_SLOTS=4 cargo run --locked --quiet --manifest-path rust/Cargo.toml -p psiv-native-verify -- certify --jobs 4";
 
 /// Structured representation of `rust/psiv-gate/commands.json`.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]

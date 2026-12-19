@@ -5,7 +5,7 @@
     "fmt": "cargo fmt --manifest-path rust/Cargo.toml --all --check",
     "test": "cargo test --manifest-path rust/Cargo.toml --workspace --no-fail-fast",
     "clippy": "cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings",
-    "certify": "PSIV_CAPTURE_SLOTS=4 python3 tools/certify.py --jobs 4",
+    "certify": "PSIV_CAPTURE_SLOTS=4 cargo run --locked --quiet --manifest-path rust/Cargo.toml -p psiv-native-verify -- certify --jobs 4",
     "quick": "PYTHONPATH=. python3 tools/py_suite.py --fast"
   },
   "full": ["checks", "suite", "fmt", "test", "clippy", "certify"],

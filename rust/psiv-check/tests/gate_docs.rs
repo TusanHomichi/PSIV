@@ -290,8 +290,9 @@ fn negative_control_certify_dropped_drifted_or_in_fast_tier_fails() {
 
     // 2. Certify command string drifted.
     let mut drifted = json_inventory();
-    drifted["commands"][CERTIFY_KEY] =
-        json!("PSIV_CAPTURE_SLOTS=4 python3 tools/certify.py --jobs 1");
+    drifted["commands"][CERTIFY_KEY] = json!(
+        "PSIV_CAPTURE_SLOTS=4 cargo run --locked --quiet --manifest-path rust/Cargo.toml -p psiv-native-verify -- certify --jobs 1"
+    );
     let dev = render_development(
         &tier_commands_from_value(&drifted, "full"),
         &tier_commands_from_value(&drifted, "fast"),

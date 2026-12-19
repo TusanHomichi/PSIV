@@ -2,7 +2,7 @@
 //! enumeration & fingerprinting, and stability checks
 //! (`psiv_native_verify::tape::evidence`, `#887`).
 //!
-//! Old Python test mapping (`tests/test_verify_native_tape.py`):
+//! Old Python test mapping (retired Python tape tests):
 //! - `NativeTapeIdentityGuard::test_changed_extension_or_driver_cannot_keep_a_stable_receipt`
 //!   -> [`changed_extension_or_driver_cannot_keep_a_stable_receipt`]
 //! - `NativeTapeIdentityGuard::test_untracked_directory_symlink_is_hashed_without_following_it`

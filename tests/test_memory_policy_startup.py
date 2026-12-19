@@ -10,9 +10,18 @@ import tempfile
 import unittest
 from unittest import mock
 
-from tests.native_launcher import verifier_inputs
-from tools import native_verifier, verify_native_route, verify_native_tape
+from tools import native_verifier
 from tools.gate_binary import GATE_BINARY_ENV, gate_binary, run_gate_command
+
+
+def verifier_inputs():
+    """Independent expected bytes for the verifier identity protocol."""
+    root = native_verifier.ROOT
+    manifest = root / "rust/psiv-native-verify/build-inputs.txt"
+    names = manifest.read_text(encoding="utf-8").splitlines()
+    if names != sorted(set(names)) or manifest.relative_to(root).as_posix() not in names:
+        raise AssertionError("verifier input manifest must be sorted, unique and include itself")
+    return {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in names}
 
 
 class ExistingArtifactTests(unittest.TestCase):
@@ -174,53 +183,6 @@ class StartupTests(unittest.TestCase):
                 Path(result.stdout.strip()).resolve(),
                 (native_verifier.ROOT / "tools/rust_helper.py").resolve(),
             )
-
-    def test_absolute_launchers_do_not_load_another_checkouts_tools(self):
-        with tempfile.TemporaryDirectory() as temp:
-            foreign = Path(temp)
-            foreign_tools = foreign / "tools"
-            foreign_tools.mkdir()
-            (foreign_tools / "__init__.py").write_text(
-                'raise AssertionError("imported tools from the caller checkout")\n')
-            for name in ("verify_native_tape", "verify_native_route",
-                         "verify_native_flash_attack"):
-                with self.subTest(name=name):
-                    launcher = native_verifier.ROOT / f"tools/{name}.py"
-                    args = ["--help"]
-                    result = subprocess.run(
-                        [sys.executable, str(launcher), *args],
-                        cwd=foreign, env=dict(os.environ, PYTHONPATH=temp),
-                        capture_output=True, text=True, check=False,
-                    )
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIn("usage:", result.stdout)
-
-    def test_launchers_provision_the_verifier_before_handing_off_admission(self):
-        for command, module, required, options in (
-            ("route", verify_native_route, "--run-dir", []),
-            ("route", verify_native_route, "--run-dir", ["--rss-bound-mb", "8"]),
-            ("tape", verify_native_tape, "--tape", []),
-            ("tape", verify_native_tape, "--tape", ["--rss-bound-mb", "8"]),
-            ("tape", verify_native_tape, "--tape", ["--rss-probe-save", "unused"]),
-        ):
-            events = []
-
-            def prepare():
-                events.append("prepare")
-                return Path(sys.executable)
-
-            def handoff(binary, args):
-                events.append("exec")
-                self.assertEqual(args[1:4], [command, "--root", str(native_verifier.ROOT)])
-                self.assertEqual(args[4:], arguments)
-                raise SystemExit(0)
-
-            arguments = [required, "unused", "--out", "unused", *options]
-            with self.subTest(command=command, options=options), \
-                    mock.patch.object(native_verifier, "prepare", side_effect=prepare), \
-                    mock.patch("os.execv", side_effect=handoff), self.assertRaises(SystemExit):
-                module.main(arguments)
-            self.assertEqual(events, ["prepare", "exec"])
 
 
 _CANCEL_OUTER = r"""

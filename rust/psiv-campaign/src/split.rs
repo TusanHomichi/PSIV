@@ -12,7 +12,7 @@
 //! slot carries no RNG state and no frame counter, so a loaded game restarts
 //! both and the same pads play other battles (the chapter-one-to-Holt piece
 //! ends on different bytes). The route's evidence is the whole tape from New
-//! Game; `tools/verify_native_route.py` replays that once and compares each
+//! Game; `psiv-native-verify route` replays that once and compares each
 //! chapter's save at the frame the chapter ended on.
 
 use psiv_runtime::tape::{Tape, TapeStart, fnv1a64};

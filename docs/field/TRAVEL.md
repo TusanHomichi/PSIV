@@ -183,7 +183,7 @@ rows, the cutscene return's ramp (`transitions.rs`,
 (`rust/psiv-runtime/tests/session_travel_windows.rs`) pins the frames
 through `Session::frame`, the pad ignored throughout.
 
-Four certified pairs (`tools/certify.py`, region-only) compare the native
+Four certified pairs (`psiv-native-verify certify`, region-only) compare the native
 captures with tape 36 in the 320×224 field viewport: `teleport-towns`, the
 list's window (pixels 144,104 to 256,200) at frame 8090 against
 `PSIV_DEBUG_CAMP=telepipe`; `teleport-message`, window `$45` (56,168 to

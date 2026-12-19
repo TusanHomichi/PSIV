@@ -1,5 +1,5 @@
 //! Optional oracle checks for the seven `CoverPlane::AboveWindows` certified
-//! pairs (`tools/certify.py`, TAPE_45 and TAPE_07) through `FieldAnimation` +
+//! pairs (`psiv-native-verify certify`, TAPE_45 and TAPE_07) through `FieldAnimation` +
 //! `Renderer::render_field`, without Godot or a display (#886):
 //!
 //! - `event-battle-band-first` (tick 515, frame 7801, `[0, 104, 320, 16]`)

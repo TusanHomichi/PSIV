@@ -2,7 +2,7 @@
 //! `camp-root` pair, drawn from the native runtime's state and the pack's
 //! pictures, against the hash-pinned oracle frame.
 //!
-//! The pair (`tools/certify.py`, `camp-root`) certifies the whole native
+//! The pair (`psiv-native-verify certify`, `camp-root`) certifies the whole native
 //! frame at tick 60 against tape 22's frame 7675, the camp's root over map
 //! `$13`. This check takes the band of that frame where the oracle shows the
 //! field's planes and nothing else: below the root menu window, above the

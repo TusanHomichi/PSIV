@@ -142,7 +142,7 @@ pub const ANGER_PAIRS: &[PairPin] = &[PairPin {
     rect: FULL,
 }];
 
-// Rows 0..72 hold an unpinned wandering NPC on map $13 (tools/certify.py,
+// Rows 0..72 hold an unpinned wandering NPC on map $13 (certify,
 // TAPE_42). The remaining rows include the full width in both hosts.
 pub const RECOVERY_PAIRS: &[PairPin] = &[PairPin {
     name: "recovery-flash",

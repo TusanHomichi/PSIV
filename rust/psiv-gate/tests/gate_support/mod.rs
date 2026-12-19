@@ -274,11 +274,6 @@ pub fn fixture_with_bin(prefix: &str) -> (TempDir, PathBuf) {
 if test "$1" = --version; then
     exit 0
 fi
-if test "$1" = tools/certify.py; then
-    echo certify >> order
-    test "$PSIV_CAPTURE_SLOTS" = 4
-    exit
-fi
 echo suite >> order
 test "$PYTHONPATH" = . || exit 99
 echo "Ran 2 tests in 0.000s" >&2
@@ -295,7 +290,6 @@ if test "$subcmd" = --version || test "$2" = --version; then
 fi
 test -z "${PROJ_WAIT_DIR+x}" || exit 99
 test -z "${PSIV_GATE_RECEIPT+x}" || exit 98
-echo "$subcmd" >> order
 echo "jobs=$CARGO_BUILD_JOBS threads=$RUST_TEST_THREADS class=$PSIV_HEAVY_LOCK_CLASS slots=$PSIV_HEAVY_LOCK_SLOTS held=$PSIV_HEAVY_LOCK_HELD bin=$PSIV_GATE_BINARY"
 for f in /proc/$$/fd/*; do
     for private in "$PSIV_HEAVY_LOCK_HELD" build/gate/.lock foreign.fd; do
@@ -303,8 +297,30 @@ for f in /proc/$$/fd/*; do
     done
 done
 if test "$subcmd" = run; then
-    while test "$#" -gt 1 && test "$1" != --target-dir; do shift; done
-    test "$2" = "${CARGO_TARGET_DIR:-rust/target}/psiv-check" || exit 97
+    target=""
+    pkg=""
+    prev=""
+    for arg in "$@"; do
+        if test "$prev" = --target-dir; then target="$arg"; fi
+        if test "$prev" = -p; then pkg="$arg"; fi
+        prev="$arg"
+    done
+    case "$pkg" in
+        psiv-check)
+            test "$target" = "${CARGO_TARGET_DIR:-rust/target}/psiv-check" || exit 97
+            echo run >> order
+            ;;
+        psiv-native-verify)
+            test -z "$target" || exit 95
+            test "$PSIV_CAPTURE_SLOTS" = 4 || exit 94
+            echo certify >> order
+            ;;
+        *)
+            echo "$subcmd" >> order
+            ;;
+    esac
+else
+    echo "$subcmd" >> order
 fi
 if test "$subcmd" = test; then
     echo "test result: ok. 2 passed; 0 failed; 1 ignored;" >&2

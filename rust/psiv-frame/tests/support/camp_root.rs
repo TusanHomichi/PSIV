@@ -3,7 +3,7 @@
 //! and the oracle's VDP state at that frame, which says what each region of
 //! the frame shows before any pixel is compared.
 //!
-//! The pair (`tools/certify.py`, `camp-root`) certifies the whole native
+//! The pair (`psiv-native-verify certify`, `camp-root`) certifies the whole native
 //! frame at tick 60 against tape 22's frame 7675, the camp's root over map
 //! `$13`. The session is the `PSIV_DEBUG_CAMP=1` fixture, driven headless as
 //! the shell drives it. The ROM-derived pack and the oracle files are local

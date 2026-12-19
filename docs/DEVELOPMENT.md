@@ -69,9 +69,10 @@ for details.
 cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy-preview
 ```
 
-For campaign replay, `tools/verify_native_tape.py` launches
-`psiv-native-verify tape` and `tools/verify_native_route.py` launches
-`psiv-native-verify route`. Both commands reserve the heavy-run lock
+For campaign replay, run
+`cargo run --locked --manifest-path rust/Cargo.toml -p psiv-native-verify -- tape`
+or `cargo run --locked --manifest-path rust/Cargo.toml -p psiv-native-verify -- route`.
+Both commands reserve the heavy-run lock
 ([native tape replay](campaign/CAMPAIGN_RUNNER.md#native-tape-replay),
 [native drivers](campaign/NATIVE_DRIVERS.md)). Default bindings live in
 [PLAYING.md](PLAYING.md#controls) (`rust/psiv-data/src/settings.rs`). Set
@@ -226,7 +227,8 @@ Use [scheduled battle replay](campaign/NATIVE_DRIVERS.md#replay-battle-inputs-at
 to observe command menus on both sides of an ordinary pad press.
 
 To run the full comparison plan, use
-`python3 tools/certify.py`, which runs the [Bevy capture
+`cargo run --locked --manifest-path rust/Cargo.toml -p psiv-native-verify -- certify`,
+which runs the [Bevy capture
 backend](development/verification.md#compare-bevy-captures) (`--backend godot`
 is refused by `certify`).
 
@@ -290,7 +292,7 @@ PYTHONPATH=. python3 tools/py_suite.py
 cargo fmt --manifest-path rust/Cargo.toml --all --check
 cargo test --manifest-path rust/Cargo.toml --workspace --no-fail-fast
 cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
-PSIV_CAPTURE_SLOTS=4 python3 tools/certify.py --jobs 4
+PSIV_CAPTURE_SLOTS=4 cargo run --locked --quiet --manifest-path rust/Cargo.toml -p psiv-native-verify -- certify --jobs 4
 ```
 
 `python3 tools/gate.py` runs this exact list from one entry point and writes a
@@ -344,7 +346,7 @@ ignore checks live in `rust/psiv-gate/tests/local_inputs/gitignore_inputs.rs`.
 Hosted CI (`.github/workflows/ci.yml`) runs native parallel Rust, Bevy, and
 Python checks on every pull request and push to `main` from the tracked tree
 alone (`psiv-check`, `cargo fmt`, strict Clippy, non-pack Rust tests,
-gate/certify/fixture/host/platform Python tests, and Bevy software Vulkan/Xvfb
+gate/fixture/host/platform Python tests, and Bevy software Vulkan/Xvfb
 checks). On pull requests, once reviews are clean, the steward runs
 `tools/pr_gate.py` (`python3 tools/gate.py --wait`) on the machine with the
 local inputs and publishes the `gate` status.
@@ -459,7 +461,7 @@ reservation.
 
 ```bash
 python3 tools/heavy_lock.py run --class build -- cargo build --locked --manifest-path rust/Cargo.toml -p psiv-native-verify
-python3 tools/heavy_lock.py run --class python -- python3 -m unittest tests.test_verify_native_tape tests.test_memory_policy_startup
+python3 tools/heavy_lock.py run --class python -- python3 -m unittest tests.test_memory_policy_startup
 ```
 
 The verifier checks an existing binary's embedded source identity before

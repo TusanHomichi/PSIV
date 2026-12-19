@@ -143,7 +143,7 @@ The configured ticks include the inline action waits and measured panel lag
 retains the window and portrait through this loop until `$078FAE` (#636), so
 all three recipes use the full 320×224 frame, including the rise's window and portrait.
 The earlier cropped-rise sweep below measures the panels and backdrop; it
-cannot certify the newly included window and portrait. `tools/certify.py`
+cannot certify the newly included window and portrait. `psiv-native-verify certify`
 checks the full region at each configured pin.
 
 | pair | configured pairing |
@@ -239,8 +239,9 @@ leave the native eight frames early. The
 [instruction trace](../../oracle/CAPTURE.md#scene-load-measurements) separates
 those routine boundaries rather than charging all eight to Nemesis.
 
-Run every pair with `python3 tools/certify.py`. The launcher runs
-`psiv-native-verify certify`, which runs the Bevy live-planes capture
+Run every pair with
+`cargo run --locked --manifest-path rust/Cargo.toml -p psiv-native-verify -- certify`,
+which runs the Bevy live-planes capture
 host (`psiv-bevy-capture`) over software Vulkan, rebuilds that host when needed,
 and writes a receipt under
 `build/certify/` (`--backend godot` is refused). The [certification plan](../../rust/psiv-native-verify/src/certification/plan.rs)

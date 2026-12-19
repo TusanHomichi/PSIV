@@ -26,7 +26,7 @@ fn plans_preserve_document_order_and_the_one_way_cargo_wait() {
     assert!(lane_commands(0)[1].starts_with("cargo clippy "));
     assert!(lane_commands(1)[1].contains("tools/py_suite.py"));
     assert!(lane_commands(2)[0].starts_with("cargo fmt "));
-    assert!(lane_commands(2)[1].contains("tools/certify.py"));
+    assert!(lane_commands(2)[1].contains("-p psiv-native-verify -- certify --jobs 4"));
     let targets: Vec<_> = full
         .steps
         .iter()
