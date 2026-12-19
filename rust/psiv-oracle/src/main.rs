@@ -24,6 +24,7 @@ usage:
   psiv-oracle fingerprint [--host-dir DIR] [--repo-root DIR]
   psiv-oracle gen-ram-map [--repo-root DIR]
   psiv-oracle fixture --trace PATH --log PATH --out PATH [options]
+  psiv-oracle force (--formation ID | --event IDX) --out DIR [options]
   psiv-oracle decode-layout <STATE> --output PATH [--label LABEL] [--expect-text TEXT]... [--title] [--grand-cross N]
   psiv-oracle reload-frames [options]
   psiv-oracle rng-trace check <trace.csv> <ram-log.csv>
@@ -354,6 +355,7 @@ fn run(args: &[String]) -> ExitCode {
         }
         Some("gen-ram-map") => return psiv_oracle::gen_ram_map::run_cli(&args[1..]),
         Some("fixture") => return psiv_oracle::fixture::run_cli(&args[1..]),
+        Some("force") => return psiv_oracle::force::run_cli(&args[1..]),
         Some("decode-layout") => return psiv_oracle::decode_layout::run_cli(&args[1..]),
         Some("reload-frames") => return psiv_oracle::reload_frames::run_cli(&args[1..]),
         Some("rng-trace") => return psiv_oracle::rng_trace::run_cli(&args[1..]),

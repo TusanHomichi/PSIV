@@ -32,7 +32,70 @@ from oracle.sweep import Options, Sweep, list_formations, main, record_path
 from oracle.sweep import jobs as sweep_jobs
 from oracle.sweep import manifest, reextract
 from oracle.sweep.plan import write_list
-from tests.test_oracle_force_battle import ENCOUNTERS, PackFixture
+
+FORMATIONS = [
+    {"id": 5, "enemies": [{"slot": 1, "enemy_id": 10},
+                          {"slot": 2, "enemy_id": 10}]},
+    {"id": 6, "enemies": [{"slot": 1, "enemy_id": 15}]},
+]
+ENEMIES = [
+    {"id": 10, "symbol": "TestFoe", "hp": 25,
+     "ai": {"regular_ability_ids": [2] * 8, "conditional_ability_ids": [0] * 4}},
+    {"id": 15, "symbol": "OtherFoe", "hp": 261,
+     "ai": {"regular_ability_ids": [0, 0, 0, 0, 0, 0, 8, 8],
+            "conditional_ability_ids": [0] * 4}},
+]
+ENCOUNTERS = {
+    "map_bindings": [{"map_id": 7, "map_symbol": "TestCave", "in_table": True,
+                      "group": 0, "value": 0},
+                     {"map_id": 9, "map_symbol": "TestTown", "in_table": True,
+                      "group": None, "value": 255}],
+    "position_grids": [{"map": {"id": 0}, "columns": 64, "rows": 2,
+                        "cells": [[255, 255, 255, 1] + [255] * 60,
+                                  [255] * 64]}],
+}
+RAM_MAP = {"fields": [
+    {"name": "map_index", "addr": "FFFFEC28", "size": 2, "hex": True},
+    {"name": "c1_x_px", "addr": "FFFFC030", "size": 2},
+    {"name": "c1_y_px", "addr": "FFFFC034", "size": 2},
+    {"name": "vehicle_index", "addr": "FFFFF43C", "size": 2, "hex": True},
+    {"name": "mota_battle_bg_index", "addr": "FFFFECEF", "size": 1, "hex": True},
+    {"name": "rng_hi", "addr": "FFFFEF0C", "size": 2, "hex": True},
+]}
+
+
+def _write_pack(root, groups, encounters):
+    battle = os.path.join(root, "battle")
+    os.makedirs(battle, exist_ok=True)
+    with open(os.path.join(battle, "formations.json"), "w") as handle:
+        json.dump({
+            "formations": FORMATIONS,
+            "boss_formations": [],
+            "encounter_groups": {"groups": [{"group": group, "formation_ids": ids}
+                                            for group, ids in sorted(groups.items())]},
+            **encounters,
+        }, handle)
+    with open(os.path.join(battle, "enemies.json"), "w") as handle:
+        json.dump({"enemies": ENEMIES}, handle)
+
+
+class PackFixture(unittest.TestCase):
+    """Minimal temporary pack and RAM map fixture for sweep tests."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.pack_dir = os.path.join(self.dir.name, "runtime-pack")
+        _write_pack(self.pack_dir, {}, ENCOUNTERS)
+        self.ram_map = os.path.join(self.dir.name, "ram_map.json")
+        with open(self.ram_map, "w") as handle:
+            json.dump(RAM_MAP, handle)
+
+    def pack_from(self, groups, encounters):
+        root = tempfile.mkdtemp(dir=self.dir.name)
+        _write_pack(root, groups, encounters)
+        self.pack_dir = root
+        return Pack.load(pathlib.Path(root))
 
 #: The pack the sweep tests run against: every Motavia group is present, so the
 #: list is what `list_formations` makes of them - formation 5 in the on-foot
