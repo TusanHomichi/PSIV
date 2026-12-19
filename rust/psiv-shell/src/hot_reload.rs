@@ -1,14 +1,12 @@
-//! Engine-free event-driven `--dev` hot-reload controller, `kit-watch`
-//! filtering, and burst debouncing shared across Godot and Bevy hosts.
+//! Engine-free event-driven `--dev` hot-reload controller, `kit-watch-notify`
+//! filtering, and burst debouncing for the Bevy host.
 
 use std::ffi::OsStr;
 use std::path::PathBuf;
-use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-pub use kit_watch::WatchFilter;
-use notify::event::ModifyKind;
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher, recommended_watcher};
+pub use kit_watch_notify::WatchFilter;
+use kit_watch_notify::{DirWatcher, Event, is_relevant_event};
 
 use crate::install::ModSourceMode;
 use crate::shell_hud::take_trigger_down;
@@ -63,14 +61,7 @@ pub const MOD_WATCH_FILTER: WatchFilter<'static> =
 /// data/name modify) on non-ignored paths.
 #[must_use]
 pub fn is_relevant_mod_event(roots: &[PathBuf], event: &Event) -> bool {
-    let mutating_kind = matches!(
-        event.kind,
-        EventKind::Create(_)
-            | EventKind::Remove(_)
-            | EventKind::Any
-            | EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Name(_) | ModifyKind::Any)
-    );
-    mutating_kind && MOD_WATCH_FILTER.has_relevant_paths_under(roots, &event.paths)
+    is_relevant_event(roots, &MOD_WATCH_FILTER, event)
 }
 
 /// Action yielded by [`DevHotReload::poll_step`] on one frame/physics tick.
@@ -110,9 +101,7 @@ pub struct DevHotReload {
     enabled: bool,
     auto_reload: bool,
     reload_count: u64,
-    watched_roots: Vec<PathBuf>,
-    watcher: Option<RecommendedWatcher>,
-    rx: Option<Mutex<mpsc::Receiver<notify::Result<Event>>>>,
+    watcher: DirWatcher,
     pending_change_since: Option<Instant>,
     f5_key_down: bool,
     f6_key_down: bool,
@@ -126,9 +115,7 @@ impl DevHotReload {
             enabled,
             auto_reload: enabled,
             reload_count: 0,
-            watched_roots: Vec::new(),
-            watcher: None,
-            rx: None,
+            watcher: DirWatcher::new(),
             pending_change_since: None,
             f5_key_down: false,
             f6_key_down: false,
@@ -164,7 +151,7 @@ impl DevHotReload {
 
     #[must_use]
     pub fn watched_roots(&self) -> &[PathBuf] {
-        &self.watched_roots
+        self.watcher.watched_roots()
     }
 
     /// Drains any non-fatal watcher errors recorded during [`Self::drain_watcher_events`].
@@ -181,43 +168,9 @@ impl DevHotReload {
         if !self.enabled {
             return Ok(());
         }
-        // Register and filter with the same spelling. Removed files and
-        // old rename targets may no longer exist when an event arrives.
-        let mut errors = Vec::new();
-        let roots: Vec<_> = roots
-            .iter()
-            .filter_map(|root| match root.canonicalize() {
-                Ok(path) => Some(path),
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-                Err(err) => {
-                    errors.push(format!("`{}`: {err}", root.display()));
-                    None
-                }
-            })
-            .collect();
-        if self.watched_roots == roots && self.watcher.is_some() && errors.is_empty() {
-            return Ok(());
-        }
-        let (tx, rx) = mpsc::channel();
-        let mut watcher = recommended_watcher(move |res| {
-            let _ = tx.send(res);
-        })
-        .map_err(|err| format!("failed to create filesystem watcher: {err}"))?;
-
-        self.watched_roots.clear();
-        for root in roots {
-            match watcher.watch(&root, RecursiveMode::Recursive) {
-                Ok(()) => self.watched_roots.push(root),
-                Err(err) => errors.push(format!("`{}`: {err}", root.display())),
-            }
-        }
-        self.watcher = Some(watcher);
-        self.rx = Some(Mutex::new(rx));
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(format!("watch error(s): {}", errors.join("; ")))
-        }
+        self.watcher
+            .sync_roots(roots)
+            .map_err(|errors| format!("watch error(s): {}", errors.join("; ")))
     }
 
     /// Records a relevant filesystem event at `now` for debounce coalescing.
@@ -229,24 +182,11 @@ impl DevHotReload {
 
     /// Non-blockingly drains queued OS watcher events at `now`.
     pub fn drain_watcher_events(&mut self, now: Instant) {
-        let mut saw_change = false;
-        if let Some(rx_lock) = self.rx.as_ref()
-            && let Ok(rx) = rx_lock.lock()
-        {
-            while let Ok(item) = rx.try_recv() {
-                match item {
-                    Ok(event) if is_relevant_mod_event(&self.watched_roots, &event) => {
-                        saw_change = true;
-                    }
-                    Ok(_) => {}
-                    Err(err) => {
-                        self.pending_errors
-                            .push(format!("hot reload watcher event error: {err}"));
-                    }
-                }
-            }
+        let outcome = self.watcher.drain_relevant(&MOD_WATCH_FILTER);
+        for err in outcome.errors {
+            self.pending_errors.push(format!("hot reload {err}"));
         }
-        if saw_change {
+        if outcome.changed {
             self.record_relevant_change(now);
         }
     }
@@ -297,7 +237,8 @@ impl DevHotReload {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use notify::event::{AccessKind, CreateKind, DataChange, MetadataKind};
+    use kit_watch_notify::EventKind;
+    use notify::event::{AccessKind, CreateKind, DataChange, MetadataKind, ModifyKind};
     use std::path::Path;
 
     #[test]
@@ -405,9 +346,7 @@ mod tests {
         dev.sync_watch_roots(&[requested, scratch.join("missing")])
             .unwrap();
         let root = pack.canonicalize().unwrap();
-        assert_eq!(dev.watched_roots, std::slice::from_ref(&root));
-        let (tx, rx) = mpsc::channel();
-        dev.rx = Some(Mutex::new(rx));
+        assert_eq!(dev.watched_roots(), std::slice::from_ref(&root));
         let now = Instant::now();
         for file in [
             "mod_profile.json",
@@ -415,14 +354,13 @@ mod tests {
             "assets/.cache",
             "draft.SWO",
         ] {
-            tx.send(Ok(Event::new(EventKind::Remove(
-                notify::event::RemoveKind::File,
-            ))
-            .add_path(root.join(file))))
-                .unwrap();
+            let noise = Event::new(EventKind::Remove(notify::event::RemoveKind::File))
+                .add_path(root.join(file));
+            assert!(
+                !is_relevant_mod_event(dev.watched_roots(), &noise),
+                "{file}"
+            );
         }
-        dev.drain_watcher_events(now);
-        assert!(!dev.has_pending_change());
         // Both old and new names may be gone. A real old name still matters.
         let rename = Event::new(EventKind::Modify(ModifyKind::Name(
             notify::event::RenameMode::Both,
@@ -430,8 +368,30 @@ mod tests {
         .add_path(root.join("mod.json"))
         .add_path(root.join(".tmp"));
         assert!(!is_relevant_mod_event(&[], &rename));
-        tx.send(Ok(rename)).unwrap();
+        assert!(is_relevant_mod_event(dev.watched_roots(), &rename));
+        assert!(is_relevant_mod_event(
+            dev.watched_roots(),
+            &Event::new(EventKind::Any)
+        ));
+
+        // Ignored writes inside the registered pack must not arm a reload,
+        // while a real file write must flow through DirWatcher into poll_step.
+        std::fs::write(root.join("mod_profile.json"), "{}").unwrap();
+        std::fs::write(root.join("draft.SWO"), "noise").unwrap();
+        std::thread::sleep(Duration::from_millis(150));
         dev.drain_watcher_events(now);
+        assert!(dev.take_watch_errors().is_empty());
+        assert!(!dev.has_pending_change());
+
+        std::fs::write(root.join("mod.json"), "{}").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !dev.has_pending_change() && Instant::now() < deadline {
+            dev.drain_watcher_events(now);
+            assert!(dev.take_watch_errors().is_empty());
+            if !dev.has_pending_change() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         assert!(dev.has_pending_change());
         assert_eq!(
             dev.poll_step(now + DEBOUNCE_WINDOW, false, false, false),
@@ -439,9 +399,6 @@ mod tests {
                 reason: "Auto-reload"
             }
         );
-        tx.send(Ok(Event::new(EventKind::Any))).unwrap();
-        dev.drain_watcher_events(now);
-        assert!(dev.has_pending_change());
     }
 
     #[test]
