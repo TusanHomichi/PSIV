@@ -271,7 +271,7 @@ pub fn fixture_with_bin(prefix: &str) -> (TempDir, PathBuf) {
         &bin,
         "python3",
         r#"
-if test "$1" = -c; then
+if test "$1" = --version; then
     exit 0
 fi
 if test "$1" = tools/certify.py; then

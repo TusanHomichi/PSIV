@@ -335,13 +335,7 @@ fn toolchain_missing_body() {
         put(
             "python3",
             br#"#!/bin/sh
-[ "$1" = -c ] && [ -n "$2" ] || exit 1
-shift 2
-for module do
-    case "$module" in
-        no_such_pkg_887|broken_887|half_887.Image) echo "$module" ;;
-    esac
-done
+[ "$1" = --version ] || exit 1
 "#,
         );
     };
@@ -358,13 +352,7 @@ done
 
     // Absent python3 and absent cargo.
     assert_eq!(
-        preflight::toolchain_missing_with(
-            &env,
-            &dir,
-            &[("json", "JSON")],
-            &preflight::GATE_RUST_PROBES
-        )
-        .unwrap(),
+        preflight::toolchain_missing_with(&env, &dir, &preflight::GATE_TOOLCHAIN_PROBES).unwrap(),
         vec!["python3", "cargo", "rustfmt", "clippy"]
     );
 
@@ -377,96 +365,45 @@ done
     ] {
         put("python3", broken);
         assert_eq!(
-            preflight::toolchain_missing_with(
-                &env,
-                &dir,
-                &[("json", "JSON")],
-                &preflight::GATE_RUST_PROBES
-            )
-            .unwrap(),
+            preflight::toolchain_missing_with(&env, &dir, &preflight::GATE_TOOLCHAIN_PROBES)
+                .unwrap(),
             vec!["python3"]
         );
     }
     put_python();
     fs::set_permissions(bin.join("python3"), fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(
-        preflight::toolchain_missing_with(
-            &env,
-            &dir,
-            &[("json", "JSON")],
-            &preflight::GATE_RUST_PROBES
-        )
-        .unwrap(),
+        preflight::toolchain_missing_with(&env, &dir, &preflight::GATE_TOOLCHAIN_PROBES).unwrap(),
+        vec!["python3"]
+    );
+
+    // Failing/crashing python3 --version reports python3 missing.
+    put("python3", b"#!/bin/sh\nexit 2\n");
+    assert_eq!(
+        preflight::toolchain_missing_with(&env, &dir, &preflight::GATE_TOOLCHAIN_PROBES).unwrap(),
         vec!["python3"]
     );
 
     // Full toolchain present -> nothing missing.
     put_python();
     assert!(
-        preflight::toolchain_missing_with(
-            &env,
-            &dir,
-            &[("json", "JSON")],
-            &preflight::GATE_RUST_PROBES
-        )
-        .unwrap()
-        .is_empty()
+        preflight::toolchain_missing_with(&env, &dir, &preflight::GATE_TOOLCHAIN_PROBES)
+            .unwrap()
+            .is_empty()
     );
 
-    // Missing module + failing rustfmt & clippy reported in order.
+    // Failing rustfmt & clippy reported in order.
     put_cargo(&["fmt", "clippy"]);
     assert_eq!(
-        preflight::toolchain_missing_with(
-            &env,
-            &dir,
-            &[("json", "JSON"), ("no_such_pkg_887", "Nobody")],
-            &preflight::GATE_RUST_PROBES
-        )
-        .unwrap(),
-        vec!["Nobody", "rustfmt", "clippy"]
+        preflight::toolchain_missing_with(&env, &dir, &preflight::GATE_TOOLCHAIN_PROBES).unwrap(),
+        vec!["rustfmt", "clippy"]
     );
 
     // Rustup shim whose toolchain is missing fails all three Rust probes.
     put("cargo", b"#!/bin/sh\nexit 1\n");
     assert_eq!(
-        preflight::toolchain_missing_with(
-            &env,
-            &dir,
-            &[("json", "JSON")],
-            &preflight::GATE_RUST_PROBES
-        )
-        .unwrap(),
+        preflight::toolchain_missing_with(&env, &dir, &preflight::GATE_TOOLCHAIN_PROBES).unwrap(),
         vec!["cargo", "rustfmt", "clippy"]
-    );
-
-    // Broken module import and half-working submodule package.
-    put_cargo(&[]);
-    assert_eq!(
-        preflight::toolchain_missing_with(
-            &env,
-            &dir,
-            &[
-                ("broken_887", "Broken"),
-                ("half_887", "Half"),
-                ("half_887.Image", "HalfImg")
-            ],
-            &preflight::GATE_RUST_PROBES
-        )
-        .unwrap(),
-        vec!["Broken", "HalfImg"]
-    );
-
-    // Crashing python3 probe marks every requested module missing.
-    put("python3", b"#!/bin/sh\nexit 2\n");
-    assert_eq!(
-        preflight::toolchain_missing_with(
-            &env,
-            &dir,
-            &[("PIL.Image", "Pillow"), ("numpy", "NumPy")],
-            &preflight::GATE_RUST_PROBES
-        )
-        .unwrap(),
-        vec!["Pillow", "NumPy"]
     );
 }
 

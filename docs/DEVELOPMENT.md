@@ -23,15 +23,15 @@ toolchain [`rust-toolchain.toml`](../rust-toolchain.toml) pins, with edition
 is the version's one owner, so a version bump is a one-line change there.
 Supported platforms are a [roadmap](ROADMAP.md) decision.
 
-The extraction tools use Python's standard library. Pixel-comparison scripts
-also use Pillow and NumPy. The repository's own checks are the Rust binary
-`psiv-check` ([Run checks](#run-checks)). The Linux input audit uses `strace`.
+The remaining Python scripts use only Python's standard library. The
+repository's own checks are the Rust binary `psiv-check`
+([Run checks](#run-checks)). The Linux input audit uses `strace`.
 The float source guard is built into `psiv-check` (`psiv-check float`), using
 the Rust lexer and `pulldown-cmark` for CommonMark Rustdoc code blocks.
 Windowed Bevy checks on Linux use Xvfb and Mesa's Lavapipe Vulkan ICD.
 
-On x86-64 Linux, install the pinned Rust toolchain via rustup, Python with
-Pillow and NumPy, `cargo-deny`, `shellcheck`, `strace`, `pkg-config`, Xvfb with
+On x86-64 Linux, install the pinned Rust toolchain via rustup, Python 3,
+`cargo-deny`, `shellcheck`, `strace`, `pkg-config`, Xvfb with
 Mesa llvmpipe/Lavapipe, and the Bevy Linux build/runtime libraries (see
 `.github/workflows/ci.yml` for the exact apt package list). For Steam Deck
 packaging and release archives, see
