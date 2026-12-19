@@ -1,0 +1,67 @@
+{
+  "conary": "note v1",
+  "change": "3mas2263abedh7d037g0hkthvc",
+  "repo": {
+    "owner": "TusanHomichi",
+    "name": "PSIV"
+  },
+  "pr": 1089,
+  "url": "https://github.com/TusanHomichi/PSIV/pull/1089",
+  "summary": "ci: bump burrow house action pin",
+  "task": null,
+  "author": {
+    "kind": "person",
+    "login": "TusanHomichi",
+    "id": 41281403,
+    "session": null
+  },
+  "landing": {
+    "revision": "4e3367a894b59fc282c33b355588ce9d431c1ac399a7dba31d5cc07b726a4caf",
+    "before": "0e486987a0883644dd2b8811821f614e5a32ed2a",
+    "after": "f033b0ac95d14bcd2a176e4706ee572ad1e0b52d",
+    "by": {
+      "kind": "merge",
+      "login": "TusanHomichi",
+      "id": 41281403
+    },
+    "at": 1797638193000
+  },
+  "evidence": [
+    {
+      "kind": "ci",
+      "check": "house",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50411067043/job/155537340535"
+    },
+    {
+      "kind": "ci",
+      "check": "house/title (#1089)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50411067043"
+    },
+    {
+      "kind": "ci",
+      "check": "house/file-size (#1089)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50411067043"
+    },
+    {
+      "kind": "ci",
+      "check": "house/branch (#1089)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50411067043"
+    },
+    {
+      "kind": "ci",
+      "check": "house/mention (#1089)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50411067043"
+    },
+    {
+      "kind": "ci",
+      "check": "check",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/50411067034/job/155537340696"
+    }
+  ]
+}
