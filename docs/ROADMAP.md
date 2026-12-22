@@ -19,7 +19,7 @@ new side-quests, remixes, and standalone stories in the Algo universe.
   2026-10-15, replacing "Linux and the Steam Deck"), shipped on the native
   Bevy runtime. The project has no Windows or Mac
   hardware, so testers on those platforms can run the built-in `--self-check`
-  CLI smoke check (`-- --self-check`) and report its verdict.
+  CLI smoke check (`--self-check`) and report its verdict.
 - **Active work is GitHub issues**, under the record policy the
   [workflow](AGENT_WORKFLOW.md#where-work-and-its-record-live) owns.
 
@@ -62,7 +62,7 @@ The open items are the
 
 - **Built-in `--self-check` CLI smoke mode** (shipped) & reference comparison
   follow-up ([#134](https://github.com/TusanHomichi/PSIV/issues/134)):
-  `-- --self-check` verifies pack load (with `packs/sandbox` fallback), a
+  `--self-check` verifies pack load (with `packs/sandbox` fallback), a
   deterministic 60-frame simulation digest, settings round-trip, save-directory
   writability, and audio init (`0`/`1` exit code); comparing player builds
   against full reference checkpoints remains tracked under `#134`.

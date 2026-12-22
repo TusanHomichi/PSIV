@@ -1,4 +1,4 @@
-//! Persisted user configuration (`settings.json`) shared across tools and the Godot client.
+//! Persisted user configuration (`settings.json`) shared across tools and the native client.
 //!
 //! The file is the kit's unified layout ([`PsivSettings`]): the shared mod
 //! list beside PSIV's own block, [`PlayerSettings`]. Loading, migration from
@@ -229,7 +229,7 @@ cycle_enum! {
 }
 
 cycle_enum! {
-    /// Button prompt / badge family displayed in Godot UI hints.
+    /// Button prompt / badge family displayed in UI hints.
     pub enum ControllerGlyphs {
         /// Detect from the most recently active device or connected joypad name.
         #[default]
@@ -533,15 +533,15 @@ pub struct JoyAxisBinding {
 #[serde(deny_unknown_fields)]
 #[serde(default)]
 pub struct ActionBinding {
-    /// Symbolic keyboard key names (matching Godot `OS.get_keycode_string` tokens).
+    /// Symbolic keyboard key names (for example `"Z"`, `"X"`, `"Up"`, `"F1"`).
     pub keys: Vec<String>,
-    /// Godot `JoyButton` indices.
+    /// Gamepad button indices.
     pub joy_buttons: Vec<u8>,
-    /// Godot `JoyAxis` directional bindings.
+    /// Gamepad directional axis bindings.
     pub joy_axes: Vec<JoyAxisBinding>,
 }
 
-/// Ordered action names recognized by the input remapper and Godot client.
+/// Ordered action names recognized by the input remapper and native client.
 pub const KNOWN_INPUT_ACTIONS: &[&str] = &[
     "ui_up",
     "ui_down",

@@ -72,9 +72,6 @@ the driver's own seams:
 
 Malformed lengths, jumps, stack use, channels, voices, envelopes and FM3
 selectors surface as `SequenceError`; a song or effect that fails to build
-is reported through `SoundMachine::last_error()`. The differences from the
-cartridge that remain (modulation, the pan animation, the fade-out, special
-effects, and the guarded paths) are in
-[the source notes](../../docs/source-notes/README.md#other-recorded-deviations),
-and [#851](https://github.com/TusanHomichi/PSIV/issues/851) owns the unported
-ones.
+is reported through `SoundMachine::last_error()`. The guarded paths and
+retained approximations from the cartridge are recorded in
+[the source notes](../../docs/source-notes/README.md#other-recorded-deviations).

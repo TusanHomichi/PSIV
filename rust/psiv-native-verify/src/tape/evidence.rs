@@ -3,7 +3,7 @@
 //! This module checks file and pack identity, extension mappings, host
 //! power, checkpoints and observations before publishing a replay verdict.
 //!
-//! Process execution (`godot`, `xvfb-run`, heavy-lock admission, signals,
+//! Process execution (Bevy tape host, heavy-lock admission, signals,
 //! timeouts) lives outside this module.
 
 mod artifacts;

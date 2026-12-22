@@ -1,6 +1,6 @@
 //! Certified presentation pair table, clone environments, and pair selection.
 //!
-//! Each entry pairs a deterministic native Godot capture (fixed by its clone
+//! Each entry pairs a deterministic native Bevy capture (fixed by its clone
 //! environment and shot tick) with a SHA-256-pinned GPGX oracle frame and, when
 //! regenerable, its tape recipe. The opening hashes were pinned from the local
 //! frames on 2026-10-01 (the 2026-08-17 certification recorded no hash for

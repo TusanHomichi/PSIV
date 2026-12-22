@@ -379,19 +379,19 @@ save and consumes zero frames. It refuses input drops, observations and
 memory sampling, which require the continuous replay.
 
 ```bash
-# Build the release campaign runner, verifier, and headless Bevy capture host.
+# Build the release campaign runner, verifier, and headless Bevy tape host.
 CARGO_BUILD_JOBS=2 rust/target/debug/psiv-gate lock run --class build -- \
   cargo build --release --manifest-path rust/Cargo.toml -p psiv-campaign -p psiv-native-verify
 CARGO_BUILD_JOBS=2 rust/target/debug/psiv-gate lock run --class build -- \
-  cargo build --release --manifest-path bevy/Cargo.toml --bin psiv-bevy-capture
+  cargo build --release --manifest-path bevy/Cargo.toml --bin psiv-bevy-tape
 rust/target/release/psiv-campaign run rust/psiv-campaign/routes/main.json \
   --save-dir build/r2-route --tape build/r2-route/run.tape --report build/r2-route/report.json
 # Each verifier takes its own capture-class slot of the heavy-run lock.
 rust/target/release/psiv-native-verify route --run-dir build/r2-route --out build/r2-native \
-  --bevy-host bevy/target/release/psiv-bevy-capture
+  --bevy-host bevy/target/release/psiv-bevy-tape
 rust/target/release/psiv-native-verify route \
   --run-dir build/r2-route --out build/r2-native-continue --continue-probes \
-  --bevy-host bevy/target/release/psiv-bevy-capture
+  --bevy-host bevy/target/release/psiv-bevy-tape
 ```
 
 **Why one process, not one per chapter.** Replaying each chapter from the

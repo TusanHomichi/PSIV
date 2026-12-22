@@ -562,7 +562,7 @@
                 "properties": {
                   "joy_axes": {
                     "default": [],
-                    "description": "Godot `JoyAxis` directional bindings.",
+                    "description": "Gamepad directional axis bindings.",
                     "items": {
                       "additionalProperties": false,
                       "description": "Analog joypad axis + polarity binding.",
@@ -589,7 +589,7 @@
                   },
                   "joy_buttons": {
                     "default": [],
-                    "description": "Godot `JoyButton` indices.",
+                    "description": "Gamepad button indices.",
                     "items": {
                       "format": "uint8",
                       "maximum": 255,
@@ -600,7 +600,7 @@
                   },
                   "keys": {
                     "default": [],
-                    "description": "Symbolic keyboard key names (matching Godot `OS.get_keycode_string` tokens).",
+                    "description": "Symbolic keyboard key names (for example `\"Z\"`, `\"X\"`, `\"Up\"`, `\"F1\"`).",
                     "items": {
                       "type": "string"
                     },
