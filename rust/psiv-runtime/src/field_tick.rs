@@ -173,7 +173,21 @@ impl Runtime {
                         Err(_) => events.push(RuntimeEvent::UnpackedTarget { map: target_map }),
                     }
                 }
-                Effect::WarpUnmapped { cell } => events.push(RuntimeEvent::WarpUnmapped { cell }),
+                Effect::WarpUnmapped { cell } => {
+                    // On foot `FieldRoutine_Controls` runs `RunEvents` before
+                    // `RunMapTransitions` (`ps4.asm:116768-116773`), so a
+                    // trigger on a type-1 cell (e.g. Mota Spaceport's boarding
+                    // row, Garuberk Tower doors, or The Edge's final row)
+                    // starts its scene and never reaches `MapTransTile_MapChange`.
+                    if !triggers_run && let Some(landed_cell) = landed {
+                        triggers_run = true;
+                        events.extend(self.evaluate_triggers(landed_cell));
+                        if self.scene_active() {
+                            return events;
+                        }
+                    }
+                    events.push(RuntimeEvent::WarpUnmapped { cell });
+                }
                 Effect::Interact {
                     npc_index,
                     cell,
@@ -204,6 +218,7 @@ impl Runtime {
         // RunEvents: per rest-frame after a step, before the player moves
         // again, skipped when a transition already changed the map.
         if let Some(cell) = landed
+            && !triggers_run
             && !map_changed
             && !interaction_started
         {
