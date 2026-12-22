@@ -89,11 +89,10 @@ nine-cell strip adds one counted growth call. The preemptive transient uses
 the measured on-foot rectangle for all rosters. Without a VDP transfer model,
 these extensions can differ in count/seed phase, visible upload boundary or
 placement. They do not establish new retail measurements or alter first-round
-actor eligibility. In `opening.rs`, `Priority::Ambush` still returns
-`None`, so ambushes use the narration dwell
-([#722](https://github.com/TusanHomichi/PSIV/issues/722)). Integrated route
-and resume verification of the signed-priority openings is still missing
-([#723](https://github.com/TusanHomichi/PSIV/issues/723)).
+actor eligibility. In `opening.rs`, `Priority::Ambush` now uses the measured
+11-VInt ambush opening (`#722`); integrated campaign and resume verification
+of both signed-priority openings is tracked in
+[#723](https://github.com/TusanHomichi/PSIV/issues/723).
 
 ## Signed-priority instruction and window basis
 
@@ -131,11 +130,12 @@ Negative `$5326..$5358` sets enemy fighter routines to 2, party routines to
 `$FFFF4102` (`$5350`). `Battle_Routine` itself stays 2: the timer at
 `$FFFF4104`, initialized to 8, must pass through -1 at `$52C2..$52CA` before
 routine `$E` runs. The older shorthand that it immediately writes battle
-routine `$E` conflated those two cells. `Battle_OrderTurns` (`$54CC`) takes
-`$550A`'s enemy-only scan, makes its nine agility and four target draws, writes
-routine `$10`, clears priority, and returns at `$56D8`. There is no ambush
-narration window on this path. This corrects the static description below;
-the native timing follow-ups consume the landed measurements separately.
+routine `$E` conflated those two cells. `Battle_OrderTurns` (`$54CC`) takes `$550A`'s enemy-only scan, makes its nine
+agility and four target draws, writes routine `$10`, clears priority, and
+returns at `$56D8`. There is no ambush narration window on this path. The
+runtime opening (`rust/psiv-runtime/src/session/battle/opening.rs`,
+[ambush opening](../battle/BATTLE_COMMAND_UI.md#ambush-opening)) consumes this
+measured 11-VInt schedule (`#722`).
 
 ## 2026-10-03 — Rounds that open no party command window
 

@@ -833,10 +833,8 @@ impl BattleMode {
             BattleBeat::End(outcome) => self.finish = Some(BattleFinish::EndingBeat(outcome)),
             _ => {}
         }
-        if let BattleEvent::Started { priority, .. } = event
-            && let Some(opening) = opening::Opening::new(priority, self.party.len())
-        {
-            self.opening = Some(opening);
+        if let BattleEvent::Started { priority, .. } = event {
+            self.opening = Some(opening::Opening::new(priority, self.party.len()));
             self.command_open = false;
             return;
         }

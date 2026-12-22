@@ -232,7 +232,7 @@ fn opening_names_options_and_seed_follow_the_two_retail_tapes() {
 }
 
 #[test]
-fn ambush_retains_its_existing_opening_pending_its_dedicated_task() {
+fn ambush_enters_the_measured_opening_instead_of_narration_dwell() {
     let priority = Priority::Ambush;
     let Some(mut runtime) = runtime() else { return };
     runtime.start_battle(0x8A, runtime.battle_party()).unwrap();
@@ -249,10 +249,11 @@ fn ambush_retains_its_existing_opening_pending_its_dedicated_task() {
         BattleStart::Encounter(0x8A),
     );
     assert!(
-        mode.opening.is_none(),
-        "{priority:?} has its own retail routine"
+        mode.opening.is_some(),
+        "{priority:?} uses the retail 11-VInt ambush opening"
     );
-    assert_eq!(mode.current.unwrap().remaining, BATTLE_DWELL_FRAMES);
+    assert!(mode.current.is_none());
+    assert!(!mode.command_open);
 }
 
 /// The shell must receive the same clock contract for every entry route,
