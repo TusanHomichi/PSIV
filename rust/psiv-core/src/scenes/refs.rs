@@ -86,6 +86,7 @@ impl SceneRefs {
             | SceneOp::RunDialogueResume
             | SceneOp::RunDialogueResumeWithWindow(_)
             | SceneOp::SetFlag { .. }
+            | SceneOp::ModState(_)
             | SceneOp::LearnTechnique { .. }
             | SceneOp::JoinParty { .. }
             | SceneOp::RemovePartyMember { .. }

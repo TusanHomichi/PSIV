@@ -520,6 +520,41 @@
         }
       ]
     },
+    "DataModVarCmp": {
+      "description": "Signed 64-bit comparison predicate for `branch_mod_var`.",
+      "oneOf": [
+        {
+          "const": "equal",
+          "description": "`==`.",
+          "type": "string"
+        },
+        {
+          "const": "not_equal",
+          "description": "`!=`.",
+          "type": "string"
+        },
+        {
+          "const": "less",
+          "description": "`<`.",
+          "type": "string"
+        },
+        {
+          "const": "less_or_equal",
+          "description": "`<=`.",
+          "type": "string"
+        },
+        {
+          "const": "greater",
+          "description": "`>`.",
+          "type": "string"
+        },
+        {
+          "const": "greater_or_equal",
+          "description": "`>=`.",
+          "type": "string"
+        }
+      ]
+    },
     "DataMoneyTest": {
       "description": "Purse comparison mode for `branch_if_money_below`.",
       "oneOf": [
@@ -2434,6 +2469,157 @@
           "required": [
             "op",
             "world"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Set or clear a mod-namespaced flag (`<mod_id>:<name>`).",
+          "properties": {
+            "key": {
+              "description": "Namespaced flag key (`<mod_id>:<name>`).",
+              "type": "string"
+            },
+            "op": {
+              "const": "set_mod_flag",
+              "type": "string"
+            },
+            "value": {
+              "description": "Target boolean value.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "op",
+            "key",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Branch on a mod-namespaced flag (`<mod_id>:<name>`).",
+          "properties": {
+            "if_clear": {
+              "description": "Op index taken when clear.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "if_set": {
+              "description": "Op index taken when set.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "key": {
+              "description": "Namespaced flag key (`<mod_id>:<name>`).",
+              "type": "string"
+            },
+            "op": {
+              "const": "branch_mod_flag",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "key",
+            "if_set",
+            "if_clear"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Set a mod-namespaced signed 64-bit counter (`<mod_id>:<name>`).",
+          "properties": {
+            "key": {
+              "description": "Namespaced variable key (`<mod_id>:<name>`).",
+              "type": "string"
+            },
+            "op": {
+              "const": "set_mod_var",
+              "type": "string"
+            },
+            "value": {
+              "description": "Value to store (`0` clears the entry).",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "key",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Add `delta` (saturating) to a mod-namespaced counter (`<mod_id>:<name>`).",
+          "properties": {
+            "delta": {
+              "description": "Signed delta to add.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "key": {
+              "description": "Namespaced variable key (`<mod_id>:<name>`).",
+              "type": "string"
+            },
+            "op": {
+              "const": "add_mod_var",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "key",
+            "delta"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Branch on comparing a mod-namespaced counter against `value`.",
+          "properties": {
+            "cmp": {
+              "$ref": "#/$defs/DataModVarCmp",
+              "description": "Comparison predicate (`var <cmp> value`)."
+            },
+            "if_false": {
+              "description": "Op index taken otherwise.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "if_true": {
+              "description": "Op index taken when the comparison holds.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "key": {
+              "description": "Namespaced variable key (`<mod_id>:<name>`).",
+              "type": "string"
+            },
+            "op": {
+              "const": "branch_mod_var",
+              "type": "string"
+            },
+            "value": {
+              "description": "Right-hand comparison operand.",
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "op",
+            "key",
+            "cmp",
+            "value",
+            "if_true",
+            "if_false"
           ],
           "type": "object"
         }

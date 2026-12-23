@@ -414,6 +414,33 @@
                                 }
                               ]
                             },
+                            "forbid_mod_flag": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
                             "once": {
                               "anyOf": [
                                 {
@@ -555,6 +582,33 @@
                                 }
                               ]
                             },
+                            "require_mod_flag": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
                             "set_flag": {
                               "anyOf": [
                                 {
@@ -566,6 +620,33 @@
                                       "maximum": 65535,
                                       "minimum": 0,
                                       "type": "integer"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "set_mod_flag": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
                                     }
                                   ]
                                 },
@@ -606,6 +687,17 @@
                                       "maximum": 65535,
                                       "minimum": 0,
                                       "type": "integer"
+                                    }
+                                  ]
+                                },
+                                "forbid_mod_flag": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
                                     }
                                   ]
                                 },
@@ -663,6 +755,17 @@
                                     }
                                   ]
                                 },
+                                "require_mod_flag": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
                                 "set_flag": {
                                   "anyOf": [
                                     {
@@ -672,6 +775,17 @@
                                       "maximum": 65535,
                                       "minimum": 0,
                                       "type": "integer"
+                                    }
+                                  ]
+                                },
+                                "set_mod_flag": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
                                     }
                                   ]
                                 }
@@ -712,6 +826,17 @@
                                   "maximum": 65535,
                                   "minimum": 0,
                                   "type": "integer"
+                                }
+                              ]
+                            },
+                            "forbid_mod_flag": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
                                 }
                               ]
                             },
@@ -769,6 +894,17 @@
                                 }
                               ]
                             },
+                            "require_mod_flag": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              ]
+                            },
                             "set_flag": {
                               "anyOf": [
                                 {
@@ -778,6 +914,17 @@
                                   "maximum": 65535,
                                   "minimum": 0,
                                   "type": "integer"
+                                }
+                              ]
+                            },
+                            "set_mod_flag": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
                                 }
                               ]
                             }
@@ -824,6 +971,17 @@
                                 "maximum": 65535,
                                 "minimum": 0,
                                 "type": "integer"
+                              }
+                            ]
+                          },
+                          "forbid_mod_flag": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "maxLength": 4294967295,
+                                "type": "string"
                               }
                             ]
                           },
@@ -886,6 +1044,17 @@
                               }
                             ]
                           },
+                          "require_mod_flag": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            ]
+                          },
                           "set_flag": {
                             "anyOf": [
                               {
@@ -895,6 +1064,17 @@
                                 "maximum": 65535,
                                 "minimum": 0,
                                 "type": "integer"
+                              }
+                            ]
+                          },
+                          "set_mod_flag": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "maxLength": 4294967295,
+                                "type": "string"
                               }
                             ]
                           }
@@ -8565,6 +8745,25 @@
             }
           ]
         },
+        "suppress_retail_triggers": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "symbol": {
           "anyOf": [
             {
@@ -10828,6 +11027,17 @@
                       }
                     ]
                   },
+                  "forbid_mod_flag": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      }
+                    ]
+                  },
                   "id": {
                     "maximum": 99999,
                     "minimum": 0,
@@ -10887,6 +11097,17 @@
                       }
                     ]
                   },
+                  "require_mod_flag": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      }
+                    ]
+                  },
                   "set_flag": {
                     "anyOf": [
                       {
@@ -10896,6 +11117,17 @@
                         "maximum": 65535,
                         "minimum": 0,
                         "type": "integer"
+                      }
+                    ]
+                  },
+                  "set_mod_flag": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "maxLength": 4294967295,
+                        "type": "string"
                       }
                     ]
                   }
@@ -12989,6 +13221,9 @@
                 "mode"
               ],
               "type": "object"
+            },
+            "suppress_retail_triggers": {
+              "type": "boolean"
             },
             "symbol": {
               "anyOf": [

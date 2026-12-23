@@ -84,6 +84,7 @@ rust/psiv-core/src/lib.rs
 rust/psiv-core/src/map.rs
 rust/psiv-core/src/map_chests.rs
 rust/psiv-core/src/map_load.rs
+rust/psiv-core/src/mod_state.rs
 rust/psiv-core/src/palette.rs
 rust/psiv-core/src/palette/ending.rs
 rust/psiv-core/src/party.rs
@@ -222,6 +223,7 @@ rust/psiv-data/src/mods/derived.rs
 rust/psiv-data/src/mods/diff.rs
 rust/psiv-data/src/mods/ext.rs
 rust/psiv-data/src/mods/mod.rs
+rust/psiv-data/src/mods/mod_state.rs
 rust/psiv-data/src/mods/overlay.rs
 rust/psiv-data/src/mods/overlay_validate.rs
 rust/psiv-data/src/mods/patching.rs
@@ -625,6 +627,7 @@ rust/psiv-runtime/src/progression.rs
 rust/psiv-runtime/src/quake.rs
 rust/psiv-runtime/src/runtime_seams.rs
 rust/psiv-runtime/src/save.rs
+rust/psiv-runtime/src/save_txn.rs
 rust/psiv-runtime/src/scene_control.rs
 rust/psiv-runtime/src/scene_map.rs
 rust/psiv-runtime/src/scene_return.rs
@@ -664,6 +667,7 @@ rust/psiv-runtime/src/session/game_over.rs
 rust/psiv-runtime/src/session/job_board.rs
 rust/psiv-runtime/src/session/menu_scene.rs
 rust/psiv-runtime/src/session/mod.rs
+rust/psiv-runtime/src/session/mod_smoke.rs
 rust/psiv-runtime/src/session/notices.rs
 rust/psiv-runtime/src/session/retail_pace.rs
 rust/psiv-runtime/src/session/route.rs

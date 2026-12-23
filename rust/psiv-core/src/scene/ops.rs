@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use crate::geom::{Cell, Direction};
+use crate::mod_state::ModStateOp;
 use crate::scene_presentation::PresentationOp;
 use crate::scene_runner::actor::ActorAnimation;
 use crate::scene_runner::drift::{CoordCmp, NpcDrift};
@@ -954,6 +955,8 @@ pub enum SceneOp {
     Wreckage(WreckageOp),
     /// A write to a field-object slot the map's record left empty.
     Object(ObjectOp),
+    /// A read or write against mod-namespaced persistent state (`mod_state.rs`).
+    ModState(Box<ModStateOp>),
     /// Unconditional jump.
     Jump(usize),
     /// Finish the scene.

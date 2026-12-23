@@ -371,7 +371,18 @@ impl DialogueSet {
             ));
         }
 
+        if trees.len() > usize::from(u8::MAX) {
+            return Err(defect(
+                path,
+                format!(
+                    "{} trees exceed the 1-based u8 tree id space (max {})",
+                    trees.len(),
+                    u8::MAX
+                ),
+            ));
+        }
         let mut addresses = std::collections::BTreeSet::new();
+        let mut seen_trees = std::collections::BTreeSet::new();
         for (index, tree) in trees.iter().enumerate() {
             if tree.rom_offset.is_some() {
                 let address = tree
@@ -384,25 +395,21 @@ impl DialogueSet {
                     ));
                 }
             }
-            let number = u8::try_from(index + 1).map_err(|_| {
-                defect(
-                    path,
-                    format!(
-                        "the file holds {} trees, but a tree number is a byte: trees[{index}] \
-                         would be tree {}",
-                        trees.len(),
-                        index + 1
-                    ),
-                )
-            })?;
-            if tree.tree != number {
+            if tree.tree == 0 {
                 return Err(defect(
                     path,
                     format!(
-                        "trees are stored in tree order 1..={}, so trees[{index}] must be tree \
-                         {number}, not tree {}",
-                        trees.len(),
-                        tree.tree
+                        "tree numbers are 1-based, so trees[{index}] ({}) cannot be tree 0",
+                        tree.label
+                    ),
+                ));
+            }
+            if !seen_trees.insert(tree.tree) {
+                return Err(defect(
+                    path,
+                    format!(
+                        "trees[{index}] ({}): duplicate tree number {}",
+                        tree.label, tree.tree
                     ),
                 ));
             }

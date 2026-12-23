@@ -116,6 +116,10 @@ pub struct MapRecord {
     /// Data-driven mod triggers evaluated on landing after retail `events`.
     #[serde(default)]
     pub custom_triggers: Vec<DataMapTrigger>,
+    /// When `true`, skips compiled retail `RunEventsJmpTbl` triggers on this map
+    /// so mods can disable retail triggers cleanly without copying `events`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub suppress_retail_triggers: bool,
     /// `LoadMapObjects` entries.
     pub npcs: Vec<Npc>,
     /// `LoadTreasureChests` entries.
@@ -165,6 +169,10 @@ pub struct MapRecord {
     /// scenes and on flagged map loads (e.g. Dezolis Eclipse Torch `$08 -> $4B`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chunk_def_copies: Vec<ChunkDefCopy>,
+}
+
+const fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl MapRecord {

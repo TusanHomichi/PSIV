@@ -500,6 +500,21 @@ fn collect_pack_cross_ref_issues(
                 push(*if_set, next_map, next_tree);
                 push(*if_clear, next_map, next_tree);
             }
+            SceneOp::ModState(op) => match op.as_ref() {
+                psiv_core::ModStateOp::BranchFlag {
+                    if_set, if_clear, ..
+                } => {
+                    push(*if_set, next_map, next_tree);
+                    push(*if_clear, next_map, next_tree);
+                }
+                psiv_core::ModStateOp::BranchVar {
+                    if_true, if_false, ..
+                } => {
+                    push(*if_true, next_map, next_tree);
+                    push(*if_false, next_map, next_tree);
+                }
+                _ => push(index + 1, next_map, next_tree),
+            },
             SceneOp::BranchChoice { if_yes, if_no } => {
                 push(*if_yes, next_map, next_tree);
                 push(*if_no, next_map, next_tree);

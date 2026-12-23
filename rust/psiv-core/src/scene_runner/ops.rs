@@ -524,6 +524,7 @@ impl SceneRunner {
                 effects.push(SceneEffect::FlagChanged { flag, value });
                 self.pc += 1;
             }
+            SceneOp::ModState(ref op) => return self.run_mod_state_op(op, state),
             SceneOp::LearnTechnique {
                 character,
                 technique,
@@ -901,6 +902,62 @@ impl SceneRunner {
             }
         }
         Ok(())
+    }
+
+    fn run_mod_state_op(
+        &mut self,
+        op: &crate::ModStateOp,
+        state: &mut GameState,
+    ) -> Result<(), SceneFault> {
+        match op {
+            crate::ModStateOp::SetFlag { key, value } => {
+                if state.set_mod_flag(key.as_ref(), *value).is_err() {
+                    return Err(SceneFault::BadWrite);
+                }
+                self.pc += 1;
+                Ok(())
+            }
+            crate::ModStateOp::SetVar { key, value } => {
+                if state.set_mod_var(key.as_ref(), *value).is_err() {
+                    return Err(SceneFault::BadWrite);
+                }
+                self.pc += 1;
+                Ok(())
+            }
+            crate::ModStateOp::AddVar { key, delta } => {
+                if state.add_mod_var(key.as_ref(), *delta).is_err() {
+                    return Err(SceneFault::BadWrite);
+                }
+                self.pc += 1;
+                Ok(())
+            }
+            crate::ModStateOp::BranchFlag {
+                key,
+                if_set,
+                if_clear,
+            } => {
+                let target = if state.mod_flag(key) {
+                    *if_set
+                } else {
+                    *if_clear
+                };
+                Self::check_ok(self.jump_to(target))
+            }
+            crate::ModStateOp::BranchVar {
+                key,
+                cmp,
+                value,
+                if_true,
+                if_false,
+            } => {
+                let target = if cmp.matches(state.mod_var(key), *value) {
+                    *if_true
+                } else {
+                    *if_false
+                };
+                Self::check_ok(self.jump_to(target))
+            }
+        }
     }
 }
 

@@ -589,3 +589,308 @@ end
         "{rendered}"
     );
 }
+
+#[test]
+fn mod_state_ops_triggers_and_sidecar_survive_save_continue_without_altering_sram() {
+    use psiv_data::mods::slot_mod_state_path;
+
+    // Build a real GameData pack with suppress_retail_triggers + mod-flag custom_triggers
+    // (including a missing-event trigger to verify failed dispatch does not consume `once`).
+    let base = pack_with_custom_triggers_and_talk_npc();
+    let mut map_json = serde_json::to_value(base.map(psiv_data::MapId(0x0010)).unwrap()).unwrap();
+    map_json["suppress_retail_triggers"] = serde_json::json!(true);
+    map_json["custom_triggers"] = serde_json::json!([
+        {
+            "id": 10,
+            "rect": {"x": 5, "y": 4, "width": 1, "height": 1},
+            "forbid_mod_flag": "story-mod:stepped",
+            "event_index": 0x4100,
+            "once": true,
+            "set_mod_flag": "story-mod:stepped"
+        },
+        {
+            "id": 11,
+            "rect": {"x": 5, "y": 3, "width": 1, "height": 1},
+            "require_mod_flag": "story-mod:stepped",
+            "event_index": 0x4101,
+            "once": false
+        },
+        {
+            "id": 12,
+            "rect": {"x": 4, "y": 5, "width": 1, "height": 1},
+            "event_index": 0x4199,
+            "once": true,
+            "set_mod_flag": "story-mod:missing_fired"
+        }
+    ]);
+    let patched_map: MapRecord = serde_json::from_value(map_json).unwrap();
+    let mut data = GameData::from_parts(base.manifest().clone(), vec![patched_map]).unwrap();
+    data.set_dialogue(synthetic_dialogue_no_rom_offsets());
+
+    // Parse two scenes using mod_flag & mod_var statements and structured if/else.
+    let intro_src = "\
+scene 0x4100
+name \"Story_Intro\"
+if not mod_flag(story-mod:seen) {
+    set_mod_flag story-mod:seen
+    set_mod_var story-mod:score 10
+} else {
+    add_mod_var story-mod:score 5
+}
+end
+";
+    let followup_src = "\
+scene 0x4101
+name \"Story_Followup\"
+add_mod_var story-mod:score 15
+if mod_var(story-mod:score >= 25) {
+    set_mod_flag story-mod:milestone
+}
+end
+";
+    let (intro, r1) = parse_scene_script_spanned(intro_src, "scenes/intro.script");
+    assert!(r1.is_ok(), "{r1}");
+    let (followup, r2) = parse_scene_script_spanned(followup_src, "scenes/followup.script");
+    assert!(r2.is_ok(), "{r2}");
+
+    let save_dir = psiv_testkit::scratch_dir("mod-state-save-dir");
+    let mut rt = Runtime::new(
+        data.clone(),
+        0x0010,
+        Cell::new(5, 5),
+        Direction::Up,
+        StepFrames::default(),
+    )
+    .expect("construct runtime");
+    rt.register_data_scene(&intro.unwrap().program).unwrap();
+    rt.register_data_scene(&followup.unwrap().program).unwrap();
+
+    // Failed trigger dispatch on (4, 5) MUST emit SceneMissing and NOT consume `once` or `set_mod_flag`.
+    let missing_events = rt.evaluate_triggers(Cell::new(4, 5));
+    assert!(
+        missing_events
+            .iter()
+            .any(|e| matches!(e, RuntimeEvent::SceneMissing { event: 0x4199 })),
+        "{missing_events:?}"
+    );
+    assert!(
+        !rt.mod_state().flag("story-mod:missing_fired"),
+        "failed trigger install must not set mod flag"
+    );
+    let missing_again = rt.evaluate_triggers(Cell::new(4, 5));
+    assert!(
+        missing_again
+            .iter()
+            .any(|e| matches!(e, RuntimeEvent::SceneMissing { event: 0x4199 })),
+        "failed trigger install must not permanently consume `once`"
+    );
+
+    // Baseline retail .sram bytes before mutating any mod state.
+    let sram_before = rt.slot_bytes(0).unwrap();
+
+    // Actual landing dispatch on (5, 4) fires trigger 10 -> sets story-mod:stepped + runs 0x4100.
+    let t10 = rt.evaluate_triggers(Cell::new(5, 4));
+    assert!(
+        t10.iter().any(|e| matches!(
+            e,
+            RuntimeEvent::SceneStartedFromInteraction {
+                area: 10,
+                event: 0x4100
+            }
+        )),
+        "{t10:?}"
+    );
+    while rt.scene_active() {
+        rt.tick(Input::Neutral);
+    }
+    assert!(rt.mod_state().flag("story-mod:stepped"));
+    assert!(rt.mod_state().flag("story-mod:seen"));
+    assert_eq!(rt.mod_state().var("story-mod:score"), 10);
+
+    // Trigger 10 does not re-fire once `story-mod:stepped` is set.
+    assert!(rt.evaluate_triggers(Cell::new(5, 4)).is_empty());
+
+    // Actual landing dispatch on (5, 3) now satisfies require_mod_flag -> runs 0x4101.
+    let t11 = rt.evaluate_triggers(Cell::new(5, 3));
+    assert!(
+        t11.iter().any(|e| matches!(
+            e,
+            RuntimeEvent::SceneStartedFromInteraction {
+                area: 11,
+                event: 0x4101
+            }
+        )),
+        "{t11:?}"
+    );
+    while rt.scene_active() {
+        rt.tick(Input::Neutral);
+    }
+    assert_eq!(rt.mod_state().var("story-mod:score"), 25);
+    assert!(rt.mod_state().flag("story-mod:milestone"));
+
+    // Retail .sram bytes MUST be byte-for-byte identical despite mod state writes.
+    assert_eq!(rt.slot_bytes(0).unwrap(), sram_before);
+
+    // Atomic SAVE writes both slot_1.sram and slot_1.mod_state.json.
+    rt.save_slot(&save_dir, 0).expect("save slot 0");
+    let sidecar = slot_mod_state_path(&save_dir, 0);
+    assert!(
+        sidecar.is_file(),
+        "expected sidecar at {}",
+        sidecar.display()
+    );
+
+    // Fresh CONTINUE loads both retail state and mod_state identically; trigger 10 stays suppressed.
+    let mut loaded =
+        Runtime::load_slot(data.clone(), &save_dir, 0, StepFrames::default()).expect("load slot 0");
+    assert_eq!(loaded.mod_state(), rt.mod_state());
+    assert!(loaded.evaluate_triggers(Cell::new(5, 4)).is_empty());
+
+    // LiveSessionSnapshot preserves ModState across in-memory hot reload.
+    let store = crate::SaveStore::new(&save_dir);
+    let session = crate::Session::start(data.clone())
+        .with_saves(store.clone())
+        .continue_slot(0)
+        .expect("continue session");
+    let live_snap = session.snapshot_live_state().expect("live snapshot");
+    let reloaded = crate::Session::start(data.clone())
+        .with_saves(store.clone())
+        .from_live_snapshot(&live_snap)
+        .expect("restore live snapshot");
+    assert_eq!(reloaded.runtime().mod_state(), rt.mod_state());
+
+    // Clearing all mod state and re-saving removes the stale sidecar cleanly.
+    let mut cleared = loaded;
+    for key in ["story-mod:stepped", "story-mod:seen", "story-mod:milestone"] {
+        cleared.mod_state_mut().set_flag(key, false).unwrap();
+    }
+    cleared
+        .mod_state_mut()
+        .set_var("story-mod:score", 0)
+        .unwrap();
+    assert!(cleared.mod_state().is_empty());
+    cleared.save_slot(&save_dir, 0).expect("save cleared slot");
+    assert!(
+        !sidecar.exists(),
+        "saving empty mod_state must remove stale sidecar"
+    );
+
+    // Re-save with mod state, then corrupt sidecar: probe_slot_summary hides it from CONTINUE
+    // while erasable_slots still reports it and the title menu navigates to START & ERASE DATA.
+    rt.save_slot(&save_dir, 0).expect("resave slot");
+    std::fs::write(&sidecar, r#"{"schema_version":1,"flags":{"badkey":true}}"#).unwrap();
+    assert!(
+        store.slot_summaries(&data)[0].is_none(),
+        "corrupt sidecar must not appear valid for CONTINUE"
+    );
+    assert!(
+        store.erasable_slots()[0],
+        "corrupt sidecar slot must remain erasable"
+    );
+    assert!(
+        Runtime::load_slot(data.clone(), &save_dir, 0, StepFrames::default()).is_err(),
+        "corrupt mod_state sidecar must fail closed on CONTINUE"
+    );
+    // Drive the actual title menu over the corrupt sidecar slot to verify navigation isn't stranded
+    // and ERASE DATA clears the damaged slot cleanly.
+    let mut title_session = crate::Session::start(data.clone())
+        .with_saves(store.clone())
+        .from_slot_bytes(&sram_before, 0)
+        .expect("build session for title");
+    title_session.start_title();
+    let tap = |session: &mut crate::Session, button: crate::Button| {
+        session.frame(crate::Pad::NEUTRAL);
+        session.frame(crate::Pad::NEUTRAL.with(button))
+    };
+    // Advance Sega -> Reveal -> PressStart -> Menu.
+    for _ in 0..3 {
+        tap(&mut title_session, crate::Button::Start);
+    }
+    let menu = title_session.title().expect("in title menu");
+    assert_eq!(menu.phase, crate::TitlePhase::Menu);
+    assert_eq!(menu.window, crate::TitleWindow::SaveOptions);
+    assert_eq!(menu.cursor, 0);
+    // Pressing Speak on CONTINUE when only damaged slots exist stays on Menu (never traps player).
+    tap(&mut title_session, crate::Button::Speak);
+    assert_eq!(
+        title_session.title().unwrap().phase,
+        crate::TitlePhase::Menu
+    );
+    // Cursor moves to START (1) and ERASE DATA (2), not stuck on row 0!
+    tap(&mut title_session, crate::Button::Down);
+    assert_eq!(title_session.title().unwrap().cursor, 1);
+    tap(&mut title_session, crate::Button::Down);
+    assert_eq!(title_session.title().unwrap().cursor, 2);
+    // Enter ERASE DATA -> slot 0 is shown & selectable -> YES erases corrupt sidecar.
+    tap(&mut title_session, crate::Button::Speak);
+    let erase_view = title_session.title().unwrap();
+    assert_eq!(erase_view.phase, crate::TitlePhase::EraseSlots);
+    assert!(erase_view.slots[0], "damaged slot must show in EraseSlots");
+    tap(&mut title_session, crate::Button::Speak);
+    assert_eq!(
+        title_session.title().unwrap().phase,
+        crate::TitlePhase::EraseConfirm
+    );
+    tap(&mut title_session, crate::Button::Speak);
+    assert!(
+        !sidecar.exists(),
+        "title ERASE DATA must remove corrupt sidecar"
+    );
+    assert!(!store.erasable_slots()[0]);
+
+    // Corrupt journal alone (with no .sram or sidecar) is erasable and clears cleanly without NotFound.
+    let lone_dir = psiv_testkit::scratch_dir("corrupt-journal-only");
+    std::fs::create_dir_all(&lone_dir).unwrap();
+    std::fs::write(lone_dir.join(".slot_1.txn"), "corrupt\n").unwrap();
+    let lone_store = crate::SaveStore::new(&lone_dir);
+    assert!(lone_store.slot_summaries(&data)[0].is_none());
+    assert!(lone_store.erasable_slots()[0]);
+    lone_store
+        .erase(0)
+        .expect("erasing corrupt-journal-only slot must succeed");
+    assert!(!lone_store.erasable_slots()[0]);
+
+    // Valid rollback journal (`sram=remove`, `sidecar=keep`) with no remaining files also erases cleanly.
+    std::fs::write(
+        lone_dir.join(".slot_1.txn"),
+        "v1\nsram=remove\nsidecar=keep\n",
+    )
+    .unwrap();
+    assert!(lone_store.erasable_slots()[0]);
+    lone_store
+        .erase(0)
+        .expect("erasing valid remove-sram rollback journal must succeed");
+    assert!(!lone_store.erasable_slots()[0]);
+
+    // CFG validation must traverse BOTH branches of BranchModFlag and BranchModVar.
+    for bad_branch in [
+        "\
+scene 0x4102
+target_map 0x0010
+if mod_flag(story-mod:seen) {
+    dialogue 0
+} else {
+    dialogue 99
+}
+end
+",
+        "\
+scene 0x4103
+target_map 0x0010
+if mod_var(story-mod:score == 1) {
+    dialogue 0
+} else {
+    dialogue 99
+}
+end
+",
+    ] {
+        let (spanned, parse_rep) =
+            parse_scene_script_spanned(bad_branch, "scenes/bad_branch.script");
+        assert!(parse_rep.is_ok(), "{parse_rep}");
+        assert!(
+            crate::compile_data_scene(&spanned.unwrap().program, &data).is_err(),
+            "invalid dialogue entry on alternate mod branch must be caught by CFG validation"
+        );
+    }
+}

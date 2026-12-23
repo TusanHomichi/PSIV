@@ -5,12 +5,13 @@ use std::borrow::Cow;
 
 use psiv_core::{
     ActorAnimation, ActorRef, Axis, CameraSubject, Cell, CharId, CoordCmp, DialogueId,
-    DialogueSource, DialogueWindow, Direction, Flag, MoneyTest, NpcDrift, SceneOp, SystemLine,
+    DialogueSource, DialogueWindow, Direction, Flag, ModStateOp, ModVarCmp, MoneyTest, NpcDrift,
+    SceneOp, SystemLine,
 };
 use psiv_data::{
     DataActorAnimation, DataActorChunkWrite, DataActorRef, DataAxis, DataCameraSubject, DataCell,
     DataChunkWrite, DataCoordCmp, DataDialogueSource, DataDialogueWindow, DataDirection, DataFlag,
-    DataFlagBank, DataMoneyTest, DataNpcDrift, DataSceneOp,
+    DataFlagBank, DataModVarCmp, DataMoneyTest, DataNpcDrift, DataSceneOp,
 };
 
 trait LowerField<Target> {
@@ -29,7 +30,13 @@ macro_rules! impl_lower_copy {
     };
 }
 
-impl_lower_copy!(u8, u16, u32, i32, usize, bool);
+impl_lower_copy!(u8, u16, u32, i32, i64, usize, bool);
+
+impl LowerField<Cow<'static, str>> for String {
+    fn lower(&self) -> Cow<'static, str> {
+        Cow::Owned(self.clone())
+    }
+}
 
 impl LowerField<CharId> for u8 {
     fn lower(&self) -> CharId {
@@ -175,6 +182,9 @@ macro_rules! impl_convert_op {
         structs {
             $( $(#[$smeta:meta])* $svar:ident { $( $(#[$sfmeta:meta])* $sfield:ident : $sty:ty ),* $(,)? } ),* $(,)?
         }
+        mod_state {
+            $( $(#[$mmeta:meta])* $mvar:ident => $mcore:ident { $( $(#[$mfmeta:meta])* $mfield:ident : $mty:ty ),* $(,)? } ),* $(,)?
+        }
     ) => {
         pub(super) fn convert_op(op: &DataSceneOp) -> SceneOp {
             match op {
@@ -190,6 +200,13 @@ macro_rules! impl_convert_op {
                     DataSceneOp::$svar { $($sfield),* } => SceneOp::$svar {
                         $($sfield: LowerField::lower($sfield),)*
                     },
+                )*
+                $(
+                    DataSceneOp::$mvar { $($mfield),* } => SceneOp::ModState(Box::new(
+                        ModStateOp::$mcore {
+                            $($mfield: LowerField::lower($mfield),)*
+                        }
+                    )),
                 )*
             }
         }

@@ -72,6 +72,11 @@
                 "integer",
                 "null"
               ]
+            },
+            "suppress_retail_triggers": {
+              "default": false,
+              "description": "Campaign mode: suppress compiled retail field triggers across all maps.",
+              "type": "boolean"
             }
           },
           "then": {

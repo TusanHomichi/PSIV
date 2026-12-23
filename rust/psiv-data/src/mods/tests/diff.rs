@@ -260,3 +260,51 @@ fn a_new_map_exports_as_a_mod_writes_it_and_loads_back() {
         .expect("the new map loads");
     assert_eq!(town.symbol.as_deref(), Some("NewTown"));
 }
+
+#[test]
+fn re_export_preserves_suppress_retail_triggers_across_entry_map_changes() {
+    let (_scratch, base, edited, out) = edited("diff-preserve-suppress");
+    let mut enemies = read_json(&base.join("battle/enemies.json"));
+    enemies["enemies"][0]["hp"] = json!(55);
+    write_json(&edited, "battle/enemies.json", &enemies);
+
+    // First export sets suppress_retail_triggers: true and entry_map: 0x010.
+    let first = parse_manifest(&crate::mods::test_fixtures::overlay_json(
+        "export",
+        &json!({
+            "game": {
+                "psiv": {
+                    "entry_map": 0x010,
+                    "entry_spawn": 0,
+                    "suppress_retail_triggers": true
+                }
+            }
+        }),
+    ))
+    .unwrap();
+    diff_packs(&base, &edited, &out, &first, DiffOptions::default()).unwrap();
+
+    // Re-export with plain manifest (no entry_map, no suppress flag): keeps both.
+    diff_packs(
+        &base,
+        &edited,
+        &out,
+        &export_manifest(),
+        DiffOptions::default(),
+    )
+    .unwrap();
+    let kept1 = parse_manifest(&read_json(&out.join("mod.json"))).unwrap();
+    assert_eq!(kept1.game.entry(), Some((0x010, 0)));
+    assert!(kept1.game.suppress_retail_triggers());
+
+    // Re-export changing entry_map (without repeating suppress): still keeps suppress_retail_triggers!
+    let updated_entry = parse_manifest(&crate::mods::test_fixtures::overlay_json(
+        "export",
+        &json!({"game": {"psiv": {"entry_map": 0x011}}}),
+    ))
+    .unwrap();
+    diff_packs(&base, &edited, &out, &updated_entry, DiffOptions::default()).unwrap();
+    let kept2 = parse_manifest(&read_json(&out.join("mod.json"))).unwrap();
+    assert_eq!(kept2.game.entry(), Some((0x011, 0)));
+    assert!(kept2.game.suppress_retail_triggers());
+}

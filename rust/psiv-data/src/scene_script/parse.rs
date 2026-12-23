@@ -2,9 +2,10 @@
 
 use crate::data_scene::{
     DataActorRef, DataAxis, DataDialogueSource, DataDialogueWindow, DataDirection, DataFlag,
-    DataFlagBank,
+    DataFlagBank, DataModVarCmp,
 };
 use crate::diagnostics::{Diagnostic, SourceSpan, suggest_closest};
+use crate::mods::validate_mod_state_key;
 
 use super::symbols::SceneSymbolTable;
 
@@ -37,8 +38,24 @@ impl SpannedToken {
 }
 
 pub(super) enum CondHeader {
-    Flag { flag: DataFlag, inverted: bool },
-    Party { who: u8, inverted: bool },
+    Flag {
+        flag: DataFlag,
+        inverted: bool,
+    },
+    Party {
+        who: u8,
+        inverted: bool,
+    },
+    ModFlag {
+        key: String,
+        inverted: bool,
+    },
+    ModVar {
+        key: String,
+        cmp: DataModVarCmp,
+        value: i64,
+        inverted: bool,
+    },
 }
 
 pub(super) type ParseResult<T> = Result<T, Box<Diagnostic>>;
@@ -47,6 +64,8 @@ pub(super) fn parse_cond_header(text: &str, span: SourceSpan) -> ParseResult<Con
     let (inverted, rest) = if let Some(after) = text.strip_prefix("not ") {
         (true, after.trim())
     } else if let Some(after) = text.strip_prefix("not\t") {
+        (true, after.trim())
+    } else if let Some(after) = text.strip_prefix('!') {
         (true, after.trim())
     } else {
         (false, text.trim())
@@ -64,11 +83,37 @@ pub(super) fn parse_cond_header(text: &str, span: SourceSpan) -> ParseResult<Con
             inverted,
         });
     }
+    if let Some(inner) = strip_call(rest, "mod_flag") {
+        return Ok(CondHeader::ModFlag {
+            key: parse_mod_key(inner.trim(), span)?,
+            inverted,
+        });
+    }
+    if let Some(inner) = strip_call(rest, "mod_var") {
+        let parts: Vec<&str> = inner.split_whitespace().collect();
+        if parts.len() != 3 {
+            return Err(Box::new(
+                Diagnostic::error(
+                    "scene.invalid_condition",
+                    format!(
+                        "invalid mod_var condition `mod_var({inner})`; expected `mod_var(<mod_id>:<name> <op> <i64>)`"
+                    ),
+                )
+                .with_span(span),
+            ));
+        }
+        return Ok(CondHeader::ModVar {
+            key: parse_mod_key(parts[0], span.clone())?,
+            cmp: parse_mod_var_cmp(parts[1], span.clone())?,
+            value: parse_i64(parts[2], span)?,
+            inverted,
+        });
+    }
     Err(Box::new(
         Diagnostic::error(
             "scene.invalid_condition",
             format!(
-                "unsupported condition `{rest}`; expected `flag(<bank>:<id>)` or `party(<id>)`"
+                "unsupported condition `{rest}`; expected `flag(<bank>:<id>)`, `party(<id>)`, `mod_flag(<mod_id>:<name>)`, or `mod_var(<mod_id>:<name> <op> <i64>)`"
             ),
         )
         .with_span(span),
@@ -703,5 +748,71 @@ pub(super) fn parse_dialogue_window(
                     .map(|s| format!("did you mean `{s}`?")),
             ),
         )),
+    }
+}
+
+pub(super) fn parse_mod_key(tok: &str, span: SourceSpan) -> ParseResult<String> {
+    validate_mod_state_key(tok)
+        .map(|()| tok.to_owned())
+        .map_err(|msg| Box::new(Diagnostic::error("scene.invalid_mod_key", msg).with_span(span)))
+}
+
+pub(super) fn parse_mod_var_cmp(tok: &str, span: SourceSpan) -> ParseResult<DataModVarCmp> {
+    match tok {
+        "==" | "eq" | "equal" => Ok(DataModVarCmp::Equal),
+        "!=" | "ne" | "not_equal" => Ok(DataModVarCmp::NotEqual),
+        "<" | "lt" | "less" => Ok(DataModVarCmp::Less),
+        "<=" | "le" | "less_or_equal" => Ok(DataModVarCmp::LessOrEqual),
+        ">" | "gt" | "greater" => Ok(DataModVarCmp::Greater),
+        ">=" | "ge" | "greater_or_equal" => Ok(DataModVarCmp::GreaterOrEqual),
+        other => Err(Box::new(
+            Diagnostic::error(
+                "scene.invalid_operator",
+                format!(
+                    "unknown mod_var comparison `{other}` (expected `==`, `!=`, `<`, `<=`, `>`, `>=`)"
+                ),
+            )
+            .with_span(span),
+        )),
+    }
+}
+
+pub(super) fn parse_i64(tok: &str, span: SourceSpan) -> ParseResult<i64> {
+    let trimmed = tok.trim();
+    let fail = || {
+        Box::new(
+            Diagnostic::error(
+                "scene.invalid_integer",
+                format!("invalid signed 64-bit integer `{tok}`"),
+            )
+            .with_span(span.clone()),
+        )
+    };
+    let (neg, body) = match trimmed.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, trimmed),
+    };
+    if body.starts_with(['+', '-']) || body.is_empty() {
+        return Err(fail());
+    }
+    if let Some(hex) = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
+        if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(fail());
+        }
+        let mag = u64::from_str_radix(hex, 16).map_err(|_| fail())?;
+        if neg {
+            const MIN_MAG: u64 = 1_u64 << 63;
+            if mag > MIN_MAG {
+                return Err(fail());
+            }
+            Ok(0_u64.wrapping_sub(mag) as i64)
+        } else {
+            i64::try_from(mag).map_err(|_| fail())
+        }
+    } else {
+        if !body.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(fail());
+        }
+        trimmed.parse::<i64>().map_err(|_| fail())
     }
 }

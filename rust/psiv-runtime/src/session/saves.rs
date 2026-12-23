@@ -24,7 +24,7 @@ use psiv_core::StepFrames;
 
 use crate::Runtime;
 use crate::pad::Button;
-use crate::save::{SaveStore, SessionSaveError};
+use crate::save::{LiveSessionSnapshot, SaveStore, SessionSaveError};
 
 use super::{CampSaveFailure, Mode, Session, SessionCore, TitleEntry};
 
@@ -88,6 +88,19 @@ impl Session {
             .map_err(|error| error.to_string())
     }
 
+    /// Captures an opaque in-memory live snapshot (`SRAM` bytes + mod-namespaced
+    /// state) for `--dev` hot reload without exposing runtime mutators.
+    ///
+    /// # Errors
+    ///
+    /// Returns the retail slot encoder error if the active position cannot be
+    /// represented on the 16-pixel retail grid.
+    pub fn snapshot_live_state(&self) -> Result<LiveSessionSnapshot, String> {
+        let sram = self.snapshot_sram_bytes()?;
+        let mod_state = self.core().runtime.mod_state().clone();
+        Ok(LiveSessionSnapshot::new(sram, mod_state))
+    }
+
     /// Performs the title's destructive ERASE DATA for `slot`: the file's
     /// common header survives and its physical payload is zeroed.
     ///
@@ -129,6 +142,13 @@ impl SessionCore {
             .map_or([None, None, None], |store| {
                 store.slot_summaries(self.runtime.data())
             })
+    }
+
+    #[must_use]
+    pub(crate) fn erasable_save_slots(&self) -> [bool; 3] {
+        self.save_store
+            .as_ref()
+            .map_or([false; 3], SaveStore::erasable_slots)
     }
 
     #[must_use]
@@ -227,6 +247,7 @@ impl SessionCore {
     fn install_runtime(&mut self, mut runtime: Runtime) -> Result<(), String> {
         runtime.set_battle_rng(self.battle_rng_mode);
         runtime.set_text_speed(self.text_speed);
+        runtime.set_suppress_retail_triggers(self.suppress_retail_triggers);
         for program in self.mod_scenes.values() {
             runtime
                 .register_data_scene(program)

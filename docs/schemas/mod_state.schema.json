@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`saves/mods/<profile>/slot_N.mod_state.json`: per-slot mod-namespaced flags and counters kept beside retail `.sram`.",
+  "properties": {
+    "flags": {
+      "additionalProperties": {
+        "type": "boolean"
+      },
+      "description": "Set mod-namespaced boolean flags (`<mod_id>:<name>` -> `bool`).",
+      "type": "object"
+    },
+    "schema_version": {
+      "const": 1,
+      "description": "Format version; must equal [`MOD_SAVE_STATE_SCHEMA_VERSION`].",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "vars": {
+      "additionalProperties": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "description": "Nonzero mod-namespaced signed 64-bit integer counters (`<mod_id>:<name>` -> `i64`).",
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema_version"
+  ],
+  "title": "PSIV slot_N.mod_state.json",
+  "type": "object"
+}

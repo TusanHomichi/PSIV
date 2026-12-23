@@ -9,6 +9,7 @@
 
 use super::ModError;
 use super::ext::PsivExt;
+use super::mod_state::{MOD_STATE_SCHEMA_FILE, ModSaveStateFile};
 use super::saves::ModProfile;
 use super::spec::{MAPS, SPRITES, content_spec};
 use crate::settings::{PlayerSettings, SETTINGS_SCHEMA_FILE};
@@ -139,6 +140,14 @@ pub fn generate_mod_schemas() -> BTreeMap<String, String> {
             type_schema::<ModProfile>(),
             "PSIV mod_profile.json",
             "`saves/mods/<profile>/mod_profile.json`: the packs a modded save folder was written with.",
+        ),
+    );
+    out.insert(
+        MOD_STATE_SCHEMA_FILE.to_owned(),
+        titled(
+            type_schema::<ModSaveStateFile>(),
+            "PSIV slot_N.mod_state.json",
+            "`saves/mods/<profile>/slot_N.mod_state.json`: per-slot mod-namespaced flags and counters kept beside retail `.sram`.",
         ),
     );
     out.insert(

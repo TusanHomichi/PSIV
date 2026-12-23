@@ -161,17 +161,17 @@ pub(crate) fn execute_dev_hot_reload(world: &mut World, reason: &str) {
 }
 
 fn try_dev_hot_reload_swap(world: &mut World) -> Result<(usize, bool), String> {
-    let (on_title, sram_bytes) = {
+    let (on_title, live_snapshot) = {
         let session = world
             .get_resource::<PsivSessionResource>()
             .ok_or_else(|| "no active session to reload".to_owned())?;
         let on_title = session.session().title().is_some();
-        let bytes = if on_title {
+        let snapshot = if on_title {
             None
         } else {
-            Some(session.session().snapshot_sram_bytes()?)
+            Some(session.session().snapshot_live_state()?)
         };
-        (on_title, bytes)
+        (on_title, snapshot)
     };
 
     let (cfg, override_pack, ignore_mods) = {
@@ -193,7 +193,7 @@ fn try_dev_hot_reload_swap(world: &mut World) -> Result<(usize, bool), String> {
         ignore_mods,
         Some(&current_mods),
         Some(&current_settings),
-        sram_bytes.as_deref(),
+        live_snapshot.as_ref(),
     ) {
         Ok(BootAttempt::Ready { mut session, .. }) => {
             let active_count = session.active_mods.len();

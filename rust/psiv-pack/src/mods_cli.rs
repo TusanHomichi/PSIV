@@ -7,7 +7,7 @@ use psiv_data::mods::{
     DiffOptions, ModError, PackKind, PsivExt, PsivManifest, audit_mod_shareability,
     check_mod_schemas, diff_packs, load_paths, parse_manifest, write_mod_schemas,
 };
-use psiv_data::scaffold::{ModScaffoldOptions, scaffold_mod_dir};
+use psiv_data::scaffold::{ModScaffoldOptions, ScaffoldTemplate, scaffold_mod_dir};
 use psiv_data::tiled::{
     TiledMap, export_pack_map_to_tmj, import_tmj_to_patch, write_imported_map_patch,
 };
@@ -16,9 +16,10 @@ use serde_json::json;
 
 pub const MOD_USAGE: &str = "\
 usage:
-  psiv-pack mod init <out-dir> --id <id> [--name <name>] [--version <ver>] [--author <author>]... [--description <desc>] [--requires <id>]... [--load-after <id>]... [--total-conversion] [--entry-map <u16>] [--entry-spawn <u16>] [--example] [--schemas-dir <path>]
+  psiv-pack mod init <out-dir> --id <id> [--name <name>] [--version <ver>] [--author <author>]... [--description <desc>] [--requires <id>]... [--load-after <id>]... [--total-conversion] [--entry-map <u16>] [--entry-spawn <u16>] [--suppress-retail-triggers] [--template <empty|example|story>] [--example] [--schemas-dir <path>]
   psiv-pack mod diff <base-pack> <edited-pack> <out-dir> [--id <id>] [--name <name>] [--version <ver>] [--allow-derived]
   psiv-pack mod check <base-pack> <mod-dir>... [--strict]
+  psiv-pack mod test <base-pack> <mod-dir>... [--strict]
   psiv-pack mod map-export <base-pack> <map-id-or-stem> <out.tmj>
   psiv-pack mod map-import <base-pack> <in.tmj> <mod-dir>
   psiv-pack mod schema <out-dir> [--check]";
@@ -31,6 +32,7 @@ pub fn run_mod(args: &[String]) -> Result<(), PackError> {
         "init" => run_init(rest),
         "diff" => run_diff(rest),
         "check" => run_check(rest),
+        "test" => run_test(rest),
         "map-export" => run_map_export(rest),
         "map-import" => run_map_import(rest),
         "schema" => run_schema(rest),
@@ -49,7 +51,8 @@ struct ManifestFlags {
     total_conversion: bool,
     entry_map: Option<u16>,
     entry_spawn: Option<u16>,
-    example: bool,
+    suppress_retail_triggers: bool,
+    template: ScaffoldTemplate,
     schemas_dir: Option<PathBuf>,
     allow_derived: bool,
 }
@@ -89,7 +92,8 @@ fn parse_manifest_flags(
         total_conversion: false,
         entry_map: None,
         entry_spawn: None,
-        example: false,
+        suppress_retail_triggers: false,
+        template: ScaffoldTemplate::Empty,
         schemas_dir: None,
         allow_derived: false,
     };
@@ -124,17 +128,26 @@ fn parse_manifest_flags(
                     if mode != FlagMode::Init {
                         return Err(PackError(format!("unknown flag --{flag}\n{MOD_USAGE}")));
                     }
-                    flags.example = true;
+                    flags.template = ScaffoldTemplate::Example;
+                    i += 1;
+                    continue;
+                }
+                "suppress-retail-triggers" => {
+                    if mode != FlagMode::Init {
+                        return Err(PackError(format!("unknown flag --{flag}\n{MOD_USAGE}")));
+                    }
+                    flags.suppress_retail_triggers = true;
                     i += 1;
                     continue;
                 }
                 "requires" | "load-after" | "entry-map" | "entry-spawn" | "schemas-dir"
+                | "template"
                     if mode != FlagMode::Init =>
                 {
                     return Err(PackError(format!("unknown flag --{flag}\n{MOD_USAGE}")));
                 }
                 "id" | "name" | "version" | "author" | "description" | "requires"
-                | "load-after" | "entry-map" | "entry-spawn" | "schemas-dir" => {}
+                | "load-after" | "entry-map" | "entry-spawn" | "schemas-dir" | "template" => {}
                 // Pre-kit flags name their replacement.
                 "order" => {
                     return Err(PackError(
@@ -168,6 +181,18 @@ fn parse_manifest_flags(
                 "entry-map" => flags.entry_map = Some(parse_u16_flag(flag, val)?),
                 "entry-spawn" => flags.entry_spawn = Some(parse_u16_flag(flag, val)?),
                 "schemas-dir" => flags.schemas_dir = Some(PathBuf::from(val)),
+                "template" => {
+                    flags.template = match val.as_str() {
+                        "empty" => ScaffoldTemplate::Empty,
+                        "example" => ScaffoldTemplate::Example,
+                        "story" => ScaffoldTemplate::Story,
+                        other => {
+                            return Err(PackError(format!(
+                                "invalid --template {other:?}: expected `empty`, `example`, or `story`"
+                            )));
+                        }
+                    };
+                }
                 _ => unreachable!(),
             }
             i += 2;
@@ -219,8 +244,9 @@ fn build_manifest(flags: &ManifestFlags, default_id: &Path) -> Result<PsivManife
     if !flags.load_after.is_empty() {
         value["load_after"] = json!(flags.load_after);
     }
-    let game =
-        PsivExt::new(flags.entry_map, flags.entry_spawn).map_err(|e| PackError(e.to_owned()))?;
+    let game = PsivExt::new(flags.entry_map, flags.entry_spawn)
+        .map_err(|e| PackError(e.to_owned()))?
+        .with_suppress_retail_triggers(flags.suppress_retail_triggers);
     if game != PsivExt::default() {
         value["game"] = json!({ PsivExt::NAMESPACE: game });
     }
@@ -239,7 +265,7 @@ fn run_init(args: &[String]) -> Result<(), PackError> {
         out_path,
         &ModScaffoldOptions {
             manifest,
-            example: flags.example,
+            template: flags.template,
             schemas_dir: flags.schemas_dir,
         },
     )
@@ -285,7 +311,9 @@ fn run_diff(args: &[String]) -> Result<(), PackError> {
     Ok(())
 }
 
-fn run_check(args: &[String]) -> Result<(), PackError> {
+fn check_and_load(
+    args: &[String],
+) -> Result<(psiv_data::mods::PackOverlay, psiv_data::mods::ValidatedPack), PackError> {
     let mut paths = Vec::with_capacity(args.len());
     let mut strict = false;
     let mut flags_end = false;
@@ -342,12 +370,39 @@ fn run_check(args: &[String]) -> Result<(), PackError> {
             "strict check failed: {warning_count} shareability warning(s) found"
         )));
     }
+    Ok((overlay, validated))
+}
+
+fn run_check(args: &[String]) -> Result<(), PackError> {
+    let (overlay, _) = check_and_load(args)?;
     println!(
         "ok: {} mod(s), {} patched file(s), {} replaced asset(s), {} mod scene(s)",
         overlay.active_packs().len(),
         overlay.patched_files().len(),
         overlay.replaced_assets().len(),
         overlay.mod_scenes().len(),
+    );
+    Ok(())
+}
+
+fn run_test(args: &[String]) -> Result<(), PackError> {
+    let (overlay, validated) = check_and_load(args)?;
+    let report = psiv_runtime::run_mod_smoke_test(&overlay, validated)
+        .map_err(|err| PackError(format!("mod smoke test failed: {err}")))?;
+    println!(
+        "ok: {} mod(s), {} scene(s) completed ({} battle handoff), {} custom trigger(s) exercised, opening={}f{}, save round-trip verified ({} flag(s), {} var(s))",
+        report.mods_checked,
+        report.scenes_completed,
+        report.scenes_entered_battle,
+        report.custom_triggers_exercised,
+        report.opening_frames,
+        if report.opening_entered_battle {
+            " [battle]"
+        } else {
+            ""
+        },
+        report.save_round_trip_mod_flags,
+        report.save_round_trip_mod_vars,
     );
     Ok(())
 }

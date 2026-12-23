@@ -668,6 +668,7 @@ pub fn map_file(
         warps,
         interaction_areas: interaction_areas(rom, record, &doc, grid)?,
         custom_triggers: Vec::new(),
+        suppress_retail_triggers: false,
         npcs: npcs(record, &sprites.npcs)?,
         treasure_chests: treasure_chests(record, &sprites.chests)?,
         map_effects: typed(&map_effects_json, "the map effects")?,

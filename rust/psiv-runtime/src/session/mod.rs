@@ -122,6 +122,7 @@ mod flight;
 mod game_over;
 mod job_board;
 mod menu_scene;
+mod mod_smoke;
 mod notices;
 mod retail_pace;
 mod route;
@@ -153,6 +154,7 @@ pub use destination::{DestinationPhase, DestinationView};
 pub use flight::FlightView;
 pub use game_over::{GAME_OVER_FADE_FRAMES, GameOverFrame};
 pub use job_board::JobBoardView;
+pub use mod_smoke::{ModSmokeReport, run_mod_smoke_test};
 pub use notices::FieldNoticeOpened;
 pub use retail_pace::{RETAIL_DISMISS_HOLD_FRAMES, RetailPace};
 pub use start::{BootSessionConfig, FALLBACK_SPAWN, Start};
@@ -390,6 +392,8 @@ struct SessionCore {
     mod_scenes: std::collections::BTreeMap<u16, psiv_data::DataSceneProgram>,
     /// Optional mod `(entry_map, entry_spawn)` override replacing retail START.
     entry_override: Option<(u16, u16)>,
+    /// Campaign-mode retail trigger suppression preserved across front-door rebuilds.
+    suppress_retail_triggers: bool,
     /// Set while a dialogue is open and until the confirm press is released
     /// after it closes.
     ///
@@ -471,6 +475,7 @@ impl SessionCore {
             text_speed: psiv_data::TextSpeed::Retail,
             mod_scenes: std::collections::BTreeMap::new(),
             entry_override: None,
+            suppress_retail_triggers: false,
             accept_blocked: false,
             prev_pad: Pad::NEUTRAL,
             game_cleared_written,

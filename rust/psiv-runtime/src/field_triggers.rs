@@ -38,8 +38,13 @@ impl Runtime {
         let Some(record) = self.data.map(psiv_data::MapId(self.map.id().0)) else {
             return events;
         };
-        let indices: Vec<u8> = record.events.iter().map(|&e| e as u8).collect();
         let standing = self.map.collision_at(cell).map(|c| c.to_raw());
+        if record.suppress_retail_triggers || self.suppress_retail_triggers {
+            self.prev_standing = standing;
+            self.evaluate_custom_triggers(cell, &mut events);
+            return events;
+        }
+        let indices: Vec<u8> = record.events.iter().map(|&e| e as u8).collect();
         let at = PixelPos::from_cell(cell);
         // The routines that read the layout use `curr_y_pos` plus or minus
         // `$10`, so resolve both live bytes here, once.
@@ -113,9 +118,24 @@ impl Runtime {
                 {
                     return false;
                 }
+                if let Some(key) = trigger.require_mod_flag.as_deref()
+                    && !self.game.mod_flag(key)
+                {
+                    return false;
+                }
+                if let Some(key) = trigger.forbid_mod_flag.as_deref()
+                    && self.game.mod_flag(key)
+                {
+                    return false;
+                }
                 if trigger.once {
                     if let Some(flag) = trigger.set_flag
                         && !self.game.is_clear(Flag::event(flag))
+                    {
+                        return false;
+                    }
+                    if let Some(key) = trigger.set_mod_flag.as_deref()
+                        && self.game.mod_flag(key)
                     {
                         return false;
                     }
@@ -130,13 +150,16 @@ impl Runtime {
         let Some(trigger) = matched else {
             return;
         };
-        if let Some(flag) = trigger.set_flag {
-            let _ = self.game.set(Flag::event(flag));
-        }
-        if trigger.once {
-            self.fired_custom_triggers.insert((map_id, trigger.id));
-        }
         if self.install_scene(EventIndex(trigger.event_index)) {
+            if let Some(flag) = trigger.set_flag {
+                let _ = self.game.set(Flag::event(flag));
+            }
+            if let Some(key) = trigger.set_mod_flag {
+                let _ = self.game.set_mod_flag(key, true);
+            }
+            if trigger.once {
+                self.fired_custom_triggers.insert((map_id, trigger.id));
+            }
             events.push(RuntimeEvent::SceneStartedFromInteraction {
                 area: u32::from(trigger.id),
                 event: trigger.event_index,

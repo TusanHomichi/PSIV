@@ -63,6 +63,7 @@ pub use progression::ProgressionRepair;
 mod runtime_guard_tests;
 mod runtime_seams;
 mod save;
+mod save_txn;
 mod scene_control;
 mod scene_map;
 #[cfg(test)]
@@ -101,7 +102,9 @@ pub use encounters::{
 };
 pub use events::{BattleAnimationEvent, BattleSoundEvent, BattleTimeline, RuntimeEvent};
 pub use pad::{Button, Pad};
-pub use save::{RuntimeSaveError, SaveSlotSummary, SaveStore, SessionSaveError};
+pub use save::{
+    LiveSessionSnapshot, RuntimeSaveError, SaveSlotSummary, SaveStore, SessionSaveError,
+};
 pub use session::{
     Activity, AttackView, BATTLE_DWELL_FRAMES, BattleBeat, BattleFrame, BattleIdentity,
     BattleStart, BattleView, BeatView, BootSessionConfig, CampPage, CampSaveFailure, CampView,
@@ -109,13 +112,14 @@ pub use session::{
     FALLBACK_SPAWN, FieldNoticeOpened, Frame, FrameMode, Fusion, FusionPiece,
     GAME_OVER_FADE_FRAMES, GameOverFrame, GrowingWindow, JobBoardView, MACRO_ACTIONS, MacroDraft,
     MacroEntryView, MacroSlotState, MacroSlotView, MenuPage, MenuRow, MenuView, MessageKind,
-    OrderDraft, PartyStatus, RETAIL_DISMISS_HOLD_FRAMES, ROOT_OPTIONS, RetailPace, Routed,
-    SHOP_CONFIRM_ROWS, SHOP_MENU_ROWS, SYSTEM_OPTIONS, SceneStart, Session, SessionStamp,
+    ModSmokeReport, OrderDraft, PartyStatus, RETAIL_DISMISS_HOLD_FRAMES, ROOT_OPTIONS, RetailPace,
+    Routed, SHOP_CONFIRM_ROWS, SHOP_MENU_ROWS, SYSTEM_OPTIONS, SceneStart, Session, SessionStamp,
     ShopCounterView, ShopOwnedItem, ShopPage, ShopStock, ShopView, SkillEntry, SkillSlotView,
     Start, StripView, TOWN_PAGE_ROWS, TargetKind, TeardownView, TechniqueEntry, TelepipeMode,
     TitleEntry, TitleErase, TitleFailure, TitleFrame, TitlePhase, TitleView, TitleWindow,
     WindowRecord, WindowRect, WindowTeardown, WorldMapView, battle_dwell_frames, camp_fixture,
-    camp_travel_fixture, encounter_entry_fixture, scene_fixture, town_page_rows,
+    camp_travel_fixture, encounter_entry_fixture, run_mod_smoke_test, scene_fixture,
+    town_page_rows,
 };
 pub use shop::{InnOpening, ShopBuyResult, ShopSellResult};
 pub use view::ObjectMotion;
@@ -300,6 +304,9 @@ pub struct Runtime {
     /// Runtime-scoped `(map_id, trigger_id)` set for `DataMapTrigger` entries
     /// with `once: true` (when `set_flag` is omitted or in addition to it).
     fired_custom_triggers: std::collections::BTreeSet<(u16, u16)>,
+    /// Campaign-mode switch from `mod.json` `game.psiv.suppress_retail_triggers`:
+    /// suppresses compiled retail field triggers across all maps.
+    suppress_retail_triggers: bool,
 }
 
 /// Scene-scoped state cleared both when a new scene installs

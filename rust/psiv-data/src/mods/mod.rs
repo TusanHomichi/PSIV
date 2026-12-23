@@ -20,6 +20,7 @@ pub mod catalog;
 mod derived;
 pub mod diff;
 pub mod ext;
+pub mod mod_state;
 mod overlay;
 mod overlay_validate;
 pub mod patching;
@@ -39,6 +40,11 @@ pub use catalog::{
 pub use diff::{DiffOptions, DiffSummary, ShareabilityNotice, audit_mod_shareability, diff_packs};
 pub use ext::{PsivExt, PsivManifest, legacy_manifest_hint, parse_manifest, root_manifest};
 pub use kit_pack::{GameExt, PackKind};
+pub use mod_state::{
+    MOD_SAVE_STATE_SCHEMA_VERSION, MOD_STATE_SCHEMA_FILE, ModSaveStateFile, ModStateFileError,
+    parse_mod_state_str, read_slot_mod_state, remove_slot_mod_state, slot_mod_state_path,
+    stage_slot_mod_state, validate_mod_state_key, write_slot_mod_state_atomic,
+};
 pub use overlay::{ActivePack, PackOverlay, ValidatedPack};
 pub use saves::{
     LEGACY_NOTE_FILE, LegacyProfile, MOD_PROFILE_FILE, MOD_PROFILE_FORMAT_VERSION, ModProfile,

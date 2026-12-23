@@ -399,3 +399,174 @@ fn mod_check_refuses_an_entry_override_the_sandbox_cannot_start_at() {
     assert!(stderr.contains("entry_map"), "{stderr}");
     assert!(!lone.exists());
 }
+
+#[test]
+fn mod_init_story_template_passes_check_and_headless_mod_test_on_sandbox() {
+    let sandbox = psiv_testkit::sandbox_pack();
+    let scratch = psiv_testkit::scratch_dir("pack-mod-story-test");
+    let story_dir = scratch.join("echoes");
+
+    init(
+        &story_dir,
+        "echoes",
+        &["--name", "Echoes of Algo", "--template", "story"],
+    );
+    assert!(story_dir.join("patches/game_start.json").is_file());
+    assert!(story_dir.join("patches/dialogue/trees.json").is_file());
+    assert!(
+        story_dir
+            .join("patches/maps/1000_StoryPlaza.json")
+            .is_file()
+    );
+    assert!(story_dir.join("assets/maps/1000_StoryPlaza.png").is_file());
+    assert!(story_dir.join("scenes/01_intro.script").is_file());
+    assert!(story_dir.join("scenes/02_epilogue.script").is_file());
+
+    let check_out = ok(&[
+        os("check"),
+        sandbox.as_os_str(),
+        story_dir.as_os_str(),
+        os("--strict"),
+    ]);
+    assert!(check_out.contains("2 mod scene(s)"), "{check_out}");
+
+    let test_out = ok(&[
+        os("test"),
+        sandbox.as_os_str(),
+        story_dir.as_os_str(),
+        os("--strict"),
+    ]);
+    assert!(test_out.contains("2 scene(s) completed"), "{test_out}");
+    assert!(
+        test_out.contains("1 custom trigger(s) exercised"),
+        "{test_out}"
+    );
+    assert!(test_out.contains("save round-trip verified"), "{test_out}");
+
+    // Prove ordinary gameplay reaches BOTH scenes: New Game runs 0x4000 -> StoryPlaza (5, 5),
+    // then walking Up onto (5, 4) triggers 0x4001 and sets `echoes:epilogue_seen` & `visits == 2`.
+    let (overlay, validated) =
+        psiv_data::mods::load_paths(&sandbox, std::slice::from_ref(&story_dir))
+            .expect("load story overlay");
+    let mut session = psiv_runtime::Session::start(validated.game_data)
+        .with_mod_scenes(overlay.mod_scenes().clone())
+        .with_entry_override(overlay.entry_override())
+        .with_suppress_retail_triggers(overlay.suppress_retail_triggers())
+        .with_scene_dialogue_autoclose(true)
+        .new_game()
+        .expect("story new_game");
+    for tick in 0..200 {
+        if !session.runtime().scene_active() {
+            break;
+        }
+        let pad = if tick % 2 == 1 {
+            psiv_runtime::Pad::NEUTRAL.with(psiv_runtime::Button::Speak)
+        } else {
+            psiv_runtime::Pad::NEUTRAL
+        };
+        session.frame(pad);
+    }
+    assert!(!session.runtime().scene_active());
+    assert_eq!(session.runtime().map_id(), psiv_core::MapId(0x1000));
+    assert!(session.runtime().mod_state().flag("echoes:intro_seen"));
+    assert_eq!(session.runtime().mod_state().var("echoes:visits"), 1);
+
+    // Walk Up one tile onto (5, 4) to fire the custom trigger -> 0x4001.
+    let mut fired_epilogue = false;
+    for tick in 0..120 {
+        let pad = if session.runtime().scene_active() {
+            if tick % 2 == 1 {
+                psiv_runtime::Pad::NEUTRAL.with(psiv_runtime::Button::Speak)
+            } else {
+                psiv_runtime::Pad::NEUTRAL
+            }
+        } else {
+            psiv_runtime::Pad::NEUTRAL.with(psiv_runtime::Button::Up)
+        };
+        let frame = session.frame(pad);
+        if frame.events.iter().any(|e| {
+            matches!(
+                e,
+                psiv_runtime::RuntimeEvent::SceneStartedFromInteraction { event: 0x4001, .. }
+            )
+        }) {
+            fired_epilogue = true;
+        }
+        if fired_epilogue && !session.runtime().scene_active() {
+            break;
+        }
+    }
+    assert!(
+        fired_epilogue,
+        "walking north in StoryPlaza must fire 0x4001"
+    );
+    assert!(session.runtime().mod_state().flag("echoes:epilogue_seen"));
+    assert_eq!(session.runtime().mod_state().var("echoes:visits"), 2);
+
+    // Negative control: a custom trigger pointing to a missing event fails `mod test`.
+    let bad_dir = scratch.join("bad-trigger");
+    init(&bad_dir, "bad-trigger", &[]);
+    let map_patch = bad_dir.join("patches/maps/010_SandboxTown.json");
+    fs::create_dir_all(map_patch.parent().unwrap()).unwrap();
+    fs::write(
+        &map_patch,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "custom_triggers": {
+                "$replace": [
+                    {
+                        "id": 99,
+                        "event_index": 0x4999,
+                        "once": true,
+                        "set_mod_flag": "bad-trigger:fired"
+                    }
+                ]
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let stderr = refused(&[os("test"), sandbox.as_os_str(), bad_dir.as_os_str()]);
+    assert!(stderr.contains("0x4999"), "{stderr}");
+
+    // Negative control: an invalid mod flag key in custom_triggers fails `mod check` closed.
+    let bad_key_dir = scratch.join("bad-mod-key");
+    init(&bad_key_dir, "bad-mod-key", &[]);
+    let bad_key_patch = bad_key_dir.join("patches/maps/010_SandboxTown.json");
+    fs::create_dir_all(bad_key_patch.parent().unwrap()).unwrap();
+    fs::write(
+        &bad_key_patch,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "custom_triggers": {
+                "$replace": [
+                    {
+                        "id": 1,
+                        "event_index": 0x4000,
+                        "set_mod_flag": "missing_namespace"
+                    }
+                ]
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let stderr = refused(&[os("check"), sandbox.as_os_str(), bad_key_dir.as_os_str()]);
+    assert!(
+        stderr.contains("missing `:` namespace separator"),
+        "{stderr}"
+    );
+
+    // Negative control: `--template story` combined with `--entry-map` is refused before writing.
+    let bad_story = scratch.join("bad-story-entry");
+    let stderr = refused(&[
+        os("init"),
+        bad_story.as_os_str(),
+        os("--id"),
+        os("bad-story-entry"),
+        os("--template"),
+        os("story"),
+        os("--entry-map"),
+        os("0x010"),
+    ]);
+    assert!(stderr.contains("--entry-map"), "{stderr}");
+    assert!(!bad_story.exists());
+}

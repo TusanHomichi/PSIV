@@ -402,6 +402,7 @@ pub struct GameState {
     battle_speed: u16,
     macros: [MacroRecord; MACRO_COUNT],
     vehicles: [VehicleRecord; VEHICLE_COUNT],
+    pub(crate) mod_state: crate::ModState,
 }
 
 impl Default for GameState {
@@ -434,6 +435,7 @@ impl GameState {
             message_speed: 2,
             battle_speed: 2,
             macros,
+            mod_state: crate::ModState::new(),
             vehicles: [
                 VehicleRecord {
                     current_hp: 0x02E4,
@@ -976,6 +978,7 @@ impl GameState {
             battle_speed: snapshot.battle_speed,
             macros: snapshot.macros,
             vehicles: snapshot.vehicles,
+            mod_state: crate::ModState::new(),
         }
     }
 }

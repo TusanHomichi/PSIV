@@ -168,6 +168,24 @@ macro_rules! for_each_data_scene_enum {
                 #[default]
                 Unsigned,
             }
+
+            /// Signed 64-bit comparison predicate for `branch_mod_var`.
+            #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+            #[serde(rename_all = "snake_case")]
+            enum DataModVarCmp => ModVarCmp {
+                /// `==`.
+                Equal,
+                /// `!=`.
+                NotEqual,
+                /// `<`.
+                Less,
+                /// `<=`.
+                LessOrEqual,
+                /// `>`.
+                Greater,
+                /// `>=`.
+                GreaterOrEqual,
+            }
         }
     };
 }
@@ -827,6 +845,51 @@ macro_rules! for_each_data_scene_op {
                     world: u8,
                 },
             }
+            mod_state {
+                /// Set or clear a mod-namespaced flag (`<mod_id>:<name>`).
+                SetModFlag => SetFlag {
+                    /// Namespaced flag key (`<mod_id>:<name>`).
+                    key: String,
+                    /// Target boolean value.
+                    value: bool,
+                },
+                /// Branch on a mod-namespaced flag (`<mod_id>:<name>`).
+                BranchModFlag => BranchFlag {
+                    /// Namespaced flag key (`<mod_id>:<name>`).
+                    key: String,
+                    /// Op index taken when set.
+                    if_set: usize,
+                    /// Op index taken when clear.
+                    if_clear: usize,
+                },
+                /// Set a mod-namespaced signed 64-bit counter (`<mod_id>:<name>`).
+                SetModVar => SetVar {
+                    /// Namespaced variable key (`<mod_id>:<name>`).
+                    key: String,
+                    /// Value to store (`0` clears the entry).
+                    value: i64,
+                },
+                /// Add `delta` (saturating) to a mod-namespaced counter (`<mod_id>:<name>`).
+                AddModVar => AddVar {
+                    /// Namespaced variable key (`<mod_id>:<name>`).
+                    key: String,
+                    /// Signed delta to add.
+                    delta: i64,
+                },
+                /// Branch on comparing a mod-namespaced counter against `value`.
+                BranchModVar => BranchVar {
+                    /// Namespaced variable key (`<mod_id>:<name>`).
+                    key: String,
+                    /// Comparison predicate (`var <cmp> value`).
+                    cmp: DataModVarCmp,
+                    /// Right-hand comparison operand.
+                    value: i64,
+                    /// Op index taken when the comparison holds.
+                    if_true: usize,
+                    /// Op index taken otherwise.
+                    if_false: usize,
+                },
+            }
         }
     };
 }
@@ -841,6 +904,9 @@ macro_rules! define_data_scene_op {
         }
         structs {
             $( $(#[$smeta:meta])* $svar:ident { $( $(#[$sfmeta:meta])* $sfield:ident : $sty:ty ),* $(,)? } ),* $(,)?
+        }
+        mod_state {
+            $( $(#[$mmeta:meta])* $mvar:ident => $mcore:ident { $( $(#[$mfmeta:meta])* $mfield:ident : $mty:ty ),* $(,)? } ),* $(,)?
         }
     ) => {
         /// One serialized instruction in a [`DataSceneProgram`].
@@ -869,6 +935,15 @@ macro_rules! define_data_scene_op {
                     )*
                 },
             )*
+            $(
+                $(#[$mmeta])*
+                $mvar {
+                    $(
+                        $(#[$mfmeta])*
+                        $mfield: $mty,
+                    )*
+                },
+            )*
         }
     };
 }
@@ -876,112 +951,5 @@ macro_rules! define_data_scene_op {
 for_each_data_scene_op!(define_data_scene_op);
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn data_scene_program_round_trips_json_including_slice_ops() {
-        let program = DataSceneProgram {
-            format_version: DATA_SCENE_FORMAT_VERSION,
-            name: "Spike_TestScene".to_owned(),
-            event_id: 0x0008,
-            target_map: Some(0x0020),
-            ops: vec![
-                DataSceneOp::PlaySound { id: 0xE2 },
-                DataSceneOp::WriteActorMapChunks {
-                    actor: DataActorRef::PartyMember { slot: 0 },
-                    chunks: vec![
-                        DataActorChunkWrite {
-                            dx: 0,
-                            dy: 0,
-                            chunk_id: 0x42,
-                        },
-                        DataActorChunkWrite {
-                            dx: 0,
-                            dy: 32,
-                            chunk_id: 0x44,
-                        },
-                    ],
-                },
-                DataSceneOp::WaitFrames { frames: 17 },
-                DataSceneOp::SkipUnlessMap {
-                    maps: vec![0x0020],
-                    skip: 1,
-                },
-                DataSceneOp::SetFlag {
-                    flag: DataFlag {
-                        bank: DataFlagBank::Temp,
-                        id: 0,
-                    },
-                    value: true,
-                },
-                DataSceneOp::End,
-            ],
-        };
-        let json = program.to_json().expect("serialize");
-        let parsed = DataSceneProgram::from_json(&json).expect("deserialize");
-        assert_eq!(parsed, program);
-    }
-
-    #[test]
-    fn unknown_fields_unknown_ops_and_bad_envelope_fail_closed() {
-        let unknown_top = r#"{
-            "format_version": 1,
-            "name": "Bad",
-            "event_id": 1,
-            "extra_field": true,
-            "ops": [{"op": "end"}]
-        }"#;
-        assert!(matches!(
-            DataSceneProgram::from_json(unknown_top),
-            Err(DataSceneError::Json(_))
-        ));
-
-        let unknown_op = r#"{
-            "format_version": 1,
-            "name": "Bad",
-            "event_id": 1,
-            "ops": [{"op": "not_a_real_op"}]
-        }"#;
-        assert!(matches!(
-            DataSceneProgram::from_json(unknown_op),
-            Err(DataSceneError::Json(_))
-        ));
-
-        let unknown_operand = r#"{
-            "format_version": 1,
-            "name": "Bad",
-            "event_id": 1,
-            "ops": [{"op": "wait", "ticks": 4, "bogus": 9}]
-        }"#;
-        assert!(matches!(
-            DataSceneProgram::from_json(unknown_operand),
-            Err(DataSceneError::Json(_))
-        ));
-
-        let bad_version = r#"{
-            "format_version": 99,
-            "name": "Bad",
-            "event_id": 1,
-            "ops": [{"op": "end"}]
-        }"#;
-        assert!(matches!(
-            DataSceneProgram::from_json(bad_version),
-            Err(DataSceneError::UnsupportedFormatVersion {
-                found: 99,
-                expected: 1
-            })
-        ));
-
-        let empty_name = r#"{
-            "format_version": 1,
-            "name": "   ",
-            "event_id": 1,
-            "ops": [{"op": "end"}]
-        }"#;
-        assert_eq!(
-            DataSceneProgram::from_json(empty_name),
-            Err(DataSceneError::EmptyName)
-        );
-    }
-}
+#[path = "data_scene_tests.rs"]
+mod tests;

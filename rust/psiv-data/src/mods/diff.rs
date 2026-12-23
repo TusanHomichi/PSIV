@@ -149,13 +149,15 @@ fn merged(manifest: &PsivManifest, out_mod: &Path) -> PsivManifest {
         merged.capabilities = existing.capabilities;
     }
     let (new, old) = (&merged.game, existing.game);
-    if new.entry_map().is_none() {
-        merged.game = old;
-    } else if new.entry_map() == old.entry_map()
-        && new.entry_spawn().is_none()
-        && let Ok(kept) = PsivExt::new(new.entry_map(), old.entry_spawn())
-    {
-        merged.game = kept;
+    let suppress = new.suppress_retail_triggers() || old.suppress_retail_triggers();
+    let entry_map = new.entry_map().or_else(|| old.entry_map());
+    let entry_spawn = if new.entry_map().is_none() || new.entry_map() == old.entry_map() {
+        new.entry_spawn().or_else(|| old.entry_spawn())
+    } else {
+        new.entry_spawn()
+    };
+    if let Ok(kept) = PsivExt::new(entry_map, entry_spawn) {
+        merged.game = kept.with_suppress_retail_triggers(suppress);
     }
     merged
 }
