@@ -634,13 +634,16 @@ impl Runtime {
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 let sidecar = psiv_data::mods::slot_mod_state_path(directory, slot);
-                if sidecar.exists() {
-                    psiv_data::mods::remove_slot_mod_state(directory, slot)?;
-                    Ok(sidecar)
-                } else if handled_txn {
-                    Ok(crate::save_txn::txn_path(directory, slot))
-                } else {
-                    Err(RuntimeSaveError::Io(err))
+                match std::fs::remove_file(&sidecar) {
+                    Ok(()) => Ok(sidecar),
+                    Err(remove_err) if remove_err.kind() == std::io::ErrorKind::NotFound => {
+                        if handled_txn {
+                            Ok(crate::save_txn::txn_path(directory, slot))
+                        } else {
+                            Err(RuntimeSaveError::Io(err))
+                        }
+                    }
+                    Err(remove_err) => Err(RuntimeSaveError::Io(remove_err)),
                 }
             }
             Err(err) => Err(RuntimeSaveError::Io(err)),
