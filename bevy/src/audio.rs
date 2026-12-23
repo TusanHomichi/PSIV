@@ -7,9 +7,12 @@ mod tests;
 
 use std::collections::VecDeque;
 
-use bevy::audio::{AddAudioSource, AudioSinkPlayback, Volume};
+use bevy::audio::{AudioSinkPlayback, Volume};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use kit_bevy_shell::audio::{
+    ExternalMusicAsset, KitAudioAssetsPlugin, PcmAudioAsset, SingleUseStreamAsset,
+};
 use psiv_data::{AudioSettings, PackOverlay, SoundFiles};
 use psiv_frame::presenter::{AudioAction, HostAudio};
 use psiv_shell::sfx::{UiChime, chime_gain_pct};
@@ -34,23 +37,35 @@ pub(crate) struct Output {
 }
 
 impl Output {
-    fn new(bank: SoundBank, files: &SoundFiles, settings: AudioSettings) -> Self {
+    fn new(
+        bank: SoundBank,
+        files: &SoundFiles,
+        settings: AudioSettings,
+    ) -> (Self, SingleUseStreamAsset) {
         let mut machine = SoundMachine::new();
         machine.load_bank(bank);
         let levels = OutputLevels::new(&settings, false);
         machine.set_mix(levels.chip);
-        Self {
-            chip: Chip::new(machine),
-            external: External::default(),
-            router: CueRouter::new(files),
-            ui_chimes: UiChimeBank::default(),
-            ui_voices: [None; UiChime::COUNT],
-            pending_ui: VecDeque::new(),
-            settings,
-            levels,
-            paused: false,
-            last_tick: None,
-        }
+        let (chip, chip_asset) = Chip::new(machine);
+        (
+            Self {
+                chip,
+                external: External::default(),
+                router: CueRouter::new(files),
+                ui_chimes: UiChimeBank::default(),
+                ui_voices: [None; UiChime::COUNT],
+                pending_ui: VecDeque::new(),
+                settings,
+                levels,
+                paused: false,
+                last_tick: None,
+            },
+            chip_asset,
+        )
+    }
+
+    fn flush_chip(&mut self) {
+        self.chip.flush();
     }
 
     fn observe(&mut self, state: &mut PsivSessionResource) {
@@ -115,8 +130,13 @@ impl Output {
         files: &SoundFiles,
         state: &mut PsivSessionResource,
     ) {
-        self.chip.reload_bank(bank);
-        self.chip.set_mix(self.levels.chip);
+        // Prepare the replacement SoundMachine completely off the audio
+        // callback thread so reload performs an O(1) swap with zero callback
+        // allocation or map teardown.
+        let mut machine = SoundMachine::new();
+        machine.load_bank(bank);
+        machine.set_mix(self.levels.chip);
+        self.chip.replace_machine(machine);
         self.external.clear_for_reload();
         self.router = CueRouter::new(files);
         self.paused = false;
@@ -156,16 +176,23 @@ pub(crate) fn validate(app: &App) -> Result<(), String> {
     sound_bank(files).map(|_| ())
 }
 
-fn register_output_systems(app: &mut App, output: Output, register_audio_sources: bool) {
+fn register_output_systems(
+    app: &mut App,
+    output: Output,
+    chip_asset: SingleUseStreamAsset,
+    register_audio_sources: bool,
+) {
     if register_audio_sources {
-        app.add_audio_source::<Chip>().add_audio_source::<Clip>();
+        app.add_plugins(KitAudioAssetsPlugin);
     } else {
-        app.init_asset::<Chip>().init_asset::<Clip>();
+        app.init_asset::<SingleUseStreamAsset>()
+            .init_asset::<PcmAudioAsset>()
+            .init_asset::<ExternalMusicAsset>();
     }
     let chip = app
         .world_mut()
-        .resource_mut::<Assets<Chip>>()
-        .add(output.chip.clone());
+        .resource_mut::<Assets<SingleUseStreamAsset>>()
+        .add(chip_asset);
     app.world_mut()
         .spawn((Voice::Chip, AudioPlayer(chip), PlaybackSettings::ONCE));
     app.insert_resource(output)
@@ -207,7 +234,10 @@ pub fn probe_host_audio(audio_settings: &AudioSettings) -> (bool, String) {
             Ok(pcm) => pcm,
             Err(err) => return (false, format!("ui chime synthesis failed: {err}")),
         };
-        let samples: Vec<f32> = Clip::Effect(Arc::clone(&pcm)).decoder().take(64).collect();
+        let samples: Vec<f32> = PcmAudioAsset::one_shot(Arc::clone(&pcm))
+            .decoder()
+            .take(64)
+            .collect();
         if samples.is_empty() || samples.iter().any(|sample| !sample.is_finite()) {
             return (false, format!("ui chime decoder invalid ({chime:?})"));
         }
@@ -216,7 +246,8 @@ pub fn probe_host_audio(audio_settings: &AudioSettings) -> (bool, String) {
         }
     }
 
-    let chip_decoder = Chip::new(SoundMachine::new()).decoder();
+    let (_chip_handle, chip_asset) = Chip::new(SoundMachine::new());
+    let chip_decoder = chip_asset.decoder();
     if chip_decoder.sample_rate().get() != psiv_sound::SAMPLE_RATE
         || chip_decoder.channels().get() != 2
     {
@@ -232,7 +263,7 @@ pub fn probe_host_audio(audio_settings: &AudioSettings) -> (bool, String) {
 
     if let Some(confirm_pcm) = confirm_pcm {
         let (player, mut queue) = rodio::Player::new();
-        player.append(Clip::Effect(confirm_pcm).decoder());
+        player.append(PcmAudioAsset::one_shot(confirm_pcm).decoder());
         let mut sink = AudioSink::new(player);
         sink.set_volume(Volume::Linear(0.5));
         let mixed: Vec<f32> = queue.by_ref().take(64).collect();
@@ -285,8 +316,9 @@ pub(crate) fn install_standby(
     audio_settings: AudioSettings,
     register_audio_sources: bool,
 ) {
-    let output = Output::new(SoundBank::default(), &SoundFiles::default(), audio_settings);
-    register_output_systems(app, output, register_audio_sources);
+    let (output, chip_asset) =
+        Output::new(SoundBank::default(), &SoundFiles::default(), audio_settings);
+    register_output_systems(app, output, chip_asset, register_audio_sources);
 }
 
 fn install_inner(
@@ -294,18 +326,18 @@ fn install_inner(
     audio_settings: AudioSettings,
     register_audio_sources: bool,
 ) -> Result<(), String> {
-    let (mut output, tick, initial_events, pack) = {
+    let (mut output, chip_asset, tick, initial_events, pack) = {
         let mut state = app.world_mut().resource_mut::<PsivSessionResource>();
         let files = state.session().runtime().data().sound();
         let bank = sound_bank(files)?;
-        let output = Output::new(bank, files, audio_settings);
+        let (output, chip_asset) = Output::new(bank, files, audio_settings);
         let tick = state.clock().steps;
         let initial_events = state.enable_audio_queue();
         let pack = state.pack().clone();
-        (output, tick, initial_events, pack)
+        (output, chip_asset, tick, initial_events, pack)
     };
     output.dispatch(tick, &initial_events, &pack);
-    register_output_systems(app, output, register_audio_sources);
+    register_output_systems(app, output, chip_asset, register_audio_sources);
     Ok(())
 }
 
@@ -331,9 +363,11 @@ fn update_players(
     mut commands: Commands,
     mut state: Option<ResMut<PsivSessionResource>>,
     mut output: ResMut<Output>,
-    mut clips: ResMut<Assets<Clip>>,
+    mut music_assets: ResMut<Assets<ExternalMusicAsset>>,
+    mut pcm_assets: ResMut<Assets<PcmAudioAsset>>,
     window: Query<&Window, With<PrimaryWindow>>,
 ) {
+    output.flush_chip();
     if let Some(ref mut state) = state {
         output.observe_pending(state);
     }
@@ -352,13 +386,22 @@ fn update_players(
         if let Change::Start(clip) = change {
             // Music already loops in its decoder. Replacing the previous
             // entity also bounds the player count if no device is available.
-            let entity = commands
-                .spawn((
-                    Voice::File(channel),
-                    AudioPlayer(clips.add(clip)),
-                    PlaybackSettings::ONCE,
-                ))
-                .id();
+            let entity = match clip {
+                Clip::Music(asset) => commands
+                    .spawn((
+                        Voice::File(channel),
+                        AudioPlayer(music_assets.add(asset)),
+                        PlaybackSettings::ONCE,
+                    ))
+                    .id(),
+                Clip::Effect(asset) => commands
+                    .spawn((
+                        Voice::File(channel),
+                        AudioPlayer(pcm_assets.add(asset)),
+                        PlaybackSettings::ONCE,
+                    ))
+                    .id(),
+            };
             player.entity = Some(entity);
         }
     }
@@ -381,7 +424,7 @@ fn update_players(
         let entity = commands
             .spawn((
                 Voice::Ui(chime),
-                AudioPlayer(clips.add(Clip::Effect(pcm))),
+                AudioPlayer(pcm_assets.add(PcmAudioAsset::one_shot(pcm))),
                 PlaybackSettings::DESPAWN,
             ))
             .id();

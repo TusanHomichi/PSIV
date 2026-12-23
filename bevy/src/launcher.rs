@@ -765,6 +765,40 @@ pub(crate) fn build_launcher_app_with(
     Ok((app, outcome))
 }
 
+/// Installs the shared Bevy desktop plugin stack (`DefaultPlugins`, window,
+/// synchronous render pipeline, optional non-interactive audio/gamepad disable,
+/// clear color, 60 Hz fixed clock, and continuous winit loop).
+pub(crate) fn install_desktop_plugins(
+    app: &mut App,
+    primary_window: Window,
+    adapter: AdapterPolicy,
+    interactive: bool,
+) {
+    let mut plugins = DefaultPlugins
+        .build()
+        .disable::<LogPlugin>()
+        .disable::<PipelinedRenderingPlugin>()
+        .set(WindowPlugin {
+            primary_window: Some(primary_window),
+            exit_condition: ExitCondition::OnPrimaryClosed,
+            close_when_requested: true,
+            ..default()
+        })
+        .set(RenderPlugin {
+            render_creation: adapter.wgpu_settings().into(),
+            synchronous_pipeline_compilation: true,
+            ..default()
+        });
+    if !interactive {
+        plugins = plugins.disable::<GilrsPlugin>();
+        plugins = plugins.disable::<bevy::audio::AudioPlugin>();
+    }
+    app.add_plugins(plugins);
+    app.insert_resource(ClearColor(Color::BLACK));
+    app.insert_resource(Time::<Fixed>::from_hz(DEFAULT_FIXED_HZ));
+    app.insert_resource(WinitSettings::continuous());
+}
+
 /// Builds the full windowed desktop launcher [`App`].
 pub fn build_launcher_app(
     config: &LauncherConfig,
@@ -772,29 +806,7 @@ pub fn build_launcher_app(
     build_launcher_app_with(config, true, |app, title, settings, interactive| {
         let primary_window =
             primary_window_from_settings(title.to_owned(), &settings.graphics, config.window_scale);
-        let mut plugins = DefaultPlugins
-            .build()
-            .disable::<LogPlugin>()
-            .disable::<PipelinedRenderingPlugin>()
-            .set(WindowPlugin {
-                primary_window: Some(primary_window),
-                exit_condition: ExitCondition::OnPrimaryClosed,
-                close_when_requested: true,
-                ..default()
-            })
-            .set(RenderPlugin {
-                render_creation: config.adapter.wgpu_settings().into(),
-                synchronous_pipeline_compilation: true,
-                ..default()
-            });
-        if !interactive {
-            plugins = plugins.disable::<GilrsPlugin>();
-            plugins = plugins.disable::<bevy::audio::AudioPlugin>();
-        }
-        app.add_plugins(plugins);
-        app.insert_resource(ClearColor(Color::BLACK));
-        app.insert_resource(Time::<Fixed>::from_hz(DEFAULT_FIXED_HZ));
-        app.insert_resource(WinitSettings::continuous());
+        install_desktop_plugins(app, primary_window, config.adapter, interactive);
         Ok(())
     })
 }

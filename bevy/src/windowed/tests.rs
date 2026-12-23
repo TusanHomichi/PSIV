@@ -6,7 +6,7 @@ use std::time::Duration;
 use bevy::input::InputPlugin;
 use bevy::time::{TimePlugin, TimeUpdateStrategy};
 use bevy::window::WindowResolution;
-use kit_bevy_host::{AdapterBackend, AdapterDeviceType, KeyboardEdgeFeeder};
+use kit_bevy_host::{AdapterBackend, AdapterDeviceType, DEFAULT_FIXED_HZ, KeyboardEdgeFeeder};
 use psiv_frame::display::PresentationStyle;
 use psiv_runtime::{Button, Pad, TitlePhase};
 use serde_json::json;
