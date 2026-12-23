@@ -265,6 +265,17 @@ impl Runtime {
             && self.scene.is_none()
         {
             events.extend(self.evaluate_triggers(cell));
+            // `FieldRoutine_VehicleControls` (`ps4.asm:116818-116820`) branches
+            // directly to `VInt_Prepare` when `RunEvents` starts a scene,
+            // skipping random battles, `Field_UpdateObjects`, and map updates.
+            // Commit the landing step's final pixel delta to the camera first
+            // because `vehicle.tick` moved on this frame.
+            if self.scene_active() {
+                if let Some(vehicle) = self.vehicle.as_ref() {
+                    self.camera.tick(driver_of(vehicle));
+                }
+                return events;
+            }
         }
 
         let map_id = self.map.id().0;

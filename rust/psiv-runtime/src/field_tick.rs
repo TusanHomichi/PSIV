@@ -132,12 +132,10 @@ impl Runtime {
                     }
                     // RunEvents owns the opened elevator tile before the
                     // ordinary collision/warp path can report it unmapped.
-                    if self.elevator_at(cell) {
-                        triggers_run = true;
-                        events.extend(self.evaluate_triggers(cell));
-                        if self.scene_active() {
-                            return events;
-                        }
+                    if self.elevator_at(cell)
+                        && self.run_landing_triggers(cell, &mut triggers_run, &mut events)
+                    {
+                        return events;
                     }
                 }
                 Effect::Warp {
@@ -152,12 +150,10 @@ impl Runtime {
                     // `RunMapTransitions` (`ps4.asm:116768-116773`), and a
                     // scene it starts ends the frame: a trigger on a warp cell
                     // (the Hangar's Landale row, `$2B`) wins over the warp.
-                    if !triggers_run && let Some(cell) = landed {
-                        triggers_run = true;
-                        events.extend(self.evaluate_triggers(cell));
-                        if self.scene_active() {
-                            return events;
-                        }
+                    if let Some(cell) = landed
+                        && self.run_landing_triggers(cell, &mut triggers_run, &mut events)
+                    {
+                        return events;
                     }
                     match self.change_map_aligned(target_map, target_cell, facing, alignment) {
                         Ok(loaded) => {
@@ -179,12 +175,10 @@ impl Runtime {
                     // trigger on a type-1 cell (e.g. Mota Spaceport's boarding
                     // row, Garuberk Tower doors, or The Edge's final row)
                     // starts its scene and never reaches `MapTransTile_MapChange`.
-                    if !triggers_run && let Some(landed_cell) = landed {
-                        triggers_run = true;
-                        events.extend(self.evaluate_triggers(landed_cell));
-                        if self.scene_active() {
-                            return events;
-                        }
+                    if let Some(landed_cell) = landed
+                        && self.run_landing_triggers(landed_cell, &mut triggers_run, &mut events)
+                    {
+                        return events;
                     }
                     events.push(RuntimeEvent::WarpUnmapped { cell });
                 }
@@ -215,14 +209,17 @@ impl Runtime {
         }
 
         // Trigger evaluation on landing, exactly like the cartridge's
-        // RunEvents: per rest-frame after a step, before the player moves
-        // again, skipped when a transition already changed the map.
+        // RunEvents (`ps4.asm:116768-116773`): per rest-frame after a step,
+        // before the player moves again, skipped when a transition already
+        // changed the map. When RunEvents starts a scene, retail branches
+        // directly past RunMapTransitions, RunRandomBattles, Field_UpdateObjects
+        // and camera updates.
         if let Some(cell) = landed
-            && !triggers_run
             && !map_changed
             && !interaction_started
+            && self.run_landing_triggers(cell, &mut triggers_run, &mut events)
         {
-            events.extend(self.evaluate_triggers(cell));
+            return events;
         }
 
         // RunRandomBattles ($05784E): only on a landing that neither changed
@@ -278,5 +275,33 @@ impl Runtime {
         }
         self.camera.commit_driver();
         events
+    }
+
+    /// Runs `RunEvents` at most once per on-foot landing frame. Returns `true`
+    /// when a trigger started a scene, which ends `FieldRoutine_Controls`
+    /// before `RunMapTransitions`, `RunRandomBattles`, `Field_UpdateObjects`,
+    /// and camera updates (`ps4.asm:116768-116773`).
+    fn run_landing_triggers(
+        &mut self,
+        cell: psiv_core::Cell,
+        triggers_run: &mut bool,
+        events: &mut Vec<RuntimeEvent>,
+    ) -> bool {
+        if *triggers_run {
+            return false;
+        }
+        *triggers_run = true;
+        events.extend(self.evaluate_triggers(cell));
+        if self.scene_active() {
+            // `party.tick` already applied this step's final pixel delta at the
+            // top of the frame; commit the matching camera step so the scene
+            // starts seated on the landed cell (as retail does on the frame
+            // before `RunEvents`) while ending `FieldRoutine_Controls`
+            // (`ps4.asm:116768-116773`) before random battles, object updates,
+            // and map updates.
+            self.camera.tick(driver_of(self.party.leader()));
+            return true;
+        }
+        false
     }
 }

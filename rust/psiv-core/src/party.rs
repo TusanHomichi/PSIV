@@ -157,6 +157,33 @@ impl Party {
         })
     }
 
+    /// Rebinds a retained party onto `map` after an object-retaining field
+    /// reload (`GameMode_LoadFieldMap`'s redirects), preserving placement,
+    /// facing, and follower trail while updating the leader's map binding and
+    /// standing map-change state against `map`.
+    ///
+    /// # Errors
+    ///
+    /// [`MapError::PartyOutOfBounds`] as [`FieldState::rebind_map`].
+    pub fn rebind_map(&mut self, map: &FieldMap) -> Result<(), MapError> {
+        self.leader.rebind_map(map)?;
+        for follower in &mut self.followers {
+            if let Some(cell) = map.normalize(follower.cell) {
+                follower.cell = cell;
+            }
+            if let Some(dest) = map.normalize(follower.dest) {
+                follower.dest = dest;
+            }
+            if let Some(step) = follower.step.as_mut() {
+                match map.normalize(step.to) {
+                    Some(to) => step.to = to,
+                    None => follower.step = None,
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Moves the whole party onto `map` at `cell`, stacked on the leader and
     /// facing the same way, cancelling every step in progress.
     ///

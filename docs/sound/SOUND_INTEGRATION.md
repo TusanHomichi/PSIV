@@ -337,20 +337,23 @@ real Piata track's existing first-three-tick fixture remains deterministic and
 includes YM DAC `$2A` data plus `$2B` enable writes.
 
 `rust/psiv-sound/tests/golden_pcm.rs` pins 10-second FNV-1a 64 digests of
-rendered retail PCM (4 music tracks including `$84` and DAC-heavy `$94` with
-YM `$2A` assertions, plus 2 battle SFX `$D8` and `$F5`, and a negative control
-that fails on a mismatched digest). It skips explicitly when `runtime-pack` is
-absent. Reference digests come from an unoptimized (`-O0`) build and must match
-bit-for-bit under the workspace's `opt-level = 3` audio overrides. Regenerate
-them after an intentional sound-engine change with:
+rendered retail PCM (4 music tracks — `$84` `MotabiaTown`, `$8C`
+`FieldMotabia`, `$8F` `MeetThemHeadOn`, `$91` `DungeonArrange1` — with finite
+DC-removed audibility and YM `$2A` DAC assertions, plus 2 battle SFX `$D8` and
+`$F5`, a zero-ROM idle-chip/NaN negative control, and a corrupted-digest
+negative control). It skips explicitly when `runtime-pack` is absent.
+Reference digests come from a true unoptimized (`-O0`) build via explicit
+Cargo `--config` overrides and must match bit-for-bit under the workspace's
+`opt-level = 3` audio overrides. Regenerate them after an intentional
+sound-engine change with:
 
 ```sh
-CARGO_PROFILE_TEST_OPT_LEVEL=0 \
-  CARGO_PROFILE_TEST_PACKAGE_PSIV_SOUND_OPT_LEVEL=0 \
-  CARGO_PROFILE_TEST_PACKAGE_OPN2_OPT_LEVEL=0 \
-  CARGO_PROFILE_TEST_PACKAGE_SN76489_OPT_LEVEL=0 \
-  cargo test --locked --manifest-path rust/Cargo.toml -p psiv-sound \
-    --test golden_pcm print_golden_pcm_digests -- --ignored --nocapture
+cargo test --locked --manifest-path rust/Cargo.toml \
+  --config 'profile.test.opt-level=0' \
+  --config 'profile.test.package.psiv-sound.opt-level=0' \
+  --config 'profile.test.package.opn2.opt-level=0' \
+  --config 'profile.test.package.sn76489.opt-level=0' \
+  -p psiv-sound --test golden_pcm print_golden_pcm_digests -- --ignored --nocapture
 ```
 
 The retired Godot `audio_shutdown` path and `psiv-exit-leaks` scanner were

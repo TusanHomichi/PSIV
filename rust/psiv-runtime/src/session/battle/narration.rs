@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 
-use psiv_core::battle::{BattleEvent, FighterId, FirstZioAction, Outcome, Priority, Verdict};
+use psiv_core::battle::{BattleEvent, FighterId, FirstZioAction, Outcome, Verdict};
 
 use super::view::BattleBeat;
 
@@ -215,13 +215,6 @@ pub(crate) fn narration(
                     psiv_core::battle::TechniqueStat::Dexterity => "DEX",
                 }
             ),
-            beat: BattleBeat::None,
-        },
-        BattleEvent::Started {
-            priority: Priority::Ambush,
-            ..
-        } => Narration {
-            line: "Surprise Attack!".into(),
             beat: BattleBeat::None,
         },
         BattleEvent::Started { .. } => Narration {

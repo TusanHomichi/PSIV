@@ -19,7 +19,11 @@ fn loading_seats_the_battle_before_its_single_opening_roll() {
         let mut rolls = SliceRolls::new(&[20]);
         assert_eq!(rolls.drawn(), 0, "setup takes no RNG source");
         let actual = prepared.roll(&mut rolls);
-        assert_eq!(rolls.drawn(), 1);
+        assert_eq!(
+            rolls.drawn(),
+            usize::from(!vehicle),
+            "on-foot battles draw loc_B62A once; mounted battles skip it (ps4.asm:10040)"
+        );
         let mut immediate = SliceRolls::new(&[20]);
         let expected = Battle::start_inner(
             &formation,

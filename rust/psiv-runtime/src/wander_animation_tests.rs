@@ -460,3 +460,94 @@ fn mouse_motion_belongs_to_the_placed_object_and_not_its_slot() {
     assert!(rt.object_motions().is_empty());
     assert!(rt.bespoke.get(0).is_none());
 }
+
+/// Regression for `FieldRoutine_Controls` (`ps4.asm:116768-116773`): when a
+/// landing trigger starts a scene on an ordinary step, the frame ends before
+/// `Field_UpdateObjects` so an expiring idle wander countdown neither advances
+/// nor draws an extra RNG roll, while the camera still reflects the landed step.
+#[test]
+fn landing_scene_start_skips_wander_tick_and_extra_rng_draw() {
+    let dir = sandbox_with_wanderers("wander-landing-scene-skip");
+    let town_path = dir.join("maps/010_SandboxTown.json");
+    let mut town: Value = serde_json::from_slice(&std::fs::read(&town_path).unwrap()).unwrap();
+    town["custom_triggers"] = json!([{
+        "id": 10,
+        "rect": {"x": 8, "y": 7, "width": 1, "height": 1},
+        "event_index": 900,
+        "once": true
+    }]);
+    std::fs::write(&town_path, serde_json::to_vec_pretty(&town).unwrap()).unwrap();
+
+    let prog = psiv_data::parse_scene_script("scene 900\ntarget_map 16\nend\n").unwrap();
+
+    let run_landing = |with_trigger_scene: bool| -> (Runtime, psiv_core::battle::Lcg41) {
+        let data = GameData::load(dir.path()).unwrap();
+        let mut rt = Runtime::new(
+            data,
+            0x10,
+            Cell::new(8, 6),
+            Direction::Down,
+            StepFrames::DEFAULT,
+        )
+        .unwrap();
+        if with_trigger_scene {
+            rt.register_data_scene(&prog).unwrap();
+        }
+        // Walk the first 7 of 8 frames toward (8, 7).
+        for _ in 0..7 {
+            rt.tick(Input::Direction(Direction::Down));
+        }
+        assert_eq!(rt.state().cell(), Cell::new(8, 6));
+        assert!(!rt.scene_active());
+        // Arm wanderer 0 with timer == 0 (`subq.w #1` -> -1) so any
+        // `Field_UpdateObjects` call on the landing frame expires the countdown
+        // and draws an RNG roll.
+        rt.restore_object(
+            0,
+            Cell::new(6, 6),
+            Direction::Down,
+            WanderState {
+                timer: 0,
+                leash: Leash::default(),
+                step: None,
+                animation: None,
+            },
+        )
+        .unwrap();
+        let mut expected_rng = rt.rng.clone();
+        expected_rng.step(); // VInt
+        expected_rng.step(); // GameMode_Field
+        rt.tick(Input::Direction(Direction::Down));
+        (rt, expected_rng)
+    };
+
+    // With the scene registered, landing on (8, 7) starts the scene and skips
+    // `Field_UpdateObjects`: timer stays 0 and RNG takes no wander draw.
+    let (rt_scene, expected_rng) = run_landing(true);
+    assert!(rt_scene.scene_active());
+    assert_eq!(rt_scene.state().cell(), Cell::new(8, 7));
+    assert_eq!(
+        rt_scene.wander.get(0).unwrap().timer(),
+        0,
+        "landing scene start must skip wander timer tick"
+    );
+    assert_eq!(
+        rt_scene.rng, expected_rng,
+        "landing scene start must not consume an expiring wanderer's RNG draw"
+    );
+    let landed_driver = crate::geometry::driver_of(rt_scene.party.leader());
+    assert_eq!(
+        rt_scene.camera().driver_position(),
+        (landed_driver.x, landed_driver.y),
+        "camera driver must still match the landed step before scene entry"
+    );
+
+    // Control: without the scene starting, the exact same expiring countdown
+    // runs `Field_UpdateObjects`, resets the timer, and consumes the RNG draw.
+    let (rt_plain, expected_plain_rng) = run_landing(false);
+    assert!(!rt_plain.scene_active());
+    assert_ne!(
+        rt_plain.rng, expected_plain_rng,
+        "control landing without a scene must consume the expiring wander draw"
+    );
+}

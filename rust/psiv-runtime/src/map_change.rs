@@ -275,6 +275,9 @@ impl Runtime {
             &mut self.wander,
             &mut self.bespoke,
         );
+        self.party
+            .rebind_map(&map)
+            .map_err(|error| BridgeError::Rejected(error.to_string()))?;
         self.map = map;
         self.effects = effects;
         Ok(())
@@ -723,6 +726,10 @@ mod kept_load_redirects {
                     "unredirected battle return must not emit MapChanged: {events:?}"
                 );
             }
+            // The retained party must be rebound to the loaded map so the
+            // next walking tick does not trip FieldState::tick's map assert.
+            assert_eq!(rt.state().map(), MapId(want));
+            let _ = rt.tick(psiv_core::Input::Direction(Direction::Up));
         }
     }
 
@@ -829,6 +836,9 @@ mod kept_load_redirects {
                     "unredirected cutscene return must not emit MapChanged: {events:?}"
                 );
             }
+            assert_eq!(rt.state().map(), MapId(want));
+            rt.scene_tail = None;
+            let _ = rt.tick(psiv_core::Input::Direction(Direction::Up));
         }
     }
 

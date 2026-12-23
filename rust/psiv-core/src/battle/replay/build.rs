@@ -260,22 +260,15 @@ pub(crate) fn start(fixture: &Fixture, data: &BattleData, rolls: &mut impl Rolls
             _ => None,
         })
         .expect("Battle::start reports what it rolled");
-    // A battle that drew no opening roll - the vehicle capture, whose trace
-    // holds only the formation draw before round 1 - leaves the port's own
-    // `loc_B62A` value nothing to check: the fixture's own `priority` reading
-    // is the log's, and the port's extra draw is a divergence the manifest
-    // records, not one this builder hides.
-    if !priority_roll(fixture).is_empty() {
-        assert_eq!(
-            started.0,
-            match fixture.formation.priority {
-                0 => Priority::Normal,
-                1 => Priority::Preemptive,
-                _ => Priority::Ambush,
-            },
-            "the priority draw is the cartridge's own roll"
-        );
-    }
+    assert_eq!(
+        started.0,
+        match fixture.formation.priority {
+            0 => Priority::Normal,
+            1 => Priority::Preemptive,
+            _ => Priority::Ambush,
+        },
+        "the opening priority matches the cartridge's own Battle_Priority"
+    );
     // A formation seats every enemy its table names, but the init routines of
     // Igglanova, Guilgenova, Tower and CommndBall clear the objects beside
     // them (`EnemyInit_Igglanova`, `ps4.asm:18275`, and `EnemyInit_Tower`,
@@ -413,9 +406,11 @@ pub(crate) fn started(fixture: &Fixture, data: &BattleData) -> Battle {
     let mut rolls = SliceRolls::new(&priority);
     let battle = start(fixture, data, &mut rolls);
     if priority.is_empty() {
-        // The cartridge drew no opening roll here (`Battle_Priority` stays
-        // `$00`), so the fixture's stream carries none and the port's own draw
-        // comes from an empty slice, outside the captured stream.
+        assert_eq!(
+            rolls.drawn(),
+            0,
+            "mounted battles skip loc_B62A (ps4.asm:10040-10044)"
+        );
     } else {
         assert_eq!(priority.len(), 1, "the battle opens on one draw");
         assert_eq!(rolls.drawn(), 1, "Battle::start draws loc_B62A's roll");
