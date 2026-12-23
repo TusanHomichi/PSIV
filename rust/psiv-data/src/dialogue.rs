@@ -371,6 +371,16 @@ impl DialogueSet {
             ));
         }
 
+        if trees.len() > usize::from(u8::MAX) {
+            return Err(defect(
+                path,
+                format!(
+                    "{} trees exceed the 1-based u8 tree id space (max {})",
+                    trees.len(),
+                    u8::MAX
+                ),
+            ));
+        }
         let mut addresses = std::collections::BTreeSet::new();
         let mut seen_trees = std::collections::BTreeSet::new();
         for (index, tree) in trees.iter().enumerate() {
