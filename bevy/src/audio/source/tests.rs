@@ -1,5 +1,6 @@
 use std::fs;
 
+use bevy::audio::{Decodable as _, Source as _};
 use psiv_sound::SoundSequence;
 
 use super::*;
@@ -16,8 +17,8 @@ fn assert_chip_matches_reference(sequence: SoundSequence) -> Vec<StereoFrame> {
     let mut machine = SoundMachine::new();
     machine.load(sequence);
     machine.start();
-    let chip = Chip::new(machine);
-    let mut decoder = chip.decoder();
+    let (_handle, chip_asset) = Chip::new(machine);
+    let mut decoder = chip_asset.decoder();
     assert_eq!(decoder.channels().get(), 2);
     assert_eq!(decoder.sample_rate().get(), 44_100);
     assert_eq!(decoder.sample_rate().get(), SAMPLE_RATE);
@@ -78,11 +79,11 @@ fn external_effect_caches_decoded_pcm_with_independent_cursors() {
     let (Clip::Effect(first_pcm), Clip::Effect(second_pcm)) = (&first, &second) else {
         panic!("expected cached effect clips");
     };
-    assert!(Arc::ptr_eq(first_pcm, second_pcm));
+    assert!(Arc::ptr_eq(&first_pcm.pcm, &second_pcm.pcm));
 
-    let mut dec_a = first.decoder();
-    let mut dec_b = second.decoder();
-    let mut dec_c = first.decoder();
+    let mut dec_a = first_pcm.decoder();
+    let mut dec_b = second_pcm.decoder();
+    let mut dec_c = first_pcm.decoder();
     for decoder in [&dec_a, &dec_b, &dec_c] {
         assert_eq!(decoder.channels().get(), 2);
         assert_eq!(decoder.sample_rate().get(), 22_050);
@@ -182,7 +183,10 @@ fn external_music_loops_pinned_open_file_after_pathname_replacement() {
         [-0.5_f32, 0.5, -0.25, 0.25]
     };
 
-    let mut decoder = clip.decoder();
+    let Clip::Music(music_asset) = clip else {
+        panic!("expected music clip");
+    };
+    let mut decoder = music_asset.decoder();
     assert_eq!(decoder.channels().get(), 2);
     assert_eq!(decoder.sample_rate().get(), 22_050);
     assert_eq!(decoder.total_duration(), None);
@@ -197,7 +201,10 @@ fn external_music_loops_pinned_open_file_after_pathname_replacement() {
         let next_clip = external
             .load(Channel::Music, &path)
             .expect("load replaced music");
-        let mut next_decoder = next_clip.decoder();
+        let Clip::Music(next_asset) = next_clip else {
+            panic!("expected replaced music clip");
+        };
+        let mut next_decoder = next_asset.decoder();
         assert_eq!(
             next_decoder.by_ref().take(8).collect::<Vec<_>>(),
             replaced.repeat(2)
@@ -228,4 +235,59 @@ fn external_load_rejects_missing_empty_and_invalid_inputs() {
         }
     }
     assert!(external.cache.is_empty());
+}
+
+#[test]
+fn chip_outbox_preserves_reload_cue_and_stop_all_order_under_saturation_and_retires_off_callback() {
+    use std::num::NonZeroUsize;
+
+    let rate = NonZeroU32::new(SAMPLE_RATE).unwrap();
+    let config = LiveStreamConfig::new(rate)
+        .with_queue_capacity(NonZeroUsize::new(1).unwrap())
+        .with_max_commands_per_block(NonZeroUsize::new(1).unwrap());
+    let (mut chip, asset) = Chip::with_config(SoundMachine::new(), config);
+    let mut decoder = asset.decoder();
+
+    // Saturate the 1-slot ring with an initial command, then queue a
+    // pre-configured machine replacement followed by StopAll.
+    chip.play(0x81);
+    let mut replacement = SoundMachine::new();
+    replacement.load(SoundSequence::fixture_tone());
+    replacement.start();
+    chip.replace_machine(replacement);
+    chip.stop_all();
+    assert_eq!(chip.outbox.len(), 2);
+
+    // Block 1 drains the initial Play(0x81) from the ring; flushing advances
+    // ReplaceMachine into the ring while StopAll remains queued behind it.
+    let _ = decoder.by_ref().take(512 * 2).collect::<Vec<_>>();
+    chip.flush();
+    assert_eq!(chip.outbox.len(), 1);
+
+    // Block 2 swaps in the pre-configured machine (audible fixture tone) and
+    // returns the previous machine over retire_rx for main-thread teardown.
+    let active_block: Vec<f32> = decoder.by_ref().take(512 * 2).collect();
+    assert!(
+        kit_audio::verify::analyze_stereo_pcm(&active_block)
+            .unwrap()
+            .is_audible(1e-4),
+        "replaced machine must render its pre-loaded tone"
+    );
+    assert!(
+        chip.retire_rx.lock().unwrap().try_recv().is_ok(),
+        "previous machine must be returned for off-callback reclamation"
+    );
+
+    // Flushing delivers StopAll strictly after ReplaceMachine; after the
+    // release transition block settles, output stays flat on the idle level.
+    chip.flush();
+    assert!(chip.outbox.is_empty());
+    let _transition_block: Vec<f32> = decoder.by_ref().take(512 * 2).collect();
+    let settled_block: Vec<f32> = decoder.by_ref().take(512 * 2).collect();
+    assert!(
+        !kit_audio::verify::analyze_stereo_pcm(&settled_block)
+            .unwrap()
+            .is_audible(1e-4),
+        "StopAll queued under saturation must silence the chip"
+    );
 }

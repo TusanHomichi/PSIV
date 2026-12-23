@@ -12,14 +12,14 @@ description = "Isolated Bevy 0.20.1 development host for PSIV's psiv-runtime::Se
 [dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["2d", "ui", "bevy_audio"] }
 clap = { version = "4", features = ["derive"] }
-kit-audio = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "3ad502d12c516e55f3154b5957b50c590add2492" }
-kit-bevy-host = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "3ad502d12c516e55f3154b5957b50c590add2492" }
-kit-bevy-shell = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "3ad502d12c516e55f3154b5957b50c590add2492" }
-kit-diag = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "3ad502d12c516e55f3154b5957b50c590add2492" }
-kit-io = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "3ad502d12c516e55f3154b5957b50c590add2492" }
-kit-oracle = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "3ad502d12c516e55f3154b5957b50c590add2492" }
-kit-settings = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "3ad502d12c516e55f3154b5957b50c590add2492" }
-kit-viewport = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "3ad502d12c516e55f3154b5957b50c590add2492" }
+kit-audio = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "b0c9214f3c34cfeae4b80d33721d576c3ee41fd6" }
+kit-bevy-host = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "b0c9214f3c34cfeae4b80d33721d576c3ee41fd6" }
+kit-bevy-shell = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "b0c9214f3c34cfeae4b80d33721d576c3ee41fd6", features = ["audio"] }
+kit-diag = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "b0c9214f3c34cfeae4b80d33721d576c3ee41fd6" }
+kit-io = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "b0c9214f3c34cfeae4b80d33721d576c3ee41fd6" }
+kit-oracle = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "b0c9214f3c34cfeae4b80d33721d576c3ee41fd6" }
+kit-settings = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "b0c9214f3c34cfeae4b80d33721d576c3ee41fd6" }
+kit-viewport = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "b0c9214f3c34cfeae4b80d33721d576c3ee41fd6" }
 psiv-campaign = { path = "../rust/psiv-campaign" }
 psiv-core = { path = "../rust/psiv-core" }
 psiv-data = { path = "../rust/psiv-data" }

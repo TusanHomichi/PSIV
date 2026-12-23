@@ -22,8 +22,9 @@
 
 use std::sync::OnceLock;
 
+use kit_audio::verify::{analyze_stereo_pcm, pcm_fnv1a64, verify_block_size_invariance};
 use psiv_data::GameData;
-use psiv_sound::{Chip, SAMPLE_RATE, SoundBank, SoundMachine, StereoFrame};
+use psiv_sound::{Chip, SAMPLE_RATE, SoundBank, SoundMachine, SoundSequence, StereoFrame};
 
 /// Ten seconds of stereo output at the native 44.1 kHz mixer rate.
 const SECONDS: usize = 10;
@@ -94,36 +95,24 @@ fn retail_bank() -> Option<&'static SoundBank> {
     .as_ref()
 }
 
+fn interleaved_pcm(frames: &[StereoFrame]) -> Vec<f32> {
+    let mut out = Vec::with_capacity(frames.len() * 2);
+    for frame in frames {
+        out.push(frame.left);
+        out.push(frame.right);
+    }
+    out
+}
+
 fn fnv1a64_pcm(frames: &[StereoFrame]) -> u64 {
-    frames
-        .iter()
-        .flat_map(|frame| [frame.left, frame.right])
-        .flat_map(|sample| sample.to_bits().to_le_bytes())
-        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-        })
+    pcm_fnv1a64(&interleaved_pcm(frames))
 }
 
 /// Returns `true` only when every sample is finite and either stereo channel
 /// varies beyond the discrete YM2612's constant nonzero DC ladder offset.
 fn is_audible_pcm(frames: &[StereoFrame]) -> bool {
-    if frames.is_empty() {
-        return false;
-    }
-    let mut min_l = f32::INFINITY;
-    let mut max_l = f32::NEG_INFINITY;
-    let mut min_r = f32::INFINITY;
-    let mut max_r = f32::NEG_INFINITY;
-    for frame in frames {
-        if !frame.left.is_finite() || !frame.right.is_finite() {
-            return false;
-        }
-        min_l = min_l.min(frame.left);
-        max_l = max_l.max(frame.left);
-        min_r = min_r.min(frame.right);
-        max_r = max_r.max(frame.right);
-    }
-    (max_l - min_l) > AUDIBLE_PEAK_TO_PEAK || (max_r - min_r) > AUDIBLE_PEAK_TO_PEAK
+    analyze_stereo_pcm(&interleaved_pcm(frames))
+        .is_ok_and(|metrics| metrics.is_audible(AUDIBLE_PEAK_TO_PEAK))
 }
 
 struct RenderedTrack {
@@ -181,6 +170,41 @@ fn check_tracks(bank: &SoundBank, tracks: &[GoldenTrack]) -> Result<(), Vec<Stri
     } else {
         Err(failures)
     }
+}
+
+#[test]
+fn render_into_is_invariant_across_callback_and_irregular_block_sizes() {
+    let mut sequence = SoundSequence::fixture_tone();
+    // Pan FM1 hard-left so left and right channels diverge.
+    sequence.tracks[0].initial_pan = 0x80;
+
+    let rendered = verify_block_size_invariance(4_096, &[1, 13, 127, 512, 513], || {
+        let mut machine = SoundMachine::new();
+        machine.load(sequence.clone());
+        machine.start();
+        let mut scratch = Vec::new();
+        move |interleaved_out: &mut [f32]| {
+            let frames = interleaved_out.len() / 2;
+            scratch.resize(frames, StereoFrame::default());
+            machine.render_into(&mut scratch[..frames]);
+            for (pair, frame) in interleaved_out
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .zip(&scratch[..frames])
+            {
+                pair[0] = frame.left;
+                pair[1] = frame.right;
+            }
+        }
+    })
+    .expect("untraced SoundMachine::render_into must be block-size invariant");
+
+    let metrics = analyze_stereo_pcm(&rendered).expect("complete stereo frames");
+    assert!(
+        metrics.is_audible(AUDIBLE_PEAK_TO_PEAK),
+        "fixture tone must render audible output"
+    );
 }
 
 #[test]

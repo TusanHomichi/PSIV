@@ -8,25 +8,17 @@ use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
 use kit_bevy_host::{AdapterPolicy, AdapterReceipt, OffscreenDriver};
-use psiv_core::{BattleRngMode, StepFrames};
-use psiv_data::{BattleFiles, CommandUiArt, GameData, PackOverlay};
-use psiv_frame::battle::stage::Stage;
 use psiv_frame::harness::format_debug_state;
-use psiv_frame::harness::{
-    BattleFixtureOutcome, BootOptions, BootOutcome, BootSource, HarnessStepper, boot_session,
-};
-use psiv_frame::presenter::PresentationState;
+use psiv_frame::harness::{BattleFixtureOutcome, BootSource, HarnessStepper};
 use psiv_frame::{HEIGHT, WIDTH};
-use psiv_runtime::{Pad, SaveStore};
+use psiv_runtime::Pad;
 
 use crate::bevy_host::collect_telemetry;
 use crate::isolation::{path_utf8, sha256_hex};
 use crate::live_planes::{
     live_plane_textures_ready, prepare_live_planes_driver, sync_live_planes_in_world,
 };
-use crate::session_host::{
-    DisplayPath, HostBattleAssets, PsivSessionResource, display_app, read_sim_clock,
-};
+use crate::session_host::{DisplayPath, PsivSessionResource, display_app, read_sim_clock};
 
 use super::{CAPTURE_BACKEND, CAPTURE_PATH, CaptureEntryReceipt, CapturePlan, CaptureReceipt};
 
@@ -73,65 +65,29 @@ pub(super) fn boot_capture_resource(
     stepper: &HarnessStepper,
     seed: Option<&super::seed::CaptureSeed>,
 ) -> Result<PsivSessionResource, String> {
-    let pack = PackOverlay::base(pack_dir);
-    let data = GameData::load(pack_dir).map_err(|e| format!("GameData::load failed: {e}"))?;
-    let battle_files = BattleFiles::load_overlay(&pack)
-        .map_err(|e| format!("BattleFiles::load_overlay failed: {e}"))?;
-    let command_art = CommandUiArt::load_overlay(&pack)
-        .map_err(|e| format!("CommandUiArt::load_overlay failed: {e}"))?;
-    if let Some(seed) = seed {
-        seed.stage(save_dir)?;
-    }
-    let store = SaveStore::new(save_dir);
-    let options = BootOptions {
-        store: Some(&store),
-        mod_scenes: None,
-        entry_override: None,
-        battle_rng: BattleRngMode::default(),
-        step_frames: StepFrames::default(),
-    };
-    let BootOutcome {
-        mut session,
-        slot_issue,
-        source,
-        ..
-    } = boot_session(data, stepper.selectors(), &options).map_err(|e| e.to_string())?;
-    if let Some(issue) = slot_issue {
-        return Err(format!("save slot boot failed: {issue:?}"));
-    }
-    if let Some(seed) = seed {
-        seed.verify_boot(source)?;
-    } else if matches!(source, BootSource::LoadedSlot(_)) {
-        return Err("unexpected save slot boot without a capture source".into());
-    }
-    session
-        .enable_battles(&battle_files)
-        .map_err(|e| format!("Session::enable_battles failed: {e}"))?;
-    let battle_assets = HostBattleAssets::new(pack.clone());
-    let stage = Stage::load_with(
-        &pack,
-        &battle_assets,
-        session.runtime().dialogue_pack(),
-        &command_art,
-    )
-    .map_err(|e| format!("Stage::load_with failed: {e}"))?;
-    let mut presenter = PresentationState::default();
-    presenter.set_stage(stage);
-    let manifest_errors = presenter.configure_manifest(&pack);
-    if !manifest_errors.is_empty() {
-        return Err(format!(
-            "PresentationState::configure_manifest failed: {}",
-            manifest_errors.join("; ")
-        ));
-    }
-    let boot_effects = presenter.enter_field(&session);
+    let parts = crate::tape::boot_harness_parts(
+        pack_dir,
+        save_dir,
+        stepper,
+        |dir| match seed {
+            Some(seed) => seed.stage(dir),
+            None => Ok(()),
+        },
+        |source| match seed {
+            Some(seed) => seed.verify_boot(source),
+            None if matches!(source, BootSource::LoadedSlot(_)) => {
+                Err("unexpected save slot boot without a capture source".into())
+            }
+            None => Ok(()),
+        },
+    )?;
     Ok(PsivSessionResource::from_capture_parts(
-        session,
-        pack,
-        battle_assets,
-        presenter,
+        parts.session,
+        parts.pack,
+        parts.battle_assets,
+        parts.presenter,
         stepper.render_options(),
-        boot_effects,
+        parts.boot_effects,
     ))
 }
 

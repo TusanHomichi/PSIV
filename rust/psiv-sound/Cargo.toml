@@ -16,6 +16,7 @@ psiv-data.workspace = true
 sn76489.workspace = true
 
 [dev-dependencies]
+kit-audio.workspace = true
 psiv-testkit.workspace = true
 
 [lints]

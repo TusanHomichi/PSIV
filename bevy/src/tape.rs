@@ -544,17 +544,33 @@ fn validate_checkpoint_frames(
     Ok(())
 }
 
-pub(crate) fn boot_tape_resource(
+pub(crate) struct BootedHarnessParts {
+    pub(crate) session: psiv_runtime::Session,
+    pub(crate) pack: PackOverlay,
+    pub(crate) battle_assets: HostBattleAssets,
+    pub(crate) presenter: PresentationState,
+    pub(crate) boot_effects: psiv_frame::presenter::HostEffects,
+    pub(crate) source: BootSource,
+}
+
+/// Shared harness boot sequence used by both `psiv-bevy-tape` and
+/// `psiv-bevy-capture`: loads the base pack, battle files, and command art,
+/// runs optional pre-boot staging and post-boot source checks, mounts the
+/// presentation stage/manifest, and enters the initial field frame.
+pub(crate) fn boot_harness_parts(
     pack_dir: &Path,
     save_dir: &Path,
     stepper: &HarnessStepper,
-) -> Result<(PsivSessionResource, BootSource), String> {
+    stage_seed: impl FnOnce(&Path) -> Result<(), String>,
+    verify_source: impl FnOnce(BootSource) -> Result<(), String>,
+) -> Result<BootedHarnessParts, String> {
     let pack = PackOverlay::base(pack_dir);
     let data = GameData::load(pack_dir).map_err(|e| format!("GameData::load failed: {e}"))?;
     let battle_files = BattleFiles::load_overlay(&pack)
         .map_err(|e| format!("BattleFiles::load_overlay failed: {e}"))?;
     let command_art = CommandUiArt::load_overlay(&pack)
         .map_err(|e| format!("CommandUiArt::load_overlay failed: {e}"))?;
+    stage_seed(save_dir)?;
     let store = SaveStore::new(save_dir);
     let options = BootOptions {
         store: Some(&store),
@@ -572,6 +588,7 @@ pub(crate) fn boot_tape_resource(
     if let Some(issue) = slot_issue {
         return Err(format!("save slot boot failed: {issue:?}"));
     }
+    verify_source(source)?;
     session
         .enable_battles(&battle_files)
         .map_err(|e| format!("Session::enable_battles failed: {e}"))?;
@@ -593,17 +610,33 @@ pub(crate) fn boot_tape_resource(
         ));
     }
     let boot_effects = presenter.enter_field(&session);
+    Ok(BootedHarnessParts {
+        session,
+        pack,
+        battle_assets,
+        presenter,
+        boot_effects,
+        source,
+    })
+}
+
+pub(crate) fn boot_tape_resource(
+    pack_dir: &Path,
+    save_dir: &Path,
+    stepper: &HarnessStepper,
+) -> Result<(PsivSessionResource, BootSource), String> {
+    let parts = boot_harness_parts(pack_dir, save_dir, stepper, |_| Ok(()), |_| Ok(()))?;
     Ok((
         PsivSessionResource::from_headless_parts(
-            session,
-            pack,
-            battle_assets,
-            presenter,
+            parts.session,
+            parts.pack,
+            parts.battle_assets,
+            parts.presenter,
             stepper.render_options(),
-            boot_effects,
+            parts.boot_effects,
             false,
         ),
-        source,
+        parts.source,
     ))
 }
 

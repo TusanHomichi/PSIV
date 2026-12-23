@@ -1,4 +1,5 @@
-//! Adapters from the game's chip and the kit's file decoders to Bevy.
+//! Adapters from PSIV's chip synthesizer and external file overrides to
+//! `kit-audio` and `kit-bevy-shell::audio`.
 
 #[cfg(test)]
 mod tests;
@@ -6,90 +7,194 @@ mod tests;
 use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
-use bevy::audio::Decodable;
 use bevy::prelude::*;
-use kit_audio::{DecodedPcm, ExternalMusicSource, PcmSampleSource, Source, StereoStream};
+use kit_audio::{
+    DecodedPcm, ExternalMusicSource, LiveAudioEngine, LiveSendError, LiveStreamConfig,
+    LiveStreamHandle, live_stereo_stream,
+};
+use kit_bevy_shell::audio::{ExternalMusicAsset, PcmAudioAsset, SingleUseStreamAsset};
 use psiv_shell::sfx::{UI_CHIME_SAMPLE_RATE, UiChime, render_chime_pcm_f32};
 use psiv_sound::playback::{Channel, ChipOutput, ExternalAudio};
-use psiv_sound::{AudioMix, SAMPLE_RATE, SoundBank, SoundMachine, StereoFrame};
+use psiv_sound::{AudioMix, SAMPLE_RATE, SoundMachine, StereoFrame};
 
-#[derive(Asset, TypePath, Clone)]
-pub(super) struct Chip(Arc<Mutex<SoundMachine>>);
+/// Bounded capacity for retired `Box<SoundMachine>` instances returned to the
+/// main thread for off-callback destruction.
+const RETIRED_MACHINE_CAPACITY: usize = 8;
+
+/// Ordered control command delivered to the callback-owned [`SoundMachine`].
+pub(super) enum ChipCommand {
+    Play(u8),
+    StopAll,
+    SetMix(AudioMix),
+    /// Pre-initialized replacement machine prepared off-callback; the callback
+    /// performs an O(1) pointer swap and returns the old machine for off-thread
+    /// drop.
+    ReplaceMachine(Box<SoundMachine>),
+}
+
+struct SoundMachineEngine {
+    machine: Box<SoundMachine>,
+    frames: [StereoFrame; 512],
+    retire_tx: mpsc::SyncSender<Box<SoundMachine>>,
+}
+
+impl LiveAudioEngine for SoundMachineEngine {
+    type Command = ChipCommand;
+
+    fn apply(&mut self, cmd: Self::Command) {
+        match cmd {
+            ChipCommand::Play(id) => self.machine.play(id),
+            ChipCommand::StopAll => self.machine.stop_all(),
+            ChipCommand::SetMix(mix) => self.machine.set_mix(mix),
+            ChipCommand::ReplaceMachine(new_machine) => {
+                let previous = std::mem::replace(&mut self.machine, new_machine);
+                let _ = self.retire_tx.try_send(previous);
+            }
+        }
+    }
+
+    fn render_stereo(&mut self, interleaved_out: &mut [f32]) {
+        for block in interleaved_out.chunks_mut(2 * self.frames.len()) {
+            let active = &mut self.frames[..block.len() / 2];
+            self.machine.render_into(active);
+            for (stereo, frame) in block.as_chunks_mut::<2>().0.iter_mut().zip(active) {
+                stereo.copy_from_slice(&[frame.left, frame.right]);
+            }
+        }
+    }
+}
+
+/// Thread-safe handle to the callback-owned [`SoundMachine`] live stream with
+/// an ordered main-thread outbox so queue saturation (for example while a chip
+/// sink is paused) never drops `StopAll`, mix updates, or post-reload cues.
+pub(super) struct Chip {
+    handle: LiveStreamHandle<ChipCommand>,
+    outbox: VecDeque<ChipCommand>,
+    retire_rx: Mutex<mpsc::Receiver<Box<SoundMachine>>>,
+}
 
 impl Chip {
-    pub(super) fn new(machine: SoundMachine) -> Self {
-        Self(Arc::new(Mutex::new(machine)))
+    pub(super) fn new(machine: SoundMachine) -> (Self, SingleUseStreamAsset) {
+        let rate = NonZeroU32::new(SAMPLE_RATE).expect("PSIV sample rate is non-zero");
+        Self::with_config(machine, LiveStreamConfig::new(rate))
     }
 
-    pub(super) fn set_mix(&self, mix: AudioMix) {
-        self.0.lock().unwrap().set_mix(mix);
+    fn with_config(
+        machine: SoundMachine,
+        config: LiveStreamConfig,
+    ) -> (Self, SingleUseStreamAsset) {
+        let (retire_tx, retire_rx) = mpsc::sync_channel(RETIRED_MACHINE_CAPACITY);
+        let engine = SoundMachineEngine {
+            machine: Box::new(machine),
+            frames: [StereoFrame::default(); 512],
+            retire_tx,
+        };
+        let (handle, stream) = live_stereo_stream(engine, config);
+        (
+            Self {
+                handle,
+                outbox: VecDeque::new(),
+                retire_rx: Mutex::new(retire_rx),
+            },
+            SingleUseStreamAsset::new(stream, config.sample_rate),
+        )
     }
 
-    pub(super) fn reload_bank(&self, bank: SoundBank) {
-        let mut machine = self.0.lock().unwrap();
-        machine.stop_all();
-        machine.load_bank(bank);
+    /// Flushes any backlogged commands in strict FIFO order and drops any
+    /// replaced [`SoundMachine`] instances off the audio callback thread.
+    pub(super) fn flush(&mut self) {
+        let rx = self
+            .retire_rx
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while rx.try_recv().is_ok() {}
+        drop(rx);
+        while let Some(cmd) = self.outbox.pop_front() {
+            match self.handle.try_send(cmd) {
+                Ok(()) => {}
+                Err(LiveSendError::Full(cmd)) => {
+                    self.outbox.push_front(cmd);
+                    break;
+                }
+                Err(LiveSendError::Disconnected(_)) => {
+                    self.outbox.clear();
+                    break;
+                }
+            }
+        }
+    }
+
+    fn enqueue(&mut self, cmd: ChipCommand) {
+        self.flush();
+        if self.outbox.is_empty() {
+            match self.handle.try_send(cmd) {
+                Ok(()) | Err(LiveSendError::Disconnected(_)) => {}
+                Err(LiveSendError::Full(cmd)) => self.push_outbox(cmd),
+            }
+        } else {
+            self.push_outbox(cmd);
+        }
+    }
+
+    fn push_outbox(&mut self, cmd: ChipCommand) {
+        match cmd {
+            // A fresh pre-configured machine supersedes any older queued
+            // commands that have not yet reached the ring buffer.
+            ChipCommand::ReplaceMachine(_) => {
+                self.outbox.clear();
+                self.outbox.push_back(cmd);
+            }
+            // Coalesce consecutive mix updates at the tail of the outbox.
+            ChipCommand::SetMix(mix) => {
+                if let Some(ChipCommand::SetMix(tail)) = self.outbox.back_mut() {
+                    *tail = mix;
+                } else {
+                    self.outbox.push_back(ChipCommand::SetMix(mix));
+                }
+            }
+            // Coalesce consecutive StopAll requests at the tail.
+            ChipCommand::StopAll => {
+                if !matches!(self.outbox.back(), Some(ChipCommand::StopAll)) {
+                    self.outbox.push_back(ChipCommand::StopAll);
+                }
+            }
+            ChipCommand::Play(id) => self.outbox.push_back(ChipCommand::Play(id)),
+        }
+    }
+
+    pub(super) fn set_mix(&mut self, mix: AudioMix) {
+        self.enqueue(ChipCommand::SetMix(mix));
+    }
+
+    /// Installs a freshly prepared [`SoundMachine`] (with its new bank and
+    /// active mix already applied off-callback) via an O(1) swap.
+    pub(super) fn replace_machine(&mut self, machine: SoundMachine) {
+        self.enqueue(ChipCommand::ReplaceMachine(Box::new(machine)));
     }
 }
 
 impl ChipOutput for Chip {
     fn play(&mut self, id: u8) {
-        self.0.lock().unwrap().play(id);
+        self.enqueue(ChipCommand::Play(id));
     }
 
     fn stop_all(&mut self) {
-        self.0.lock().unwrap().stop_all();
+        self.enqueue(ChipCommand::StopAll);
     }
 }
 
-impl Decodable for Chip {
-    type Decoder = StereoStream;
-
-    fn decoder(&self) -> Self::Decoder {
-        let chip = self.clone();
-        let mut frames = [StereoFrame::default(); 512];
-        StereoStream::new(NonZeroU32::new(SAMPLE_RATE).unwrap(), move |out| {
-            let mut machine = chip.0.lock().unwrap();
-            for block in out.chunks_mut(2 * frames.len()) {
-                let active = &mut frames[..block.len() / 2];
-                machine.render_into(active);
-                for (stereo, frame) in block.as_chunks_mut::<2>().0.iter_mut().zip(active) {
-                    stereo.copy_from_slice(&[frame.left, frame.right]);
-                }
-            }
-        })
-    }
-}
-
-/// Each music player owns a single already opened stream. Reopening its
-/// pathname at playback time could select different bytes. Effects share
-/// decoded samples but always get their own cursor.
-#[derive(Asset, TypePath)]
+/// Each music player owns a single pre-opened [`ExternalMusicAsset`]; effects
+/// share decoded PCM samples through [`PcmAudioAsset`] with independent cursors.
 pub(super) enum Clip {
-    Music(Mutex<Option<Box<ExternalMusicSource>>>),
-    Effect(Arc<DecodedPcm>),
-}
-
-impl Decodable for Clip {
-    type Decoder = Box<dyn Source + Send>;
-
-    fn decoder(&self) -> Self::Decoder {
-        match self {
-            Self::Music(source) => source
-                .lock()
-                .unwrap()
-                .take()
-                .expect("one player per music stream"),
-            Self::Effect(pcm) => Box::new(PcmSampleSource::new(Arc::clone(pcm), false)),
-        }
-    }
+    Music(ExternalMusicAsset),
+    Effect(PcmAudioAsset),
 }
 
 const MAX_EFFECT_CACHE: usize = 64;
 
-/// Bounded FIFO cache matching Godot's external stream cache capacity.
+/// Bounded FIFO cache matching the desktop external stream cache capacity.
 #[derive(Default)]
 struct EffectCache {
     entries: BTreeMap<PathBuf, Arc<DecodedPcm>>,
@@ -184,16 +289,16 @@ impl External {
 
     fn open(&mut self, channel: Channel, path: &Path) -> Result<Clip, kit_audio::AudioError> {
         match channel {
-            Channel::Music => Ok(Clip::Music(Mutex::new(Some(Box::new(
+            Channel::Music => Ok(Clip::Music(ExternalMusicAsset::from_open(
                 ExternalMusicSource::open(path)?,
-            ))))),
+            ))),
             Channel::Effect => {
                 if let Some(pcm) = self.cache.get(path) {
-                    return Ok(Clip::Effect(pcm));
+                    return Ok(Clip::Effect(PcmAudioAsset::one_shot(pcm)));
                 }
                 let pcm = Arc::new(kit_audio::decode_audio_file(path)?);
                 self.cache.insert(path.to_owned(), Arc::clone(&pcm));
-                Ok(Clip::Effect(pcm))
+                Ok(Clip::Effect(PcmAudioAsset::one_shot(pcm)))
             }
         }
     }

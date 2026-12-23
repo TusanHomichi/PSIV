@@ -49,15 +49,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use bevy::camera::Viewport;
-use bevy::gilrs::GilrsPlugin;
-use bevy::log::LogPlugin;
 use bevy::prelude::*;
-use bevy::render::RenderPlugin;
-use bevy::render::pipelined_rendering::PipelinedRenderingPlugin;
 use bevy::render::renderer::RenderAdapterInfo;
-use bevy::window::{ExitCondition, PrimaryWindow};
-use bevy::winit::WinitSettings;
-use kit_bevy_host::{AdapterPolicy, AdapterReceipt, DEFAULT_FIXED_HZ};
+use bevy::window::PrimaryWindow;
+use kit_bevy_host::{AdapterPolicy, AdapterReceipt};
 use psiv_data::{AspectMode, PlayerSettings, ScalingMode};
 use psiv_frame::display::PresentationStyle;
 use psiv_frame::{HEIGHT, WIDTH};
@@ -844,29 +839,7 @@ fn build_windowed_session(config: &WindowedConfig) -> Result<BuiltWindowedSessio
 
     let interactive = config.is_interactive();
     let mut app = build_display_app(resource, DisplayPath::LivePlanes, |app, _, _| {
-        let mut plugins = DefaultPlugins
-            .build()
-            .disable::<LogPlugin>()
-            .disable::<PipelinedRenderingPlugin>()
-            .set(WindowPlugin {
-                primary_window: Some(primary_window),
-                exit_condition: ExitCondition::OnPrimaryClosed,
-                close_when_requested: true,
-                ..default()
-            })
-            .set(RenderPlugin {
-                render_creation: config.adapter.wgpu_settings().into(),
-                synchronous_pipeline_compilation: true,
-                ..default()
-            });
-        if !interactive {
-            plugins = plugins.disable::<GilrsPlugin>();
-            plugins = plugins.disable::<bevy::audio::AudioPlugin>();
-        }
-        app.add_plugins(plugins);
-        app.insert_resource(ClearColor(Color::BLACK));
-        app.insert_resource(Time::<Fixed>::from_hz(DEFAULT_FIXED_HZ));
-        app.insert_resource(WinitSettings::continuous());
+        crate::launcher::install_desktop_plugins(app, primary_window, config.adapter, interactive);
         Ok(())
     })?;
     install_session_schedules(&mut app, DisplayPath::LivePlanes);

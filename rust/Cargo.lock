@@ -141,6 +141,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "175812e0be2bccb6abe50bb8d566126198344f707e304f45c648fd8f2cc0365e"
 
 [[package]]
+name = "byteorder"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
+
+[[package]]
 name = "bytes"
 version = "1.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -207,6 +213,12 @@ checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
 dependencies = [
  "hybrid-array",
 ]
+
+[[package]]
+name = "dasp_sample"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0c87e182de0887fd5361989c677c4e8f5000cd9491d6d563161a8f3a5519fc7f"
 
 [[package]]
 name = "data-encoding"
@@ -369,6 +381,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
+name = "hound"
+version = "3.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62adaabb884c94955b19907d60019f4e145d091c75345379e70d1ee696f7854f"
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -478,9 +496,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "kit-audio"
+version = "0.4.0"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=b0c9214f3c34cfeae4b80d33721d576c3ee41fd6#b0c9214f3c34cfeae4b80d33721d576c3ee41fd6"
+dependencies = [
+ "hound",
+ "rodio",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
 name = "kit-diag"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=3ad502d12c516e55f3154b5957b50c590add2492#3ad502d12c516e55f3154b5957b50c590add2492"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=b0c9214f3c34cfeae4b80d33721d576c3ee41fd6#b0c9214f3c34cfeae4b80d33721d576c3ee41fd6"
 dependencies = [
  "serde",
  "serde_json",
@@ -489,7 +518,7 @@ dependencies = [
 [[package]]
 name = "kit-oracle"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=3ad502d12c516e55f3154b5957b50c590add2492#3ad502d12c516e55f3154b5957b50c590add2492"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=b0c9214f3c34cfeae4b80d33721d576c3ee41fd6#b0c9214f3c34cfeae4b80d33721d576c3ee41fd6"
 dependencies = [
  "schemars",
  "serde",
@@ -499,7 +528,7 @@ dependencies = [
 [[package]]
 name = "kit-pack"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=3ad502d12c516e55f3154b5957b50c590add2492#3ad502d12c516e55f3154b5957b50c590add2492"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=b0c9214f3c34cfeae4b80d33721d576c3ee41fd6#b0c9214f3c34cfeae4b80d33721d576c3ee41fd6"
 dependencies = [
  "kit-diag",
  "semver",
@@ -510,7 +539,7 @@ dependencies = [
 [[package]]
 name = "kit-settings"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=3ad502d12c516e55f3154b5957b50c590add2492#3ad502d12c516e55f3154b5957b50c590add2492"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=b0c9214f3c34cfeae4b80d33721d576c3ee41fd6#b0c9214f3c34cfeae4b80d33721d576c3ee41fd6"
 dependencies = [
  "kit-diag",
  "kit-pack",
@@ -521,7 +550,7 @@ dependencies = [
 [[package]]
 name = "kit-tiled"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=3ad502d12c516e55f3154b5957b50c590add2492#3ad502d12c516e55f3154b5957b50c590add2492"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=b0c9214f3c34cfeae4b80d33721d576c3ee41fd6#b0c9214f3c34cfeae4b80d33721d576c3ee41fd6"
 dependencies = [
  "serde",
  "serde_json",
@@ -530,17 +559,17 @@ dependencies = [
 [[package]]
 name = "kit-viewport"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=3ad502d12c516e55f3154b5957b50c590add2492#3ad502d12c516e55f3154b5957b50c590add2492"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=b0c9214f3c34cfeae4b80d33721d576c3ee41fd6#b0c9214f3c34cfeae4b80d33721d576c3ee41fd6"
 
 [[package]]
 name = "kit-watch"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=3ad502d12c516e55f3154b5957b50c590add2492#3ad502d12c516e55f3154b5957b50c590add2492"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=b0c9214f3c34cfeae4b80d33721d576c3ee41fd6#b0c9214f3c34cfeae4b80d33721d576c3ee41fd6"
 
 [[package]]
 name = "kit-watch-notify"
 version = "0.4.0"
-source = "git+https://github.com/TusanHomichi/reborn-kit?rev=3ad502d12c516e55f3154b5957b50c590add2492#3ad502d12c516e55f3154b5957b50c590add2492"
+source = "git+https://github.com/TusanHomichi/reborn-kit?rev=b0c9214f3c34cfeae4b80d33721d576c3ee41fd6#b0c9214f3c34cfeae4b80d33721d576c3ee41fd6"
 dependencies = [
  "kit-watch",
  "notify",
@@ -564,6 +593,17 @@ checksum = "07293a4e297ac234359b510362495713f75ea345d5307140414f20c69ffeb087"
 dependencies = [
  "bitflags",
  "libc",
+]
+
+[[package]]
+name = "lewton"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "777b48df9aaab155475a83a7df3070395ea1ac6902f5cd062b8f2b028075c030"
+dependencies = [
+ "byteorder",
+ "ogg",
+ "tinyvec",
 ]
 
 [[package]]
@@ -773,6 +813,15 @@ checksum = "583300ad934cba24ff5292aee751ecc070f7ca6b39a574cc21b7b5e588e06a0b"
 dependencies = [
  "libc",
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "ogg"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6951b4e8bf21c8193da321bcce9c9dd2e13c858fe078bf9054a288b419ae5d6e"
+dependencies = [
+ "byteorder",
 ]
 
 [[package]]
@@ -1053,6 +1102,7 @@ dependencies = [
 name = "psiv-sound"
 version = "0.1.0"
 dependencies = [
+ "kit-audio",
  "opn2",
  "psiv-data",
  "psiv-testkit",
@@ -1205,6 +1255,19 @@ name = "regex-syntax"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+
+[[package]]
+name = "rodio"
+version = "0.22.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d0a536bb79db59098ef71a4dd4246c02eb87b316deceb1b68e0cde7167ec01eb"
+dependencies = [
+ "dasp_sample",
+ "hound",
+ "lewton",
+ "num-rational",
+ "thiserror",
+]
 
 [[package]]
 name = "rustix"
@@ -1440,6 +1503,32 @@ dependencies = [
  "quote",
  "unicode-ident",
 ]
+
+[[package]]
+name = "thiserror"
+version = "2.0.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b7327c14fbbaded77b23f1429185cf047428534ba6ca9f748e5cc2dcafc32ba"
+dependencies = [
+ "thiserror-impl",
+]
+
+[[package]]
+name = "thiserror-impl"
+version = "2.0.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b986a5e7f7af45e778b1dfb9aa98546d812c3bb6b7250d58fefc5014e90b8e7b"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "tinyvec"
+version = "1.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "toml"

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 pub use kit_watch_notify::WatchFilter;
-use kit_watch_notify::{DirWatcher, Event, is_relevant_event};
+use kit_watch_notify::{DebouncedDirWatcher, Event, is_relevant_event};
 
 use crate::install::ModSourceMode;
 use crate::shell_hud::take_trigger_down;
@@ -96,16 +96,20 @@ pub fn format_auto_reload_toast_detail(enabled: bool) -> String {
 }
 
 /// Event-driven `--dev` hot-reload state shared by desktop hosts.
-#[derive(Default)]
 pub struct DevHotReload {
     enabled: bool,
     auto_reload: bool,
     reload_count: u64,
-    watcher: DirWatcher,
-    pending_change_since: Option<Instant>,
+    watcher: DebouncedDirWatcher,
     f5_key_down: bool,
     f6_key_down: bool,
     pending_errors: Vec<String>,
+}
+
+impl Default for DevHotReload {
+    fn default() -> Self {
+        Self::new(false)
+    }
 }
 
 impl DevHotReload {
@@ -115,8 +119,7 @@ impl DevHotReload {
             enabled,
             auto_reload: enabled,
             reload_count: 0,
-            watcher: DirWatcher::new(),
-            pending_change_since: None,
+            watcher: DebouncedDirWatcher::new(DEBOUNCE_WINDOW),
             f5_key_down: false,
             f6_key_down: false,
             pending_errors: Vec::new(),
@@ -146,7 +149,7 @@ impl DevHotReload {
 
     #[must_use]
     pub const fn has_pending_change(&self) -> bool {
-        self.pending_change_since.is_some()
+        self.watcher.has_pending_change()
     }
 
     #[must_use]
@@ -176,18 +179,18 @@ impl DevHotReload {
     /// Records a relevant filesystem event at `now` for debounce coalescing.
     pub fn record_relevant_change(&mut self, now: Instant) {
         if self.enabled && self.auto_reload {
-            self.pending_change_since = Some(now);
+            self.watcher.note_change(now);
         }
     }
 
     /// Non-blockingly drains queued OS watcher events at `now`.
     pub fn drain_watcher_events(&mut self, now: Instant) {
-        let outcome = self.watcher.drain_relevant(&MOD_WATCH_FILTER);
-        for err in outcome.errors {
+        let poll = self.watcher.poll(now, &MOD_WATCH_FILTER);
+        for err in poll.errors {
             self.pending_errors.push(format!("hot reload {err}"));
         }
-        if outcome.changed {
-            self.record_relevant_change(now);
+        if !self.auto_reload {
+            self.watcher.acknowledge();
         }
     }
 
@@ -203,7 +206,13 @@ impl DevHotReload {
         if !self.enabled {
             return HotReloadAction::None;
         }
-        self.drain_watcher_events(now);
+        let poll = self.watcher.poll(now, &MOD_WATCH_FILTER);
+        for err in poll.errors {
+            self.pending_errors.push(format!("hot reload {err}"));
+        }
+        if !self.auto_reload {
+            self.watcher.acknowledge();
+        }
 
         let allow_hotkeys = !overlay_blocking;
         let f5_edge = take_trigger_down(allow_hotkeys && f5_down, &mut self.f5_key_down);
@@ -211,21 +220,17 @@ impl DevHotReload {
 
         if f6_edge {
             self.auto_reload = !self.auto_reload;
-            self.pending_change_since = None;
+            self.watcher.acknowledge();
             return HotReloadAction::ToggleAutoReload {
                 enabled: self.auto_reload,
             };
         }
         if f5_edge {
-            self.pending_change_since = None;
+            self.watcher.acknowledge();
             return HotReloadAction::Reload { reason: "F5" };
         }
-        if !overlay_blocking
-            && self.auto_reload
-            && let Some(since) = self.pending_change_since
-            && now.duration_since(since) >= DEBOUNCE_WINDOW
-        {
-            self.pending_change_since = None;
+        if !overlay_blocking && self.auto_reload && poll.ready {
+            self.watcher.acknowledge();
             return HotReloadAction::Reload {
                 reason: "Auto-reload",
             };

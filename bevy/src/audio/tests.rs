@@ -167,7 +167,7 @@ fn silent_windows_bound_players_and_keep_effects_separate_from_music_pause() {
     );
     let (music, effect) = handles(world);
     let chip = world
-        .query_filtered::<Entity, With<AudioPlayer<Chip>>>()
+        .query_filtered::<Entity, With<AudioPlayer<SingleUseStreamAsset>>>()
         .single(world)
         .unwrap();
     assert_eq!(players(world), 3);
