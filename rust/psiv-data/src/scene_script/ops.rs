@@ -9,8 +9,9 @@ use super::PendingJump;
 use super::parse::{
     ParseResult, SpannedToken, expect_argc, expect_argc_range, looks_numeric, parse_actor,
     parse_axis, parse_bool, parse_dialogue_source, parse_dialogue_tree_id, parse_dialogue_window,
-    parse_dir, parse_flag, parse_formation_id, parse_i32, parse_item_id, parse_label_ref,
-    parse_map_id, parse_sound_id, parse_u8, parse_u16, parse_u32, parse_usize, parse_wait_opt,
+    parse_dir, parse_flag, parse_formation_id, parse_i32, parse_i64, parse_item_id,
+    parse_label_ref, parse_map_id, parse_mod_key, parse_mod_var_cmp, parse_sound_id, parse_u8,
+    parse_u16, parse_u32, parse_usize, parse_wait_opt,
 };
 use super::symbols::SceneSymbolTable;
 
@@ -30,6 +31,12 @@ const KNOWN_STATEMENTS: &[&str] = &[
     "set_flag",
     "clear_flag",
     "toggle_flag",
+    "set_mod_flag",
+    "clear_mod_flag",
+    "set_mod_var",
+    "add_mod_var",
+    "branch_mod_flag",
+    "branch_mod_var",
     "dialogue",
     "dialogue_resume",
     "set_dialogue_tree",
@@ -175,6 +182,77 @@ pub(super) fn compile_op(
             expect_argc(head, args, 1, file, line_no)?;
             DataSceneOp::ToggleFlag {
                 flag: parse_flag(&args[0].text, args[0].span(file, line_no))?,
+            }
+        }
+        "set_mod_flag" => {
+            expect_argc_range(head, args, 1, 2, file, line_no)?;
+            let key = parse_mod_key(&args[0].text, args[0].span(file, line_no))?;
+            let value = if args.len() == 2 {
+                parse_bool(&args[1].text, args[1].span(file, line_no))?
+            } else {
+                true
+            };
+            DataSceneOp::SetModFlag { key, value }
+        }
+        "clear_mod_flag" => {
+            expect_argc(head, args, 1, file, line_no)?;
+            let key = parse_mod_key(&args[0].text, args[0].span(file, line_no))?;
+            DataSceneOp::SetModFlag { key, value: false }
+        }
+        "set_mod_var" => {
+            expect_argc(head, args, 2, file, line_no)?;
+            let key = parse_mod_key(&args[0].text, args[0].span(file, line_no))?;
+            let value = parse_i64(&args[1].text, args[1].span(file, line_no))?;
+            DataSceneOp::SetModVar { key, value }
+        }
+        "add_mod_var" => {
+            expect_argc(head, args, 2, file, line_no)?;
+            let key = parse_mod_key(&args[0].text, args[0].span(file, line_no))?;
+            let delta = parse_i64(&args[1].text, args[1].span(file, line_no))?;
+            DataSceneOp::AddModVar { key, delta }
+        }
+        "branch_mod_flag" => {
+            expect_argc(head, args, 3, file, line_no)?;
+            let key = parse_mod_key(&args[0].text, args[0].span(file, line_no))?;
+            let set_span = args[1].span(file, line_no);
+            let clear_span = args[2].span(file, line_no);
+            let if_set = parse_label_ref(&args[1].text, set_span.clone())?;
+            let if_clear = parse_label_ref(&args[2].text, clear_span.clone())?;
+            pending.push(PendingJump::BranchModFlag {
+                op_idx,
+                if_set,
+                set_span,
+                if_clear,
+                clear_span,
+            });
+            DataSceneOp::BranchModFlag {
+                key,
+                if_set: 0,
+                if_clear: 0,
+            }
+        }
+        "branch_mod_var" => {
+            expect_argc(head, args, 5, file, line_no)?;
+            let key = parse_mod_key(&args[0].text, args[0].span(file, line_no))?;
+            let cmp = parse_mod_var_cmp(&args[1].text, args[1].span(file, line_no))?;
+            let value = parse_i64(&args[2].text, args[2].span(file, line_no))?;
+            let true_span = args[3].span(file, line_no);
+            let false_span = args[4].span(file, line_no);
+            let if_true = parse_label_ref(&args[3].text, true_span.clone())?;
+            let if_false = parse_label_ref(&args[4].text, false_span.clone())?;
+            pending.push(PendingJump::BranchModVar {
+                op_idx,
+                if_true,
+                true_span,
+                if_false,
+                false_span,
+            });
+            DataSceneOp::BranchModVar {
+                key,
+                cmp,
+                value,
+                if_true: 0,
+                if_false: 0,
             }
         }
         "dialogue" => {

@@ -170,6 +170,7 @@ pub(crate) struct TitleMode {
     elapsed: u32,
     cursor: usize,
     slots: [bool; RETAIL_SLOT_COUNT],
+    erasable_slots: [bool; RETAIL_SLOT_COUNT],
     slot_summaries: [Option<SaveSlotSummary>; RETAIL_SLOT_COUNT],
     /// Retail `Game_Cleared_Flag`: unlocks Sound Test via Cancel on `Menu`.
     game_cleared: bool,
@@ -207,6 +208,7 @@ impl TitleMode {
             elapsed: 0,
             cursor: 0,
             slots,
+            erasable_slots: slots,
             slot_summaries: [None, None, None],
             game_cleared,
             sound_test_tracks,
@@ -231,6 +233,15 @@ impl TitleMode {
         self
     }
 
+    pub(crate) fn with_erasable_slots(mut self, erasable_slots: [bool; RETAIL_SLOT_COUNT]) -> Self {
+        self.erasable_slots = erasable_slots;
+        self
+    }
+
+    fn has_any_slot(&self) -> bool {
+        self.slots.iter().any(|slot| *slot) || self.erasable_slots.iter().any(|slot| *slot)
+    }
+
     /// The step's or pick's sound this frame, once.
     pub(crate) fn take_sound(&mut self) -> Option<u8> {
         self.sound.take()
@@ -241,7 +252,11 @@ impl TitleMode {
             phase: self.phase,
             window: self.window(),
             cursor: self.cursor,
-            slots: self.slots,
+            slots: if self.phase == TitlePhase::EraseSlots {
+                self.erasable_slots
+            } else {
+                self.slots
+            },
             ticks: self.ticks,
             elapsed: self.elapsed,
         }
@@ -251,7 +266,7 @@ impl TitleMode {
     /// creates the one-row window when no slot holds a save.
     fn window(&self) -> TitleWindow {
         match self.phase {
-            TitlePhase::Menu if self.slots.iter().any(|slot| *slot) => TitleWindow::SaveOptions,
+            TitlePhase::Menu if self.has_any_slot() => TitleWindow::SaveOptions,
             TitlePhase::Menu => TitleWindow::NoSave,
             TitlePhase::Slots | TitlePhase::EraseSlots => TitleWindow::Slots,
             TitlePhase::EraseConfirm => TitleWindow::EraseConfirm,
@@ -277,11 +292,7 @@ impl TitleMode {
             )
         {
             if matches!(self.phase, TitlePhase::Menu) {
-                self.cursor = if self.slots.iter().any(|slot| *slot) {
-                    1
-                } else {
-                    0
-                };
+                self.cursor = if self.has_any_slot() { 1 } else { 0 };
             }
             return self.accept();
         }
@@ -343,7 +354,7 @@ impl TitleMode {
             && cancel_pressed
             && self.game_cleared
             && self.sound_test_tracks > 0
-            && self.slots.iter().any(|slot| *slot)
+            && self.has_any_slot()
         {
             self.phase = TitlePhase::SoundTest;
             self.cursor = 0;
@@ -425,7 +436,7 @@ impl TitleMode {
             return;
         }
         let count = match self.phase {
-            TitlePhase::Menu if self.slots.iter().any(|slot| *slot) => 3,
+            TitlePhase::Menu if self.has_any_slot() => 3,
             TitlePhase::Menu => 1,
             TitlePhase::Slots | TitlePhase::EraseSlots => RETAIL_SLOT_COUNT,
             TitlePhase::EraseConfirm => 2,
@@ -446,9 +457,12 @@ impl TitleMode {
     fn accept(&mut self) -> TitleAction {
         let picked = match self.phase {
             TitlePhase::PressStart | TitlePhase::Menu => true,
-            TitlePhase::Slots | TitlePhase::EraseSlots => {
-                self.slots.get(self.cursor).copied().unwrap_or(false)
-            }
+            TitlePhase::Slots => self.slots.get(self.cursor).copied().unwrap_or(false),
+            TitlePhase::EraseSlots => self
+                .erasable_slots
+                .get(self.cursor)
+                .copied()
+                .unwrap_or(false),
             TitlePhase::EraseConfirm => self.cursor == 0,
             TitlePhase::Sega | TitlePhase::Reveal | TitlePhase::SoundTest => false,
         };
@@ -468,7 +482,7 @@ impl TitleMode {
                 self.phase = TitlePhase::Menu;
                 self.ticks = 0;
             }
-            TitlePhase::Menu if !self.slots.iter().any(|slot| *slot) => {
+            TitlePhase::Menu if !self.has_any_slot() => {
                 return TitleAction::Start;
             }
             TitlePhase::Menu if self.cursor == 0 => {
@@ -478,7 +492,11 @@ impl TitleMode {
             TitlePhase::Menu if self.cursor == 1 => return TitleAction::Start,
             TitlePhase::Menu => {
                 self.phase = TitlePhase::EraseSlots;
-                self.cursor = self.slots.iter().position(|slot| *slot).unwrap_or(0);
+                self.cursor = self
+                    .erasable_slots
+                    .iter()
+                    .position(|slot| *slot)
+                    .unwrap_or(0);
             }
             // An empty row is refused with no state change: the cartridge
             // clears the held pad and re-enters the list (`ps4.asm:87678`).
@@ -486,7 +504,13 @@ impl TitleMode {
                 return TitleAction::Continue(self.cursor);
             }
             TitlePhase::Slots => {}
-            TitlePhase::EraseSlots if self.slots.get(self.cursor).copied().unwrap_or(false) => {
+            TitlePhase::EraseSlots
+                if self
+                    .erasable_slots
+                    .get(self.cursor)
+                    .copied()
+                    .unwrap_or(false) =>
+            {
                 self.erase_slot = self.cursor;
                 self.phase = TitlePhase::EraseConfirm;
                 self.cursor = 0;
@@ -510,6 +534,9 @@ impl TitleMode {
     pub(crate) fn finish_erase(&mut self, slot: usize, erased: bool) {
         if erased {
             if let Some(row) = self.slots.get_mut(slot) {
+                *row = false;
+            }
+            if let Some(row) = self.erasable_slots.get_mut(slot) {
                 *row = false;
             }
             if let Some(summary) = self.slot_summaries.get_mut(slot) {
@@ -648,6 +675,7 @@ impl SessionCore {
     pub(crate) fn enter_title(&mut self) -> TitleView {
         let slot_summaries = self.save_slot_summaries();
         let slots = std::array::from_fn(|i| slot_summaries[i].is_some());
+        let erasable_slots = self.erasable_save_slots();
         let game_cleared = self.game_cleared();
         let sound_test_tracks = self
             .runtime
@@ -658,7 +686,8 @@ impl SessionCore {
         self.clear_modals();
         self.mode = Mode::Title(Box::new(
             TitleMode::new(slots, game_cleared, sound_test_tracks, autostart)
-                .with_slot_summaries(slot_summaries),
+                .with_slot_summaries(slot_summaries)
+                .with_erasable_slots(erasable_slots),
         ));
         self.accept_blocked = true;
         match &self.mode {

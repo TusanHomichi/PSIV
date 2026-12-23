@@ -351,7 +351,7 @@ pub(crate) fn evaluate_boot_attempt_with_state(
     session_ignore_mods: bool,
     mods_override: Option<&ModSettings>,
     settings_override: Option<&PlayerSettings>,
-    snapshot_sram: Option<&[u8]>,
+    live_snapshot: Option<&psiv_runtime::LiveSessionSnapshot>,
 ) -> Result<BootAttempt, String> {
     let mut effective_override = session_pack_override.map(Path::to_path_buf);
     let initial_paths =
@@ -446,12 +446,12 @@ pub(crate) fn evaluate_boot_attempt_with_state(
     .map_err(|e| e.to_string())?;
 
     let active_mods = active_mod_ids_from_overlay(&mod_boot.overlay);
-    let mut session = match snapshot_sram {
-        Some(bytes) => PsivSessionResource::load_desktop_overlay_from_snapshot(
+    let mut session = match live_snapshot {
+        Some(snapshot) => PsivSessionResource::load_desktop_overlay_from_snapshot(
             mod_boot.overlay.clone(),
             Some(validated),
             Some(save_plan.store),
-            bytes,
+            snapshot,
         )?,
         None => PsivSessionResource::load_desktop_overlay(
             mod_boot.overlay.clone(),

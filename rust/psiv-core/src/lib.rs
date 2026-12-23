@@ -91,6 +91,7 @@ mod geom;
 mod inventory;
 mod map;
 mod map_load;
+mod mod_state;
 pub mod palette;
 mod party;
 mod replay;
@@ -131,6 +132,7 @@ pub use geom::{CELL_PIXELS, Cell, CellRect, Direction};
 pub use inventory::{EMPTY, INVENTORY_SLOTS, Inventory};
 pub use map::{FieldMap, MapId, Npc, NpcId, SubCellOffset, Topology, Warp, WarpTrigger};
 pub use map_load::{apply_map_load, flag_clears_for_entry};
+pub use mod_state::{ModKeyError, ModState, ModStateOp, ModVarCmp, validate_mod_key};
 pub use palette::palette_cycle_writes;
 pub use party::{MAX_PARTY_MEMBERS, MemberView, Party};
 pub use replay::{

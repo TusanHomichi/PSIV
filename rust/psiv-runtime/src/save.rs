@@ -40,6 +40,9 @@ pub enum RuntimeSaveError {
         /// The saved or requested y pixel coordinate.
         y: u16,
     },
+    /// The per-slot `slot_N.mod_state.json` sidecar could not be read,
+    /// validated, or written.
+    ModState(psiv_data::mods::ModStateFileError),
 }
 
 impl fmt::Display for RuntimeSaveError {
@@ -54,6 +57,7 @@ impl fmt::Display for RuntimeSaveError {
                     "saved position ({x}, {y}) is not aligned to a 16-pixel cell"
                 )
             }
+            RuntimeSaveError::ModState(error) => error.fmt(f),
         }
     }
 }
@@ -65,7 +69,14 @@ impl std::error::Error for RuntimeSaveError {
             RuntimeSaveError::Format(error) => Some(error),
             RuntimeSaveError::Runtime(error) => Some(error),
             RuntimeSaveError::InvalidPosition { .. } => None,
+            RuntimeSaveError::ModState(error) => Some(error),
         }
+    }
+}
+
+impl From<psiv_data::mods::ModStateFileError> for RuntimeSaveError {
+    fn from(error: psiv_data::mods::ModStateFileError) -> RuntimeSaveError {
+        RuntimeSaveError::ModState(error)
     }
 }
 
@@ -214,6 +225,7 @@ pub(super) fn construct_runtime(
         garuberk_eye_frames: 0,
         scene_overrides: Default::default(),
         fired_custom_triggers: Default::default(),
+        suppress_retail_triggers: false,
     };
     runtime.sync_vehicle_selector()?;
     runtime.apply_travel_entry();
@@ -253,6 +265,30 @@ impl std::error::Error for SessionSaveError {
 impl From<RuntimeSaveError> for SessionSaveError {
     fn from(error: RuntimeSaveError) -> SessionSaveError {
         SessionSaveError::Save(error)
+    }
+}
+
+/// An opaque in-memory live runtime snapshot (`SRAM` bytes + mod-namespaced
+/// state) captured by [`Session::snapshot_live_state`] and restored by
+/// [`Start::from_live_snapshot`] across `--dev` hot reloads without exposing
+/// runtime mutators across the S6 boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveSessionSnapshot {
+    sram: Vec<u8>,
+    mod_state: psiv_core::ModState,
+}
+
+impl LiveSessionSnapshot {
+    pub(crate) fn new(sram: Vec<u8>, mod_state: psiv_core::ModState) -> Self {
+        Self { sram, mod_state }
+    }
+
+    pub(crate) fn sram(&self) -> &[u8] {
+        &self.sram
+    }
+
+    pub(crate) fn mod_state(&self) -> &psiv_core::ModState {
+        &self.mod_state
     }
 }
 
@@ -338,11 +374,29 @@ impl SaveStore {
         std::array::from_fn(|slot| self.probe_slot_summary(data, slot))
     }
 
+    /// Which visible slots hold an erasable file on disk (either a valid
+    /// retail `.sram` or a corrupt/orphaned `slot_N.mod_state.json`), so the
+    /// title's ERASE DATA can always clear a slot with a damaged sidecar.
+    #[must_use]
+    pub fn erasable_slots(&self) -> [bool; 3] {
+        std::array::from_fn(|slot| {
+            let sram_present = Runtime::slot_path(&self.directory, slot)
+                .ok()
+                .and_then(|path| std::fs::read(path).ok())
+                .and_then(|bytes| RetailSlot::from_bytes(&bytes, slot).ok())
+                .is_some();
+            let sidecar_present =
+                psiv_data::mods::slot_mod_state_path(&self.directory, slot).exists();
+            let txn_present = crate::save_txn::has_txn_file(&self.directory, slot);
+            sram_present || sidecar_present || txn_present
+        })
+    }
+
     fn probe_slot_summary(&self, data: &GameData, slot: usize) -> Option<SaveSlotSummary> {
         data.dialogue()?;
         let path = Runtime::slot_path(&self.directory, slot).ok()?;
-        let bytes = std::fs::read(&path).ok()?;
-        let encoded = RetailSlot::from_bytes(&bytes, slot).ok()?;
+        let view = crate::save_txn::read_slot_view_readonly(&self.directory, slot).ok()??;
+        let encoded = RetailSlot::from_bytes(&view.sram_bytes, slot).ok()?;
         let save = encoded.decode().ok()?;
         let cell = saved_cell(save.location).ok()?;
         let record = data.map(psiv_data::MapId(save.location.map_index))?;
@@ -502,7 +556,7 @@ impl Runtime {
     /// it is looking at — the campaign runner writes each chapter's boundary
     /// save this way — but cannot change it.
     pub fn save_slot(&self, directory: &Path, slot: usize) -> Result<PathBuf, RuntimeSaveError> {
-        let path = Self::slot_path(directory, slot)?;
+        validate_slot(slot)?;
         let mut bytes = self.slot_bytes(slot)?;
         // `Game_Cleared_Flag` is a common-header byte: sticky across every
         // slot, as the one device's header is (only InitSRAM clears it).
@@ -512,9 +566,15 @@ impl Runtime {
                 .as_bytes()
                 .to_vec();
         }
-        std::fs::create_dir_all(directory)?;
-        write_save_atomic(&path, &bytes)?;
-        Ok(path)
+        let sidecar = if self.game.mod_state().is_empty() {
+            None
+        } else {
+            Some(psiv_data::mods::ModSaveStateFile::new(
+                self.game.mod_state().flags().clone(),
+                self.game.mod_state().vars().clone(),
+            )?)
+        };
+        crate::save_txn::commit_slot_transaction(directory, slot, &bytes, sidecar.as_ref())
     }
 
     /// Whether any slot file in `directory` carries the cleared-game byte.
@@ -536,7 +596,14 @@ impl Runtime {
         step_frames: StepFrames,
     ) -> Result<Runtime, RuntimeSaveError> {
         let path = Self::slot_path(directory, slot)?;
-        slot_runtime(&data.into(), &std::fs::read(path)?, slot, step_frames)
+        crate::save_txn::recover_slot_transaction(directory, slot)?;
+        let mut runtime = slot_runtime(&data.into(), &std::fs::read(path)?, slot, step_frames)?;
+        if let Some(sidecar) = psiv_data::mods::read_slot_mod_state(directory, slot)? {
+            let mod_state = psiv_core::ModState::from_parts(sidecar.flags, sidecar.vars)
+                .map_err(|err| psiv_data::mods::ModStateFileError::InvalidKey(err.to_string()))?;
+            *runtime.game.mod_state_mut() = mod_state;
+        }
+        Ok(runtime)
     }
 
     /// Performs the retail title's destructive erase for one visible slot.
@@ -549,10 +616,50 @@ impl Runtime {
     /// back to a repository default.
     pub(crate) fn erase_slot(directory: &Path, slot: usize) -> Result<PathBuf, RuntimeSaveError> {
         let path = Self::slot_path(directory, slot)?;
-        let bytes = std::fs::read(&path)?;
-        let erased = RetailSlot::erase_physical_payload(&bytes, slot)?;
-        write_save_atomic(&path, erased.as_bytes())?;
-        Ok(path)
+        // If a prior journal is corrupt, discard it during explicit destructive ERASE
+        // so the player is never permanently stranded by a damaged journal file.
+        if crate::save_txn::recover_slot_transaction(directory, slot).is_err() {
+            crate::save_txn::remove_txn_file(directory, slot)?;
+        }
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                let erased = RetailSlot::erase_physical_payload(&bytes, slot)?;
+                crate::save_txn::commit_slot_transaction(directory, slot, erased.as_bytes(), None)
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                let sidecar = psiv_data::mods::slot_mod_state_path(directory, slot);
+                if sidecar.exists() {
+                    psiv_data::mods::remove_slot_mod_state(directory, slot)?;
+                    Ok(sidecar)
+                } else {
+                    Err(RuntimeSaveError::Io(err))
+                }
+            }
+            Err(err) => Err(RuntimeSaveError::Io(err)),
+        }
+    }
+
+    /// Mod-namespaced flags and counters held beside retail [`GameState`].
+    #[must_use]
+    pub fn mod_state(&self) -> &psiv_core::ModState {
+        self.game.mod_state()
+    }
+
+    /// Mutable access to mod-namespaced state (crate-private to preserve the S6 boundary).
+    pub(crate) fn mod_state_mut(&mut self) -> &mut psiv_core::ModState {
+        self.game.mod_state_mut()
+    }
+
+    /// Sets campaign-mode retail trigger suppression (`mod.json`
+    /// `game.psiv.suppress_retail_triggers`).
+    pub(crate) fn set_suppress_retail_triggers(&mut self, suppress: bool) {
+        self.suppress_retail_triggers = suppress;
+    }
+
+    /// Whether campaign-mode retail trigger suppression is active on this runtime.
+    #[must_use]
+    pub const fn suppress_retail_triggers(&self) -> bool {
+        self.suppress_retail_triggers
     }
 
     /// Constructs a runtime from an already decoded retail save.

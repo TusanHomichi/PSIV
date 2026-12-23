@@ -102,6 +102,7 @@ pub struct Start {
     battle_rng_mode: BattleRngMode,
     mod_scenes: BTreeMap<u16, DataSceneProgram>,
     entry_override: Option<(u16, u16)>,
+    suppress_retail_triggers: bool,
 }
 
 /// A [`Start`] taken apart: the pack, the battle files, the field's timing and
@@ -121,6 +122,7 @@ struct RunConfig {
     battle_rng_mode: BattleRngMode,
     mod_scenes: BTreeMap<u16, DataSceneProgram>,
     entry_override: Option<(u16, u16)>,
+    suppress_retail_triggers: bool,
 }
 
 impl Session {
@@ -140,6 +142,7 @@ impl Session {
             battle_rng_mode: BattleRngMode::RetailFeel,
             mod_scenes: BTreeMap::new(),
             entry_override: None,
+            suppress_retail_triggers: false,
         }
     }
 }
@@ -213,6 +216,13 @@ impl Start {
         self
     }
 
+    /// Suppresses compiled retail field triggers across all maps (campaign mode).
+    #[must_use]
+    pub fn with_suppress_retail_triggers(mut self, suppress: bool) -> Start {
+        self.suppress_retail_triggers = suppress;
+        self
+    }
+
     /// Applies a [`BootSessionConfig`] to this [`Start`].
     #[must_use]
     pub fn with_config(self, config: &BootSessionConfig<'_>) -> Start {
@@ -272,7 +282,13 @@ impl Start {
         let (map, cell, facing) = game_start_placement(&data);
         let mut runtime = Runtime::new(data, map, cell, facing, step_frames)
             .map_err(|error| error.to_string())?;
-        arm_runtime(&mut runtime, &battles, run.battle_rng_mode, &run.mod_scenes)?;
+        arm_runtime(
+            &mut runtime,
+            &battles,
+            run.battle_rng_mode,
+            &run.mod_scenes,
+            run.suppress_retail_triggers,
+        )?;
         Ok(session_over(runtime, battles, run))
     }
 
@@ -300,7 +316,13 @@ impl Start {
         if let Some((map_id, spawn_idx)) = run.entry_override {
             let mut runtime = Runtime::new_at_entry(data, map_id, spawn_idx, step_frames)
                 .map_err(|error| error.to_string())?;
-            arm_runtime(&mut runtime, &battles, run.battle_rng_mode, &run.mod_scenes)?;
+            arm_runtime(
+                &mut runtime,
+                &battles,
+                run.battle_rng_mode,
+                &run.mod_scenes,
+                run.suppress_retail_triggers,
+            )?;
             return Ok(session_over(runtime, battles, run));
         }
         let event = data
@@ -309,7 +331,13 @@ impl Start {
             .event_index;
         let mut runtime =
             Runtime::new_game(data, step_frames).map_err(|error| error.to_string())?;
-        arm_runtime(&mut runtime, &battles, run.battle_rng_mode, &run.mod_scenes)?;
+        arm_runtime(
+            &mut runtime,
+            &battles,
+            run.battle_rng_mode,
+            &run.mod_scenes,
+            run.suppress_retail_triggers,
+        )?;
         if event != 0 && !runtime.start_event(event) {
             return Err(format!("the opening event {event:#x} has no scene"));
         }
@@ -361,6 +389,30 @@ impl Start {
         over_runtime(runtime, battles, run)
     }
 
+    /// Rebuilds a live session from an in-memory [`crate::LiveSessionSnapshot`]
+    /// captured by [`Session::snapshot_live_state`], preserving both retail SRAM
+    /// state and mod-namespaced flags/counters across `--dev` hot reloads.
+    ///
+    /// # Errors
+    ///
+    /// The snapshot's slot bytes are invalid, or the saved map cannot be rebuilt.
+    pub fn from_live_snapshot(
+        self,
+        snapshot: &crate::LiveSessionSnapshot,
+    ) -> Result<Session, String> {
+        let Parts {
+            data,
+            battles,
+            step_frames,
+            run,
+        } = self.into_parts();
+        let mut runtime =
+            crate::save::slot_runtime(&std::sync::Arc::new(data), snapshot.sram(), 0, step_frames)
+                .map_err(|error| error.to_string())?;
+        *runtime.mod_state_mut() = snapshot.mod_state().clone();
+        over_runtime(runtime, battles, run)
+    }
+
     /// A game from an already decoded save: the in-memory form of
     /// [`Start::from_slot_bytes`].
     ///
@@ -396,6 +448,7 @@ impl Start {
             battle_rng_mode,
             mod_scenes,
             entry_override,
+            suppress_retail_triggers,
         } = self;
         Parts {
             data,
@@ -408,6 +461,7 @@ impl Start {
                 battle_rng_mode,
                 mod_scenes,
                 entry_override,
+                suppress_retail_triggers,
             },
         }
     }
@@ -429,8 +483,10 @@ fn arm_runtime(
     battles: &Option<BattleFiles>,
     battle_rng_mode: BattleRngMode,
     mod_scenes: &BTreeMap<u16, DataSceneProgram>,
+    suppress_retail_triggers: bool,
 ) -> Result<(), String> {
     runtime.set_battle_rng(battle_rng_mode);
+    runtime.set_suppress_retail_triggers(suppress_retail_triggers);
     for program in mod_scenes.values() {
         runtime
             .register_data_scene(program)
@@ -450,7 +506,13 @@ fn over_runtime(
     battles: Option<BattleFiles>,
     run: RunConfig,
 ) -> Result<Session, String> {
-    arm_runtime(&mut runtime, &battles, run.battle_rng_mode, &run.mod_scenes)?;
+    arm_runtime(
+        &mut runtime,
+        &battles,
+        run.battle_rng_mode,
+        &run.mod_scenes,
+        run.suppress_retail_triggers,
+    )?;
     Ok(session_over(runtime, battles, run))
 }
 
@@ -465,12 +527,14 @@ fn session_over(runtime: Runtime, battles: Option<BattleFiles>, run: RunConfig) 
         battle_rng_mode,
         mod_scenes,
         entry_override,
+        suppress_retail_triggers,
     } = run;
     let mut core = SessionCore::over(runtime, store);
     core.battle_files = battles;
     core.battle_rng_mode = battle_rng_mode;
     core.mod_scenes = mod_scenes;
     core.entry_override = entry_override;
+    core.suppress_retail_triggers = suppress_retail_triggers;
     core.scene_dialogue_autoclose = scene_dialogue_autoclose;
     core.title_autostart = title_autostart;
     Session::from_core(core)

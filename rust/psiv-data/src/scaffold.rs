@@ -21,14 +21,26 @@ use crate::mods::{
 /// `docs/schemas/` or `schemas/` directory is found.
 pub const DEFAULT_SCHEMAS_REL_PATH: &str = "../../docs/schemas";
 
+/// Starter content template written by [`scaffold_mod_dir`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ScaffoldTemplate {
+    /// Empty mod skeleton (`mod.json`, directories, `.vscode/settings.json`).
+    #[default]
+    Empty,
+    /// Single starter scene + sparse enemy patch (`--example` / `--template example`).
+    Example,
+    /// Multi-scene symbolic story mod with custom dialogue tree and mod-namespaced
+    /// flags/counters (`--template story`), passing `mod check` & `mod test` out of the box.
+    Story,
+}
+
 /// Options controlling [`scaffold_mod_dir`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModScaffoldOptions {
     /// Validated manifest written to `<out-dir>/mod.json`.
     pub manifest: PsivManifest,
-    /// When `true`, writes a runnable `scenes/welcome.script` and starter
-    /// sparse patch `patches/battle/enemies.json`.
-    pub example: bool,
+    /// Starter content template to generate inside the mod folder.
+    pub template: ScaffoldTemplate,
     /// Optional explicit directory containing `mod.schema.json` and `patches/*.schema.json`.
     pub schemas_dir: Option<PathBuf>,
 }
@@ -51,6 +63,22 @@ pub fn scaffold_mod_dir(
     opts: &ModScaffoldOptions,
 ) -> Result<ModScaffoldOutcome, ModError> {
     let mod_id = opts.manifest.id.as_str();
+    if opts.template == ScaffoldTemplate::Story {
+        if opts.manifest.kind == crate::mods::PackKind::TotalConversion {
+            return Err(ModError::new(
+                mod_id,
+                MOD_MANIFEST_FILE,
+                "`--template story` generates an overlay and cannot be combined with `--total-conversion`",
+            ));
+        }
+        if opts.manifest.game.entry_map().is_some() {
+            return Err(ModError::new(
+                mod_id,
+                MOD_MANIFEST_FILE,
+                "`--template story` wires New Game via `patches/game_start.json` and cannot be combined with `--entry-map` (which bypasses the opening scene)",
+            ));
+        }
+    }
 
     for subdir in [MOD_PATCHES_DIR, MOD_ASSETS_DIR, MOD_SCENES_DIR, ".vscode"] {
         fs::create_dir_all(out_dir.join(subdir))
@@ -81,27 +109,84 @@ pub fn scaffold_mod_dir(
         &mut written,
     )?;
 
-    if opts.example {
-        let target_map = opts.manifest.game.entry_map().unwrap_or(0x0010);
-        let script = starter_welcome_script(&opts.manifest.name, target_map);
-        write_file(
-            &out_dir.join(MOD_SCENES_DIR).join("welcome.script"),
-            &script,
-            mod_id,
-            "scenes/welcome.script",
-            &mut written,
-        )?;
+    match opts.template {
+        ScaffoldTemplate::Empty => {}
+        ScaffoldTemplate::Example => {
+            let target_map = opts.manifest.game.entry_map().unwrap_or(0x0010);
+            let script = starter_welcome_script(&opts.manifest.name, target_map);
+            write_file(
+                &out_dir.join(MOD_SCENES_DIR).join("welcome.script"),
+                &script,
+                mod_id,
+                "scenes/welcome.script",
+                &mut written,
+            )?;
 
-        let example_patch_rel = "battle/enemies.json";
-        let example_patch_path = out_dir.join(MOD_PATCHES_DIR).join(example_patch_rel);
-        let example_patch_json = starter_enemy_patch_json();
-        write_file(
-            &example_patch_path,
-            &example_patch_json,
-            mod_id,
-            "patches/battle/enemies.json",
-            &mut written,
-        )?;
+            let example_patch_rel = "battle/enemies.json";
+            let example_patch_path = out_dir.join(MOD_PATCHES_DIR).join(example_patch_rel);
+            let example_patch_json = starter_enemy_patch_json();
+            write_file(
+                &example_patch_path,
+                &example_patch_json,
+                mod_id,
+                "patches/battle/enemies.json",
+                &mut written,
+            )?;
+        }
+        ScaffoldTemplate::Story => {
+            let game_start_patch = starter_story_game_start_patch_json();
+            write_file(
+                &out_dir.join(MOD_PATCHES_DIR).join("game_start.json"),
+                &game_start_patch,
+                mod_id,
+                "patches/game_start.json",
+                &mut written,
+            )?;
+            let tree_patch = starter_story_dialogue_patch_json(&opts.manifest.name);
+            write_file(
+                &out_dir.join(MOD_PATCHES_DIR).join("dialogue/trees.json"),
+                &tree_patch,
+                mod_id,
+                "patches/dialogue/trees.json",
+                &mut written,
+            )?;
+            let map_patch = starter_story_plaza_map_json(mod_id);
+            write_file(
+                &out_dir
+                    .join(MOD_PATCHES_DIR)
+                    .join("maps/1000_StoryPlaza.json"),
+                &map_patch,
+                mod_id,
+                "patches/maps/1000_StoryPlaza.json",
+                &mut written,
+            )?;
+            let map_png = starter_story_plaza_png();
+            write_bytes(
+                &out_dir
+                    .join(MOD_ASSETS_DIR)
+                    .join("maps/1000_StoryPlaza.png"),
+                &map_png,
+                mod_id,
+                "assets/maps/1000_StoryPlaza.png",
+                &mut written,
+            )?;
+            let intro = starter_story_intro_script(mod_id, &opts.manifest.name);
+            write_file(
+                &out_dir.join(MOD_SCENES_DIR).join("01_intro.script"),
+                &intro,
+                mod_id,
+                "scenes/01_intro.script",
+                &mut written,
+            )?;
+            let epilogue = starter_story_epilogue_script(mod_id, &opts.manifest.name);
+            write_file(
+                &out_dir.join(MOD_SCENES_DIR).join("02_epilogue.script"),
+                &epilogue,
+                mod_id,
+                "scenes/02_epilogue.script",
+                &mut written,
+            )?;
+        }
     }
 
     Ok(ModScaffoldOutcome {
@@ -229,9 +314,267 @@ fn starter_enemy_patch_json() -> String {
     out
 }
 
+fn starter_story_dialogue_patch_json(mod_name: &str) -> String {
+    let label = format!("{} Story", mod_name.replace(['"', '\n', '\r'], "'"));
+    let intro_line = if label.len() <= 32 {
+        label
+    } else {
+        "A new story begins!".to_owned()
+    };
+    let make_entry = |id: u16, line1: &str, line2: &str| {
+        json!({
+            "id": id,
+            "text": format!("{line1}\n{line2}"),
+            "segments": [
+                {"text": line1},
+                {"ctrl": "newline", "code": "0xFC", "operands": []},
+                {"text": line2}
+            ],
+            "pages": [{
+                "lines": [line1, line2],
+                "end": "end"
+            }]
+        })
+    };
+    let doc = json!({
+        "trees": {
+            "$add": {
+                "50": {
+                    "label": "StoryModTree",
+                    "is_talk_tree": false,
+                    "portrait_operand_bytes": 1,
+                    "entries": [
+                        make_entry(0, &intro_line, "Step onward into adventure!"),
+                        make_entry(1, "Welcome back, traveler.", "Your journey continues."),
+                        make_entry(2, "You reached the milestone!", "Progress saved cleanly.")
+                    ]
+                }
+            }
+        }
+    });
+    let mut out = serde_json::to_string_pretty(&doc).expect("static json serialization succeeds");
+    out.push('\n');
+    out
+}
+
+fn starter_story_game_start_patch_json() -> String {
+    let doc = json!({
+        "title_handoff": {
+            "event_index": {
+                "value": 0x4000
+            }
+        }
+    });
+    let mut out = serde_json::to_string_pretty(&doc).expect("static json serialization succeeds");
+    out.push('\n');
+    out
+}
+
+fn starter_story_plaza_map_json(mod_id: &str) -> String {
+    let wall = vec![8_u8; 12];
+    let floor = vec![8_u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8];
+    let rows = vec![
+        wall.clone(),
+        floor.clone(),
+        floor.clone(),
+        floor.clone(),
+        floor.clone(),
+        floor.clone(),
+        floor.clone(),
+        floor.clone(),
+        floor,
+        wall,
+    ];
+    let doc = json!({
+        "id": 0x1000,
+        "symbol": "StoryPlaza",
+        "png": "maps/1000_StoryPlaza.png",
+        "dimensions": {
+            "cell_pixels": 16,
+            "width_cells": 12,
+            "height_cells": 10,
+            "width_chunks": 6,
+            "height_chunks": 5,
+            "width_pixels": 192,
+            "height_pixels": 160
+        },
+        "collision": {
+            "plane": "bg",
+            "plane_byte": 1,
+            "width_cells": 12,
+            "height_cells": 10,
+            "rows": rows
+        },
+        "music": {
+            "changes_music": false,
+            "id": 0,
+            "symbol": null
+        },
+        "flags": {
+            "dungeon_teleport_index": 0,
+            "poison": 0,
+            "random_battles": 0,
+            "town_teleport": 0
+        },
+        "dialogue_tree": 50,
+        "suppress_retail_triggers": true,
+        "custom_triggers": [
+            {
+                "id": 1,
+                "rect": {"x": 5, "y": 4, "width": 1, "height": 1},
+                "require_mod_flag": format!("{mod_id}:intro_seen"),
+                "forbid_mod_flag": format!("{mod_id}:epilogue_seen"),
+                "event_index": 0x4001,
+                "once": true,
+                "set_mod_flag": format!("{mod_id}:epilogue_seen")
+            }
+        ],
+        "warps": [],
+        "npcs": [],
+        "treasure_chests": []
+    });
+    let mut out = serde_json::to_string_pretty(&doc).expect("static json serialization succeeds");
+    out.push('\n');
+    out
+}
+
+/// Generates a minimal, valid 192x160 RGB PNG (clean dark-blue plaza floor with
+/// border) using uncompressed DEFLATE blocks so the scaffolded story mod needs
+/// no external asset tool or cartridge pixels.
+fn starter_story_plaza_png() -> Vec<u8> {
+    const W: u32 = 192;
+    const H: u32 = 160;
+    let mut raw = Vec::with_capacity((H as usize) * (1 + (W as usize) * 3));
+    for y in 0..H {
+        raw.push(0); // PNG filter type 0 (None)
+        let border_y = !(16..H - 16).contains(&y);
+        for x in 0..W {
+            let border_x = !(16..W - 16).contains(&x);
+            let trigger_tile = (80..96).contains(&x) && (64..80).contains(&y);
+            let (r, g, b) = if border_x || border_y {
+                (28_u8, 42_u8, 72_u8)
+            } else if trigger_tile {
+                (92_u8, 164_u8, 224_u8)
+            } else if ((x / 16) + (y / 16)) % 2 == 0 {
+                (44_u8, 66_u8, 108_u8)
+            } else {
+                (52_u8, 76_u8, 122_u8)
+            };
+            raw.extend_from_slice(&[r, g, b]);
+        }
+    }
+
+    // Wrap raw scanlines in a valid zlib stream of stored (uncompressed) blocks.
+    let mut zlib = Vec::with_capacity(raw.len() + 64);
+    zlib.extend_from_slice(&[0x78, 0x01]); // zlib header (DEFLATE, 32K window)
+    let chunks: Vec<&[u8]> = raw.chunks(65_535).collect();
+    for (i, chunk) in chunks.iter().enumerate() {
+        let is_final = u8::from(i + 1 == chunks.len());
+        let len = u16::try_from(chunk.len()).expect("chunk <= 65535");
+        zlib.push(is_final);
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(chunk);
+    }
+    let mut s1: u32 = 1;
+    let mut s2: u32 = 0;
+    for &byte in &raw {
+        s1 = (s1 + u32::from(byte)) % 65_521;
+        s2 = (s2 + s1) % 65_521;
+    }
+    zlib.extend_from_slice(&((s2 << 16) | s1).to_be_bytes());
+
+    let mut out = Vec::with_capacity(zlib.len() + 64);
+    out.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&W.to_be_bytes());
+    ihdr.extend_from_slice(&H.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]); // 8-bit RGB
+    push_png_chunk(&mut out, *b"IHDR", &ihdr);
+    push_png_chunk(&mut out, *b"IDAT", &zlib);
+    push_png_chunk(&mut out, *b"IEND", &[]);
+    out
+}
+
+fn push_png_chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
+    let len = u32::try_from(data.len()).expect("PNG chunk fits u32");
+    out.extend_from_slice(&len.to_be_bytes());
+    out.extend_from_slice(&kind);
+    out.extend_from_slice(data);
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &byte in kind.iter().chain(data.iter()) {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if (crc & 1) != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    out.extend_from_slice(&(!crc).to_be_bytes());
+}
+
+fn starter_story_intro_script(mod_id: &str, mod_name: &str) -> String {
+    let clean_name = mod_name.replace(['"', '\n', '\r'], "'");
+    format!(
+        "# Multi-scene story starter for {clean_name}\n\
+         # Wired to New Game via patches/game_start.json -> warps to StoryPlaza (0x1000).\n\
+         # Walk one step north onto (5, 4) in StoryPlaza to trigger 02_epilogue.script.\n\
+         # Validate with: psiv-pack mod check <pack-dir> <this-mod-dir>\n\
+         # Smoke-test with: psiv-pack mod test <pack-dir> <this-mod-dir>\n\
+         scene 0x4000\n\
+         name \"{clean_name} Intro\"\n\
+         \n\
+         set_dialogue_tree StoryModTree\n\
+         if not mod_flag({mod_id}:intro_seen) {{\n\
+             dialogue 0\n\
+             set_mod_flag {mod_id}:intro_seen\n\
+             set_mod_var {mod_id}:visits 1\n\
+         }} else {{\n\
+             add_mod_var {mod_id}:visits 1\n\
+             dialogue 1\n\
+         }}\n\
+         # Load StoryPlaza at 8px start coords (10, 8) -> standing cell (5, 5), one tile south of (5, 4).\n\
+         load_map StoryPlaza 0x0010 10 8 up\n\
+         face leader up\n\
+         end\n"
+    )
+}
+
+fn starter_story_epilogue_script(mod_id: &str, mod_name: &str) -> String {
+    let clean_name = mod_name.replace(['"', '\n', '\r'], "'");
+    format!(
+        "# Follow-up story scene for {clean_name}\n\
+         # Triggered by stepping onto (5, 4) in patches/maps/1000_StoryPlaza.json.\n\
+         scene 0x4001\n\
+         name \"{clean_name} Epilogue\"\n\
+         target_map StoryPlaza\n\
+         \n\
+         set_dialogue_tree StoryModTree\n\
+         add_mod_var {mod_id}:visits 1\n\
+         if mod_var({mod_id}:visits >= 2) {{\n\
+             dialogue 2\n\
+         }} else {{\n\
+             dialogue 1\n\
+         }}\n\
+         end\n"
+    )
+}
+
 fn write_file(
     path: &Path,
     content: &str,
+    mod_id: &str,
+    rel_label: &str,
+    written: &mut Vec<PathBuf>,
+) -> Result<(), ModError> {
+    write_bytes(path, content.as_bytes(), mod_id, rel_label, written)
+}
+
+fn write_bytes(
+    path: &Path,
+    content: &[u8],
     mod_id: &str,
     rel_label: &str,
     written: &mut Vec<PathBuf>,
@@ -302,7 +645,7 @@ mod tests {
             &mod_dir,
             &ModScaffoldOptions {
                 manifest,
-                example: true,
+                template: ScaffoldTemplate::Example,
                 schemas_dir: None,
             },
         )
@@ -357,7 +700,7 @@ mod tests {
             &mod_dir,
             &ModScaffoldOptions {
                 manifest,
-                example: false,
+                template: ScaffoldTemplate::Empty,
                 schemas_dir: None,
             },
         )
@@ -383,7 +726,7 @@ mod tests {
             &mod_dir,
             &ModScaffoldOptions {
                 manifest: manifest("demo", &json!({})),
-                example: false,
+                template: ScaffoldTemplate::Empty,
                 schemas_dir: Some(schemas),
             },
         )
@@ -411,5 +754,43 @@ mod tests {
         .expect_err("a spawn needs a map");
         assert!(err.detail.contains("entry_spawn"), "{err}");
         assert!(err.detail.contains("/game/psiv"), "{err}");
+    }
+
+    #[test]
+    fn scaffold_story_template_passes_symbolic_overlay_and_shareability_on_sandbox() {
+        let scratch = psiv_testkit::scratch_dir("scaffold-story");
+        let mod_dir = scratch.join("echoes-of-algo");
+        let manifest = manifest("echoes-of-algo", &json!({"name": "Echoes of Algo"}));
+
+        let outcome = scaffold_mod_dir(
+            &mod_dir,
+            &ModScaffoldOptions {
+                manifest,
+                template: ScaffoldTemplate::Story,
+                schemas_dir: None,
+            },
+        )
+        .expect("scaffold story mod");
+
+        assert!(mod_dir.join("patches/game_start.json").is_file());
+        assert!(mod_dir.join("patches/dialogue/trees.json").is_file());
+        assert!(mod_dir.join("patches/maps/1000_StoryPlaza.json").is_file());
+        assert!(mod_dir.join("assets/maps/1000_StoryPlaza.png").is_file());
+        assert!(mod_dir.join("scenes/01_intro.script").is_file());
+        assert!(mod_dir.join("scenes/02_epilogue.script").is_file());
+        assert!(!outcome.files.is_empty());
+
+        let sandbox = psiv_testkit::sandbox_pack();
+        let (overlay, validated) =
+            load_paths(&sandbox, std::slice::from_ref(&mod_dir)).expect("story overlay validates");
+        assert_eq!(overlay.mod_scenes().len(), 2);
+        assert!(overlay.mod_scenes().contains_key(&0x4000));
+        assert!(overlay.mod_scenes().contains_key(&0x4001));
+        assert!(validated.game_data.dialogue().unwrap().tree(50).is_some());
+        assert!(validated.game_data.map(crate::MapId(0x1000)).is_some());
+        assert_eq!(validated.game_data.new_game().unwrap().event_index, 0x4000);
+
+        let notices = audit_mod_shareability(&sandbox, &mod_dir).expect("audit shareability");
+        assert!(notices.is_empty(), "expected zero notices, got {notices:?}");
     }
 }

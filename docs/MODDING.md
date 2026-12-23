@@ -161,6 +161,11 @@ release folder) to create a mod:
   (`u16`) and spawn/entrance index (`u16`, defaults to `0` when omitted;
   requires `entry_map`) to open New Game directly onto that map instead of
   the retail opening event (`event 0`).
+- `game.psiv.suppress_retail_triggers`: optional campaign-mode boolean
+  (`false` by default) that suppresses compiled retail field triggers across
+  all maps so standalone campaigns run only their own `custom_triggers` and
+  scenes. Individual maps can also set `"suppress_retail_triggers": true` in
+  `patches/maps/<map>.json`.
 - Published JSON Schema: [`docs/schemas/mod.schema.json`](schemas/mod.schema.json)
   (with strict `additionalProperties: false` matching the runtime loader).
 
@@ -190,8 +195,9 @@ source checkout, replace `psiv-pack` with
 
 | Command | What it does |
 | --- | --- |
-| `psiv-pack mod init <out-dir> --id <id> [--name <name>] [--version <ver>] [--author <author>]... [--description <desc>] [--requires <id>]... [--load-after <id>]... [--total-conversion] [--entry-map <u16>] [--entry-spawn <u16>]` | Scaffolds a mod folder (`mod.json`, `patches/`, `assets/`, `scenes/`). `--requires` adds `"<id>": "*"` to `requires`; edit the range by hand to pin a version. |
+| `psiv-pack mod init <out-dir> --id <id> [--name <name>] [--version <ver>] [--author <author>]... [--description <desc>] [--requires <id>]... [--load-after <id>]... [--total-conversion] [--entry-map <u16>] [--entry-spawn <u16>] [--suppress-retail-triggers] [--template <empty\|example\|story>]` | Scaffolds a mod folder (`mod.json`, `patches/`, `assets/`, `scenes/`). `--template story` generates a complete multi-scene symbolic story mod using a custom dialogue tree and mod-namespaced save state that passes `mod check` and `mod test` out of the box. `--requires` adds `"<id>": "*"` to `requires`; edit the range by hand to pin a version. |
 | `psiv-pack mod check <base-pack> <mod-dir>... [--strict]` | Layers one or more mods over `<base-pack>` in the order given, runs full schema and `scenes/*.script`/`.json` compilation validation (including pack cross-references), and reports shareability notes/warnings (without failing original hand-drawn assets or private local mods; `--strict` fails on a warning). |
+| `psiv-pack mod test <base-pack> <mod-dir>... [--strict]` | Runs `mod check` plus a headless `psiv-runtime` smoke test: boots New Game, exercises every mod scene and map `custom_triggers` target, and verifies an atomic `SAVE -> CONTINUE -> ERASE` round-trip in an isolated temporary save directory (checking both untouched retail `.sram` bytes and `slot_N.mod_state.json`). |
 | `psiv-pack mod diff <base-pack> <edited-pack> <out-dir> [--id <id>] [--name <name>] [--version <ver>] [--allow-derived]` | Diffs an edited pack copy against `<base-pack>` into sparse JSON patches and brand-new assets; refuses whole unkeyed base arrays and modified base-path binary assets unless `--allow-derived` is passed. |
 | `psiv-pack mod schema <out-dir> [--check]` | Generates Draft 2020-12 JSON Schema files from `psiv-data` into `<out-dir>` (or with `--check`, verifies `<out-dir>` is byte-for-byte in sync with `psiv-data`). |
 
@@ -425,6 +431,28 @@ end
 
 `psiv-pack mod check` compiles all `.script` scenes, checks jump labels, and
 verifies referenced `target_map` IDs against the overlaid pack.
+
+### Mod-namespaced persistent save state (`slot_N.mod_state.json`)
+
+Story mods can persist unlimited named boolean flags and signed 64-bit integer
+counters keyed by `<mod_id>:<name>` without colliding across mods or touching
+retail `.sram` bytes:
+
+- **Scene script ops:** `set_mod_flag <mod_id>:<name> [true|false]`,
+  `clear_mod_flag <mod_id>:<name>`, `set_mod_var <mod_id>:<name> <i64>`,
+  `add_mod_var <mod_id>:<name> <i64>` (saturating), and conditions
+  `if [not] mod_flag(<mod_id>:<name>) { ... }` /
+  `if [not] mod_var(<mod_id>:<name> <==|!=|<|<=|>|>= > <i64>) { ... }` (plus
+  explicit `branch_mod_flag` / `branch_mod_var`).
+- **Map `custom_triggers`:** supports `require_mod_flag`, `forbid_mod_flag`,
+  and `set_mod_flag` (`once: true` persists across saves when `set_mod_flag`
+  is set).
+- **Atomic per-slot sidecar:** when any mod flag is set or counter is nonzero,
+  `SAVE` writes `slot_N.mod_state.json` atomically beside `slot_N.sram`
+  ([`docs/schemas/mod_state.schema.json`](schemas/mod_state.schema.json));
+  `CONTINUE` validates and restores it fail-closed; `ERASE` (or saving empty
+  mod state) removes it. Vanilla and untouched saves write no sidecar and keep
+  `.sram` bytes unchanged.
 
 ## Custom audio (`assets/audio/bgm/` and `assets/audio/sfx/`)
 

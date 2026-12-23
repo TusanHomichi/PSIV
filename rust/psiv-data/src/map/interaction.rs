@@ -82,12 +82,21 @@ pub struct DataMapTrigger {
     /// Optional persistent event flag that must be clear for this trigger to fire.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forbid_flag: Option<u16>,
+    /// Optional mod-namespaced flag (`<mod_id>:<name>`) that must be set for this trigger to fire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require_mod_flag: Option<String>,
+    /// Optional mod-namespaced flag (`<mod_id>:<name>`) that must be clear for this trigger to fire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forbid_mod_flag: Option<String>,
     /// `Event_Index` launched when this trigger fires.
     pub event_index: u16,
-    /// If `true`, prevents re-firing once triggered (persisted via `set_flag` when set).
+    /// If `true`, prevents re-firing once triggered (persisted via `set_flag` or `set_mod_flag` when set).
     #[serde(default)]
     pub once: bool,
     /// Optional persistent event flag set when this trigger fires.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub set_flag: Option<u16>,
+    /// Optional mod-namespaced flag (`<mod_id>:<name>`) set when this trigger fires.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_mod_flag: Option<String>,
 }

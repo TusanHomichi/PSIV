@@ -392,6 +392,13 @@ impl PackOverlay {
         self.all_packs().rev().find_map(|p| p.ext.entry())
     }
 
+    /// Whether any active pack enables campaign-mode retail trigger suppression
+    /// (`game.psiv.suppress_retail_triggers`).
+    #[must_use]
+    pub fn suppress_retail_triggers(&self) -> bool {
+        self.all_packs().any(|p| p.ext.suppress_retail_triggers())
+    }
+
     fn resolve(&self, rel_path: &str) -> Option<Resolved<'_>> {
         let norm = normalize_pack_rel_path(rel_path)?;
         if let Some(text) = self.rendered.get(&norm) {

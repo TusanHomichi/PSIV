@@ -12,6 +12,10 @@ use serde_json::Value;
 /// A PSIV pack's `mod.json`.
 pub type PsivManifest = PackManifest<PsivExt>;
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// `"game": {"psiv": {...}}` in `mod.json`. Decoding refuses a spawn
 /// without a map, so a pack that opens always has a coherent entry.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -21,6 +25,8 @@ pub struct PsivExt {
     entry_map: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     entry_spawn: Option<u16>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    suppress_retail_triggers: bool,
 }
 
 /// The `game.psiv` block as written.
@@ -37,13 +43,18 @@ struct PsivExtWire {
     /// Entrance index on `entry_map` (needs `entry_map`; default 0).
     #[serde(default)]
     entry_spawn: Option<u16>,
+    /// Campaign mode: suppress compiled retail field triggers across all maps.
+    #[serde(default)]
+    suppress_retail_triggers: bool,
 }
 
 impl TryFrom<PsivExtWire> for PsivExt {
     type Error = &'static str;
 
     fn try_from(wire: PsivExtWire) -> Result<Self, Self::Error> {
-        Self::new(wire.entry_map, wire.entry_spawn)
+        let mut ext = Self::new(wire.entry_map, wire.entry_spawn)?;
+        ext.suppress_retail_triggers = wire.suppress_retail_triggers;
+        Ok(ext)
     }
 }
 
@@ -63,7 +74,21 @@ impl PsivExt {
         Ok(Self {
             entry_map,
             entry_spawn,
+            suppress_retail_triggers: false,
         })
+    }
+
+    /// Sets campaign-mode retail trigger suppression.
+    #[must_use]
+    pub const fn with_suppress_retail_triggers(mut self, suppress: bool) -> Self {
+        self.suppress_retail_triggers = suppress;
+        self
+    }
+
+    /// Whether this pack suppresses compiled retail field triggers globally.
+    #[must_use]
+    pub const fn suppress_retail_triggers(&self) -> bool {
+        self.suppress_retail_triggers
     }
 
     /// The map a new game starts on, when this pack sets one.
@@ -93,7 +118,7 @@ impl GameExt for PsivExt {
     /// overlay that sets one plays in its own save folder. The base pack's
     /// entry is the game's own.
     fn affects_saves(&self, kind: PackKind) -> bool {
-        self.entry_map.is_some() && kind != PackKind::Base
+        (self.entry_map.is_some() || self.suppress_retail_triggers) && kind != PackKind::Base
     }
 
     fn schema() -> Value {

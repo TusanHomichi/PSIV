@@ -228,6 +228,41 @@ fn check_presentation(op_index: usize, op: &PresentationOp) -> Result<(), SceneV
     }
 }
 
+fn check_mod_state_op(
+    op_index: usize,
+    op: &crate::ModStateOp,
+    len: usize,
+) -> Result<(), SceneValidationError> {
+    let check_key = |key: &str| {
+        crate::validate_mod_key(key)
+            .map_err(|err| SceneValidationError::new(op_index, err.to_string()))
+    };
+    match op {
+        crate::ModStateOp::SetFlag { key, .. }
+        | crate::ModStateOp::SetVar { key, .. }
+        | crate::ModStateOp::AddVar { key, .. } => check_key(key),
+        crate::ModStateOp::BranchFlag {
+            key,
+            if_set,
+            if_clear,
+        } => {
+            check_key(key)?;
+            check_jump(op_index, *if_set, len)?;
+            check_jump(op_index, *if_clear, len)
+        }
+        crate::ModStateOp::BranchVar {
+            key,
+            if_true,
+            if_false,
+            ..
+        } => {
+            check_key(key)?;
+            check_jump(op_index, *if_true, len)?;
+            check_jump(op_index, *if_false, len)
+        }
+    }
+}
+
 /// Validates a [`SceneOp`] program before execution.
 ///
 /// Checks jump targets and relative skips are in bounds, flag/party/character
@@ -255,6 +290,7 @@ pub fn validate_scene_ops(ops: &[SceneOp]) -> Result<(), SceneValidationError> {
                 check_jump(index, *if_set, len)?;
                 check_jump(index, *if_clear, len)?;
             }
+            SceneOp::ModState(op) => check_mod_state_op(index, op, len)?,
             SceneOp::BranchChoice { if_yes, if_no } => {
                 check_jump(index, *if_yes, len)?;
                 check_jump(index, *if_no, len)?;

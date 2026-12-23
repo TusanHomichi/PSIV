@@ -101,8 +101,8 @@ pub use collision::{Collision, CollisionGrid, CollisionType, Plane, UndefinedCol
 pub use data_scene::{
     DATA_SCENE_FORMAT_VERSION, DataActorAnimation, DataActorChunkWrite, DataActorRef, DataAxis,
     DataCameraSubject, DataCell, DataChunkWrite, DataCoordCmp, DataDialogueSource,
-    DataDialogueWindow, DataDirection, DataFlag, DataFlagBank, DataMoneyTest, DataNpcDrift,
-    DataSceneError, DataSceneOp, DataSceneProgram,
+    DataDialogueWindow, DataDirection, DataFlag, DataFlagBank, DataModVarCmp, DataMoneyTest,
+    DataNpcDrift, DataSceneError, DataSceneOp, DataSceneProgram,
 };
 pub use diagnostics::{
     Diagnostic, DiagnosticSeverity, SourceSpan, ValidationReport, levenshtein, suggest_closest,

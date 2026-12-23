@@ -4,7 +4,7 @@ use psiv_data::{BattleFiles, GameData, PackOverlay, ValidatedPack};
 use psiv_frame::harness::HarnessStepper;
 use psiv_frame::presenter::PresentationState;
 use psiv_frame::software::{RenderCaches, RenderOptions, Renderer};
-use psiv_runtime::{SaveStore, Session};
+use psiv_runtime::{LiveSessionSnapshot, SaveStore, Session};
 
 use super::{BootConfig, HostBattleAssets, PsivSessionResource, collect_effects_error};
 use crate::isolation::IsolatedPaths;
@@ -14,7 +14,7 @@ struct SessionBootParams<'a> {
     validated: Option<ValidatedPack>,
     save_store: Option<SaveStore>,
     slot: Option<usize>,
-    snapshot_sram: Option<&'a [u8]>,
+    live_snapshot: Option<&'a LiveSessionSnapshot>,
     start_at_title: bool,
     enable_battles: bool,
     mount_battle_stage: bool,
@@ -68,7 +68,7 @@ impl PsivSessionResource {
             validated,
             save_store,
             slot: None,
-            snapshot_sram: None,
+            live_snapshot: None,
             start_at_title,
             enable_battles: true,
             mount_battle_stage: true,
@@ -76,20 +76,21 @@ impl PsivSessionResource {
         })
     }
 
-    /// Rebuilds the desktop launcher session from an in-memory SRAM snapshot
-    /// during `--dev` hot reload while preserving the active party and field/camp state.
+    /// Rebuilds the desktop launcher session from an in-memory live snapshot
+    /// (`SRAM` + `ModState`) during `--dev` hot reload while preserving the
+    /// active party, field/camp state, and mod-namespaced progress.
     pub(crate) fn load_desktop_overlay_from_snapshot(
         pack: PackOverlay,
         validated: Option<ValidatedPack>,
         save_store: Option<SaveStore>,
-        snapshot_sram: &[u8],
+        live_snapshot: &LiveSessionSnapshot,
     ) -> Result<Self, String> {
         Self::load_shared(SessionBootParams {
             pack,
             validated,
             save_store,
             slot: None,
-            snapshot_sram: Some(snapshot_sram),
+            live_snapshot: Some(live_snapshot),
             start_at_title: false,
             enable_battles: true,
             mount_battle_stage: true,
@@ -123,7 +124,7 @@ impl PsivSessionResource {
             validated,
             save_store,
             slot,
-            snapshot_sram: None,
+            live_snapshot: None,
             start_at_title: config.start_at_title,
             enable_battles: config.enable_battles,
             mount_battle_stage: config.mount_battle_stage,
@@ -137,7 +138,7 @@ impl PsivSessionResource {
             validated,
             save_store,
             slot,
-            snapshot_sram,
+            live_snapshot,
             start_at_title,
             enable_battles,
             mount_battle_stage,
@@ -172,14 +173,16 @@ impl PsivSessionResource {
         if !pack.mod_scenes().is_empty() {
             start = start.with_mod_scenes(pack.mod_scenes().clone());
         }
-        start = start.with_entry_override(pack.entry_override());
+        start = start
+            .with_entry_override(pack.entry_override())
+            .with_suppress_retail_triggers(pack.suppress_retail_triggers());
         if let Some(stepper) = stepper {
             start =
                 start.with_scene_dialogue_autoclose(stepper.selectors().scene_dialogue_autoclose());
         }
-        let session = Box::new(if let Some(bytes) = snapshot_sram {
+        let session = Box::new(if let Some(snapshot) = live_snapshot {
             start
-                .from_slot_bytes(bytes, 0)
+                .from_live_snapshot(snapshot)
                 .map_err(|err| format!("could not preserve live state: {err}"))?
         } else if let Some(slot) = slot {
             start.continue_slot(slot)?

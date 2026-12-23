@@ -35,6 +35,7 @@ impl PackOverlay {
             self.validate_deleted_formation_refs(battle)?;
         }
         self.validate_entry_overrides(&game_data)?;
+        self.validate_custom_trigger_mod_keys(&game_data)?;
         self.validate_mod_scenes(&game_data, battle_files.as_ref())?;
         let command_ui_art = if self.is_file(crate::battle::COMMAND_UI_ART_PATH) {
             Some(
@@ -58,6 +59,37 @@ impl PackOverlay {
             command_ui_art,
             damage_digit_art,
         })
+    }
+
+    fn validate_custom_trigger_mod_keys(&self, game_data: &GameData) -> Result<(), ModError> {
+        for entry in &game_data.manifest().maps {
+            let Some(record) = game_data.map(entry.id) else {
+                continue;
+            };
+            let owner = self
+                .writers
+                .get(&entry.json)
+                .cloned()
+                .unwrap_or_else(|| "base".to_owned());
+            for trigger in &record.custom_triggers {
+                for (field, key) in [
+                    ("require_mod_flag", trigger.require_mod_flag.as_deref()),
+                    ("forbid_mod_flag", trigger.forbid_mod_flag.as_deref()),
+                    ("set_mod_flag", trigger.set_mod_flag.as_deref()),
+                ] {
+                    if let Some(key) = key
+                        && let Err(msg) = super::mod_state::validate_mod_state_key(key)
+                    {
+                        return Err(ModError::new(
+                            &owner,
+                            &entry.json,
+                            format!("custom_triggers id {} `{field}`: {msg}", trigger.id),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     fn validate_added_map_assets(&self, game_data: &GameData) -> Result<(), ModError> {
@@ -609,6 +641,17 @@ pub(crate) fn validate_scene_program_refs(
                             format!("item id {item} does not exist in battle/equipment.json"),
                         )
                         .with_optional_span(span),
+                    );
+                }
+            }
+            DataSceneOp::SetModFlag { key, .. }
+            | DataSceneOp::BranchModFlag { key, .. }
+            | DataSceneOp::SetModVar { key, .. }
+            | DataSceneOp::AddModVar { key, .. }
+            | DataSceneOp::BranchModVar { key, .. } => {
+                if let Err(msg) = super::mod_state::validate_mod_state_key(key) {
+                    report.push(
+                        Diagnostic::error("scene.invalid_mod_key", msg).with_optional_span(span),
                     );
                 }
             }
