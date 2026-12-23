@@ -777,9 +777,26 @@ pub fn run(
     if let Some(sig) = stopped_signal() {
         return Err(format!("stopped by signal {sig}"));
     }
-    // Publish a complete file without following or replacing an existing verdict.
-    kit_io::publish_new(&receipt_abs, serialized.as_bytes())
-        .map_err(|error| format!("cannot publish {}: {error}", receipt_abs.display()))?;
+    // Publish a complete file without following or replacing an existing verdict,
+    // re-checking stop signals after staging and syncing so an interrupted run
+    // aborts before linking the verdict into place.
+    let mut stopped_before_link = None;
+    let published = kit_io::publish_new_with(&receipt_abs, |file| {
+        file.write_all(serialized.as_bytes())?;
+        file.sync_all()?;
+        if let Some(sig) = stopped_signal() {
+            stopped_before_link = Some(sig);
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                format!("stopped by signal {sig}"),
+            ));
+        }
+        Ok(())
+    });
+    if let Some(sig) = stopped_before_link {
+        return Err(format!("stopped by signal {sig}"));
+    }
+    published.map_err(|error| format!("cannot publish {}: {error}", receipt_abs.display()))?;
 
     let verdict = if failures.is_empty() {
         "OK".to_owned()

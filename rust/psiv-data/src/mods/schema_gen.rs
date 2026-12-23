@@ -13,12 +13,14 @@ use super::mod_state::{MOD_STATE_SCHEMA_FILE, ModSaveStateFile};
 use super::saves::ModProfile;
 use super::spec::{MAPS, SPRITES, content_spec};
 use crate::settings::{PlayerSettings, SETTINGS_SCHEMA_FILE};
+use kit_pack::PackSource as _;
 use kit_pack::schema::{DRAFT_2020_12, manifest_schema};
 use kit_pack::ty::{Access, DocSpec, Ty};
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::Path;
 
 /// File name of the published `mod.json` schema.
@@ -183,41 +185,101 @@ fn titled(mut schema: Value, title: &str, description: &str) -> Value {
     schema
 }
 
-/// Writes every schema under `out_dir` and removes the `*.schema.json`
+/// Every non-hidden `*.schema.json` under `dir`, by its path there.
+///
+/// Uses [`kit_pack::DirectorySource::list`], which refuses symlinks and skips
+/// dot-prefixed entries so unrelated hidden directories (such as `.backup/`)
+/// are never pruned or flagged as stale schemas.
+fn existing(dir: &Path) -> Result<BTreeSet<String>, ModError> {
+    let files = kit_pack::DirectorySource::new(dir)
+        .list()
+        .map_err(|e| ModError::new("schema", dir.display().to_string(), e.to_string()))?;
+    Ok(files
+        .into_iter()
+        .map(|p| p.as_str().to_owned())
+        .filter(|p| p.ends_with(".schema.json"))
+        .collect())
+}
+
+/// Writes every schema under `out_dir` and removes non-hidden `*.schema.json`
 /// files no schema owns any more.
+///
+/// Writes all current schemas before pruning stale files so a write failure
+/// never deletes previously committed schemas, and leaves hidden directories
+/// untouched.
 ///
 /// # Errors
 ///
 /// A file could not be listed, removed or written.
 pub fn write_mod_schemas(out_dir: &Path) -> Result<Vec<String>, ModError> {
-    mod_schema_set()
-        .write(out_dir)
-        .map_err(|e| ModError::new("schema", out_dir.display().to_string(), e.to_string()))
+    let schemas = generate_mod_schemas();
+    let fail = |rel: &str, e: std::io::Error| ModError::new("schema", rel, e.to_string());
+    fs::create_dir_all(out_dir).map_err(|e| fail(&out_dir.display().to_string(), e))?;
+    let prior = existing(out_dir)?;
+    for (rel, body) in &schemas {
+        let target = out_dir.join(rel);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| fail(rel, e))?;
+        }
+        fs::write(&target, body).map_err(|e| fail(rel, e))?;
+    }
+    let expected: BTreeSet<String> = schemas.keys().cloned().collect();
+    for stale in prior.difference(&expected) {
+        fs::remove_file(out_dir.join(stale)).map_err(|e| fail(stale, e))?;
+    }
+    Ok(schemas.into_keys().collect())
 }
 
-/// Checks that `dir` holds exactly the generated schemas.
+/// Checks that `dir` holds exactly the generated non-hidden schemas.
 ///
 /// # Errors
 ///
 /// Every missing, drifted, or stale file.
 pub fn check_mod_schemas(dir: &Path) -> Result<(), Vec<String>> {
-    use kit_pack::schema::SchemaCheckIssue;
     let regenerate = "regenerate with `psiv-pack mod schema docs/schemas`";
-    mod_schema_set().check(dir).map_err(|issues| {
-        issues
-            .into_iter()
-            .map(|issue| match issue {
-                SchemaCheckIssue::Missing(rel) => {
-                    format!("missing schema `{rel}` ({regenerate})")
-                }
-                SchemaCheckIssue::OutOfDate(rel) => {
-                    format!("out-of-date schema `{rel}` ({regenerate})")
-                }
-                SchemaCheckIssue::Stale(rel) => {
-                    format!("stale schema `{rel}` no type owns ({regenerate})")
-                }
-                SchemaCheckIssue::Io { path, detail } => format!("{path}: {detail}"),
-            })
-            .collect()
-    })
+    let expected = generate_mod_schemas();
+    let found = existing(dir).map_err(|e| vec![e.to_string()])?;
+    let mut problems = Vec::new();
+    for (rel, body) in &expected {
+        match fs::read_to_string(dir.join(rel)) {
+            Ok(actual) if actual == *body => {}
+            Ok(_) => problems.push(format!("out-of-date schema `{rel}` ({regenerate})")),
+            Err(_) => problems.push(format!("missing schema `{rel}` ({regenerate})")),
+        }
+    }
+    for rel in found.iter().filter(|rel| !expected.contains_key(*rel)) {
+        problems.push(format!("stale schema `{rel}` no type owns ({regenerate})"));
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_and_check_prune_visible_stale_schemas_but_leave_hidden_dirs_untouched() {
+        let dir = psiv_testkit::scratch_dir("schema-gen-hidden");
+        let hidden = dir.join(".backup");
+        fs::create_dir_all(&hidden).unwrap();
+        let hidden_file = hidden.join("custom.schema.json");
+        fs::write(&hidden_file, b"{\"keep\":true}\n").unwrap();
+
+        let patches_dir = dir.join("patches");
+        fs::create_dir_all(&patches_dir).unwrap();
+        let stale_file = patches_dir.join("stale.schema.json");
+        fs::write(&stale_file, b"{}\n").unwrap();
+
+        write_mod_schemas(&dir).unwrap();
+        assert!(!stale_file.exists(), "visible stale schema must be pruned");
+        assert!(
+            hidden_file.is_file(),
+            "hidden directory schema must not be deleted"
+        );
+        assert_eq!(check_mod_schemas(&dir), Ok(()));
+    }
 }

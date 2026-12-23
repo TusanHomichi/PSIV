@@ -223,16 +223,23 @@ fn build_manifest(flags: &ManifestFlags, default_id: &Path) -> Result<PsivManife
         .map_err(|e| PackError(e.to_owned()))?
         .with_suppress_retail_triggers(flags.suppress_retail_triggers);
     let mut manifest = PsivManifest::try_new(&id, name, &flags.version, kind)
-        .map_err(|e| PackError(e.to_string()))?
+        .map_err(|e| {
+            PackError(format!(
+                "invalid manifest metadata (--id `{id}`, --version `{}`): {e}",
+                flags.version
+            ))
+        })?
         .with_authors(flags.authors.clone())
         .with_optional_description(flags.description.clone())
         .with_game(game);
     for dep in &flags.requires {
-        let dep_id = PackId::new(dep).map_err(|e| PackError(e.to_string()))?;
+        let dep_id =
+            PackId::new(dep).map_err(|e| PackError(format!("invalid --requires `{dep}`: {e}")))?;
         manifest = manifest.with_requires(dep_id, Default::default());
     }
     for after in &flags.load_after {
-        let after_id = PackId::new(after).map_err(|e| PackError(e.to_string()))?;
+        let after_id = PackId::new(after)
+            .map_err(|e| PackError(format!("invalid --load-after `{after}`: {e}")))?;
         manifest = manifest.with_load_after(after_id);
     }
     let value = manifest
