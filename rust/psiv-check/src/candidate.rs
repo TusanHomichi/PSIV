@@ -774,20 +774,20 @@ pub fn run(
     serialized.push('\n');
     let receipt_rel = out_rel.join("receipt.json");
     let receipt_abs = config.root.join(&receipt_rel);
-    let staging = out_abs.join("receipt.json.tmp");
     if let Some(sig) = stopped_signal() {
         return Err(format!("stopped by signal {sig}"));
     }
-    File::create_new(&staging)
-        .and_then(|mut file| file.write_all(serialized.as_bytes()))
-        .map_err(|error| format!("cannot write {}: {error}", staging.display()))?;
+    // Stage and sync the complete file via `kit_io::stage_file`, then check for
+    // stop signals immediately before the single no-replace hard link so an
+    // interrupted run never publishes a verdict.
+    let staged = kit_io::stage_file(&receipt_abs, serialized.as_bytes())
+        .map_err(|error| format!("cannot stage {}: {error}", receipt_abs.display()))?;
     if let Some(sig) = stopped_signal() {
-        let _ = fs::remove_file(&staging);
+        let _ = fs::remove_file(&staged);
         return Err(format!("stopped by signal {sig}"));
     }
-    // Link a complete file without following or replacing an existing verdict.
-    let published = fs::hard_link(&staging, &receipt_abs);
-    let _ = fs::remove_file(&staging);
+    let published = fs::hard_link(&staged, &receipt_abs);
+    let _ = fs::remove_file(&staged);
     published.map_err(|error| format!("cannot publish {}: {error}", receipt_abs.display()))?;
 
     let verdict = if failures.is_empty() {

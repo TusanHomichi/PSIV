@@ -1,5 +1,6 @@
 use super::*;
 
+use bevy::window::{PresentMode, WindowMode as BevyWindowMode};
 use psiv_data::settings::{BattleRngMode, TextSpeed};
 use serde_json::json;
 

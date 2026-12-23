@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use psiv_data::mods::{
-    DiffOptions, ModError, PackKind, PsivExt, PsivManifest, audit_mod_shareability,
+    DiffOptions, ModError, PackId, PackKind, PsivExt, PsivManifest, audit_mod_shareability,
     check_mod_schemas, diff_packs, load_paths, parse_manifest, write_mod_schemas,
 };
 use psiv_data::scaffold::{ModScaffoldOptions, ScaffoldTemplate, scaffold_mod_dir};
@@ -12,7 +12,6 @@ use psiv_data::tiled::{
     TiledMap, export_pack_map_to_tmj, import_tmj_to_patch, write_imported_map_patch,
 };
 use psiv_pack::PackError;
-use serde_json::json;
 
 pub const MOD_USAGE: &str = "\
 usage:
@@ -206,7 +205,6 @@ fn parse_manifest_flags(
 
 /// The `mod.json` the flags describe, decoded exactly as discovery will.
 fn build_manifest(flags: &ManifestFlags, default_id: &Path) -> Result<PsivManifest, PackError> {
-    use psiv_data::mods::GameExt as _;
     let id = match &flags.id {
         Some(id) => id.clone(),
         None => default_id
@@ -220,36 +218,33 @@ fn build_manifest(flags: &ManifestFlags, default_id: &Path) -> Result<PsivManife
     } else {
         PackKind::Overlay
     };
-    let mut value = json!({
-        "schema_version": 1,
-        "id": id,
-        "name": flags.name.clone().unwrap_or_else(|| id.clone()),
-        "version": flags.version,
-        "kind": kind,
-    });
-    if !flags.authors.is_empty() {
-        value["authors"] = json!(flags.authors);
-    }
-    if let Some(description) = &flags.description {
-        value["description"] = json!(description);
-    }
-    if !flags.requires.is_empty() {
-        let any: serde_json::Map<String, serde_json::Value> = flags
-            .requires
-            .iter()
-            .map(|id| (id.clone(), json!("*")))
-            .collect();
-        value["requires"] = serde_json::Value::Object(any);
-    }
-    if !flags.load_after.is_empty() {
-        value["load_after"] = json!(flags.load_after);
-    }
+    let name = flags.name.clone().unwrap_or_else(|| id.clone());
     let game = PsivExt::new(flags.entry_map, flags.entry_spawn)
         .map_err(|e| PackError(e.to_owned()))?
         .with_suppress_retail_triggers(flags.suppress_retail_triggers);
-    if game != PsivExt::default() {
-        value["game"] = json!({ PsivExt::NAMESPACE: game });
+    let mut manifest = PsivManifest::try_new(&id, name, &flags.version, kind)
+        .map_err(|e| {
+            PackError(format!(
+                "invalid manifest metadata (--id `{id}`, --version `{}`): {e}",
+                flags.version
+            ))
+        })?
+        .with_authors(flags.authors.clone())
+        .with_optional_description(flags.description.clone())
+        .with_game(game);
+    for dep in &flags.requires {
+        let dep_id =
+            PackId::new(dep).map_err(|e| PackError(format!("invalid --requires `{dep}`: {e}")))?;
+        manifest = manifest.with_requires(dep_id, Default::default());
     }
+    for after in &flags.load_after {
+        let after_id = PackId::new(after)
+            .map_err(|e| PackError(format!("invalid --load-after `{after}`: {e}")))?;
+        manifest = manifest.with_load_after(after_id);
+    }
+    let value = manifest
+        .to_value_compact_game()
+        .map_err(|e| PackError(e.to_string()))?;
     parse_manifest(&value).map_err(|e| PackError(e.to_string()))
 }
 

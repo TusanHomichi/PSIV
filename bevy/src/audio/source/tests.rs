@@ -222,11 +222,14 @@ fn external_load_rejects_missing_empty_and_invalid_inputs() {
         assert!(external.load(channel, &path).is_none());
     }
 
+    let mut zero_rate_wav = wav_bytes(1, 22_050, &[8192, -8192]);
+    // Corrupt sample rate (24..28) and byte rate (28..32) fields to zero.
+    zero_rate_wav[24..32].fill(0);
     let cases = [
         Vec::new(),
         b"not a wav".to_vec(),
         wav_bytes(1, 22_050, &[]),
-        wav_bytes(1, 0, &[8192, -8192]),
+        zero_rate_wav,
     ];
     for bytes in cases {
         fs::write(&path, &bytes).unwrap();

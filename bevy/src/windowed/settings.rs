@@ -14,10 +14,8 @@ use std::path::{Component, Path, PathBuf};
 use bevy::camera::Viewport;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy::window::{
-    MonitorSelection, PresentMode, PrimaryWindow, Window, WindowMode as BevyWindowMode,
-    WindowPosition, WindowResizeConstraints, WindowResolution,
-};
+use bevy::window::{MonitorSelection, PrimaryWindow, Window};
+use kit_bevy_shell::window::WindowSpec;
 use kit_io::MountedDir;
 use psiv_data::mods::MigrationScan;
 use psiv_data::{
@@ -731,44 +729,17 @@ pub(crate) fn primary_window_from_settings(
     scale_override: Option<u8>,
 ) -> Window {
     let effective_scale = scale_override.unwrap_or(graphics.window_scale);
-    let (win_w, win_h) = window_pixel_size(effective_scale);
-    let monitor = graphics
+    let mut spec = WindowSpec::new(title, window_pixel_size(effective_scale));
+    spec.fullscreen = graphics.window_mode == WindowMode::BorderlessFullscreen;
+    spec.vsync = graphics.frame_pacing == psiv_data::FramePacing::Vsync;
+    spec.monitor = graphics
         .monitor_index
         .map_or(MonitorSelection::Current, |idx| {
             MonitorSelection::Index(usize::from(idx))
         });
-    let mode = match graphics.window_mode {
-        WindowMode::Windowed => BevyWindowMode::Windowed,
-        WindowMode::BorderlessFullscreen => BevyWindowMode::BorderlessFullscreen(monitor),
-    };
-    let position = if graphics.window_mode == WindowMode::Windowed {
-        graphics
-            .monitor_index
-            .map_or(WindowPosition::Automatic, |idx| {
-                WindowPosition::Centered(MonitorSelection::Index(usize::from(idx)))
-            })
-    } else {
-        WindowPosition::Automatic
-    };
-    let present_mode = match graphics.frame_pacing {
-        psiv_data::FramePacing::Vsync => PresentMode::AutoVsync,
-        psiv_data::FramePacing::Uncapped => PresentMode::AutoNoVsync,
-    };
-
-    Window {
-        title,
-        mode,
-        position,
-        resolution: WindowResolution::new(win_w, win_h),
-        present_mode,
-        resizable: true,
-        resize_constraints: WindowResizeConstraints {
-            min_width: WIDTH as f32,
-            min_height: HEIGHT as f32,
-            ..default()
-        },
-        ..default()
-    }
+    spec.center_on_monitor = graphics.monitor_index.is_some();
+    spec.min_size = Some((WIDTH as u32, HEIGHT as u32));
+    spec.to_bevy_window()
 }
 
 /// Fixed-tick stepping policy derived from [`GameplaySettings`] and optional

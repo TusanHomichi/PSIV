@@ -485,8 +485,11 @@ impl SaveStore {
     /// Writes retail's `Game_Cleared_Flag` into the common header of every
     /// slot file that exists, when `Cutscene_Ending` latches it: retail's own
     /// SRAM write at `ps4.asm:159099`, without waiting for a SAVE. A
-    /// directory with no slot files writes nothing.
+    /// directory with no slot files writes nothing. If one slot cannot be
+    /// updated (for example a read-only or symlinked file), remaining writable
+    /// slots are still marked before returning the first error.
     pub(crate) fn mark_game_cleared(&self) -> Result<(), RuntimeSaveError> {
+        let mut first_error: Option<RuntimeSaveError> = None;
         for slot in 0..psiv_core::RETAIL_SLOT_COUNT {
             let path = Runtime::slot_path(&self.directory, slot)?;
             let Ok(bytes) = std::fs::read(&path) else {
@@ -495,11 +498,17 @@ impl SaveStore {
             let Ok(encoded) = RetailSlot::from_bytes(&bytes, slot) else {
                 continue;
             };
-            if !encoded.game_cleared() {
-                write_save_atomic(&path, encoded.mark_game_cleared().as_bytes())?;
+            if !encoded.game_cleared()
+                && let Err(err) = write_save_atomic(&path, encoded.mark_game_cleared().as_bytes())
+                && first_error.is_none()
+            {
+                first_error = Some(err.into());
             }
         }
-        Ok(())
+        match first_error {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
     }
 }
 
@@ -781,180 +790,9 @@ fn saved_cell(location: RetailLocation) -> Result<Cell, RuntimeSaveError> {
 /// and atomically renames over `path`, so a crash or power loss mid-save
 /// never truncates or corrupts an existing slot file.
 fn write_save_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    loop {
-        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp = path.with_extension(format!("sram.tmp.{}.{seq}", std::process::id()));
-        match write_save_via(path, &tmp, bytes) {
-            // A previous process may have left its staging file behind.
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && tmp.exists() => {
-                continue;
-            }
-            result => return result,
-        }
-    }
-}
-
-fn write_save_via(path: &Path, tmp: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-
-    // Only clean up a file we created. A pre-existing name may even be a
-    // link to an unrelated slot in a different directory.
-    let mut file = std::fs::File::create_new(tmp)?;
-    let write_result = file.write_all(bytes).and_then(|()| file.sync_all());
-    drop(file);
-    if let Err(error) = write_result {
-        let _ = std::fs::remove_file(tmp);
-        return Err(error);
-    }
-    if let Err(error) = std::fs::rename(tmp, path) {
-        let _ = std::fs::remove_file(tmp);
-        return Err(error);
-    }
-    Ok(())
+    kit_io::replace_atomic(path, bytes)
 }
 
 #[cfg(test)]
-mod atomic_write_tests {
-    use super::write_save_atomic;
-
-    #[test]
-    fn preexisting_temp_link_cannot_truncate_another_save() {
-        let dir = psiv_testkit::scratch_dir("atomic-save-link");
-        let slot = dir.join("slot_1.sram");
-        let other = dir.join("slot_2.sram");
-        let tmp = dir.join("slot_1.sram.tmp");
-        std::fs::write(&slot, b"existing save").unwrap();
-        std::fs::write(&other, b"another save").unwrap();
-        std::fs::hard_link(&other, &tmp).unwrap();
-
-        let result = super::write_save_via(&slot, &tmp, b"new save");
-        assert_eq!(std::fs::read(&other).unwrap(), b"another save");
-        assert_eq!(std::fs::read(&slot).unwrap(), b"existing save");
-        assert_eq!(std::fs::read(&tmp).unwrap(), b"another save");
-        assert_eq!(
-            result.unwrap_err().kind(),
-            std::io::ErrorKind::AlreadyExists
-        );
-    }
-
-    #[test]
-    fn atomic_save_overwrites_cleanly_without_leaving_temp_files() {
-        let dir = psiv_testkit::scratch_dir("atomic-save");
-        let slot = dir.join("slot_1.sram");
-
-        write_save_atomic(&slot, b"first-save").unwrap();
-        assert_eq!(std::fs::read(&slot).unwrap(), b"first-save");
-
-        write_save_atomic(&slot, b"second-save").unwrap();
-        assert_eq!(std::fs::read(&slot).unwrap(), b"second-save");
-
-        let entries: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        assert_eq!(entries, vec![std::ffi::OsString::from("slot_1.sram")]);
-    }
-
-    #[test]
-    fn slots_of_probes_valid_and_invalid_slots_without_building_runtimes() {
-        let pack_dir = psiv_testkit::runtime_pack_dir();
-        if !pack_dir.join("manifest.json").is_file() {
-            return;
-        }
-        let data = std::sync::Arc::new(psiv_data::GameData::load(&pack_dir).unwrap());
-        let piata = data.map(psiv_data::MapId(0x010)).unwrap();
-        let dir = psiv_testkit::scratch_dir("slots-of-probe");
-        let store = super::SaveStore::new(&dir);
-
-        assert_eq!(store.slots_of(&data), [false, false, false]);
-
-        let mut base_save = psiv_core::RetailSave {
-            snapshot: psiv_core::GameState::new().snapshot(),
-            location: psiv_core::RetailLocation {
-                world_index: 0,
-                map_index_2: 0x010,
-                map_index: 0x010,
-                char_x: 16,
-                char_y: 16,
-            },
-        };
-        // Slot 0: valid save.
-        let valid = psiv_core::RetailSlot::encode(&base_save, 0).unwrap();
-        write_save_atomic(&dir.join("slot_1.sram"), valid.as_bytes()).unwrap();
-        assert_eq!(store.slots_of(&data), [true, false, false]);
-
-        // Slot 1: unknown map id -> rejected.
-        base_save.location.map_index = 0xFFFF;
-        let bad_map = psiv_core::RetailSlot::encode(&base_save, 1).unwrap();
-        write_save_atomic(&dir.join("slot_2.sram"), bad_map.as_bytes()).unwrap();
-
-        // Slot 2: out-of-bounds cell -> rejected.
-        base_save.location.map_index = 0x010;
-        base_save.location.char_x = (piata.dimensions.width_cells as u16) * 16;
-        let oob = psiv_core::RetailSlot::encode(&base_save, 2).unwrap();
-        write_save_atomic(&dir.join("slot_3.sram"), oob.as_bytes()).unwrap();
-        assert_eq!(store.slots_of(&data), [true, false, false]);
-
-        // Slot 2: unaligned pixel -> rejected.
-        base_save.location.char_x = 17;
-        let unaligned = psiv_core::RetailSlot::encode(&base_save, 2).unwrap();
-        write_save_atomic(&dir.join("slot_3.sram"), unaligned.as_bytes()).unwrap();
-        assert_eq!(store.slots_of(&data), [true, false, false]);
-
-        // Slot 2: invalid vehicle_index -> rejected.
-        base_save.location.char_x = 16;
-        base_save.snapshot.vehicle_index = psiv_core::VEHICLE_INDEX_MAX + 1;
-        let bad_vehicle = psiv_core::RetailSlot::encode(&base_save, 2).unwrap();
-        write_save_atomic(&dir.join("slot_3.sram"), bad_vehicle.as_bytes()).unwrap();
-        assert_eq!(store.slots_of(&data), [true, false, false]);
-
-        // Slot 2: valid vehicle_index -> accepted.
-        base_save.snapshot.vehicle_index = 0;
-        let ok_slot2 = psiv_core::RetailSlot::encode(&base_save, 2).unwrap();
-        write_save_atomic(&dir.join("slot_3.sram"), ok_slot2.as_bytes()).unwrap();
-        assert_eq!(store.slots_of(&data), [true, false, true]);
-    }
-
-    #[test]
-    fn save_slot_summaries_decode_existing_sram_and_expose_on_title_session() {
-        let sandbox = psiv_testkit::sandbox_pack();
-        let data = psiv_data::GameData::load(&sandbox).expect("sandbox pack loads");
-        let dir = psiv_testkit::scratch_dir("slot-summaries-sandbox");
-        let store = super::SaveStore::new(&dir);
-
-        let mut session = crate::Session::start(data.clone())
-            .with_saves(store.clone())
-            .field()
-            .expect("field boot");
-        session.set_text_speed(psiv_data::TextSpeed::Fast);
-        assert_eq!(session.text_speed(), psiv_data::TextSpeed::Fast);
-
-        // Save slot 0 via existing retail writer; zero format changes.
-        session.save_slot(0).expect("save slot 0");
-        let raw_bytes = std::fs::read(dir.join("slot_1.sram")).unwrap();
-        assert_eq!(raw_bytes.len(), psiv_core::RETAIL_SLOT_FILE_BYTES);
-
-        let summaries = store.slot_summaries(&data);
-        let first = summaries[0].as_ref().expect("slot 0 summary");
-        assert!(first.occupied);
-        assert_eq!(first.map_id, session.runtime().map_id().0);
-        assert!(!first.map_symbol.is_empty());
-        assert_eq!(first.meseta, session.runtime().game().money());
-        assert!(first.modified_secs.is_some());
-        assert!(summaries[1].is_none());
-        assert!(summaries[2].is_none());
-
-        // Power on into title: title_slot_summaries exposes cached summaries cleanly.
-        let title_session = crate::Session::start(data)
-            .with_saves(store)
-            .power_on()
-            .expect("power on");
-        let title_summaries = title_session.title_slot_summaries();
-        assert_eq!(title_summaries[0].as_ref(), Some(first));
-        assert!(title_summaries[1].is_none());
-        assert!(title_summaries[2].is_none());
-    }
-}
+#[path = "save/atomic_write_tests.rs"]
+mod atomic_write_tests;

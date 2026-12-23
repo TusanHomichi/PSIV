@@ -21,31 +21,7 @@ const PACK_ENV: &str = "PSIV_RUNTIME_PACK";
 /// Per-user application directory name.
 pub const APP_USER_DIR_NAME: &str = "PSIV";
 
-/// Target desktop OS family governing default per-user data directories.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HostOs {
-    Linux,
-    MacOs,
-    Windows,
-}
-
-impl HostOs {
-    /// Returns the compiled host OS family.
-    #[must_use]
-    pub const fn current() -> Self {
-        if cfg!(target_os = "macos") {
-            Self::MacOs
-        } else if cfg!(windows) {
-            Self::Windows
-        } else {
-            Self::Linux
-        }
-    }
-}
-
-fn non_empty_path(raw: Option<&OsStr>) -> Option<PathBuf> {
-    raw.filter(|value| !value.is_empty()).map(PathBuf::from)
-}
+pub use kit_io::paths::HostOs;
 
 /// Resolves the platform's per-user PSIV data directory:
 /// - Linux: `$XDG_DATA_HOME/PSIV`, else `$HOME/.local/share/PSIV`
@@ -61,35 +37,23 @@ pub fn resolve_os_user_data_dir(
     userprofile: Option<&OsStr>,
     fallback_root: Option<&Path>,
 ) -> Option<PathBuf> {
-    let resolved = match os {
-        HostOs::Linux => non_empty_path(xdg_data_home)
-            .or_else(|| non_empty_path(home).map(|h| h.join(".local/share"))),
-        HostOs::MacOs => {
-            non_empty_path(home).map(|h| h.join("Library").join("Application Support"))
-        }
-        HostOs::Windows => non_empty_path(appdata)
-            .or_else(|| non_empty_path(userprofile).map(|u| u.join("AppData").join("Roaming"))),
-    };
-    resolved
-        .or_else(|| fallback_root.map(Path::to_path_buf))
-        .map(|base| base.join(APP_USER_DIR_NAME))
+    kit_io::paths::user_data_dir(
+        APP_USER_DIR_NAME,
+        os,
+        &kit_io::paths::EnvDirs {
+            xdg_data_home: xdg_data_home.map(OsStr::to_os_string),
+            home: home.map(OsStr::to_os_string),
+            appdata: appdata.map(OsStr::to_os_string),
+            userprofile: userprofile.map(OsStr::to_os_string),
+        },
+        fallback_root,
+    )
 }
 
 /// Resolves the active host's OS per-user PSIV data directory from process env vars.
 #[must_use]
 pub fn current_os_user_data_dir(fallback_root: Option<&Path>) -> Option<PathBuf> {
-    let xdg = std::env::var_os("XDG_DATA_HOME");
-    let home = std::env::var_os("HOME");
-    let appdata = std::env::var_os("APPDATA");
-    let userprofile = std::env::var_os("USERPROFILE");
-    resolve_os_user_data_dir(
-        HostOs::current(),
-        xdg.as_deref(),
-        home.as_deref(),
-        appdata.as_deref(),
-        userprofile.as_deref(),
-        fallback_root,
-    )
+    kit_io::paths::current_user_data_dir(APP_USER_DIR_NAME, fallback_root)
 }
 
 /// The environment variable that opts into a portable data root for
@@ -132,14 +96,7 @@ pub fn resolve_portable_data_root(
     data_dir_env: Option<&OsStr>,
     executable: Option<&Path>,
 ) -> Option<PathBuf> {
-    if let Some(dir) = data_dir_env.filter(|value| !value.is_empty()) {
-        return Some(PathBuf::from(dir));
-    }
-    let exe_dir = executable?.parent()?;
-    exe_dir
-        .join(PORTABLE_SENTINEL)
-        .is_file()
-        .then(|| exe_dir.to_path_buf())
+    kit_io::paths::portable_root(data_dir_env, executable, PORTABLE_SENTINEL)
 }
 
 impl Install {

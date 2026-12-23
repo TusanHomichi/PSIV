@@ -113,54 +113,60 @@ pub fn patch_schema_files() -> BTreeMap<String, Value> {
         .collect()
 }
 
-/// Every published schema by its path under the schema root, as the
-/// pretty JSON text written there.
-#[must_use]
-pub fn generate_mod_schemas() -> BTreeMap<String, String> {
-    let mut out: BTreeMap<String, Value> = patch_schema_files();
-    out.insert(
-        MOD_SCHEMA_FILE.to_owned(),
+/// Builds the [`kit_pack::schema::SchemaSet`] of every published PSIV schema.
+fn mod_schema_set() -> kit_pack::schema::SchemaSet {
+    let mut set = kit_pack::schema::SchemaSet::new();
+    for (rel, schema) in patch_schema_files() {
+        set.insert(rel, schema);
+    }
+    set.insert(
+        MOD_SCHEMA_FILE,
         titled(
             manifest_schema::<PsivExt>(),
             "PSIV mod.json",
             "A pack's descriptor: id, version, kind, relations, and PSIV's `game.psiv` block.",
         ),
     );
-    out.insert(
-        SETTINGS_SCHEMA_FILE.to_owned(),
+    set.insert(
+        SETTINGS_SCHEMA_FILE,
         titled(
             kit_settings::settings_schema::<PlayerSettings>(),
             "PSIV settings.json",
             "The player's settings: the mod list and PSIV's own options under `game`.",
         ),
     );
-    out.insert(
-        MOD_PROFILE_SCHEMA_FILE.to_owned(),
+    set.insert(
+        MOD_PROFILE_SCHEMA_FILE,
         titled(
             type_schema::<ModProfile>(),
             "PSIV mod_profile.json",
             "`saves/mods/<profile>/mod_profile.json`: the packs a modded save folder was written with.",
         ),
     );
-    out.insert(
-        MOD_STATE_SCHEMA_FILE.to_owned(),
+    set.insert(
+        MOD_STATE_SCHEMA_FILE,
         titled(
             type_schema::<ModSaveStateFile>(),
             "PSIV slot_N.mod_state.json",
             "`saves/mods/<profile>/slot_N.mod_state.json`: per-slot mod-namespaced flags and counters kept beside retail `.sram`.",
         ),
     );
-    out.insert(
-        SCENE_SCHEMA_FILE.to_owned(),
+    set.insert(
+        SCENE_SCHEMA_FILE,
         titled(
             type_schema::<crate::DataSceneProgram>(),
             "PSIV scene program",
             "`scenes/*.json` in an overlay: one scene program.",
         ),
     );
-    out.into_iter()
-        .map(|(rel, schema)| (rel, format_schema(&schema)))
-        .collect()
+    set
+}
+
+/// Every published schema by its path under the schema root, as the
+/// pretty JSON text written there.
+#[must_use]
+pub fn generate_mod_schemas() -> BTreeMap<String, String> {
+    mod_schema_set().render()
 }
 
 fn type_schema<T: JsonSchema>() -> Value {
@@ -179,13 +185,11 @@ fn titled(mut schema: Value, title: &str, description: &str) -> Value {
     schema
 }
 
-fn format_schema(value: &Value) -> String {
-    let mut text = serde_json::to_string_pretty(value).unwrap_or_default();
-    text.push('\n');
-    text
-}
-
-/// Every `*.schema.json` under `dir`, by its path there.
+/// Every non-hidden `*.schema.json` under `dir`, by its path there.
+///
+/// Uses [`kit_pack::DirectorySource::list`], which refuses symlinks and skips
+/// dot-prefixed entries so unrelated hidden directories (such as `.backup/`)
+/// are never pruned or flagged as stale schemas.
 fn existing(dir: &Path) -> Result<BTreeSet<String>, ModError> {
     let files = kit_pack::DirectorySource::new(dir)
         .list()
@@ -197,8 +201,12 @@ fn existing(dir: &Path) -> Result<BTreeSet<String>, ModError> {
         .collect())
 }
 
-/// Writes every schema under `out_dir` and removes the `*.schema.json`
+/// Writes every schema under `out_dir` and removes non-hidden `*.schema.json`
 /// files no schema owns any more.
+///
+/// Writes all current schemas before pruning stale files so a write failure
+/// never deletes previously committed schemas, and leaves hidden directories
+/// untouched.
 ///
 /// # Errors
 ///
@@ -207,9 +215,7 @@ pub fn write_mod_schemas(out_dir: &Path) -> Result<Vec<String>, ModError> {
     let schemas = generate_mod_schemas();
     let fail = |rel: &str, e: std::io::Error| ModError::new("schema", rel, e.to_string());
     fs::create_dir_all(out_dir).map_err(|e| fail(&out_dir.display().to_string(), e))?;
-    for stale in existing(out_dir)?.difference(&schemas.keys().cloned().collect()) {
-        fs::remove_file(out_dir.join(stale)).map_err(|e| fail(stale, e))?;
-    }
+    let prior = existing(out_dir)?;
     for (rel, body) in &schemas {
         let target = out_dir.join(rel);
         if let Some(parent) = target.parent() {
@@ -217,10 +223,14 @@ pub fn write_mod_schemas(out_dir: &Path) -> Result<Vec<String>, ModError> {
         }
         fs::write(&target, body).map_err(|e| fail(rel, e))?;
     }
+    let expected: BTreeSet<String> = schemas.keys().cloned().collect();
+    for stale in prior.difference(&expected) {
+        fs::remove_file(out_dir.join(stale)).map_err(|e| fail(stale, e))?;
+    }
     Ok(schemas.into_keys().collect())
 }
 
-/// Checks that `dir` holds exactly the generated schemas.
+/// Checks that `dir` holds exactly the generated non-hidden schemas.
 ///
 /// # Errors
 ///
@@ -244,5 +254,32 @@ pub fn check_mod_schemas(dir: &Path) -> Result<(), Vec<String>> {
         Ok(())
     } else {
         Err(problems)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_and_check_prune_visible_stale_schemas_but_leave_hidden_dirs_untouched() {
+        let dir = psiv_testkit::scratch_dir("schema-gen-hidden");
+        let hidden = dir.join(".backup");
+        fs::create_dir_all(&hidden).unwrap();
+        let hidden_file = hidden.join("custom.schema.json");
+        fs::write(&hidden_file, b"{\"keep\":true}\n").unwrap();
+
+        let patches_dir = dir.join("patches");
+        fs::create_dir_all(&patches_dir).unwrap();
+        let stale_file = patches_dir.join("stale.schema.json");
+        fs::write(&stale_file, b"{}\n").unwrap();
+
+        write_mod_schemas(&dir).unwrap();
+        assert!(!stale_file.exists(), "visible stale schema must be pruned");
+        assert!(
+            hidden_file.is_file(),
+            "hidden directory schema must not be deleted"
+        );
+        assert_eq!(check_mod_schemas(&dir), Ok(()));
     }
 }

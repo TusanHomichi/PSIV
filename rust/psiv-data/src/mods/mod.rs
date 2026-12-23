@@ -39,7 +39,7 @@ pub use catalog::{
 };
 pub use diff::{DiffOptions, DiffSummary, ShareabilityNotice, audit_mod_shareability, diff_packs};
 pub use ext::{PsivExt, PsivManifest, legacy_manifest_hint, parse_manifest, root_manifest};
-pub use kit_pack::{GameExt, PackKind};
+pub use kit_pack::{GameExt, PackId, PackKind};
 pub use mod_state::{
     MOD_SAVE_STATE_SCHEMA_VERSION, MOD_STATE_SCHEMA_FILE, ModSaveStateFile, ModStateFileError,
     parse_mod_state_str, read_slot_mod_state, remove_slot_mod_state, slot_mod_state_path,

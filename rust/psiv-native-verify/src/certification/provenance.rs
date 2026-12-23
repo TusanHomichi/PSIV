@@ -3,11 +3,10 @@
 //!
 //! The verifier commands share this receipt layout and path formatting.
 
-use std::fs::{self, File};
-use std::io::{ErrorKind, Write};
+use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -272,8 +271,6 @@ impl CertifyReceipt {
     }
 }
 
-static ATOMIC_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
 /// Atomically publish `<dir>/<filename>` via a private temporary file and
 /// rename, refusing a symbolic link or non-regular destination.
 pub(crate) fn write_json_atomic(
@@ -306,24 +303,8 @@ pub(crate) fn write_json_in_existing_dir(
             return Err(format!("cannot inspect {}: {error}", target.display()));
         }
     }
-    let pid = std::process::id();
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let seq = ATOMIC_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let temp = dir.join(format!(".{filename}-{pid}-{nonce}-{seq}.tmp"));
-    let write_result = (|| -> std::io::Result<()> {
-        let mut file = File::create_new(&temp)?;
-        file.write_all(payload.as_bytes())?;
-        file.flush()?;
-        drop(file);
-        fs::rename(&temp, &target)?;
-        Ok(())
-    })();
-    if let Err(error) = write_result {
-        let _ = fs::remove_file(&temp);
-        return Err(format!("cannot write {}: {error}", target.display()));
-    }
+    kit_io::replace_atomic(&target, payload.as_bytes())
+        .map_err(|error| format!("cannot write {}: {error}", target.display()))?;
     Ok(target)
 }
 

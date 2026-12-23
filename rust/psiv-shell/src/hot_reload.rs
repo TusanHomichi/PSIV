@@ -3,22 +3,20 @@
 
 use std::ffi::OsStr;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-pub use kit_watch_notify::WatchFilter;
-use kit_watch_notify::{DebouncedDirWatcher, Event, is_relevant_event};
+pub use kit_watch_notify::{
+    DEFAULT_DEBOUNCE_WINDOW as DEBOUNCE_WINDOW, HotReloadAction, WatchFilter,
+};
+use kit_watch_notify::{Event, HotReloadController, is_relevant_event};
 
 use crate::install::ModSourceMode;
-use crate::shell_hud::take_trigger_down;
 
 /// CLI flag enabling event-driven dev hot-reload.
 pub const DEV_FLAG: &str = "--dev";
 
 /// Environment variable (`PSIV_DEV=1`) enabling event-driven dev hot-reload.
 pub const DEV_ENV: &str = "PSIV_DEV";
-
-/// Short coalescing window for rapid editor write bursts (temp-write + rename).
-pub const DEBOUNCE_WINDOW: Duration = Duration::from_millis(120);
 
 /// Pure activation gate for `--dev` hot-reload.
 ///
@@ -64,14 +62,6 @@ pub fn is_relevant_mod_event(roots: &[PathBuf], event: &Event) -> bool {
     is_relevant_event(roots, &MOD_WATCH_FILTER, event)
 }
 
-/// Action yielded by [`DevHotReload::poll_step`] on one frame/physics tick.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HotReloadAction {
-    None,
-    Reload { reason: &'static str },
-    ToggleAutoReload { enabled: bool },
-}
-
 /// Formats the success detail shown in logs and the `"Hot Reloaded"` toast.
 #[must_use]
 pub fn format_reload_success_detail(
@@ -97,13 +87,7 @@ pub fn format_auto_reload_toast_detail(enabled: bool) -> String {
 
 /// Event-driven `--dev` hot-reload state shared by desktop hosts.
 pub struct DevHotReload {
-    enabled: bool,
-    auto_reload: bool,
-    reload_count: u64,
-    watcher: DebouncedDirWatcher,
-    f5_key_down: bool,
-    f6_key_down: bool,
-    pending_errors: Vec<String>,
+    controller: HotReloadController,
 }
 
 impl Default for DevHotReload {
@@ -116,50 +100,47 @@ impl DevHotReload {
     #[must_use]
     pub fn new(enabled: bool) -> Self {
         Self {
-            enabled,
-            auto_reload: enabled,
-            reload_count: 0,
-            watcher: DebouncedDirWatcher::new(DEBOUNCE_WINDOW),
-            f5_key_down: false,
-            f6_key_down: false,
-            pending_errors: Vec::new(),
+            controller: HotReloadController::new(enabled, DEBOUNCE_WINDOW),
         }
     }
 
     #[must_use]
     pub const fn is_enabled(&self) -> bool {
-        self.enabled
+        self.controller.is_enabled()
     }
 
     #[must_use]
     pub const fn is_auto_reload(&self) -> bool {
-        self.auto_reload
+        self.controller.is_auto_reload()
     }
 
     #[must_use]
     pub const fn reload_count(&self) -> u64 {
-        self.reload_count
+        self.controller.reload_count()
     }
 
     /// Increments and returns the committed reload count after a successful swap.
     pub fn record_reload_success(&mut self) -> u64 {
-        self.reload_count = self.reload_count.saturating_add(1);
-        self.reload_count
+        self.controller.record_reload_success()
     }
 
     #[must_use]
     pub const fn has_pending_change(&self) -> bool {
-        self.watcher.has_pending_change()
+        self.controller.has_pending_change()
     }
 
     #[must_use]
     pub fn watched_roots(&self) -> &[PathBuf] {
-        self.watcher.watched_roots()
+        self.controller.watched_roots()
     }
 
     /// Drains any non-fatal watcher errors recorded during [`Self::drain_watcher_events`].
     pub fn take_watch_errors(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.pending_errors)
+        self.controller
+            .take_errors()
+            .into_iter()
+            .map(|err| format!("hot reload {err}"))
+            .collect()
     }
 
     /// Reconciles the OS filesystem watcher with `roots`.
@@ -168,30 +149,19 @@ impl DevHotReload {
     ///
     /// Returns an error if creating the watcher fails or any root fails to register.
     pub fn sync_watch_roots(&mut self, roots: &[PathBuf]) -> Result<(), String> {
-        if !self.enabled {
-            return Ok(());
-        }
-        self.watcher
+        self.controller
             .sync_roots(roots)
             .map_err(|errors| format!("watch error(s): {}", errors.join("; ")))
     }
 
     /// Records a relevant filesystem event at `now` for debounce coalescing.
     pub fn record_relevant_change(&mut self, now: Instant) {
-        if self.enabled && self.auto_reload {
-            self.watcher.note_change(now);
-        }
+        self.controller.record_relevant_change(now);
     }
 
     /// Non-blockingly drains queued OS watcher events at `now`.
     pub fn drain_watcher_events(&mut self, now: Instant) {
-        let poll = self.watcher.poll(now, &MOD_WATCH_FILTER);
-        for err in poll.errors {
-            self.pending_errors.push(format!("hot reload {err}"));
-        }
-        if !self.auto_reload {
-            self.watcher.acknowledge();
-        }
+        self.controller.drain_events(now, &MOD_WATCH_FILTER);
     }
 
     /// Advances hotkey edge detection, non-blocking event draining, and burst
@@ -203,39 +173,8 @@ impl DevHotReload {
         f5_down: bool,
         f6_down: bool,
     ) -> HotReloadAction {
-        if !self.enabled {
-            return HotReloadAction::None;
-        }
-        let poll = self.watcher.poll(now, &MOD_WATCH_FILTER);
-        for err in poll.errors {
-            self.pending_errors.push(format!("hot reload {err}"));
-        }
-        if !self.auto_reload {
-            self.watcher.acknowledge();
-        }
-
-        let allow_hotkeys = !overlay_blocking;
-        let f5_edge = take_trigger_down(allow_hotkeys && f5_down, &mut self.f5_key_down);
-        let f6_edge = take_trigger_down(allow_hotkeys && f6_down, &mut self.f6_key_down);
-
-        if f6_edge {
-            self.auto_reload = !self.auto_reload;
-            self.watcher.acknowledge();
-            return HotReloadAction::ToggleAutoReload {
-                enabled: self.auto_reload,
-            };
-        }
-        if f5_edge {
-            self.watcher.acknowledge();
-            return HotReloadAction::Reload { reason: "F5" };
-        }
-        if !overlay_blocking && self.auto_reload && poll.ready {
-            self.watcher.acknowledge();
-            return HotReloadAction::Reload {
-                reason: "Auto-reload",
-            };
-        }
-        HotReloadAction::None
+        self.controller
+            .poll_step(now, overlay_blocking, f5_down, f6_down, &MOD_WATCH_FILTER)
     }
 }
 
@@ -245,6 +184,7 @@ mod tests {
     use kit_watch_notify::EventKind;
     use notify::event::{AccessKind, CreateKind, DataChange, MetadataKind, ModifyKind};
     use std::path::Path;
+    use std::time::Duration;
 
     #[test]
     fn dev_mode_activation_gates_on_flag_env_and_verification_neutrality() {
@@ -474,10 +414,16 @@ mod tests {
             HotReloadAction::None
         );
 
-        // Overlay blocking suppresses F5/F6 hotkeys cleanly.
+        // Overlay blocking suppresses F5/F6 hotkeys cleanly, and holding F6 across
+        // overlay close does not synthesize a toggle edge.
         assert_eq!(dev.poll_step(t1, true, true, true), HotReloadAction::None);
+        assert_eq!(dev.poll_step(t1, false, false, true), HotReloadAction::None);
+        assert_eq!(
+            dev.poll_step(t1, false, false, false),
+            HotReloadAction::None
+        );
 
-        // F6 toggles auto-reload back ON once overlay closes.
+        // Fresh F6 press toggles auto-reload back ON once overlay closes.
         assert_eq!(
             dev.poll_step(t1, false, false, true),
             HotReloadAction::ToggleAutoReload { enabled: true }
