@@ -777,25 +777,17 @@ pub fn run(
     if let Some(sig) = stopped_signal() {
         return Err(format!("stopped by signal {sig}"));
     }
-    // Publish a complete file without following or replacing an existing verdict,
-    // re-checking stop signals after staging and syncing so an interrupted run
-    // aborts before linking the verdict into place.
-    let mut stopped_before_link = None;
-    let published = kit_io::publish_new_with(&receipt_abs, |file| {
-        file.write_all(serialized.as_bytes())?;
-        file.sync_all()?;
-        if let Some(sig) = stopped_signal() {
-            stopped_before_link = Some(sig);
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                format!("stopped by signal {sig}"),
-            ));
-        }
-        Ok(())
-    });
-    if let Some(sig) = stopped_before_link {
+    // Stage and sync the complete file via `kit_io::stage_file`, then check for
+    // stop signals immediately before the single no-replace hard link so an
+    // interrupted run never publishes a verdict.
+    let staged = kit_io::stage_file(&receipt_abs, serialized.as_bytes())
+        .map_err(|error| format!("cannot stage {}: {error}", receipt_abs.display()))?;
+    if let Some(sig) = stopped_signal() {
+        let _ = fs::remove_file(&staged);
         return Err(format!("stopped by signal {sig}"));
     }
+    let published = fs::hard_link(&staged, &receipt_abs);
+    let _ = fs::remove_file(&staged);
     published.map_err(|error| format!("cannot publish {}: {error}", receipt_abs.display()))?;
 
     let verdict = if failures.is_empty() {
