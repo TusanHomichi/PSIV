@@ -416,6 +416,35 @@ impl FieldState {
         Ok(())
     }
 
+    /// Rebinds a retained leader onto `map` after an object-retaining field
+    /// reload (`GameMode_LoadFieldMap`'s redirects, `ps4.asm:107526`),
+    /// preserving placement, facing, in-progress step, and input latch while
+    /// reconciling the cell and standing map-change state against `map`.
+    ///
+    /// # Errors
+    ///
+    /// [`MapError::PartyOutOfBounds`] when the leader's cell is outside `map`.
+    pub fn rebind_map(&mut self, map: &FieldMap) -> Result<(), MapError> {
+        let Some(cell) = map.normalize(self.cell) else {
+            return Err(MapError::PartyOutOfBounds {
+                map: map.id(),
+                cell: self.cell,
+                width: map.width(),
+                height: map.height(),
+            });
+        };
+        self.map = map.id();
+        self.cell = cell;
+        if let Some(step) = self.step.as_mut() {
+            match map.normalize(step.to) {
+                Some(to) => step.to = to,
+                None => self.step = None,
+            }
+        }
+        self.on_map_change = is_map_change(map, cell);
+        Ok(())
+    }
+
     pub(crate) fn resume_scripted(
         &mut self,
         map: &FieldMap,

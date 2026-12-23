@@ -331,6 +331,14 @@ impl BattleMode {
             self.advance(previous, pad);
         }
         let _ = self.run_uncommanded_round(runtime);
+        self.finish_frame(runtime, true)
+    }
+
+    pub(super) fn finish_frame(
+        &mut self,
+        runtime: &mut Runtime,
+        advance_enemy_overlays: bool,
+    ) -> BattleFrame {
         self.service_finish(runtime);
         self.refresh_panes();
         let close_ready = matches!(self.finish, Some(BattleFinish::ReadyToClose));
@@ -339,7 +347,7 @@ impl BattleMode {
         }
         BattleFrame {
             view: Some(self.view(runtime, close_ready)),
-            advance_enemy_overlays: true,
+            advance_enemy_overlays,
             started: self.start.take(),
             fault: self.fault.take(),
         }

@@ -142,18 +142,7 @@ impl super::BattleMode {
             self.message.clear();
             self.message_kind = super::MessageKind::None;
             self.run_round(runtime, &RoundOrders::attack_all());
-            self.service_finish(runtime);
-            self.refresh_panes();
-            let close_ready = matches!(self.finish, Some(super::BattleFinish::ReadyToClose));
-            if close_ready {
-                self.finish = Some(super::BattleFinish::ClosingWhenIdle);
-            }
-            return Some(super::BattleFrame {
-                view: Some(self.view(runtime, close_ready)),
-                advance_enemy_overlays,
-                started: self.start.take(),
-                fault: self.fault.take(),
-            });
+            return Some(self.finish_frame(runtime, advance_enemy_overlays));
         }
         if opening.done(super::menu::top_width(runtime.vehicle_active())) {
             self.opening = None;

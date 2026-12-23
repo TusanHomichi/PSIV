@@ -22,17 +22,24 @@ impl PreparedBattle {
     }
 
     /// `loc_B62A` (`ps4.asm:17436`), on its original frame, after setup.
+    /// When mounted (`Vehicle_Index != 0`), retail clears `Battle_Priority`
+    /// and branches past `loc_B62A` (`ps4.asm:10040-10044`, US `$6B0E..$6B1C`),
+    /// drawing zero rolls.
     pub fn roll(mut self, rolls: &mut impl Rolls) -> (Battle, Vec<BattleEvent>) {
-        let rolled = roll_priority(
-            self.battle.roster().highest_party_agility(),
-            self.ambush_chance,
-            self.boss,
-            rolls,
-        );
-        let priority = if self.battle.scripted_latch {
-            Priority::Ambush
+        let priority = if self.battle.vehicle {
+            Priority::Normal
         } else {
-            rolled
+            let rolled = roll_priority(
+                self.battle.roster().highest_party_agility(),
+                self.ambush_chance,
+                self.boss,
+                rolls,
+            );
+            if self.battle.scripted_latch {
+                Priority::Ambush
+            } else {
+                rolled
+            }
         };
         self.battle.pending_priority = priority;
         if priority == Priority::Ambush {

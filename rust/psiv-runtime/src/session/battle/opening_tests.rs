@@ -188,6 +188,12 @@ fn ambush_session() -> Option<Session> {
     let view = start.view.unwrap();
     assert_eq!(view.opening_name_width, Some(0));
     assert_eq!(view.opening_transient_width, None);
+    assert!(
+        view.message.is_empty(),
+        "ambush origin must not show a transient banner: {:?}",
+        view.message
+    );
+    assert_eq!(view.message_kind, MessageKind::None);
     assert_eq!(view.menu, None);
     assert!(!view.ready);
     assert_eq!(
@@ -225,13 +231,19 @@ fn measured_ambush_interval_pins_every_seed_hold_and_enemy_only_queue() {
             "enemy-name routine stays parked while status strip is visible: offset {offset}"
         );
         assert_eq!(view.opening_transient_width, None, "offset {offset}");
+        assert!(
+            view.message.is_empty(),
+            "ambush opening must never display a banner at offset {offset}: {:?}",
+            view.message
+        );
+        assert_eq!(view.message_kind, MessageKind::None, "offset {offset}");
         assert_eq!(view.menu, None, "offset {offset}");
         assert!(!view.ready, "offset {offset}");
         assert!(view.current.is_none(), "no beat plays before offset 11");
     }
     assert_eq!(counted, 9);
 
-    // Offset 11: 10th counted frame + enemy-only Battle_OrderTurns queue.
+    // Offset 11: 10th counted frame + enemy-only round submission.
     let queue_frame = session.frame(Pad::NEUTRAL).battle.unwrap();
     assert!(queue_frame.advance_enemy_overlays);
     assert_eq!(session.runtime().frames, 23959, "10 counted steps total");
@@ -257,6 +269,7 @@ fn measured_ambush_interval_pins_every_seed_hold_and_enemy_only_queue() {
 
     // Let the enemy-only round play out; ordinary options open afterward.
     let mut opened = false;
+    let mut saw_enemy_attack = false;
     for _ in 0..500 {
         let view = session.frame(Pad::NEUTRAL).battle.unwrap().view.unwrap();
         assert!(
@@ -264,12 +277,17 @@ fn measured_ambush_interval_pins_every_seed_hold_and_enemy_only_queue() {
             "party cannot attack in ambush round: {:?}",
             view.poses
         );
+        saw_enemy_attack |= view.poses.iter().any(|id| id.side() == Side::Enemy);
         if view.ready {
             assert!(matches!(view.menu, Some(MenuView::Top { cursor: 0, .. })));
             opened = true;
             break;
         }
     }
+    assert!(
+        saw_enemy_attack,
+        "at least one enemy attacked during ambush"
+    );
     assert!(opened, "ordinary options open after the ambush round");
 }
 
@@ -286,6 +304,12 @@ fn ambush_opening_ignores_all_inputs_until_enemy_round_submits() {
                 Pad::NEUTRAL
             };
             let view = session.frame(pad).battle.unwrap().view.unwrap();
+            assert!(view.message.is_empty(), "{button:?} at {offset}");
+            assert_eq!(
+                view.message_kind,
+                MessageKind::None,
+                "{button:?} at {offset}"
+            );
             assert_eq!(view.menu, None, "{button:?} at {offset}");
             assert!(!view.ready, "{button:?} at {offset}");
             assert!(view.current.is_none(), "{button:?} at {offset}");
@@ -308,50 +332,165 @@ fn ambush_opening_ignores_all_inputs_until_enemy_round_submits() {
 
 #[test]
 fn failed_run_does_not_reenter_ambush_opening() {
-    let Some(mut session) = ambush_session() else {
-        return;
-    };
-    // Complete ambush opening and its enemy-only round until options open.
-    for _ in 0..500 {
-        if session
-            .frame(Pad::NEUTRAL)
-            .battle
-            .unwrap()
-            .view
-            .unwrap()
-            .ready
-        {
-            break;
-        }
-    }
-    // Resolve a failed RUN directly via battle_round_timeline by seeding a
-    // failing escape roll on the core battle engine and ensuring no opening
-    // is re-installed.
     let mut saw_failed_run = false;
     for high in 0..256u32 {
-        let Some(mut rt) = super::player_tests::runtime() else {
+        let Some(mut session) = ambush_session() else {
             return;
         };
-        rt.rng = Lcg41::new(high << 16);
-        rt.start_battle(0x8A, rt.battle_party()).unwrap();
-        let timeline = rt.battle_round_timeline(&RoundOrders::Run).unwrap();
-        if timeline
-            .events
-            .iter()
-            .any(|e| matches!(e, BattleEvent::EscapeFailed))
-        {
-            let mut mode = BattleMode::begin(&rt, timeline, BattleStart::Encounter(0x8A));
-            assert!(
-                mode.opening.is_none(),
+        // Complete the ambush opening and its enemy-only round until options are whole.
+        for _ in 0..500 {
+            let view = session.frame(Pad::NEUTRAL).battle.unwrap().view.unwrap();
+            if view.ready && matches!(view.menu, Some(MenuView::Top { width: None, .. })) {
+                break;
+            }
+        }
+        // Choose RUN (cursor 2) on the same live battle session with a candidate
+        // seed (non-zero low word so `UpdateRNGSeed` does not reseed to `RESEED`).
+        session.core_mut().runtime.rng = Lcg41::new((high << 16) | 1);
+        for pad in [
+            Pad::new(Button::Down),
+            Pad::NEUTRAL,
+            Pad::new(Button::Down),
+            Pad::NEUTRAL,
+        ] {
+            let _ = session.frame(pad);
+        }
+        let pre_run = session.frame(Pad::NEUTRAL).battle.unwrap().view.unwrap();
+        assert_eq!(pre_run.cursor, 2, "cursor must be on RUN before accepting");
+        for pad in [Pad::new(Button::Speak), Pad::NEUTRAL] {
+            let _ = session.frame(pad);
+        }
+        let mut failed_this_seed = false;
+        let mut reopened = false;
+        for _ in 0..500 {
+            let Some(frame) = session.frame(Pad::NEUTRAL).battle else {
+                break;
+            };
+            let view = frame.view.unwrap();
+            assert_eq!(
+                view.opening_name_width, None,
                 "failed RUN must not re-enter Opening"
             );
-            assert_eq!(rt.battle_pending_priority(), Some(Priority::Normal));
-            let frame = mode.frame(&mut rt, Pad::NEUTRAL);
-            assert!(mode.opening.is_none());
-            assert!(frame.view.unwrap().opening_name_width.is_none());
+            assert_eq!(view.opening_transient_width, None);
+            if view.message == "Cannot escape!" {
+                failed_this_seed = true;
+            }
+            if failed_this_seed
+                && view.ready
+                && matches!(view.menu, Some(MenuView::Top { width: None, .. }))
+            {
+                reopened = true;
+                break;
+            }
+        }
+        if failed_this_seed {
+            assert!(
+                reopened,
+                "options must reopen after failed RUN's enemy turn"
+            );
+            assert_eq!(
+                session.runtime().battle_pending_priority(),
+                Some(Priority::Normal)
+            );
             saw_failed_run = true;
             break;
         }
     }
-    assert!(saw_failed_run, "found a seed producing EscapeFailed");
+    assert!(
+        saw_failed_run,
+        "found a seed producing EscapeFailed on the same ambush session"
+    );
+}
+
+#[test]
+fn fatal_ambush_plays_defeat_and_closes_cleanly() {
+    let Some(mut rt) = super::player_tests::runtime() else {
+        return;
+    };
+    // Seat a 1-HP solo Chaz so the two Zoran Bults' ambush round is lethal.
+    rt.game
+        .set_party([Some(psiv_core::CharId(0)), None, None, None, None]);
+    let chaz = rt.game.roster_mut().get_mut(psiv_core::CharId(0)).unwrap();
+    chaz.curr_hp = 1;
+    rt.frames = 23949;
+    let word = psiv_core::battle::HV_SURROGATE
+        .wrapping_add(23949)
+        .wrapping_sub(0x1900);
+    rt.rng = Lcg41::new((u32::from(word) << 16) | 0x9843);
+    let timeline = rt.start_battle_timeline(0x8A, rt.battle_party()).unwrap();
+    assert_eq!(rt.battle_pending_priority(), Some(Priority::Ambush));
+    let mut mode = BattleMode::begin(&rt, timeline, BattleStart::Encounter(0x8A));
+    let _ = mode.start_frame(&rt);
+    let mut session = Session::new(rt);
+    session.core_mut().install_battle(mode);
+
+    let mut saw_defeat = false;
+    let mut closed = false;
+    for _ in 0..1_000 {
+        let frame = session.frame(Pad::NEUTRAL);
+        if let Some(battle) = frame.battle
+            && let Some(view) = battle.view
+        {
+            if matches!(
+                view.current.map(|beat| beat.beat),
+                Some(BattleBeat::End(psiv_core::battle::Outcome::Defeat))
+            ) {
+                saw_defeat = true;
+            }
+            if view.close_ready {
+                closed = true;
+                break;
+            }
+        } else if session.runtime().game_over() {
+            closed = true;
+            break;
+        }
+    }
+    assert!(saw_defeat, "lethal ambush must present defeat beat");
+    assert!(closed, "lethal ambush must close cleanly to game over");
+}
+
+#[test]
+fn mounted_battle_skips_priority_roll_and_starts_normal() {
+    struct CountingRolls {
+        roll: u16,
+        draws: usize,
+    }
+    impl psiv_core::battle::Rolls for CountingRolls {
+        fn next_roll(&mut self) -> u16 {
+            self.draws += 1;
+            self.roll
+        }
+    }
+    let Some(runtime) = super::player_tests::runtime() else {
+        return;
+    };
+    let set = runtime.battles.as_ref().expect("battles enabled");
+    let record = set
+        .formation_for(BattleStart::Encounter(0x8A))
+        .expect("formation 0x8A");
+    for roll in [0x0000_u16, 0x003F] {
+        let prepared = psiv_core::battle::Battle::prepare(
+            record,
+            runtime.battle_party(),
+            &set.data,
+            false,
+            true,
+        )
+        .expect("mounted prepare");
+        let mut rolls = CountingRolls { roll, draws: 0 };
+        let (battle, events) = prepared.roll(&mut rolls);
+        assert_eq!(
+            rolls.draws, 0,
+            "mounted battles skip priority via Vehicle_Index (ps4.asm:10040-10044) before loc_B62A (ps4.asm:17436)"
+        );
+        assert_eq!(battle.pending_priority(), Priority::Normal);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            BattleEvent::Started {
+                priority: Priority::Normal,
+                ..
+            }
+        )));
+    }
 }

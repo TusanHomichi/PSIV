@@ -556,14 +556,13 @@ whole retail tables.
 ## Testing in a source checkout
 
 In a repository checkout (see [build, run and verify](DEVELOPMENT.md)), you can
-run `psiv-pack` through Cargo and jump directly to a specific battle or event
-with the debug environment variables:
+run `psiv-pack` through Cargo and launch the desktop client against a checkout-local
+pack with explicit mod overlays and `--dev` hot reload (`F5` reload, `F6` auto-reload):
 
 ```bash
 cargo run --release --manifest-path rust/Cargo.toml -p psiv-pack -- mod check runtime-pack mods/tough-zoran
 PSIV_MODS="$PWD/mods/tough-zoran" \
-  PSIV_DEBUG_BATTLE=0x8a PSIV_DEBUG_STATE="$PWD/state.json" PSIV_DEBUG_SHOT_FRAME=200 \
-  cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy
+  cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy -- --pack "$PWD/runtime-pack" --dev
 ```
 
 Leaving `PSIV_SAVE_DIR` unset keeps automatic per-mod save isolation active;

@@ -90,9 +90,10 @@ the measured on-foot rectangle for all rosters. Without a VDP transfer model,
 these extensions can differ in count/seed phase, visible upload boundary or
 placement. They do not establish new retail measurements or alter first-round
 actor eligibility. In `opening.rs`, `Priority::Ambush` now uses the measured
-11-VInt ambush opening (`#722`); integrated campaign and resume verification
-of both signed-priority openings is tracked in
-[#723](https://github.com/TusanHomichi/PSIV/issues/723).
+11-VInt ambush opening dispatch timing (`#722`, verified in `#723`); offset 11
+submits the enemy-only round through core's upfront round resolver rather than
+stopping after the 13 `$54CC..$56D8` queue draws, matching the upfront
+resolution deviation above.
 
 ## Signed-priority instruction and window basis
 

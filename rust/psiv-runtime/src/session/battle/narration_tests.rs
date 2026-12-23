@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::test_pack::fighter_id as id;
+use psiv_core::battle::Priority;
 
 #[test]
 fn tp_restoration_uses_existing_prose_without_an_hp_damage_beat() {
@@ -145,7 +146,7 @@ fn narration_matches_retail_transient_strings() {
     assert_eq!(escaped.line, "Chaz retreated!");
     assert_eq!(escaped.beat, BattleBeat::End(Outcome::Escaped));
 
-    let surprise = narration(
+    let ambush = narration(
         &BattleEvent::Started {
             priority: Priority::Ambush,
             enemies: vec![id(6)],
@@ -153,8 +154,8 @@ fn narration_matches_retail_transient_strings() {
         &names,
         &BTreeMap::new(),
     );
-    assert_eq!(surprise.line, "Surprise Attack!");
-    assert_eq!(surprise.beat, BattleBeat::None);
+    assert_eq!(ambush.line, "");
+    assert_eq!(ambush.beat, BattleBeat::Start);
 
     let combo = narration(
         &BattleEvent::ComboUsed {

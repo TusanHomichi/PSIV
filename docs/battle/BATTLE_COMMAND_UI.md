@@ -273,10 +273,13 @@ instead of opening any command or transient window, following the
 - after the initial held lag sample at offset 1, the eight-frame timer
   decrements nine times (`8` down through `-1`, offsets 2..=10,
   `$52C2..$52CA`), ignoring all button input,
-- on offset 11 (10 counted steps total), continuation `$E` runs
-  `Battle_OrderTurns` (`$54CC..$56D8`) to submit the enemy-only round and
-  clear `Battle_Priority` back to normal; ordinary main options open after
-  the enemy-only round's beats finish.
+- on offset 11 (10 counted steps total), continuation `$E` dispatches the
+  enemy-only round through core's upfront round resolver (matching the
+  measured 11-VInt opening dispatch boundary and clearing `Battle_Priority`
+  back to normal, while inheriting the documented upfront-round-resolution
+  deviation in [battle-party.md](../source-notes/battle-party.md) rather than
+  splitting the 13 `$54CC..$56D8` queue draws from subsequent action rolls);
+  ordinary main options open after the enemy-only round's beats finish.
 
 A failed `RUN` resolves its enemy-only counterattack inline inside the
 submitted round and never re-enters `Opening`. The isolated tape-07 seed
@@ -338,9 +341,6 @@ block goes is a
 
 ### Not modelled, named
 
-- The integrated campaign/resume verification record for both signed-priority
-  openings remains tracked under
-  [#723](https://github.com/TusanHomichi/PSIV/issues/723).
 - The port's own target pages (below) record the order at once: the
   cartridge picks a target over its strip and closes the strip after, which
   the port's one-list page does not draw.
