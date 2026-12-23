@@ -199,11 +199,11 @@ fn write_atomic_bytes(
 pub(crate) fn recover_slot_transaction(
     directory: &Path,
     slot: usize,
-) -> Result<(), RuntimeSaveError> {
+) -> Result<bool, RuntimeSaveError> {
     let journal = txn_path(directory, slot);
     let raw = match fs::read_to_string(&journal) {
         Ok(raw) => raw,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(err) => return Err(RuntimeSaveError::Io(err)),
     };
     let txn = SlotTxn::decode(&raw)?;
@@ -222,7 +222,7 @@ pub(crate) fn recover_slot_transaction(
 
     match sram_tmp {
         Some(tmp) => {
-            if tmp.exists() {
+            if tmp.try_exists()? {
                 fs::rename(&tmp, sram_path(directory, slot))?;
             }
         }
@@ -233,13 +233,14 @@ pub(crate) fn recover_slot_transaction(
         },
     }
     if let Some(sidecar_tmp) = sidecar_tmp {
-        if sidecar_tmp.exists() {
+        if sidecar_tmp.try_exists()? {
             fs::rename(&sidecar_tmp, slot_mod_state_path(directory, slot))?;
         }
     } else if txn.remove_sidecar {
         remove_slot_mod_state(directory, slot)?;
     }
-    remove_txn_file(directory, slot).map_err(RuntimeSaveError::Io)
+    remove_txn_file(directory, slot).map_err(RuntimeSaveError::Io)?;
+    Ok(true)
 }
 
 /// Read-only logical slot contents returned by [`read_slot_view_readonly`].
@@ -272,7 +273,7 @@ pub(crate) fn read_slot_view_readonly(
                 .transpose()?;
             let sram_bytes = match sram_tmp {
                 None => return Ok(None),
-                Some(tmp) if tmp.exists() => fs::read(&tmp)?,
+                Some(tmp) if tmp.try_exists()? => fs::read(&tmp)?,
                 Some(_) => match fs::read(sram_path(directory, slot)) {
                     Ok(b) => b,
                     Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -280,7 +281,7 @@ pub(crate) fn read_slot_view_readonly(
                 },
             };
             let sidecar = if let Some(sidecar_tmp) = sidecar_tmp {
-                if sidecar_tmp.exists() {
+                if sidecar_tmp.try_exists()? {
                     let text = fs::read_to_string(&sidecar_tmp)?;
                     Some(parse_mod_state_str(&text)?)
                 } else {

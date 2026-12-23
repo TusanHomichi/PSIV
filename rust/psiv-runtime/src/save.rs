@@ -619,15 +619,14 @@ impl Runtime {
         // Only discard a genuinely corrupt journal (`InvalidData`) during
         // explicit destructive ERASE; propagate transient I/O errors intact so
         // recovery metadata for an in-flight commit is never lost.
-        let mut removed_corrupt_txn = false;
-        match crate::save_txn::recover_slot_transaction(directory, slot) {
-            Ok(()) => {}
+        let handled_txn = match crate::save_txn::recover_slot_transaction(directory, slot) {
+            Ok(recovered) => recovered,
             Err(RuntimeSaveError::Io(err)) if err.kind() == std::io::ErrorKind::InvalidData => {
                 crate::save_txn::remove_txn_file(directory, slot)?;
-                removed_corrupt_txn = true;
+                true
             }
             Err(err) => return Err(err),
-        }
+        };
         match std::fs::read(&path) {
             Ok(bytes) => {
                 let erased = RetailSlot::erase_physical_payload(&bytes, slot)?;
@@ -638,7 +637,7 @@ impl Runtime {
                 if sidecar.exists() {
                     psiv_data::mods::remove_slot_mod_state(directory, slot)?;
                     Ok(sidecar)
-                } else if removed_corrupt_txn {
+                } else if handled_txn {
                     Ok(crate::save_txn::txn_path(directory, slot))
                 } else {
                     Err(RuntimeSaveError::Io(err))

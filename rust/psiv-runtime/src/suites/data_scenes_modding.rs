@@ -850,6 +850,18 @@ end
         .expect("erasing corrupt-journal-only slot must succeed");
     assert!(!lone_store.erasable_slots()[0]);
 
+    // Valid rollback journal (`sram=remove`, `sidecar=keep`) with no remaining files also erases cleanly.
+    std::fs::write(
+        lone_dir.join(".slot_1.txn"),
+        "v1\nsram=remove\nsidecar=keep\n",
+    )
+    .unwrap();
+    assert!(lone_store.erasable_slots()[0]);
+    lone_store
+        .erase(0)
+        .expect("erasing valid remove-sram rollback journal must succeed");
+    assert!(!lone_store.erasable_slots()[0]);
+
     // CFG validation must traverse BOTH branches of BranchModFlag and BranchModVar.
     for bad_branch in [
         "\
