@@ -135,8 +135,7 @@ impl SettingsStore {
     pub fn is_dirty(&self) -> bool {
         match &self.backing {
             Backing::Neutral(_) => false,
-            Backing::File(Store::Writable(store)) => store.is_dirty(),
-            Backing::File(Store::Locked(store)) => store.is_dirty(),
+            Backing::File(store) => store.is_dirty(),
         }
     }
 
@@ -172,7 +171,10 @@ impl SettingsStore {
 
     /// Only offer mod actions that persist a new list when the store can save.
     pub fn can_save(&self) -> bool {
-        matches!(self.backing, Backing::File(Store::Writable(_)))
+        match &self.backing {
+            Backing::Neutral(_) => false,
+            Backing::File(store) => !store.is_locked(),
+        }
     }
 
     /// What loading told the player once (a migration, a damaged file set

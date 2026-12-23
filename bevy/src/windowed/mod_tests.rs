@@ -55,25 +55,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) {
 }
 
 fn minimal_wav() -> Vec<u8> {
-    let samples: [i16; 2] = [-1000, 1000];
-    let data_len = 4_u32;
-    let mut wav = Vec::with_capacity(48);
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16_u32.to_le_bytes());
-    wav.extend_from_slice(&1_u16.to_le_bytes());
-    wav.extend_from_slice(&1_u16.to_le_bytes());
-    wav.extend_from_slice(&22_050_u32.to_le_bytes());
-    wav.extend_from_slice(&(22_050_u32 * 2).to_le_bytes());
-    wav.extend_from_slice(&2_u16.to_le_bytes());
-    wav.extend_from_slice(&16_u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_len.to_le_bytes());
-    for sample in samples {
-        wav.extend_from_slice(&sample.to_le_bytes());
-    }
-    wav
+    kit_audio::pcm::encode_wav_pcm16_mono(22_050, &[-1000, 1000]).expect("minimal wav encodes")
 }
 
 #[test]

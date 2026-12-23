@@ -3,7 +3,11 @@
 //! All distance and scoring math uses pure integer arithmetic so this module
 //! stays strictly float-free (`psiv-check float`).
 
-use std::fmt::{self, Write as _};
+use std::fmt;
+
+use kit_diag::Severity;
+use kit_diag::suggest::{closest_case_insensitive, levenshtein as kit_levenshtein};
+use kit_diag::text::{TextSpan, render_text_diagnostic};
 
 /// Diagnostic severity level reported by script parsing and pack validation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -127,47 +131,26 @@ impl Diagnostic {
     /// caret underline when `source` contains the spanned line.
     #[must_use]
     pub fn format_with_source(&self, source: Option<&str>) -> String {
-        let mut out = format!("{}[{}]: {}", self.severity, self.code, self.message);
-        let mut rendered_gutter = None;
-
-        if let Some(span) = &self.span {
-            let _ = write!(out, "\n  --> {span}");
-            if let Some(src_line) =
-                source.and_then(|src| src.lines().nth(span.line.saturating_sub(1)))
-            {
-                let clean_src = src_line.trim_end_matches('\r');
-                let line_str = span.line.to_string();
-                let gutter_w = line_str.len().max(1);
-                let _ = write!(out, "\n {:>gutter_w$} |", "");
-                let _ = write!(out, "\n {line_str:>gutter_w$} | {clean_src}");
-                let target_offset = span.col.saturating_sub(1);
-                let mut prefix = String::new();
-                let mut taken = 0usize;
-                for ch in clean_src.chars().take(target_offset) {
-                    prefix.push(if ch == '\t' { '\t' } else { ' ' });
-                    taken += 1;
-                }
-                for _ in taken..target_offset {
-                    prefix.push(' ');
-                }
-                let carets = "^".repeat(span.len.max(1));
-                let _ = write!(out, "\n {:>gutter_w$} | {prefix}{carets}", "");
-                rendered_gutter = Some(gutter_w);
-            }
-        }
-
-        if let Some(help) = &self.hint {
-            match rendered_gutter {
-                Some(w) => {
-                    let _ = write!(out, "\n {:>w$} = help: {help}", "");
-                }
-                None => {
-                    let _ = write!(out, "\n  = help: {help}");
-                }
-            }
-        }
-
-        out
+        let severity = match self.severity {
+            DiagnosticSeverity::Error => Severity::Error,
+            DiagnosticSeverity::Warning => Severity::Warning,
+        };
+        let span = self
+            .span
+            .as_ref()
+            .map(|s| TextSpan::new(&s.file, s.line, s.col, s.len));
+        let source_line = self
+            .span
+            .as_ref()
+            .and_then(|s| source.and_then(|src| src.lines().nth(s.line.saturating_sub(1))));
+        render_text_diagnostic(
+            severity,
+            &self.code,
+            &self.message,
+            span.as_ref(),
+            source_line,
+            self.hint.as_deref(),
+        )
     }
 }
 
@@ -262,36 +245,7 @@ impl fmt::Display for ValidationReport {
 /// Pure-integer Levenshtein edit distance between two strings (in Unicode scalar values).
 #[must_use]
 pub fn levenshtein(a: &str, b: &str) -> usize {
-    let a_chars: Vec<char> = a.chars().collect();
-    let b_chars: Vec<char> = b.chars().collect();
-    let mut prev = Vec::new();
-    let mut curr = Vec::new();
-    levenshtein_chars(&a_chars, &b_chars, &mut prev, &mut curr)
-}
-
-fn levenshtein_chars(
-    a: &[char],
-    b: &[char],
-    prev: &mut Vec<usize>,
-    curr: &mut Vec<usize>,
-) -> usize {
-    prev.clear();
-    prev.extend(0..=b.len());
-    curr.resize(b.len() + 1, 0);
-
-    for (i, &ca) in a.iter().enumerate() {
-        curr[0] = i + 1;
-        for (j, &cb) in b.iter().enumerate() {
-            let cost = usize::from(ca != cb);
-            let deletion = prev[j + 1] + 1;
-            let insertion = curr[j] + 1;
-            let substitution = prev[j] + cost;
-            curr[j + 1] = deletion.min(insertion).min(substitution);
-        }
-        std::mem::swap(prev, curr);
-    }
-
-    prev[b.len()]
+    kit_levenshtein(a, b)
 }
 
 /// Returns the closest candidate identifier within a pure-integer case-insensitive
@@ -301,39 +255,7 @@ pub fn suggest_closest<'a, I>(needle: &str, candidates: I) -> Option<&'a str>
 where
     I: IntoIterator<Item = &'a str>,
 {
-    if needle.is_empty() {
-        return None;
-    }
-    let needle_chars: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
-    let needle_len = needle_chars.len();
-    let max_dist = match needle_len {
-        0 => return None,
-        1..=2 => 1,
-        3..=6 => 2,
-        _ => (needle_len / 3).clamp(2, 4),
-    };
-
-    let mut best: Option<(usize, &'a str)> = None;
-    let mut prev = Vec::new();
-    let mut curr = Vec::new();
-
-    for cand in candidates {
-        if cand.is_empty() || cand == needle {
-            continue;
-        }
-        let cand_chars: Vec<char> = cand.chars().flat_map(char::to_lowercase).collect();
-        if cand_chars.len().abs_diff(needle_len) > max_dist {
-            continue;
-        }
-        let dist = levenshtein_chars(&needle_chars, &cand_chars, &mut prev, &mut curr);
-        if dist <= max_dist
-            && best.is_none_or(|(best_dist, best_str)| (dist, cand) < (best_dist, best_str))
-        {
-            best = Some((dist, cand));
-        }
-    }
-
-    best.map(|(_, s)| s)
+    closest_case_insensitive(needle, candidates)
 }
 
 #[cfg(test)]

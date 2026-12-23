@@ -11,6 +11,7 @@ license.workspace = true
 test-support = ["dep:psiv-testkit"]
 
 [dependencies]
+kit-io.workspace = true
 kit-pack.workspace = true
 kit-settings.workspace = true
 kit-watch-notify.workspace = true

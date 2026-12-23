@@ -781,39 +781,7 @@ fn saved_cell(location: RetailLocation) -> Result<Cell, RuntimeSaveError> {
 /// and atomically renames over `path`, so a crash or power loss mid-save
 /// never truncates or corrupts an existing slot file.
 fn write_save_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    loop {
-        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp = path.with_extension(format!("sram.tmp.{}.{seq}", std::process::id()));
-        match write_save_via(path, &tmp, bytes) {
-            // A previous process may have left its staging file behind.
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && tmp.exists() => {
-                continue;
-            }
-            result => return result,
-        }
-    }
-}
-
-fn write_save_via(path: &Path, tmp: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-
-    // Only clean up a file we created. A pre-existing name may even be a
-    // link to an unrelated slot in a different directory.
-    let mut file = std::fs::File::create_new(tmp)?;
-    let write_result = file.write_all(bytes).and_then(|()| file.sync_all());
-    drop(file);
-    if let Err(error) = write_result {
-        let _ = std::fs::remove_file(tmp);
-        return Err(error);
-    }
-    if let Err(error) = std::fs::rename(tmp, path) {
-        let _ = std::fs::remove_file(tmp);
-        return Err(error);
-    }
-    Ok(())
+    kit_io::replace_atomic(path, bytes)
 }
 
 #[cfg(test)]
@@ -830,14 +798,19 @@ mod atomic_write_tests {
         std::fs::write(&other, b"another save").unwrap();
         std::fs::hard_link(&other, &tmp).unwrap();
 
-        let result = super::write_save_via(&slot, &tmp, b"new save");
+        write_save_atomic(&slot, b"new save").unwrap();
         assert_eq!(std::fs::read(&other).unwrap(), b"another save");
-        assert_eq!(std::fs::read(&slot).unwrap(), b"existing save");
+        assert_eq!(std::fs::read(&slot).unwrap(), b"new save");
         assert_eq!(std::fs::read(&tmp).unwrap(), b"another save");
-        assert_eq!(
-            result.unwrap_err().kind(),
-            std::io::ErrorKind::AlreadyExists
-        );
+
+        #[cfg(unix)]
+        {
+            let linked_slot = dir.join("slot_3.sram");
+            std::os::unix::fs::symlink(&other, &linked_slot).unwrap();
+            let err = write_save_atomic(&linked_slot, b"clobber").unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+            assert_eq!(std::fs::read(&other).unwrap(), b"another save");
+        }
     }
 
     #[test]

@@ -13,14 +13,12 @@ use super::mod_state::{MOD_STATE_SCHEMA_FILE, ModSaveStateFile};
 use super::saves::ModProfile;
 use super::spec::{MAPS, SPRITES, content_spec};
 use crate::settings::{PlayerSettings, SETTINGS_SCHEMA_FILE};
-use kit_pack::PackSource as _;
 use kit_pack::schema::{DRAFT_2020_12, manifest_schema};
 use kit_pack::ty::{Access, DocSpec, Ty};
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::Path;
 
 /// File name of the published `mod.json` schema.
@@ -113,54 +111,60 @@ pub fn patch_schema_files() -> BTreeMap<String, Value> {
         .collect()
 }
 
-/// Every published schema by its path under the schema root, as the
-/// pretty JSON text written there.
-#[must_use]
-pub fn generate_mod_schemas() -> BTreeMap<String, String> {
-    let mut out: BTreeMap<String, Value> = patch_schema_files();
-    out.insert(
-        MOD_SCHEMA_FILE.to_owned(),
+/// Builds the [`kit_pack::schema::SchemaSet`] of every published PSIV schema.
+fn mod_schema_set() -> kit_pack::schema::SchemaSet {
+    let mut set = kit_pack::schema::SchemaSet::new();
+    for (rel, schema) in patch_schema_files() {
+        set.insert(rel, schema);
+    }
+    set.insert(
+        MOD_SCHEMA_FILE,
         titled(
             manifest_schema::<PsivExt>(),
             "PSIV mod.json",
             "A pack's descriptor: id, version, kind, relations, and PSIV's `game.psiv` block.",
         ),
     );
-    out.insert(
-        SETTINGS_SCHEMA_FILE.to_owned(),
+    set.insert(
+        SETTINGS_SCHEMA_FILE,
         titled(
             kit_settings::settings_schema::<PlayerSettings>(),
             "PSIV settings.json",
             "The player's settings: the mod list and PSIV's own options under `game`.",
         ),
     );
-    out.insert(
-        MOD_PROFILE_SCHEMA_FILE.to_owned(),
+    set.insert(
+        MOD_PROFILE_SCHEMA_FILE,
         titled(
             type_schema::<ModProfile>(),
             "PSIV mod_profile.json",
             "`saves/mods/<profile>/mod_profile.json`: the packs a modded save folder was written with.",
         ),
     );
-    out.insert(
-        MOD_STATE_SCHEMA_FILE.to_owned(),
+    set.insert(
+        MOD_STATE_SCHEMA_FILE,
         titled(
             type_schema::<ModSaveStateFile>(),
             "PSIV slot_N.mod_state.json",
             "`saves/mods/<profile>/slot_N.mod_state.json`: per-slot mod-namespaced flags and counters kept beside retail `.sram`.",
         ),
     );
-    out.insert(
-        SCENE_SCHEMA_FILE.to_owned(),
+    set.insert(
+        SCENE_SCHEMA_FILE,
         titled(
             type_schema::<crate::DataSceneProgram>(),
             "PSIV scene program",
             "`scenes/*.json` in an overlay: one scene program.",
         ),
     );
-    out.into_iter()
-        .map(|(rel, schema)| (rel, format_schema(&schema)))
-        .collect()
+    set
+}
+
+/// Every published schema by its path under the schema root, as the
+/// pretty JSON text written there.
+#[must_use]
+pub fn generate_mod_schemas() -> BTreeMap<String, String> {
+    mod_schema_set().render()
 }
 
 fn type_schema<T: JsonSchema>() -> Value {
@@ -179,24 +183,6 @@ fn titled(mut schema: Value, title: &str, description: &str) -> Value {
     schema
 }
 
-fn format_schema(value: &Value) -> String {
-    let mut text = serde_json::to_string_pretty(value).unwrap_or_default();
-    text.push('\n');
-    text
-}
-
-/// Every `*.schema.json` under `dir`, by its path there.
-fn existing(dir: &Path) -> Result<BTreeSet<String>, ModError> {
-    let files = kit_pack::DirectorySource::new(dir)
-        .list()
-        .map_err(|e| ModError::new("schema", dir.display().to_string(), e.to_string()))?;
-    Ok(files
-        .into_iter()
-        .map(|p| p.as_str().to_owned())
-        .filter(|p| p.ends_with(".schema.json"))
-        .collect())
-}
-
 /// Writes every schema under `out_dir` and removes the `*.schema.json`
 /// files no schema owns any more.
 ///
@@ -204,20 +190,9 @@ fn existing(dir: &Path) -> Result<BTreeSet<String>, ModError> {
 ///
 /// A file could not be listed, removed or written.
 pub fn write_mod_schemas(out_dir: &Path) -> Result<Vec<String>, ModError> {
-    let schemas = generate_mod_schemas();
-    let fail = |rel: &str, e: std::io::Error| ModError::new("schema", rel, e.to_string());
-    fs::create_dir_all(out_dir).map_err(|e| fail(&out_dir.display().to_string(), e))?;
-    for stale in existing(out_dir)?.difference(&schemas.keys().cloned().collect()) {
-        fs::remove_file(out_dir.join(stale)).map_err(|e| fail(stale, e))?;
-    }
-    for (rel, body) in &schemas {
-        let target = out_dir.join(rel);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| fail(rel, e))?;
-        }
-        fs::write(&target, body).map_err(|e| fail(rel, e))?;
-    }
-    Ok(schemas.into_keys().collect())
+    mod_schema_set()
+        .write(out_dir)
+        .map_err(|e| ModError::new("schema", out_dir.display().to_string(), e.to_string()))
 }
 
 /// Checks that `dir` holds exactly the generated schemas.
@@ -226,23 +201,23 @@ pub fn write_mod_schemas(out_dir: &Path) -> Result<Vec<String>, ModError> {
 ///
 /// Every missing, drifted, or stale file.
 pub fn check_mod_schemas(dir: &Path) -> Result<(), Vec<String>> {
+    use kit_pack::schema::SchemaCheckIssue;
     let regenerate = "regenerate with `psiv-pack mod schema docs/schemas`";
-    let expected = generate_mod_schemas();
-    let found = existing(dir).map_err(|e| vec![e.to_string()])?;
-    let mut problems = Vec::new();
-    for (rel, body) in &expected {
-        match fs::read_to_string(dir.join(rel)) {
-            Ok(actual) if actual == *body => {}
-            Ok(_) => problems.push(format!("out-of-date schema `{rel}` ({regenerate})")),
-            Err(_) => problems.push(format!("missing schema `{rel}` ({regenerate})")),
-        }
-    }
-    for rel in found.iter().filter(|rel| !expected.contains_key(*rel)) {
-        problems.push(format!("stale schema `{rel}` no type owns ({regenerate})"));
-    }
-    if problems.is_empty() {
-        Ok(())
-    } else {
-        Err(problems)
-    }
+    mod_schema_set().check(dir).map_err(|issues| {
+        issues
+            .into_iter()
+            .map(|issue| match issue {
+                SchemaCheckIssue::Missing(rel) => {
+                    format!("missing schema `{rel}` ({regenerate})")
+                }
+                SchemaCheckIssue::OutOfDate(rel) => {
+                    format!("out-of-date schema `{rel}` ({regenerate})")
+                }
+                SchemaCheckIssue::Stale(rel) => {
+                    format!("stale schema `{rel}` no type owns ({regenerate})")
+                }
+                SchemaCheckIssue::Io { path, detail } => format!("{path}: {detail}"),
+            })
+            .collect()
+    })
 }

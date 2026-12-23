@@ -7,8 +7,9 @@
 //! `--example` starter scene script + sparse enemy patch.
 
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
+use kit_pack::scaffold::{resolve_schema_root, vscode_schema_settings};
 use serde_json::json;
 
 use crate::mods::schema_gen::editor_schema_mappings;
@@ -199,84 +200,19 @@ pub fn scaffold_mod_dir(
 /// Renders `.vscode/settings.json` mapping mod files to generated JSON Schemas.
 #[must_use]
 pub fn vscode_settings_json(schemas_rel_path: &str) -> String {
-    let base = schemas_rel_path.trim_end_matches(['/', '\\']);
-    let entries: Vec<serde_json::Value> = editor_schema_mappings()
-        .into_iter()
-        .map(|(schema, pattern)| {
-            json!({
-                "fileMatch": [pattern],
-                "url": format!("{base}/{schema}")
-            })
-        })
-        .collect();
-
-    let doc = json!({
-        "json.schemas": entries
-    });
-    let mut out = serde_json::to_string_pretty(&doc).expect("static json serialization succeeds");
-    out.push('\n');
-    out
+    vscode_schema_settings(schemas_rel_path, &editor_schema_mappings())
 }
 
 /// Resolves the relative POSIX path from `mod_dir` to PSIV's schemas directory.
 #[must_use]
 pub fn resolve_schemas_path(mod_dir: &Path, explicit: Option<&Path>) -> String {
-    let canonical_mod = fs::canonicalize(mod_dir).ok();
-    if let Some(dir) = explicit {
-        if let (Some(from), Ok(to)) = (&canonical_mod, fs::canonicalize(dir)) {
-            return relative_posix_path(from, &to);
-        }
-        return dir.to_string_lossy().replace('\\', "/");
-    }
-
-    let Some(canonical_mod) = canonical_mod else {
-        return DEFAULT_SCHEMAS_REL_PATH.to_owned();
-    };
-    let cwd_canonical = std::env::current_dir()
-        .ok()
-        .and_then(|dir| fs::canonicalize(dir).ok());
-
-    let found_schemas = canonical_mod
-        .ancestors()
-        .chain(cwd_canonical.iter().flat_map(|dir| dir.ancestors()))
-        .flat_map(|ancestor| [ancestor.join("docs/schemas"), ancestor.join("schemas")])
-        .find(|candidate| candidate.join(MOD_SCHEMA_FILE).is_file())
-        .and_then(|candidate| fs::canonicalize(candidate).ok());
-
-    match found_schemas {
-        Some(schemas_dir) => relative_posix_path(&canonical_mod, &schemas_dir),
-        None => DEFAULT_SCHEMAS_REL_PATH.to_owned(),
-    }
-}
-
-fn relative_posix_path(from: &Path, to: &Path) -> String {
-    let from_comps: Vec<_> = from.components().collect();
-    let to_comps: Vec<_> = to.components().collect();
-    let common = from_comps
-        .iter()
-        .zip(&to_comps)
-        .take_while(|(a, b)| a == b)
-        .count();
-    if common == 0 {
-        return to.to_string_lossy().replace('\\', "/");
-    }
-
-    let mut segments: Vec<String> = Vec::new();
-    for comp in &from_comps[common..] {
-        if matches!(comp, Component::Normal(_)) {
-            segments.push("..".to_owned());
-        }
-    }
-    for comp in &to_comps[common..] {
-        if let Component::Normal(part) = comp {
-            segments.push(part.to_string_lossy().into_owned());
-        }
-    }
-    if segments.is_empty() {
-        ".".to_owned()
-    } else {
-        segments.join("/")
-    }
+    resolve_schema_root(
+        mod_dir,
+        explicit,
+        &["docs/schemas", "schemas"],
+        MOD_SCHEMA_FILE,
+        DEFAULT_SCHEMAS_REL_PATH,
+    )
 }
 
 fn starter_welcome_script(mod_name: &str, target_map: u16) -> String {

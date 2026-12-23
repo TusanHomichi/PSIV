@@ -262,15 +262,14 @@ pub fn probe_host_audio(audio_settings: &AudioSettings) -> (bool, String) {
     }
 
     if let Some(confirm_pcm) = confirm_pcm {
-        let (player, mut queue) = rodio::Player::new();
-        player.append(PcmAudioAsset::one_shot(confirm_pcm).decoder());
-        let mut sink = AudioSink::new(player);
-        sink.set_volume(Volume::Linear(0.5));
-        let mixed: Vec<f32> = queue.by_ref().take(64).collect();
+        let mixed = kit_audio::pcm::probe_offline_mix(
+            PcmAudioAsset::one_shot(confirm_pcm).decoder(),
+            0.5,
+            64,
+        );
         if mixed.is_empty() || mixed.iter().any(|sample| !sample.is_finite()) {
             return (false, "offline mixer produced invalid samples".to_owned());
         }
-        drop(sink);
     }
 
     let mut app = App::new();

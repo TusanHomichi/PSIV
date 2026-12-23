@@ -125,29 +125,26 @@ impl ManagerModel {
 
     /// Switches `id` on or off in the draft.
     pub fn toggle(&mut self, id: &PackId, enabled: bool) {
-        match self.draft.entries.iter_mut().find(|e| &e.id == id) {
-            Some(entry) => entry.enabled = enabled,
-            None => self.draft.entries.push(kit_pack::ModEntry {
+        if !kit_pack::resolver::set_enabled(&mut self.draft.entries, id, enabled) {
+            self.draft.entries.push(kit_pack::ModEntry {
                 id: id.clone(),
                 enabled,
-            }),
+            });
         }
     }
 
     /// Moves `id` one place up (`-1`) or down (`+1`) among the draft entries.
     pub fn move_entry(&mut self, id: &PackId, delta: isize) -> bool {
-        let entries = &mut self.draft.entries;
-        let Some(at) = entries.iter().position(|e| &e.id == id) else {
+        let Some(at) = self.draft.entries.iter().position(|e| &e.id == id) else {
             return false;
         };
         let Some(to) = at
             .checked_add_signed(delta)
-            .filter(|&to| to < entries.len())
+            .filter(|&to| to < self.draft.entries.len() && to != at)
         else {
             return false;
         };
-        entries.swap(at, to);
-        true
+        kit_pack::resolver::move_entry(&mut self.draft.entries, id, to)
     }
 
     /// Replaces the draft with the resolver's one-click order.

@@ -8,17 +8,14 @@
 use std::num::NonZeroU32;
 
 use bevy::app::PluginGroupBuilder;
-use bevy::camera::{ClearColorConfig, ScalingMode};
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use bevy::render::view::{DebandDither, Msaa, Tonemapping};
-use bevy::sprite::SpriteAlphaMode;
 use psiv_frame::{Frame as PixelFrame, HEIGHT, Rect, WIDTH};
 
 pub use kit_bevy_host::{
     AdapterPolicy, AdapterReceipt, DisplayOutputTarget, HeadlessConfig, HostError,
-    KeyboardEdgeFeeder, OffscreenDriver, clear_rgba8_image, copy_rgb, create_rgb_upload_image,
-    gpu_image_ready, upload_rgb24_to_rgba8_image,
+    KeyboardEdgeFeeder, OffscreenDriver, PixelDisplaySpec, clear_rgba8_image, copy_rgb,
+    create_rgb_upload_image, gpu_image_ready, spawn_pixel_display, upload_rgb24_to_rgba8_image,
+    upload_rgba8_to_rgba8_image, upload_rgba8_to_rgba8_image_with_lut,
 };
 
 fn disable_headless_audio(plugins: PluginGroupBuilder) -> PluginGroupBuilder {
@@ -89,38 +86,18 @@ fn setup_sprite_display(
     frame_tex: Res<FrameTexture>,
     output_target: Option<Res<DisplayOutputTarget>>,
 ) {
-    let mut sprite = Sprite::from_image(frame_tex.image.clone());
-    sprite.alpha_mode = SpriteAlphaMode::Opaque;
-    commands.spawn((OffscreenFrameSprite, sprite, Transform::IDENTITY));
-
-    let (width, height) = output_target
-        .as_deref()
-        .map_or((frame_tex.width.get(), frame_tex.height.get()), |t| {
-            t.size()
-        });
-
-    let mut camera = commands.spawn((
-        OffscreenDisplayCamera,
-        Camera2d,
-        Camera {
-            order: 0,
-            clear_color: ClearColorConfig::Custom(Color::BLACK),
-            ..default()
-        },
-        Msaa::Off,
-        Tonemapping::None,
-        DebandDither::Disabled,
-        Projection::Orthographic(OrthographicProjection {
-            scaling_mode: ScalingMode::Fixed {
-                width: width as f32,
-                height: height as f32,
-            },
-            ..OrthographicProjection::default_2d()
-        }),
-    ));
-    if let Some(target) = output_target.as_deref() {
-        camera.insert(target.render_target());
-    }
+    let entities = spawn_pixel_display(
+        &mut commands,
+        frame_tex.image.clone(),
+        PixelDisplaySpec::new(frame_tex.width, frame_tex.height),
+        output_target.as_deref(),
+    );
+    commands
+        .entity(entities.sprite)
+        .insert(OffscreenFrameSprite);
+    commands
+        .entity(entities.camera)
+        .insert(OffscreenDisplayCamera);
 }
 
 /// Snapshots spawned entity and `Image` asset counts for stability checks.
@@ -154,90 +131,11 @@ pub fn upload_rgba8_to_image(
     rgba: &[u8],
     channels: Option<&[u8; 256]>,
 ) -> Result<(), HostError> {
-    let expected_rgba = (width.get() as usize)
-        .checked_mul(height.get() as usize)
-        .and_then(|pixels| pixels.checked_mul(4))
-        .ok_or_else(|| HostError::SurfaceUpload {
-            detail: format!(
-                "RGBA8 surface dimensions {}x{} overflow byte count",
-                width.get(),
-                height.get()
-            ),
-        })?;
-    if rgba.len() != expected_rgba {
-        return Err(HostError::SurfaceUpload {
-            detail: format!(
-                "RGBA8 buffer length {} does not match {}x{} ({expected_rgba} bytes)",
-                rgba.len(),
-                width.get(),
-                height.get()
-            ),
-        });
+    if let Some(lut) = channels {
+        upload_rgba8_to_rgba8_image_with_lut(images, handle, width, height, rgba, lut)
+    } else {
+        upload_rgba8_to_rgba8_image(images, handle, width, height, rgba)
     }
-    let mut image = images
-        .get_mut(handle)
-        .ok_or_else(|| HostError::SurfaceUpload {
-            detail: "destination image asset missing".to_owned(),
-        })?;
-    let desc = &image.texture_descriptor;
-    let expected_size = Extent3d {
-        width: width.get(),
-        height: height.get(),
-        depth_or_array_layers: 1,
-    };
-    if desc.format != TextureFormat::Rgba8UnormSrgb
-        || desc.dimension != TextureDimension::D2
-        || desc.size != expected_size
-        || desc.sample_count != 1
-        || desc.mip_level_count != 1
-    {
-        return Err(HostError::SurfaceUpload {
-            detail: format!(
-                "expected 2D Rgba8UnormSrgb {}x{}x1 (samples=1, mips=1), got {:?} {:?} {}x{}x{} (samples={}, mips={})",
-                width.get(),
-                height.get(),
-                desc.dimension,
-                desc.format,
-                desc.size.width,
-                desc.size.height,
-                desc.size.depth_or_array_layers,
-                desc.sample_count,
-                desc.mip_level_count,
-            ),
-        });
-    }
-    let Some(len) = image.data.as_deref().map(<[u8]>::len) else {
-        return Err(HostError::SurfaceUpload {
-            detail: "destination image has no CPU backing buffer".to_owned(),
-        });
-    };
-    if len != expected_rgba {
-        return Err(HostError::SurfaceUpload {
-            detail: format!(
-                "destination RGBA8 buffer length {len} does not match expected {expected_rgba}"
-            ),
-        });
-    }
-    if let Some(dst) = image.data.as_deref_mut() {
-        if let Some(channels) = channels {
-            for (pixel, &[r, g, b, a]) in dst
-                .as_chunks_mut::<4>()
-                .0
-                .iter_mut()
-                .zip(rgba.as_chunks::<4>().0)
-            {
-                *pixel = [
-                    channels[usize::from(r)],
-                    channels[usize::from(g)],
-                    channels[usize::from(b)],
-                    a,
-                ];
-            }
-        } else {
-            dst.copy_from_slice(rgba);
-        }
-    }
-    Ok(())
 }
 
 /// Compares a covered rectangular region of an expected strict software

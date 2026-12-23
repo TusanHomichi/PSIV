@@ -462,15 +462,12 @@ pub fn validate_sandbox_pack(pack_dir: &Path) -> Result<(), String> {
 /// exact integer multiple (`1..=8`) of PSIV's native `320x224` raster.
 #[must_use]
 pub const fn window_pixel_size(scale: u8) -> (u32, u32) {
-    let clamped = if scale < MIN_WINDOW_SCALE {
-        MIN_WINDOW_SCALE
-    } else if scale > MAX_WINDOW_SCALE {
-        MAX_WINDOW_SCALE
-    } else {
-        scale
-    };
-    let factor = clamped as u32;
-    (WIDTH as u32 * factor, HEIGHT as u32 * factor)
+    kit_viewport::window_pixels(
+        (WIDTH as u32, HEIGHT as u32),
+        scale,
+        MIN_WINDOW_SCALE,
+        MAX_WINDOW_SCALE,
+    )
 }
 
 /// Computes the centered nearest integer-scaled physical [`Viewport`] inside
@@ -492,15 +489,7 @@ pub fn compute_integer_viewport(physical_size: UVec2) -> Option<Viewport> {
     )
 }
 
-/// Returns `true` when an explicit clean-exit keyboard shortcut (`Ctrl+Q` or
-/// `Alt+F4`) was just pressed. Bare `Escape` is intentionally reserved for
-/// PSIV's `Button::Cancel` binding in [`crate::keymap::BINDINGS`].
-#[must_use]
-pub fn quit_shortcut_pressed(keys: &ButtonInput<KeyCode>) -> bool {
-    let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
-    let alt = keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight);
-    (ctrl && keys.just_pressed(KeyCode::KeyQ)) || (alt && keys.just_pressed(KeyCode::F4))
-}
+pub use kit_bevy_shell::window::quit_shortcut_pressed;
 
 fn viewport_matches(current: Option<&Viewport>, next: Option<&Viewport>) -> bool {
     match (current, next) {

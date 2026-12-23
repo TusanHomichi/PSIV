@@ -9,6 +9,7 @@ license.workspace = true
 
 [dependencies]
 kit-diag.workspace = true
+kit-io.workspace = true
 kit-oracle.workspace = true
 psiv-compare.workspace = true
 psiv-data.workspace = true

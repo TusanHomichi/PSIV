@@ -355,11 +355,7 @@ impl ModCatalog {
 /// Whether discovery failed before it could identify every candidate.
 #[must_use]
 pub fn has_unreadable_packs(plan: &ResolvedPlan) -> bool {
-    first_unreadable(plan).is_some()
-}
-
-fn first_unreadable(plan: &ResolvedPlan) -> Option<&kit_pack::resolver::InvalidPack> {
-    plan.invalid.iter().find(|pack| pack.is_unreadable())
+    plan.has_unreadable()
 }
 
 /// The entries a Mods screen starts from: the resolver's (new packs added,
@@ -367,12 +363,9 @@ fn first_unreadable(plan: &ResolvedPlan) -> Option<&kit_pack::resolver::InvalidP
 /// exactly as they are, so no flag or place is lost.
 #[must_use]
 pub fn effective_entries(saved: &ModSettings, plan: &ResolvedPlan) -> ModSettings {
-    if has_unreadable_packs(plan) {
-        return saved.clone();
-    }
     ModSettings {
         root: saved.root.clone(),
-        entries: plan.entries.clone(),
+        entries: plan.effective_entries(&saved.entries),
     }
 }
 
@@ -382,17 +375,20 @@ pub fn effective_entries(saved: &ModSettings, plan: &ResolvedPlan) -> ModSetting
 ///
 /// Discovery is incomplete. Keep the saved list until the next complete scan.
 pub fn entries_to_save(plan: &ResolvedPlan, draft: &ModSettings) -> Result<ModSettings, ModError> {
-    if let Some(pack) = first_unreadable(plan) {
-        return Err(ModError::new(
+    match plan.entries_to_save(&draft.entries) {
+        Ok(entries) => Ok(ModSettings {
+            root: draft.root.clone(),
+            entries,
+        }),
+        Err(pack) => Err(ModError::new(
             pack.source.clone(),
             super::MOD_MANIFEST_FILE,
             format!(
                 "could not be read, so the mod list stays as saved until it can be: {}",
                 pack.error
             ),
-        ));
+        )),
     }
-    Ok(draft.clone())
 }
 
 /// Loads the root at `root_dir` with exactly the packs at `mods`, all

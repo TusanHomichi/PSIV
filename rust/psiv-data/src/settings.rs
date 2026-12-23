@@ -700,12 +700,8 @@ impl GameSettings for PlayerSettings {
     }
 
     fn schema() -> serde_json::Value {
-        let generator = schemars::generate::SchemaSettings::draft2020_12()
-            .with(|s| s.inline_subschemas = true)
-            .into_generator();
-        let mut schema = generator.into_root_schema_for::<Self>().to_value();
+        let mut schema = kit_settings::inline_game_schema::<Self>();
         if let Some(object) = schema.as_object_mut() {
-            object.remove("$schema");
             object.remove("title");
         }
         schema
