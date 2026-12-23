@@ -42,3 +42,42 @@ all = { level = "warn", priority = -1 }
 dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
+
+# Match rust/Cargo.toml so dev and test builds keep retail overflow checks and
+# debug assertions on, share dependency builds, omit heavy external DWARF, and
+# optimize the real-time YM2612 + SN76489 audio pipeline.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+debug-assertions = true
+overflow-checks = true
+
+[profile.test]
+opt-level = 1
+debug = "line-tables-only"
+debug-assertions = true
+overflow-checks = true
+
+[profile.dev.package."*"]
+debug = 0
+
+[profile.test.package."*"]
+debug = 0
+
+[profile.dev.package.psiv-sound]
+opt-level = 3
+
+[profile.test.package.psiv-sound]
+opt-level = 3
+
+[profile.dev.package.opn2]
+opt-level = 3
+
+[profile.test.package.opn2]
+opt-level = 3
+
+[profile.dev.package.sn76489]
+opt-level = 3
+
+[profile.test.package.sn76489]
+opt-level = 3

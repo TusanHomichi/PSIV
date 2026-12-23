@@ -13,7 +13,8 @@
 //!
 //! | window | opens |
 //! | --- | --- |
-//! | `preemptive` | the measured tape-07 post-roll opening (seed/count fixture) |
+//! | `preemptive` | the measured tape-07 post-roll preemptive opening (seed/count fixture) |
+//! | `ambush` | the measured tape-07 post-roll ambush opening (seed/count fixture) |
 //! | `top` | the COMD/MACR/RUN options |
 //! | `strip` | the first actor's command strip |
 //! | `tech`, `skill`, `item` | that list window |
@@ -142,13 +143,14 @@ struct Spec {
     defend_round: bool,
     attack_timeline: bool,
     preemptive: bool,
+    ambush: bool,
 }
 
 fn parse(spec: &str) -> Result<Spec, String> {
     let mut parts = spec.split(',');
     let kind = parts.next().unwrap_or_default().trim();
     let (window, strip) = match kind {
-        "top" | "preemptive" => (None, false),
+        "top" | "preemptive" | "ambush" => (None, false),
         "strip" => (None, true),
         "tech" => (Some(MenuPage::Techniques), false),
         "skill" => (Some(MenuPage::Skills), false),
@@ -165,6 +167,7 @@ fn parse(spec: &str) -> Result<Spec, String> {
         defend_round: false,
         attack_timeline: false,
         preemptive: kind == "preemptive",
+        ambush: kind == "ambush",
     };
     for part in parts {
         let (key, value) = part
@@ -228,7 +231,10 @@ impl Session {
             return refuse(error);
         }
         if spec.preemptive {
-            return core.debug_preemptive_opening(formation);
+            return core.debug_priority_opening(formation, 0x18FF, 0x2C5A9843);
+        }
+        if spec.ambush {
+            return core.debug_priority_opening(formation, 0x1900, 0xAC599843);
         }
         let party = core.runtime.battle_party();
         if let Err(error) = core.runtime.start_battle(formation, party) {
@@ -259,11 +265,17 @@ impl Session {
 
 impl SessionCore {
     /// Isolated tape-07 origin, not a campaign or natural priority draw.
-    /// The real core rolls preemptive using its ordinary HV surrogate; then
-    /// the fixture seats the measured post-roll seed/count (US f24840).
-    fn debug_preemptive_opening(&mut self, formation: u16) -> BattleFrame {
+    /// The real core rolls the requested signed priority using its ordinary HV
+    /// surrogate (`0x18FF` for preemptive, `0x1900` for ambush); then the
+    /// fixture seats the measured post-roll seed/count (US f24840).
+    fn debug_priority_opening(
+        &mut self,
+        formation: u16,
+        roll: u16,
+        post_roll_seed: u32,
+    ) -> BattleFrame {
         self.runtime.frames = 23949;
-        let word = HV_SURROGATE.wrapping_add(23949).wrapping_sub(0x18FF);
+        let word = HV_SURROGATE.wrapping_add(23949).wrapping_sub(roll);
         self.runtime.rng = Lcg41::new((u32::from(word) << 16) | 0x9843);
         let timeline = match self
             .runtime
@@ -277,7 +289,7 @@ impl SessionCore {
                 };
             }
         };
-        self.runtime.rng = Lcg41::new(0x2C5A9843);
+        self.runtime.rng = Lcg41::new(post_roll_seed);
         let mut mode =
             BattleMode::begin(&self.runtime, timeline, BattleStart::Encounter(formation));
         let frame = mode.start_frame(&self.runtime);

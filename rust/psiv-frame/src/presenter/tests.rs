@@ -73,3 +73,32 @@ fn check_palette_dependency(staff: bool) {
     assert!(changed);
     assert_ne!(before, tinted);
 }
+
+#[test]
+fn unmapped_type_one_cell_warns_without_failing_the_host() {
+    let pack = PackOverlay::base(psiv_testkit::sandbox_pack());
+    let session = Session::start(GameData::load_overlay(&pack).unwrap())
+        .field()
+        .unwrap();
+    let mut state = PresentationState::default();
+    state.enter_field(&session);
+    let mut effects = super::state::HostEffects::new(
+        psiv_runtime::FrameMode::Field,
+        false,
+        super::state::CameraTarget::Field(0, 0),
+    );
+    state.apply_events(
+        &session,
+        &[psiv_runtime::RuntimeEvent::WarpUnmapped {
+            cell: psiv_core::Cell::new(30, 19),
+        }],
+        &mut effects,
+    );
+    assert!(
+        effects.errors.is_empty(),
+        "unmapped type-1 cell must not latch a fatal host error: {:?}",
+        effects.errors
+    );
+    assert_eq!(effects.warnings.len(), 1);
+    assert!(effects.warnings[0].contains("type-1 cell"));
+}

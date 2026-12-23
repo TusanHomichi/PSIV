@@ -65,7 +65,7 @@ for details.
 ## Launch the native game
 
 ```bash
-cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy-preview
+cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy
 ```
 
 For campaign replay, run

@@ -110,13 +110,18 @@ pub(crate) const LOAD_FLAG_REFRESH_KEEP_OBJECTS: u8 = 0b0000_1000;
 /// Bit 7: "skip palette fade in" (`ps4.asm:107628`).
 pub(crate) const LOAD_FLAG_SKIP_FADE: u8 = 0b1000_0000;
 
-/// What a cutscene-return reload decided: the two flag-dependent frame terms.
+/// What a cutscene-return reload decided: the two flag-dependent frame terms,
+/// plus the new [`LoadedMap`] when `GameMode_LoadFieldMap`'s redirects changed
+/// the loaded map (#152).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CutsceneReload {
     /// The music branch wrote `Saved_Sound_Index`: one more `VInt_Prepare`.
     pub(crate) music_written: bool,
     /// Bit 7 was set: no `Pal_FadeIn`.
     pub(crate) skip_fade: bool,
+    /// Present when the redirect loaded a different map than was live before
+    /// the reload.
+    pub(crate) redirected: Option<LoadedMap>,
 }
 
 /// `AdjustMusicIDs` (`US ROM $0545F0`) itself: the id it leaves in `d0` and
@@ -208,7 +213,11 @@ impl Runtime {
             return Vec::new();
         }
         match self.refresh_field_after_battle() {
-            Ok(()) => vec![RuntimeEvent::MapRefreshed],
+            Ok(Some(loaded)) => vec![
+                loaded.event(WarpTrigger::NormalGround),
+                RuntimeEvent::MapRefreshed,
+            ],
+            Ok(None) => vec![RuntimeEvent::MapRefreshed],
             Err(error) => vec![RuntimeEvent::MapRefreshFailed {
                 error: error.to_string(),
             }],
@@ -278,6 +287,7 @@ impl Runtime {
     /// music branch spent its extra `VInt_Prepare` (`:107619-107626`) and
     /// whether bit 7 skipped the fade.
     pub(crate) fn reload_field_after_cutscene(&mut self) -> Result<CutsceneReload, BridgeError> {
+        let previous_loaded = self.map.id();
         let load = self.redirect_kept_load();
         let target = load.map;
         let raw_music = self
@@ -318,9 +328,14 @@ impl Runtime {
         }
         // `FieldRoutine_PlaceName` runs after every field load.
         self.apply_travel_entry();
+        let redirected = (target != previous_loaded).then_some(LoadedMap {
+            map: target,
+            music: music_written.then_some(self.saved_sound_index),
+        });
         Ok(CutsceneReload {
             music_written,
             skip_fade,
+            redirected,
         })
     }
 
@@ -364,11 +379,12 @@ impl Runtime {
         )
     }
 
-    pub(crate) fn refresh_field_after_battle(&mut self) -> Result<(), BridgeError> {
+    pub(crate) fn refresh_field_after_battle(&mut self) -> Result<Option<LoadedMap>, BridgeError> {
         // GameMode_LoadFieldMap with Map_Load_Flags bit 0: the map-data
         // walk runs, while object initialization, party placement and camera
         // initialization do not. The loader's redirects run first, as on
         // every `GameMode_LoadFieldMap`.
+        let previous_loaded = self.map.id();
         let load = self.redirect_kept_load();
         // `loc_51AB2` runs on every load, this one included
         // (`ps4.asm:107556`), before the map-data walk: the record's gate
@@ -385,7 +401,10 @@ impl Runtime {
         self.apply_map_load_flags(MapLoad::Field);
         self.scene_triggers_pending = true;
         self.field_status.clock.reset();
-        Ok(())
+        Ok((load.map != previous_loaded).then_some(LoadedMap {
+            map: load.map,
+            music: None,
+        }))
     }
 
     /// A field load from the current map with no alignment: the tests' way
@@ -664,16 +683,46 @@ mod kept_load_redirects {
     }
 
     /// `AdjustReshelMap` runs on the battle return's load: with `$9E` set
-    /// after the map loaded, the return reads `Reshel1 + 1`; without it (the
-    /// negative control) the map stays.
+    /// after the map loaded, `return_to_field` reads `Reshel1 + 1` and emits
+    /// `MapChanged` alongside `MapRefreshed` (#152); without it (the negative
+    /// control) the map stays and only `MapRefreshed` is emitted.
     #[test]
     fn the_battle_return_load_follows_the_redirects() {
         for (flag, want) in [(true, RESHEL_1 + 1), (false, RESHEL_1)] {
             let Some(mut rt) = on_reshel(flag) else {
                 return;
             };
-            rt.refresh_field_after_battle().unwrap();
+            rt.battle_field_refresh_pending = true;
+            let events = rt.return_to_field();
             assert_eq!(rt.map_id(), MapId(want), "Dark Force 2 {flag}");
+            assert!(
+                events.contains(&RuntimeEvent::MapRefreshed),
+                "battle return always emits MapRefreshed: {events:?}"
+            );
+            let changed: Vec<LoadedMap> = events
+                .iter()
+                .filter_map(|e| match e {
+                    RuntimeEvent::MapChanged {
+                        map,
+                        trigger: WarpTrigger::NormalGround,
+                    } => Some(*map),
+                    _ => None,
+                })
+                .collect();
+            if flag {
+                assert_eq!(
+                    changed.len(),
+                    1,
+                    "redirected battle return emits MapChanged"
+                );
+                assert_eq!(changed[0].id(), MapId(want));
+                assert_eq!(changed[0].music_change(), None);
+            } else {
+                assert!(
+                    changed.is_empty(),
+                    "unredirected battle return must not emit MapChanged: {events:?}"
+                );
+            }
         }
     }
 
@@ -733,15 +782,53 @@ mod kept_load_redirects {
         assert_eq!(rt.saved_map_index_2, 0x1234);
     }
 
-    /// The same on the cutscene return's load.
+    /// The same on the cutscene return's load: a redirected reload emits
+    /// `MapChanged` before `FieldReload` (#152), while an unredirected reload
+    /// emits only `FieldReload`.
     #[test]
     fn the_cutscene_return_load_follows_the_redirects() {
         for (flag, want) in [(true, RESHEL_1 + 1), (false, RESHEL_1)] {
             let Some(mut rt) = on_reshel(flag) else {
                 return;
             };
-            rt.reload_field_after_cutscene().unwrap();
+            rt.scene_event = psiv_core::EventIndex(0x8000);
+            rt.scene_returned = Some(0);
+            let mut events = Vec::new();
+            assert!(rt.begin_cutscene_return(&mut events));
             assert_eq!(rt.map_id(), MapId(want), "Dark Force 2 {flag}");
+            let map_changed_pos = events.iter().position(|e| {
+                matches!(
+                    e,
+                    RuntimeEvent::MapChanged {
+                        map,
+                        trigger: WarpTrigger::NormalGround,
+                    } if map.id() == MapId(want)
+                )
+            });
+            let field_reload_pos = events.iter().position(|e| {
+                matches!(
+                    e,
+                    RuntimeEvent::ScenePresentation {
+                        op: SceneOp::Presentation(psiv_core::PresentationOp::FieldReload { .. }),
+                        ..
+                    }
+                )
+            });
+            assert!(
+                field_reload_pos.is_some(),
+                "expected FieldReload: {events:?}"
+            );
+            if flag {
+                assert!(
+                    map_changed_pos.is_some_and(|pos| pos < field_reload_pos.unwrap()),
+                    "redirected cutscene return must emit MapChanged before FieldReload: {events:?}"
+                );
+            } else {
+                assert!(
+                    map_changed_pos.is_none(),
+                    "unredirected cutscene return must not emit MapChanged: {events:?}"
+                );
+            }
         }
     }
 

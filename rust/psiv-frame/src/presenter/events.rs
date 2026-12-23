@@ -97,8 +97,13 @@ impl PresentationState {
                     ));
                 }
                 RuntimeEvent::WarpUnmapped { cell } => {
+                    // Retail `MapTransTile_MapChange` (`ps4.asm:91303-91319`)
+                    // returns `0` when a type-1 cell has no matching doorway
+                    // record (for example `AirCastle_F1` warp 0's doorway row).
+                    // Surface it as a non-fatal warning rather than a fatal
+                    // host error.
                     effects
-                        .errors
+                        .warnings
                         .push(format!("type-1 cell with no doorway record at {cell:?}"));
                 }
                 RuntimeEvent::SceneStarted { trigger } => {

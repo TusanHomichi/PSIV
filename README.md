@@ -88,18 +88,18 @@ From a directory of your choice:
 git clone https://github.com/TusanHomichi/PSIV.git
 cd PSIV
 cargo run --release --manifest-path rust/Cargo.toml -p psiv-pack -- "/path/to/Phantasy Star IV (USA).md" runtime-pack
-cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy-preview
+cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy
 ```
 
 1. `psiv-pack` builds the data pack from your ROM into `runtime-pack/` in a
    few seconds. The ROM can live anywhere.
-2. `cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy-preview` builds
+2. `cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy` builds
    and launches the native Bevy desktop runtime (`bevy/`). On Linux, install
    the system graphics and audio development libraries listed in
    [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#current-environment).
 3. To try the built-in zero-ROM MIT starter pack instead of building
    `runtime-pack/`, run:
-   `PSIV_RUNTIME_PACK="$PWD/packs/sandbox" PSIV_SAVE_DIR="$PWD/build/sandbox-saves" cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy-preview`
+   `PSIV_RUNTIME_PACK="$PWD/packs/sandbox" PSIV_SAVE_DIR="$PWD/build/sandbox-saves" cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy`
 
 The [developer guide](docs/DEVELOPMENT.md) covers everything past playing:
 tests, Steam Deck branch builds, the cartridge oracle, and the verification

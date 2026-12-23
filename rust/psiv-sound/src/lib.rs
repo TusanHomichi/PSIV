@@ -111,8 +111,8 @@ impl Default for AudioMix {
 }
 
 /// A live YM2612 + SN76489 machine with the PSIV bytecode driver in front of
-/// it.  It is intentionally single-threaded; the Godot bridge owns it on its
-/// audio-output node and asks for PCM frames when the generator has room.
+/// it. It is intentionally single-threaded; the host audio bridge owns it on
+/// its audio-output callback and asks for PCM frames as the ring buffer drains.
 pub struct SoundMachine {
     driver: driver::Driver,
     ym: Ym2612,
@@ -210,8 +210,9 @@ impl SoundMachine {
         frame
     }
 
-    /// Renders native-rate stereo frames.  The driver tick is scheduled from
-    /// the exact sample clock so Godot does not become the sequencer clock.
+    /// Renders native-rate stereo frames. The driver tick is scheduled from
+    /// the exact sample clock so the host frame loop does not become the
+    /// sequencer clock.
     pub fn render_frames(&mut self, count: usize) -> Vec<StereoFrame> {
         let mut frames = vec![StereoFrame::default(); count];
         self.render_into(&mut frames);

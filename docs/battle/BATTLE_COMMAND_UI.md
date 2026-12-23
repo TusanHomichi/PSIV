@@ -261,6 +261,27 @@ state/visual certification, not naturally drawn priority or campaign input
 proof. Other rosters and mounted cases retain the explicitly recorded
 [upload approximation](../source-notes/battle-party.md#preemptive-opening-implementation-limits).
 
+### Ambush opening
+
+Negative priority (`Battle_Priority < 0`) dispatches US `$5326..$5358`
+instead of opening any command or transient window, following the
+[measured signed-priority schedule](BATTLE_MEASUREMENTS.md#signed-priority-opening-fixtures):
+
+- the enemy-name routine stays parked (`opening_name_width` is `Some(0)`
+  only on the initial 3+-member upload hold, then `None` so the bottom
+  status strip draws without an enemy-name window),
+- after the initial held lag sample at offset 1, the eight-frame timer
+  decrements nine times (`8` down through `-1`, offsets 2..=10,
+  `$52C2..$52CA`), ignoring all button input,
+- on offset 11 (10 counted steps total), continuation `$E` runs
+  `Battle_OrderTurns` (`$54CC..$56D8`) to submit the enemy-only round and
+  clear `Battle_Priority` back to normal; ordinary main options open after
+  the enemy-only round's beats finish.
+
+A failed `RUN` resolves its enemy-only counterattack inline inside the
+submitted round and never re-enters `Opening`. The isolated tape-07 seed
+fixture is `PSIV_DEBUG_BATTLE_WINDOW=ambush` (`opening_tests.rs`).
+
 ### Mounted windows (#857)
 
 With `Vehicle_Index` set every window `Battle_SetupWindow` (`ps4.asm:311176`)
@@ -317,11 +338,9 @@ block goes is a
 
 ### Not modelled, named
 
-- The ambush handoff retains the port's narration timing pending
-  [#722](https://github.com/TusanHomichi/PSIV/issues/722). It has not yet
-  joined the opening state. The integrated campaign/seed verification belongs
-  to [#723](https://github.com/TusanHomichi/PSIV/issues/723), under
-  [#708](https://github.com/TusanHomichi/PSIV/issues/708).
+- The integrated campaign/resume verification record for both signed-priority
+  openings remains tracked under
+  [#723](https://github.com/TusanHomichi/PSIV/issues/723).
 - The port's own target pages (below) record the order at once: the
   cartridge picks a target over its strip and closes the strip after, which
   the port's one-list page does not draw.

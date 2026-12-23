@@ -77,26 +77,23 @@ fn a_garuberk_door_opens_takes_the_party_through_and_shuts_behind_it() {
         } else {
             Input::Direction(Direction::Up)
         };
-        // The step onto the open door lands on a type-1 cell, and the scene
-        // `RunEvent_EnterGrbkTwDoor` starts owns that frame: `RunEvents` runs
-        // before `RunMapTransitions` (`ps4.asm:116768-116773`), so the
-        // `WarpUnmapped` the probe reports beside the scene is no fault (the
-        // runner's rule, RUNNER_LOG H24, commit 0faa91b^). Anything else stays one.
+        // The step onto the open door lands on a type-1 cell, and `RunEvents`
+        // runs before `RunMapTransitions` (`ps4.asm:116768-116773`): the scene
+        // `RunEvent_EnterGrbkTwDoor` owns that frame, so no `WarpUnmapped` or
+        // fault event may be emitted.
         let events = rt.tick(input);
         let door = events
             .iter()
             .any(|e| matches!(e, RuntimeEvent::SceneStarted { trigger: 0x22 }));
         assert!(
-            !events.iter().any(|event| match event {
-                RuntimeEvent::WarpUnmapped { .. } => !door,
-                other => matches!(
-                    other,
-                    RuntimeEvent::SceneFaulted { .. }
-                        | RuntimeEvent::SceneMissing { .. }
-                        | RuntimeEvent::MapRefreshFailed { .. }
-                        | RuntimeEvent::UnpackedTarget { .. }
-                ),
-            }),
+            !events.iter().any(|event| matches!(
+                event,
+                RuntimeEvent::WarpUnmapped { .. }
+                    | RuntimeEvent::SceneFaulted { .. }
+                    | RuntimeEvent::SceneMissing { .. }
+                    | RuntimeEvent::MapRefreshFailed { .. }
+                    | RuntimeEvent::UnpackedTarget { .. }
+            )),
             "unexpected event: {events:?}"
         );
         started |= door;
@@ -147,16 +144,14 @@ fn the_other_garuberk_door_returns_through_the_same_warp() {
             .iter()
             .any(|e| matches!(e, RuntimeEvent::SceneStarted { trigger: 0x22 }));
         assert!(
-            !events.iter().any(|event| match event {
-                RuntimeEvent::WarpUnmapped { .. } => !door,
-                other => matches!(
-                    other,
-                    RuntimeEvent::SceneFaulted { .. }
-                        | RuntimeEvent::SceneMissing { .. }
-                        | RuntimeEvent::MapRefreshFailed { .. }
-                        | RuntimeEvent::UnpackedTarget { .. }
-                ),
-            }),
+            !events.iter().any(|event| matches!(
+                event,
+                RuntimeEvent::WarpUnmapped { .. }
+                    | RuntimeEvent::SceneFaulted { .. }
+                    | RuntimeEvent::SceneMissing { .. }
+                    | RuntimeEvent::MapRefreshFailed { .. }
+                    | RuntimeEvent::UnpackedTarget { .. }
+            )),
             "{events:?}"
         );
         started |= door;

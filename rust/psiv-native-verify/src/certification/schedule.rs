@@ -1,6 +1,6 @@
 //! Grouping, timing, worker-count, launch schedule, and environment rules.
 //!
-//! Pairs with identical clone environments replay one deterministic Godot run,
+//! Pairs with identical clone environments replay one deterministic Bevy run,
 //! so they share one launch (`LaunchGroup`) whose capture schedule saves each
 //! pair's frame at its own tick. Launches are ordered longest-first so parallel
 //! workers minimize makespan while preserving table order on ties.
@@ -69,10 +69,9 @@ pub struct LaunchPaths {
     pub schedule: PathBuf,
     pub saves: PathBuf,
     pub run_log: PathBuf,
-    pub godot_log: PathBuf,
 }
 
-/// One Godot launch: named for its first pair in table order, the environment
+/// One capture launch: named for its first pair in table order, the environment
 /// its pairs share, and their `(pair, tick)` captures in ascending tick order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchGroup {
@@ -106,7 +105,6 @@ impl LaunchGroup {
             schedule: receipt.join(format!("{}-schedule.json", self.name)),
             saves: receipt.join(format!("{}-saves", self.name)),
             run_log: receipt.join(format!("{}-run.log", self.name)),
-            godot_log: receipt.join(format!("{}-godot.log", self.name)),
         }
     }
 
@@ -164,7 +162,7 @@ impl LaunchGroup {
     }
 }
 
-/// Group capture tasks into Godot launches: one [`LaunchGroup`] per distinct
+/// Group capture tasks into host launches: one [`LaunchGroup`] per distinct
 /// `env`, items sorted by ascending tick (stable on ties), groups sorted by
 /// descending `last_tick` (stable on table order ties).
 pub fn group_tasks(tasks: &[CaptureTask]) -> Result<Vec<LaunchGroup>, String> {
@@ -214,7 +212,7 @@ pub fn group_tasks(tasks: &[CaptureTask]) -> Result<Vec<LaunchGroup>, String> {
     Ok(groups)
 }
 
-/// Validate `pairs` and group them into scheduled Godot launches.
+/// Validate `pairs` and group them into scheduled host launches.
 pub fn group_pairs(pairs: &[Pair<'_>]) -> Result<Vec<LaunchGroup>, String> {
     validate_pairs(pairs)?;
     let tasks = pairs

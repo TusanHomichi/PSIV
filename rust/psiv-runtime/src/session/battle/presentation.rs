@@ -242,7 +242,7 @@ impl BattleMode {
             _ => None,
         };
         BattleView {
-            opening_name_width: self.opening.map(super::opening::Opening::name_width),
+            opening_name_width: self.opening.and_then(super::opening::Opening::name_width),
             opening_first_upload: self
                 .opening
                 .is_some_and(super::opening::Opening::first_upload),
@@ -274,10 +274,7 @@ impl BattleMode {
                 .flatten(),
             panes: self.panes.clone(),
             shown: match self.window.as_ref() {
-                _ if self
-                    .opening
-                    .is_some_and(|opening| opening.name_width() == 0) =>
-                {
+                _ if self.opening.and_then(super::opening::Opening::name_width) == Some(0) => {
                     Some(Vec::new())
                 }
                 Some(Window::Commands(commands)) if self.command_open => {
@@ -351,10 +348,7 @@ impl BattleMode {
                 Some(Window::Commands(commands)) if !commands.list_cursor_shown()
             );
         let shown_matches = match self.window.as_ref() {
-            _ if self
-                .opening
-                .is_some_and(|opening| opening.name_width() == 0) =>
-            {
+            _ if self.opening.and_then(super::opening::Opening::name_width) == Some(0) => {
                 view.shown.as_deref() == Some(&[][..])
             }
             Some(Window::Commands(commands)) if self.command_open => match commands.actor() {
@@ -424,7 +418,7 @@ impl BattleMode {
             }
             _ => view.fusion.is_empty(),
         };
-        view.opening_name_width == self.opening.map(super::opening::Opening::name_width)
+        view.opening_name_width == self.opening.and_then(super::opening::Opening::name_width)
             && view.opening_first_upload
                 == self
                     .opening

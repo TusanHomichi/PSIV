@@ -54,10 +54,10 @@ simulation digest, `settings.json` round-trip, save-directory writability
 
 ```bash
 # Release archive (Linux / macOS / Windows — substitute your binary name):
-./psiv --headless --audio-driver Dummy -- --self-check
+./psiv --self-check
 
 # Source checkout:
-cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy-preview -- --self-check
+cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy -- --self-check
 ```
 
 Include the `PSIV self-check: PASS` / `FAIL` block (with per-check lines) in

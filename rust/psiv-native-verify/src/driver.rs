@@ -19,7 +19,7 @@ use crate::certification::runner::TIMEOUT_EXIT_CODE;
 
 const POLL_STEP: Duration = Duration::from_millis(20);
 
-/// Stop only this invocation's process group (including `xvfb-run` and Godot
+/// Stop only this invocation's process group (including any spawned host
 /// children), keeping the leader unreaped until after `SIGKILL` so its PGID
 /// cannot be reused while an uncooperative child remains alive.
 ///

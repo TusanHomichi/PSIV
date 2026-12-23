@@ -35,7 +35,7 @@
 //! `bset #3, Routine_Exit_Flags` (`ps4.asm:152027`), not the `moveq #1, d0`
 //! after it.
 
-use psiv_core::{PresentationOp, SceneOp, field_reload_rows};
+use psiv_core::{PresentationOp, SceneOp, WarpTrigger, field_reload_rows};
 
 use crate::{Runtime, RuntimeEvent};
 
@@ -83,6 +83,9 @@ impl Runtime {
         let setup = rows - FADE_IN_FRAMES;
         let loaded = setup + fade;
         let window = self.place_name_applies();
+        if let Some(loaded) = reload.redirected {
+            events.push(loaded.event(WarpTrigger::NormalGround));
+        }
         events.push(RuntimeEvent::ScenePresentation {
             panel_dialogue_mode: self.panel_dialogue_mode(),
             op: SceneOp::Presentation(PresentationOp::FieldReload { setup, fade }),

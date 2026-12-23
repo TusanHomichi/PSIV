@@ -563,7 +563,7 @@ with the debug environment variables:
 cargo run --release --manifest-path rust/Cargo.toml -p psiv-pack -- mod check runtime-pack mods/tough-zoran
 PSIV_MODS="$PWD/mods/tough-zoran" \
   PSIV_DEBUG_BATTLE=0x8a PSIV_DEBUG_STATE="$PWD/state.json" PSIV_DEBUG_SHOT_FRAME=200 \
-  cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy-preview
+  cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy
 ```
 
 Leaving `PSIV_SAVE_DIR` unset keeps automatic per-mod save isolation active;
