@@ -1,0 +1,193 @@
+{
+  "conary": "note v1",
+  "change": "5rfnths71s3x93ppgfdj13wpmp",
+  "repo": {
+    "owner": "TusanHomichi",
+    "name": "PSIV"
+  },
+  "pr": 1109,
+  "url": "https://github.com/TusanHomichi/PSIV/pull/1109",
+  "summary": "runtime: fix Bevy campaign WarpUnmapped crash, port ambush opening, and clean up Godot leftovers",
+  "task": "tusanhomichi/psiv#152",
+  "author": {
+    "kind": "agent",
+    "login": "TusanHomichi",
+    "id": 41281403,
+    "session": "t3:6ac00c40-7928-4661-84b4-5501cadc39d1"
+  },
+  "landing": {
+    "revision": "9286c6e46bc61a28161f2b8095b5eca92e94e942f47c54af13b6423853e2a23e",
+    "before": "219d363ccaaad884eb8dda563d9fa4d69eb76a56",
+    "after": "1a59212083675fb41de8c0b725d5068487ca45de",
+    "by": {
+      "kind": "merge",
+      "login": "TusanHomichi",
+      "id": 41281403
+    },
+    "at": 1797987481000
+  },
+  "evidence": [
+    {
+      "kind": "ci",
+      "check": "attest / attest",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201912486/job/158154640387"
+    },
+    {
+      "kind": "ci",
+      "check": "rust",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201912486/job/158146977913"
+    },
+    {
+      "kind": "ci",
+      "check": "bevy",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201912486/job/158146977867"
+    },
+    {
+      "kind": "ci",
+      "check": "changes",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201912486/job/158146830324"
+    },
+    {
+      "kind": "ci",
+      "check": "build (linux, ubuntu-22.04)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911151/job/158146827470"
+    },
+    {
+      "kind": "ci",
+      "check": "house",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911183/job/158146826369"
+    },
+    {
+      "kind": "ci",
+      "check": "house/title (#1109)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911183"
+    },
+    {
+      "kind": "ci",
+      "check": "house/file-size (#1109)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911183"
+    },
+    {
+      "kind": "ci",
+      "check": "house/branch (#1109)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911183"
+    },
+    {
+      "kind": "ci",
+      "check": "house/mention (#1109)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911183"
+    },
+    {
+      "kind": "ci",
+      "check": "build (windows, windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911151/job/158146827512"
+    },
+    {
+      "kind": "ci",
+      "check": "bevy (windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911249/job/158146827401"
+    },
+    {
+      "kind": "ci",
+      "check": "rust (windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911227/job/158146827349"
+    },
+    {
+      "kind": "ci",
+      "check": "bevy (macos-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911249/job/158146826747"
+    },
+    {
+      "kind": "ci",
+      "check": "rust (macos-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911227/job/158146826680"
+    },
+    {
+      "kind": "ci",
+      "check": "package (linux, ubuntu-22.04)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911151/job/158171878063"
+    },
+    {
+      "kind": "ci",
+      "check": "package (windows, windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911151/job/158171877796"
+    },
+    {
+      "kind": "ci",
+      "check": "notices",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911151/job/158171358071"
+    },
+    {
+      "kind": "ci",
+      "check": "build (macos, macos-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911151/job/158146827014"
+    },
+    {
+      "kind": "ci",
+      "check": "package (linux, ubuntu-22.04)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911151/job/158181369850"
+    },
+    {
+      "kind": "ci",
+      "check": "build (linux, ubuntu-22.04)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911151/job/158181360306"
+    },
+    {
+      "kind": "ci",
+      "check": "package (windows, windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911151/job/158181296774"
+    },
+    {
+      "kind": "ci",
+      "check": "notices",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911151/job/158181296710"
+    },
+    {
+      "kind": "ci",
+      "check": "build (windows, windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911151/job/158181296162"
+    },
+    {
+      "kind": "ci",
+      "check": "build (macos, macos-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911151/job/158181295037"
+    },
+    {
+      "kind": "ci",
+      "check": "package (macos, macos-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911151/job/158181295032"
+    },
+    {
+      "kind": "ci",
+      "check": "package (macos, macos-latest)",
+      "result": "error",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/51201911151/job/158171877854"
+    }
+  ]
+}
