@@ -616,10 +616,17 @@ impl Runtime {
     /// back to a repository default.
     pub(crate) fn erase_slot(directory: &Path, slot: usize) -> Result<PathBuf, RuntimeSaveError> {
         let path = Self::slot_path(directory, slot)?;
-        // If a prior journal is corrupt, discard it during explicit destructive ERASE
-        // so the player is never permanently stranded by a damaged journal file.
-        if crate::save_txn::recover_slot_transaction(directory, slot).is_err() {
-            crate::save_txn::remove_txn_file(directory, slot)?;
+        // Only discard a genuinely corrupt journal (`InvalidData`) during
+        // explicit destructive ERASE; propagate transient I/O errors intact so
+        // recovery metadata for an in-flight commit is never lost.
+        let mut removed_corrupt_txn = false;
+        match crate::save_txn::recover_slot_transaction(directory, slot) {
+            Ok(()) => {}
+            Err(RuntimeSaveError::Io(err)) if err.kind() == std::io::ErrorKind::InvalidData => {
+                crate::save_txn::remove_txn_file(directory, slot)?;
+                removed_corrupt_txn = true;
+            }
+            Err(err) => return Err(err),
         }
         match std::fs::read(&path) {
             Ok(bytes) => {
@@ -631,6 +638,8 @@ impl Runtime {
                 if sidecar.exists() {
                     psiv_data::mods::remove_slot_mod_state(directory, slot)?;
                     Ok(sidecar)
+                } else if removed_corrupt_txn {
+                    Ok(crate::save_txn::txn_path(directory, slot))
                 } else {
                     Err(RuntimeSaveError::Io(err))
                 }

@@ -810,6 +810,12 @@ end
     assert_eq!(menu.phase, crate::TitlePhase::Menu);
     assert_eq!(menu.window, crate::TitleWindow::SaveOptions);
     assert_eq!(menu.cursor, 0);
+    // Pressing Speak on CONTINUE when only damaged slots exist stays on Menu (never traps player).
+    tap(&mut title_session, crate::Button::Speak);
+    assert_eq!(
+        title_session.title().unwrap().phase,
+        crate::TitlePhase::Menu
+    );
     // Cursor moves to START (1) and ERASE DATA (2), not stuck on row 0!
     tap(&mut title_session, crate::Button::Down);
     assert_eq!(title_session.title().unwrap().cursor, 1);
@@ -831,6 +837,18 @@ end
         "title ERASE DATA must remove corrupt sidecar"
     );
     assert!(!store.erasable_slots()[0]);
+
+    // Corrupt journal alone (with no .sram or sidecar) is erasable and clears cleanly without NotFound.
+    let lone_dir = psiv_testkit::scratch_dir("corrupt-journal-only");
+    std::fs::create_dir_all(&lone_dir).unwrap();
+    std::fs::write(lone_dir.join(".slot_1.txn"), "corrupt\n").unwrap();
+    let lone_store = crate::SaveStore::new(&lone_dir);
+    assert!(lone_store.slot_summaries(&data)[0].is_none());
+    assert!(lone_store.erasable_slots()[0]);
+    lone_store
+        .erase(0)
+        .expect("erasing corrupt-journal-only slot must succeed");
+    assert!(!lone_store.erasable_slots()[0]);
 
     // CFG validation must traverse BOTH branches of BranchModFlag and BranchModVar.
     for bad_branch in [

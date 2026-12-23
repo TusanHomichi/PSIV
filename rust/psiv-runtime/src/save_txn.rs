@@ -29,19 +29,29 @@ use crate::save::RuntimeSaveError;
 /// Write-ahead commit journal for one slot's paired `.sram` + `.mod_state.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SlotTxn {
-    sram_tmp: String,
+    sram_op: SramTxnOp,
     sidecar_tmp: Option<String>,
     remove_sidecar: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SramTxnOp {
+    Put(String),
+    Remove,
+}
+
 impl SlotTxn {
     fn encode(&self) -> String {
+        let sram_line = match &self.sram_op {
+            SramTxnOp::Put(name) => format!("put:{name}"),
+            SramTxnOp::Remove => "remove".to_owned(),
+        };
         let sidecar_line = match (&self.sidecar_tmp, self.remove_sidecar) {
             (Some(name), _) => format!("put:{name}"),
             (None, true) => "remove".to_owned(),
             (None, false) => "keep".to_owned(),
         };
-        format!("v1\nsram={}\nsidecar={sidecar_line}\n", self.sram_tmp)
+        format!("v1\nsram={sram_line}\nsidecar={sidecar_line}\n")
     }
 
     fn decode(raw: &str) -> std::io::Result<Self> {
@@ -55,11 +65,17 @@ impl SlotTxn {
         if lines.next() != Some("v1") {
             return Err(bad("unsupported version"));
         }
-        let sram_tmp = lines
+        let sram_val = lines
             .next()
             .and_then(|l| l.strip_prefix("sram="))
-            .ok_or_else(|| bad("missing sram line"))?
-            .to_owned();
+            .ok_or_else(|| bad("missing sram line"))?;
+        let sram_op = if sram_val == "remove" {
+            SramTxnOp::Remove
+        } else if let Some(name) = sram_val.strip_prefix("put:") {
+            SramTxnOp::Put(name.to_owned())
+        } else {
+            return Err(bad("invalid sram directive"));
+        };
         let sidecar_val = lines
             .next()
             .and_then(|l| l.strip_prefix("sidecar="))
@@ -77,14 +93,14 @@ impl SlotTxn {
             return Err(bad("invalid sidecar directive"));
         };
         Ok(Self {
-            sram_tmp,
+            sram_op,
             sidecar_tmp,
             remove_sidecar,
         })
     }
 }
 
-fn txn_path(directory: &Path, slot: usize) -> PathBuf {
+pub(crate) fn txn_path(directory: &Path, slot: usize) -> PathBuf {
     directory.join(format!(".slot_{}.txn", slot + 1))
 }
 
@@ -194,15 +210,27 @@ pub(crate) fn recover_slot_transaction(
 
     // Validate every staged filename against this slot's exact staging pattern
     // BEFORE performing any filesystem mutation.
-    let sram_tmp = validate_staged_sibling(directory, slot, "sram", &txn.sram_tmp)?;
+    let sram_tmp = match &txn.sram_op {
+        SramTxnOp::Put(name) => Some(validate_staged_sibling(directory, slot, "sram", name)?),
+        SramTxnOp::Remove => None,
+    };
     let sidecar_tmp = txn
         .sidecar_tmp
         .as_deref()
         .map(|name| validate_staged_sibling(directory, slot, "mod_state", name))
         .transpose()?;
 
-    if sram_tmp.exists() {
-        fs::rename(&sram_tmp, sram_path(directory, slot))?;
+    match sram_tmp {
+        Some(tmp) => {
+            if tmp.exists() {
+                fs::rename(&tmp, sram_path(directory, slot))?;
+            }
+        }
+        None => match fs::remove_file(sram_path(directory, slot)) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(RuntimeSaveError::Io(err)),
+        },
     }
     if let Some(sidecar_tmp) = sidecar_tmp {
         if sidecar_tmp.exists() {
@@ -231,20 +259,25 @@ pub(crate) fn read_slot_view_readonly(
     match fs::read_to_string(&journal) {
         Ok(raw) => {
             let txn = SlotTxn::decode(&raw)?;
-            let sram_tmp = validate_staged_sibling(directory, slot, "sram", &txn.sram_tmp)?;
+            let sram_tmp = match &txn.sram_op {
+                SramTxnOp::Put(name) => {
+                    Some(validate_staged_sibling(directory, slot, "sram", name)?)
+                }
+                SramTxnOp::Remove => None,
+            };
             let sidecar_tmp = txn
                 .sidecar_tmp
                 .as_deref()
                 .map(|name| validate_staged_sibling(directory, slot, "mod_state", name))
                 .transpose()?;
-            let sram_bytes = if sram_tmp.exists() {
-                fs::read(&sram_tmp)?
-            } else {
-                match fs::read(sram_path(directory, slot)) {
+            let sram_bytes = match sram_tmp {
+                None => return Ok(None),
+                Some(tmp) if tmp.exists() => fs::read(&tmp)?,
+                Some(_) => match fs::read(sram_path(directory, slot)) {
                     Ok(b) => b,
                     Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
                     Err(err) => return Err(RuntimeSaveError::Io(err)),
-                }
+                },
             };
             let sidecar = if let Some(sidecar_tmp) = sidecar_tmp {
                 if sidecar_tmp.exists() {
@@ -333,7 +366,7 @@ pub(crate) fn commit_slot_transaction(
     // 2. Write the write-ahead journal atomically.
     let journal = txn_path(directory, slot);
     let txn = SlotTxn {
-        sram_tmp: sram_tmp_name,
+        sram_op: SramTxnOp::Put(sram_tmp_name),
         sidecar_tmp: sidecar_tmp_name,
         remove_sidecar: sidecar.is_none(),
     };
@@ -360,8 +393,11 @@ pub(crate) fn commit_slot_transaction(
         return Err(RuntimeSaveError::Io(err));
     }
 
-    // 4. Apply live sidecar rename or removal; on failure, FIRST restore live SRAM
-    //    and ONLY remove the journal and staged sidecar if rollback succeeds.
+    // 4. Apply live sidecar rename or removal.
+    //    On failure, atomically replace the journal with a rollback journal
+    //    (`sidecar=keep`) BEFORE restoring/removing `live_sram`, so no crash
+    //    or journal-deletion error can ever pair restored SRAM with the forward
+    //    sidecar directive.
     let sidecar_result = match &sidecar_tmp {
         Some(tmp) => {
             fs::rename(tmp, slot_mod_state_path(directory, slot)).map_err(RuntimeSaveError::Io)
@@ -369,24 +405,50 @@ pub(crate) fn commit_slot_transaction(
         None => remove_slot_mod_state(directory, slot).map_err(RuntimeSaveError::ModState),
     };
     if let Err(err) = sidecar_result {
-        let rollback_res = match prior_sram {
-            Some(old_bytes) => write_atomic_bytes(
-                &live_sram,
+        let rollback_staged = match prior_sram {
+            Some(old_bytes) => stage_exclusive_bytes(
                 directory,
-                &format!(".slot_{}.rollback.tmp", slot + 1),
+                &format!(".slot_{}.sram.tmp", slot + 1),
                 &old_bytes,
-            ),
-            None => match fs::remove_file(&live_sram) {
-                Ok(()) => Ok(()),
-                Err(rm_err) if rm_err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(rm_err) => Err(rm_err),
-            },
+            )
+            .ok()
+            .and_then(|tmp| {
+                let name = tmp.file_name()?.to_str()?.to_owned();
+                Some((Some(tmp), SramTxnOp::Put(name)))
+            }),
+            None => Some((None, SramTxnOp::Remove)),
         };
-        if rollback_res.is_ok() {
-            // Live SRAM is restored to prior state; now safe to discard journal & staged sidecar.
-            if fs::remove_file(&journal).is_ok()
-                && let Some(ref tmp) = sidecar_tmp
+        if let Some((rollback_tmp, rollback_sram_op)) = rollback_staged {
+            let rollback_txn = SlotTxn {
+                sram_op: rollback_sram_op,
+                sidecar_tmp: None,
+                remove_sidecar: false,
+            };
+            if write_atomic_bytes(
+                &journal,
+                directory,
+                &format!(".slot_{}.txn.tmp", slot + 1),
+                rollback_txn.encode().as_bytes(),
+            )
+            .is_ok()
             {
+                // Forward journal is now atomically replaced by rollback (`sidecar=keep`);
+                // safe to delete unused staged sidecar and apply the SRAM rollback.
+                if let Some(ref tmp) = sidecar_tmp {
+                    let _ = fs::remove_file(tmp);
+                }
+                let applied = match rollback_tmp {
+                    Some(tmp) => fs::rename(&tmp, &live_sram),
+                    None => match fs::remove_file(&live_sram) {
+                        Ok(()) => Ok(()),
+                        Err(rm_err) if rm_err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                        Err(rm_err) => Err(rm_err),
+                    },
+                };
+                if applied.is_ok() {
+                    let _ = fs::remove_file(&journal);
+                }
+            } else if let Some(tmp) = rollback_tmp {
                 let _ = fs::remove_file(tmp);
             }
         }
@@ -428,7 +490,7 @@ mod tests {
         let sidecar_tmp = stage_slot_mod_state(&dir, 0, &new_sidecar).unwrap();
         fs::write(&live_sram, b"new-sram").unwrap();
         let txn = SlotTxn {
-            sram_tmp: ".slot_1.sram.tmp.1.0".to_owned(),
+            sram_op: SramTxnOp::Put(".slot_1.sram.tmp.1.0".to_owned()),
             sidecar_tmp: Some(
                 sidecar_tmp
                     .file_name()
@@ -455,7 +517,7 @@ mod tests {
         // Simulate crash during empty-state save (remove_sidecar = true) after new SRAM written.
         fs::write(&live_sram, b"empty-mod-sram").unwrap();
         let empty_txn = SlotTxn {
-            sram_tmp: ".slot_1.sram.tmp.1.1".to_owned(),
+            sram_op: SramTxnOp::Put(".slot_1.sram.tmp.1.1".to_owned()),
             sidecar_tmp: None,
             remove_sidecar: true,
         };
@@ -477,11 +539,25 @@ mod tests {
         assert!(!txn_path(&dir, 0).exists());
         fs::remove_dir(&live_sidecar).unwrap();
 
+        // Rollback journal recovery (sidecar=keep): crash after rollback journal commit
+        // restores old SRAM without touching the existing sidecar.
+        psiv_data::mods::write_slot_mod_state_atomic(&dir, 0, &old_sidecar).unwrap();
+        let rb_tmp = stage_exclusive_bytes(&dir, ".slot_1.sram.tmp", b"restored-sram").unwrap();
+        let rb_txn = SlotTxn {
+            sram_op: SramTxnOp::Put(rb_tmp.file_name().unwrap().to_str().unwrap().to_owned()),
+            sidecar_tmp: None,
+            remove_sidecar: false,
+        };
+        fs::write(txn_path(&dir, 0), rb_txn.encode()).unwrap();
+        recover_slot_transaction(&dir, 0).unwrap();
+        assert_eq!(fs::read(&live_sram).unwrap(), b"restored-sram");
+        assert_eq!(read_slot_mod_state(&dir, 0).unwrap(), Some(old_sidecar));
+
         // Spoofed sibling filename targeting slot 2 is rejected BEFORE any mutation.
         let slot2 = sram_path(&dir, 1);
         fs::write(&slot2, b"slot-2-untouched").unwrap();
         let spoof = SlotTxn {
-            sram_tmp: "slot_2.sram".to_owned(),
+            sram_op: SramTxnOp::Put("slot_2.sram".to_owned()),
             sidecar_tmp: None,
             remove_sidecar: false,
         };

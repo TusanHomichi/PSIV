@@ -456,7 +456,10 @@ impl TitleMode {
     /// (`loc_43AF8`).
     fn accept(&mut self) -> TitleAction {
         let picked = match self.phase {
-            TitlePhase::PressStart | TitlePhase::Menu => true,
+            TitlePhase::PressStart => true,
+            TitlePhase::Menu => {
+                !(self.has_any_slot() && self.cursor == 0 && !self.slots.iter().any(|slot| *slot))
+            }
             TitlePhase::Slots => self.slots.get(self.cursor).copied().unwrap_or(false),
             TitlePhase::EraseSlots => self
                 .erasable_slots
@@ -486,8 +489,10 @@ impl TitleMode {
                 return TitleAction::Start;
             }
             TitlePhase::Menu if self.cursor == 0 => {
-                self.phase = TitlePhase::Slots;
-                self.cursor = self.slots.iter().position(|slot| *slot).unwrap_or(0);
+                if let Some(first) = self.slots.iter().position(|slot| *slot) {
+                    self.phase = TitlePhase::Slots;
+                    self.cursor = first;
+                }
             }
             TitlePhase::Menu if self.cursor == 1 => return TitleAction::Start,
             TitlePhase::Menu => {
