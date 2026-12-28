@@ -463,3 +463,158 @@ fn wasm_fuel_exhaustion_poisons_and_falls_back_directly_to_retail_bypassing_expr
         retail_dmg + 25
     );
 }
+
+#[test]
+fn wasm_rewards_fault_falls_back_directly_to_retail_and_cached_module_survives_disk_overwrite() {
+    use psiv_core::battle::BattleFormulaHooks as _;
+
+    let scratch = psiv_testkit::scratch_dir("rt-wasm-rewards-and-cache");
+    let sandbox = psiv_testkit::sandbox_pack();
+
+    // 1. WASM battle.rewards fault isolation: infinite-loop WASM rewards provider
+    //    ordered after a competing expr victory_meseta formula + reward_bonus table
+    //    must fall back DIRECTLY to untouched retail meseta (not the expr formula!).
+    let expr_rewards = scratch.join("expr-rewards");
+    init_mod_dir(
+        &expr_rewards,
+        &json!({
+            "schema_version": 1,
+            "id": "expr-rewards",
+            "name": "Expr Rewards",
+            "version": "1.0.0",
+            "kind": "overlay",
+            "capabilities": [CAP_SIM_BATTLE]
+        }),
+    )
+    .unwrap();
+    std::fs::create_dir_all(expr_rewards.join("patches/rules")).unwrap();
+    std::fs::write(
+        expr_rewards.join("patches/rules/expr.json"),
+        serde_json::to_vec(&json!({
+            "formulas": { "battle.victory_meseta": "base_meseta + 900" },
+            "rule_tables": {
+                "battle.reward_bonus": [{ "value": "base_meseta + 123" }]
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let spin_rewards = scratch.join("wasm-spin-rewards");
+    init_mod_dir(
+        &spin_rewards,
+        &json!({
+            "schema_version": 1,
+            "id": "wasm-spin-rewards",
+            "name": "WASM Spin Rewards",
+            "version": "1.0.0",
+            "kind": "overlay",
+            "capabilities": [CAP_SIM_BATTLE, CAP_WASM_BATTLE],
+            "load_after": ["expr-rewards"]
+        }),
+    )
+    .unwrap();
+    std::fs::create_dir_all(spin_rewards.join("assets/wasm")).unwrap();
+    std::fs::write(
+        spin_rewards.join("assets/wasm/spin.wasm"),
+        wasm_infinite_loop(),
+    )
+    .unwrap();
+    std::fs::create_dir_all(spin_rewards.join("patches/rules")).unwrap();
+    std::fs::write(
+        spin_rewards.join("patches/rules/wasm.json"),
+        serde_json::to_vec(&json!({
+            "wasm_providers": {
+                "battle.rewards": {
+                    "module": "wasm/spin.wasm",
+                    "export": "spin",
+                    "call_fuel": 500
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let cat = ModCatalog::scan(
+        &sandbox,
+        &Selection::Paths(vec![expr_rewards, spin_rewards]),
+    )
+    .unwrap();
+    let plan = cat.plan(&ModSettings::default());
+    let (overlay, validated) = cat.load_validated(&plan).unwrap();
+    let (mut rt, _) = build_battle_runtime(
+        validated.game_data,
+        validated.battle_files.as_ref().unwrap(),
+    );
+    rt.install_mod_rules(overlay.compiled_rules()).unwrap();
+
+    let meseta = rt
+        .mod_runtime
+        .battle_adapter()
+        .victory_meseta(250, 100, 4, false);
+    assert_eq!(
+        meseta, 250,
+        "faulted WASM battle.rewards must bypass competing expr formula & reward_bonus table"
+    );
+    assert!(
+        rt.mod_runtime()
+            .is_wasm_provider_poisoned("wasm:wasm-spin-rewards:battle.rewards")
+    );
+    assert_eq!(rt.mod_runtime().diagnostics().len(), 1);
+
+    // 2. Post-mount `.wasm` file replacement on disk does NOT affect already-mounted
+    //    `Arc<CompiledModule>` execution (zero disk reopen at runtime).
+    let base_data = GameData::load(&sandbox).unwrap();
+    let base_battles = BattleFiles::load(&sandbox).unwrap();
+    let (mut vanilla, formation_id) = build_battle_runtime(base_data, &base_battles);
+    let retail_dmg = run_single_attack_round(&mut vanilla, formation_id);
+
+    let cache_dir = scratch.join("wasm-cache-check");
+    init_mod_dir(
+        &cache_dir,
+        &json!({
+            "schema_version": 1,
+            "id": "wasm-cache-check",
+            "name": "WASM Cache Check",
+            "version": "1.0.0",
+            "kind": "overlay",
+            "capabilities": [CAP_SIM_BATTLE, CAP_WASM_BATTLE]
+        }),
+    )
+    .unwrap();
+    let wasm_path = cache_dir.join("assets/wasm/plus.wasm");
+    std::fs::create_dir_all(wasm_path.parent().unwrap()).unwrap();
+    std::fs::write(&wasm_path, wasm_plus_25()).unwrap();
+    std::fs::create_dir_all(cache_dir.join("patches/rules")).unwrap();
+    std::fs::write(
+        cache_dir.join("patches/rules/wasm.json"),
+        serde_json::to_vec(&json!({
+            "wasm_providers": {
+                "battle.damage": { "module": "wasm/plus.wasm", "export": "calc" }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let cat_cache = ModCatalog::scan(&sandbox, &Selection::Paths(vec![cache_dir])).unwrap();
+    let plan_cache = cat_cache.plan(&ModSettings::default());
+    let (ov_cache, val_cache) = cat_cache.load_validated(&plan_cache).unwrap();
+
+    // Corrupt/replace the on-disk `.wasm` AFTER staging/mount!
+    std::fs::write(&wasm_path, b"not valid wasm bytes anymore").unwrap();
+
+    let (mut rt_cache, cache_formation) = build_battle_runtime(
+        val_cache.game_data,
+        val_cache.battle_files.as_ref().unwrap(),
+    );
+    rt_cache
+        .install_mod_rules(ov_cache.compiled_rules())
+        .unwrap();
+    assert_eq!(
+        run_single_attack_round(&mut rt_cache, cache_formation),
+        retail_dmg + 25,
+        "runtime must execute staged Arc<CompiledModule> without reopening disk bytes"
+    );
+}

@@ -7,9 +7,44 @@ use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
 use psiv_data::mods::{PackKind, Selection};
-use psiv_pack::mods_report::{inspect_stack, scaffold_starter_mod, validate_stack};
+use psiv_pack::mods_report::{
+    PsivModInspectReport, PsivModValidateReport, PsivScaffoldReport, inspect_stack,
+    scaffold_starter_mod, validate_stack,
+};
 
 use crate::windowed::mod_presentation::validate_wgsl_with_naga;
+
+/// Emits a structured JSON error report on stdout matching the requested `mods`
+/// subcommand (`inspect`, `validate`, or `scaffold`) and returns exit code 1.
+pub fn emit_mods_cli_json_error(subcommand: Option<&str>, message: impl Into<String>) -> ExitCode {
+    let msg = message.into();
+    let json_res = match subcommand {
+        Some("inspect") => serde_json::to_string_pretty(&PsivModInspectReport::from_error(msg)),
+        Some("scaffold") => serde_json::to_string_pretty(&PsivScaffoldReport::from_error(msg)),
+        _ => serde_json::to_string_pretty(&PsivModValidateReport::from_error(msg)),
+    };
+    match json_res {
+        Ok(text) => println!("{text}"),
+        Err(err) => eprintln!("error: JSON encode failed: {err}"),
+    }
+    ExitCode::from(1)
+}
+
+fn parse_non_flag_path(raw: &str) -> Result<PathBuf, String> {
+    if raw.is_empty() || raw.starts_with('-') {
+        return Err(format!(
+            "expected a path value, got flag-like token `{raw}`"
+        ));
+    }
+    Ok(PathBuf::from(raw))
+}
+
+fn parse_non_flag_string(raw: &str) -> Result<String, String> {
+    if raw.is_empty() || raw.starts_with('-') {
+        return Err(format!("expected a value, got flag-like token `{raw}`"));
+    }
+    Ok(raw.to_owned())
+}
 
 /// `psiv-bevy mods <inspect|validate|scaffold>` subcommand arguments.
 #[derive(Debug, Clone, Args)]
@@ -24,13 +59,13 @@ pub enum ModsSubcommand {
     /// and Naga WGSL shader validation).
     Inspect {
         /// Installed root pack directory.
-        #[arg(long, value_name = "DIR")]
+        #[arg(long, value_name = "DIR", value_parser = parse_non_flag_path)]
         root: PathBuf,
         /// Explicit mod overlay directory (may be repeated).
-        #[arg(long = "pack", value_name = "DIR", conflicts_with = "mods_dir")]
+        #[arg(long = "pack", value_name = "DIR", value_parser = parse_non_flag_path, conflicts_with = "mods_dir")]
         packs: Vec<PathBuf>,
         /// Mods directory to scan.
-        #[arg(long, value_name = "DIR", conflicts_with = "packs")]
+        #[arg(long, value_name = "DIR", value_parser = parse_non_flag_path, conflicts_with = "packs")]
         mods_dir: Option<PathBuf>,
         /// Emit machine-readable JSON on stdout (even on failure).
         #[arg(long)]
@@ -40,13 +75,13 @@ pub enum ModsSubcommand {
     /// presentation, and Naga WGSL shader validation).
     Validate {
         /// Installed root pack directory.
-        #[arg(long, value_name = "DIR")]
+        #[arg(long, value_name = "DIR", value_parser = parse_non_flag_path)]
         root: PathBuf,
         /// Explicit mod overlay directory (may be repeated).
-        #[arg(long = "pack", value_name = "DIR", conflicts_with = "mods_dir")]
+        #[arg(long = "pack", value_name = "DIR", value_parser = parse_non_flag_path, conflicts_with = "mods_dir")]
         packs: Vec<PathBuf>,
         /// Mods directory to scan.
-        #[arg(long, value_name = "DIR", conflicts_with = "packs")]
+        #[arg(long, value_name = "DIR", value_parser = parse_non_flag_path, conflicts_with = "packs")]
         mods_dir: Option<PathBuf>,
         /// Fail validation if any shader/presentation warning is present.
         #[arg(long)]
@@ -58,21 +93,22 @@ pub enum ModsSubcommand {
     /// Scaffold a valid starter mod directory using `kit-ui::cli`.
     Scaffold {
         /// Target new directory to create.
+        #[arg(value_parser = parse_non_flag_path)]
         out_dir: PathBuf,
         /// New pack identifier.
-        #[arg(long)]
+        #[arg(long, value_parser = parse_non_flag_string)]
         id: String,
         /// Human-readable display name (defaults to `--id`).
-        #[arg(long)]
+        #[arg(long, value_parser = parse_non_flag_string)]
         name: Option<String>,
         /// Pack kind (`overlay` or `total_conversion`).
-        #[arg(long, default_value = "overlay")]
+        #[arg(long, default_value = "overlay", value_parser = parse_non_flag_string)]
         kind: String,
         /// Optional required base root pack id (overlays only).
-        #[arg(long)]
+        #[arg(long, value_parser = parse_non_flag_string)]
         base: Option<String>,
         /// Optional relative POSIX path to schema directory for `.vscode/settings.json`.
-        #[arg(long)]
+        #[arg(long, value_parser = parse_non_flag_string)]
         schemas: Option<String>,
         /// Emit machine-readable JSON on stdout (even on failure).
         #[arg(long)]
@@ -152,7 +188,7 @@ pub fn run_mods_cli(args: ModsCliArgs) -> ExitCode {
         } => {
             let parsed_kind = match kind.as_str() {
                 "overlay" => PackKind::Overlay,
-                "total_conversion" => PackKind::TotalConversion,
+                "total_conversion" | "total-conversion" => PackKind::TotalConversion,
                 other => {
                     let msg = format!(
                         "invalid --kind `{other}` (expected `overlay` or `total_conversion`)"

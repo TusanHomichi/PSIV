@@ -35,6 +35,7 @@ pub mod spec;
 pub(crate) mod test_fixtures;
 #[cfg(test)]
 mod tests;
+pub mod wgsl_interface;
 
 pub use bounded_source::{
     BoundedPackSource, BoundedReadError, MAX_GENERAL_ASSET_BYTES, MAX_MANIFEST_BYTES,
@@ -79,6 +80,9 @@ pub use saves::{
 };
 pub use schema_gen::{
     MOD_SCHEMA_FILE, SCENE_SCHEMA_FILE, check_mod_schemas, generate_mod_schemas, write_mod_schemas,
+};
+pub use wgsl_interface::{
+    ALLOWED_FRAGMENT_BUILTINS, MAX_MESH2D_FRAGMENT_INPUT_LOCATION, validate_psiv_wgsl_interface,
 };
 
 use kit_diag::SourceMap;

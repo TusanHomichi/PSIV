@@ -295,6 +295,34 @@ impl External {
         }
     }
 
+    fn open_cue_bytes(
+        &mut self,
+        channel: Channel,
+        path: &Path,
+        bytes: &[u8],
+        volume_pct: u16,
+        speed: f32,
+        looping: bool,
+    ) -> Result<Clip, kit_audio::AudioError> {
+        let pcm = if channel == Channel::Effect {
+            if let Some(cached) = self.cache.get(path) {
+                cached
+            } else {
+                let decoded = Arc::new(kit_audio::decode_audio_bytes(bytes)?);
+                self.cache.insert(path.to_owned(), Arc::clone(&decoded));
+                decoded
+            }
+        } else {
+            Arc::new(kit_audio::decode_audio_bytes(bytes)?)
+        };
+        Ok(Clip {
+            kind: ClipKind::Pcm(PcmAudioAsset::one_shot(pcm)),
+            volume_pct: volume_pct.min(200),
+            speed,
+            looping,
+        })
+    }
+
     fn open_cue(
         &mut self,
         channel: Channel,
@@ -338,15 +366,25 @@ impl ExternalAudio for External {
     }
 
     fn load_cue(&mut self, channel: Channel, cue: &ExternalCueRequest) -> Option<Clip> {
-        self.open_cue(
-            channel,
-            &cue.path,
-            cue.volume_pct,
-            cue.playback_speed(),
-            cue.looping,
-        )
-        .inspect_err(|err| eprintln!("audio override {}: {err}", cue.path.display()))
-        .ok()
+        let res = match cue.bytes.as_deref() {
+            Some(bytes) => self.open_cue_bytes(
+                channel,
+                &cue.path,
+                bytes,
+                cue.volume_pct,
+                cue.playback_speed(),
+                cue.looping,
+            ),
+            None => self.open_cue(
+                channel,
+                &cue.path,
+                cue.volume_pct,
+                cue.playback_speed(),
+                cue.looping,
+            ),
+        };
+        res.inspect_err(|err| eprintln!("audio override {}: {err}", cue.path.display()))
+            .ok()
     }
 
     fn start(&mut self, channel: Channel, clip: Clip) {

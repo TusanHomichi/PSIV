@@ -14,11 +14,16 @@ use kit_bevy_shell::presentation::{ShaderOverrides, ThemePalette};
 use kit_ui::ThemeLimits;
 use psiv_data::PackOverlay;
 use psiv_data::mods::{
-    BUILTIN_MOD_OVERLAY_WGSL, SLOT_BATTLE_OVERLAY, SLOT_POST_CRT, psiv_default_moddable_theme,
-    psiv_default_shader_registry, psiv_trusted_overlay_theme,
+    BUILTIN_MOD_OVERLAY_WGSL, MAX_MESH2D_FRAGMENT_INPUT_LOCATION, SLOT_BATTLE_OVERLAY,
+    SLOT_POST_CRT, psiv_default_moddable_theme, psiv_default_shader_registry,
+    psiv_trusted_overlay_theme, validate_psiv_wgsl_interface,
 };
 
-use super::presentation::{DisplayPresentationSettings, PRESENTATION_RENDER_LAYER};
+use super::presentation::{
+    DisplayPresentationSettings, DisplayPresentationState, PRESENTATION_RENDER_LAYER,
+    sync_presentation_system,
+};
+use crate::live_planes::LivePlanesResource;
 use crate::session_host::{HostUpdateSet, PsivSessionResource};
 
 /// Static handle for the `post.crt` mod overlay fragment shader.
@@ -117,6 +122,8 @@ pub fn build_validated_bevy_shader(wgsl: &str, path: &str) -> Shader {
 /// Returns an actionable reason string when parsing, Naga validation, fragment
 /// output typing, or binding layout violates the slot contract.
 pub fn validate_wgsl_with_naga(slot_id: &str, wgsl: &str) -> Result<(), String> {
+    validate_psiv_wgsl_interface(slot_id, wgsl)?;
+
     let module = naga::front::wgsl::parse_str(wgsl)
         .map_err(|err| format!("WGSL parse error in `{slot_id}`: {}", err.message()))?;
 
@@ -128,12 +135,17 @@ pub fn validate_wgsl_with_naga(slot_id: &str, wgsl: &str) -> Result<(), String> 
         .validate(&module)
         .map_err(|err| format!("Naga validation error in `{slot_id}`: {err}"))?;
 
-    // Require `@fragment fn fs_main` returning `@location(0) vec4<f32>`.
+    // Require `@fragment fn fs_main` returning `@location(0) vec4<f32>` and
+    // consuming only Mesh2d-compatible fragment inputs.
     let ep = module
         .entry_points
         .iter()
         .find(|e| e.stage == naga::ShaderStage::Fragment && e.name == "fs_main")
         .ok_or_else(|| format!("slot `{slot_id}` requires `@fragment fn fs_main`"))?;
+
+    for arg in &ep.function.arguments {
+        validate_naga_fragment_input(slot_id, &module, arg.ty, arg.binding.as_ref())?;
+    }
 
     let result = ep.function.result.as_ref().ok_or_else(|| {
         format!("slot `{slot_id}` `fs_main` must return `@location(0) vec4<f32>`")
@@ -145,7 +157,13 @@ pub fn validate_wgsl_with_naga(slot_id: &str, wgsl: &str) -> Result<(), String> 
     }
 
     // Enforce exact Material2d bind-group interface: only optional
-    // `@group(2) @binding(0) var<uniform>` (ModOverlayUniform).
+    // `@group(2) @binding(0) var<uniform>` with laid-out byte size <= 32 bytes.
+    let mut layouter = naga::proc::Layouter::default();
+    layouter
+        .update(module.to_ctx())
+        .map_err(|err| format!("Naga layout error in `{slot_id}`: {err}"))?;
+    let max_uniform_bytes = std::mem::size_of::<ModOverlayUniform>() as u32;
+
     for (_, var) in module.global_variables.iter() {
         let Some(binding) = &var.binding else {
             continue;
@@ -162,9 +180,58 @@ pub fn validate_wgsl_with_naga(slot_id: &str, wgsl: &str) -> Result<(), String> 
                 var.space
             ));
         }
+        let size = layouter[var.ty].size;
+        if size > max_uniform_bytes {
+            return Err(format!(
+                "slot `{slot_id}` `@group(2) @binding(0)` uniform size ({size} bytes) exceeds ModOverlayUniform ({max_uniform_bytes} bytes)"
+            ));
+        }
     }
 
     Ok(())
+}
+
+fn validate_naga_input_binding(
+    slot_id: &str,
+    binding: Option<&naga::Binding>,
+) -> Result<(), String> {
+    match binding {
+        Some(naga::Binding::BuiltIn(
+            naga::BuiltIn::Position { .. } | naga::BuiltIn::FrontFacing,
+        )) => Ok(()),
+        Some(naga::Binding::Location { location, .. })
+            if *location <= MAX_MESH2D_FRAGMENT_INPUT_LOCATION =>
+        {
+            Ok(())
+        }
+        Some(naga::Binding::Location { location, .. }) => Err(format!(
+            "slot `{slot_id}` fragment input `@location({location})` exceeds Mesh2d vertex outputs (0..={MAX_MESH2D_FRAGMENT_INPUT_LOCATION})"
+        )),
+        Some(other) => Err(format!(
+            "slot `{slot_id}` fragment input uses unsupported binding `{other:?}`"
+        )),
+        None => Err(format!(
+            "slot `{slot_id}` fragment input is missing a valid Mesh2d binding"
+        )),
+    }
+}
+
+fn validate_naga_fragment_input(
+    slot_id: &str,
+    module: &naga::Module,
+    ty: naga::Handle<naga::Type>,
+    binding: Option<&naga::Binding>,
+) -> Result<(), String> {
+    if binding.is_some() {
+        return validate_naga_input_binding(slot_id, binding);
+    }
+    if let naga::TypeInner::Struct { members, .. } = &module.types[ty].inner {
+        for member in members {
+            validate_naga_input_binding(slot_id, member.binding.as_ref())?;
+        }
+        return Ok(());
+    }
+    validate_naga_input_binding(slot_id, None)
 }
 
 fn is_vec4_f32(module: &naga::Module, ty: naga::Handle<naga::Type>) -> bool {
@@ -288,6 +355,7 @@ pub fn install_mod_presentation(app: &mut App) {
     app.add_systems(
         Update,
         sync_mod_overlay_system
+            .after(sync_presentation_system)
             .in_set(HostUpdateSet::Present)
             .in_set(super::WindowedPresentSet::SyncPresentation),
     );
@@ -359,6 +427,8 @@ pub fn apply_pack_presentation(world: &mut World, pack: &PackOverlay) {
 struct ModOverlaySyncInputs<'w, 's> {
     time: Option<Res<'w, Time>>,
     settings: Option<Res<'w, DisplayPresentationSettings>>,
+    display_state: Option<Res<'w, DisplayPresentationState>>,
+    live: Option<Res<'w, LivePlanesResource>>,
     session: Option<Res<'w, PsivSessionResource>>,
     state: Option<Res<'w, ModOverlayState>>,
     post_mats: ResMut<'w, Assets<PostCrtOverlayMaterial>>,
@@ -381,19 +451,33 @@ fn sync_mod_overlay_system(mut inputs: ModOverlaySyncInputs<'_, '_>) {
     let Some(state) = inputs.state.as_deref() else {
         return;
     };
-    let neutral = inputs.settings.as_deref().is_some_and(|s| s.neutral);
+    let effective_neutral = inputs
+        .display_state
+        .as_deref()
+        .is_some_and(|ds| ds.effective_neutral)
+        || inputs.settings.as_deref().is_some_and(|s| s.neutral)
+        || inputs
+            .live
+            .as_deref()
+            .is_some_and(|live| live.last_error().is_some());
+    let dims = inputs
+        .display_state
+        .as_deref()
+        .map_or(Vec4::new(320.0, 224.0, 320.0, 224.0), |ds| {
+            ds.last_uniform.dims
+        });
     let in_battle = inputs
         .session
         .as_deref()
         .is_some_and(PsivSessionResource::battle_presentation_active);
     let elapsed = inputs.time.as_deref().map_or(0.0, Time::elapsed_secs);
     let uniform = ModOverlayUniform {
-        dims: Vec4::new(320.0, 224.0, 320.0, 224.0),
+        dims,
         params: Vec4::new(elapsed, if in_battle { 1.0 } else { 0.0 }, 0.0, 0.0),
     };
 
-    let show_post = state.post_crt_active && !neutral;
-    let show_battle = state.battle_overlay_active && in_battle && !neutral;
+    let show_post = state.post_crt_active && !effective_neutral;
+    let show_battle = state.battle_overlay_active && in_battle && !effective_neutral;
 
     if show_post && let Some(mut mat) = inputs.post_mats.get_mut(&state.post_crt_material) {
         mat.uniform = uniform;

@@ -484,3 +484,312 @@ fn fs_main() -> @location(0) vec4<f32> {
         "{err}"
     );
 }
+
+/// Builds a `.wasm` module importing a single function `(module, name)` with the
+/// given Wasm function type bytes (e.g. `[0x60, 1, 0x7F, 1, 0x7F]`) and
+/// exporting `calc: (i32, i32, i32, i32) -> i32`.
+fn wasm_with_import(imp_mod: &str, imp_name: &str, imp_sig: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00];
+    let mut types = vec![2];
+    types.extend_from_slice(imp_sig);
+    types.extend_from_slice(&[0x60, 4, 0x7F, 0x7F, 0x7F, 0x7F, 1, 0x7F]);
+    push_section(&mut out, 1, &types);
+
+    let mut imp = vec![1];
+    push_str(&mut imp, imp_mod);
+    push_str(&mut imp, imp_name);
+    imp.extend_from_slice(&[0x00, 0]);
+    push_section(&mut out, 2, &imp);
+
+    push_section(&mut out, 3, &[1, 1]);
+    let mut exp = vec![1];
+    push_str(&mut exp, "calc");
+    exp.extend_from_slice(&[0x00, 1]);
+    push_section(&mut out, 7, &exp);
+    let body = [0u8, 0x20, 0x03, 0x0B];
+    let mut code = vec![1];
+    push_uleb(&mut code, body.len());
+    code.extend_from_slice(&body);
+    push_section(&mut out, 10, &code);
+    out
+}
+
+#[test]
+fn round1_bounded_discovery_toctou_symlinks_wgsl_interface_theme_attribution_and_wasm_checks() {
+    let (_scratch, base, mods) = synthetic("round1-regressions");
+
+    // 1. Oversized mod.json (>1 MiB) in Selection::Folder is recorded in unreadable
+    //    without preventing valid sibling mods from loading.
+    let valid_mod = init_mod(&mods, "valid-sibling", &json!({}));
+    let huge_manifest_dir = mods.join("huge-manifest");
+    fs::create_dir_all(&huge_manifest_dir).unwrap();
+    fs::write(
+        huge_manifest_dir.join("mod.json"),
+        vec![b' '; MAX_MANIFEST_BYTES + 32],
+    )
+    .unwrap();
+    let folder_cat = ModCatalog::scan(&base, &Selection::Folder(mods.clone())).unwrap();
+    assert!(
+        folder_cat
+            .unreadable()
+            .iter()
+            .any(|u| u.error.to_string().contains("exceeds maximum allowed size")),
+        "oversized mod.json in folder must be rejected by bounded scan: {:?}",
+        folder_cat.unreadable()
+    );
+    assert!(
+        folder_cat
+            .mods()
+            .any(|m| m.pack.manifest.id.as_str() == "valid-sibling"),
+        "valid sibling mod must still be discovered"
+    );
+    let _ = valid_mod;
+
+    // 2. TOCTOU manifest mutation between ModCatalog::scan and load_validated fails closed.
+    let toctou_mod = _scratch.join("toctou-mod");
+    write_wasm_overlay(&toctou_mod, "toctou-mod", &[], json!({}));
+    let toctou_cat = ModCatalog::scan(&base, &Selection::Paths(vec![toctou_mod.clone()])).unwrap();
+    let toctou_plan = toctou_cat.plan(&ModSettings::default());
+    // Mutate mod.json on disk after discovery to grant capabilities!
+    write_wasm_overlay(&toctou_mod, "toctou-mod", &[CAP_SIM_BATTLE], json!({}));
+    let err = toctou_cat.load_validated(&toctou_plan).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("changed on disk between discovery and mount"),
+        "TOCTOU manifest mutation must fail closed: {err}"
+    );
+
+    // 3. Symlinked runtime asset / audio cue is rejected by BoundedPackSource on Unix.
+    #[cfg(unix)]
+    {
+        let sym_mod = _scratch.join("sym-audio-mod");
+        init_mod_dir(
+            &sym_mod,
+            &json!({
+                "schema_version": 1,
+                "id": "sym-audio-mod",
+                "name": "Sym Audio",
+                "version": "1.0.0",
+                "kind": "overlay"
+            }),
+        )
+        .unwrap();
+        let outside = _scratch.join("outside.wav");
+        fs::write(&outside, b"RIFF0000WAVE").unwrap();
+        fs::create_dir_all(sym_mod.join("assets/audio/custom")).unwrap();
+        std::os::unix::fs::symlink(&outside, sym_mod.join("assets/audio/custom/leak.wav")).unwrap();
+        write_json(
+            &sym_mod,
+            "patches/audio_cues/cues.json",
+            &json!({
+                "cues": {
+                    "bgm.title": {
+                        "bus": "music",
+                        "asset_stem": "audio/custom/leak"
+                    }
+                }
+            }),
+        );
+        // Either mount rejects the symlink during listing or bounded audio read rejects it.
+        if let Ok((sym_overlay, _)) = load_paths(&base, &[sym_mod]) {
+            let err = sym_overlay
+                .read_asset_bytes("audio/custom/leak.wav")
+                .unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::InvalidData, "{err}");
+            if let Some((_, _, res)) = sym_overlay.resolve_audio_cue_bounded("bgm.title") {
+                assert!(res.is_err(), "symlinked audio cue read must fail");
+            }
+        }
+    }
+
+    // 4. Shared WGSL interface validator rejects bad binding, bad output location,
+    //    and out-of-range fragment input @location(9) directly in psiv-data.
+    assert!(
+        validate_psiv_wgsl_interface(
+            SLOT_POST_CRT,
+            "@group(0) @binding(0) var<uniform> u: vec4<f32>; @fragment fn fs_main() -> @location(0) vec4<f32> { return u; }"
+        )
+        .is_err()
+    );
+    assert!(
+        validate_psiv_wgsl_interface(
+            SLOT_POST_CRT,
+            "@fragment fn fs_main() -> @location(1) vec4<f32> { return vec4<f32>(0.0); }"
+        )
+        .is_err()
+    );
+    assert!(
+        validate_psiv_wgsl_interface(
+            SLOT_POST_CRT,
+            "@fragment fn fs_main(@location(9) bad: vec4<f32>) -> @location(0) vec4<f32> { return bad; }"
+        )
+        .is_err()
+    );
+
+    // 5. Category-specific theme validation & multi-contributor LimitExceeded attribution.
+    let fonts_a = _scratch.join("fonts-a");
+    let fonts_b = _scratch.join("fonts-b");
+    let mut map_a = serde_json::Map::new();
+    let mut map_b = serde_json::Map::new();
+    for i in 0..20 {
+        map_a.insert(format!("font.a{i}"), json!(format!("fonts/a{i}")));
+        map_b.insert(format!("font.b{i}"), json!(format!("fonts/b{i}")));
+    }
+    init_mod_dir(
+        &fonts_a,
+        &json!({"schema_version":1,"id":"fonts-a","name":"Fonts A","version":"1.0.0","kind":"overlay"}),
+    )
+    .unwrap();
+    write_json(
+        &fonts_a,
+        "patches/themes/a.json",
+        &json!({ "fonts": map_a }),
+    );
+    init_mod_dir(
+        &fonts_b,
+        &json!({"schema_version":1,"id":"fonts-b","name":"Fonts B","version":"1.0.0","kind":"overlay","load_after":["fonts-a"]}),
+    )
+    .unwrap();
+    write_json(
+        &fonts_b,
+        "patches/themes/b.json",
+        &json!({ "fonts": map_b }),
+    );
+    let limit_err = load_paths(&base, &[fonts_a, fonts_b])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        limit_err.contains("contributing packs:")
+            && limit_err.contains("fonts-a")
+            && limit_err.contains("fonts-b"),
+        "aggregate theme limit error must list all contributing packs: {limit_err}"
+    );
+
+    // Category-specific metric validation: valid color "hud.gap" + out-of-range border "hud.gap"
+    // attributes strictly to the border writer, not the color writer.
+    let color_owner = _scratch.join("color-owner");
+    let border_owner = _scratch.join("border-owner");
+    init_mod_dir(
+        &color_owner,
+        &json!({"schema_version":1,"id":"color-owner","name":"Color","version":"1.0.0","kind":"overlay"}),
+    )
+    .unwrap();
+    write_json(
+        &color_owner,
+        "patches/themes/c.json",
+        &json!({ "colors": { "hud.gap": "#112233" } }),
+    );
+    init_mod_dir(
+        &border_owner,
+        &json!({"schema_version":1,"id":"border-owner","name":"Border","version":"1.0.0","kind":"overlay","load_after":["color-owner"]}),
+    )
+    .unwrap();
+    write_json(
+        &border_owner,
+        "patches/themes/b.json",
+        &json!({ "borders": { "hud.gap": 9999 } }),
+    );
+    let cat_err = load_paths(&base, &[color_owner, border_owner])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        cat_err.contains("border-owner") && !cat_err.contains("color-owner"),
+        "category-specific theme error must blame border-owner only: {cat_err}"
+    );
+
+    // 6. Explicit `{"call_fuel": {"$unset": true}}` split ownership is rejected (distinct from null).
+    let wasm_good = wasm_add_delta("calc_dmg", 15);
+    let base_wasm_mod = _scratch.join("wasm-unset-base");
+    write_wasm_overlay(
+        &base_wasm_mod,
+        "wasm-unset-base",
+        &[CAP_SIM_BATTLE, CAP_WASM_BATTLE],
+        json!({}),
+    );
+    fs::create_dir_all(base_wasm_mod.join("assets/wasm")).unwrap();
+    fs::write(base_wasm_mod.join("assets/wasm/damage.wasm"), &wasm_good).unwrap();
+    write_json(
+        &base_wasm_mod,
+        "patches/rules/wasm.json",
+        &json!({
+            "wasm_providers": {
+                "battle.damage": {
+                    "module": "wasm/damage.wasm",
+                    "export": "calc_dmg",
+                    "call_fuel": 25000
+                }
+            }
+        }),
+    );
+    let unset_fuel = _scratch.join("wasm-unset-fuel");
+    write_wasm_overlay(
+        &unset_fuel,
+        "wasm-unset-fuel",
+        &[CAP_SIM_BATTLE, CAP_WASM_BATTLE],
+        json!({ "load_after": ["wasm-unset-base"] }),
+    );
+    write_json(
+        &unset_fuel,
+        "patches/rules/wasm.json",
+        &json!({
+            "wasm_providers": {
+                "battle.damage": {
+                    "call_fuel": { "$unset": true }
+                }
+            }
+        }),
+    );
+    let err = load_paths(&base, &[base_wasm_mod, unset_fuel])
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("split ownership"), "{err}");
+
+    // 7. Malformed WASM imports rejected (non-psiv module, unknown psiv function, wrong signature).
+    for (label, imp_mod, imp_name, sig) in [
+        (
+            "foreign-ns",
+            "wasi_snapshot_preview1",
+            "fd_write",
+            &[0x60u8, 1, 0x7F, 1, 0x7F][..],
+        ),
+        (
+            "unknown-fn",
+            "psiv",
+            "set_secret_flag",
+            &[0x60u8, 1, 0x7F, 1, 0x7F][..],
+        ),
+        (
+            "wrong-sig",
+            "psiv",
+            "read_context_field",
+            &[0x60u8, 2, 0x7F, 0x7F, 1, 0x7F][..],
+        ),
+    ] {
+        let bad_imp = _scratch.join(format!("wasm-bad-imp-{label}"));
+        write_wasm_overlay(
+            &bad_imp,
+            &format!("wasm-bad-imp-{label}"),
+            &[CAP_SIM_BATTLE, CAP_WASM_BATTLE],
+            json!({}),
+        );
+        fs::create_dir_all(bad_imp.join("assets/wasm")).unwrap();
+        fs::write(
+            bad_imp.join("assets/wasm/bad.wasm"),
+            wasm_with_import(imp_mod, imp_name, sig),
+        )
+        .unwrap();
+        write_json(
+            &bad_imp,
+            "patches/rules/wasm.json",
+            &json!({
+                "wasm_providers": {
+                    "battle.damage": { "module": "wasm/bad.wasm", "export": "calc" }
+                }
+            }),
+        );
+        assert!(
+            load_paths(&base, &[bad_imp]).is_err(),
+            "malformed WASM import case `{label}` must be rejected"
+        );
+    }
+}

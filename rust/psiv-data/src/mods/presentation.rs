@@ -5,6 +5,7 @@
 //! overlays preserve `SaveScope::Vanilla`.
 
 use super::ModError;
+use super::wgsl_interface::validate_psiv_wgsl_interface;
 use kit_diag::SourceMap;
 use kit_pack::error::Seg;
 use kit_pack::key::Key;
@@ -148,39 +149,11 @@ pub struct AudioCuesDocWire {
 
 /// PSIV's default [`ThemeSpec`] for [`kit_ui::UiTrustZone::Moddable`] HUD chrome.
 ///
-/// Matches the exact built-in colors of `bevy/src/shell/theme.rs` so unmodified
-/// sessions render identically.
+/// Intentionally empty so unmodified sessions fall back directly to the exact
+/// shell constants in `bevy/src/shell/theme.rs` with zero color drift.
 #[must_use]
 pub fn psiv_default_moddable_theme() -> ThemeSpec {
-    let mut colors = BTreeMap::new();
-    // Matches GLASS_SURFACE: srgba(0.06, 0.09, 0.16, 0.90) -> #0f1729e6
-    colors.insert("hud.bg".to_owned(), Rgba8::new(15, 23, 41, 230));
-    // Matches BORDER_GLASS: srgba(0.32, 0.45, 0.68, 0.48) -> #5273ad7a
-    colors.insert("hud.border".to_owned(), Rgba8::new(82, 115, 173, 122));
-    // Matches TEXT_CYAN: srgba(0.56, 0.90, 1.0, 1.0) -> #8fe6ff
-    colors.insert("hud.accent".to_owned(), Rgba8::new(143, 230, 255, 255));
-    // Matches TEXT_WHITE: srgba(0.96, 0.98, 1.0, 1.0) -> #f5faff
-    colors.insert("hud.text".to_owned(), Rgba8::new(245, 250, 255, 255));
-    // Matches TEXT_GOLD: srgba(1.0, 0.87, 0.45, 1.0) -> #ffde73
-    colors.insert("hud.paused.text".to_owned(), Rgba8::new(255, 222, 115, 255));
-    // Matches BORDER_FOCUS: srgba(0.45, 0.78, 1.0, 0.95) -> #73c7fff2
-    colors.insert(
-        "hud.paused.border".to_owned(),
-        Rgba8::new(115, 199, 255, 242),
-    );
-    let mut spacing = BTreeMap::new();
-    spacing.insert("hud.gap".to_owned(), 8);
-    spacing.insert("hud.pad_x".to_owned(), 10);
-    spacing.insert("hud.pad_y".to_owned(), 4);
-    let mut borders = BTreeMap::new();
-    borders.insert("hud.radius".to_owned(), 6);
-    borders.insert("hud.width".to_owned(), 1);
-    ThemeSpec {
-        colors,
-        spacing,
-        borders,
-        fonts: BTreeMap::new(),
-    }
+    ThemeSpec::default()
 }
 
 /// PSIV's immutable [`ThemeSpec`] for [`kit_ui::UiTrustZone::TrustedOverlay`]
@@ -488,86 +461,112 @@ fn compile_themes(
         }
     }
 
-    // Validate both the raw overlay and the merged default+overlay theme using
-    // ThemeRegistry so merged token counts can never exceed ThemeLimits.
+    // Validate each theme category separately so error attribution never
+    // guesses category by key/value collision, and aggregate count-limit errors
+    // name every contributing pack in that category.
     let limits = ThemeLimits::default();
+    validate_theme_category(
+        ThemeSpec {
+            colors: theme.colors.clone(),
+            ..ThemeSpec::default()
+        },
+        &color_sources,
+        &limits,
+    )?;
+    validate_theme_category(
+        ThemeSpec {
+            spacing: theme.spacing.clone(),
+            ..ThemeSpec::default()
+        },
+        &spacing_sources,
+        &limits,
+    )?;
+    validate_theme_category(
+        ThemeSpec {
+            borders: theme.borders.clone(),
+            ..ThemeSpec::default()
+        },
+        &border_sources,
+        &limits,
+    )?;
+    validate_theme_category(
+        ThemeSpec {
+            fonts: theme.fonts.clone(),
+            ..ThemeSpec::default()
+        },
+        &font_sources,
+        &limits,
+    )?;
+
+    // Also validate the merged default+overlay theme through ThemeRegistry.
     let mut registry =
         ThemeRegistry::new(psiv_trusted_overlay_theme(), psiv_default_moddable_theme());
     if let Err(errs) = registry.apply_mod_overlay(&theme, &limits) {
-        let first = &errs[0];
-        let (pack_id, doc) = attribute_theme_error(
-            first,
-            &theme,
+        let contributors = all_contributors([
             &color_sources,
             &spacing_sources,
             &border_sources,
             &font_sources,
-        );
-        let detail = errs
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n");
-        return Err(ModError::new(pack_id, doc, detail));
+        ]);
+        let detail = format_theme_errors(&errs, &contributors);
+        return Err(ModError::new("mods", "themes", detail));
     }
 
     Ok(theme)
 }
 
-fn attribute_theme_error<'a>(
-    err: &kit_ui::ThemeError,
-    theme: &ThemeSpec,
-    colors: &'a BTreeMap<String, (PackId, String)>,
-    spacing: &'a BTreeMap<String, (PackId, String)>,
-    borders: &'a BTreeMap<String, (PackId, String)>,
-    fonts: &'a BTreeMap<String, (PackId, String)>,
-) -> (&'a str, &'a str) {
-    match err {
-        kit_ui::ThemeError::InvalidFontStem { key, .. } => fonts
+fn validate_theme_category(
+    spec: ThemeSpec,
+    sources: &BTreeMap<String, (PackId, String)>,
+    limits: &ThemeLimits,
+) -> Result<(), ModError> {
+    let Err(errs) = spec.validate(limits) else {
+        return Ok(());
+    };
+    let contributors = all_contributors([sources]);
+    let (pack_id, doc) = match &errs[0] {
+        kit_ui::ThemeError::InvalidFontStem { key, .. }
+        | kit_ui::ThemeError::MetricOutOfRange { key, .. }
+        | kit_ui::ThemeError::InvalidTokenKey { key } => sources
             .get(key)
             .map_or(("mods", "themes"), |(p, d)| (p.as_str(), d.as_str())),
-        kit_ui::ThemeError::MetricOutOfRange { key, value, .. } => {
-            if theme.spacing.get(key) == Some(value)
-                && let Some((p, d)) = spacing.get(key)
-            {
-                (p.as_str(), d.as_str())
-            } else if theme.borders.get(key) == Some(value)
-                && let Some((p, d)) = borders.get(key)
-            {
-                (p.as_str(), d.as_str())
-            } else {
-                spacing
-                    .get(key)
-                    .or_else(|| borders.get(key))
-                    .map_or(("mods", "themes"), |(p, d)| (p.as_str(), d.as_str()))
-            }
-        }
-        kit_ui::ThemeError::InvalidTokenKey { key } => colors
-            .get(key)
-            .or_else(|| spacing.get(key))
-            .or_else(|| borders.get(key))
-            .or_else(|| fonts.get(key))
-            .map_or(("mods", "themes"), |(p, d)| (p.as_str(), d.as_str())),
-        kit_ui::ThemeError::LimitExceeded { limit, .. } => {
-            let map = match *limit {
-                "color count" => colors,
-                "spacing count" => spacing,
-                "border count" => borders,
-                "font count" => fonts,
-                _ => colors,
-            };
-            map.values()
-                .next()
-                .map_or(("mods", "themes"), |(p, d)| (p.as_str(), d.as_str()))
-        }
-        _ => colors
+        kit_ui::ThemeError::LimitExceeded { .. } if contributors.len() == 1 => sources
             .values()
-            .chain(spacing.values())
-            .chain(borders.values())
-            .chain(fonts.values())
             .next()
             .map_or(("mods", "themes"), |(p, d)| (p.as_str(), d.as_str())),
+        _ => ("mods", "themes"),
+    };
+    let detail = format_theme_errors(&errs, &contributors);
+    Err(ModError::new(pack_id, doc, detail))
+}
+
+fn all_contributors<const N: usize>(maps: [&BTreeMap<String, (PackId, String)>; N]) -> Vec<&str> {
+    let mut unique = BTreeSet::new();
+    for map in maps {
+        for (pack, _) in map.values() {
+            unique.insert(pack.as_str());
+        }
     }
+    unique.into_iter().collect()
+}
+
+fn format_theme_errors(errs: &[kit_ui::ThemeError], contributors: &[&str]) -> String {
+    let mut detail = errs
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    if errs
+        .iter()
+        .any(|e| matches!(e, kit_ui::ThemeError::LimitExceeded { .. }))
+        && contributors.len() > 1
+    {
+        detail.push_str(&format!(
+            " (contributing packs: {})",
+            contributors.join(", ")
+        ));
+    }
+    detail
 }
 
 fn compile_audio_cues(
@@ -689,7 +688,13 @@ fn compile_shaders(content: &Content) -> (ShaderRegistry, Vec<ShaderDiagnostic>)
                 continue;
             }
         };
-        let _ = registry.apply_override(slot_id, owner, source, &limits);
+        if registry
+            .apply_override(slot_id, owner, source.clone(), &limits)
+            .is_ok_and(|accepted| accepted)
+            && let Err(reason) = validate_psiv_wgsl_interface(slot_id, &source)
+        {
+            let _ = registry.mark_compile_failed(slot_id, reason);
+        }
     }
 
     (registry, read_diagnostics)

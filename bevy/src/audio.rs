@@ -120,7 +120,12 @@ impl Output {
         if self.settings == settings {
             return;
         }
+        let switched_to_chip_only = settings.source_mode == psiv_data::AudioSourceMode::ChipOnly
+            && self.settings.source_mode != psiv_data::AudioSourceMode::ChipOnly;
         self.settings = settings;
+        if switched_to_chip_only {
+            self.router.stop_all_external(&mut self.external);
+        }
         self.focus(focused);
     }
 

@@ -14,29 +14,27 @@
 //!
 //! Nothing is ever written: neither the root nor any pack directory.
 
-use super::bounded_source::BoundedPackSource;
+use super::ModError;
+use super::bounded_source::{BoundedPackSource, source_error_to_io};
 use super::derived::{manifest_with_added_maps, reconcile_counts};
 use super::ext::PsivExt;
+use super::overlay_validate::{scene_files, touched};
 use super::presentation::{CompiledPresentation, compile_mounted_presentation};
 use super::rules::{CompiledRules, compile_mounted_rules, host_capabilities_set};
 use super::saves::PRESENTATION;
 use super::scenes::ModScenes;
 use super::spec::content_spec;
-use super::{MOD_SCENES_DIR, ModError};
 use crate::error::DataError;
 use crate::{BattleFiles, DataSceneProgram, GameData};
 use kit_diag::SourceMap;
 use kit_pack::compose::{DocWire, Provenance};
-use kit_pack::error::Seg;
-use kit_pack::key::Key;
 use kit_pack::resolver::ResolvedPlan;
 use kit_pack::saves::{SavePlan, SaveScope, save_plan};
 use kit_pack::source::SourceError;
 use kit_pack::{
-    AssetFile, Content, FileRole, FoundPack, LoadOptions, PackCatalog, PackId, PackKind, RelPath,
-    StackFingerprint,
+    AssetFile, Content, FileRole, FoundPack, LoadOptions, PackCatalog, PackId, PackKind,
+    PackSource as _, RelPath, StackFingerprint,
 };
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -113,9 +111,9 @@ pub struct PackOverlay {
     root: Option<ActivePack>,
     active: Vec<ActivePack>,
     content: Option<Arc<Content>>,
-    rendered: BTreeMap<String, String>,
+    pub(super) rendered: BTreeMap<String, String>,
     files: BTreeMap<String, (PathBuf, usize)>,
-    patched_files: Vec<String>,
+    pub(super) patched_files: Vec<String>,
     pub(super) writers: BTreeMap<String, String>,
     pub(super) added_maps: BTreeMap<String, String>,
     pub(super) scenes: ModScenes,
@@ -185,27 +183,32 @@ impl PackOverlay {
         catalog: &mut PackCatalog<PsivExt>,
         plan: &ResolvedPlan,
     ) -> Result<(Self, ValidatedPack), ModError> {
-        let mut ordered = Vec::with_capacity(plan.load_order.len());
-        let mut layer_caps = Vec::with_capacity(plan.load_order.len());
+        let mut discovered = Vec::with_capacity(plan.load_order.len());
         for id in &plan.load_order {
             let found = catalog
                 .get(id)
                 .ok_or_else(|| ModError::new("mods", "mod.json", "no root pack to load"))?;
-            layer_caps.push(found.pack.manifest.capabilities.clone());
-            ordered.push(ActivePack::of(found));
+            let raw_text = catalog
+                .sources()
+                .file(found.pack.manifest_file)
+                .map(|f| f.text.clone());
+            discovered.push((
+                ActivePack::of(found),
+                found.pack.manifest.capabilities.clone(),
+                raw_text,
+            ));
         }
-        let mut iter = ordered.into_iter();
-        let Some(root) = iter.next() else {
+        let Some((first_root, _, _)) = discovered.first() else {
             return Err(ModError::new("mods", "mod.json", "no root pack to load"));
         };
-        let overlays: Vec<ActivePack> = iter.collect();
         let root_has_extra = ["rules", "themes", "audio_cues", "shaders"]
             .iter()
-            .any(|dir| fs::symlink_metadata(root.dir.join(dir)).is_ok());
-        if overlays.is_empty()
-            && matches!(root.kind, PackKind::Base | PackKind::Sandbox)
+            .any(|dir| fs::symlink_metadata(first_root.dir.join(dir)).is_ok());
+        if discovered.len() == 1
+            && matches!(first_root.kind, PackKind::Base | PackKind::Sandbox)
             && !root_has_extra
         {
+            let root = discovered.into_iter().next().expect("checked non-empty").0;
             let overlay = Self::root_only_pack(root);
             let validated = overlay.validate()?;
             return Ok((overlay, validated));
@@ -216,19 +219,48 @@ impl PackOverlay {
             provenance: Provenance::On,
             ..LoadOptions::default()
         };
-        // Re-open every active pack through `BoundedPackSource` so mount,
-        // `AssetConflict`, WASM/shader reads, and `stack_fingerprint()` all
-        // enforce single-FD regular-file symlink confinement and byte caps.
+        // Re-open every active pack through `BoundedPackSource` and verify the
+        // manifest bytes and capabilities match discovery identically so a
+        // TOCTOU edit between scan and mount fails closed and capabilities
+        // always come from the exact mounted `OpenPack`s.
         let mut bounded_sources = SourceMap::new();
-        let mut bounded_packs = Vec::with_capacity(overlays.len() + 1);
-        for pack in std::iter::once(&root).chain(&overlays) {
+        let mut bounded_packs = Vec::with_capacity(discovered.len());
+        let mut layer_caps = Vec::with_capacity(discovered.len());
+        let mut ordered = Vec::with_capacity(discovered.len());
+        for (pack, disc_caps, disc_raw) in discovered {
             let opened = kit_pack::open_pack::<PsivExt>(
                 Arc::new(BoundedPackSource::new(&pack.dir)),
                 &mut bounded_sources,
             )
             .map_err(|err| ModError::from_kit(&err, pack.id.as_str(), &bounded_sources))?;
+            let mounted_raw = bounded_sources
+                .file(opened.manifest_file)
+                .map(|f| f.text.as_str());
+            if disc_raw.as_deref() != mounted_raw
+                || opened.manifest.id != pack.id
+                || opened.manifest.kind != pack.kind
+                || opened.manifest.capabilities != disc_caps
+            {
+                return Err(ModError::new(
+                    pack.id.as_str(),
+                    super::MOD_MANIFEST_FILE,
+                    "pack manifest changed on disk between discovery and mount; rescan and retry",
+                ));
+            }
+            layer_caps.push(opened.manifest.capabilities.clone());
+            ordered.push(ActivePack {
+                id: opened.manifest.id.clone(),
+                name: opened.manifest.name.clone(),
+                version: opened.manifest.version.to_string(),
+                kind: opened.manifest.kind,
+                dir: pack.dir,
+                ext: opened.manifest.game.clone(),
+            });
             bounded_packs.push(opened);
         }
+        let mut iter = ordered.into_iter();
+        let root = iter.next().expect("checked non-empty");
+        let overlays: Vec<ActivePack> = iter.collect();
         let bounded_refs: Vec<&kit_pack::OpenPack<PsivExt>> = bounded_packs.iter().collect();
         let mut content = kit_pack::load(
             content_spec(),
@@ -290,18 +322,21 @@ impl PackOverlay {
         overlay.compiled_rules = compile_mounted_rules(content, sources, layer_caps)?;
         overlay.compiled_presentation = compile_mounted_presentation(content, sources)?;
         overlay.touched = touched(content, &overlay)?;
-        let layers: Vec<(String, PathBuf, PackKind)> = overlay
+        let layers: Vec<(String, PackKind)> = overlay
             .all_packs()
-            .map(|p| (p.id.as_str().to_owned(), p.dir.clone(), p.kind))
+            .map(|p| (p.id.as_str().to_owned(), p.kind))
             .collect();
-        for (layer, (pack_id, dir, kind)) in layers.into_iter().enumerate() {
+        for (layer, (pack_id, kind)) in layers.into_iter().enumerate() {
             // Only total-conversion roots and overlays supply `scenes/`;
             // base and sandbox roots keep their native scene handling
             // regardless of whether unrelated overlays are enabled.
             if layer == 0 && kind != PackKind::TotalConversion {
                 continue;
             }
-            let files = scene_files(content, layer, &dir)?;
+            let Some(layer_dir) = overlay.layer_dir(layer) else {
+                continue;
+            };
+            let files = scene_files(content, layer, layer_dir)?;
             overlay.scenes.add_pack(layer, &pack_id, files)?;
         }
         // Defer classification until pending symbolic scripts compile so all
@@ -516,6 +551,29 @@ impl PackOverlay {
         Some((resolved, disk_path))
     }
 
+    /// Resolves a logical audio cue id and reads its raw bytes directly
+    /// through the mounted [`BoundedPackSource`] (16 MiB cap, `O_NOFOLLOW`
+    /// symlink confinement — zero raw `File::open` reopen).
+    #[must_use]
+    pub fn resolve_audio_cue_bounded(
+        &self,
+        cue_id: &str,
+    ) -> Option<(
+        kit_ui::ResolvedAudioCue,
+        PathBuf,
+        Result<Vec<u8>, SourceError>,
+    )> {
+        let content = self.content.as_deref()?;
+        let resolved =
+            self.compiled_presentation
+                .audio_cues
+                .resolve(cue_id, content, &["ogg", "wav"])?;
+        let layer_dir = self.layer_dir(resolved.layer)?;
+        let disk_path = layer_dir.join(resolved.pack_file.as_str());
+        let bytes = BoundedPackSource::new(layer_dir).read(&resolved.pack_file);
+        Some((resolved, disk_path, bytes))
+    }
+
     /// Underlying mounted `kit-pack` [`Content`], when this overlay was
     /// composed through the kit.
     #[must_use]
@@ -546,24 +604,15 @@ impl PackOverlay {
         self.all_packs().any(|p| p.ext.suppress_retail_triggers())
     }
 
-    fn resolve(&self, rel_path: &str) -> Option<Resolved<'_>> {
+    fn resolve(&self, rel_path: &str) -> Option<Resolved> {
         let norm = normalize_pack_rel_path(rel_path)?;
-        if let Some(text) = self.rendered.get(&norm) {
-            return Some(Resolved::Memory(text));
+        if self.rendered.contains_key(&norm) {
+            return Some(Resolved::Memory);
         }
         if let Some((path, _)) = self.files.get(&norm) {
             return Some(Resolved::Disk(path.clone()));
         }
         Some(Resolved::Disk(self.base_pack.join(norm)))
-    }
-
-    fn resolve_io(&self, rel_path: &str) -> io::Result<Resolved<'_>> {
-        self.resolve(rel_path).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("invalid pack-relative path: {rel_path:?}"),
-            )
-        })
     }
 
     /// The file on disk `rel_path` resolves to (the latest overlay's asset,
@@ -572,7 +621,7 @@ impl PackOverlay {
     pub fn resolve_asset(&self, rel_path: &str) -> Option<PathBuf> {
         match self.resolve(rel_path)? {
             Resolved::Disk(path) => Some(path),
-            Resolved::Memory(_) => None,
+            Resolved::Memory => None,
         }
     }
 
@@ -622,6 +671,31 @@ impl PackOverlay {
             .find(|path| path.is_file())
     }
 
+    /// Resolves the winning existing asset file among `rel_candidates` with
+    /// layer-first precedence and reads its raw bytes directly through
+    /// [`BoundedPackSource`] (zero direct `File::open` reopen).
+    #[must_use]
+    pub fn resolve_candidates_bounded<S: AsRef<str>>(
+        &self,
+        rel_candidates: &[S],
+    ) -> Option<(PathBuf, Result<Vec<u8>, SourceError>)> {
+        let rels = Self::parse_candidate_rel_paths(rel_candidates);
+        if let Some(content) = &self.content {
+            let refs: Vec<&RelPath> = rels.iter().collect();
+            let asset = content.resolve_candidates(&refs)?;
+            let path = self.asset_disk_path(&asset)?;
+            return Some((path, asset.read()));
+        }
+        let src = BoundedPackSource::new(&self.base_pack);
+        for rel in &rels {
+            let path = self.base_pack.join(rel.as_str());
+            if fs::symlink_metadata(&path).is_ok() {
+                return Some((path, src.read(rel)));
+            }
+        }
+        None
+    }
+
     /// Resolves every existing `(layer, candidate)` asset file across
     /// `rel_candidates`, ordered highest load-order layer first and then
     /// candidate preference order within each layer.
@@ -663,7 +737,7 @@ impl PackOverlay {
     #[must_use]
     pub fn is_file(&self, rel_path: &str) -> bool {
         match self.resolve(rel_path) {
-            Some(Resolved::Memory(_)) => true,
+            Some(Resolved::Memory) => true,
             Some(Resolved::Disk(path)) => path.is_file(),
             None => false,
         }
@@ -687,28 +761,67 @@ impl PackOverlay {
                 .any(|target| target.starts_with(&prefix))
     }
 
-    /// Raw bytes of `rel_path` in the composed pack.
+    /// Raw bytes of `rel_path` in the composed pack, read through
+    /// [`BoundedPackSource`] (single-FD regular-file symlink confinement + byte
+    /// caps) when served from disk.
     ///
     /// # Errors
     ///
-    /// An invalid path, or the file could not be read.
+    /// An invalid path, size-cap/symlink violation, or I/O error.
     pub fn read_asset_bytes(&self, rel_path: &str) -> io::Result<Vec<u8>> {
-        match self.resolve_io(rel_path)? {
-            Resolved::Memory(text) => Ok(text.as_bytes().to_vec()),
-            Resolved::Disk(path) => fs::read(path),
+        let norm = normalize_pack_rel_path(rel_path).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid pack-relative path: {rel_path:?}"),
+            )
+        })?;
+        if let Some(text) = self.rendered.get(&norm) {
+            return Ok(text.as_bytes().to_vec());
         }
+        let rel = RelPath::parse(&norm).map_err(|err| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid pack-relative path {rel_path:?}: {err:?}"),
+            )
+        })?;
+        if let Some(content) = self.content.as_deref()
+            && let Some(asset) = content.asset(&rel)
+        {
+            return asset.read().map_err(source_error_to_io);
+        }
+        if let Some((_, overlay_idx)) = self.files.get(&norm)
+            && let Some(pack) = self.active.get(*overlay_idx)
+        {
+            return BoundedPackSource::new(&pack.dir)
+                .read(&rel.under(super::MOD_ASSETS_DIR))
+                .map_err(source_error_to_io);
+        }
+        if self.content.is_some() {
+            return BoundedPackSource::new(&self.base_pack)
+                .read(&rel)
+                .map_err(source_error_to_io);
+        }
+        super::bounded_source::read_direct_root_bounded(&self.base_pack, &rel)
     }
 
-    /// UTF-8 text of `rel_path` in the composed pack.
+    /// UTF-8 text of `rel_path` in the composed pack, read through
+    /// [`BoundedPackSource`].
     ///
     /// # Errors
     ///
-    /// An invalid path, or the file could not be read.
+    /// An invalid path, non-UTF-8 content, size-cap/symlink violation, or I/O error.
     pub fn read_text(&self, rel_path: &str) -> io::Result<String> {
-        match self.resolve_io(rel_path)? {
-            Resolved::Memory(text) => Ok(text.to_owned()),
-            Resolved::Disk(path) => fs::read_to_string(path),
+        let norm = normalize_pack_rel_path(rel_path).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid pack-relative path: {rel_path:?}"),
+            )
+        })?;
+        if let Some(text) = self.rendered.get(&norm) {
+            return Ok(text.clone());
         }
+        let bytes = self.read_asset_bytes(&norm)?;
+        String::from_utf8(bytes).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
     }
 
     /// Logical path reported in [`DataError`]s (`base_pack.join(rel_path)`).
@@ -742,8 +855,8 @@ impl PackOverlay {
     }
 }
 
-enum Resolved<'a> {
-    Memory(&'a str),
+enum Resolved {
+    Memory,
     Disk(PathBuf),
 }
 
@@ -769,152 +882,6 @@ fn root_only_plan(root: &ActivePack) -> SavePlan {
         art_only: Vec::new(),
         affecting,
     }
-}
-
-/// `(scenes/<file>, text)` of `layer`, sorted.
-///
-/// In an overlay (`layer > 0`), `scenes/` files are mounted as
-/// [`FileRole::Extra`]. In a root pack (`layer == 0`, such as a total
-/// conversion), non-document files under `scenes/` are mounted as
-/// [`FileRole::Asset`] and still participate at layer `0`.
-fn scene_files(
-    content: &Content,
-    layer: usize,
-    dir: &Path,
-) -> Result<Vec<(String, String)>, ModError> {
-    let Some(pack) = content.packs.get(layer) else {
-        return Ok(Vec::new());
-    };
-    let mut out = Vec::new();
-    for file in &pack.files {
-        let is_scene_role = if layer == 0 {
-            file.role == FileRole::Asset
-        } else {
-            file.role == FileRole::Extra
-        };
-        if !is_scene_role || file.path.strip_dir(MOD_SCENES_DIR).is_none() {
-            continue;
-        }
-        let path = file.path.as_str();
-        let raw = fs::read_to_string(dir.join(path)).map_err(|error| {
-            ModError::new(
-                pack.id.as_str(),
-                path,
-                format!("could not read scene: {error}"),
-            )
-        })?;
-        out.push((path.to_owned(), raw));
-    }
-    out.sort();
-    Ok(out)
-}
-
-/// The writer of a ledger position, as text.
-fn writer(content: &Content, position: u32) -> String {
-    content
-        .writer(position)
-        .map_or_else(|| "mods".to_owned(), |id| id.as_str().to_owned())
-}
-
-/// The rows overlays deleted or wrote that PSIV's cross-table checks need.
-fn touched(content: &Content, overlay: &PackOverlay) -> Result<Touched, ModError> {
-    let mut out = Touched::default();
-    let base = |target: &str| -> Option<Value> {
-        let text = fs::read_to_string(overlay.base_pack.join(target)).ok()?;
-        serde_json::from_str(&text).ok()
-    };
-    let history = content.history();
-    let doc = |name: &str| Seg::Doc(name.to_owned());
-    let field = |name: &str| Seg::Field(name.to_owned());
-    if overlay
-        .patched_files
-        .iter()
-        .any(|t| t == "battle/formations.json")
-        && let Some(root) = base("battle/formations.json")
-    {
-        let table = [doc("battle/formations.json"), field("formations")];
-        for f in root["formations"].as_array().into_iter().flatten() {
-            if let Some(id) = f.get("id").and_then(Value::as_u64)
-                && let Ok(id) = u16::try_from(id)
-                && let Some(by) = history.deleted_by(&table, &Key::int(i64::from(id)))
-            {
-                out.deleted_formations.insert(id, writer(content, by));
-            }
-        }
-    }
-    if overlay
-        .patched_files
-        .iter()
-        .any(|t| t == "dialogue/trees.json")
-        && let Some(root) = base("dialogue/trees.json")
-    {
-        let composed: Value = overlay
-            .rendered
-            .get("dialogue/trees.json")
-            .and_then(|text| serde_json::from_str(text).ok())
-            .unwrap_or_default();
-        let survives = |tree_id: u64, id: u64| {
-            composed["trees"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|t| t.get("tree").and_then(Value::as_u64) == Some(tree_id))
-                .flat_map(|t| t["entries"].as_array().into_iter().flatten())
-                .any(|e| e.get("id").and_then(Value::as_u64) == Some(id))
-        };
-        for tree in root["trees"].as_array().into_iter().flatten() {
-            let Some(tree_id) = tree.get("tree").and_then(Value::as_u64) else {
-                continue;
-            };
-            let Ok(tree_id) = u8::try_from(tree_id) else {
-                continue;
-            };
-            let table = [
-                doc("dialogue/trees.json"),
-                field("trees"),
-                Seg::Key(Key::int(i64::from(tree_id))),
-                field("entries"),
-            ];
-            for entry in tree["entries"].as_array().into_iter().flatten() {
-                if let Some(id) = entry.get("id").and_then(Value::as_u64)
-                    && !survives(u64::from(tree_id), id)
-                    && let Ok(id) = u16::try_from(id)
-                    && let Some(by) = history.deleted_by(&table, &Key::int(i64::from(id)))
-                {
-                    out.deleted_entries
-                        .insert((tree_id, id), writer(content, by));
-                }
-            }
-        }
-    }
-    if let Some(ledger) = content.ledger() {
-        for target in overlay
-            .patched_files
-            .iter()
-            .filter(|t| t.starts_with("maps/"))
-        {
-            let Some(text) = overlay.rendered.get(target) else {
-                continue;
-            };
-            let map: Value = serde_json::from_str(text)
-                .map_err(|e| ModError::new("mods", target, e.to_string()))?;
-            for npc in map["npcs"].as_array().into_iter().flatten() {
-                if let Some(index) = npc.get("index").and_then(Value::as_u64)
-                    && let Ok(index) = u32::try_from(index)
-                {
-                    let row = [
-                        doc(target),
-                        field("npcs"),
-                        Seg::Key(Key::int(i64::from(index))),
-                    ];
-                    if ledger.last_writer_within(&row).is_some() {
-                        out.npcs.insert((target.clone(), index));
-                    }
-                }
-            }
-        }
-    }
-    Ok(out)
 }
 
 /// Normalizes a pack-relative path to forward-slash form, rejecting empty,

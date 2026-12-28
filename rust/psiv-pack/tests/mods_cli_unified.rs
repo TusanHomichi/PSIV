@@ -165,3 +165,150 @@ fn mod_inspect_validate_and_scaffold_emit_consistent_json_and_surface_warnings()
     assert_eq!(bad_json["ok"], false);
     assert!(!bad_json["errors"].as_array().unwrap().is_empty());
 }
+
+#[test]
+fn mod_cli_strict_args_json_errors_bounded_manifest_and_scaffold_round_trips() {
+    let scratch = psiv_testkit::scratch_dir("psiv-pack-mods-cli-strict");
+    let sandbox = psiv_testkit::sandbox_pack();
+    let sandbox_s = sandbox.to_str().unwrap();
+
+    // 1. Scaffold -> validate round trip for BOTH overlay AND total_conversion.
+    let overlay_dir = scratch.join("rt-overlay");
+    let ov_scaf = Command::new(psiv_pack_bin())
+        .args([
+            "mod",
+            "scaffold",
+            overlay_dir.to_str().unwrap(),
+            "--id",
+            "rt-overlay",
+            "--kind",
+            "overlay",
+            "--base",
+            "sandbox",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(ov_scaf.status.success(), "{:?}", ov_scaf);
+    let ov_val = Command::new(psiv_pack_bin())
+        .args([
+            "mod",
+            "validate",
+            "--root",
+            sandbox_s,
+            "--pack",
+            overlay_dir.to_str().unwrap(),
+            "--strict",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        ov_val.status.success(),
+        "scaffolded overlay must validate cleanly: {}",
+        String::from_utf8_lossy(&ov_val.stdout)
+    );
+
+    let tc_dir = scratch.join("rt-tc");
+    let tc_scaf = Command::new(psiv_pack_bin())
+        .args([
+            "mod",
+            "scaffold",
+            tc_dir.to_str().unwrap(),
+            "--id",
+            "rt-tc",
+            "--kind",
+            "total_conversion",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        tc_scaf.status.success(),
+        "TC scaffold failed: {}",
+        String::from_utf8_lossy(&tc_scaf.stdout)
+    );
+    let tc_val = Command::new(psiv_pack_bin())
+        .args([
+            "mod",
+            "validate",
+            "--root",
+            tc_dir.to_str().unwrap(),
+            "--strict",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        tc_val.status.success(),
+        "scaffolded total_conversion must validate cleanly as a standalone root: {}",
+        String::from_utf8_lossy(&tc_val.stdout)
+    );
+
+    // 2. Oversized mod.json (>1 MiB) fails closed via BoundedPackSource in CLI validate.
+    let huge_pack = scratch.join("huge-manifest-cli");
+    fs::create_dir_all(&huge_pack).unwrap();
+    fs::write(
+        huge_pack.join("mod.json"),
+        vec![b' '; psiv_data::mods::MAX_MANIFEST_BYTES + 64],
+    )
+    .unwrap();
+    let huge_out = Command::new(psiv_pack_bin())
+        .args([
+            "mod",
+            "validate",
+            "--root",
+            sandbox_s,
+            "--pack",
+            huge_pack.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(huge_out.status.code(), Some(1));
+    let huge_json: Value = serde_json::from_slice(&huge_out.stdout).expect("JSON on stdout");
+    assert_eq!(huge_json["ok"], false);
+    assert!(
+        huge_json["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e.as_str().is_some_and(|s| s.contains("exceeds maximum"))),
+        "{huge_json}"
+    );
+
+    // 3. Strict CLI parsing errors ALWAYS emit valid JSON on stdout with exit 1 when --json is set.
+    let bad_invocations: &[&[&str]] = &[
+        &["mod", "validate", "--json"],
+        &[
+            "mod", "validate", "--root", sandbox_s, "--root", sandbox_s, "--json",
+        ],
+        &["mod", "validate", "--root", sandbox_s, "--pack", "--json"],
+        &[
+            "mod",
+            "validate",
+            "--root",
+            sandbox_s,
+            "--pack",
+            overlay_dir.to_str().unwrap(),
+            "--mods-dir",
+            scratch.to_str().unwrap(),
+            "--json",
+        ],
+    ];
+    for args in bad_invocations {
+        let out = Command::new(psiv_pack_bin()).args(*args).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "args {args:?} should fail with exit 1"
+        );
+        let parsed: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|err| {
+            panic!(
+                "expected valid JSON on stdout for {args:?}, got err={err} stdout={:?}",
+                String::from_utf8_lossy(&out.stdout)
+            )
+        });
+        assert_eq!(parsed["ok"], false, "args {args:?}: {parsed}");
+    }
+}

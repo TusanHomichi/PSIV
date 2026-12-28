@@ -679,3 +679,164 @@ fn extract_error_file(error: &DataError, base_pack: &Path) -> Option<String> {
             .replace('\\', "/"),
     )
 }
+
+/// `(scenes/<file>, text)` of `layer`, sorted, read through `BoundedPackSource`.
+pub(super) fn scene_files(
+    content: &kit_pack::Content,
+    layer: usize,
+    layer_dir: &std::path::Path,
+) -> Result<Vec<(String, String)>, ModError> {
+    use kit_pack::PackSource as _;
+
+    let Some(pack) = content.packs.get(layer) else {
+        return Ok(Vec::new());
+    };
+    let source = super::BoundedPackSource::new(layer_dir);
+    let mut out = Vec::new();
+    for file in &pack.files {
+        let is_scene_role = if layer == 0 {
+            file.role == kit_pack::FileRole::Asset
+        } else {
+            file.role == kit_pack::FileRole::Extra
+        };
+        if !is_scene_role || file.path.strip_dir(super::MOD_SCENES_DIR).is_none() {
+            continue;
+        }
+        let path = file.path.as_str();
+        let bytes = source.read(&file.path).map_err(|error| {
+            ModError::new(
+                pack.id.as_str(),
+                path,
+                format!("could not read scene: {error}"),
+            )
+        })?;
+        let raw = String::from_utf8(bytes).map_err(|error| {
+            ModError::new(
+                pack.id.as_str(),
+                path,
+                format!("scene is not valid UTF-8: {error}"),
+            )
+        })?;
+        out.push((path.to_owned(), raw));
+    }
+    out.sort();
+    Ok(out)
+}
+
+fn writer(content: &kit_pack::Content, position: u32) -> String {
+    content
+        .writer(position)
+        .map_or_else(|| "mods".to_owned(), |id| id.as_str().to_owned())
+}
+
+/// The rows overlays deleted or wrote that PSIV's cross-table checks need,
+/// reading base files through `BoundedPackSource`.
+pub(super) fn touched(
+    content: &kit_pack::Content,
+    overlay: &PackOverlay,
+) -> Result<super::overlay::Touched, ModError> {
+    use kit_pack::PackSource as _;
+    use kit_pack::error::Seg;
+    use kit_pack::key::Key;
+    use serde_json::Value;
+
+    let mut out = super::overlay::Touched::default();
+    let root_source = super::BoundedPackSource::new(overlay.base_pack());
+    let base = |target: &str| -> Option<Value> {
+        let rel = kit_pack::RelPath::parse(target).ok()?;
+        let bytes = root_source.read(&rel).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    };
+    let history = content.history();
+    let doc = |name: &str| Seg::Doc(name.to_owned());
+    let field = |name: &str| Seg::Field(name.to_owned());
+    if overlay
+        .patched_files
+        .iter()
+        .any(|t| t == "battle/formations.json")
+        && let Some(root) = base("battle/formations.json")
+    {
+        let table = [doc("battle/formations.json"), field("formations")];
+        for f in root["formations"].as_array().into_iter().flatten() {
+            if let Some(id) = f.get("id").and_then(Value::as_u64)
+                && let Ok(id) = u16::try_from(id)
+                && let Some(by) = history.deleted_by(&table, &Key::int(i64::from(id)))
+            {
+                out.deleted_formations.insert(id, writer(content, by));
+            }
+        }
+    }
+    if overlay
+        .patched_files
+        .iter()
+        .any(|t| t == "dialogue/trees.json")
+        && let Some(root) = base("dialogue/trees.json")
+    {
+        let composed: Value = overlay
+            .rendered
+            .get("dialogue/trees.json")
+            .and_then(|text| serde_json::from_str(text).ok())
+            .unwrap_or_default();
+        let survives = |tree_id: u64, id: u64| {
+            composed["trees"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|t| t.get("tree").and_then(Value::as_u64) == Some(tree_id))
+                .flat_map(|t| t["entries"].as_array().into_iter().flatten())
+                .any(|e| e.get("id").and_then(Value::as_u64) == Some(id))
+        };
+        for tree in root["trees"].as_array().into_iter().flatten() {
+            let Some(tree_id) = tree.get("tree").and_then(Value::as_u64) else {
+                continue;
+            };
+            let Ok(tree_id) = u8::try_from(tree_id) else {
+                continue;
+            };
+            let table = [
+                doc("dialogue/trees.json"),
+                field("trees"),
+                Seg::Key(Key::int(i64::from(tree_id))),
+                field("entries"),
+            ];
+            for entry in tree["entries"].as_array().into_iter().flatten() {
+                if let Some(id) = entry.get("id").and_then(Value::as_u64)
+                    && !survives(u64::from(tree_id), id)
+                    && let Ok(id) = u16::try_from(id)
+                    && let Some(by) = history.deleted_by(&table, &Key::int(i64::from(id)))
+                {
+                    out.deleted_entries
+                        .insert((tree_id, id), writer(content, by));
+                }
+            }
+        }
+    }
+    if let Some(ledger) = content.ledger() {
+        for target in overlay
+            .patched_files
+            .iter()
+            .filter(|t| t.starts_with("maps/"))
+        {
+            let Some(text) = overlay.rendered.get(target) else {
+                continue;
+            };
+            let map: Value = serde_json::from_str(text)
+                .map_err(|e| ModError::new("mods", target, e.to_string()))?;
+            for npc in map["npcs"].as_array().into_iter().flatten() {
+                if let Some(index) = npc.get("index").and_then(Value::as_u64)
+                    && let Ok(index) = u32::try_from(index)
+                {
+                    let row = [
+                        doc(target),
+                        field("npcs"),
+                        Seg::Key(Key::int(i64::from(index))),
+                    ];
+                    if ledger.last_writer_within(&row).is_some() {
+                        out.npcs.insert((target.clone(), index));
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}

@@ -13,14 +13,13 @@
 //! saved draft ([`effective_entries`]) and refuses list changes
 //! ([`entries_to_save`]) until it can show every available choice.
 
-use super::bounded_source::BoundedPackSource;
+use super::bounded_source::{BoundedPackSource, check_manifest_bounded};
 use super::ext::PsivExt;
 use super::{ModError, PsivManifest};
 use kit_diag::SourceMap;
 use kit_pack::resolver::ResolvedPlan;
 use kit_pack::{
-    FoundPack, KitPackErrorKind, ModInfo, OpenPack, PackCatalog, PackId, PackSource as _, RelPath,
-    ScanPath, open_pack,
+    FoundPack, KitPackErrorKind, ModInfo, OpenPack, PackCatalog, PackId, ScanPath, open_pack,
 };
 pub use kit_settings::MigrationScan;
 use kit_settings::ModSettings;
@@ -115,13 +114,75 @@ impl ModCatalog {
 
         let mut pre_unreadable = Vec::new();
         let places: Vec<ScanPath> = match selection {
-            Selection::Folder(dir) => vec![ScanPath::Folder(dir.clone())],
+            Selection::Folder(dir) => {
+                let mut oversized_dirs = std::collections::BTreeSet::new();
+                if let Ok(entries) = std::fs::read_dir(dir) {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name();
+                        let name_str = name.to_string_lossy();
+                        if name_str.starts_with('.') || name_str.starts_with('_') {
+                            continue;
+                        }
+                        if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+                            let child = entry.path();
+                            if let Err(err) = check_manifest_bounded(&child)
+                                && matches!(
+                                    err.kind,
+                                    kit_pack::source::SourceErrorKind::Container(_)
+                                )
+                            {
+                                let source = child.display().to_string();
+                                pre_unreadable.push(Unreadable {
+                                    source: source.clone(),
+                                    id: None,
+                                    error: ModError::new(
+                                        &source,
+                                        super::MOD_MANIFEST_FILE,
+                                        err.to_string(),
+                                    ),
+                                });
+                                oversized_dirs.insert(child);
+                            }
+                        }
+                    }
+                }
+                if oversized_dirs.is_empty() {
+                    vec![ScanPath::Folder(dir.clone())]
+                } else {
+                    let mut safe_places = Vec::new();
+                    if let Ok(entries) = std::fs::read_dir(dir) {
+                        let mut children: Vec<PathBuf> = entries
+                            .flatten()
+                            .filter_map(|entry| {
+                                let name = entry.file_name();
+                                let name_str = name.to_string_lossy();
+                                if name_str.starts_with('.') || name_str.starts_with('_') {
+                                    return None;
+                                }
+                                let child = entry.path();
+                                if oversized_dirs.contains(&child) {
+                                    return None;
+                                }
+                                let has_desc = entry.file_type().is_ok_and(|ft| ft.is_dir())
+                                    && (std::fs::symlink_metadata(
+                                        child.join(super::MOD_MANIFEST_FILE),
+                                    )
+                                    .is_ok()
+                                        || std::fs::symlink_metadata(child.join("pack.json"))
+                                            .is_ok());
+                                has_desc.then_some(child)
+                            })
+                            .collect();
+                        children.sort();
+                        safe_places.extend(children.into_iter().map(ScanPath::Pack));
+                    }
+                    safe_places
+                }
+            }
             Selection::Paths(paths) => {
-                let manifest_rel = RelPath::parse(super::MOD_MANIFEST_FILE)
-                    .expect("static manifest filename is a valid RelPath");
                 let mut filtered = Vec::with_capacity(paths.len());
                 for path in paths {
-                    if let Err(err) = BoundedPackSource::new(path).read(&manifest_rel)
+                    if let Err(err) = check_manifest_bounded(path)
                         && matches!(err.kind, kit_pack::source::SourceErrorKind::Container(_))
                     {
                         let source = path.display().to_string();

@@ -1,0 +1,486 @@
+//! Shared pure-Rust WGSL slot interface validator for PSIV presentation
+//! overlay shaders (`post.crt` and `battle.overlay`).
+//!
+//! Runs in both `psiv-data` / `psiv-pack` CLI (where `rust/deny.toml` excludes
+//! `Apache-2.0`-only `codespan-reporting` pulled by `naga`) and `psiv-bevy`
+//! (before Naga full type/layout validation) so both CLIs enforce the exact
+//! same binding-group, fragment-input, and fragment-output slot contract.
+
+use std::collections::BTreeMap;
+
+/// Maximum permitted `@location(N)` input index supplied by Bevy's `Mesh2d`
+/// vertex output (`MeshVertexOutput`: world_position, world_normal, uv, etc.).
+pub const MAX_MESH2D_FRAGMENT_INPUT_LOCATION: u32 = 4;
+
+/// Allowed `@builtin(...)` fragment inputs on Bevy `Mesh2d` overlay shaders.
+pub const ALLOWED_FRAGMENT_BUILTINS: &[&str] = &["position", "front_facing"];
+
+/// Validates that comment-stripped WGSL `wgsl` conforms to PSIV's `Material2d`
+/// overlay slot contract:
+/// 1. Every `@group(G) @binding(B)` resource declaration MUST be
+///    `@group(2) @binding(0)` with `var<uniform>`.
+/// 2. `@fragment fn fs_main(...)` MUST declare `@location(0)` `vec4<f32>` output
+///    (either directly on the return type or on a return struct member).
+/// 3. Every `@fragment fn fs_main(...)` input parameter (and input struct
+///    member) MUST use only `@builtin(position)`, `@builtin(front_facing)`, or
+///    `@location(0..=4)`.
+///
+/// # Errors
+///
+/// Returns an actionable reason string describing the first contract violation.
+pub fn validate_psiv_wgsl_interface(slot_id: &str, wgsl: &str) -> Result<(), String> {
+    let stripped = strip_comments(wgsl)?;
+    let tokens = tokenize(&stripped);
+    let structs = parse_structs(&tokens);
+
+    validate_resource_bindings(slot_id, &tokens)?;
+    validate_fs_main_signature(slot_id, &tokens, &structs)?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tok<'a> {
+    At,
+    LParen,
+    RParen,
+    LBrace,
+    RBrace,
+    LAngle,
+    RAngle,
+    Colon,
+    Comma,
+    Semicolon,
+    Arrow,
+    Ident(&'a str),
+    Number(&'a str),
+    Other(char),
+}
+
+fn strip_comments(src: &str) -> Result<String, String> {
+    let mut out = String::with_capacity(src.len());
+    let mut chars = src.chars().peekable();
+    let mut depth = 0usize;
+    while let Some(ch) = chars.next() {
+        if depth == 0 {
+            if ch == '/' {
+                match chars.peek() {
+                    Some('/') => {
+                        chars.next();
+                        out.push(' ');
+                        while let Some(&next) = chars.peek() {
+                            if matches!(
+                                next,
+                                '\n' | '\r'
+                                    | '\u{000B}'
+                                    | '\u{000C}'
+                                    | '\u{0085}'
+                                    | '\u{2028}'
+                                    | '\u{2029}'
+                            ) {
+                                break;
+                            }
+                            chars.next();
+                        }
+                        continue;
+                    }
+                    Some('*') => {
+                        chars.next();
+                        depth = 1;
+                        out.push(' ');
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            out.push(ch);
+        } else if ch == '/' && chars.peek() == Some(&'*') {
+            chars.next();
+            depth += 1;
+        } else if ch == '*' && chars.peek() == Some(&'/') {
+            chars.next();
+            depth -= 1;
+            if depth == 0 {
+                out.push(' ');
+            }
+        } else if ch == '\n' {
+            out.push('\n');
+        }
+    }
+    if depth != 0 {
+        return Err("unclosed /* block comment".to_owned());
+    }
+    Ok(out)
+}
+
+fn tokenize(src: &str) -> Vec<Tok<'_>> {
+    let mut out = Vec::new();
+    let mut iter = src.char_indices().peekable();
+    while let Some((idx, ch)) = iter.next() {
+        if ch.is_whitespace() || matches!(ch, '\u{200E}' | '\u{200F}') {
+            continue;
+        }
+        match ch {
+            '@' => out.push(Tok::At),
+            '(' => out.push(Tok::LParen),
+            ')' => out.push(Tok::RParen),
+            '{' => out.push(Tok::LBrace),
+            '}' => out.push(Tok::RBrace),
+            '<' => out.push(Tok::LAngle),
+            '>' => out.push(Tok::RAngle),
+            ':' => out.push(Tok::Colon),
+            ',' => out.push(Tok::Comma),
+            ';' => out.push(Tok::Semicolon),
+            '-' if matches!(iter.peek(), Some(&(_, '>'))) => {
+                iter.next();
+                out.push(Tok::Arrow);
+            }
+            c if c.is_ascii_digit() => {
+                let mut end = idx + c.len_utf8();
+                while let Some(&(next_idx, next_ch)) = iter.peek() {
+                    if next_ch.is_ascii_alphanumeric() || next_ch == '_' {
+                        end = next_idx + next_ch.len_utf8();
+                        iter.next();
+                    } else {
+                        break;
+                    }
+                }
+                out.push(Tok::Number(&src[idx..end]));
+            }
+            c if c == '_' || c.is_alphabetic() => {
+                let mut end = idx + c.len_utf8();
+                while let Some(&(next_idx, next_ch)) = iter.peek() {
+                    if next_ch == '_' || next_ch.is_alphanumeric() {
+                        end = next_idx + next_ch.len_utf8();
+                        iter.next();
+                    } else {
+                        break;
+                    }
+                }
+                out.push(Tok::Ident(&src[idx..end]));
+            }
+            other => out.push(Tok::Other(other)),
+        }
+    }
+    out
+}
+
+fn skip_balanced(tokens: &[Tok<'_>], start: usize, open: Tok<'_>, close: Tok<'_>) -> Option<usize> {
+    if tokens.get(start) != Some(&open) {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut idx = start;
+    while idx < tokens.len() {
+        if tokens[idx] == open {
+            depth += 1;
+        } else if tokens[idx] == close {
+            depth -= 1;
+            if depth == 0 {
+                return Some(idx + 1);
+            }
+        }
+        idx += 1;
+    }
+    None
+}
+
+#[derive(Debug, Clone)]
+struct Attr<'a> {
+    name: &'a str,
+    arg: Option<&'a str>,
+}
+
+fn parse_attrs<'a>(tokens: &[Tok<'a>], mut cur: usize) -> (Vec<Attr<'a>>, usize) {
+    let mut attrs = Vec::new();
+    while tokens.get(cur) == Some(&Tok::At) {
+        cur += 1;
+        let Some(Tok::Ident(name)) = tokens.get(cur).copied() else {
+            break;
+        };
+        cur += 1;
+        let mut arg = None;
+        if tokens.get(cur) == Some(&Tok::LParen) {
+            if let Some(next) = skip_balanced(tokens, cur, Tok::LParen, Tok::RParen) {
+                if next > cur + 2 {
+                    arg = match tokens[cur + 1] {
+                        Tok::Ident(s) | Tok::Number(s) => Some(s),
+                        _ => None,
+                    };
+                }
+                cur = next;
+            } else {
+                break;
+            }
+        }
+        attrs.push(Attr { name, arg });
+    }
+    (attrs, cur)
+}
+
+fn parse_u32_lit(raw: &str) -> Option<u32> {
+    let trimmed = raw.trim_end_matches(['u', 'i']);
+    if let Some(hex) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        u32::from_str_radix(hex, 16).ok()
+    } else {
+        trimmed.parse::<u32>().ok()
+    }
+}
+
+#[derive(Debug, Clone)]
+struct StructMember<'a> {
+    attrs: Vec<Attr<'a>>,
+    is_vec4_f32: bool,
+}
+
+fn parse_type_is_vec4_f32(tokens: &[Tok<'_>], start: usize) -> (bool, usize) {
+    let Some(Tok::Ident(ty)) = tokens.get(start).copied() else {
+        return (false, start);
+    };
+    let mut cur = start + 1;
+    let mut is_vec4_f32 = ty == "vec4f";
+    if tokens.get(cur) == Some(&Tok::LAngle)
+        && let Some(after) = skip_balanced(tokens, cur, Tok::LAngle, Tok::RAngle)
+    {
+        if ty == "vec4" && after == cur + 3 && tokens.get(cur + 1) == Some(&Tok::Ident("f32")) {
+            is_vec4_f32 = true;
+        }
+        cur = after;
+    }
+    (is_vec4_f32, cur)
+}
+
+fn parse_structs<'a>(tokens: &[Tok<'a>]) -> BTreeMap<&'a str, Vec<StructMember<'a>>> {
+    let mut structs = BTreeMap::new();
+    let mut i = 0usize;
+    let mut brace_depth = 0usize;
+    while i < tokens.len() {
+        match tokens[i] {
+            Tok::LBrace => {
+                brace_depth += 1;
+                i += 1;
+            }
+            Tok::RBrace => {
+                brace_depth = brace_depth.saturating_sub(1);
+                i += 1;
+            }
+            Tok::Ident("struct") if brace_depth == 0 => {
+                if let Some(Tok::Ident(name)) = tokens.get(i + 1).copied()
+                    && tokens.get(i + 2) == Some(&Tok::LBrace)
+                    && let Some(end) = skip_balanced(tokens, i + 2, Tok::LBrace, Tok::RBrace)
+                {
+                    let mut members = Vec::new();
+                    let mut m = i + 3;
+                    let body_end = end - 1;
+                    while m < body_end {
+                        let (attrs, after_attrs) = parse_attrs(tokens, m);
+                        m = after_attrs;
+                        if !matches!(tokens.get(m), Some(Tok::Ident(_))) {
+                            m += 1;
+                            continue;
+                        }
+                        m += 1;
+                        if tokens.get(m) != Some(&Tok::Colon) {
+                            continue;
+                        }
+                        m += 1;
+                        let (is_vec4_f32, after_ty) = parse_type_is_vec4_f32(tokens, m);
+                        m = after_ty;
+                        if tokens.get(m) == Some(&Tok::Comma) {
+                            m += 1;
+                        }
+                        members.push(StructMember { attrs, is_vec4_f32 });
+                    }
+                    structs.insert(name, members);
+                    i = end;
+                    continue;
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    structs
+}
+
+fn validate_resource_bindings(slot_id: &str, tokens: &[Tok<'_>]) -> Result<(), String> {
+    let mut i = 0usize;
+    let mut brace_depth = 0usize;
+    while i < tokens.len() {
+        match tokens[i] {
+            Tok::LBrace => {
+                brace_depth += 1;
+                i += 1;
+                continue;
+            }
+            Tok::RBrace => {
+                brace_depth = brace_depth.saturating_sub(1);
+                i += 1;
+                continue;
+            }
+            Tok::At if brace_depth == 0 => {}
+            _ => {
+                i += 1;
+                continue;
+            }
+        }
+
+        let (attrs, cur) = parse_attrs(tokens, i);
+        let group = attrs.iter().find(|a| a.name == "group").and_then(|a| a.arg);
+        let binding = attrs
+            .iter()
+            .find(|a| a.name == "binding")
+            .and_then(|a| a.arg);
+
+        if group.is_some() || binding.is_some() {
+            let group_num = group.and_then(parse_u32_lit);
+            let binding_num = binding.and_then(parse_u32_lit);
+            if group_num != Some(2) || binding_num != Some(0) {
+                return Err(format!(
+                    "slot `{slot_id}` declares unsupported resource binding `@group({}) @binding({})` (only `@group(2) @binding(0) var<uniform>` is permitted)",
+                    group.unwrap_or("?"),
+                    binding.unwrap_or("?")
+                ));
+            }
+            let is_var_uniform = tokens.get(cur) == Some(&Tok::Ident("var"))
+                && tokens.get(cur + 1) == Some(&Tok::LAngle)
+                && tokens.get(cur + 2) == Some(&Tok::Ident("uniform"))
+                && tokens.get(cur + 3) == Some(&Tok::RAngle);
+            if !is_var_uniform {
+                return Err(format!(
+                    "slot `{slot_id}` `@group(2) @binding(0)` must be declared as `var<uniform>`"
+                ));
+            }
+        }
+        i = cur.max(i + 1);
+    }
+    Ok(())
+}
+
+fn validate_input_attrs(slot_id: &str, attrs: &[Attr<'_>]) -> Result<(), String> {
+    for attr in attrs {
+        match attr.name {
+            "builtin" => {
+                let builtin = attr.arg.unwrap_or("");
+                if !ALLOWED_FRAGMENT_BUILTINS.contains(&builtin) {
+                    return Err(format!(
+                        "slot `{slot_id}` fragment input uses unsupported `@builtin({builtin})`"
+                    ));
+                }
+            }
+            "location" => {
+                let Some(loc) = attr.arg.and_then(parse_u32_lit) else {
+                    return Err(format!(
+                        "slot `{slot_id}` fragment input has invalid `@location(...)`"
+                    ));
+                };
+                if loc > MAX_MESH2D_FRAGMENT_INPUT_LOCATION {
+                    return Err(format!(
+                        "slot `{slot_id}` fragment input `@location({loc})` exceeds Mesh2d vertex outputs (0..={MAX_MESH2D_FRAGMENT_INPUT_LOCATION})"
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn validate_fs_main_signature(
+    slot_id: &str,
+    tokens: &[Tok<'_>],
+    structs: &BTreeMap<&str, Vec<StructMember<'_>>>,
+) -> Result<(), String> {
+    let mut i = 0usize;
+    let mut brace_depth = 0usize;
+    while i < tokens.len() {
+        match tokens[i] {
+            Tok::LBrace => {
+                brace_depth += 1;
+                i += 1;
+                continue;
+            }
+            Tok::RBrace => {
+                brace_depth = brace_depth.saturating_sub(1);
+                i += 1;
+                continue;
+            }
+            Tok::At if brace_depth == 0 => {}
+            _ => {
+                i += 1;
+                continue;
+            }
+        }
+
+        let (attrs, cur) = parse_attrs(tokens, i);
+        let is_fragment = attrs.iter().any(|a| a.name == "fragment");
+        if is_fragment
+            && tokens.get(cur) == Some(&Tok::Ident("fn"))
+            && tokens.get(cur + 1) == Some(&Tok::Ident("fs_main"))
+            && tokens.get(cur + 2) == Some(&Tok::LParen)
+            && let Some(after_params) = skip_balanced(tokens, cur + 2, Tok::LParen, Tok::RParen)
+        {
+            // Validate every fragment input parameter (and input struct members).
+            let mut p = cur + 3;
+            let params_end = after_params - 1;
+            while p < params_end {
+                let (p_attrs, after_p_attrs) = parse_attrs(tokens, p);
+                validate_input_attrs(slot_id, &p_attrs)?;
+                p = after_p_attrs;
+                if !matches!(tokens.get(p), Some(Tok::Ident(_))) {
+                    p += 1;
+                    continue;
+                }
+                p += 1;
+                if tokens.get(p) == Some(&Tok::Colon) {
+                    p += 1;
+                    if let Some(Tok::Ident(ty_name)) = tokens.get(p).copied()
+                        && let Some(members) = structs.get(ty_name)
+                    {
+                        for member in members {
+                            validate_input_attrs(slot_id, &member.attrs)?;
+                        }
+                    }
+                    let (_, after_ty) = parse_type_is_vec4_f32(tokens, p);
+                    p = after_ty;
+                }
+                if tokens.get(p) == Some(&Tok::Comma) {
+                    p += 1;
+                }
+            }
+
+            // Require `-> @location(0) vec4<f32>` (directly or via return struct).
+            if tokens.get(after_params) != Some(&Tok::Arrow) {
+                return Err(format!(
+                    "slot `{slot_id}` `fs_main` must return `@location(0) vec4<f32>`"
+                ));
+            }
+            let (ret_attrs, ret_ty_pos) = parse_attrs(tokens, after_params + 1);
+            let direct_loc0 = ret_attrs
+                .iter()
+                .any(|a| a.name == "location" && a.arg.and_then(parse_u32_lit) == Some(0));
+            let (direct_vec4_f32, _) = parse_type_is_vec4_f32(tokens, ret_ty_pos);
+            if direct_loc0 && direct_vec4_f32 {
+                return Ok(());
+            }
+            if let Some(Tok::Ident(ret_struct)) = tokens.get(ret_ty_pos).copied()
+                && let Some(members) = structs.get(ret_struct)
+                && members.iter().any(|m| {
+                    m.is_vec4_f32
+                        && m.attrs.iter().any(|a| {
+                            a.name == "location" && a.arg.and_then(parse_u32_lit) == Some(0)
+                        })
+                })
+            {
+                return Ok(());
+            }
+            return Err(format!(
+                "slot `{slot_id}` `fs_main` must output `@location(0) vec4<f32>`"
+            ));
+        }
+        i = cur.max(i + 1);
+    }
+    Err(format!("slot `{slot_id}` requires `@fragment fn fs_main`"))
+}

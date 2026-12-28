@@ -84,6 +84,31 @@ fn fs_main() -> @location(0) vec4<f32> {
 "#;
     let err = validate_wgsl_with_naga(SLOT_POST_CRT, bad_binding).unwrap_err();
     assert!(err.contains("unsupported resource binding"), "{err}");
+
+    // Oversized uniform (> 32 bytes / ModOverlayUniform) rejected by Naga Layouter.
+    let big_uniform = r#"
+struct TooBig { a: vec4<f32>, b: vec4<f32>, c: vec4<f32> }
+@group(2) @binding(0) var<uniform> big: TooBig;
+@fragment
+fn fs_main() -> @location(0) vec4<f32> {
+    return big.c;
+}
+"#;
+    let err = validate_wgsl_with_naga(SLOT_POST_CRT, big_uniform).unwrap_err();
+    assert!(err.contains("exceeds"), "{err}");
+
+    // Invalid fragment input @location(9) (not supplied by Mesh2d) rejected.
+    let bad_input = r#"
+@fragment
+fn fs_main(@location(9) extra: vec4<f32>) -> @location(0) vec4<f32> {
+    return extra;
+}
+"#;
+    let err = validate_wgsl_with_naga(SLOT_POST_CRT, bad_input).unwrap_err();
+    assert!(
+        err.contains("location(9)") || err.contains("Mesh2d"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -324,4 +349,155 @@ fn corner_hud_consumes_moddable_theme_palette_without_touching_trusted_overlay()
         ),
         trusted_before
     );
+}
+
+#[test]
+fn unmodified_corner_hud_matches_shell_theme_constants_bit_for_bit() {
+    use crate::shell::{
+        BORDER_FOCUS, BORDER_GLASS, CornerHudFpsCard, CornerHudState, GLASS_SURFACE,
+        ShellInitialOverlay, TEXT_CYAN, TEXT_GOLD, TEXT_WHITE, install_shell,
+    };
+    use psiv_data::PlayerSettings;
+
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    app.init_resource::<ButtonInput<KeyCode>>();
+    let mut settings = PlayerSettings::default();
+    settings.gameplay.show_fps_hud = true;
+    install_mod_presentation(&mut app);
+    install_shell(&mut app, settings, ShellInitialOverlay::None, None);
+    app.world_mut()
+        .resource_mut::<CornerHudState>()
+        .set_suppressed(false);
+    app.update();
+
+    let world = app.world_mut();
+    let palette = world.resource::<ThemePalette>();
+    // Every default HUD token must preserve the exact shell/theme.rs constant bit-for-bit!
+    assert_eq!(
+        palette.color(UiTrustZone::Moddable, "hud.bg", GLASS_SURFACE),
+        GLASS_SURFACE
+    );
+    assert_eq!(
+        palette.color(UiTrustZone::Moddable, "hud.border", BORDER_GLASS),
+        BORDER_GLASS
+    );
+    assert_eq!(
+        palette.color(UiTrustZone::Moddable, "hud.accent", TEXT_CYAN),
+        TEXT_CYAN
+    );
+    assert_eq!(
+        palette.color(UiTrustZone::Moddable, "hud.text", TEXT_WHITE),
+        TEXT_WHITE
+    );
+    assert_eq!(
+        palette.color(UiTrustZone::Moddable, "hud.paused.text", TEXT_GOLD),
+        TEXT_GOLD
+    );
+    assert_eq!(
+        palette.color(UiTrustZone::Moddable, "hud.paused.border", BORDER_FOCUS),
+        BORDER_FOCUS
+    );
+    let (bg, border) = world
+        .query_filtered::<(&BackgroundColor, &BorderColor), With<CornerHudFpsCard>>()
+        .single(world)
+        .unwrap();
+    assert_eq!(bg.0, GLASS_SURFACE);
+    assert_eq!(*border, BorderColor::all(BORDER_GLASS));
+}
+
+#[test]
+fn mod_overlay_quads_hide_on_effective_neutral_and_use_real_presentation_dims() {
+    use super::PostCrtOverlayMaterial;
+    use crate::windowed::presentation::{DisplayPresentationState, DisplayPresentationUniform};
+
+    let root = unique_temp("effective-neutral-and-dims");
+    fs::create_dir_all(&root).unwrap();
+    let sandbox = default_sandbox_pack();
+
+    let good_mod = root.join("good-shader");
+    init_mod_dir(
+        &good_mod,
+        &json!({
+            "schema_version": 1,
+            "id": "good-shader",
+            "name": "Good Shader",
+            "version": "1.0.0",
+            "kind": "overlay"
+        }),
+    )
+    .unwrap();
+    fs::create_dir_all(good_mod.join("assets/shaders")).unwrap();
+    fs::write(
+        good_mod.join("assets/shaders/post.crt.wgsl"),
+        r#"
+struct ModOverlayUniform { dims: vec4<f32>, params: vec4<f32> }
+@group(2) @binding(0) var<uniform> overlay: ModOverlayUniform;
+@fragment
+fn fs_main() -> @location(0) vec4<f32> {
+    let _dims = overlay.dims;
+    return vec4<f32>(0.0, 0.0, 0.0, 0.08);
+}
+"#,
+    )
+    .unwrap();
+    let (overlay, _) = load_paths(&sandbox, &[good_mod]).unwrap();
+
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    app.init_resource::<ButtonInput<KeyCode>>();
+    app.insert_resource(DisplayPresentationSettings::from_graphics(
+        &GraphicsSettings::default(),
+        false,
+    ));
+    let mut pres_state = DisplayPresentationState {
+        material: Handle::default(),
+        last_uniform: DisplayPresentationUniform {
+            dims: Vec4::new(1280.0, 896.0, 320.0, 224.0),
+            playfield_rect: Vec4::ZERO,
+            modes: Vec4::ZERO,
+            crt_tuning: Vec4::ZERO,
+            glow_uv: Vec4::ZERO,
+        },
+        last_playfield: None,
+        effective_neutral: false,
+    };
+    app.insert_resource(pres_state.clone());
+    install_mod_presentation(&mut app);
+    apply_pack_presentation(app.world_mut(), &overlay);
+    app.update();
+
+    // Active quad receives real physical dimensions from DisplayPresentationState.
+    {
+        let world = app.world_mut();
+        let vis = *world
+            .query_filtered::<&Visibility, With<PostCrtOverlayQuad>>()
+            .single(world)
+            .unwrap();
+        assert_eq!(vis, Visibility::Inherited);
+        let mat_handle = world
+            .resource::<ModOverlayState>()
+            .post_crt_material
+            .clone();
+        let mat = world
+            .resource::<Assets<PostCrtOverlayMaterial>>()
+            .get(&mat_handle)
+            .unwrap();
+        assert_eq!(mat.uniform.dims, Vec4::new(1280.0, 896.0, 320.0, 224.0));
+    }
+
+    // Latched renderer error sets effective_neutral = true -> mod quad hides automatically!
+    pres_state.effective_neutral = true;
+    app.insert_resource(pres_state);
+    app.update();
+    {
+        let world = app.world_mut();
+        let vis = *world
+            .query_filtered::<&Visibility, With<PostCrtOverlayQuad>>()
+            .single(world)
+            .unwrap();
+        assert_eq!(vis, Visibility::Hidden);
+    }
+
+    fs::remove_dir_all(&root).unwrap();
 }

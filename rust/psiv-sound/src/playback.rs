@@ -57,8 +57,11 @@ fn candidate_paths(kind: SoundKind, id: u8, symbol: Option<&str>) -> Vec<String>
 /// Resolved external audio cue parameters passed to [`ExternalAudio::load_cue`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExternalCueRequest {
-    /// On-disk audio file resolved from the winning mounted pack layer.
+    /// On-disk audio file label resolved from the winning mounted pack layer.
     pub path: PathBuf,
+    /// Bounded raw audio bytes read directly through `BoundedPackSource`
+    /// (`O_NOFOLLOW` + 16 MiB cap), eliminating direct `File::open` reopens.
+    pub bytes: Option<Vec<u8>>,
     /// Logical mixing bus from `audio_cues/*.json` (or `Music`/`Sfx` default).
     pub bus: AudioBus,
     /// Per-cue gain multiplier percentage (`100` = unity gain, `0..=200`).
@@ -124,9 +127,13 @@ fn plan_sound_playback(
         AudioSourceMode::ChipOnly => AudioPlaybackPlan::Chip,
         AudioSourceMode::ModThenChip => {
             for cue_id in logical_cue_ids(kind, id, symbol) {
-                if let Some((cue, path)) = overlay.resolve_audio_cue(&cue_id) {
+                if let Some((cue, path, bounded)) = overlay.resolve_audio_cue_bounded(&cue_id) {
+                    let Ok(bytes) = bounded else {
+                        return AudioPlaybackPlan::Chip;
+                    };
                     return AudioPlaybackPlan::ExternalCue(ExternalCueRequest {
                         path,
+                        bytes: Some(bytes),
                         bus: cue.bus,
                         volume_pct: cue.volume_pct,
                         pitch_cents: cue.pitch_cents,
@@ -135,7 +142,10 @@ fn plan_sound_playback(
                 }
             }
             let candidates = candidate_paths(kind, id, symbol);
-            if let Some(path) = overlay.resolve_candidates(&candidates) {
+            if let Some((path, bounded)) = overlay.resolve_candidates_bounded(&candidates) {
+                let Ok(bytes) = bounded else {
+                    return AudioPlaybackPlan::Chip;
+                };
                 let (bus, looping) = match kind {
                     SoundKind::Bgm => (AudioBus::Music, true),
                     SoundKind::Sfx => (AudioBus::Sfx, false),
@@ -143,6 +153,7 @@ fn plan_sound_playback(
                 };
                 AudioPlaybackPlan::ExternalCue(ExternalCueRequest {
                     path,
+                    bytes: Some(bytes),
                     bus,
                     volume_pct: 100,
                     pitch_cents: 0,
@@ -259,9 +270,15 @@ impl CueRouter {
 
     /// Retire the old bank's overrides before replacing the stream cache.
     pub fn reset(&mut self, files: &SoundFiles, output: &mut impl ExternalAudio) {
+        self.stop_all_external(output);
+        *self = Self::new(files);
+    }
+
+    /// Immediately stops all active external music, ambient, and effect voices
+    /// (for example when switching from `ModThenChip` back to `ChipOnly`).
+    pub fn stop_all_external(&mut self, output: &mut impl ExternalAudio) {
         self.stop_music(output);
         self.stop_effect(output);
-        *self = Self::new(files);
     }
 
     fn stop_music(&mut self, output: &mut impl ExternalAudio) {
@@ -392,6 +409,7 @@ mod tests {
             plan,
             AudioPlaybackPlan::ExternalCue(ExternalCueRequest {
                 path: mod_high.join("assets/audio/bgm/0x81.wav"),
+                bytes: Some(b"mod-high".to_vec()),
                 bus: AudioBus::Music,
                 volume_pct: 100,
                 pitch_cents: 0,
@@ -586,6 +604,7 @@ mod tests {
             bgm_plan,
             AudioPlaybackPlan::ExternalCue(ExternalCueRequest {
                 path: mod_dir.join("assets/audio/custom/title_ambient.ogg"),
+                bytes: Some(b"stub-ogg".to_vec()),
                 bus: AudioBus::Ambient,
                 volume_pct: 140,
                 pitch_cents: 200,
@@ -597,6 +616,7 @@ mod tests {
             sfx_plan,
             AudioPlaybackPlan::ExternalCue(ExternalCueRequest {
                 path: mod_dir.join("assets/audio/custom/loop_fx.wav"),
+                bytes: Some(b"stub-wav".to_vec()),
                 bus: AudioBus::Sfx,
                 volume_pct: 80,
                 pitch_cents: -300,

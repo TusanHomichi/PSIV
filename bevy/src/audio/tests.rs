@@ -709,4 +709,23 @@ fn audio_cue_table_preserves_volume_pct_pitch_and_looping_sfx_lifecycle() {
     // Retail StopSFX (0xFC) cleanly stops and despawns the looping SFX.
     send(world, &overlay, 2, &[HostAudio::Play(0xFC)]);
     assert!(world.resource::<Output>().external.effect.entity.is_none());
+
+    // Starting looping external music + SFX under ModThenChip and switching to
+    // ChipOnly must stop and despawn ALL external voices immediately.
+    send(world, &overlay, 3, &[HostAudio::CampSfx(0xB5)]);
+    assert!(world.resource::<Output>().external.effect.entity.is_some());
+    let mut chip_only = settings;
+    chip_only.source_mode = AudioSourceMode::ChipOnly;
+    world
+        .resource_mut::<Output>()
+        .apply_settings(chip_only, true);
+    world.run_schedule(Update);
+    assert!(
+        world.resource::<Output>().external.effect.entity.is_none(),
+        "switching to ChipOnly must immediately stop active looping external SFX"
+    );
+    assert!(
+        world.resource::<Output>().external.music.entity.is_none(),
+        "switching to ChipOnly must immediately stop active external music"
+    );
 }

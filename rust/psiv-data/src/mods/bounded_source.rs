@@ -59,6 +59,37 @@ pub fn byte_limit_for_path(path: &RelPath) -> usize {
     }
 }
 
+/// Converts a [`SourceError`] into an [`std::io::Error`] preserving kind and
+/// typed error message.
+#[must_use]
+pub fn source_error_to_io(err: SourceError) -> std::io::Error {
+    let kind = match err.kind {
+        SourceErrorKind::NotFound => std::io::ErrorKind::NotFound,
+        SourceErrorKind::Io(io_kind) => io_kind,
+        SourceErrorKind::Symlink
+        | SourceErrorKind::NotRegularFile
+        | SourceErrorKind::InvalidPath(_)
+        | SourceErrorKind::Container(_)
+        | _ => std::io::ErrorKind::InvalidData,
+    };
+    std::io::Error::new(kind, err.to_string())
+}
+
+/// Verifies `dir/mod.json` (when present) obeys [`MAX_MANIFEST_BYTES`] and
+/// regular-file symlink confinement via [`BoundedPackSource`].
+///
+/// Returns `Ok(())` when `mod.json` is absent or readable within limits, or
+/// `Err(SourceError)` when `mod.json` exceeds [`MAX_MANIFEST_BYTES`] or
+/// violates regular-file confinement.
+pub fn check_manifest_bounded(dir: &Path) -> Result<(), SourceError> {
+    let rel = RelPath::parse(super::MOD_MANIFEST_FILE).expect("static manifest RelPath");
+    match BoundedPackSource::new(dir).read(&rel) {
+        Ok(_) => Ok(()),
+        Err(err) if matches!(err.kind, SourceErrorKind::NotFound) => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
 /// Directory-backed [`PackSource`] enforcing regular-file symlink confinement
 /// and per-kind byte caps on a single opened file descriptor per read.
 #[derive(Debug, Clone)]
@@ -85,6 +116,102 @@ impl BoundedPackSource {
     }
 }
 
+/// Reads `path` under a trusted, unmodded direct root directory with the same
+/// single-FD regular-file and byte-cap checks as [`BoundedPackSource`], while
+/// preserving raw OS `io::Error` values and permitting trusted fixture/worktree
+/// symlinks when no mod stack is mounted.
+pub(crate) fn read_direct_root_bounded(root: &Path, path: &RelPath) -> std::io::Result<Vec<u8>> {
+    let full = root.join(path.as_str());
+    let file = std::fs::File::open(&full)?;
+    let limit = byte_limit_for_path(path);
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("pack file `{}` is not a regular file", path.as_str()),
+        ));
+    }
+    if meta.len() > limit as u64 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            BoundedReadError {
+                path: path.to_string(),
+                observed_bytes: meta.len(),
+                limit_bytes: limit,
+            }
+            .to_string(),
+        ));
+    }
+    let initial_cap = usize::try_from(meta.len()).unwrap_or(limit).min(limit);
+    let mut bytes = Vec::with_capacity(initial_cap);
+    let mut limited = file.take((limit as u64).saturating_add(1));
+    limited.read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            BoundedReadError {
+                path: path.to_string(),
+                observed_bytes: bytes.len() as u64,
+                limit_bytes: limit,
+            }
+            .to_string(),
+        ));
+    }
+    Ok(bytes)
+}
+
+fn read_opened_bounded(
+    file: std::fs::File,
+    label: &str,
+    path: &RelPath,
+) -> Result<Vec<u8>, SourceError> {
+    let limit = byte_limit_for_path(path);
+    let meta = file.metadata().map_err(|e| SourceError {
+        source_label: label.to_owned(),
+        path: Some(path.to_string()),
+        kind: SourceErrorKind::Io(e.kind()),
+    })?;
+    if !meta.is_file() {
+        return Err(SourceError {
+            source_label: label.to_owned(),
+            path: Some(path.to_string()),
+            kind: SourceErrorKind::NotRegularFile,
+        });
+    }
+    if meta.len() > limit as u64 {
+        return Err(SourceError {
+            source_label: label.to_owned(),
+            path: Some(path.to_string()),
+            kind: SourceErrorKind::Container(Arc::new(BoundedReadError {
+                path: path.to_string(),
+                observed_bytes: meta.len(),
+                limit_bytes: limit,
+            })),
+        });
+    }
+
+    let initial_cap = usize::try_from(meta.len()).unwrap_or(limit).min(limit);
+    let mut bytes = Vec::with_capacity(initial_cap);
+    let mut limited = file.take((limit as u64).saturating_add(1));
+    limited.read_to_end(&mut bytes).map_err(|e| SourceError {
+        source_label: label.to_owned(),
+        path: Some(path.to_string()),
+        kind: SourceErrorKind::Io(e.kind()),
+    })?;
+    if bytes.len() > limit {
+        return Err(SourceError {
+            source_label: label.to_owned(),
+            path: Some(path.to_string()),
+            kind: SourceErrorKind::Container(Arc::new(BoundedReadError {
+                path: path.to_string(),
+                observed_bytes: bytes.len() as u64,
+                limit_bytes: limit,
+            })),
+        });
+    }
+    Ok(bytes)
+}
+
 impl PackSource for BoundedPackSource {
     fn label(&self) -> &str {
         &self.label
@@ -99,7 +226,6 @@ impl PackSource for BoundedPackSource {
     }
 
     fn read(&self, path: &RelPath) -> Result<Vec<u8>, SourceError> {
-        let limit = byte_limit_for_path(path);
         let segments: Vec<&str> = path.segments().collect();
         let file = kit_io::open_regular_under_root(&self.root, &segments).map_err(|err| {
             let kind = match err {
@@ -110,36 +236,6 @@ impl PackSource for BoundedPackSource {
             };
             self.error(Some(path.to_string()), kind)
         })?;
-        let meta = file
-            .metadata()
-            .map_err(|e| self.error(Some(path.to_string()), SourceErrorKind::Io(e.kind())))?;
-        if meta.len() > limit as u64 {
-            return Err(self.error(
-                Some(path.to_string()),
-                SourceErrorKind::Container(Arc::new(BoundedReadError {
-                    path: path.to_string(),
-                    observed_bytes: meta.len(),
-                    limit_bytes: limit,
-                })),
-            ));
-        }
-
-        let initial_cap = usize::try_from(meta.len()).unwrap_or(limit).min(limit);
-        let mut bytes = Vec::with_capacity(initial_cap);
-        let mut limited = file.take((limit as u64).saturating_add(1));
-        limited
-            .read_to_end(&mut bytes)
-            .map_err(|e| self.error(Some(path.to_string()), SourceErrorKind::Io(e.kind())))?;
-        if bytes.len() > limit {
-            return Err(self.error(
-                Some(path.to_string()),
-                SourceErrorKind::Container(Arc::new(BoundedReadError {
-                    path: path.to_string(),
-                    observed_bytes: bytes.len() as u64,
-                    limit_bytes: limit,
-                })),
-            ));
-        }
-        Ok(bytes)
+        read_opened_bounded(file, &self.label, path)
     }
 }

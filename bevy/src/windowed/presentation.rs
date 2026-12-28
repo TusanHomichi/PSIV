@@ -136,6 +136,9 @@ pub struct DisplayPresentationState {
     pub material: Handle<DisplayPresentationMaterial>,
     pub last_uniform: DisplayPresentationUniform,
     pub last_playfield: Option<Viewport>,
+    /// Effective neutral-presentation state after accounting for latched
+    /// renderer errors (shared with mod overlay quads).
+    pub effective_neutral: bool,
 }
 
 /// Computes the GPU uniform payload for `output_size`, centered `playfield`,
@@ -364,6 +367,7 @@ pub fn install_windowed_presentation(
         material: mat_handle,
         last_uniform: initial_uniform,
         last_playfield: Some(playfield),
+        effective_neutral: settings.neutral,
     });
     app.add_systems(
         Update,
@@ -376,7 +380,7 @@ pub fn install_windowed_presentation(
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
-struct PresentationSyncInputs<'w, 's> {
+pub(super) struct PresentationSyncInputs<'w, 's> {
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     output_target: Option<Res<'w, DisplayOutputTarget>>,
     policy: Option<Res<'w, WindowViewportPolicy>>,
@@ -386,7 +390,19 @@ struct PresentationSyncInputs<'w, 's> {
     materials: ResMut<'w, Assets<DisplayPresentationMaterial>>,
 }
 
-fn sync_presentation_system(mut inputs: PresentationSyncInputs<'_, '_>) {
+pub(super) fn sync_presentation_system(mut inputs: PresentationSyncInputs<'_, '_>) {
+    let mut effective_settings = *inputs.settings;
+    if inputs
+        .live
+        .as_deref()
+        .is_some_and(|live| live.last_error().is_some())
+    {
+        effective_settings.neutral = true;
+    }
+    if inputs.state.effective_neutral != effective_settings.neutral {
+        inputs.state.effective_neutral = effective_settings.neutral;
+    }
+
     let Some(output_size) = inputs
         .output_target
         .as_deref()
@@ -406,15 +422,6 @@ fn sync_presentation_system(mut inputs: PresentationSyncInputs<'_, '_>) {
     else {
         return;
     };
-
-    let mut effective_settings = *inputs.settings;
-    if inputs
-        .live
-        .as_deref()
-        .is_some_and(|live| live.last_error().is_some())
-    {
-        effective_settings.neutral = true;
-    }
 
     let next_uniform = build_presentation_uniform(output_size, &playfield, effective_settings);
     if inputs.state.last_uniform == next_uniform {

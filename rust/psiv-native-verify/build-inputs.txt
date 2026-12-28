@@ -240,6 +240,7 @@ rust/psiv-data/src/mods/spec/codecs.rs
 rust/psiv-data/src/mods/spec/derive.rs
 rust/psiv-data/src/mods/spec/mod.rs
 rust/psiv-data/src/mods/spec/tables.rs
+rust/psiv-data/src/mods/wgsl_interface.rs
 rust/psiv-data/src/new_game.rs
 rust/psiv-data/src/presentation.rs
 rust/psiv-data/src/presentation/credits.rs

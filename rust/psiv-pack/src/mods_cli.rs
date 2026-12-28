@@ -14,7 +14,10 @@ use psiv_data::tiled::{
     TiledMap, export_pack_map_to_tmj, import_tmj_to_patch, write_imported_map_patch,
 };
 use psiv_pack::PackError;
-use psiv_pack::mods_report::{inspect_stack, scaffold_starter_mod, validate_stack};
+use psiv_pack::mods_report::{
+    PsivModInspectReport, PsivModValidateReport, PsivScaffoldReport, inspect_stack,
+    scaffold_starter_mod, validate_stack,
+};
 
 pub const MOD_USAGE: &str = "\
 usage:
@@ -517,7 +520,25 @@ struct StackArgs {
     json: bool,
 }
 
-fn parse_stack_args(args: &[String], allow_strict: bool) -> Result<StackArgs, PackError> {
+fn next_flag_value<'a>(
+    args: &'a [String],
+    index: &mut usize,
+    flag: &str,
+) -> Result<&'a str, String> {
+    *index += 1;
+    let Some(val) = args.get(*index) else {
+        return Err(format!("{flag} requires a value"));
+    };
+    if val.is_empty() || val.starts_with('-') {
+        return Err(format!(
+            "{flag} requires a value, got flag-like token `{val}`"
+        ));
+    }
+    Ok(val.as_str())
+}
+
+fn parse_stack_args(args: &[String], allow_strict: bool) -> Result<StackArgs, (String, bool)> {
+    let want_json = args.iter().any(|a| a == "--json");
     let mut root: Option<PathBuf> = None;
     let mut packs: Vec<PathBuf> = Vec::new();
     let mut mods_dir: Option<PathBuf> = None;
@@ -527,40 +548,42 @@ fn parse_stack_args(args: &[String], allow_strict: bool) -> Result<StackArgs, Pa
     while i < args.len() {
         match args[i].as_str() {
             "--root" => {
-                i += 1;
-                let val = args
-                    .get(i)
-                    .ok_or_else(|| PackError("--root requires a directory path".into()))?;
+                if root.is_some() {
+                    return Err(("--root may only be specified once".to_owned(), want_json));
+                }
+                let val = next_flag_value(args, &mut i, "--root").map_err(|e| (e, want_json))?;
                 root = Some(PathBuf::from(val));
             }
             "--pack" => {
-                i += 1;
-                let val = args
-                    .get(i)
-                    .ok_or_else(|| PackError("--pack requires a directory path".into()))?;
+                let val = next_flag_value(args, &mut i, "--pack").map_err(|e| (e, want_json))?;
                 packs.push(PathBuf::from(val));
             }
             "--mods-dir" => {
-                i += 1;
-                let val = args
-                    .get(i)
-                    .ok_or_else(|| PackError("--mods-dir requires a directory path".into()))?;
+                if mods_dir.is_some() {
+                    return Err((
+                        "--mods-dir may only be specified once".to_owned(),
+                        want_json,
+                    ));
+                }
+                let val =
+                    next_flag_value(args, &mut i, "--mods-dir").map_err(|e| (e, want_json))?;
                 mods_dir = Some(PathBuf::from(val));
             }
             "--strict" if allow_strict => strict = true,
             "--json" => json = true,
             other => {
-                return Err(PackError(format!("unknown argument {other}\n{MOD_USAGE}")));
+                return Err((format!("unknown argument `{other}`"), want_json));
             }
         }
         i += 1;
     }
     let Some(root) = root else {
-        return Err(PackError(format!("--root is required\n{MOD_USAGE}")));
+        return Err(("--root is required".to_owned(), want_json));
     };
     if !packs.is_empty() && mods_dir.is_some() {
-        return Err(PackError(
+        return Err((
             "--pack and --mods-dir cannot be combined".to_owned(),
+            want_json,
         ));
     }
     let selection = match mods_dir {
@@ -576,7 +599,17 @@ fn parse_stack_args(args: &[String], allow_strict: bool) -> Result<StackArgs, Pa
 }
 
 fn run_inspect(args: &[String]) -> Result<ExitCode, PackError> {
-    let parsed = parse_stack_args(args, false)?;
+    let parsed = match parse_stack_args(args, false) {
+        Ok(p) => p,
+        Err((msg, true)) => {
+            let report = PsivModInspectReport::from_error(msg);
+            let text = serde_json::to_string_pretty(&report)
+                .map_err(|e| PackError(format!("JSON encode failed: {e}")))?;
+            println!("{text}");
+            return Ok(ExitCode::from(1));
+        }
+        Err((msg, false)) => return Err(PackError(format!("{msg}\n{MOD_USAGE}"))),
+    };
     let report = inspect_stack(&parsed.root, &parsed.selection, |_, _| Ok(()));
     if parsed.json {
         let text = serde_json::to_string_pretty(&report)
@@ -593,7 +626,17 @@ fn run_inspect(args: &[String]) -> Result<ExitCode, PackError> {
 }
 
 fn run_validate(args: &[String]) -> Result<ExitCode, PackError> {
-    let parsed = parse_stack_args(args, true)?;
+    let parsed = match parse_stack_args(args, true) {
+        Ok(p) => p,
+        Err((msg, true)) => {
+            let report = PsivModValidateReport::from_error(msg);
+            let text = serde_json::to_string_pretty(&report)
+                .map_err(|e| PackError(format!("JSON encode failed: {e}")))?;
+            println!("{text}");
+            return Ok(ExitCode::from(1));
+        }
+        Err((msg, false)) => return Err(PackError(format!("{msg}\n{MOD_USAGE}"))),
+    };
     let report = validate_stack(
         &parsed.root,
         &parsed.selection,
@@ -614,7 +657,20 @@ fn run_validate(args: &[String]) -> Result<ExitCode, PackError> {
     })
 }
 
+fn emit_scaffold_error(msg: String, want_json: bool) -> Result<ExitCode, PackError> {
+    if want_json {
+        let report = PsivScaffoldReport::from_error(msg);
+        let text = serde_json::to_string_pretty(&report)
+            .map_err(|e| PackError(format!("JSON encode failed: {e}")))?;
+        println!("{text}");
+        Ok(ExitCode::from(1))
+    } else {
+        Err(PackError(format!("{msg}\n{MOD_USAGE}")))
+    }
+}
+
 fn run_scaffold(args: &[String]) -> Result<ExitCode, PackError> {
+    let want_json = args.iter().any(|a| a == "--json");
     let mut out_dir: Option<PathBuf> = None;
     let mut id: Option<String> = None;
     let mut name: Option<String> = None;
@@ -625,71 +681,59 @@ fn run_scaffold(args: &[String]) -> Result<ExitCode, PackError> {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--id" => {
-                i += 1;
-                id = Some(
-                    args.get(i)
-                        .ok_or_else(|| PackError("--id requires a value".into()))?
-                        .clone(),
-                );
-            }
-            "--name" => {
-                i += 1;
-                name = Some(
-                    args.get(i)
-                        .ok_or_else(|| PackError("--name requires a value".into()))?
-                        .clone(),
-                );
-            }
+            "--id" => match next_flag_value(args, &mut i, "--id") {
+                Ok(v) => id = Some(v.to_owned()),
+                Err(msg) => return emit_scaffold_error(msg, want_json),
+            },
+            "--name" => match next_flag_value(args, &mut i, "--name") {
+                Ok(v) => name = Some(v.to_owned()),
+                Err(msg) => return emit_scaffold_error(msg, want_json),
+            },
             "--kind" => {
-                i += 1;
-                let raw = args
-                    .get(i)
-                    .ok_or_else(|| PackError("--kind requires a value".into()))?;
-                kind = match raw.as_str() {
+                let raw = match next_flag_value(args, &mut i, "--kind") {
+                    Ok(v) => v,
+                    Err(msg) => return emit_scaffold_error(msg, want_json),
+                };
+                kind = match raw {
                     "overlay" => PackKind::Overlay,
-                    "total_conversion" => PackKind::TotalConversion,
+                    "total_conversion" | "total-conversion" => PackKind::TotalConversion,
                     other => {
-                        return Err(PackError(format!(
-                            "invalid --kind `{other}` (expected `overlay` or `total_conversion`)"
-                        )));
+                        return emit_scaffold_error(
+                            format!(
+                                "invalid --kind `{other}` (expected `overlay` or `total_conversion`)"
+                            ),
+                            want_json,
+                        );
                     }
                 };
             }
-            "--base" => {
-                i += 1;
-                base_id = Some(
-                    args.get(i)
-                        .ok_or_else(|| PackError("--base requires a value".into()))?
-                        .clone(),
-                );
-            }
-            "--schemas" => {
-                i += 1;
-                schemas = Some(
-                    args.get(i)
-                        .ok_or_else(|| PackError("--schemas requires a path".into()))?
-                        .clone(),
-                );
-            }
+            "--base" => match next_flag_value(args, &mut i, "--base") {
+                Ok(v) => base_id = Some(v.to_owned()),
+                Err(msg) => return emit_scaffold_error(msg, want_json),
+            },
+            "--schemas" => match next_flag_value(args, &mut i, "--schemas") {
+                Ok(v) => schemas = Some(v.to_owned()),
+                Err(msg) => return emit_scaffold_error(msg, want_json),
+            },
             "--json" => json = true,
-            flag if flag.starts_with("--") => {
-                return Err(PackError(format!("unknown flag {flag}\n{MOD_USAGE}")));
+            flag if flag.starts_with('-') => {
+                return emit_scaffold_error(format!("unknown flag `{flag}`"), want_json);
             }
             pos if out_dir.is_none() => out_dir = Some(PathBuf::from(pos)),
             extra => {
-                return Err(PackError(format!(
-                    "unexpected positional argument `{extra}`\n{MOD_USAGE}"
-                )));
+                return emit_scaffold_error(
+                    format!("unexpected positional argument `{extra}`"),
+                    want_json,
+                );
             }
         }
         i += 1;
     }
     let Some(out_dir) = out_dir else {
-        return Err(PackError(format!("missing <out-dir>\n{MOD_USAGE}")));
+        return emit_scaffold_error("missing <out-dir>".to_owned(), want_json);
     };
     let Some(id) = id else {
-        return Err(PackError(format!("--id is required\n{MOD_USAGE}")));
+        return emit_scaffold_error("--id is required".to_owned(), want_json);
     };
     let report = scaffold_starter_mod(
         &out_dir,
