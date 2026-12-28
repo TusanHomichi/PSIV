@@ -111,8 +111,17 @@ impl PreparedWindowMods {
                 // but damaged or symlinked descriptor fails closed rather than
                 // silently falling back to `PackOverlay::base`.
                 let manifest_path = base_pack.join(psiv_data::mods::MOD_MANIFEST_FILE);
+                let root_has_rules = fs::symlink_metadata(base_pack.join("rules")).is_ok();
                 let catalog = match fs::symlink_metadata(&manifest_path) {
-                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        if root_has_rules {
+                            let cat = ModCatalog::scan(base_pack, &Selection::Paths(Vec::new()))
+                                .map_err(|e| format!("failed to scan pack descriptor: {e}"))?;
+                            Some(cat)
+                        } else {
+                            None
+                        }
+                    }
                     Err(err) => {
                         return Err(format!(
                             "cannot inspect pack descriptor {}: {err}",
@@ -122,7 +131,8 @@ impl PreparedWindowMods {
                     Ok(_) => {
                         let cat = ModCatalog::scan(base_pack, &Selection::Paths(Vec::new()))
                             .map_err(|e| format!("failed to scan pack descriptor: {e}"))?;
-                        (cat.root().kind == psiv_data::mods::PackKind::TotalConversion)
+                        (cat.root().kind == psiv_data::mods::PackKind::TotalConversion
+                            || root_has_rules)
                             .then_some(cat)
                     }
                 };
@@ -734,6 +744,52 @@ mod tests {
                     .expect("symlinked mod.json under WindowMods::None must fail prepare");
             assert!(symlink_err.contains("symlink"), "{symlink_err}");
         }
+
+        // A standalone `base` root with executable `rules/*.json` must fail
+        // closed under `WindowMods::None` rather than bypassing validation.
+        let base_rules_pack = root.join("base-rules-pack");
+        copy_dir_all(&default_sandbox_pack(), &base_rules_pack);
+        fs::write(
+            base_rules_pack.join("mod.json"),
+            r#"{"schema_version":1,"id":"psiv-base","name":"PSIV Base","version":"1.0.0","kind":"base"}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(base_rules_pack.join("rules")).unwrap();
+        fs::write(
+            base_rules_pack.join("rules/bad.json"),
+            r#"{"formulas":{"battle.physical_damage":"default_damage + 1"}}"#,
+        )
+        .unwrap();
+        let base_rules_prepared =
+            PreparedWindowMods::prepare(&base_rules_pack, &WindowMods::None, &scratch)
+                .expect("prepare succeeds before rule compilation");
+        let base_rules_err = base_rules_prepared
+            .resolve(&base_rules_pack, &ModSettings::default())
+            .err()
+            .expect("standalone base root with rules under WindowMods::None must fail closed");
+        assert!(base_rules_err.contains("base root"), "{base_rules_err}");
+
+        // A standalone `sandbox` root with valid `rules/*.json` compiles and loads.
+        let sandbox_rules_pack = root.join("sandbox-rules-pack");
+        copy_dir_all(&default_sandbox_pack(), &sandbox_rules_pack);
+        fs::write(
+            sandbox_rules_pack.join("mod.json"),
+            r#"{"schema_version":1,"id":"psiv-sandbox","name":"PSIV Sandbox","version":"1.0.0","kind":"sandbox","capabilities":["sim.battle"]}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(sandbox_rules_pack.join("rules")).unwrap();
+        fs::write(
+            sandbox_rules_pack.join("rules/good.json"),
+            r#"{"formulas":{"battle.physical_damage":"default_damage + 2"}}"#,
+        )
+        .unwrap();
+        let sandbox_rules_prepared =
+            PreparedWindowMods::prepare(&sandbox_rules_pack, &WindowMods::None, &scratch)
+                .expect("prepare succeeds for sandbox root with rules");
+        let sandbox_rules_resolved = sandbox_rules_prepared
+            .resolve(&sandbox_rules_pack, &ModSettings::default())
+            .expect("sandbox root with valid rules must resolve");
+        assert!(!sandbox_rules_resolved.overlay.compiled_rules().is_empty());
 
         fs::remove_dir_all(&root).unwrap();
     }

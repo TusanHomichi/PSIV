@@ -73,6 +73,7 @@ mod engine;
 mod equipment;
 mod event;
 mod fighters;
+mod formula_hooks;
 mod item;
 mod macro_exec;
 mod order;
@@ -127,6 +128,7 @@ pub use event::{BattleEvent, FirstZioAction, Outcome, Skipped};
 pub use fighters::{
     ENEMY_SLOTS, FIGHTER_SLOTS, Fighter, FighterId, LAST_PARTY_ID, PARTY_SLOTS, Roster, Side,
 };
+pub use formula_hooks::{BattleFormulaHooks, DamageDecision};
 pub use item::{BattleItem, ItemRejection, ItemSource, item_targets};
 pub use order::{Priority, QueueEntry, build_queue, roll_priority};
 pub use records::{

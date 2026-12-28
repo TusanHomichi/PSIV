@@ -575,6 +575,7 @@ pub(crate) fn boot_harness_parts(
     let options = BootOptions {
         store: Some(&store),
         mod_scenes: None,
+        mod_rules: None,
         entry_override: None,
         battle_rng: BattleRngMode::default(),
         step_frames: StepFrames::default(),

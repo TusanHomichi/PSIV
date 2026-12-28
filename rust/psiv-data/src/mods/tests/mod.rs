@@ -6,6 +6,7 @@
 
 mod catalog;
 mod diff;
+mod expr_rules;
 mod guide;
 mod overlay;
 mod retail;

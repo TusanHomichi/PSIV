@@ -114,11 +114,12 @@
 //! player chose one. So one roll per pass, one target, and `$FFFFEE49` stays
 //! zero — a critical stays a critical, unlike a multi-target swing's.
 
-use super::action::{Reach, candidate_targets, critical_bonus, roll_hits};
+use super::action::{Reach, candidate_targets, critical_bonus, roll_hits_with_hooks};
 use super::chances::Verdict;
-use super::damage::{calculate_damage, clamp_damage};
+use super::damage::{calculate_damage_with_hooks, clamp_damage};
 use super::event::{BattleEvent, Skipped};
 use super::fighters::{Fighter, FighterId, Roster};
+use super::formula_hooks::{BattleFormulaHooks, DamageDecision};
 use super::rng::Rolls;
 
 #[cfg(test)]
@@ -290,6 +291,20 @@ pub fn resolve_vehicle_attack(
     rolls: &mut impl Rolls,
     events: &mut Vec<BattleEvent>,
 ) -> Vec<FighterId> {
+    resolve_vehicle_attack_with_hooks::<dyn BattleFormulaHooks>(
+        roster, actor, intended, rolls, events, None,
+    )
+}
+
+/// [`resolve_vehicle_attack`] with optional mod formula/hook evaluation.
+pub(super) fn resolve_vehicle_attack_with_hooks<H: BattleFormulaHooks + ?Sized>(
+    roster: &mut Roster,
+    actor: FighterId,
+    intended: Option<FighterId>,
+    rolls: &mut impl Rolls,
+    events: &mut Vec<BattleEvent>,
+    mut hooks: Option<&mut H>,
+) -> Vec<FighterId> {
     // `loc_1152` / the target cursor: one slot, never a window. The aim comes
     // from the same command window a party swing's does, so the retarget scan
     // applies here too (`action::candidate_targets`).
@@ -316,9 +331,10 @@ pub fn resolve_vehicle_attack(
         .get(actor)
         .and_then(vehicle_index)
         .map_or(HIT_PASSES_MAX, hit_passes);
-    let mut pass = roll_hits(roster, actor, &targets, false, rolls);
+    let mut pass =
+        roll_hits_with_hooks(roster, actor, &targets, false, rolls, hooks.as_deref_mut());
     for _ in 1..passes {
-        pass = roll_hits(roster, actor, &targets, false, rolls);
+        pass = roll_hits_with_hooks(roster, actor, &targets, false, rolls, hooks.as_deref_mut());
     }
 
     let attack = roster
@@ -351,7 +367,18 @@ pub fn resolve_vehicle_attack(
         } else {
             0
         };
-        let damage = clamp_damage(calculate_damage(attack, defence, element, bonus, rolls));
+        let raw = calculate_damage_with_hooks(
+            attack,
+            defence,
+            element,
+            bonus,
+            rolls,
+            hooks.as_deref_mut(),
+        );
+        let DamageDecision::Apply(raw) = raw else {
+            continue;
+        };
+        let damage = clamp_damage(raw);
 
         let fighter = roster.get_mut(target).expect("vehicle target present");
         // `loc_AF9C` stores the command's low byte as the ability word

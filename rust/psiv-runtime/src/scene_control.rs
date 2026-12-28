@@ -107,6 +107,40 @@ impl Runtime {
         Some(out)
     }
 
+    /// Runs one scene interpreter pass and atomically rolls back + faults the
+    /// scene if any mod-state op pushed combined `(flags, vars, modules)` over
+    /// [`kit_state::StateLimits::default`].
+    pub(crate) fn step_scene_validated(
+        &mut self,
+        events: &mut Vec<crate::RuntimeEvent>,
+        run: impl FnOnce(
+            &mut SceneRunner,
+            &FieldMap,
+            &mut GameState,
+            &dyn Fn(PixelPos) -> Option<u16>,
+        ) -> Vec<psiv_core::SceneEffect>,
+    ) -> Option<Vec<psiv_core::SceneEffect>> {
+        let prev_mod_state = self
+            .scene
+            .as_ref()
+            .is_some_and(SceneRunner::has_mod_state_ops)
+            .then(|| self.game.mod_state().clone());
+        let effects = self.step_scene(run)?;
+        if let Some(prev) = prev_mod_state
+            && self.game.mod_state() != &prev
+            && crate::mod_runtime::validate_combined_mod_state(
+                self.game.mod_state(),
+                self.mod_runtime.modules(),
+            )
+            .is_err()
+        {
+            *self.game.mod_state_mut() = prev;
+            self.fault_scene(psiv_core::SceneFault::BadWrite, events);
+            return None;
+        }
+        Some(effects)
+    }
+
     /// Starts `scene` as event `event`. The registry lookup above and a
     /// test's own scene share this one setup.
     pub(crate) fn install_runner(&mut self, scene: &'static Scene, event: EventIndex) -> bool {

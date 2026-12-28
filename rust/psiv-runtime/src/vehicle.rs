@@ -237,6 +237,7 @@ impl Runtime {
                             map: psiv_core::MapId(id),
                         });
                     }
+                    Err(BridgeError::MapEntryCancelled(_)) => {}
                     Err(_) => events.push(RuntimeEvent::UnpackedTarget { map: target_map }),
                 },
                 VehicleEffect::WarpUnmapped { cell } => {

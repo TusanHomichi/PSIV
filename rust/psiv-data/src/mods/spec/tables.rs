@@ -29,8 +29,10 @@ pub(crate) enum Shape {
         /// Largest cell value.
         max: i64,
     },
-    /// A string-keyed map patched key by key.
+    /// A string-keyed map patched key by key (`Ty::Any` values).
     MapTable,
+    /// A string-keyed map patched key by key with strictly typed values.
+    TypedMap(fn() -> Result<Ty, Vec<String>>),
     /// Written by the pack builder only (counts the game derives, format
     /// versions); a complete value written by a patch gets `default`.
     ReadOnly {
@@ -116,6 +118,38 @@ const fn map(doc: &'static str, path: &'static [&'static str]) -> Annotation {
     }
 }
 
+const fn typed_map(
+    doc: &'static str,
+    path: &'static [&'static str],
+    value: fn() -> Result<Ty, Vec<String>>,
+) -> Annotation {
+    Annotation {
+        doc,
+        path,
+        shape: Shape::TypedMap(value),
+    }
+}
+
+fn rule_str() -> Result<Ty, Vec<String>> {
+    super::derive::derived::<String>()
+}
+
+fn rule_entry_list() -> Result<Ty, Vec<String>> {
+    super::derive::derived::<Vec<crate::mods::rules::RuleEntryWire>>()
+}
+
+fn declarative_hook_ty() -> Result<Ty, Vec<String>> {
+    super::derive::derived::<crate::mods::rules::DeclarativeHook>()
+}
+
+fn declarative_provider_ty() -> Result<Ty, Vec<String>> {
+    super::derive::derived::<crate::mods::rules::DeclarativeProvider>()
+}
+
+fn declarative_script_ty() -> Result<Ty, Vec<String>> {
+    super::derive::derived::<crate::mods::rules::DeclarativeScript>()
+}
+
 /// What a derived count reads before it is reconciled, as in a row an
 /// overlay adds.
 pub(crate) fn zero() -> Value {
@@ -138,6 +172,8 @@ const fn count(doc: &'static str, path: &'static [&'static str]) -> Annotation {
 pub(crate) const MAPS: &str = "maps";
 /// Spec name of the sprite-sheet family (`sprites/*.json`).
 pub(crate) const SPRITES: &str = "sprites";
+/// Spec name of the declarative rules family (`rules/*.json`).
+pub(crate) const RULES: &str = "rules";
 
 /// Every shape the serde types leave implicit.
 pub(crate) const ANNOTATIONS: &[Annotation] = &[
@@ -367,6 +403,12 @@ pub(crate) const ANNOTATIONS: &[Annotation] = &[
     // Sprite sheets.
     keyed(SPRITES, &["sheets"], "id", true),
     count(SPRITES, &["sheet_count"]),
+    // Declarative mod rules (`rules/*.json`).
+    typed_map(RULES, &["formulas"], rule_str),
+    typed_map(RULES, &["rule_tables"], rule_entry_list),
+    typed_map(RULES, &["hooks"], declarative_hook_ty),
+    typed_map(RULES, &["providers"], declarative_provider_ty),
+    typed_map(RULES, &["scripts"], declarative_script_ty),
 ];
 
 /// Applies every annotation of `doc` to `root`.
@@ -441,6 +483,7 @@ fn apply(ty: &mut Ty, path: &[&str], shape: Shape) -> Result<(), String> {
         } => in_nullable(&mut field.ty, |ty| keyed_table(ty, key, dense, add, name)),
         Shape::Grid { max } => in_nullable(&mut field.ty, |ty| cell_grid(ty, max)),
         Shape::MapTable => in_nullable(&mut field.ty, map_table),
+        Shape::TypedMap(value_ty) => in_nullable(&mut field.ty, |ty| typed_map_table(ty, value_ty)),
     }
 }
 
@@ -520,6 +563,23 @@ fn map_table(ty: &Ty) -> Result<Ty, String> {
         Ty::Any => Ty::Any,
         other => return Err(format!("not a string-keyed map: {other:?}")),
     };
+    Ok(Ty::Table(Box::new(TableSpec {
+        name: None,
+        key: KeyTy::text(u8::MAX),
+        encoding: Encoding::MapObject,
+        rows: Rows::Uniform(row),
+        add: true,
+        delete: true,
+        min_rows: 0,
+        max_rows: None,
+    })))
+}
+
+fn typed_map_table(ty: &Ty, value_ty: fn() -> Result<Ty, Vec<String>>) -> Result<Ty, String> {
+    if !matches!(ty, Ty::Any) {
+        return Err(format!("not a string-keyed map: {ty:?}"));
+    }
+    let row = value_ty().map_err(|floats| format!("floats at {floats:?}"))?;
     Ok(Ty::Table(Box::new(TableSpec {
         name: None,
         key: KeyTy::text(u8::MAX),

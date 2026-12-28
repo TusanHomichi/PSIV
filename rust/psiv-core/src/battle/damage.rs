@@ -17,6 +17,7 @@
 //! Element factor 0 ("immune") still deals 1 damage, because the minimum clamp
 //! runs after the multiply. Immunity in PSIV is 1 HP per hit, not zero.
 
+use super::formula_hooks::{BattleFormulaHooks, DamageDecision};
 use super::rng::Rolls;
 
 /// How many draws `Battle_CalculateDamage` takes: `moveq #$F, d7` then `dbf`.
@@ -75,7 +76,18 @@ pub fn calculate_damage(
     bonus: u16,
     rolls: &mut impl Rolls,
 ) -> i16 {
-    let mut t = sum_draws(rolls).wrapping_add(8);
+    let roll_sum = sum_draws(rolls);
+    calculate_damage_from_sum(attack, defence, element_factor, bonus, roll_sum)
+}
+
+fn calculate_damage_from_sum(
+    attack: u16,
+    defence: u16,
+    element_factor: u16,
+    bonus: u16,
+    roll_sum: u16,
+) -> i16 {
+    let mut t = roll_sum.wrapping_add(8);
     t = t.wrapping_mul(attack);
     t >>= 6;
     t = t.wrapping_add(attack);
@@ -85,6 +97,33 @@ pub fn calculate_damage(
     t >>= 2;
     t = t.wrapping_sub(defence);
     t as i16
+}
+
+/// [`calculate_damage`] with optional mod formula/hook evaluation.
+///
+/// Always draws the exact same [`DAMAGE_DRAWS`] rolls before invoking `hooks`.
+pub fn calculate_damage_with_hooks<H: BattleFormulaHooks + ?Sized>(
+    attack: u16,
+    defence: u16,
+    element_factor: u16,
+    bonus: u16,
+    rolls: &mut impl Rolls,
+    hooks: Option<&mut H>,
+) -> DamageDecision {
+    let roll_sum = sum_draws(rolls);
+    let default_damage =
+        calculate_damage_from_sum(attack, defence, element_factor, bonus, roll_sum);
+    match hooks {
+        Some(h) => h.physical_damage(
+            attack,
+            defence,
+            element_factor,
+            bonus,
+            roll_sum,
+            default_damage,
+        ),
+        None => DamageDecision::Apply(default_damage),
+    }
 }
 
 /// `loc_266C` — retail `$00266C`. Clamps to `1..=999` and stores.
@@ -120,12 +159,57 @@ pub const fn clamp_damage(raw: i16) -> u16 {
 ///
 /// Draws exactly [`DAMAGE_DRAWS`] rolls, like the damage path.
 pub fn calc_healing(power_stat: u16, power_byte: u16, rolls: &mut impl Rolls) -> u16 {
-    let mut t = sum_draws(rolls).wrapping_add(8);
+    let roll_sum = sum_draws(rolls);
+    calc_healing_from_sum(power_stat, power_byte, roll_sum)
+}
+
+fn calc_healing_from_sum(power_stat: u16, power_byte: u16, roll_sum: u16) -> u16 {
+    let mut t = roll_sum.wrapping_add(8);
     t = t.wrapping_mul(power_stat);
     t >>= 6;
     t = t.wrapping_add(power_stat);
     t = t.wrapping_add(power_byte.wrapping_add(power_byte));
     t >> 1
+}
+
+/// [`calc_healing`] with optional mod formula evaluation.
+pub fn calc_healing_with_hooks<H: BattleFormulaHooks + ?Sized>(
+    power_stat: u16,
+    power_byte: u16,
+    rolls: &mut impl Rolls,
+    hooks: Option<&mut H>,
+) -> u16 {
+    let roll_sum = sum_draws(rolls);
+    let default_heal = calc_healing_from_sum(power_stat, power_byte, roll_sum);
+    match hooks {
+        Some(h) => h.healing(power_stat, power_byte, roll_sum, default_heal),
+        None => default_heal,
+    }
+}
+
+/// [`calculate_damage`] with optional technique-damage mod formula evaluation.
+pub fn calculate_tech_damage_with_hooks<H: BattleFormulaHooks + ?Sized>(
+    attack: u16,
+    defence: u16,
+    element_factor: u16,
+    bonus: u16,
+    rolls: &mut impl Rolls,
+    hooks: Option<&mut H>,
+) -> DamageDecision {
+    let roll_sum = sum_draws(rolls);
+    let default_damage =
+        calculate_damage_from_sum(attack, defence, element_factor, bonus, roll_sum);
+    match hooks {
+        Some(h) => h.tech_damage(
+            attack,
+            defence,
+            element_factor,
+            bonus,
+            roll_sum,
+            default_damage,
+        ),
+        None => DamageDecision::Apply(default_damage),
+    }
 }
 
 /// `loc_2F02`'s write-back (`ps4.asm:4636-4647`): `add.w` the healing to the

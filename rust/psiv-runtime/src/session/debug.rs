@@ -429,6 +429,9 @@ impl Session {
         let core = self.core_mut();
         match core.start_encounter(formation) {
             Ok(timeline) => {
+                if !core.runtime.battle_active() {
+                    return BattleFrame::default();
+                }
                 let mut mode =
                     BattleMode::begin(&core.runtime, timeline, BattleStart::Encounter(formation));
                 let frame = mode.start_frame(&core.runtime);
@@ -466,6 +469,9 @@ impl Session {
         }
         match core.runtime.start_battle(formation, party) {
             Ok(_) => {
+                if !core.runtime.battle_active() {
+                    return BattleFrame::default();
+                }
                 let mut mode =
                     BattleMode::begin(&core.runtime, timeline, BattleStart::Encounter(formation));
                 let frame = mode.start_frame(&core.runtime);

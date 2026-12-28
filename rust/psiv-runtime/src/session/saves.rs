@@ -98,7 +98,8 @@ impl Session {
     pub fn snapshot_live_state(&self) -> Result<LiveSessionSnapshot, String> {
         let sram = self.snapshot_sram_bytes()?;
         let mod_state = self.core().runtime.mod_state().clone();
-        Ok(LiveSessionSnapshot::new(sram, mod_state))
+        let modules = self.core().runtime.mod_runtime().modules().clone();
+        Ok(LiveSessionSnapshot::new(sram, mod_state, modules))
     }
 
     /// Performs the title's destructive ERASE DATA for `slot`: the file's
@@ -183,10 +184,11 @@ impl SessionCore {
     /// validation's own message.
     pub(crate) fn continue_save(&mut self, slot: usize) -> Result<(), String> {
         let data = std::sync::Arc::clone(self.runtime.shared_data());
+        let rules_opt = (!self.mod_rules.is_empty()).then_some(&self.mod_rules);
         let runtime = self
             .store()
             .map_err(|error| error.to_string())?
-            .load(data, slot, StepFrames::default())
+            .load_with_rules(data, slot, StepFrames::default(), rules_opt)
             .map_err(|error| error.to_string())?;
         self.install_runtime(runtime)
     }
@@ -199,14 +201,21 @@ impl SessionCore {
     /// event cannot trigger the field's music as if no event were requested.
     pub(crate) fn start_new_game(&mut self) -> Result<TitleEntry, String> {
         let data = std::sync::Arc::clone(self.runtime.shared_data());
+        let rules_opt = (!self.mod_rules.is_empty()).then_some(&self.mod_rules);
         if let Some((map_id, spawn_idx)) = self.entry_override {
-            let runtime = Runtime::new_at_entry(data, map_id, spawn_idx, StepFrames::default())
-                .map_err(|error| error.to_string())?;
+            let runtime = Runtime::new_at_entry_with_rules(
+                data,
+                map_id,
+                spawn_idx,
+                StepFrames::default(),
+                rules_opt,
+            )
+            .map_err(|error| error.to_string())?;
             self.install_runtime(runtime)?;
             return Ok(TitleEntry::StartedDirectly);
         }
-        let mut runtime =
-            Runtime::new_game(data, StepFrames::default()).map_err(|error| error.to_string())?;
+        let mut runtime = Runtime::new_game_with_rules(data, StepFrames::default(), rules_opt)
+            .map_err(|error| error.to_string())?;
         for program in self.mod_scenes.values() {
             runtime
                 .register_data_scene(program)

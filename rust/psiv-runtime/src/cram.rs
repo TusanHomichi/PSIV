@@ -283,7 +283,6 @@ impl Cram {
     }
 
     /// `Palette_Table_Buffer_2`.
-    #[cfg(test)]
     pub(crate) fn saved(&self) -> &[u16; PALETTE_WORDS] {
         &self.saved
     }

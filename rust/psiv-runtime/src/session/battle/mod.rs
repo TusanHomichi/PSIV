@@ -170,6 +170,7 @@ pub(crate) struct BattleMode {
     finish: Option<BattleFinish>,
     reward_each: u16,
     reward_meseta: u16,
+    victory_cancelled: bool,
     defeated_name: Option<String>,
     message: String,
     message_kind: MessageKind,
@@ -248,6 +249,7 @@ impl BattleMode {
             finish: None,
             reward_each: 0,
             reward_meseta: 0,
+            victory_cancelled: false,
             defeated_name: None,
             message: String::new(),
             message_kind: MessageKind::None,
@@ -516,6 +518,9 @@ impl BattleMode {
         self.acted = Some(Vec::new());
         match runtime.battle_round_timeline(orders) {
             Ok(timeline) => {
+                self.victory_cancelled = runtime
+                    .battle()
+                    .is_some_and(|battle| battle.victory_hooks().cancelled);
                 for event in &timeline.events {
                     event.apply_character_roster(runtime.game.roster_mut());
                 }
@@ -804,7 +809,11 @@ impl BattleMode {
             BattleBeat::End(Outcome::Escaped) | BattleBeat::Defense(_) => MessageKind::Transient,
             BattleBeat::End(Outcome::Victory) if matches!(&event, BattleEvent::Ended { .. }) => {
                 self.message.clear();
-                MessageKind::VictoryRewards
+                if self.victory_cancelled {
+                    MessageKind::None
+                } else {
+                    MessageKind::VictoryRewards
+                }
             }
             BattleBeat::End(_) | BattleBeat::ItemDrop | BattleBeat::LevelUp => MessageKind::Wide,
             BattleBeat::Reward => {
@@ -846,7 +855,11 @@ impl BattleMode {
             self.command_open = false;
             return;
         }
-        let remaining = if narrate.beat == BattleBeat::End(Outcome::Defeat) {
+        let cancelled_victory =
+            narrate.beat == BattleBeat::End(Outcome::Victory) && self.victory_cancelled;
+        let remaining = if cancelled_victory {
+            1
+        } else if narrate.beat == BattleBeat::End(Outcome::Defeat) {
             DEFEAT_DWELL_FRAMES
         } else if matches!(&event, BattleEvent::Died { fighter } if fighter.side() == Side::Party)
             && self.party_defeated()
@@ -863,7 +876,7 @@ impl BattleMode {
             beat: narrate.beat,
             remaining,
             total: remaining,
-            waits_for_confirm: narration::waits_for_confirm(narrate.beat),
+            waits_for_confirm: !cancelled_victory && narration::waits_for_confirm(narrate.beat),
         });
         self.command_open = false;
     }
@@ -879,12 +892,12 @@ impl BattleMode {
             return;
         };
         self.finish = None;
-        if outcome == Outcome::Victory {
+        if outcome == Outcome::Victory && !self.victory_cancelled {
             self.sounds.push(SFX_VICTORY);
         }
         let reward = match outcome {
-            Outcome::Victory => reward_each,
-            Outcome::Escaped | Outcome::Defeat | Outcome::ScriptedExit => 0,
+            Outcome::Victory if !self.victory_cancelled => reward_each,
+            _ => 0,
         };
         let levels = runtime.finish_battle_for_outcome(outcome, reward);
         // Queue level-up narration before marking idle-close, otherwise an
@@ -922,7 +935,12 @@ impl SessionCore {
         })?;
         let timeline = match start {
             BattleStart::Encounter(formation) => match self.start_encounter(formation) {
-                Ok(timeline) => timeline,
+                Ok(timeline) => {
+                    if !self.runtime.battle_active() {
+                        return None;
+                    }
+                    timeline
+                }
                 Err(fault) => {
                     return Some(BattleFrame {
                         view: None,
@@ -972,22 +990,5 @@ impl SessionCore {
         self.runtime
             .start_battle_timeline(formation, party)
             .map_err(|error| format!("could not start battle {formation:#05x}: {error}"))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The retail battle-speed table: `12 * (Battle_Speed + 1)`, clamped to
-    /// `0..=4`. Moved from the bridge with the timing it describes
-    /// in commit 25701a10.
-    #[test]
-    fn battle_speed_uses_the_retail_dwell_table() {
-        assert_eq!(
-            (0..=4).map(battle_dwell_frames).collect::<Vec<_>>(),
-            [12, 24, 36, 48, 60]
-        );
-        assert_eq!(battle_dwell_frames(99), 60);
     }
 }

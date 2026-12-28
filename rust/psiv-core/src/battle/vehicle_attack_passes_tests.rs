@@ -24,8 +24,8 @@
 use super::tests::{data, hp, id, resolution, roster, swing_at};
 use super::*;
 use crate::battle::damage::{DAMAGE_DRAWS, calculate_damage, clamp_damage};
-use crate::battle::resolve_attack;
 use crate::battle::rng::SliceRolls;
+use crate::battle::{resolve_attack, roll_hits};
 use crate::vehicle;
 
 /// The Ice Digger's two hit-pass rolls, f25058 and f25059.

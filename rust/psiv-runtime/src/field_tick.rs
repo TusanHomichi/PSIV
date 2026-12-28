@@ -83,9 +83,39 @@ impl Runtime {
         // mode dispatcher — hence the suspension gate, which also parks the
         // wander draws further down. docs/field/NPC_WANDER.md, "per-frame tick
         // structure".
-        if !self.field_suspended {
+        let tick_budget = if !self.field_suspended {
             self.rng.step();
+            if self.mod_runtime.is_active() {
+                match self.mod_runtime.on_field_tick_pre(
+                    self.map.id().0,
+                    self.frames,
+                    &mut self.game,
+                ) {
+                    Some(remaining) => Some(remaining),
+                    None => return Vec::new(),
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let events = self.tick_field_body(input);
+        if let Some(remaining) = tick_budget {
+            self.mod_runtime.on_field_tick_post(
+                self.map.id().0,
+                self.frames,
+                remaining,
+                &mut self.game,
+            );
         }
+        events
+    }
+
+    /// Inner field tick body shared across triggers, vehicle movement, notices,
+    /// and on-foot stepping so every non-cancelled path flows through the single
+    /// `on_field_tick_post` exit in [`Self::tick`].
+    fn tick_field_body(&mut self, input: Input) -> Vec<RuntimeEvent> {
         if self.scene_triggers_pending && !self.field_suspended {
             self.scene_triggers_pending = false;
             let events = self.evaluate_triggers(self.state().cell());
@@ -163,6 +193,7 @@ impl Runtime {
                         Err(BridgeError::NotPacked(id)) => {
                             events.push(RuntimeEvent::UnpackedTarget { map: MapId(id) });
                         }
+                        Err(BridgeError::MapEntryCancelled(_)) => {}
                         // Any other bridge failure on a packed map is a defect the
                         // pack's own validation should have caught; surface it the
                         // same way rather than panicking mid-game.

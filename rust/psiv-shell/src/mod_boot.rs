@@ -110,10 +110,13 @@ pub fn boot(
             | ModSourceMode::DisabledByEnv { .. }
             | ModSourceMode::IgnoredForSession { .. }
     ) {
-        // An installed total-conversion root may ship its own `scenes/`; mount
-        // it alone (with zero overlays) so its scenes are preserved even when
-        // mods are disabled, unconfigured, or bypassed for the session.
-        if catalog.root().kind == PackKind::TotalConversion {
+        // An installed total-conversion root may ship its own `scenes/` or
+        // `rules/`, and any standalone root shipping `rules/` must also go
+        // through catalog/rule validation so `Base` roots declaring executable
+        // rules fail closed and `Sandbox` roots compile their rules cleanly.
+        if catalog.root().kind == PackKind::TotalConversion
+            || std::fs::symlink_metadata(base_pack.join("rules")).is_ok()
+        {
             let root_only_cat = match ModCatalog::scan(base_pack, &Selection::Paths(Vec::new())) {
                 Ok(cat) => cat,
                 Err(error) => return fail(source, error, None),
@@ -185,8 +188,20 @@ fn unmodified(source: ModSourceMode, overlay: PackOverlay) -> ModBoot {
     }
 }
 
-/// Compiles every mod scene against the composed data, as the session will.
+/// Compiles every mod scene against the composed data and validates the mod
+/// runtime rules (`kit-expr` / `kit-runtime` / `kit-script`), as the session will.
 fn compile_scenes(overlay: &PackOverlay, validated: &ValidatedPack) -> Result<(), ModError> {
+    if !overlay.compiled_rules().is_empty()
+        && let Err(err) =
+            psiv_runtime::PsivModRuntime::from_compiled_rules(overlay.compiled_rules())
+    {
+        let mod_id = overlay
+            .active_packs()
+            .last()
+            .or_else(|| overlay.root())
+            .map_or("mods", |p| p.id.as_str());
+        return Err(ModError::new(mod_id, "rules", err));
+    }
     for (&event_id, program) in overlay.mod_scenes() {
         if let Err(err) = psiv_runtime::compile_data_scene(program, &validated.game_data) {
             let (mod_id, file) = overlay

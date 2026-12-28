@@ -31,6 +31,7 @@ use super::selectors::{CampFixture, DebugVar, LaunchSelectors, RequestedSaveSlot
 pub struct BootOptions<'a> {
     pub store: Option<&'a SaveStore>,
     pub mod_scenes: Option<&'a BTreeMap<u16, DataSceneProgram>>,
+    pub mod_rules: Option<&'a psiv_data::mods::CompiledRules>,
     pub entry_override: Option<(u16, u16)>,
     pub battle_rng: BattleRngMode,
     pub step_frames: StepFrames,
@@ -44,6 +45,7 @@ impl<'a> BootOptions<'a> {
         BootSessionConfig {
             store: self.store,
             mod_scenes: self.mod_scenes,
+            mod_rules: self.mod_rules,
             entry_override: self.entry_override,
             battle_rng: self.battle_rng,
             step_frames: self.step_frames,

@@ -91,7 +91,7 @@ impl Runtime {
                 runner.release_credits();
             }
         }
-        let Some(effects) = self.step_scene(|runner, map, game, probe| {
+        let Some(effects) = self.step_scene_validated(&mut events, |runner, map, game, probe| {
             runner.tick_with(map, game, scene_input, Some(probe))
         }) else {
             return events;
@@ -99,6 +99,9 @@ impl Runtime {
         let mut finished = self.scene.as_ref().is_some_and(|r| r.is_finished());
         for effect in effects {
             self.translate_scene_effect(effect, &mut events);
+            if self.scene.is_none() {
+                return events;
+            }
         }
         // A pan with no distance to go costs the cartridge no frame: the scene
         // runs on within this one. Every other camera wait starts a glide.
@@ -108,14 +111,19 @@ impl Runtime {
                 .as_ref()
                 .is_some_and(|r| r.is_waiting_for_camera())
         {
-            let effects = self
-                .step_scene(|runner, map, game, probe| {
+            let Some(effects) = self
+                .step_scene_validated(&mut events, |runner, map, game, probe| {
                     runner.release_empty_pan(map, game, Some(probe))
                 })
-                .unwrap_or_default();
+            else {
+                return events;
+            };
             finished = self.scene.as_ref().is_some_and(|r| r.is_finished());
             for effect in effects {
                 self.translate_scene_effect(effect, &mut events);
+                if self.scene.is_none() {
+                    return events;
+                }
             }
         }
         self.tick_scene_camera();
@@ -172,7 +180,7 @@ impl Runtime {
 
     /// The runner and every piece of scene-only state go, on an ending and on
     /// a fault alike.
-    fn clear_scene_state(&mut self) {
+    pub(crate) fn clear_scene_state(&mut self) {
         self.scene = None;
         self.reset_scene_scope();
         self.scene_panel_sprites = false;
@@ -247,21 +255,21 @@ impl Runtime {
         facing: psiv_core::Direction,
         clear_load_flags: u8,
         events: &mut Vec<RuntimeEvent>,
-    ) {
+    ) -> bool {
         // Start words are 8px units; the standing shift applies on Y, as
         // everywhere in the pack. A scene's load is `RefreshMap`, whose
         // object-keeping bit is 3, and the op carries the `bclr`/`bset`
         // writes the scene made around it.
         let cell = crate::start_cell(start_x, start_y);
         let shown = self.effects.cram.view().words;
-        // A scene's map reload replaces VDP planes and resets scroll mode
-        // (`$07A132`: `move.w #$8B00, (a6)` before Termi's `RefreshMap`).
-        self.scene_scope.credits = None;
         let keep_objects = (self.map_load_flags & !clear_load_flags)
             & crate::map_change::LOAD_FLAG_REFRESH_KEEP_OBJECTS
             != 0;
         match self.change_map_refresh(MapId(map), cell, facing, prev_map, clear_load_flags) {
             Ok(loaded) => {
+                // A scene's map reload replaces VDP planes and resets scroll mode
+                // (`$07A132`: `move.w #$8B00, (a6)` before Termi's `RefreshMap`).
+                self.scene_scope.credits = None;
                 if !keep_objects {
                     let cast = self.build_cast();
                     if let Some(runner) = self.scene.as_mut() {
@@ -271,13 +279,24 @@ impl Runtime {
                 self.hold_palette_for_fade_in(shown);
                 events.push(loaded.event(WarpTrigger::MapChange));
             }
-            Err(_) => events.push(RuntimeEvent::UnpackedTarget { map: MapId(map) }),
+            Err(crate::BridgeError::MapEntryCancelled(_)) => {
+                // Abort the blocked scene cleanly so post-load ops never run on
+                // the old map and no fake `UnpackedTarget` / `MapLoaded` fires.
+                self.scene_input = SceneInput::None;
+                self.clear_scene_state();
+                return false;
+            }
+            Err(_) => {
+                self.scene_scope.credits = None;
+                events.push(RuntimeEvent::UnpackedTarget { map: MapId(map) });
+            }
         }
         // Whether the target was accepted or rejected, release the
         // interpreter's map-load barrier. A rejected target is then
         // allowed to report its own missing-actor fault instead of
         // hanging a scene forever.
         self.scene_input = SceneInput::MapLoaded;
+        true
     }
 
     /// After a scene's map load: when the scene's next op is
@@ -597,12 +616,14 @@ impl Runtime {
                         } else {
                             0xFFFF
                         };
-                        self.scene_load_map(
+                        if !self.scene_load_map(
                             (target.map, prev_map, target.start_x, target.start_y),
                             psiv_core::Direction::Down,
                             0x08,
                             events,
-                        );
+                        ) {
+                            return;
+                        }
                         if matches!(
                             leg,
                             psiv_core::FlightLeg::Takeoff | psiv_core::FlightLeg::Transit

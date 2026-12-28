@@ -1,0 +1,2918 @@
+{
+  "$defs": {
+    "any": {
+      "anyOf": [
+        {
+          "type": [
+            "null",
+            "boolean",
+            "string",
+            "integer"
+          ]
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/any"
+          },
+          "type": "array"
+        },
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
+          },
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
+            }
+          },
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "formulas": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    }
+                  },
+                  "properties": {
+                    "$add": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "$delete": {
+                      "items": {
+                        "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "$replace": {
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "$replace"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "hooks": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "cancel": {
+                              "anyOf": [
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "commands": {
+                              "anyOf": [
+                                {
+                                  "items": {
+                                    "anyOf": [
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "delta": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          },
+                                          "key": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "op": {
+                                            "const": "add_var"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "delta",
+                                          "key"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "op": {
+                                            "const": "emit_signal"
+                                          },
+                                          "payload": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          },
+                                          "signal": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "signal"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "amount": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          },
+                                          "op": {
+                                            "const": "grant_meseta"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "amount"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "flag": {
+                                            "type": "boolean"
+                                          },
+                                          "key": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "op": {
+                                            "const": "set_flag"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "flag",
+                                          "key"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "key": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "op": {
+                                            "const": "set_var"
+                                          },
+                                          "value": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "key",
+                                          "value"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "op": {
+                                            "const": "spawn_script"
+                                          },
+                                          "script": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "script"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    ]
+                                  },
+                                  "maxItems": 4294967295,
+                                  "type": "array"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "hook": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "override_value": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "phase": {
+                              "enum": [
+                                "after",
+                                "before",
+                                "observe",
+                                "register",
+                                "replace"
+                              ]
+                            },
+                            "priority": {
+                              "anyOf": [
+                                {
+                                  "maximum": 2147483647,
+                                  "minimum": -2147483648,
+                                  "type": "integer"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "when": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "$replace": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "cancel": {
+                                  "type": "boolean"
+                                },
+                                "commands": {
+                                  "items": {
+                                    "anyOf": [
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "delta": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          },
+                                          "key": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "op": {
+                                            "const": "add_var"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "delta",
+                                          "key"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "op": {
+                                            "const": "emit_signal"
+                                          },
+                                          "payload": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          },
+                                          "signal": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "signal"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "amount": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          },
+                                          "op": {
+                                            "const": "grant_meseta"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "amount"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "flag": {
+                                            "type": "boolean"
+                                          },
+                                          "key": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "op": {
+                                            "const": "set_flag"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "flag",
+                                          "key"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "key": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "op": {
+                                            "const": "set_var"
+                                          },
+                                          "value": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "key",
+                                          "value"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "op": {
+                                            "const": "spawn_script"
+                                          },
+                                          "script": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "script"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    ]
+                                  },
+                                  "maxItems": 4294967295,
+                                  "type": "array"
+                                },
+                                "hook": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "override_value": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "phase": {
+                                  "enum": [
+                                    "after",
+                                    "before",
+                                    "observe",
+                                    "register",
+                                    "replace"
+                                  ]
+                                },
+                                "priority": {
+                                  "maximum": 2147483647,
+                                  "minimum": -2147483648,
+                                  "type": "integer"
+                                },
+                                "when": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "hook",
+                                "phase"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "$replace"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "properties": {
+                    "$add": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "cancel": {
+                              "type": "boolean"
+                            },
+                            "commands": {
+                              "items": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "delta": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "add_var"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "delta",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "op": {
+                                        "const": "emit_signal"
+                                      },
+                                      "payload": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "signal": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "signal"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "amount": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "op": {
+                                        "const": "grant_meseta"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "amount"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "flag": {
+                                        "type": "boolean"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "set_flag"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "flag",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "set_var"
+                                      },
+                                      "value": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "key",
+                                      "value"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "op": {
+                                        "const": "spawn_script"
+                                      },
+                                      "script": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "script"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            },
+                            "hook": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "override_value": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              ]
+                            },
+                            "phase": {
+                              "enum": [
+                                "after",
+                                "before",
+                                "observe",
+                                "register",
+                                "replace"
+                              ]
+                            },
+                            "priority": {
+                              "maximum": 2147483647,
+                              "minimum": -2147483648,
+                              "type": "integer"
+                            },
+                            "when": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "hook",
+                            "phase"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "$delete": {
+                      "items": {
+                        "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "$replace": {
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "cancel": {
+                              "type": "boolean"
+                            },
+                            "commands": {
+                              "items": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "delta": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "add_var"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "delta",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "op": {
+                                        "const": "emit_signal"
+                                      },
+                                      "payload": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "signal": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "signal"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "amount": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "op": {
+                                        "const": "grant_meseta"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "amount"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "flag": {
+                                        "type": "boolean"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "set_flag"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "flag",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "set_var"
+                                      },
+                                      "value": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "key",
+                                      "value"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "op": {
+                                        "const": "spawn_script"
+                                      },
+                                      "script": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "script"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            },
+                            "hook": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "override_value": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              ]
+                            },
+                            "phase": {
+                              "enum": [
+                                "after",
+                                "before",
+                                "observe",
+                                "register",
+                                "replace"
+                              ]
+                            },
+                            "priority": {
+                              "maximum": 2147483647,
+                              "minimum": -2147483648,
+                              "type": "integer"
+                            },
+                            "when": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "hook",
+                            "phase"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "$replace"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "providers": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "formula": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "rules": {
+                              "anyOf": [
+                                {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "id": {
+                                        "anyOf": [
+                                          {
+                                            "type": "null"
+                                          },
+                                          {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          }
+                                        ]
+                                      },
+                                      "priority": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "value": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "when": {
+                                        "anyOf": [
+                                          {
+                                            "type": "null"
+                                          },
+                                          {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "value"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "maxItems": 4294967295,
+                                  "type": "array"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "slot": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "$replace": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "formula": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "rules": {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "id": {
+                                        "anyOf": [
+                                          {
+                                            "type": "null"
+                                          },
+                                          {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          }
+                                        ]
+                                      },
+                                      "priority": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "value": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "when": {
+                                        "anyOf": [
+                                          {
+                                            "type": "null"
+                                          },
+                                          {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "value"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "maxItems": 4294967295,
+                                  "type": "array"
+                                },
+                                "slot": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "slot"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "$replace"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "properties": {
+                    "$add": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "formula": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              ]
+                            },
+                            "rules": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "id": {
+                                    "anyOf": [
+                                      {
+                                        "type": "null"
+                                      },
+                                      {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    ]
+                                  },
+                                  "priority": {
+                                    "maximum": 2147483647,
+                                    "minimum": -2147483648,
+                                    "type": "integer"
+                                  },
+                                  "value": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  },
+                                  "when": {
+                                    "anyOf": [
+                                      {
+                                        "type": "null"
+                                      },
+                                      {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "value"
+                                ],
+                                "type": "object"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            },
+                            "slot": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "slot"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "$delete": {
+                      "items": {
+                        "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "$replace": {
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "formula": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              ]
+                            },
+                            "rules": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "id": {
+                                    "anyOf": [
+                                      {
+                                        "type": "null"
+                                      },
+                                      {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    ]
+                                  },
+                                  "priority": {
+                                    "maximum": 2147483647,
+                                    "minimum": -2147483648,
+                                    "type": "integer"
+                                  },
+                                  "value": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  },
+                                  "when": {
+                                    "anyOf": [
+                                      {
+                                        "type": "null"
+                                      },
+                                      {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "value"
+                                ],
+                                "type": "object"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            },
+                            "slot": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "slot"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "$replace"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "rule_tables": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "priority": {
+                            "maximum": 2147483647,
+                            "minimum": -2147483648,
+                            "type": "integer"
+                          },
+                          "value": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "when": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "value"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    }
+                  },
+                  "properties": {
+                    "$add": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  }
+                                ]
+                              },
+                              "priority": {
+                                "maximum": 2147483647,
+                                "minimum": -2147483648,
+                                "type": "integer"
+                              },
+                              "value": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "when": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "$delete": {
+                      "items": {
+                        "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "$replace": {
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  }
+                                ]
+                              },
+                              "priority": {
+                                "maximum": 2147483647,
+                                "minimum": -2147483648,
+                                "type": "integer"
+                              },
+                              "value": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "when": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "$replace"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "scripts": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "autostart": {
+                              "anyOf": [
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "steps": {
+                              "items": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "delta": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "add_var"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "delta",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "op": {
+                                        "const": "emit_signal"
+                                      },
+                                      "payload": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "signal": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "signal"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "expr": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "eval_set_var"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "expr",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "amount": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "op": {
+                                        "const": "grant_meseta"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "amount"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "flag": {
+                                        "type": "boolean"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "set_flag"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "flag",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "set_var"
+                                      },
+                                      "value": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "key",
+                                      "value"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "frames": {
+                                        "maximum": 4294967295,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "op": {
+                                        "const": "wait_frames"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "frames"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "op": {
+                                        "const": "wait_signal"
+                                      },
+                                      "signal": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "signal"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "$replace": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "autostart": {
+                                  "type": "boolean"
+                                },
+                                "steps": {
+                                  "items": {
+                                    "anyOf": [
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "delta": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          },
+                                          "key": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "op": {
+                                            "const": "add_var"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "delta",
+                                          "key"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "op": {
+                                            "const": "emit_signal"
+                                          },
+                                          "payload": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          },
+                                          "signal": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "signal"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "expr": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "key": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "op": {
+                                            "const": "eval_set_var"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "expr",
+                                          "key"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "amount": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          },
+                                          "op": {
+                                            "const": "grant_meseta"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "amount"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "flag": {
+                                            "type": "boolean"
+                                          },
+                                          "key": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "op": {
+                                            "const": "set_flag"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "flag",
+                                          "key"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "key": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "op": {
+                                            "const": "set_var"
+                                          },
+                                          "value": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "key",
+                                          "value"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "frames": {
+                                            "maximum": 4294967295,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "op": {
+                                            "const": "wait_frames"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "frames"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "op": {
+                                            "const": "wait_signal"
+                                          },
+                                          "signal": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "signal"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    ]
+                                  },
+                                  "maxItems": 4294967295,
+                                  "type": "array"
+                                }
+                              },
+                              "required": [
+                                "steps"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "$replace"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "properties": {
+                    "$add": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "autostart": {
+                              "type": "boolean"
+                            },
+                            "steps": {
+                              "items": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "delta": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "add_var"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "delta",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "op": {
+                                        "const": "emit_signal"
+                                      },
+                                      "payload": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "signal": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "signal"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "expr": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "eval_set_var"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "expr",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "amount": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "op": {
+                                        "const": "grant_meseta"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "amount"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "flag": {
+                                        "type": "boolean"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "set_flag"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "flag",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "set_var"
+                                      },
+                                      "value": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "key",
+                                      "value"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "frames": {
+                                        "maximum": 4294967295,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "op": {
+                                        "const": "wait_frames"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "frames"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "op": {
+                                        "const": "wait_signal"
+                                      },
+                                      "signal": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "signal"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "steps"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "$delete": {
+                      "items": {
+                        "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "$replace": {
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "autostart": {
+                              "type": "boolean"
+                            },
+                            "steps": {
+                              "items": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "delta": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "add_var"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "delta",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "op": {
+                                        "const": "emit_signal"
+                                      },
+                                      "payload": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "signal": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "signal"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "expr": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "eval_set_var"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "expr",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "amount": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "op": {
+                                        "const": "grant_meseta"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "amount"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "flag": {
+                                        "type": "boolean"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "set_flag"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "flag",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "set_var"
+                                      },
+                                      "value": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "key",
+                                      "value"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "frames": {
+                                        "maximum": 4294967295,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "op": {
+                                        "const": "wait_frames"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "frames"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "op": {
+                                        "const": "wait_signal"
+                                      },
+                                      "signal": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "signal"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "steps"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "$replace"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "formulas": {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "hooks": {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cancel": {
+                      "type": "boolean"
+                    },
+                    "commands": {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "delta": {
+                                "maximum": 2147483647,
+                                "minimum": -2147483648,
+                                "type": "integer"
+                              },
+                              "key": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "add_var"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "delta",
+                              "key"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "op": {
+                                "const": "emit_signal"
+                              },
+                              "payload": {
+                                "maximum": 2147483647,
+                                "minimum": -2147483648,
+                                "type": "integer"
+                              },
+                              "signal": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "signal"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "amount": {
+                                "maximum": 2147483647,
+                                "minimum": -2147483648,
+                                "type": "integer"
+                              },
+                              "op": {
+                                "const": "grant_meseta"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "amount"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "flag": {
+                                "type": "boolean"
+                              },
+                              "key": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "set_flag"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "flag",
+                              "key"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "key": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "set_var"
+                              },
+                              "value": {
+                                "maximum": 2147483647,
+                                "minimum": -2147483648,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "key",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "op": {
+                                "const": "spawn_script"
+                              },
+                              "script": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "script"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    },
+                    "hook": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    },
+                    "override_value": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "phase": {
+                      "enum": [
+                        "after",
+                        "before",
+                        "observe",
+                        "register",
+                        "replace"
+                      ]
+                    },
+                    "priority": {
+                      "maximum": 2147483647,
+                      "minimum": -2147483648,
+                      "type": "integer"
+                    },
+                    "when": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "hook",
+                    "phase"
+                  ],
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
+            "providers": {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "formula": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "rules": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "priority": {
+                            "maximum": 2147483647,
+                            "minimum": -2147483648,
+                            "type": "integer"
+                          },
+                          "value": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "when": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "value"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    },
+                    "slot": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "slot"
+                  ],
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
+            "rule_tables": {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "priority": {
+                        "maximum": 2147483647,
+                        "minimum": -2147483648,
+                        "type": "integer"
+                      },
+                      "value": {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      },
+                      "when": {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "scripts": {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "autostart": {
+                      "type": "boolean"
+                    },
+                    "steps": {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "delta": {
+                                "maximum": 2147483647,
+                                "minimum": -2147483648,
+                                "type": "integer"
+                              },
+                              "key": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "add_var"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "delta",
+                              "key"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "op": {
+                                "const": "emit_signal"
+                              },
+                              "payload": {
+                                "maximum": 2147483647,
+                                "minimum": -2147483648,
+                                "type": "integer"
+                              },
+                              "signal": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "signal"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "expr": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "key": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "eval_set_var"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "expr",
+                              "key"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "amount": {
+                                "maximum": 2147483647,
+                                "minimum": -2147483648,
+                                "type": "integer"
+                              },
+                              "op": {
+                                "const": "grant_meseta"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "amount"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "flag": {
+                                "type": "boolean"
+                              },
+                              "key": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "set_flag"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "flag",
+                              "key"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "key": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "set_var"
+                              },
+                              "value": {
+                                "maximum": 2147483647,
+                                "minimum": -2147483648,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "key",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "frames": {
+                                "maximum": 4294967295,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "op": {
+                                "const": "wait_frames"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "frames"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "op": {
+                                "const": "wait_signal"
+                              },
+                              "signal": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "signal"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "steps"
+                  ],
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "$replace"
+      ],
+      "type": "object"
+    }
+  ],
+  "description": "`patches/rules/*.json` in an overlay: a sparse patch the kit composes over the root's `rules/*.json`.",
+  "title": "PSIV patch: rules/*.json"
+}

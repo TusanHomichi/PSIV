@@ -28,11 +28,12 @@
 //! to pick the same ability twice. Substituting the H/V counter changes the
 //! *values*; it must not change the *count*.
 
-use super::action::resolve_aimed_attack;
+use super::action::resolve_aimed_attack_with_hooks;
 use super::ai::{choose_target, targetable_party};
-use super::chances::{ESCAPE, Verdict, calculate_chances};
+use super::chances::{CHANCE_ROLL_MASK, ESCAPE, Verdict, chances_from_roll};
 use super::event::{BattleEvent, Outcome, Skipped};
 use super::fighters::{ENEMY_SLOTS, Fighter, FighterId, Roster, Side};
+use super::formula_hooks::BattleFormulaHooks;
 use super::order::{Priority, QueueEntry, build_queue};
 use super::records::{BattleData, BattleDataError, CharacterRecord, FormationRecord};
 use super::retarget::AimSource;
@@ -222,6 +223,8 @@ pub struct Battle {
     /// `EnemyInit_Lashiec` clears the one byte (`ps4.asm:18114`), and no other
     /// record names the arm that reads it.
     ai_flags: super::enemy_ai::AiFlags,
+    /// Victory hook state (override + cancellation), keeping `self.pools.meseta` untouched.
+    victory_hooks: super::formula_hooks::VictoryHookState,
 }
 
 impl Battle {
@@ -327,6 +330,7 @@ impl Battle {
                 enemy_phase: 0,
                 scripted_latch: scripted,
                 ai_flags: super::enemy_ai::AiFlags::default(),
+                victory_hooks: super::formula_hooks::VictoryHookState::default(),
             },
         })
     }
@@ -437,10 +441,25 @@ impl Battle {
         self.pending_priority
     }
 
-    /// The pools the dead have contributed so far.
+    /// The pools the dead have contributed so far (unmodified base rewards).
     #[must_use]
     pub const fn pools(&self) -> Pools {
         self.pools
+    }
+
+    /// Final victory meseta payout (overridden value or untouched `pools.meseta`).
+    #[must_use]
+    pub const fn effective_meseta(&self) -> u16 {
+        match self.victory_hooks.meseta_override {
+            Some(meseta) => meseta,
+            None => self.pools.meseta,
+        }
+    }
+
+    /// Victory hook state recorded during `round_with_hooks`.
+    #[must_use]
+    pub const fn victory_hooks(&self) -> super::formula_hooks::VictoryHookState {
+        self.victory_hooks
     }
 
     /// Whether this battle uses the saved vehicle fighter surface.
@@ -476,6 +495,23 @@ impl Battle {
         inventory: &mut crate::Inventory,
         rolls: &mut impl Rolls,
     ) -> Result<Vec<BattleEvent>, BattleDataError> {
+        self.round_with_hooks::<dyn BattleFormulaHooks>(orders, data, inventory, rolls, None)
+    }
+
+    /// Resolves a round against the caller's live shared inventory with optional
+    /// mod formula/hook overrides. Passing `None` executes the exact untouched
+    /// retail path.
+    ///
+    /// # Errors
+    /// [`BattleDataError`] for an equipment or level-table lookup that fails.
+    pub fn round_with_hooks<H: BattleFormulaHooks + ?Sized>(
+        &mut self,
+        orders: &RoundOrders,
+        data: &BattleData,
+        inventory: &mut crate::Inventory,
+        rolls: &mut impl Rolls,
+        mut hooks: Option<&mut H>,
+    ) -> Result<Vec<BattleEvent>, BattleDataError> {
         if self.outcome.is_some() {
             return Ok(Vec::new());
         }
@@ -486,7 +522,7 @@ impl Battle {
         self.pending_priority = Priority::Normal;
 
         if matches!(orders, RoundOrders::Run) {
-            match self.try_escape(priority, rolls) {
+            match self.try_escape(priority, rolls, hooks.as_deref_mut()) {
                 Escape::Succeeded => {
                     events.push(BattleEvent::Escaped);
                     self.outcome = Some(Outcome::Escaped);
@@ -519,8 +555,17 @@ impl Battle {
         // occupied or not — four rolls regardless of how many enemies live.
         let living = targetable_party(&self.roster);
         let mut enemy_targets: [Option<FighterId>; ENEMY_SLOTS] = [None; ENEMY_SLOTS];
-        for target in &mut enemy_targets {
-            *target = choose_target(&living, rolls);
+        for (slot_idx, target) in enemy_targets.iter_mut().enumerate() {
+            let default_target = choose_target(&living, rolls);
+            *target = match (&mut hooks, default_target) {
+                (Some(h), Some(def)) => {
+                    let def_idx = living.iter().position(|f| *f == def).unwrap_or(0) as u8;
+                    let idx =
+                        h.enemy_target(slot_idx as u8, living.len() as u8, self.round, def_idx);
+                    living.get(usize::from(idx)).copied().or(Some(def))
+                }
+                _ => default_target,
+            };
         }
 
         events.push(BattleEvent::RoundBegan {
@@ -565,6 +610,7 @@ impl Battle {
                 TurnResources {
                     inventory,
                     events: &mut events,
+                    hooks: hooks.as_deref_mut(),
                 },
             )?;
             self.mark_transient(&events[turn_start..]);
@@ -600,13 +646,15 @@ impl Battle {
                 // Computed, not applied. The roster owns both award passes and
                 // the level-up rise that reads what they wrote — see
                 // `rewards`'s module note on where the seam sits.
-                let split = split_rewards(&self.roster, self.pools, self.vehicle);
-                events.push(BattleEvent::Rewarded {
-                    experience_total: split.total,
-                    experience_each: split.each,
-                    meseta: split.meseta,
-                    recipients: split.recipients,
-                });
+                let mut split = split_rewards(&self.roster, self.pools, self.vehicle);
+                if self.victory_hooks.apply(&mut split, self.vehicle, hooks) {
+                    events.push(BattleEvent::Rewarded {
+                        experience_total: split.total,
+                        experience_each: split.each,
+                        meseta: split.meseta,
+                        recipients: split.recipients,
+                    });
+                }
             }
             events.push(BattleEvent::Ended { outcome });
         }
@@ -631,16 +679,20 @@ impl Battle {
         }
     }
 
-    fn take_turn(
+    fn take_turn<H: BattleFormulaHooks + ?Sized>(
         &mut self,
         entry: &QueueEntry,
         orders: &RoundOrders,
         enemy_targets: &[Option<FighterId>],
         data: &BattleData,
         rolls: &mut impl Rolls,
-        resources: TurnResources<'_>,
+        resources: TurnResources<'_, H>,
     ) -> Result<(), BattleDataError> {
-        let TurnResources { inventory, events } = resources;
+        let TurnResources {
+            inventory,
+            events,
+            hooks,
+        } = resources;
         let actor = entry.fighter;
         let Some(fighter) = self.roster.get(actor) else {
             return Ok(());
@@ -751,7 +803,7 @@ impl Battle {
                             });
                             return Ok(());
                         }
-                        let died = super::technique::resolve_technique(
+                        let died = super::technique::resolve_technique_with_hooks(
                             &mut self.roster,
                             actor,
                             technique,
@@ -759,6 +811,7 @@ impl Battle {
                             data,
                             rolls,
                             events,
+                            hooks,
                         );
                         self.reward_defeated(&died, data)?;
                         return Ok(());
@@ -817,13 +870,14 @@ impl Battle {
             }
         };
 
-        let died = resolve_aimed_attack(
+        let died = resolve_aimed_attack_with_hooks(
             &mut self.roster,
             actor,
             (intended, source),
             data,
             rolls,
             events,
+            hooks,
         )?;
         self.reward_defeated(&died, data)
     }
@@ -835,7 +889,12 @@ impl Battle {
     /// free; an enemy side with nobody able to act escapes for free; and a
     /// formation whose run chance is `$F0` or more can never be escaped.
     /// Only the fall-through draws a roll.
-    fn try_escape(&self, priority: Priority, rolls: &mut impl Rolls) -> Escape {
+    fn try_escape<H: BattleFormulaHooks + ?Sized>(
+        &self,
+        priority: Priority,
+        rolls: &mut impl Rolls,
+        hooks: Option<&mut H>,
+    ) -> Escape {
         if !self.roster.side(Side::Party).any(|f| f.stats.can_act()) {
             return Escape::Failed;
         }
@@ -849,20 +908,20 @@ impl Battle {
             return Escape::Failed;
         };
         let (scale, fail) = ESCAPE;
+        let agility = i16::from(self.roster.highest_party_agility());
+        let roll = rolls.next_roll() & CHANCE_ROLL_MASK;
         // `d5` is never initialised at this call site; only the sign of the
         // result is read, and both non-negative verdicts mean the same thing.
-        let verdict = calculate_chances(
-            i16::from(self.roster.highest_party_agility()),
-            i16::from(chance),
-            scale,
-            fail,
-            0,
-            rolls,
-        );
-        if verdict == Verdict::Miss {
-            Escape::Failed
-        } else {
+        let verdict = chances_from_roll(agility, i16::from(chance), scale, fail, 0, roll);
+        let default_escaped = verdict != Verdict::Miss;
+        let escaped = match hooks {
+            Some(h) => h.escape_chance(agility, i16::from(chance), roll, default_escaped),
+            None => default_escaped,
+        };
+        if escaped {
             Escape::Succeeded
+        } else {
+            Escape::Failed
         }
     }
 
@@ -917,9 +976,10 @@ enum Escape {
     Failed,
 }
 
-struct TurnResources<'a> {
+struct TurnResources<'a, H: BattleFormulaHooks + ?Sized> {
     inventory: &'a mut crate::Inventory,
     events: &'a mut Vec<BattleEvent>,
+    hooks: Option<&'a mut H>,
 }
 
 #[path = "engine_enemy.rs"]

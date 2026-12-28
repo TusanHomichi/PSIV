@@ -60,6 +60,8 @@ pub struct BootSessionConfig<'a> {
     pub store: Option<&'a SaveStore>,
     /// Mod-authored scene programs registered on every runtime the session builds.
     pub mod_scenes: Option<&'a BTreeMap<u16, DataSceneProgram>>,
+    /// Compiled mod rules (`rules/*.json`) installed on every runtime the session builds.
+    pub mod_rules: Option<&'a psiv_data::mods::CompiledRules>,
     /// Optional mod `(entry_map, entry_spawn)` override replacing retail START.
     pub entry_override: Option<(u16, u16)>,
     /// Battle PRNG strategy applied to the session and its runtime.
@@ -101,6 +103,7 @@ pub struct Start {
     title_autostart: bool,
     battle_rng_mode: BattleRngMode,
     mod_scenes: BTreeMap<u16, DataSceneProgram>,
+    mod_rules: psiv_data::mods::CompiledRules,
     entry_override: Option<(u16, u16)>,
     suppress_retail_triggers: bool,
 }
@@ -121,6 +124,7 @@ struct RunConfig {
     title_autostart: bool,
     battle_rng_mode: BattleRngMode,
     mod_scenes: BTreeMap<u16, DataSceneProgram>,
+    mod_rules: psiv_data::mods::CompiledRules,
     entry_override: Option<(u16, u16)>,
     suppress_retail_triggers: bool,
 }
@@ -141,6 +145,7 @@ impl Session {
             title_autostart: false,
             battle_rng_mode: BattleRngMode::RetailFeel,
             mod_scenes: BTreeMap::new(),
+            mod_rules: psiv_data::mods::CompiledRules::default(),
             entry_override: None,
             suppress_retail_triggers: false,
         }
@@ -208,6 +213,13 @@ impl Start {
         self
     }
 
+    /// Installs compiled mod rules (`rules/*.json`) on every runtime the session builds.
+    #[must_use]
+    pub fn with_mod_rules(mut self, rules: psiv_data::mods::CompiledRules) -> Start {
+        self.mod_rules = rules;
+        self
+    }
+
     /// Overrides the New Game starting placement `(map_id, spawn_index)` from an
     /// active mod manifest instead of running retail's opening cutscene.
     #[must_use]
@@ -237,6 +249,9 @@ impl Start {
         }
         if let Some(mod_scenes) = config.mod_scenes {
             start = start.with_mod_scenes(mod_scenes.clone());
+        }
+        if let Some(mod_rules) = config.mod_rules {
+            start = start.with_mod_rules(mod_rules.clone());
         }
         start
     }
@@ -280,8 +295,16 @@ impl Start {
             run,
         } = self.into_parts();
         let (map, cell, facing) = game_start_placement(&data);
-        let mut runtime = Runtime::new(data, map, cell, facing, step_frames)
-            .map_err(|error| error.to_string())?;
+        let mut runtime = Runtime::new_with_rules(
+            data,
+            map,
+            cell,
+            facing,
+            step_frames,
+            0,
+            (!run.mod_rules.is_empty()).then_some(&run.mod_rules),
+        )
+        .map_err(|error| error.to_string())?;
         arm_runtime(
             &mut runtime,
             &battles,
@@ -313,9 +336,11 @@ impl Start {
             step_frames,
             run,
         } = self.into_parts();
+        let rules_opt = (!run.mod_rules.is_empty()).then_some(&run.mod_rules);
         if let Some((map_id, spawn_idx)) = run.entry_override {
-            let mut runtime = Runtime::new_at_entry(data, map_id, spawn_idx, step_frames)
-                .map_err(|error| error.to_string())?;
+            let mut runtime =
+                Runtime::new_at_entry_with_rules(data, map_id, spawn_idx, step_frames, rules_opt)
+                    .map_err(|error| error.to_string())?;
             arm_runtime(
                 &mut runtime,
                 &battles,
@@ -329,8 +354,8 @@ impl Start {
             .new_game()
             .ok_or_else(|| "pack has no title initializer (game_start.json)".to_owned())?
             .event_index;
-        let mut runtime =
-            Runtime::new_game(data, step_frames).map_err(|error| error.to_string())?;
+        let mut runtime = Runtime::new_game_with_rules(data, step_frames, rules_opt)
+            .map_err(|error| error.to_string())?;
         arm_runtime(
             &mut runtime,
             &battles,
@@ -360,9 +385,10 @@ impl Start {
             step_frames,
             run,
         } = self.into_parts();
+        let rules_opt = (!run.mod_rules.is_empty()).then_some(&run.mod_rules);
         let runtime = run
             .as_store()?
-            .load(std::sync::Arc::new(data), slot, step_frames)
+            .load_with_rules(std::sync::Arc::new(data), slot, step_frames, rules_opt)
             .map_err(|error| error.to_string())?;
         over_runtime(runtime, battles, run)
     }
@@ -383,9 +409,17 @@ impl Start {
             step_frames,
             run,
         } = self.into_parts();
-        let runtime =
-            crate::save::slot_runtime(&std::sync::Arc::new(data), bytes, slot, step_frames)
-                .map_err(|error| error.to_string())?;
+        let rules_opt = (!run.mod_rules.is_empty()).then_some(&run.mod_rules);
+        let runtime = crate::save::slot_runtime_with_mods(
+            &std::sync::Arc::new(data),
+            bytes,
+            slot,
+            step_frames,
+            None,
+            BTreeMap::new(),
+            rules_opt,
+        )
+        .map_err(|error| error.to_string())?;
         over_runtime(runtime, battles, run)
     }
 
@@ -406,10 +440,17 @@ impl Start {
             step_frames,
             run,
         } = self.into_parts();
-        let mut runtime =
-            crate::save::slot_runtime(&std::sync::Arc::new(data), snapshot.sram(), 0, step_frames)
-                .map_err(|error| error.to_string())?;
-        *runtime.mod_state_mut() = snapshot.mod_state().clone();
+        let rules_opt = (!run.mod_rules.is_empty()).then_some(&run.mod_rules);
+        let runtime = crate::save::slot_runtime_with_mods(
+            &std::sync::Arc::new(data),
+            snapshot.sram(),
+            0,
+            step_frames,
+            Some(snapshot.mod_state().clone()),
+            snapshot.modules().clone(),
+            rules_opt,
+        )
+        .map_err(|error| error.to_string())?;
         over_runtime(runtime, battles, run)
     }
 
@@ -431,8 +472,10 @@ impl Start {
             step_frames,
             run,
         } = self.into_parts();
+        let rules_opt = (!run.mod_rules.is_empty()).then_some(&run.mod_rules);
         let runtime =
-            Runtime::from_save(data, save, step_frames).map_err(|error| error.to_string())?;
+            Runtime::from_save_with_mods(data, save, step_frames, None, BTreeMap::new(), rules_opt)
+                .map_err(|error| error.to_string())?;
         over_runtime(runtime, battles, run)
     }
 
@@ -447,6 +490,7 @@ impl Start {
             title_autostart,
             battle_rng_mode,
             mod_scenes,
+            mod_rules,
             entry_override,
             suppress_retail_triggers,
         } = self;
@@ -460,6 +504,7 @@ impl Start {
                 title_autostart,
                 battle_rng_mode,
                 mod_scenes,
+                mod_rules,
                 entry_override,
                 suppress_retail_triggers,
             },
@@ -477,7 +522,9 @@ impl RunConfig {
     }
 }
 
-/// Arms `runtime` with the run's battle files, RNG mode, and mod scene programs.
+/// Arms `runtime` with the run's battle files, RNG mode, and mod scenes
+/// (compiled mod rules are installed inside `construct_runtime_with_mods`
+/// before map initialization).
 fn arm_runtime(
     runtime: &mut Runtime,
     battles: &Option<BattleFiles>,
@@ -526,6 +573,7 @@ fn session_over(runtime: Runtime, battles: Option<BattleFiles>, run: RunConfig) 
         title_autostart,
         battle_rng_mode,
         mod_scenes,
+        mod_rules,
         entry_override,
         suppress_retail_triggers,
     } = run;
@@ -533,6 +581,7 @@ fn session_over(runtime: Runtime, battles: Option<BattleFiles>, run: RunConfig) 
     core.battle_files = battles;
     core.battle_rng_mode = battle_rng_mode;
     core.mod_scenes = mod_scenes;
+    core.mod_rules = mod_rules;
     core.entry_override = entry_override;
     core.suppress_retail_triggers = suppress_retail_triggers;
     core.scene_dialogue_autoclose = scene_dialogue_autoclose;

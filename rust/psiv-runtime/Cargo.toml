@@ -8,13 +8,17 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+kit-expr.workspace = true
 kit-io.workspace = true
+kit-pack.workspace = true
+kit-runtime.workspace = true
+kit-script.workspace = true
+kit-state.workspace = true
 psiv-core.workspace = true
 psiv-data.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
-# The dialogue layout oracle sidecar is JSON, and `tests_corpus` reads it.
-serde_json.workspace = true
 psiv-testkit.workspace = true
 
 [lints]

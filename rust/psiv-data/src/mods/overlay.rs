@@ -16,6 +16,7 @@
 
 use super::derived::{manifest_with_added_maps, reconcile_counts};
 use super::ext::PsivExt;
+use super::rules::{CompiledRules, compile_mounted_rules, host_capabilities_set};
 use super::saves::PRESENTATION;
 use super::scenes::ModScenes;
 use super::spec::content_spec;
@@ -116,6 +117,7 @@ pub struct PackOverlay {
     pub(super) writers: BTreeMap<String, String>,
     pub(super) added_maps: BTreeMap<String, String>,
     pub(super) scenes: ModScenes,
+    compiled_rules: CompiledRules,
     pub(super) touched: Touched,
     save_plan: SavePlan,
 }
@@ -131,6 +133,7 @@ impl PartialEq for PackOverlay {
             && self.writers == other.writers
             && self.added_maps == other.added_maps
             && self.scenes == other.scenes
+            && self.compiled_rules == other.compiled_rules
             && self.touched == other.touched
             && self.save_plan == other.save_plan
     }
@@ -154,6 +157,7 @@ impl PackOverlay {
             writers: BTreeMap::new(),
             added_maps: BTreeMap::new(),
             scenes: ModScenes::default(),
+            compiled_rules: CompiledRules::default(),
             touched: Touched::default(),
             save_plan: SavePlan {
                 scope: SaveScope::Vanilla,
@@ -177,10 +181,12 @@ impl PackOverlay {
         plan: &ResolvedPlan,
     ) -> Result<(Self, ValidatedPack), ModError> {
         let mut ordered = Vec::with_capacity(plan.load_order.len());
+        let mut layer_caps = Vec::with_capacity(plan.load_order.len());
         for id in &plan.load_order {
             let found = catalog
                 .get(id)
                 .ok_or_else(|| ModError::new("mods", "mod.json", "no root pack to load"))?;
+            layer_caps.push(found.pack.manifest.capabilities.clone());
             ordered.push(ActivePack::of(found));
         }
         let mut iter = ordered.into_iter();
@@ -188,13 +194,18 @@ impl PackOverlay {
             return Err(ModError::new("mods", "mod.json", "no root pack to load"));
         };
         let overlays: Vec<ActivePack> = iter.collect();
-        if overlays.is_empty() && matches!(root.kind, PackKind::Base | PackKind::Sandbox) {
+        let root_has_rules_dir = fs::symlink_metadata(root.dir.join("rules")).is_ok();
+        if overlays.is_empty()
+            && matches!(root.kind, PackKind::Base | PackKind::Sandbox)
+            && !root_has_rules_dir
+        {
             let overlay = Self::root_only_pack(root);
             let validated = overlay.validate()?;
             return Ok((overlay, validated));
         }
 
         let options = LoadOptions {
+            host_caps: host_capabilities_set(),
             provenance: Provenance::On,
             ..LoadOptions::default()
         };
@@ -203,8 +214,13 @@ impl PackOverlay {
             .map_err(|report| {
                 ModError::from_report(&report, root.id.as_str(), catalog.sources())
             })?;
-        let mut overlay =
-            Self::compose_content(root, overlays, &mut content, catalog.sources_mut())?;
+        let mut overlay = Self::compose_content(
+            root,
+            overlays,
+            layer_caps,
+            &mut content,
+            catalog.sources_mut(),
+        )?;
         overlay.content = Some(Arc::new(content));
         let validated = overlay.validate()?;
         if overlay.scenes.has_pending() {
@@ -238,6 +254,7 @@ impl PackOverlay {
     fn compose_content(
         root: ActivePack,
         overlays: Vec<ActivePack>,
+        layer_caps: Vec<BTreeSet<String>>,
         content: &mut Content,
         sources: &mut SourceMap,
     ) -> Result<Self, ModError> {
@@ -247,6 +264,7 @@ impl PackOverlay {
         overlay.save_plan = save_plan(content, &PRESENTATION);
         overlay.take_files(content);
         overlay.render(content, sources)?;
+        overlay.compiled_rules = compile_mounted_rules(content, sources, layer_caps)?;
         overlay.touched = touched(content, &overlay)?;
         let layers: Vec<(String, PathBuf, PackKind)> = overlay
             .all_packs()
@@ -292,7 +310,9 @@ impl PackOverlay {
                     }
                     FileRole::Added => {
                         docs.insert(target.clone());
-                        self.added_maps.insert(target.clone(), id.clone());
+                        if target.starts_with("maps/") {
+                            self.added_maps.insert(target.clone(), id.clone());
+                        }
                     }
                     _ => continue,
                 }
@@ -439,6 +459,21 @@ impl PackOverlay {
     #[must_use]
     pub fn mod_scenes(&self) -> &BTreeMap<u16, DataSceneProgram> {
         &self.scenes.programs
+    }
+
+    /// Compiled declarative mod rules (`rules/*.json`): `kit-expr` formula &
+    /// rule-table overrides, hooks, subsystem providers, and cooperative
+    /// scripts.
+    #[must_use]
+    pub fn compiled_rules(&self) -> &CompiledRules {
+        &self.compiled_rules
+    }
+
+    /// Underlying mounted `kit-pack` [`Content`], when this overlay was
+    /// composed through the kit.
+    #[must_use]
+    pub fn content(&self) -> Option<&Arc<Content>> {
+        self.content.as_ref()
     }
 
     /// `(pack id, file)` of a mod-authored scene.

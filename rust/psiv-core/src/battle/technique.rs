@@ -5,12 +5,14 @@
 //! Damage techniques do not take physical hit/critical rolls ($B75A).
 //! Unsupported effects fail before payment; they never become an attack.
 
+use super::damage::{calc_healing_with_hooks, calculate_tech_damage_with_hooks};
 use super::fighters::{multi_target_bit, reaction};
+use super::formula_hooks::{BattleFormulaHooks, DamageDecision};
 use super::player_effect::{self, Effect, RecoverySnapshot};
 use super::retarget::{self, AimSource};
 use super::targeting::target_range;
 use super::{BattleData, BattleEvent, FighterId, Roster, Side, Stats, Verdict};
-use super::{Rolls, add_healing, calc_healing, calculate_damage, clamp_damage, status};
+use super::{Rolls, add_healing, clamp_damage, status};
 
 #[cfg(test)]
 #[path = "technique_tests.rs"]
@@ -154,7 +156,26 @@ pub fn stat(stats: &Stats, selector: u8) -> u16 {
     }
 }
 
+#[cfg(test)]
 pub(super) fn resolve_technique(
+    roster: &mut Roster,
+    actor: FighterId,
+    id: u8,
+    aim: (Option<FighterId>, AimSource),
+    data: &BattleData,
+    rolls: &mut impl Rolls,
+    events: &mut Vec<BattleEvent>,
+) -> Vec<FighterId> {
+    resolve_technique_with_hooks::<dyn BattleFormulaHooks>(
+        roster, actor, id, aim, data, rolls, events, None,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "optional mod formula hook seam mirrors resolve_technique"
+)]
+pub(super) fn resolve_technique_with_hooks<H: BattleFormulaHooks + ?Sized>(
     roster: &mut Roster,
     actor: FighterId,
     id: u8,
@@ -162,6 +183,7 @@ pub(super) fn resolve_technique(
     data: &BattleData,
     rolls: &mut impl Rolls,
     events: &mut Vec<BattleEvent>,
+    mut hooks: Option<&mut H>,
 ) -> Vec<FighterId> {
     let Some(caster) = roster.get(actor) else {
         return Vec::new();
@@ -253,20 +275,28 @@ pub(super) fn resolve_technique(
                         | multi_target_bit(tech.single_target());
                 }
                 let element = u16::from(stats.element_factor(tech.element).unwrap_or(0));
-                let damage = clamp_damage(calculate_damage(
+                if let DamageDecision::Apply(raw) = calculate_tech_damage_with_hooks(
                     power,
                     stat(stats, tech.resistance),
                     element,
                     u16::from(tech.power),
                     rolls,
-                ));
-                if fighter.apply_damage(actor, Verdict::Normal, damage, events) {
-                    died.push(target);
+                    hooks.as_deref_mut(),
+                ) {
+                    let damage = clamp_damage(raw);
+                    if fighter.apply_damage(actor, Verdict::Normal, damage, events) {
+                        died.push(target);
+                    }
                 }
             }
             18 => {
                 let before = stats.curr_hp;
-                let amount = calc_healing(power, u16::from(tech.power), rolls);
+                let amount = calc_healing_with_hooks(
+                    power,
+                    u16::from(tech.power),
+                    rolls,
+                    hooks.as_deref_mut(),
+                );
                 stats.curr_hp = add_healing(stats.curr_hp, amount, stats.max_hp);
                 events.push(BattleEvent::Healed {
                     actor,

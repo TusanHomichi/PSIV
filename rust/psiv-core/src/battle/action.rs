@@ -21,10 +21,11 @@
 //! [`takes_second_hit_pass`] for the attacker set and [`SECOND_HIT_PASS_CHARACTERS`]
 //! for why it is exactly those two.
 
-use super::chances::{PHYSICAL, Verdict, calculate_chances};
-use super::damage::{calculate_damage, clamp_damage};
+use super::chances::{PHYSICAL, Verdict, calculate_chances, calculate_chances_with_hooks};
+use super::damage::{calculate_damage_with_hooks, clamp_damage};
 use super::event::{BattleEvent, Skipped};
 use super::fighters::{FighterId, Roster, Side};
+use super::formula_hooks::{BattleFormulaHooks, DamageDecision};
 use super::records::{BattleData, BattleDataError, ItemKind};
 use super::retarget::AimSource;
 use super::rng::Rolls;
@@ -198,6 +199,24 @@ pub fn roll_hits(
     multi_target: bool,
     rolls: &mut impl Rolls,
 ) -> HitPass {
+    roll_hits_with_hooks::<dyn BattleFormulaHooks>(
+        roster,
+        actor,
+        targets,
+        multi_target,
+        rolls,
+        None,
+    )
+}
+
+pub(super) fn roll_hits_with_hooks<H: BattleFormulaHooks + ?Sized>(
+    roster: &Roster,
+    actor: FighterId,
+    targets: &[FighterId],
+    multi_target: bool,
+    rolls: &mut impl Rolls,
+    mut hooks: Option<&mut H>,
+) -> HitPass {
     let dexterity = roster.get(actor).map_or(0, |f| f.stats.dexterity.battle);
 
     let mut verdicts = Vec::with_capacity(targets.len());
@@ -207,12 +226,21 @@ pub fn roll_hits(
         let Some(fighter) = roster.get(*target).filter(|f| f.is_alive()) else {
             continue;
         };
-        let verdict = hit_verdict(
+        let (scale, miss, crit) = PHYSICAL;
+        let raw = calculate_chances_with_hooks(
             i16::from(dexterity),
             i16::from(fighter.stats.agility.battle),
-            multi_target,
+            scale,
+            miss,
+            crit,
             rolls,
+            hooks.as_deref_mut(),
         );
+        let verdict = if multi_target && raw == Verdict::Critical {
+            Verdict::Normal
+        } else {
+            raw
+        };
         verdicts.push((*target, verdict));
     }
     HitPass { verdicts }
@@ -389,13 +417,34 @@ pub(super) fn resolve_aimed_attack(
     rolls: &mut impl Rolls,
     events: &mut Vec<BattleEvent>,
 ) -> Result<Vec<FighterId>, BattleDataError> {
+    resolve_aimed_attack_with_hooks::<dyn BattleFormulaHooks>(
+        roster,
+        actor,
+        (intended, source),
+        data,
+        rolls,
+        events,
+        None,
+    )
+}
+
+/// [`resolve_aimed_attack`] with optional mod formula/hook overrides.
+pub(super) fn resolve_aimed_attack_with_hooks<H: BattleFormulaHooks + ?Sized>(
+    roster: &mut Roster,
+    actor: FighterId,
+    (intended, source): (Option<FighterId>, AimSource),
+    data: &BattleData,
+    rolls: &mut impl Rolls,
+    events: &mut Vec<BattleEvent>,
+    mut hooks: Option<&mut H>,
+) -> Result<Vec<FighterId>, BattleDataError> {
     if actor.side() == Side::Party
         && roster
             .get(actor)
             .is_some_and(super::vehicle_attack::is_vehicle_fighter)
     {
-        return Ok(super::vehicle_attack::resolve_vehicle_attack(
-            roster, actor, intended, rolls, events,
+        return Ok(super::vehicle_attack::resolve_vehicle_attack_with_hooks(
+            roster, actor, intended, rolls, events, hooks,
         ));
     }
     let reach = match actor.side() {
@@ -438,9 +487,9 @@ pub(super) fn resolve_aimed_attack(
     // the first pass is drawn for its rolls alone. Both passes are one roll per
     // living target (`loc_B716`, `ps4.asm:17536-17554`), and they come before
     // any damage draw.
-    let first = roll_hits(roster, actor, &targets, multi, rolls);
+    let first = roll_hits_with_hooks(roster, actor, &targets, multi, rolls, hooks.as_deref_mut());
     let pass = if takes_second_hit_pass(roster, actor) {
-        roll_hits(roster, actor, &targets, multi, rolls)
+        roll_hits_with_hooks(roster, actor, &targets, multi, rolls, hooks.as_deref_mut())
     } else {
         first
     };
@@ -489,7 +538,18 @@ pub(super) fn resolve_aimed_attack(
             0
         };
 
-        let damage = clamp_damage(calculate_damage(attack, defence, element, bonus, rolls));
+        let decision = calculate_damage_with_hooks(
+            attack,
+            defence,
+            element,
+            bonus,
+            rolls,
+            hooks.as_deref_mut(),
+        );
+        let DamageDecision::Apply(raw_damage) = decision else {
+            continue;
+        };
+        let damage = clamp_damage(raw_damage);
         // `sub.w d1, curr_hp(a0)` — the stored value is allowed to go negative,
         // which is why a comparator reading enemy HP unsigned sees 65534.
         let fighter = roster.get_mut(target).expect("target present");
