@@ -228,6 +228,38 @@ fn mod_cli_strict_args_json_errors_bounded_manifest_and_scaffold_round_trips() {
         "TC scaffold failed: {}",
         String::from_utf8_lossy(&tc_scaf.stdout)
     );
+    let tc_scaf_json: Value = serde_json::from_slice(&tc_scaf.stdout).expect("TC scaffold JSON");
+    assert_eq!(tc_scaf_json["ok"], true);
+    let reported_files: Vec<String> = tc_scaf_json["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_owned())
+        .collect();
+    let mut disk_files = Vec::new();
+    fn walk_files(root: &std::path::Path, dir: &std::path::Path, out: &mut Vec<String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk_files(root, &path, out);
+            } else {
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                out.push(rel);
+            }
+        }
+    }
+    walk_files(&tc_dir, &tc_dir, &mut disk_files);
+    disk_files.sort();
+    assert_eq!(
+        reported_files, disk_files,
+        "TC scaffold report must list every generated file on disk"
+    );
     let tc_val = Command::new(psiv_pack_bin())
         .args([
             "mod",
@@ -310,5 +342,43 @@ fn mod_cli_strict_args_json_errors_bounded_manifest_and_scaffold_round_trips() {
             )
         });
         assert_eq!(parsed["ok"], false, "args {args:?}: {parsed}");
+    }
+
+    // 4. Unknown or missing `psiv-pack mod` subcommand with `--json` emits JSON on stdout and exits 2.
+    for args in [&["mod", "--json"][..], &["mod", "bogus", "--json"][..]] {
+        let out = Command::new(psiv_pack_bin()).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "args {args:?}");
+        let parsed: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|err| {
+            panic!(
+                "expected valid JSON on stdout for {args:?}, err={err} stdout={:?}",
+                String::from_utf8_lossy(&out.stdout)
+            )
+        });
+        assert_eq!(parsed["ok"], false, "{parsed}");
+    }
+
+    // 5. Non-UTF-8 OS args never panic (exit 2 with JSON on stdout when `mod` + `--json`).
+    #[cfg(unix)]
+    {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt as _;
+
+        let bad_utf8 = OsString::from_vec(vec![0xFF, 0xFE]);
+        let out = Command::new(psiv_pack_bin())
+            .arg("mod")
+            .arg("validate")
+            .arg("--json")
+            .arg(&bad_utf8)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "non-UTF-8 arg must exit 2, never panic (101)"
+        );
+        let parsed: Value =
+            serde_json::from_slice(&out.stdout).expect("non-UTF-8 error JSON on stdout");
+        assert_eq!(parsed["ok"], false);
+        assert!(parsed["error"].as_str().unwrap().contains("non-UTF-8"));
     }
 }

@@ -97,17 +97,59 @@ fn fs_main() -> @location(0) vec4<f32> {
     let err = validate_wgsl_with_naga(SLOT_POST_CRT, big_uniform).unwrap_err();
     assert!(err.contains("exceeds"), "{err}");
 
-    // Invalid fragment input @location(9) (not supplied by Mesh2d) rejected.
-    let bad_input = r#"
+    // Invalid fragment inputs: Rectangle Mesh2d lacks @location(3), @location(4),
+    // and @location(9), and enforces exact types + non-flat float interpolation.
+    for (label, wgsl) in [
+        (
+            "location(3)",
+            "@fragment fn fs_main(@location(3) extra: vec4<f32>) -> @location(0) vec4<f32> { return extra; }",
+        ),
+        (
+            "location(4)",
+            "@fragment fn fs_main(@location(4) extra: vec4<f32>) -> @location(0) vec4<f32> { return extra; }",
+        ),
+        (
+            "location(9)",
+            "@fragment fn fs_main(@location(9) extra: vec4<f32>) -> @location(0) vec4<f32> { return extra; }",
+        ),
+        (
+            "wrong uv type",
+            "@fragment fn fs_main(@location(2) uv: vec4<f32>) -> @location(0) vec4<f32> { return uv; }",
+        ),
+        (
+            "wrong world_position type",
+            "@fragment fn fs_main(@location(0) pos: vec2<f32>) -> @location(0) vec4<f32> { return vec4<f32>(pos, 0.0, 1.0); }",
+        ),
+        (
+            "flat interpolation on uv",
+            "@fragment fn fs_main(@location(2) @interpolate(flat) uv: vec2<f32>) -> @location(0) vec4<f32> { return vec4<f32>(uv, 0.0, 1.0); }",
+        ),
+    ] {
+        let err = validate_wgsl_with_naga(SLOT_POST_CRT, wgsl)
+            .expect_err(&format!("expected Naga rejection for `{label}`"));
+        assert!(!err.is_empty(), "{label}: {err}");
+    }
+
+    // Valid Rectangle Mesh2d inputs (@builtin(position), @builtin(front_facing), @location(0..=2)) succeed.
+    let valid_rect_inputs = r#"
 @fragment
-fn fs_main(@location(9) extra: vec4<f32>) -> @location(0) vec4<f32> {
-    return extra;
+fn fs_main(
+    @builtin(position) pos: vec4<f32>,
+    @builtin(front_facing) ff: bool,
+    @location(0) world_pos: vec4<f32>,
+    @location(1) world_norm: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+) -> @location(0) vec4<f32> {
+    let _p = pos;
+    let _f = ff;
+    let _w = world_pos;
+    let _n = world_norm;
+    return vec4<f32>(uv, 0.0, 1.0);
 }
 "#;
-    let err = validate_wgsl_with_naga(SLOT_POST_CRT, bad_input).unwrap_err();
     assert!(
-        err.contains("location(9)") || err.contains("Mesh2d"),
-        "{err}"
+        validate_wgsl_with_naga(SLOT_POST_CRT, valid_rect_inputs).is_ok(),
+        "valid Rectangle Mesh2d inputs must pass Naga validation"
     );
 }
 

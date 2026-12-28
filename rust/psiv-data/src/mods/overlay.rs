@@ -15,7 +15,8 @@
 //! Nothing is ever written: neither the root nor any pack directory.
 
 use super::ModError;
-use super::bounded_source::{BoundedPackSource, source_error_to_io};
+use super::bounded_source::{BoundedPackSource, CapturingBoundedSource, source_error_to_io};
+use super::catalog::CatalogPack;
 use super::derived::{manifest_with_added_maps, reconcile_counts};
 use super::ext::PsivExt;
 use super::overlay_validate::{scene_files, touched};
@@ -28,12 +29,11 @@ use crate::error::DataError;
 use crate::{BattleFiles, DataSceneProgram, GameData};
 use kit_diag::SourceMap;
 use kit_pack::compose::{DocWire, Provenance};
-use kit_pack::resolver::ResolvedPlan;
 use kit_pack::saves::{SavePlan, SaveScope, save_plan};
 use kit_pack::source::SourceError;
 use kit_pack::{
-    AssetFile, Content, FileRole, FoundPack, LoadOptions, PackCatalog, PackId, PackKind,
-    PackSource as _, RelPath, StackFingerprint,
+    AssetFile, Content, FileRole, LoadOptions, PackId, PackKind, PackSource as _, RelPath,
+    StackFingerprint,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -75,7 +75,7 @@ pub struct ActivePack {
 }
 
 impl ActivePack {
-    fn of(found: &FoundPack<PsivExt>) -> Self {
+    fn of(found: &CatalogPack) -> Self {
         let m = &found.pack.manifest;
         let dir = found
             .path
@@ -170,8 +170,9 @@ impl PackOverlay {
         }
     }
 
-    /// Mounts `plan` from `catalog`, runs every PSIV rule over the result, and
-    /// returns the composed overlay alongside the loaded records.
+    /// Mounts `resolved_packs` from `ModCatalog`, runs every PSIV rule over
+    /// the result, and returns the composed overlay alongside the loaded
+    /// records.
     ///
     /// The game's own roots (`base`, `sandbox`) alone are read directly;
     /// anything else is composed and checked by the kit first.
@@ -180,36 +181,20 @@ impl PackOverlay {
     ///
     /// The first problem, naming the pack, the file and the place.
     pub(super) fn load_from_catalog(
-        catalog: &mut PackCatalog<PsivExt>,
-        plan: &ResolvedPlan,
+        resolved_packs: &[&CatalogPack],
     ) -> Result<(Self, ValidatedPack), ModError> {
-        let mut discovered = Vec::with_capacity(plan.load_order.len());
-        for id in &plan.load_order {
-            let found = catalog
-                .get(id)
-                .ok_or_else(|| ModError::new("mods", "mod.json", "no root pack to load"))?;
-            let raw_text = catalog
-                .sources()
-                .file(found.pack.manifest_file)
-                .map(|f| f.text.clone());
-            discovered.push((
-                ActivePack::of(found),
-                found.pack.manifest.capabilities.clone(),
-                raw_text,
-            ));
-        }
-        let Some((first_root, _, _)) = discovered.first() else {
+        let Some(first_found) = resolved_packs.first() else {
             return Err(ModError::new("mods", "mod.json", "no root pack to load"));
         };
+        let first_root = ActivePack::of(first_found);
         let root_has_extra = ["rules", "themes", "audio_cues", "shaders"]
             .iter()
             .any(|dir| fs::symlink_metadata(first_root.dir.join(dir)).is_ok());
-        if discovered.len() == 1
+        if resolved_packs.len() == 1
             && matches!(first_root.kind, PackKind::Base | PackKind::Sandbox)
             && !root_has_extra
         {
-            let root = discovered.into_iter().next().expect("checked non-empty").0;
-            let overlay = Self::root_only_pack(root);
+            let overlay = Self::root_only_pack(first_root);
             let validated = overlay.validate()?;
             return Ok((overlay, validated));
         }
@@ -219,27 +204,28 @@ impl PackOverlay {
             provenance: Provenance::On,
             ..LoadOptions::default()
         };
-        // Re-open every active pack through `BoundedPackSource` and verify the
-        // manifest bytes and capabilities match discovery identically so a
-        // TOCTOU edit between scan and mount fails closed and capabilities
-        // always come from the exact mounted `OpenPack`s.
+        // Re-open every active pack through `CapturingBoundedSource` and verify
+        // the exact raw `mod.json` bytes (including any BOM) and capabilities
+        // match discovery byte-for-byte so ANY TOCTOU edit between scan and
+        // mount fails closed and capabilities always come from the exact
+        // mounted `OpenPack`s.
         let mut bounded_sources = SourceMap::new();
-        let mut bounded_packs = Vec::with_capacity(discovered.len());
-        let mut layer_caps = Vec::with_capacity(discovered.len());
-        let mut ordered = Vec::with_capacity(discovered.len());
-        for (pack, disc_caps, disc_raw) in discovered {
+        let mut bounded_packs = Vec::with_capacity(resolved_packs.len());
+        let mut layer_caps = Vec::with_capacity(resolved_packs.len());
+        let mut ordered = Vec::with_capacity(resolved_packs.len());
+        for found in resolved_packs {
+            let pack = ActivePack::of(found);
+            let src = Arc::new(CapturingBoundedSource::new(&pack.dir));
             let opened = kit_pack::open_pack::<PsivExt>(
-                Arc::new(BoundedPackSource::new(&pack.dir)),
+                Arc::clone(&src) as Arc<dyn kit_pack::PackSource>,
                 &mut bounded_sources,
             )
             .map_err(|err| ModError::from_kit(&err, pack.id.as_str(), &bounded_sources))?;
-            let mounted_raw = bounded_sources
-                .file(opened.manifest_file)
-                .map(|f| f.text.as_str());
-            if disc_raw.as_deref() != mounted_raw
+            let mounted_raw = src.captured_manifest_bytes();
+            if mounted_raw.as_deref() != Some(found.raw_manifest.as_slice())
                 || opened.manifest.id != pack.id
                 || opened.manifest.kind != pack.kind
-                || opened.manifest.capabilities != disc_caps
+                || opened.manifest.capabilities != found.pack.manifest.capabilities
             {
                 return Err(ModError::new(
                     pack.id.as_str(),
@@ -293,7 +279,7 @@ impl PackOverlay {
     }
 
     /// Direct reads still need the root's identity and save policy.
-    pub(super) fn root_only(root: &FoundPack<PsivExt>) -> Self {
+    pub(super) fn root_only(root: &CatalogPack) -> Self {
         Self::root_only_pack(ActivePack::of(root))
     }
 

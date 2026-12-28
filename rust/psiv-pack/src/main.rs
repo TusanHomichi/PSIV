@@ -107,7 +107,32 @@ fn run(args: &[String]) -> Result<ExitCode, PackError> {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let os_args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let is_mod = os_args
+        .first()
+        .is_some_and(|a| a == std::ffi::OsStr::new("mod"));
+    let want_json = os_args.iter().any(|a| a == std::ffi::OsStr::new("--json"));
+    let mut args = Vec::with_capacity(os_args.len());
+    for raw in os_args {
+        match raw.into_string() {
+            Ok(s) => args.push(s),
+            Err(bad) => {
+                let msg = format!(
+                    "non-UTF-8 command-line argument: `{}`",
+                    bad.to_string_lossy()
+                );
+                if is_mod && want_json {
+                    let payload = serde_json::json!({ "ok": false, "error": msg });
+                    if let Ok(text) = serde_json::to_string_pretty(&payload) {
+                        println!("{text}");
+                    }
+                } else {
+                    eprintln!("psiv-pack: error: {msg}");
+                }
+                return ExitCode::from(2);
+            }
+        }
+    }
     match run(&args) {
         Ok(code) => code,
         Err(error) => {

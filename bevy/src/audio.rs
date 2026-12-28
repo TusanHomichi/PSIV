@@ -7,7 +7,7 @@ mod tests;
 
 use std::collections::VecDeque;
 
-use bevy::audio::{AudioSinkPlayback, Volume};
+use bevy::audio::{AddAudioSource as _, AudioSinkPlayback, Volume};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use kit_bevy_shell::audio::{
@@ -19,7 +19,7 @@ use psiv_shell::sfx::{UiChime, chime_gain_pct};
 use psiv_sound::playback::{Channel, CueRouter, OutputLevels};
 use psiv_sound::{SoundBank, SoundMachine};
 
-use self::source::{Change, Chip, ClipKind, External, UiChimeBank};
+use self::source::{BoundedMusicAsset, Change, Chip, ClipKind, External, UiChimeBank};
 use crate::session_host::{HostUpdateSet, PsivSessionResource, step_session_system};
 
 #[derive(Resource)]
@@ -192,11 +192,13 @@ fn register_output_systems(
     register_audio_sources: bool,
 ) {
     if register_audio_sources {
-        app.add_plugins(KitAudioAssetsPlugin);
+        app.add_plugins(KitAudioAssetsPlugin)
+            .add_audio_source::<BoundedMusicAsset>();
     } else {
         app.init_asset::<SingleUseStreamAsset>()
             .init_asset::<PcmAudioAsset>()
-            .init_asset::<ExternalMusicAsset>();
+            .init_asset::<ExternalMusicAsset>()
+            .init_asset::<BoundedMusicAsset>();
     }
     let chip = app
         .world_mut()
@@ -372,6 +374,7 @@ fn update_players(
     mut state: Option<ResMut<PsivSessionResource>>,
     mut output: ResMut<Output>,
     mut music_assets: ResMut<Assets<ExternalMusicAsset>>,
+    mut bounded_music_assets: ResMut<Assets<BoundedMusicAsset>>,
     mut pcm_assets: ResMut<Assets<PcmAudioAsset>>,
     window: Query<&Window, With<PrimaryWindow>>,
 ) {
@@ -404,6 +407,17 @@ fn update_players(
                     let settings = PlaybackSettings::ONCE.with_speed(clip.speed);
                     commands
                         .spawn((voice, AudioPlayer(music_assets.add(asset)), settings))
+                        .id()
+                }
+                ClipKind::BoundedMusic(asset) => {
+                    // BoundedMusicAsset handles looping internally via LoopedDecoder.
+                    let settings = PlaybackSettings::ONCE.with_speed(clip.speed);
+                    commands
+                        .spawn((
+                            voice,
+                            AudioPlayer(bounded_music_assets.add(asset)),
+                            settings,
+                        ))
                         .id()
                 }
                 ClipKind::Pcm(asset) => {

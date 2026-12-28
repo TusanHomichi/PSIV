@@ -880,3 +880,88 @@ fn open_setup_play_sandbox_with_broken_mod_recovers_via_mod_error_without_loopin
 
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn initial_desktop_launcher_startup_applies_mounted_theme_and_shader_overlays() {
+    use kit_bevy_shell::presentation::{ShaderOverrides, ThemePalette, rgba8_to_color};
+    use kit_ui::{Rgba8, UiTrustZone};
+    use psiv_data::mods::SLOT_POST_CRT;
+
+    let root = unique_temp("initial-presentation-startup");
+    let data = root.join("data");
+    fs::create_dir_all(&data).unwrap();
+    psiv_pack::sandbox::build_sandbox_pack(&data.join("runtime-pack")).unwrap();
+
+    let pres_mod = data.join("mods/startup-pres");
+    init_mod_dir(
+        &pres_mod,
+        &json!({
+            "schema_version": 1,
+            "id": "startup-pres",
+            "name": "Startup Presentation",
+            "version": "1.0.0",
+            "kind": "overlay"
+        }),
+    )
+    .unwrap();
+    fs::create_dir_all(pres_mod.join("patches/themes")).unwrap();
+    fs::write(
+        pres_mod.join("patches/themes/hud.json"),
+        serde_json::to_vec(&json!({
+            "colors": {
+                "hud.bg": "#224466ff",
+                "panel.bg": "#ff00ffff"
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::create_dir_all(pres_mod.join("assets/shaders")).unwrap();
+    fs::write(
+        pres_mod.join("assets/shaders/post.crt.wgsl"),
+        r#"
+struct ModOverlayUniform { dims: vec4<f32>, params: vec4<f32> }
+@group(2) @binding(0) var<uniform> overlay: ModOverlayUniform;
+@fragment
+fn fs_main(@location(2) uv: vec2<f32>) -> @location(0) vec4<f32> {
+    let _dims = overlay.dims;
+    return vec4<f32>(uv, 0.0, 0.08);
+}
+"#,
+    )
+    .unwrap();
+
+    let config = base_config(isolated_env(&data, None));
+    let (mut app, _outcome) = build_non_gpu_launcher_app(&config);
+    app.update();
+
+    assert_eq!(
+        app.world().resource::<LauncherHost>().mode(),
+        LauncherMode::Playing
+    );
+    let palette = app.world().resource::<ThemePalette>();
+    assert_eq!(
+        palette.color(UiTrustZone::Moddable, "hud.bg", Color::BLACK),
+        rgba8_to_color(Rgba8::new(0x22, 0x44, 0x66, 0xFF)),
+        "initial desktop launcher startup must apply mounted mod theme to Moddable zone"
+    );
+    assert_ne!(
+        palette.color(UiTrustZone::TrustedOverlay, "panel.bg", Color::BLACK),
+        rgba8_to_color(Rgba8::new(0xFF, 0x00, 0xFF, 0xFF)),
+        "TrustedOverlay must stay immutable on initial desktop startup"
+    );
+    let overrides = app.world().resource::<ShaderOverrides>();
+    let resolved = overrides.resolve(SLOT_POST_CRT).unwrap();
+    assert_eq!(
+        resolved.owner.map(|p| p.as_str()),
+        Some("startup-pres"),
+        "initial desktop launcher startup must activate mounted Naga-valid shader override"
+    );
+    assert!(
+        app.world()
+            .resource::<crate::windowed::mod_presentation::ModOverlayState>()
+            .post_crt_active
+    );
+
+    fs::remove_dir_all(&root).unwrap();
+}

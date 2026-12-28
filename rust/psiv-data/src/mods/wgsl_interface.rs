@@ -8,9 +8,10 @@
 
 use std::collections::BTreeMap;
 
-/// Maximum permitted `@location(N)` input index supplied by Bevy's `Mesh2d`
-/// vertex output (`MeshVertexOutput`: world_position, world_normal, uv, etc.).
-pub const MAX_MESH2D_FRAGMENT_INPUT_LOCATION: u32 = 4;
+/// Maximum permitted `@location(N)` input index supplied by Bevy's `Rectangle`
+/// `Mesh2d` vertex output (`0`: world_position `vec4<f32>`, `1`: world_normal
+/// `vec3<f32>`, `2`: uv `vec2<f32>`).
+pub const MAX_MESH2D_FRAGMENT_INPUT_LOCATION: u32 = 2;
 
 /// Allowed `@builtin(...)` fragment inputs on Bevy `Mesh2d` overlay shaders.
 pub const ALLOWED_FRAGMENT_BUILTINS: &[&str] = &["position", "front_facing"];
@@ -201,8 +202,11 @@ fn parse_attrs<'a>(tokens: &[Tok<'a>], mut cur: usize) -> (Vec<Attr<'a>>, usize)
         let mut arg = None;
         if tokens.get(cur) == Some(&Tok::LParen) {
             if let Some(next) = skip_balanced(tokens, cur, Tok::LParen, Tok::RParen) {
-                if next > cur + 2 {
-                    arg = match tokens[cur + 1] {
+                let inner = &tokens[cur + 1..next - 1];
+                // Require an exact single-token argument (no compound
+                // expressions like `@group(2 + 1)` or multi-argument lists).
+                if inner.len() == 1 {
+                    arg = match inner[0] {
                         Tok::Ident(s) | Tok::Number(s) => Some(s),
                         _ => None,
                     };
@@ -328,20 +332,19 @@ fn validate_resource_bindings(slot_id: &str, tokens: &[Tok<'_>]) -> Result<(), S
         }
 
         let (attrs, cur) = parse_attrs(tokens, i);
-        let group = attrs.iter().find(|a| a.name == "group").and_then(|a| a.arg);
-        let binding = attrs
-            .iter()
-            .find(|a| a.name == "binding")
-            .and_then(|a| a.arg);
+        let group_attr = attrs.iter().find(|a| a.name == "group");
+        let binding_attr = attrs.iter().find(|a| a.name == "binding");
 
-        if group.is_some() || binding.is_some() {
+        if group_attr.is_some() || binding_attr.is_some() {
+            let group = group_attr.and_then(|a| a.arg);
+            let binding = binding_attr.and_then(|a| a.arg);
             let group_num = group.and_then(parse_u32_lit);
             let binding_num = binding.and_then(parse_u32_lit);
             if group_num != Some(2) || binding_num != Some(0) {
                 return Err(format!(
-                    "slot `{slot_id}` declares unsupported resource binding `@group({}) @binding({})` (only `@group(2) @binding(0) var<uniform>` is permitted)",
-                    group.unwrap_or("?"),
-                    binding.unwrap_or("?")
+                    "slot `{slot_id}` declares unsupported resource binding `@group({}) @binding({})` (only `@group(2) @binding(0) var<uniform>` with single integer literals is permitted)",
+                    group.unwrap_or("<invalid>"),
+                    binding.unwrap_or("<invalid>")
                 ));
             }
             let is_var_uniform = tokens.get(cur) == Some(&Tok::Ident("var"))

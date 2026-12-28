@@ -193,25 +193,90 @@ pub fn validate_wgsl_with_naga(slot_id: &str, wgsl: &str) -> Result<(), String> 
 
 fn validate_naga_input_binding(
     slot_id: &str,
+    module: &naga::Module,
+    ty: naga::Handle<naga::Type>,
     binding: Option<&naga::Binding>,
 ) -> Result<(), String> {
+    let type_inner = &module.types[ty].inner;
     match binding {
-        Some(naga::Binding::BuiltIn(
-            naga::BuiltIn::Position { .. } | naga::BuiltIn::FrontFacing,
-        )) => Ok(()),
-        Some(naga::Binding::Location { location, .. })
-            if *location <= MAX_MESH2D_FRAGMENT_INPUT_LOCATION =>
-        {
-            Ok(())
+        Some(naga::Binding::BuiltIn(naga::BuiltIn::Position { .. })) => {
+            if is_vec4_f32(module, ty) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "slot `{slot_id}` fragment input `@builtin(position)` must have type `vec4<f32>`"
+                ))
+            }
         }
-        Some(naga::Binding::Location { location, .. }) => Err(format!(
-            "slot `{slot_id}` fragment input `@location({location})` exceeds Mesh2d vertex outputs (0..={MAX_MESH2D_FRAGMENT_INPUT_LOCATION})"
-        )),
+        Some(naga::Binding::BuiltIn(naga::BuiltIn::FrontFacing)) => {
+            if matches!(type_inner, naga::TypeInner::Scalar(naga::Scalar::BOOL)) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "slot `{slot_id}` fragment input `@builtin(front_facing)` must have type `bool`"
+                ))
+            }
+        }
+        Some(naga::Binding::Location {
+            location,
+            interpolation,
+            ..
+        }) => {
+            if matches!(interpolation, Some(naga::Interpolation::Flat)) {
+                return Err(format!(
+                    "slot `{slot_id}` fragment input `@location({location})` cannot use `@interpolate(flat)` on Rectangle Mesh2d float outputs"
+                ));
+            }
+            match *location {
+                0 => {
+                    if is_vec4_f32(module, ty) {
+                        Ok(())
+                    } else {
+                        Err(format!(
+                            "slot `{slot_id}` fragment input `@location(0)` (world_position) must have type `vec4<f32>`"
+                        ))
+                    }
+                }
+                1 => {
+                    if matches!(
+                        type_inner,
+                        naga::TypeInner::Vector {
+                            size: naga::VectorSize::Tri,
+                            scalar: naga::Scalar::F32,
+                        }
+                    ) {
+                        Ok(())
+                    } else {
+                        Err(format!(
+                            "slot `{slot_id}` fragment input `@location(1)` (world_normal) must have type `vec3<f32>`"
+                        ))
+                    }
+                }
+                2 => {
+                    if matches!(
+                        type_inner,
+                        naga::TypeInner::Vector {
+                            size: naga::VectorSize::Bi,
+                            scalar: naga::Scalar::F32,
+                        }
+                    ) {
+                        Ok(())
+                    } else {
+                        Err(format!(
+                            "slot `{slot_id}` fragment input `@location(2)` (uv) must have type `vec2<f32>`"
+                        ))
+                    }
+                }
+                other => Err(format!(
+                    "slot `{slot_id}` fragment input `@location({other})` exceeds Rectangle Mesh2d vertex outputs (0..={MAX_MESH2D_FRAGMENT_INPUT_LOCATION})"
+                )),
+            }
+        }
         Some(other) => Err(format!(
             "slot `{slot_id}` fragment input uses unsupported binding `{other:?}`"
         )),
         None => Err(format!(
-            "slot `{slot_id}` fragment input is missing a valid Mesh2d binding"
+            "slot `{slot_id}` fragment input is missing a valid Rectangle Mesh2d binding"
         )),
     }
 }
@@ -223,15 +288,15 @@ fn validate_naga_fragment_input(
     binding: Option<&naga::Binding>,
 ) -> Result<(), String> {
     if binding.is_some() {
-        return validate_naga_input_binding(slot_id, binding);
+        return validate_naga_input_binding(slot_id, module, ty, binding);
     }
     if let naga::TypeInner::Struct { members, .. } = &module.types[ty].inner {
         for member in members {
-            validate_naga_input_binding(slot_id, member.binding.as_ref())?;
+            validate_naga_input_binding(slot_id, module, member.ty, member.binding.as_ref())?;
         }
         return Ok(());
     }
-    validate_naga_input_binding(slot_id, None)
+    validate_naga_input_binding(slot_id, module, ty, None)
 }
 
 fn is_vec4_f32(module: &naga::Module, ty: naga::Handle<naga::Type>) -> bool {

@@ -729,3 +729,88 @@ fn audio_cue_table_preserves_volume_pct_pitch_and_looping_sfx_lifecycle() {
         "switching to ChipOnly must immediately stop active external music"
     );
 }
+
+#[test]
+fn bounded_music_streams_from_in_memory_bytes_without_short_sfx_decode_cap() {
+    use crate::audio::source::BoundedMusicSource;
+    use psiv_data::AudioSourceMode;
+    use psiv_data::mods::{init_mod_dir, load_paths};
+    use rodio::Source as _;
+    use serde_json::json;
+
+    // 1. Direct BoundedMusicSource streaming check (looped + non-looped) with
+    //    real PCM WAV bytes — never calls File::open or decode_audio_bytes.
+    let wav = wav_bytes(2, 44_100, &[1000, -1000, 2000, -2000]);
+    let mut looped = BoundedMusicSource::from_bytes(wav.clone(), Some("wav"), true).unwrap();
+    assert_eq!(looped.channels().get(), 2);
+    assert_eq!(looped.sample_rate().get(), 44_100);
+    // Reading more samples than one cycle proves internal looped streaming works.
+    let streamed: Vec<f32> = looped.by_ref().take(12).collect();
+    assert_eq!(streamed.len(), 12);
+    assert!(streamed.iter().all(|s| s.is_finite()));
+
+    let mut once = BoundedMusicSource::from_bytes(wav.clone(), Some("wav"), false).unwrap();
+    let finite: Vec<f32> = once.by_ref().collect();
+    assert_eq!(finite.len(), 4);
+
+    // Zero sample rate WAV header is rejected before rodio divides by zero.
+    let mut bad_rate = wav.clone();
+    bad_rate[24..28].copy_from_slice(&0u32.to_le_bytes());
+    assert!(BoundedMusicSource::from_bytes(bad_rate, Some("wav"), true).is_err());
+
+    // 2. End-to-end music cue routing spawns BoundedMusicAsset cleanly without File::open.
+    let root = Scratch::new("bounded-music-cue");
+    let mod_dir = root.0.join("bgm-mod");
+    init_mod_dir(
+        &mod_dir,
+        &json!({
+            "schema_version": 1,
+            "id": "bgm-mod",
+            "name": "BGM Mod",
+            "version": "1.0.0",
+            "kind": "overlay"
+        }),
+    )
+    .unwrap();
+    fs::create_dir_all(mod_dir.join("patches/audio_cues")).unwrap();
+    fs::create_dir_all(mod_dir.join("assets/audio/bgm")).unwrap();
+    fs::write(mod_dir.join("assets/audio/bgm/theme.wav"), &wav).unwrap();
+    fs::write(
+        mod_dir.join("patches/audio_cues/bgm.json"),
+        serde_json::to_vec(&json!({
+            "cues": {
+                "bgm.0x81": {
+                    "bus": "music",
+                    "asset_stem": "audio/bgm/theme",
+                    "looping": true
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let (overlay, _) = load_paths(&default_sandbox_pack(), &[mod_dir]).unwrap();
+    let mut app = sandbox(&root);
+    let world = app.world_mut();
+    world.resource_mut::<Output>().apply_settings(
+        AudioSettings {
+            source_mode: AudioSourceMode::ModThenChip,
+            ..AudioSettings::default()
+        },
+        true,
+    );
+    send(world, &overlay, 1, &[HostAudio::PlayMapMusic(0x81)]);
+    let music_entity = world
+        .resource::<Output>()
+        .external
+        .music
+        .entity
+        .expect("bounded music cue should spawn");
+    assert!(
+        world
+            .get::<AudioPlayer<BoundedMusicAsset>>(music_entity)
+            .is_some(),
+        "music cue from BoundedPackSource must spawn streaming BoundedMusicAsset"
+    );
+}

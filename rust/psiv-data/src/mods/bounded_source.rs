@@ -98,6 +98,58 @@ pub struct BoundedPackSource {
     label: String,
 }
 
+/// Wrapper around [`BoundedPackSource`] that captures the exact raw bytes read
+/// for `mod.json` (including any UTF-8 BOM) in a single bounded read so
+/// discovery and mount can compare exact manifest bytes without reopening.
+#[derive(Debug, Clone)]
+pub(crate) struct CapturingBoundedSource {
+    inner: BoundedPackSource,
+    manifest_bytes: Arc<std::sync::Mutex<Option<Vec<u8>>>>,
+}
+
+impl CapturingBoundedSource {
+    #[must_use]
+    pub(crate) fn new(root: impl Into<PathBuf>) -> Self {
+        Self {
+            inner: BoundedPackSource::new(root),
+            manifest_bytes: Arc::new(std::sync::Mutex::new(None)),
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn captured_manifest_bytes(&self) -> Option<Vec<u8>> {
+        self.manifest_bytes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl PackSource for CapturingBoundedSource {
+    fn label(&self) -> &str {
+        self.inner.label()
+    }
+
+    fn path(&self) -> Option<&Path> {
+        self.inner.path()
+    }
+
+    fn list(&self) -> Result<Vec<RelPath>, SourceError> {
+        self.inner.list()
+    }
+
+    fn read(&self, path: &RelPath) -> Result<Vec<u8>, SourceError> {
+        let bytes = self.inner.read(path)?;
+        if path.as_str() == super::MOD_MANIFEST_FILE {
+            *self
+                .manifest_bytes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(bytes.clone());
+        }
+        Ok(bytes)
+    }
+}
+
 impl BoundedPackSource {
     /// Creates a bounded source rooted at directory `root`.
     #[must_use]

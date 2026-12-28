@@ -10,6 +10,7 @@ mod expr_rules;
 mod guide;
 mod overlay;
 mod phase3_4;
+mod phase3_4_round2;
 mod retail;
 mod rules;
 mod saves;

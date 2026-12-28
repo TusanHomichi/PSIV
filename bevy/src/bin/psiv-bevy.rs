@@ -120,12 +120,33 @@ fn has_launcher_only_flags(cli: &Cli) -> bool {
 }
 
 fn main() -> ExitCode {
-    let raw_args: Vec<String> = std::env::args().collect();
-    let mods_pos = raw_args.iter().skip(1).position(|a| a == "mods");
-    let mods_want_json = mods_pos.is_some() && raw_args.iter().any(|a| a == "--json");
-    let mods_sub = mods_pos.and_then(|pos| raw_args.get(pos + 2).map(String::as_str));
+    let raw_os_args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let mods_pos = raw_os_args
+        .iter()
+        .skip(1)
+        .position(|a| a == std::ffi::OsStr::new("mods"));
+    let mods_want_json = mods_pos.is_some()
+        && raw_os_args
+            .iter()
+            .any(|a| a == std::ffi::OsStr::new("--json"));
+    let mods_sub = mods_pos.and_then(|pos| raw_os_args.get(pos + 2).and_then(|s| s.to_str()));
 
-    let cli = match Cli::try_parse_from(&raw_args) {
+    if mods_pos.is_some()
+        && let Some(bad) = raw_os_args.iter().find(|a| a.to_str().is_none())
+    {
+        let msg = format!(
+            "non-UTF-8 command-line argument: `{}`",
+            bad.to_string_lossy()
+        );
+        if mods_want_json {
+            let _ = emit_mods_cli_json_error(mods_sub, &msg);
+        } else {
+            eprintln!("error: {msg}");
+        }
+        return ExitCode::from(2);
+    }
+
+    let cli = match Cli::try_parse_from(&raw_os_args) {
         Ok(cli) => cli,
         Err(err) => {
             if mods_want_json

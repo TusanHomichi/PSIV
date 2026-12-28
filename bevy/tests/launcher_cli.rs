@@ -396,5 +396,29 @@ fn mods_subcommand_enforces_strict_args_json_errors_and_tc_scaffold_roundtrip() 
     let val_json: Value = serde_json::from_slice(&val.stdout).expect("valid TC validate JSON");
     assert_eq!(val_json["ok"], true);
 
+    // 4. Non-UTF-8 OS args to `psiv-bevy mods validate --json` never panic (exit 2 + JSON).
+    #[cfg(unix)]
+    {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt as _;
+
+        let bad_utf8 = OsString::from_vec(vec![0xFF, 0xFE]);
+        let out = Command::new(bin())
+            .arg("mods")
+            .arg("validate")
+            .arg("--json")
+            .arg(&bad_utf8)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "non-UTF-8 arg must exit 2, never panic (101)"
+        );
+        let parsed: Value =
+            serde_json::from_slice(&out.stdout).expect("non-UTF-8 error JSON on stdout");
+        assert_eq!(parsed["ok"], false);
+    }
+
     fs::remove_dir_all(&root).unwrap();
 }

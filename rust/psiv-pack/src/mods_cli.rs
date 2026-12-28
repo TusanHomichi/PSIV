@@ -33,6 +33,14 @@ usage:
   psiv-pack mod schema <out-dir> [--check]";
 
 pub fn run_mod(args: &[String]) -> Result<ExitCode, PackError> {
+    let want_json = args.iter().any(|a| a == "--json");
+    let emit_json_usage = |msg: String| -> Result<ExitCode, PackError> {
+        let payload = serde_json::json!({ "ok": false, "error": msg });
+        let text = serde_json::to_string_pretty(&payload)
+            .map_err(|e| PackError(format!("serialize JSON error: {e}")))?;
+        println!("{text}");
+        Ok(ExitCode::from(2))
+    };
     let Some((sub, rest)) = args.split_first() else {
         return Err(PackError(MOD_USAGE.into()));
     };
@@ -47,6 +55,14 @@ pub fn run_mod(args: &[String]) -> Result<ExitCode, PackError> {
         "map-export" => run_map_export(rest).map(|()| ExitCode::SUCCESS),
         "map-import" => run_map_import(rest).map(|()| ExitCode::SUCCESS),
         "schema" => run_schema(rest).map(|()| ExitCode::SUCCESS),
+        other if want_json => {
+            let msg = if other == "--json" {
+                "missing `psiv-pack mod` subcommand".to_owned()
+            } else {
+                format!("unknown `psiv-pack mod` subcommand `{other}`")
+            };
+            emit_json_usage(msg)
+        }
         _ => Err(PackError(MOD_USAGE.into())),
     }
 }

@@ -668,7 +668,6 @@ fn scaffold_total_conversion(
     if let Err(err) = fs::write(target_dir.join(MOD_MANIFEST_FILE), text.as_bytes()) {
         return fail(err.to_string());
     }
-    let mut files = vec![MOD_MANIFEST_FILE.to_owned(), "manifest.json".to_owned()];
     if let Some(rel) = schemas_rel_path {
         let vscode_dir = target_dir.join(".vscode");
         if let Err(err) = fs::create_dir_all(&vscode_dir) {
@@ -678,8 +677,12 @@ fn scaffold_total_conversion(
         if let Err(err) = fs::write(vscode_dir.join("settings.json"), settings.as_bytes()) {
             return fail(err.to_string());
         }
-        files.push(".vscode/settings.json".to_owned());
     }
+    let mut files = Vec::new();
+    if let Err(err) = collect_relative_files(target_dir, target_dir, &mut files) {
+        return fail(err.to_string());
+    }
+    files.sort();
     PsivScaffoldReport {
         ok: true,
         path: target_dir.display().to_string(),
@@ -687,6 +690,27 @@ fn scaffold_total_conversion(
         files,
         error: None,
     }
+}
+
+fn collect_relative_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path)?;
+        if meta.is_dir() {
+            collect_relative_files(root, &path, out)?;
+        } else if meta.is_file() {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            out.push(rel);
+        }
+    }
+    Ok(())
 }
 
 fn push_unique(list: &mut Vec<String>, item: String) {
