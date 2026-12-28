@@ -16,7 +16,7 @@ use kit_audio::{
 };
 use kit_bevy_shell::audio::{ExternalMusicAsset, PcmAudioAsset, SingleUseStreamAsset};
 use psiv_shell::sfx::{UI_CHIME_SAMPLE_RATE, UiChime, render_chime_pcm_f32};
-use psiv_sound::playback::{Channel, ChipOutput, ExternalAudio};
+use psiv_sound::playback::{Channel, ChipOutput, ExternalAudio, ExternalCueRequest};
 use psiv_sound::{AudioMix, SAMPLE_RATE, SoundMachine, StereoFrame};
 
 /// Bounded capacity for retired `Box<SoundMachine>` instances returned to the
@@ -186,10 +186,18 @@ impl ChipOutput for Chip {
 }
 
 /// Each music player owns a single pre-opened [`ExternalMusicAsset`]; effects
-/// share decoded PCM samples through [`PcmAudioAsset`] with independent cursors.
-pub(super) enum Clip {
+/// (and non-looping music cues) share decoded PCM samples through
+/// [`PcmAudioAsset`] with independent cursors and per-cue playback parameters.
+pub(super) struct Clip {
+    pub(super) kind: ClipKind,
+    pub(super) volume_pct: u16,
+    pub(super) speed: f32,
+    pub(super) looping: bool,
+}
+
+pub(super) enum ClipKind {
     Music(ExternalMusicAsset),
-    Effect(PcmAudioAsset),
+    Pcm(PcmAudioAsset),
 }
 
 const MAX_EFFECT_CACHE: usize = 64;
@@ -287,20 +295,35 @@ impl External {
         }
     }
 
-    fn open(&mut self, channel: Channel, path: &Path) -> Result<Clip, kit_audio::AudioError> {
-        match channel {
-            Channel::Music => Ok(Clip::Music(ExternalMusicAsset::from_open(
+    fn open_cue(
+        &mut self,
+        channel: Channel,
+        path: &Path,
+        volume_pct: u16,
+        speed: f32,
+        looping: bool,
+    ) -> Result<Clip, kit_audio::AudioError> {
+        let kind = match channel {
+            Channel::Music if looping => ClipKind::Music(ExternalMusicAsset::from_open(
                 ExternalMusicSource::open(path)?,
-            ))),
-            Channel::Effect => {
-                if let Some(pcm) = self.cache.get(path) {
-                    return Ok(Clip::Effect(PcmAudioAsset::one_shot(pcm)));
-                }
-                let pcm = Arc::new(kit_audio::decode_audio_file(path)?);
-                self.cache.insert(path.to_owned(), Arc::clone(&pcm));
-                Ok(Clip::Effect(PcmAudioAsset::one_shot(pcm)))
+            )),
+            Channel::Music | Channel::Effect => {
+                let pcm = if let Some(pcm) = self.cache.get(path) {
+                    pcm
+                } else {
+                    let decoded = Arc::new(kit_audio::decode_audio_file(path)?);
+                    self.cache.insert(path.to_owned(), Arc::clone(&decoded));
+                    decoded
+                };
+                ClipKind::Pcm(PcmAudioAsset::one_shot(pcm))
             }
-        }
+        };
+        Ok(Clip {
+            kind,
+            volume_pct: volume_pct.min(200),
+            speed,
+            looping,
+        })
     }
 }
 
@@ -308,9 +331,22 @@ impl ExternalAudio for External {
     type Stream = Clip;
 
     fn load(&mut self, channel: Channel, path: &Path) -> Option<Clip> {
-        self.open(channel, path)
+        let looping = channel == Channel::Music;
+        self.open_cue(channel, path, 100, 1.0, looping)
             .inspect_err(|err| eprintln!("audio override {}: {err}", path.display()))
             .ok()
+    }
+
+    fn load_cue(&mut self, channel: Channel, cue: &ExternalCueRequest) -> Option<Clip> {
+        self.open_cue(
+            channel,
+            &cue.path,
+            cue.volume_pct,
+            cue.playback_speed(),
+            cue.looping,
+        )
+        .inspect_err(|err| eprintln!("audio override {}: {err}", cue.path.display()))
+        .ok()
     }
 
     fn start(&mut self, channel: Channel, clip: Clip) {

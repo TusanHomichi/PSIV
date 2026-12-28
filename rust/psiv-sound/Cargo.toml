@@ -11,6 +11,7 @@ license.workspace = true
 path = "src/lib.rs"
 
 [dependencies]
+kit-ui.workspace = true
 opn2.workspace = true
 psiv-data.workspace = true
 sn76489.workspace = true

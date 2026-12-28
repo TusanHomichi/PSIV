@@ -20,6 +20,7 @@
 //!   `Ctrl+Q`, `Alt+F4`, or finite `--max-frames`/`--max-steps` bounds emit
 //!   `AppExit::Success` and verify pack/save isolation on exit.
 
+pub mod mod_presentation;
 mod mod_reload;
 #[cfg(test)]
 mod mod_tests;

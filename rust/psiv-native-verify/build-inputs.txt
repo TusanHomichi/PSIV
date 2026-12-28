@@ -219,6 +219,7 @@ rust/psiv-data/src/map/settings.rs
 rust/psiv-data/src/map/treasure.rs
 rust/psiv-data/src/map/updates.rs
 rust/psiv-data/src/map/warp.rs
+rust/psiv-data/src/mods/bounded_source.rs
 rust/psiv-data/src/mods/catalog.rs
 rust/psiv-data/src/mods/derived.rs
 rust/psiv-data/src/mods/diff.rs
@@ -228,8 +229,10 @@ rust/psiv-data/src/mods/mod_state.rs
 rust/psiv-data/src/mods/overlay.rs
 rust/psiv-data/src/mods/overlay_validate.rs
 rust/psiv-data/src/mods/patching.rs
+rust/psiv-data/src/mods/presentation.rs
 rust/psiv-data/src/mods/rules/compile.rs
 rust/psiv-data/src/mods/rules/mod.rs
+rust/psiv-data/src/mods/rules/wasm_compile.rs
 rust/psiv-data/src/mods/saves.rs
 rust/psiv-data/src/mods/scenes.rs
 rust/psiv-data/src/mods/schema_gen.rs
@@ -544,6 +547,7 @@ rust/psiv-pack/src/maps/pictures.rs
 rust/psiv-pack/src/maps/records.rs
 rust/psiv-pack/src/maps/records/output.rs
 rust/psiv-pack/src/maps/updates.rs
+rust/psiv-pack/src/mods_report.rs
 rust/psiv-pack/src/npc_commands.rs
 rust/psiv-pack/src/png.rs
 rust/psiv-pack/src/presentation/credits.rs
@@ -629,6 +633,7 @@ rust/psiv-runtime/src/mod_runtime/commands.rs
 rust/psiv-runtime/src/mod_runtime/hooks.rs
 rust/psiv-runtime/src/mod_runtime/mod.rs
 rust/psiv-runtime/src/mod_runtime/scripts.rs
+rust/psiv-runtime/src/mod_runtime/wasm.rs
 rust/psiv-runtime/src/new_game.rs
 rust/psiv-runtime/src/pad.rs
 rust/psiv-runtime/src/progression.rs

@@ -1,12 +1,14 @@
 //! Mount-time compilation, per-slot provenance, semantic conflict
 //! classification, and atomic ownership validation for `rules/*.json`.
 
+use super::wasm_compile::compile_wasm_providers;
 use super::{
     CAP_SIM_BATTLE, CAP_SIM_SCRIPT, CompiledHook, CompiledProvider, CompiledRules, CompiledScript,
     DeclarativeCommand, DeclarativeHook, DeclarativeProvider, DeclarativeScript,
     DeclarativeScriptStep, HOOK_BATTLE_DAMAGE, HookPhaseWire, KNOWN_HOOKS, KNOWN_PROVIDERS,
-    RuleEntryWire, RulesDocument, hook_signature, provider_signature, psiv_formula_catalog,
-    psiv_rule_table_signatures, register_hook_signature, script_eval_var_signature,
+    RuleEntryWire, RulesDocument, WasmProviderSpec, hook_signature, provider_signature,
+    psiv_formula_catalog, psiv_rule_table_signatures, register_hook_signature,
+    script_eval_var_signature,
 };
 use crate::mods::ModError;
 use kit_diag::SourceMap;
@@ -145,6 +147,7 @@ pub(in crate::mods) fn compile_mounted_rules(
     let mut formula_entries: Vec<(String, String, usize, String)> = Vec::new();
     let mut table_entries: Vec<(String, Vec<RuleEntryWire>, usize, String)> = Vec::new();
     let mut script_entries: Vec<(String, DeclarativeScript, usize, String)> = Vec::new();
+    let mut wasm_entries: Vec<(String, WasmProviderSpec, usize, String)> = Vec::new();
     let mut raw_hooks: Vec<(String, DeclarativeHook, usize, String)> = Vec::new();
     let mut raw_providers: Vec<(String, DeclarativeProvider, usize, String)> = Vec::new();
 
@@ -154,6 +157,7 @@ pub(in crate::mods) fn compile_mounted_rules(
         Formula(usize),
         RuleTable(usize),
         Script(usize),
+        WasmProvider(usize),
         HookDef,
         ProviderDef,
     }
@@ -205,6 +209,40 @@ pub(in crate::mods) fn compile_mounted_rules(
             ));
             claim_refs.push(ClaimRef::Script(idx));
             script_entries.push((id, script, layer, doc.clone()));
+        }
+
+        for (slot, spec) in parsed.wasm_providers {
+            let layer = atomic_row_layer(
+                content,
+                doc,
+                "wasm_providers",
+                &slot,
+                &["module", "export", "call_fuel"],
+            )?;
+            let pack = &layer_packs[layer];
+            if layer == 0
+                && content
+                    .packs
+                    .first()
+                    .is_some_and(|root| root.kind == PackKind::Base)
+            {
+                return Err(ModError::new(
+                    pack.as_str(),
+                    doc,
+                    format!("base root packs cannot declare executable WASM provider `{slot}`"),
+                ));
+            }
+            let canonical = serde_json::to_vec(&spec)
+                .map_err(|err| ModError::new(pack.as_str(), doc, err.to_string()))?;
+            let idx = wasm_entries.len();
+            claims.push(SemanticClaim::from_bytes(
+                format!("wasm_provider:{slot}"),
+                layer,
+                format!("{doc}#wasm_providers/{slot}"),
+                &canonical,
+            ));
+            claim_refs.push(ClaimRef::WasmProvider(idx));
+            wasm_entries.push((slot, spec, layer, doc.clone()));
         }
 
         for (id, hook) in parsed.hooks {
@@ -268,6 +306,7 @@ pub(in crate::mods) fn compile_mounted_rules(
     let mut winning_tables = BTreeMap::new();
     let mut rule_table_sources = BTreeMap::new();
     let mut winning_scripts = BTreeMap::new();
+    let mut winning_wasm = BTreeMap::new();
 
     let require_cap = |layer: usize, doc: &str, cap: &str, what: &str| -> Result<(), ModError> {
         let has_cap = layer_caps.get(layer).is_some_and(|caps| caps.contains(cap));
@@ -320,6 +359,10 @@ pub(in crate::mods) fn compile_mounted_rules(
                     )?;
                 }
                 winning_scripts.insert(id.clone(), (script.clone(), *layer, doc.clone()));
+            }
+            ClaimRef::WasmProvider(idx) => {
+                let (slot, spec, layer, doc) = &wasm_entries[idx];
+                winning_wasm.insert(slot.clone(), (spec.clone(), *layer, doc.clone()));
             }
             ClaimRef::HookDef | ClaimRef::ProviderDef => {}
         }
@@ -392,6 +435,14 @@ pub(in crate::mods) fn compile_mounted_rules(
         &table_limits,
         &hosts,
     )?;
+    let wasm_providers = compile_wasm_providers(
+        content,
+        &layer_packs,
+        &layer_caps,
+        &layer_order_edges,
+        winning_wasm,
+        &providers,
+    )?;
     let scripts = compile_scripts(&layer_packs, winning_scripts, &compile_limits, &hosts)?;
 
     Ok(CompiledRules {
@@ -404,6 +455,7 @@ pub(in crate::mods) fn compile_mounted_rules(
         rule_table_sources,
         hooks,
         providers,
+        wasm_providers,
         scripts,
     })
 }

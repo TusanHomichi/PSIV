@@ -14,8 +14,10 @@
 //!
 //! Nothing is ever written: neither the root nor any pack directory.
 
+use super::bounded_source::BoundedPackSource;
 use super::derived::{manifest_with_added_maps, reconcile_counts};
 use super::ext::PsivExt;
+use super::presentation::{CompiledPresentation, compile_mounted_presentation};
 use super::rules::{CompiledRules, compile_mounted_rules, host_capabilities_set};
 use super::saves::PRESENTATION;
 use super::scenes::ModScenes;
@@ -118,6 +120,7 @@ pub struct PackOverlay {
     pub(super) added_maps: BTreeMap<String, String>,
     pub(super) scenes: ModScenes,
     compiled_rules: CompiledRules,
+    compiled_presentation: CompiledPresentation,
     pub(super) touched: Touched,
     save_plan: SavePlan,
 }
@@ -134,6 +137,7 @@ impl PartialEq for PackOverlay {
             && self.added_maps == other.added_maps
             && self.scenes == other.scenes
             && self.compiled_rules == other.compiled_rules
+            && self.compiled_presentation == other.compiled_presentation
             && self.touched == other.touched
             && self.save_plan == other.save_plan
     }
@@ -158,6 +162,7 @@ impl PackOverlay {
             added_maps: BTreeMap::new(),
             scenes: ModScenes::default(),
             compiled_rules: CompiledRules::default(),
+            compiled_presentation: CompiledPresentation::default(),
             touched: Touched::default(),
             save_plan: SavePlan {
                 scope: SaveScope::Vanilla,
@@ -194,10 +199,12 @@ impl PackOverlay {
             return Err(ModError::new("mods", "mod.json", "no root pack to load"));
         };
         let overlays: Vec<ActivePack> = iter.collect();
-        let root_has_rules_dir = fs::symlink_metadata(root.dir.join("rules")).is_ok();
+        let root_has_extra = ["rules", "themes", "audio_cues", "shaders"]
+            .iter()
+            .any(|dir| fs::symlink_metadata(root.dir.join(dir)).is_ok());
         if overlays.is_empty()
             && matches!(root.kind, PackKind::Base | PackKind::Sandbox)
-            && !root_has_rules_dir
+            && !root_has_extra
         {
             let overlay = Self::root_only_pack(root);
             let validated = overlay.validate()?;
@@ -209,17 +216,33 @@ impl PackOverlay {
             provenance: Provenance::On,
             ..LoadOptions::default()
         };
-        let mut content = catalog
-            .load_plan(content_spec(), plan, &options)
-            .map_err(|report| {
-                ModError::from_report(&report, root.id.as_str(), catalog.sources())
-            })?;
+        // Re-open every active pack through `BoundedPackSource` so mount,
+        // `AssetConflict`, WASM/shader reads, and `stack_fingerprint()` all
+        // enforce single-FD regular-file symlink confinement and byte caps.
+        let mut bounded_sources = SourceMap::new();
+        let mut bounded_packs = Vec::with_capacity(overlays.len() + 1);
+        for pack in std::iter::once(&root).chain(&overlays) {
+            let opened = kit_pack::open_pack::<PsivExt>(
+                Arc::new(BoundedPackSource::new(&pack.dir)),
+                &mut bounded_sources,
+            )
+            .map_err(|err| ModError::from_kit(&err, pack.id.as_str(), &bounded_sources))?;
+            bounded_packs.push(opened);
+        }
+        let bounded_refs: Vec<&kit_pack::OpenPack<PsivExt>> = bounded_packs.iter().collect();
+        let mut content = kit_pack::load(
+            content_spec(),
+            &bounded_refs,
+            &options,
+            &mut bounded_sources,
+        )
+        .map_err(|report| ModError::from_report(&report, root.id.as_str(), &bounded_sources))?;
         let mut overlay = Self::compose_content(
             root,
             overlays,
             layer_caps,
             &mut content,
-            catalog.sources_mut(),
+            &mut bounded_sources,
         )?;
         overlay.content = Some(Arc::new(content));
         let validated = overlay.validate()?;
@@ -231,7 +254,7 @@ impl PackOverlay {
                 .content
                 .as_deref()
                 .expect("pending scenes only come from mounted content");
-            overlay.scenes.resolve(mounted, catalog.sources())?;
+            overlay.scenes.resolve(mounted, &bounded_sources)?;
             overlay.validate_mod_scenes(&validated.game_data, validated.battle_files.as_ref())?;
         }
         Ok((overlay, validated))
@@ -265,6 +288,7 @@ impl PackOverlay {
         overlay.take_files(content);
         overlay.render(content, sources)?;
         overlay.compiled_rules = compile_mounted_rules(content, sources, layer_caps)?;
+        overlay.compiled_presentation = compile_mounted_presentation(content, sources)?;
         overlay.touched = touched(content, &overlay)?;
         let layers: Vec<(String, PathBuf, PackKind)> = overlay
             .all_packs()
@@ -462,11 +486,34 @@ impl PackOverlay {
     }
 
     /// Compiled declarative mod rules (`rules/*.json`): `kit-expr` formula &
-    /// rule-table overrides, hooks, subsystem providers, and cooperative
-    /// scripts.
+    /// rule-table overrides, hooks, subsystem providers, WASM providers, and
+    /// cooperative scripts.
     #[must_use]
     pub fn compiled_rules(&self) -> &CompiledRules {
         &self.compiled_rules
+    }
+
+    /// Compiled presentation-only overrides (`themes/*.json`,
+    /// `audio_cues/*.json`, and `shaders/*.wgsl`).
+    #[must_use]
+    pub fn compiled_presentation(&self) -> &CompiledPresentation {
+        &self.compiled_presentation
+    }
+
+    /// Resolves a logical audio cue id against `audio_cues/*.json` and the
+    /// mounted pack stack using layer-first `.ogg`/`.wav` precedence and
+    /// `fallback_stem`.
+    #[must_use]
+    pub fn resolve_audio_cue(&self, cue_id: &str) -> Option<(kit_ui::ResolvedAudioCue, PathBuf)> {
+        let content = self.content.as_deref()?;
+        let resolved =
+            self.compiled_presentation
+                .audio_cues
+                .resolve(cue_id, content, &["ogg", "wav"])?;
+        let disk_path = self
+            .layer_dir(resolved.layer)?
+            .join(resolved.pack_file.as_str());
+        Some((resolved, disk_path))
     }
 
     /// Underlying mounted `kit-pack` [`Content`], when this overlay was

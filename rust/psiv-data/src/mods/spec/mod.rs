@@ -18,7 +18,7 @@ use kit_pack::ty::{DocSpec, Extras, Layout, PackSpec, Ty};
 use schemars::JsonSchema;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
-pub(crate) use tables::{MAPS, RULES, SPRITES};
+pub(crate) use tables::{AUDIO_CUES, MAPS, RULES, SPRITES, THEMES};
 
 /// Pack directory holding mod-authored scene programs (an overlay's extra
 /// directory, read by [`crate::mods::scenes`]).
@@ -150,11 +150,21 @@ const OPTIONAL: &[&str] = &[
 /// The document families: `(spec name, directory, member type)`. Each
 /// `*.json` file under the directory is its own document, named by its
 /// pack path.
-pub(crate) fn families() -> [(&'static str, &'static str, Derive); 3] {
+pub(crate) fn families() -> [(&'static str, &'static str, Derive); 5] {
     [
         (MAPS, "maps", of::<crate::map::MapRecord>()),
         (SPRITES, "sprites", of::<crate::sprites::SheetFile>()),
         (RULES, "rules", of::<crate::mods::rules::RulesDocument>()),
+        (
+            THEMES,
+            "themes",
+            of::<crate::mods::presentation::ThemeDocWire>(),
+        ),
+        (
+            AUDIO_CUES,
+            "audio_cues",
+            of::<crate::mods::presentation::AudioCuesDocWire>(),
+        ),
     ]
 }
 
@@ -238,6 +248,12 @@ fn build_content_spec() -> Result<ContentSpec, String> {
         .optional(SPRITES)
         .open_family(RULES)
         .optional(RULES)
+        .open_family(THEMES)
+        .optional(THEMES)
+        .presentation_only(THEMES)
+        .open_family(AUDIO_CUES)
+        .optional(AUDIO_CUES)
+        .presentation_only(AUDIO_CUES)
         .extra_dir(SCENES_DIR)
         .build()
         .map_err(|e| e.to_string())

@@ -4,6 +4,7 @@
 //! `ModErrorScreen` recovery, and live single-window transitions into gameplay.
 
 mod hot_reload;
+pub mod mods_cli;
 mod self_check;
 #[cfg(test)]
 mod slice9_tests;

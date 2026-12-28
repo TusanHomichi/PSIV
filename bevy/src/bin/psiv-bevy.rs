@@ -6,12 +6,19 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use kit_bevy_host::AdapterPolicy;
+use psiv_bevy_preview::launcher::mods_cli::{ModsCliArgs, run_mods_cli};
 use psiv_bevy_preview::launcher::{
     LauncherConfig, LauncherEnv, LauncherMode, run_launcher, run_self_check_cli,
 };
 use psiv_bevy_preview::windowed::WindowedExitReason;
+
+#[derive(Subcommand)]
+enum LauncherCommand {
+    /// Inspect, validate, or scaffold PSIV mods (with Naga WGSL validation).
+    Mods(ModsCliArgs),
+}
 
 #[derive(Parser)]
 #[command(
@@ -19,6 +26,9 @@ use psiv_bevy_preview::windowed::WindowedExitReason;
     about = "PSIV Bevy desktop runtime and first-run ROM setup launcher"
 )]
 struct Cli {
+    #[command(subcommand)]
+    command: Option<LauncherCommand>,
+
     /// Optional US Genesis ROM file to build immediately if no pack is present.
     #[arg(value_name = "ROM")]
     rom: Option<PathBuf>,
@@ -83,6 +93,9 @@ struct Cli {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Some(LauncherCommand::Mods(mods_args)) = cli.command {
+        return run_mods_cli(mods_args);
+    }
     let adapter = if cli.software_vulkan {
         AdapterPolicy::SoftwareVulkan
     } else {

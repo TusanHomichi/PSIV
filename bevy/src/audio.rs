@@ -19,7 +19,7 @@ use psiv_shell::sfx::{UiChime, chime_gain_pct};
 use psiv_sound::playback::{Channel, CueRouter, OutputLevels};
 use psiv_sound::{SoundBank, SoundMachine};
 
-use self::source::{Change, Chip, Clip, External, UiChimeBank};
+use self::source::{Change, Chip, ClipKind, External, UiChimeBank};
 use crate::session_host::{HostUpdateSet, PsivSessionResource, step_session_system};
 
 #[derive(Resource)]
@@ -165,7 +165,11 @@ pub(crate) fn build_sound_bank(files: &SoundFiles) -> Result<SoundBank, String> 
 #[derive(Component, Clone, Copy)]
 enum Voice {
     Chip,
-    File(Channel),
+    File {
+        channel: Channel,
+        volume_pct: u16,
+        speed: f32,
+    },
     Ui(UiChime),
 }
 
@@ -383,23 +387,32 @@ fn update_players(
             commands.entity(previous).despawn();
         }
         if let Change::Start(clip) = change {
-            // Music already loops in its decoder. Replacing the previous
-            // entity also bounds the player count if no device is available.
-            let entity = match clip {
-                Clip::Music(asset) => commands
-                    .spawn((
-                        Voice::File(channel),
-                        AudioPlayer(music_assets.add(asset)),
-                        PlaybackSettings::ONCE,
-                    ))
-                    .id(),
-                Clip::Effect(asset) => commands
-                    .spawn((
-                        Voice::File(channel),
-                        AudioPlayer(pcm_assets.add(asset)),
-                        PlaybackSettings::ONCE,
-                    ))
-                    .id(),
+            let voice = Voice::File {
+                channel,
+                volume_pct: clip.volume_pct,
+                speed: clip.speed,
+            };
+            let entity = match clip.kind {
+                ClipKind::Music(asset) => {
+                    // ExternalMusicAsset loops internally; keep ONCE so Bevy
+                    // does not double-restart it, while applying pitch speed.
+                    let settings = PlaybackSettings::ONCE.with_speed(clip.speed);
+                    commands
+                        .spawn((voice, AudioPlayer(music_assets.add(asset)), settings))
+                        .id()
+                }
+                ClipKind::Pcm(asset) => {
+                    // Bounded single-slot looping SFX: `player.entity` replaces
+                    // and despawns any prior voice on stop/replace/reload.
+                    let settings = if clip.looping {
+                        PlaybackSettings::LOOP.with_speed(clip.speed)
+                    } else {
+                        PlaybackSettings::ONCE.with_speed(clip.speed)
+                    };
+                    commands
+                        .spawn((voice, AudioPlayer(pcm_assets.add(asset)), settings))
+                        .id()
+                }
             };
             player.entity = Some(entity);
         }
@@ -436,23 +449,52 @@ fn sync_controls(
     mut players: Query<(&Voice, &mut PlaybackSettings, Option<&mut AudioSink>)>,
 ) {
     for (&voice, mut settings, sink) in &mut players {
-        let gain = match voice {
+        let (linear_gain, speed) = match voice {
             // The chip applies its own master, FM and PSG mix.
-            Voice::Chip => 100,
-            Voice::File(_) | Voice::Ui(_) if output.levels.chip.muted => 0,
-            Voice::File(Channel::Music) => output.levels.music_pct,
-            Voice::File(Channel::Effect) => output.levels.effect_pct,
-            Voice::Ui(chime) => chime_gain_pct(chime, &output.settings).unwrap_or(0),
+            Voice::Chip => (1.0_f32, 1.0_f32),
+            Voice::File { speed, .. } if output.levels.chip.muted => (0.0_f32, speed),
+            Voice::Ui(_) if output.levels.chip.muted => (0.0_f32, 1.0_f32),
+            Voice::File {
+                channel: Channel::Music,
+                volume_pct,
+                speed,
+            } => (
+                (f32::from(output.levels.music_pct) / 100.0)
+                    * (f32::from(volume_pct.min(200)) / 100.0),
+                speed,
+            ),
+            Voice::File {
+                channel: Channel::Effect,
+                volume_pct,
+                speed,
+            } => (
+                (f32::from(output.levels.effect_pct) / 100.0)
+                    * (f32::from(volume_pct.min(200)) / 100.0),
+                speed,
+            ),
+            Voice::Ui(chime) => (
+                f32::from(chime_gain_pct(chime, &output.settings).unwrap_or(0)) / 100.0,
+                1.0_f32,
+            ),
         };
-        let volume = Volume::Linear(f32::from(gain) / 100.0);
-        let paused = output.paused && !matches!(voice, Voice::File(Channel::Effect) | Voice::Ui(_));
+        let volume = Volume::Linear(linear_gain);
+        let paused = output.paused
+            && !matches!(
+                voice,
+                Voice::File {
+                    channel: Channel::Effect,
+                    ..
+                } | Voice::Ui(_)
+            );
         // PlaybackSettings applies only when Bevy constructs the sink. Keep
         // existing players and players awaiting their first device in sync.
-        if settings.volume != volume || settings.paused != paused {
+        if settings.volume != volume || settings.paused != paused || settings.speed != speed {
             settings.volume = volume;
             settings.paused = paused;
+            settings.speed = speed;
             if let Some(mut sink) = sink {
                 sink.set_volume(volume);
+                sink.set_speed(speed);
                 if paused {
                     sink.pause();
                 } else {

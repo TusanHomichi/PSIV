@@ -14,17 +14,55 @@ use psiv_data::mods::{
 
 use super::commands::push_diagnostic;
 use super::hooks::HookPayload;
+use super::wasm::{ProviderEvalOutcome, invoke_wasm_provider};
 use super::{PsivModRuntime, PsivProvider};
+use psiv_core::ModState;
 
 /// Short-lived adapter implementing [`BattleFormulaHooks`] over a mutable
 /// borrow of [`PsivModRuntime`].
 pub struct PsivBattleAdapter<'a> {
     runtime: &'a mut PsivModRuntime,
+    mod_state: Option<ModState>,
 }
 
 impl<'a> PsivBattleAdapter<'a> {
-    pub(super) fn new(runtime: &'a mut PsivModRuntime) -> Self {
-        Self { runtime }
+    pub(super) fn new(runtime: &'a mut PsivModRuntime, mod_state: Option<ModState>) -> Self {
+        Self { runtime, mod_state }
+    }
+
+    fn eval_wasm_provider(
+        &mut self,
+        slot_name: &str,
+        args: (i32, i32, i32, i32),
+        context_fields: &[i32],
+    ) -> ProviderEvalOutcome {
+        let Ok(slot) = ProviderSlotId::new(slot_name) else {
+            return ProviderEvalOutcome::Absent;
+        };
+        let Some(reg) = self.runtime.providers.get(&slot) else {
+            return ProviderEvalOutcome::Absent;
+        };
+        let PsivProvider::Wasm(provider) = &reg.provider else {
+            return ProviderEvalOutcome::Absent;
+        };
+        let provider = provider.clone();
+        let granted = self
+            .runtime
+            .layer_caps
+            .get(provider.layer)
+            .cloned()
+            .unwrap_or_default();
+        let empty = ModState::default();
+        let state_ref = self.mod_state.as_ref().unwrap_or(&empty);
+        invoke_wasm_provider(
+            &provider,
+            &granted,
+            args,
+            context_fields,
+            state_ref,
+            &mut self.runtime.poisoned_wasm_providers,
+            &mut self.runtime.diagnostics,
+        )
     }
 
     fn eval_int_formula(&mut self, slot: &str, args: &[Val]) -> Option<i64> {
@@ -193,9 +231,10 @@ impl BattleFormulaHooks for PsivBattleAdapter<'_> {
             Val::Int(i64::from(default_damage)),
         ];
 
-        // If a winning `Replace` handler faulted, fall back directly to
-        // untouched retail damage rather than falling through to another mod's
-        // provider or formula.
+        // If a winning `Replace` handler or WASM provider faulted, fall back
+        // directly to untouched retail damage rather than falling through to
+        // another mod's formula or rule table.
+        let mut provider_faulted = false;
         let mut damage: i64 = if pre.replace_faulted {
             i64::from(default_damage)
         } else if pre.replaced {
@@ -218,6 +257,30 @@ impl BattleFormulaHooks for PsivBattleAdapter<'_> {
                 PsivProvider::Declarative(_) => self
                     .eval_declarative_provider(PROVIDER_BATTLE_DAMAGE, &base_args)
                     .unwrap_or(i64::from(default_damage)),
+                PsivProvider::Wasm(_) => {
+                    let wasm_args = (
+                        i32::from(attack),
+                        i32::from(defence),
+                        i32::from(element_factor),
+                        i32::from(default_damage),
+                    );
+                    let fields = [
+                        i32::from(attack),
+                        i32::from(defence),
+                        i32::from(element_factor),
+                        i32::from(bonus),
+                        i32::from(roll_sum),
+                        i32::from(default_damage),
+                    ];
+                    match self.eval_wasm_provider(PROVIDER_BATTLE_DAMAGE, wasm_args, &fields) {
+                        ProviderEvalOutcome::Value(val) => val,
+                        ProviderEvalOutcome::Faulted => {
+                            provider_faulted = true;
+                            i64::from(default_damage)
+                        }
+                        ProviderEvalOutcome::Absent => i64::from(default_damage),
+                    }
+                }
                 _ => i64::from(default_damage),
             }
         } else if let Some(val) = pre.override_value {
@@ -228,7 +291,7 @@ impl BattleFormulaHooks for PsivBattleAdapter<'_> {
             i64::from(default_damage)
         };
 
-        if !pre.replace_faulted {
+        if !pre.replace_faulted && !provider_faulted {
             let mod_args = [
                 Val::Int(i64::from(attack)),
                 Val::Int(i64::from(defence)),
@@ -410,6 +473,7 @@ impl BattleFormulaHooks for PsivBattleAdapter<'_> {
             Val::Int(i64::from(living_count)),
             Val::Bool(is_vehicle),
         ];
+        let mut provider_faulted = false;
         let mut meseta: i64 = if let Some(slot) = ProviderSlotId::new(PROVIDER_BATTLE_REWARDS).ok()
             && let Some(reg) = self.runtime.providers.get(&slot)
         {
@@ -421,6 +485,28 @@ impl BattleFormulaHooks for PsivBattleAdapter<'_> {
                 PsivProvider::Declarative(_) => self
                     .eval_declarative_provider(PROVIDER_BATTLE_REWARDS, &args)
                     .unwrap_or(i64::from(base_meseta)),
+                PsivProvider::Wasm(_) => {
+                    let wasm_args = (
+                        i32::from(base_meseta),
+                        i32::from(total_exp),
+                        i32::from(living_count),
+                        i32::from(is_vehicle),
+                    );
+                    let fields = [
+                        i32::from(base_meseta),
+                        i32::from(total_exp),
+                        i32::from(living_count),
+                        i32::from(is_vehicle),
+                    ];
+                    match self.eval_wasm_provider(PROVIDER_BATTLE_REWARDS, wasm_args, &fields) {
+                        ProviderEvalOutcome::Value(val) => val,
+                        ProviderEvalOutcome::Faulted => {
+                            provider_faulted = true;
+                            i64::from(base_meseta)
+                        }
+                        ProviderEvalOutcome::Absent => i64::from(base_meseta),
+                    }
+                }
                 _ => i64::from(base_meseta),
             }
         } else if let Some(val) = self.eval_int_formula(FORMULA_VICTORY_MESETA, &args) {
@@ -429,14 +515,16 @@ impl BattleFormulaHooks for PsivBattleAdapter<'_> {
             i64::from(base_meseta)
         };
 
-        let bonus_args = [
-            Val::Int(i64::from(total_exp)),
-            Val::Int(i64::from(living_count)),
-            Val::Int(i64::from(base_meseta)),
-            Val::Bool(is_vehicle),
-        ];
-        if let Some(bonus) = self.eval_int_rule_table(RULE_TABLE_REWARD_BONUS, &bonus_args) {
-            meseta = meseta.saturating_add(bonus);
+        if !provider_faulted {
+            let bonus_args = [
+                Val::Int(i64::from(total_exp)),
+                Val::Int(i64::from(living_count)),
+                Val::Int(i64::from(base_meseta)),
+                Val::Bool(is_vehicle),
+            ];
+            if let Some(bonus) = self.eval_int_rule_table(RULE_TABLE_REWARD_BONUS, &bonus_args) {
+                meseta = meseta.saturating_add(bonus);
+            }
         }
         clamp_u16(meseta)
     }

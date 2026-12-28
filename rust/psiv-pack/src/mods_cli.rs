@@ -2,16 +2,19 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use psiv_data::mods::{
-    DiffOptions, ModError, PackId, PackKind, PsivExt, PsivManifest, audit_mod_shareability,
-    check_mod_schemas, diff_packs, load_paths, parse_manifest, write_mod_schemas,
+    DiffOptions, ModError, PackId, PackKind, PsivExt, PsivManifest, Selection,
+    audit_mod_shareability, check_mod_schemas, diff_packs, load_paths, parse_manifest,
+    write_mod_schemas,
 };
 use psiv_data::scaffold::{ModScaffoldOptions, ScaffoldTemplate, scaffold_mod_dir};
 use psiv_data::tiled::{
     TiledMap, export_pack_map_to_tmj, import_tmj_to_patch, write_imported_map_patch,
 };
 use psiv_pack::PackError;
+use psiv_pack::mods_report::{inspect_stack, scaffold_starter_mod, validate_stack};
 
 pub const MOD_USAGE: &str = "\
 usage:
@@ -19,22 +22,28 @@ usage:
   psiv-pack mod diff <base-pack> <edited-pack> <out-dir> [--id <id>] [--name <name>] [--version <ver>] [--allow-derived]
   psiv-pack mod check <base-pack> <mod-dir>... [--strict]
   psiv-pack mod test <base-pack> <mod-dir>... [--strict]
+  psiv-pack mod inspect --root <base-pack> [--pack <mod-dir>]... [--mods-dir <dir>] [--json]
+  psiv-pack mod validate --root <base-pack> [--pack <mod-dir>]... [--mods-dir <dir>] [--strict] [--json]
+  psiv-pack mod scaffold <out-dir> --id <id> [--name <name>] [--kind <overlay|total_conversion>] [--base <id>] [--schemas <rel-path>] [--json]
   psiv-pack mod map-export <base-pack> <map-id-or-stem> <out.tmj>
   psiv-pack mod map-import <base-pack> <in.tmj> <mod-dir>
   psiv-pack mod schema <out-dir> [--check]";
 
-pub fn run_mod(args: &[String]) -> Result<(), PackError> {
+pub fn run_mod(args: &[String]) -> Result<ExitCode, PackError> {
     let Some((sub, rest)) = args.split_first() else {
         return Err(PackError(MOD_USAGE.into()));
     };
     match sub.as_str() {
-        "init" => run_init(rest),
-        "diff" => run_diff(rest),
-        "check" => run_check(rest),
-        "test" => run_test(rest),
-        "map-export" => run_map_export(rest),
-        "map-import" => run_map_import(rest),
-        "schema" => run_schema(rest),
+        "init" => run_init(rest).map(|()| ExitCode::SUCCESS),
+        "diff" => run_diff(rest).map(|()| ExitCode::SUCCESS),
+        "check" => run_check(rest).map(|()| ExitCode::SUCCESS),
+        "test" => run_test(rest).map(|()| ExitCode::SUCCESS),
+        "inspect" => run_inspect(rest),
+        "validate" => run_validate(rest),
+        "scaffold" => run_scaffold(rest),
+        "map-export" => run_map_export(rest).map(|()| ExitCode::SUCCESS),
+        "map-import" => run_map_import(rest).map(|()| ExitCode::SUCCESS),
+        "schema" => run_schema(rest).map(|()| ExitCode::SUCCESS),
         _ => Err(PackError(MOD_USAGE.into())),
     }
 }
@@ -499,4 +508,214 @@ fn run_schema(args: &[String]) -> Result<(), PackError> {
         println!("wrote {} schema file(s) to {out_dir}", written.len());
     }
     Ok(())
+}
+
+struct StackArgs {
+    root: PathBuf,
+    selection: Selection,
+    strict: bool,
+    json: bool,
+}
+
+fn parse_stack_args(args: &[String], allow_strict: bool) -> Result<StackArgs, PackError> {
+    let mut root: Option<PathBuf> = None;
+    let mut packs: Vec<PathBuf> = Vec::new();
+    let mut mods_dir: Option<PathBuf> = None;
+    let mut strict = false;
+    let mut json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--root" => {
+                i += 1;
+                let val = args
+                    .get(i)
+                    .ok_or_else(|| PackError("--root requires a directory path".into()))?;
+                root = Some(PathBuf::from(val));
+            }
+            "--pack" => {
+                i += 1;
+                let val = args
+                    .get(i)
+                    .ok_or_else(|| PackError("--pack requires a directory path".into()))?;
+                packs.push(PathBuf::from(val));
+            }
+            "--mods-dir" => {
+                i += 1;
+                let val = args
+                    .get(i)
+                    .ok_or_else(|| PackError("--mods-dir requires a directory path".into()))?;
+                mods_dir = Some(PathBuf::from(val));
+            }
+            "--strict" if allow_strict => strict = true,
+            "--json" => json = true,
+            other => {
+                return Err(PackError(format!("unknown argument {other}\n{MOD_USAGE}")));
+            }
+        }
+        i += 1;
+    }
+    let Some(root) = root else {
+        return Err(PackError(format!("--root is required\n{MOD_USAGE}")));
+    };
+    if !packs.is_empty() && mods_dir.is_some() {
+        return Err(PackError(
+            "--pack and --mods-dir cannot be combined".to_owned(),
+        ));
+    }
+    let selection = match mods_dir {
+        Some(dir) => Selection::Folder(dir),
+        None => Selection::Paths(packs),
+    };
+    Ok(StackArgs {
+        root,
+        selection,
+        strict,
+        json,
+    })
+}
+
+fn run_inspect(args: &[String]) -> Result<ExitCode, PackError> {
+    let parsed = parse_stack_args(args, false)?;
+    let report = inspect_stack(&parsed.root, &parsed.selection, |_, _| Ok(()));
+    if parsed.json {
+        let text = serde_json::to_string_pretty(&report)
+            .map_err(|e| PackError(format!("JSON encode failed: {e}")))?;
+        println!("{text}");
+    } else {
+        print!("{}", report.format_human());
+    }
+    Ok(if report.is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
+}
+
+fn run_validate(args: &[String]) -> Result<ExitCode, PackError> {
+    let parsed = parse_stack_args(args, true)?;
+    let report = validate_stack(
+        &parsed.root,
+        &parsed.selection,
+        parsed.strict,
+        |_, _| Ok(()),
+    );
+    if parsed.json {
+        let text = serde_json::to_string_pretty(&report)
+            .map_err(|e| PackError(format!("JSON encode failed: {e}")))?;
+        println!("{text}");
+    } else {
+        print!("{}", report.format_human());
+    }
+    Ok(if report.base.ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
+}
+
+fn run_scaffold(args: &[String]) -> Result<ExitCode, PackError> {
+    let mut out_dir: Option<PathBuf> = None;
+    let mut id: Option<String> = None;
+    let mut name: Option<String> = None;
+    let mut kind = PackKind::Overlay;
+    let mut base_id: Option<String> = None;
+    let mut schemas: Option<String> = None;
+    let mut json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--id" => {
+                i += 1;
+                id = Some(
+                    args.get(i)
+                        .ok_or_else(|| PackError("--id requires a value".into()))?
+                        .clone(),
+                );
+            }
+            "--name" => {
+                i += 1;
+                name = Some(
+                    args.get(i)
+                        .ok_or_else(|| PackError("--name requires a value".into()))?
+                        .clone(),
+                );
+            }
+            "--kind" => {
+                i += 1;
+                let raw = args
+                    .get(i)
+                    .ok_or_else(|| PackError("--kind requires a value".into()))?;
+                kind = match raw.as_str() {
+                    "overlay" => PackKind::Overlay,
+                    "total_conversion" => PackKind::TotalConversion,
+                    other => {
+                        return Err(PackError(format!(
+                            "invalid --kind `{other}` (expected `overlay` or `total_conversion`)"
+                        )));
+                    }
+                };
+            }
+            "--base" => {
+                i += 1;
+                base_id = Some(
+                    args.get(i)
+                        .ok_or_else(|| PackError("--base requires a value".into()))?
+                        .clone(),
+                );
+            }
+            "--schemas" => {
+                i += 1;
+                schemas = Some(
+                    args.get(i)
+                        .ok_or_else(|| PackError("--schemas requires a path".into()))?
+                        .clone(),
+                );
+            }
+            "--json" => json = true,
+            flag if flag.starts_with("--") => {
+                return Err(PackError(format!("unknown flag {flag}\n{MOD_USAGE}")));
+            }
+            pos if out_dir.is_none() => out_dir = Some(PathBuf::from(pos)),
+            extra => {
+                return Err(PackError(format!(
+                    "unexpected positional argument `{extra}`\n{MOD_USAGE}"
+                )));
+            }
+        }
+        i += 1;
+    }
+    let Some(out_dir) = out_dir else {
+        return Err(PackError(format!("missing <out-dir>\n{MOD_USAGE}")));
+    };
+    let Some(id) = id else {
+        return Err(PackError(format!("--id is required\n{MOD_USAGE}")));
+    };
+    let report = scaffold_starter_mod(
+        &out_dir,
+        &id,
+        name.as_deref(),
+        kind,
+        base_id.as_deref(),
+        schemas.as_deref(),
+    );
+    if json {
+        let text = serde_json::to_string_pretty(&report)
+            .map_err(|e| PackError(format!("JSON encode failed: {e}")))?;
+        println!("{text}");
+    } else if report.ok {
+        println!(
+            "scaffolded mod `{}` in {} ({} file(s))",
+            report.id,
+            report.path,
+            report.files.len()
+        );
+    } else if let Some(err) = &report.error {
+        eprintln!("error: {err}");
+    }
+    Ok(if report.ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
 }

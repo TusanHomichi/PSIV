@@ -371,6 +371,7 @@ pub fn install_windowed_presentation(
             .in_set(HostUpdateSet::Present)
             .in_set(super::WindowedPresentSet::SyncPresentation),
     );
+    super::mod_presentation::install_mod_presentation(app);
     Ok(())
 }
 

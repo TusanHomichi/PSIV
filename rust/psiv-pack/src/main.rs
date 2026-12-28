@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use psiv_pack::{PackError, Rom, SECTIONS, build_pack, claims, default_workers, diff, install};
 
-const USAGE: &str = "usage: psiv-pack <rom> <pack> | psiv-pack sandbox <out-dir> | psiv-pack verify <pack-dir> | psiv-pack --claims | psiv-pack diff [-q|--quiet] [--max-diffs N] <pack-a> <pack-b> | psiv-pack mod <init|diff|check|test|map-export|map-import|schema> ...";
+const USAGE: &str = "usage: psiv-pack <rom> <pack> | psiv-pack sandbox <out-dir> | psiv-pack verify <pack-dir> | psiv-pack --claims | psiv-pack diff [-q|--quiet] [--max-diffs N] <pack-a> <pack-b> | psiv-pack mod <init|diff|check|test|inspect|validate|scaffold|map-export|map-import|schema> ...";
 
 fn run_diff(args: &[String]) -> Result<ExitCode, PackError> {
     let mut quiet = false;
@@ -57,7 +57,7 @@ fn run_diff(args: &[String]) -> Result<ExitCode, PackError> {
 fn run(args: &[String]) -> Result<ExitCode, PackError> {
     if let Some((first, rest)) = args.split_first() {
         if first == "mod" {
-            return mods_cli::run_mod(rest).map(|()| ExitCode::SUCCESS);
+            return mods_cli::run_mod(rest);
         }
         if first == "verify" {
             return verify_cli::run_verify(rest);

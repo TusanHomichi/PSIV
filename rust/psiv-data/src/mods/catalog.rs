@@ -13,13 +13,14 @@
 //! saved draft ([`effective_entries`]) and refuses list changes
 //! ([`entries_to_save`]) until it can show every available choice.
 
+use super::bounded_source::BoundedPackSource;
 use super::ext::PsivExt;
 use super::{ModError, PsivManifest};
 use kit_diag::SourceMap;
 use kit_pack::resolver::ResolvedPlan;
 use kit_pack::{
-    DirectorySource, FoundPack, KitPackErrorKind, ModInfo, OpenPack, PackCatalog, PackId, ScanPath,
-    open_pack,
+    FoundPack, KitPackErrorKind, ModInfo, OpenPack, PackCatalog, PackId, PackSource as _, RelPath,
+    ScanPath, open_pack,
 };
 pub use kit_settings::MigrationScan;
 use kit_settings::ModSettings;
@@ -69,7 +70,7 @@ pub struct Unreadable {
 /// Its `mod.json` is missing or invalid, or it is an overlay.
 pub fn open_root(dir: &Path, sources: &mut SourceMap) -> Result<OpenPack<PsivExt>, ModError> {
     let label = dir.display().to_string();
-    let pack = open_pack::<PsivExt>(Arc::new(DirectorySource::new(dir)), sources)
+    let pack = open_pack::<PsivExt>(Arc::new(BoundedPackSource::new(dir)), sources)
         .map_err(|e| ModError::from_kit(&e, &label, sources))?;
     if !pack.manifest.kind.is_root() {
         return Err(ModError::new(
@@ -108,9 +109,37 @@ impl ModCatalog {
     ///
     /// The root's `mod.json` is missing or invalid.
     pub fn scan(root_dir: &Path, selection: &Selection) -> Result<Self, ModError> {
+        // Enforce bounded regular-file manifest reading on the root pack before
+        // `PackCatalog::open_with_fixed_root` touches the filesystem.
+        open_root(root_dir, &mut SourceMap::new())?;
+
+        let mut pre_unreadable = Vec::new();
         let places: Vec<ScanPath> = match selection {
             Selection::Folder(dir) => vec![ScanPath::Folder(dir.clone())],
-            Selection::Paths(paths) => paths.iter().cloned().map(ScanPath::Pack).collect(),
+            Selection::Paths(paths) => {
+                let manifest_rel = RelPath::parse(super::MOD_MANIFEST_FILE)
+                    .expect("static manifest filename is a valid RelPath");
+                let mut filtered = Vec::with_capacity(paths.len());
+                for path in paths {
+                    if let Err(err) = BoundedPackSource::new(path).read(&manifest_rel)
+                        && matches!(err.kind, kit_pack::source::SourceErrorKind::Container(_))
+                    {
+                        let source = path.display().to_string();
+                        pre_unreadable.push(Unreadable {
+                            source: source.clone(),
+                            id: None,
+                            error: ModError::new(
+                                &source,
+                                super::MOD_MANIFEST_FILE,
+                                err.to_string(),
+                            ),
+                        });
+                        continue;
+                    }
+                    filtered.push(ScanPath::Pack(path.clone()));
+                }
+                filtered
+            }
         };
         let inner = match PackCatalog::<PsivExt>::open_with_fixed_root(root_dir, &places, &[]) {
             Ok(catalog) => catalog,
@@ -124,7 +153,7 @@ impl ModCatalog {
             }
         };
 
-        let mut unreadable = Vec::new();
+        let mut unreadable = pre_unreadable;
         for inv in inner.invalid() {
             let owner = inv.id.as_ref().map_or(inv.source.as_str(), PackId::as_str);
             let reported = if inv.is_unreadable() {

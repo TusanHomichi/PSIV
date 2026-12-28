@@ -208,7 +208,7 @@ fn execute_mod_reload(targets: &mut ReloadTargets<'_>, request: ModsRequest) -> 
 
 /// Processes any queued Apply & Reload request from [`ModsState`] in
 /// [`HostUpdateSet::SyncSettings`](crate::session_host::HostUpdateSet::SyncSettings).
-pub(crate) fn apply_mod_reload_system(mut targets: ReloadTargets<'_>) {
+pub(crate) fn apply_mod_reload_system(mut commands: Commands, mut targets: ReloadTargets<'_>) {
     let request = targets
         .mods
         .as_deref_mut()
@@ -216,10 +216,19 @@ pub(crate) fn apply_mod_reload_system(mut targets: ReloadTargets<'_>) {
     let Some(request) = request else {
         return;
     };
-    if let Err(err) = execute_mod_reload(&mut targets, request)
-        && let Some(mods) = targets.mods.as_deref_mut()
-    {
-        mods.report_reload_error(err);
+    match execute_mod_reload(&mut targets, request) {
+        Ok(()) => {
+            if let Some(pack) = targets.session.as_deref().map(|s| s.pack().clone()) {
+                commands.queue(move |world: &mut World| {
+                    super::mod_presentation::apply_pack_presentation(world, &pack);
+                });
+            }
+        }
+        Err(err) => {
+            if let Some(mods) = targets.mods.as_deref_mut() {
+                mods.report_reload_error(err);
+            }
+        }
     }
 }
 

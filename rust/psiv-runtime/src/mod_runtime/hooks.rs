@@ -773,6 +773,15 @@ pub(super) fn validate_registry_capabilities(
                 CAP_SIM_BATTLE,
                 &format!("battle provider on `{slot}`"),
             )?;
+            if matches!(reg.provider, PsivProvider::Wasm(_)) {
+                require_layer_cap(
+                    order,
+                    layer_caps,
+                    reg.source.layer,
+                    psiv_data::mods::CAP_WASM_BATTLE,
+                    &format!("WASM battle provider on `{slot}`"),
+                )?;
+            }
         }
     }
     Ok(())

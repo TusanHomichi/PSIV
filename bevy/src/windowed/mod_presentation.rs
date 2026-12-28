@@ -1,0 +1,424 @@
+//! Bevy presentation-mod host: [`ThemePalette`] (`UiTrustZone` isolation),
+//! [`ShaderOverrides`] with Naga WGSL validation + [`ValidateShader::Enabled`],
+//! and a live [`Material2d`] fullscreen mod overlay quad (strictly hidden when
+//! unmodified so retail rendering stays bit-identical).
+
+use bevy::asset::uuid_handle;
+use bevy::camera::visibility::RenderLayers;
+use bevy::prelude::*;
+use bevy::render::RenderApp;
+use bevy::render::render_resource::AsBindGroup;
+use bevy::shader::{ShaderRef, ValidateShader};
+use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dPlugin};
+use kit_bevy_shell::presentation::{ShaderOverrides, ThemePalette};
+use kit_ui::ThemeLimits;
+use psiv_data::PackOverlay;
+use psiv_data::mods::{
+    BUILTIN_MOD_OVERLAY_WGSL, SLOT_BATTLE_OVERLAY, SLOT_POST_CRT, psiv_default_moddable_theme,
+    psiv_default_shader_registry, psiv_trusted_overlay_theme,
+};
+
+use super::presentation::{DisplayPresentationSettings, PRESENTATION_RENDER_LAYER};
+use crate::session_host::{HostUpdateSet, PsivSessionResource};
+
+/// Static handle for the `post.crt` mod overlay fragment shader.
+pub const MOD_POST_CRT_SHADER: Handle<Shader> =
+    uuid_handle!("4a8d2c10-6f71-4e92-b831-0f1e2d3c4b5a");
+/// Static handle for the `battle.overlay` mod overlay fragment shader.
+pub const MOD_BATTLE_OVERLAY_SHADER: Handle<Shader> =
+    uuid_handle!("9b7e3d21-5a40-4c83-9f22-1a2b3c4d5e6f");
+
+/// GPU uniform exposed at `@group(2) @binding(0)` to validated mod overlay
+/// fragment shaders (`post.crt` and `battle.overlay`).
+#[derive(bevy::render::render_resource::ShaderType, Clone, Copy, Debug, PartialEq)]
+pub struct ModOverlayUniform {
+    /// `(out_w, out_h, native_w, native_h)`.
+    pub dims: Vec4,
+    /// `(elapsed_secs, battle_active, 0.0, 0.0)`.
+    pub params: Vec4,
+}
+
+impl Default for ModOverlayUniform {
+    fn default() -> Self {
+        Self {
+            dims: Vec4::new(320.0, 224.0, 320.0, 224.0),
+            params: Vec4::ZERO,
+        }
+    }
+}
+
+/// Live `Material2d` for the `post.crt` mod overlay slot.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct PostCrtOverlayMaterial {
+    #[uniform(0)]
+    pub uniform: ModOverlayUniform,
+}
+
+impl Material2d for PostCrtOverlayMaterial {
+    fn fragment_shader() -> ShaderRef {
+        MOD_POST_CRT_SHADER.into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode2d {
+        AlphaMode2d::Blend
+    }
+}
+
+/// Live `Material2d` for the `battle.overlay` mod overlay slot.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct BattleOverlayMaterial {
+    #[uniform(0)]
+    pub uniform: ModOverlayUniform,
+}
+
+impl Material2d for BattleOverlayMaterial {
+    fn fragment_shader() -> ShaderRef {
+        MOD_BATTLE_OVERLAY_SHADER.into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode2d {
+        AlphaMode2d::Blend
+    }
+}
+
+/// Marker for the `post.crt` mod overlay fullscreen quad.
+#[derive(Component)]
+pub struct PostCrtOverlayQuad;
+
+/// Marker for the `battle.overlay` mod overlay fullscreen quad.
+#[derive(Component)]
+pub struct BattleOverlayQuad;
+
+/// Tracks active material handles and validated slot status for mod shader
+/// overlay quads.
+#[derive(Resource, Debug, Clone)]
+pub struct ModOverlayState {
+    pub post_crt_material: Handle<PostCrtOverlayMaterial>,
+    pub battle_overlay_material: Handle<BattleOverlayMaterial>,
+    pub post_crt_active: bool,
+    pub battle_overlay_active: bool,
+}
+
+/// Builds a Bevy [`Shader`] from validated WGSL with GPU-stage validation
+/// explicitly enabled ([`ValidateShader::Enabled`]).
+#[must_use]
+pub fn build_validated_bevy_shader(wgsl: &str, path: &str) -> Shader {
+    let mut shader = Shader::from_wgsl(wgsl.to_owned(), path.to_owned());
+    shader.validate_shader = ValidateShader::Enabled;
+    shader
+}
+
+/// Validates pack-supplied WGSL against Naga's parser, type/safety validator,
+/// fragment `@location(0) vec4<f32>` output contract, and `@group(2) @binding(0)`
+/// uniform-only pipeline interface contract.
+///
+/// # Errors
+///
+/// Returns an actionable reason string when parsing, Naga validation, fragment
+/// output typing, or binding layout violates the slot contract.
+pub fn validate_wgsl_with_naga(slot_id: &str, wgsl: &str) -> Result<(), String> {
+    let module = naga::front::wgsl::parse_str(wgsl)
+        .map_err(|err| format!("WGSL parse error in `{slot_id}`: {}", err.message()))?;
+
+    let mut validator = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    );
+    validator
+        .validate(&module)
+        .map_err(|err| format!("Naga validation error in `{slot_id}`: {err}"))?;
+
+    // Require `@fragment fn fs_main` returning `@location(0) vec4<f32>`.
+    let ep = module
+        .entry_points
+        .iter()
+        .find(|e| e.stage == naga::ShaderStage::Fragment && e.name == "fs_main")
+        .ok_or_else(|| format!("slot `{slot_id}` requires `@fragment fn fs_main`"))?;
+
+    let result = ep.function.result.as_ref().ok_or_else(|| {
+        format!("slot `{slot_id}` `fs_main` must return `@location(0) vec4<f32>`")
+    })?;
+    if !has_location0_vec4_f32(&module, result.ty, result.binding.as_ref()) {
+        return Err(format!(
+            "slot `{slot_id}` `fs_main` must output `@location(0) vec4<f32>`"
+        ));
+    }
+
+    // Enforce exact Material2d bind-group interface: only optional
+    // `@group(2) @binding(0) var<uniform>` (ModOverlayUniform).
+    for (_, var) in module.global_variables.iter() {
+        let Some(binding) = &var.binding else {
+            continue;
+        };
+        if binding.group != 2 || binding.binding != 0 {
+            return Err(format!(
+                "slot `{slot_id}` declares unsupported resource binding `@group({}) @binding({})` (only `@group(2) @binding(0) var<uniform>` is permitted)",
+                binding.group, binding.binding
+            ));
+        }
+        if var.space != naga::AddressSpace::Uniform {
+            return Err(format!(
+                "slot `{slot_id}` `@group(2) @binding(0)` must be `var<uniform>` (found {:?})",
+                var.space
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+fn is_vec4_f32(module: &naga::Module, ty: naga::Handle<naga::Type>) -> bool {
+    matches!(
+        module.types[ty].inner,
+        naga::TypeInner::Vector {
+            size: naga::VectorSize::Quad,
+            scalar: naga::Scalar::F32,
+        }
+    )
+}
+
+fn is_location0(binding: Option<&naga::Binding>) -> bool {
+    matches!(binding, Some(naga::Binding::Location { location: 0, .. }))
+}
+
+fn has_location0_vec4_f32(
+    module: &naga::Module,
+    ty: naga::Handle<naga::Type>,
+    binding: Option<&naga::Binding>,
+) -> bool {
+    if is_location0(binding) && is_vec4_f32(module, ty) {
+        return true;
+    }
+    if let naga::TypeInner::Struct { members, .. } = &module.types[ty].inner {
+        return members
+            .iter()
+            .any(|m| is_location0(m.binding.as_ref()) && is_vec4_f32(module, m.ty));
+    }
+    false
+}
+
+/// Installs [`ThemePalette`], [`ShaderOverrides`], validated overlay shaders,
+/// and the hidden-by-default [`PostCrtOverlayQuad`] / [`BattleOverlayQuad`]
+/// `Material2d` quads onto `app`.
+pub fn install_mod_presentation(app: &mut App) {
+    app.init_resource::<Assets<Mesh>>();
+    app.init_resource::<Assets<Shader>>();
+    app.init_resource::<Assets<PostCrtOverlayMaterial>>();
+    app.init_resource::<Assets<BattleOverlayMaterial>>();
+    if app.get_sub_app(RenderApp).is_some() {
+        app.add_plugins((
+            Material2dPlugin::<PostCrtOverlayMaterial>::default(),
+            Material2dPlugin::<BattleOverlayMaterial>::default(),
+        ));
+    }
+
+    {
+        let mut shaders = app.world_mut().resource_mut::<Assets<Shader>>();
+        let _ = shaders.insert(
+            &MOD_POST_CRT_SHADER,
+            build_validated_bevy_shader(BUILTIN_MOD_OVERLAY_WGSL, "psiv://builtin/post.crt.wgsl"),
+        );
+        let _ = shaders.insert(
+            &MOD_BATTLE_OVERLAY_SHADER,
+            build_validated_bevy_shader(
+                BUILTIN_MOD_OVERLAY_WGSL,
+                "psiv://builtin/battle.overlay.wgsl",
+            ),
+        );
+    }
+
+    let palette = ThemePalette::new(psiv_trusted_overlay_theme(), psiv_default_moddable_theme());
+    let mut shader_overrides = ShaderOverrides::new();
+    *shader_overrides.registry_mut() = psiv_default_shader_registry();
+    app.insert_resource(palette);
+    app.insert_resource(shader_overrides);
+
+    let mesh_handle = app
+        .world_mut()
+        .resource_mut::<Assets<Mesh>>()
+        .add(Rectangle::new(2.0, 2.0));
+    let post_mat = app
+        .world_mut()
+        .resource_mut::<Assets<PostCrtOverlayMaterial>>()
+        .add(PostCrtOverlayMaterial {
+            uniform: ModOverlayUniform::default(),
+        });
+    let battle_mat = app
+        .world_mut()
+        .resource_mut::<Assets<BattleOverlayMaterial>>()
+        .add(BattleOverlayMaterial {
+            uniform: ModOverlayUniform::default(),
+        });
+
+    {
+        let world = app.world_mut();
+        world.spawn((
+            PostCrtOverlayQuad,
+            Mesh2d(mesh_handle.clone()),
+            MeshMaterial2d(post_mat.clone()),
+            Transform::from_xyz(0.0, 0.0, 0.5),
+            Visibility::Hidden,
+            RenderLayers::layer(PRESENTATION_RENDER_LAYER),
+        ));
+        world.spawn((
+            BattleOverlayQuad,
+            Mesh2d(mesh_handle),
+            MeshMaterial2d(battle_mat.clone()),
+            Transform::from_xyz(0.0, 0.0, 0.6),
+            Visibility::Hidden,
+            RenderLayers::layer(PRESENTATION_RENDER_LAYER),
+        ));
+    }
+
+    app.insert_resource(ModOverlayState {
+        post_crt_material: post_mat,
+        battle_overlay_material: battle_mat,
+        post_crt_active: false,
+        battle_overlay_active: false,
+    });
+
+    if let Some(pack) = app
+        .world()
+        .get_resource::<PsivSessionResource>()
+        .map(|s| s.pack().clone())
+    {
+        apply_pack_presentation(app.world_mut(), &pack);
+    }
+
+    app.add_systems(
+        Update,
+        sync_mod_overlay_system
+            .in_set(HostUpdateSet::Present)
+            .in_set(super::WindowedPresentSet::SyncPresentation),
+    );
+}
+
+/// Applies `pack`'s compiled theme overlay (to `UiTrustZone::Moddable` only!)
+/// and Naga-validated shader overrides to the live Bevy world.
+///
+/// Any shader failing Naga validation calls
+/// [`ShaderOverrides::mark_compile_failed`] and reverts fail-closed to the
+/// built-in passthrough shader with the overlay quad hidden.
+pub fn apply_pack_presentation(world: &mut World, pack: &PackOverlay) {
+    let pres = pack.compiled_presentation();
+
+    if let Some(mut palette) = world.get_resource_mut::<ThemePalette>() {
+        palette.reset_mod_overlay();
+        if let Err(errs) = palette.apply_mod_overlay(&pres.theme, &ThemeLimits::default()) {
+            eprintln!("mod theme rejected (keeping default moddable theme): {errs:?}");
+        }
+    }
+
+    let mut overrides = ShaderOverrides::new();
+    *overrides.registry_mut() = pres.shaders.clone();
+
+    for slot_id in [SLOT_POST_CRT, SLOT_BATTLE_OVERLAY] {
+        let candidate = overrides
+            .resolve(slot_id)
+            .and_then(|res| res.owner.map(|_| res.wgsl.to_owned()));
+        if let Some(wgsl) = candidate
+            && let Err(reason) = validate_wgsl_with_naga(slot_id, &wgsl)
+        {
+            eprintln!("mod shader `{slot_id}` rejected by Naga: {reason}");
+            let _ = overrides.mark_compile_failed(slot_id, reason);
+        }
+    }
+
+    let post_resolved = overrides.resolve(SLOT_POST_CRT);
+    let post_active = post_resolved.as_ref().is_some_and(|r| r.owner.is_some());
+    let post_wgsl = post_resolved
+        .map(|r| r.wgsl.to_owned())
+        .unwrap_or_else(|| BUILTIN_MOD_OVERLAY_WGSL.to_owned());
+
+    let battle_resolved = overrides.resolve(SLOT_BATTLE_OVERLAY);
+    let battle_active = battle_resolved.as_ref().is_some_and(|r| r.owner.is_some());
+    let battle_wgsl = battle_resolved
+        .map(|r| r.wgsl.to_owned())
+        .unwrap_or_else(|| BUILTIN_MOD_OVERLAY_WGSL.to_owned());
+
+    if let Some(mut shaders) = world.get_resource_mut::<Assets<Shader>>() {
+        let _ = shaders.insert(
+            &MOD_POST_CRT_SHADER,
+            build_validated_bevy_shader(&post_wgsl, "psiv://mod/post.crt.wgsl"),
+        );
+        let _ = shaders.insert(
+            &MOD_BATTLE_OVERLAY_SHADER,
+            build_validated_bevy_shader(&battle_wgsl, "psiv://mod/battle.overlay.wgsl"),
+        );
+    }
+
+    if let Some(mut state) = world.get_resource_mut::<ModOverlayState>() {
+        state.post_crt_active = post_active;
+        state.battle_overlay_active = battle_active;
+    }
+
+    world.insert_resource(overrides);
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct ModOverlaySyncInputs<'w, 's> {
+    time: Option<Res<'w, Time>>,
+    settings: Option<Res<'w, DisplayPresentationSettings>>,
+    session: Option<Res<'w, PsivSessionResource>>,
+    state: Option<Res<'w, ModOverlayState>>,
+    post_mats: ResMut<'w, Assets<PostCrtOverlayMaterial>>,
+    battle_mats: ResMut<'w, Assets<BattleOverlayMaterial>>,
+    post_quad: Query<
+        'w,
+        's,
+        &'static mut Visibility,
+        (With<PostCrtOverlayQuad>, Without<BattleOverlayQuad>),
+    >,
+    battle_quad: Query<
+        'w,
+        's,
+        &'static mut Visibility,
+        (With<BattleOverlayQuad>, Without<PostCrtOverlayQuad>),
+    >,
+}
+
+fn sync_mod_overlay_system(mut inputs: ModOverlaySyncInputs<'_, '_>) {
+    let Some(state) = inputs.state.as_deref() else {
+        return;
+    };
+    let neutral = inputs.settings.as_deref().is_some_and(|s| s.neutral);
+    let in_battle = inputs
+        .session
+        .as_deref()
+        .is_some_and(PsivSessionResource::battle_presentation_active);
+    let elapsed = inputs.time.as_deref().map_or(0.0, Time::elapsed_secs);
+    let uniform = ModOverlayUniform {
+        dims: Vec4::new(320.0, 224.0, 320.0, 224.0),
+        params: Vec4::new(elapsed, if in_battle { 1.0 } else { 0.0 }, 0.0, 0.0),
+    };
+
+    let show_post = state.post_crt_active && !neutral;
+    let show_battle = state.battle_overlay_active && in_battle && !neutral;
+
+    if show_post && let Some(mut mat) = inputs.post_mats.get_mut(&state.post_crt_material) {
+        mat.uniform = uniform;
+    }
+    if show_battle && let Some(mut mat) = inputs.battle_mats.get_mut(&state.battle_overlay_material)
+    {
+        mat.uniform = uniform;
+    }
+
+    for mut vis in &mut inputs.post_quad {
+        *vis = if show_post {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+    for mut vis in &mut inputs.battle_quad {
+        *vis = if show_battle {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+}
+
+#[cfg(test)]
+#[path = "mod_presentation_tests.rs"]
+mod tests;

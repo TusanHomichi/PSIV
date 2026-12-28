@@ -442,7 +442,11 @@ impl Runtime {
             true,
         );
         let result = if self.mod_runtime.has_battle_overrides() {
-            let mut adapter = self.mod_runtime.battle_adapter();
+            let state_snapshot = self
+                .mod_runtime
+                .has_wasm_providers()
+                .then(|| self.game.mod_state().clone());
+            let mut adapter = self.mod_runtime.battle_adapter_with_state(state_snapshot);
             battle.round_with_hooks(
                 orders,
                 &set.data,

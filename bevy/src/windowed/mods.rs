@@ -111,10 +111,12 @@ impl PreparedWindowMods {
                 // but damaged or symlinked descriptor fails closed rather than
                 // silently falling back to `PackOverlay::base`.
                 let manifest_path = base_pack.join(psiv_data::mods::MOD_MANIFEST_FILE);
-                let root_has_rules = fs::symlink_metadata(base_pack.join("rules")).is_ok();
+                let root_has_extra = ["rules", "themes", "audio_cues", "shaders"]
+                    .iter()
+                    .any(|dir| fs::symlink_metadata(base_pack.join(dir)).is_ok());
                 let catalog = match fs::symlink_metadata(&manifest_path) {
                     Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                        if root_has_rules {
+                        if root_has_extra {
                             let cat = ModCatalog::scan(base_pack, &Selection::Paths(Vec::new()))
                                 .map_err(|e| format!("failed to scan pack descriptor: {e}"))?;
                             Some(cat)
@@ -132,7 +134,7 @@ impl PreparedWindowMods {
                         let cat = ModCatalog::scan(base_pack, &Selection::Paths(Vec::new()))
                             .map_err(|e| format!("failed to scan pack descriptor: {e}"))?;
                         (cat.root().kind == psiv_data::mods::PackKind::TotalConversion
-                            || root_has_rules)
+                            || root_has_extra)
                             .then_some(cat)
                     }
                 };

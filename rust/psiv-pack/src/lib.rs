@@ -49,6 +49,7 @@ pub mod json;
 pub mod m68k;
 mod map_symbols;
 pub mod maps;
+pub mod mods_report;
 pub mod npc_commands;
 pub mod png;
 pub mod presentation;

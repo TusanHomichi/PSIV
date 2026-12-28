@@ -8,8 +8,13 @@
 //! cross-pack ownership of compound entries at mount time.
 
 mod compile;
+mod wasm_compile;
 
 pub(super) use compile::compile_mounted_rules;
+pub use wasm_compile::{
+    CompiledWasmProvider, DEFAULT_WASM_CALL_FUEL, KNOWN_WASM_PROVIDER_SLOTS, MAX_WASM_CALL_FUEL,
+    PSIV_WASM_IMPORT_MODULE, WasmProviderSpec, psiv_wasm_engine, psiv_wasm_policy,
+};
 
 use kit_expr::{
     CompiledOverrides, CompiledRuleTable, FormulaCatalog, HostRegistry, Program, RuleEntry,
@@ -28,11 +33,18 @@ pub const CAP_SIM_WORLD: &str = "sim.world";
 pub const CAP_SIM_STATE: &str = "sim.state";
 /// Capability required to spawn or signal cooperative mod scripts.
 pub const CAP_SIM_SCRIPT: &str = "sim.script";
+/// Capability required to execute sandboxed `kit-wasm` battle providers.
+pub const CAP_WASM_BATTLE: &str = "wasm_battle";
 
 /// All runtime capabilities offered by PSIV's host to packs declaring them in
 /// `mod.json`.
-pub const HOST_CAPABILITIES: &[&str] =
-    &[CAP_SIM_BATTLE, CAP_SIM_WORLD, CAP_SIM_STATE, CAP_SIM_SCRIPT];
+pub const HOST_CAPABILITIES: &[&str] = &[
+    CAP_SIM_BATTLE,
+    CAP_SIM_WORLD,
+    CAP_SIM_STATE,
+    CAP_SIM_SCRIPT,
+    CAP_WASM_BATTLE,
+];
 
 /// Formula slot: physical attack damage word before `clamp_damage`.
 pub const FORMULA_PHYSICAL_DAMAGE: &str = "battle.physical_damage";
@@ -308,6 +320,9 @@ pub struct RulesDocument {
     /// Declarative replaceable subsystem providers (`provider_id` -> provider).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub providers: BTreeMap<String, DeclarativeProvider>,
+    /// Sandboxed `kit-wasm` replaceable subsystem providers (`slot_id` -> spec).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub wasm_providers: BTreeMap<String, WasmProviderSpec>,
     /// Declarative cooperative scripts (`script_id` -> script).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub scripts: BTreeMap<String, DeclarativeScript>,
@@ -401,19 +416,22 @@ pub struct CompiledRules {
     pub hooks: Vec<CompiledHook>,
     /// Compiled declarative subsystem providers across all mounted packs.
     pub providers: Vec<CompiledProvider>,
+    /// Compiled sandboxed `kit-wasm` subsystem providers across all mounted packs.
+    pub wasm_providers: Vec<CompiledWasmProvider>,
     /// Compiled declarative scripts by script id.
     pub scripts: BTreeMap<String, CompiledScript>,
 }
 
 impl CompiledRules {
-    /// Whether no formulas, rule tables, hooks, providers, or scripts were
-    /// defined by any mounted pack.
+    /// Whether no formulas, rule tables, hooks, providers, WASM providers, or
+    /// scripts were defined by any mounted pack.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.formulas.is_empty()
             && self.rule_tables.is_empty()
             && self.hooks.is_empty()
             && self.providers.is_empty()
+            && self.wasm_providers.is_empty()
             && self.scripts.is_empty()
     }
 }
