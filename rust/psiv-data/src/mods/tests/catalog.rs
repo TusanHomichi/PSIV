@@ -260,7 +260,7 @@ fn both_shipped_root_ids_are_reserved_even_when_the_other_root_is_installed() {
                 )),
                 "{plan:?}"
             );
-            assert!(catalog.activate(&plan).is_err());
+            assert!(catalog.load_validated(&plan).is_err());
         }
     }
 }
@@ -413,7 +413,10 @@ fn an_unreadable_mods_folder_keeps_saved_entries_and_refuses_a_new_list() {
     let gap = scan
         .gap()
         .expect("a migration would miss the folder's packs");
-    assert!(gap.contains("could not be read"), "{gap}");
+    assert!(
+        gap.contains("could not read") && gap.contains(&mods.display().to_string()),
+        "{gap}"
+    );
     let plan = catalog.plan(&saved);
     assert!(has_unreadable_packs(&plan));
     assert_eq!(effective_entries(&saved, &plan), saved);

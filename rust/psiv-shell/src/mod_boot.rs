@@ -127,9 +127,7 @@ pub fn boot(
         .iter()
         .map(|u| u.error.clone())
         .collect();
-    let loaded = catalog
-        .activate(&plan)
-        .and_then(|(packs, sources)| PackOverlay::load_validated(packs, sources));
+    let loaded = catalog.load_validated(&plan);
     let (overlay, validated) = match loaded {
         Ok(loaded) => loaded,
         Err(error) => return fail(source, error, Some(&plan)),

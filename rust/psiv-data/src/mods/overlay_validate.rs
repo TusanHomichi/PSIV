@@ -36,7 +36,9 @@ impl PackOverlay {
         }
         self.validate_entry_overrides(&game_data)?;
         self.validate_custom_trigger_mod_keys(&game_data)?;
-        self.validate_mod_scenes(&game_data, battle_files.as_ref())?;
+        if !self.scenes.has_pending() {
+            self.validate_mod_scenes(&game_data, battle_files.as_ref())?;
+        }
         let command_ui_art = if self.is_file(crate::battle::COMMAND_UI_ART_PATH) {
             Some(
                 crate::battle::CommandUiArt::load_overlay(self)

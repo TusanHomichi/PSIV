@@ -281,3 +281,205 @@ fn a_symlink_inside_a_mod_never_loads() {
     let (overlay, _) = boot(&base, &mods, &all_on(&["linked"])).unwrap();
     assert!(!overlay.is_modded());
 }
+
+#[test]
+fn unordered_overlay_scenes_with_same_event_id_are_refused_while_ordered_and_identical_succeed() {
+    let (_scratch, base, mods) = synthetic("overlay-scenes-semantic");
+    let first = init_mod(&mods, "first", &json!({}));
+    let second = init_mod(&mods, "second", &json!({}));
+
+    let scene_a = "scene 0x0200\nname first_scene\nset_mod_flag first:seen true\nend\n";
+    let scene_b = "scene 0x0200\nname second_scene\nset_mod_flag second:seen true\nend\n";
+    super::super::test_fixtures::write_file(&first, "scenes/a.script", scene_a.as_bytes());
+    super::super::test_fixtures::write_file(&second, "scenes/b.script", scene_b.as_bytes());
+
+    // Unordered overlays defining different programs for the same event_id fail closed.
+    let err = boot(&base, &mods, &all_on(&["first", "second"])).unwrap_err();
+    assert_eq!(err.mod_id, "second", "{err}");
+    assert_eq!(err.file, "scenes/b.script", "{err}");
+    assert!(
+        err.detail.contains("scene:0x0200") && err.detail.contains("load_after"),
+        "{err}"
+    );
+
+    // Identical compiled programs across unordered overlays classify as redundant and succeed.
+    super::super::test_fixtures::write_file(&second, "scenes/b.script", scene_a.as_bytes());
+    let (overlay, _) = boot(&base, &mods, &all_on(&["first", "second"])).unwrap();
+    assert_eq!(
+        overlay.mod_scene_source(0x0200),
+        Some(("second", "scenes/b.script"))
+    );
+
+    // Different programs succeed when ordered via `load_after`, `requires`, or `load_before`.
+    super::super::test_fixtures::write_file(&second, "scenes/b.script", scene_b.as_bytes());
+    for (first_extra, second_extra) in [
+        (json!({}), json!({"load_after": ["first"]})),
+        (json!({}), json!({"requires": {"first": "*"}})),
+        (json!({"load_before": ["second"]}), json!({})),
+    ] {
+        write_json(
+            &first,
+            MOD_MANIFEST_FILE,
+            &super::super::test_fixtures::overlay_json("first", &first_extra),
+        );
+        write_json(
+            &second,
+            MOD_MANIFEST_FILE,
+            &super::super::test_fixtures::overlay_json("second", &second_extra),
+        );
+        let (overlay, _) = boot(&base, &mods, &all_on(&["first", "second"])).unwrap();
+        assert_eq!(
+            overlay.mod_scene_source(0x0200),
+            Some(("second", "scenes/b.script"))
+        );
+        assert_eq!(overlay.mod_scenes()[&0x0200].name, "second_scene");
+    }
+}
+
+#[test]
+fn deferred_symbolic_scenes_keep_true_layer_order_and_conflict_rules() {
+    let (_scratch, base, mods) = synthetic("overlay-scenes-deferred");
+    // Layer 1 uses symbolic `Monomate` (deferred until pack tables load).
+    // Layer 2 uses numeric `125` (compiled immediately) and loads after Layer 1.
+    let lower = init_mod(&mods, "lower", &json!({}));
+    let upper = init_mod(&mods, "upper", &json!({"load_after": ["lower"]}));
+
+    let symbolic_scene =
+        "scene 0x0210\nname lower_symbolic\nadd_item Monomate\nset_mod_flag lower:ran true\nend\n";
+    let numeric_scene =
+        "scene 0x0210\nname upper_numeric\nadd_item 125\nset_mod_flag upper:ran true\nend\n";
+    super::super::test_fixtures::write_file(&lower, "scenes/sym.script", symbolic_scene.as_bytes());
+    super::super::test_fixtures::write_file(&upper, "scenes/num.script", numeric_scene.as_bytes());
+
+    let (overlay, _) = boot(&base, &mods, &all_on(&["lower", "upper"])).unwrap();
+    assert_eq!(
+        overlay.mod_scene_source(0x0210),
+        Some(("upper", "scenes/num.script")),
+        "deferred lower-layer symbolic script must not overwrite higher-layer immediate script"
+    );
+    assert_eq!(overlay.mod_scenes()[&0x0210].name, "upper_numeric");
+
+    // Unordered overlays with one deferred symbolic scene and one immediate scene are refused.
+    write_json(
+        &upper,
+        MOD_MANIFEST_FILE,
+        &super::super::test_fixtures::overlay_json("upper", &json!({})),
+    );
+    let err = boot(&base, &mods, &all_on(&["lower", "upper"])).unwrap_err();
+    assert_eq!(err.mod_id, "upper", "{err}");
+    assert!(err.detail.contains("scene:0x0210"), "{err}");
+
+    // Intra-pack duplicate between an immediate scene and a deferred symbolic scene is refused.
+    let dup_mod = init_mod(&mods, "dup", &json!({}));
+    super::super::test_fixtures::write_file(
+        &dup_mod,
+        "scenes/a_num.script",
+        numeric_scene.as_bytes(),
+    );
+    super::super::test_fixtures::write_file(
+        &dup_mod,
+        "scenes/b_sym.script",
+        symbolic_scene.as_bytes(),
+    );
+    let err = boot(&base, &mods, &all_on(&["dup"])).unwrap_err();
+    assert_eq!(err.mod_id, "dup", "{err}");
+    assert!(
+        err.detail.contains("duplicate") && err.detail.contains("scene:0x0210"),
+        "{err}"
+    );
+}
+
+#[test]
+fn total_conversion_root_scenes_participate_at_layer_zero_and_allow_overlay_override() {
+    let (_scratch, base, mods) = synthetic("overlay-tc-scenes");
+    let tc = mods.join("conv");
+    write_synthetic_pack(&tc);
+    let mut manifest = super::super::test_fixtures::overlay_json("conv", &json!({}));
+    manifest["kind"] = json!("total_conversion");
+    write_json(&tc, MOD_MANIFEST_FILE, &manifest);
+
+    // Total conversion supplies both an immediate scene and a deferred symbolic scene.
+    let tc_immediate = "scene 0x0220\nname tc_intro\nset_mod_flag conv:intro true\nend\n";
+    let tc_symbolic = "scene 0x0221\nname tc_gift\nadd_item Monomate\nend\n";
+    super::super::test_fixtures::write_file(&tc, "scenes/intro.script", tc_immediate.as_bytes());
+    super::super::test_fixtures::write_file(&tc, "scenes/gift.script", tc_symbolic.as_bytes());
+
+    // Loading the total conversion alone exposes both root scenes.
+    let (overlay, _) = boot(&base, &mods, &all_on(&["conv"])).unwrap();
+    assert!(overlay.has_total_conversion());
+    assert_eq!(
+        overlay.mod_scene_source(0x0220),
+        Some(("conv", "scenes/intro.script"))
+    );
+    assert_eq!(
+        overlay.mod_scene_source(0x0221),
+        Some(("conv", "scenes/gift.script"))
+    );
+
+    // An overlay overrides the TC root's scene cleanly without requiring `load_after`.
+    let addon = init_mod(&mods, "addon", &json!({}));
+    let addon_override = "scene 0x0220\nname addon_intro\nset_mod_flag addon:intro true\nend\n";
+    super::super::test_fixtures::write_file(
+        &addon,
+        "scenes/intro_override.script",
+        addon_override.as_bytes(),
+    );
+    let (overlay, _) = boot(&base, &mods, &all_on(&["conv", "addon"])).unwrap();
+    assert_eq!(
+        overlay.mod_scene_source(0x0220),
+        Some(("addon", "scenes/intro_override.script"))
+    );
+    assert_eq!(overlay.mod_scenes()[&0x0220].name, "addon_intro");
+    assert_eq!(
+        overlay.mod_scene_source(0x0221),
+        Some(("conv", "scenes/gift.script"))
+    );
+}
+
+#[test]
+fn resolve_candidates_all_candidates_and_stack_fingerprint_delegate_to_kit_content() {
+    let (_scratch, base, mods) = synthetic("overlay-candidates-fp");
+    super::super::test_fixtures::write_file(&base, "audio/bgm/0x81.wav", b"root-wav");
+    let low = init_mod(&mods, "low", &json!({}));
+    let high = init_mod(&mods, "high", &json!({"load_after": ["low"]}));
+    write_mod_asset(&low, "audio/bgm/Title.ogg", b"low-ogg");
+    write_mod_asset(&low, "audio/bgm/0x81.wav", b"low-wav");
+    write_mod_asset(&high, "audio/bgm/0x81.wav", b"high-wav");
+
+    let (overlay, _) = boot(&base, &mods, &all_on(&["low", "high"])).unwrap();
+    let candidates = [
+        "audio/bgm/Title.ogg",
+        "audio/bgm/Title.wav",
+        "audio/bgm/0x81.ogg",
+        "audio/bgm/0x81.wav",
+    ];
+    assert_eq!(
+        overlay.resolve_candidates(&candidates),
+        Some(high.join("assets/audio/bgm/0x81.wav"))
+    );
+    assert_eq!(
+        overlay.resolve_all_candidates(&candidates),
+        vec![
+            high.join("assets/audio/bgm/0x81.wav"),
+            low.join("assets/audio/bgm/Title.ogg"),
+            low.join("assets/audio/bgm/0x81.wav"),
+            base.join("audio/bgm/0x81.wav"),
+        ]
+    );
+
+    let fp1 = overlay
+        .stack_fingerprint()
+        .expect("composed stack exposes fingerprint")
+        .unwrap();
+    assert_eq!(fp1.packs.len(), 3);
+    assert_eq!(fp1.packs[0].id.as_str(), "psiv");
+    assert_eq!(fp1.packs[1].id.as_str(), "low");
+    assert_eq!(fp1.packs[2].id.as_str(), "high");
+    assert_eq!(fp1.sha256.len(), 64);
+
+    // Mutating an asset changes the stack fingerprint deterministically.
+    write_mod_asset(&high, "audio/bgm/0x81.wav", b"high-wav-v2");
+    let (overlay2, _) = boot(&base, &mods, &all_on(&["low", "high"])).unwrap();
+    let fp2 = overlay2.stack_fingerprint().unwrap().unwrap();
+    assert_ne!(fp1.sha256, fp2.sha256);
+}

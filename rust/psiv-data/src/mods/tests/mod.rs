@@ -62,8 +62,7 @@ fn boot(
 ) -> Result<(PackOverlay, ValidatedPack), ModError> {
     let catalog = ModCatalog::scan(base, &Selection::Folder(mods.to_path_buf()))?;
     let plan = catalog.plan(settings);
-    let (packs, sources) = catalog.activate(&plan)?;
-    PackOverlay::load_validated(packs, sources)
+    catalog.load_validated(&plan)
 }
 
 use crate::settings::ModSettings;

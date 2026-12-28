@@ -286,7 +286,10 @@ impl ManagerModel {
         // and dependencies belong to the folder that supplied this row.
         let manifest = catalog
             .mods()
-            .find(|f| f.dir == Path::new(&row.source))
+            .find(|f| {
+                f.path.as_deref() == Some(Path::new(&row.source))
+                    || Path::new(&f.label) == Path::new(&row.source)
+            })
             .map(|f| &f.pack.manifest);
         let id = row
             .id

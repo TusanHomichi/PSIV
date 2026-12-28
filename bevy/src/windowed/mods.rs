@@ -226,9 +226,7 @@ impl PreparedWindowMods {
         if let Some(problem) = plan_problem(&plan) {
             return Err(problem.to_string());
         }
-        let (packs, sources) = catalog.activate(&plan).map_err(|e| e.to_string())?;
-        let (overlay, validated) =
-            PackOverlay::load_validated(packs, sources).map_err(|e| e.to_string())?;
+        let (overlay, validated) = catalog.load_validated(&plan).map_err(|e| e.to_string())?;
         compile_mod_scenes(&overlay, &validated)?;
         let active_mod_ids = active_mod_ids_from_overlay(&overlay);
 
