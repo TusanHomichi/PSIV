@@ -102,13 +102,35 @@ impl PreparedWindowMods {
         scratch_dir: &Path,
     ) -> Result<Self, String> {
         match mods {
-            WindowMods::None => Ok(Self {
-                source: ModSourceMode::Unconfigured,
-                policy: SettingsModPolicy::RefuseEnabled,
-                pins: Vec::new(),
-                catalog: None,
-                migration_scan: MigrationScan::default(),
-            }),
+            WindowMods::None => {
+                // An installed total-conversion root may ship its own `scenes/`;
+                // mount it alone (with zero overlays) so its scenes stay active
+                // when launched without mod flags, while keeping ordinary
+                // `base`/`sandbox` roots on the direct `PackOverlay::base` path.
+                let is_tc_manifest =
+                    fs::read_to_string(base_pack.join(psiv_data::mods::MOD_MANIFEST_FILE))
+                        .ok()
+                        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+                        .is_some_and(|v| {
+                            v.get("kind").and_then(serde_json::Value::as_str)
+                                == Some("total_conversion")
+                        });
+                let catalog = if is_tc_manifest {
+                    Some(
+                        ModCatalog::scan(base_pack, &Selection::Paths(Vec::new()))
+                            .map_err(|e| format!("failed to scan total conversion pack: {e}"))?,
+                    )
+                } else {
+                    None
+                };
+                Ok(Self {
+                    source: ModSourceMode::Unconfigured,
+                    policy: SettingsModPolicy::RefuseEnabled,
+                    pins: Vec::new(),
+                    catalog,
+                    migration_scan: MigrationScan::default(),
+                })
+            }
             WindowMods::Paths(dirs) => {
                 if dirs.is_empty() {
                     return Err("explicit --mod list must not be empty".to_owned());
@@ -582,6 +604,104 @@ mod tests {
         .err()
         .expect("scratch inside --mod via shared ancestor symlink must fail");
         assert!(err.contains("overlaps"), "{err}");
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn copy_dir_all(src: &Path, dst: &Path) {
+        fs::create_dir_all(dst).unwrap();
+        for entry in fs::read_dir(src).unwrap() {
+            let entry = entry.unwrap();
+            let from = entry.path();
+            let to = dst.join(entry.file_name());
+            if from.is_dir() {
+                copy_dir_all(&from, &to);
+            } else {
+                fs::copy(&from, &to).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn window_mods_none_mounts_installed_total_conversion_scenes_and_rejects_malformed_scenes() {
+        let root = unique_temp("window-none-installed-tc");
+        let tc_pack = root.join("tc-pack");
+        let scratch = root.join("scratch");
+        copy_dir_all(&default_sandbox_pack(), &tc_pack);
+
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(tc_pack.join("mod.json")).unwrap()).unwrap();
+        manifest["id"] = json!("window-tc");
+        manifest["kind"] = json!("total_conversion");
+        fs::write(
+            tc_pack.join("mod.json"),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        fs::create_dir_all(tc_pack.join("scenes")).unwrap();
+        fs::write(
+            tc_pack.join("scenes/tc_welcome.script"),
+            b"scene 0x0260\nname tc_welcome\nset_mod_flag window-tc:seen true\nend\n",
+        )
+        .unwrap();
+
+        let prepared = PreparedWindowMods::prepare(&tc_pack, &WindowMods::None, &scratch)
+            .expect("WindowMods::None with installed TC must prepare");
+        let resolved = prepared
+            .resolve(&tc_pack, &ModSettings::default())
+            .expect("WindowMods::None with installed TC must resolve");
+        assert!(resolved.overlay.has_total_conversion());
+        assert!(resolved.validated.is_some());
+        assert_eq!(resolved.active_mod_ids, vec!["window-tc"]);
+        assert_eq!(
+            resolved.overlay.mod_scene_source(0x0260),
+            Some(("window-tc", "scenes/tc_welcome.script"))
+        );
+
+        // Adding a malformed scene alongside the valid TC scene must fail resolve loudly.
+        fs::write(
+            tc_pack.join("scenes/tc_bad.script"),
+            b"not valid scene syntax\n",
+        )
+        .unwrap();
+        let bad_prepared = PreparedWindowMods::prepare(&tc_pack, &WindowMods::None, &scratch)
+            .expect("prepare succeeds before scene parse");
+        let err = bad_prepared
+            .resolve(&tc_pack, &ModSettings::default())
+            .err()
+            .expect("malformed TC scene under WindowMods::None must fail resolve");
+        assert!(
+            err.contains("window-tc") && err.contains("scenes/tc_bad.script"),
+            "{err}"
+        );
+
+        // A syntactically valid scene that fails runtime compilation must also fail resolve.
+        fs::write(
+            tc_pack.join("scenes/tc_bad.script"),
+            b"scene 0x0261\nname bad_npc\ntarget_map 0x010\nset_npc_dialogue 99 0\nend\n",
+        )
+        .unwrap();
+        let uncompilable = PreparedWindowMods::prepare(&tc_pack, &WindowMods::None, &scratch)
+            .expect("prepare succeeds before scene compile");
+        let compile_err = uncompilable
+            .resolve(&tc_pack, &ModSettings::default())
+            .err()
+            .expect("uncompilable TC scene under WindowMods::None must fail resolve");
+        assert!(
+            compile_err.contains("window-tc") && compile_err.contains("scenes/tc_bad.script"),
+            "{compile_err}"
+        );
+
+        // Ordinary sandbox root stays on the direct PackOverlay::base path.
+        let sandbox = default_sandbox_pack();
+        let ordinary = PreparedWindowMods::prepare(&sandbox, &WindowMods::None, &scratch)
+            .expect("WindowMods::None with sandbox root must prepare");
+        let ordinary_resolved = ordinary
+            .resolve(&sandbox, &ModSettings::default())
+            .expect("WindowMods::None with sandbox root must resolve");
+        assert!(!ordinary_resolved.overlay.has_total_conversion());
+        assert!(ordinary_resolved.validated.is_none());
+        assert!(ordinary_resolved.active_mod_ids.is_empty());
 
         fs::remove_dir_all(&root).unwrap();
     }

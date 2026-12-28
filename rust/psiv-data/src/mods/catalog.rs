@@ -97,6 +97,7 @@ pub fn root_manifest_at(dir: &Path) -> Result<PsivManifest, ModError> {
 pub struct ModCatalog {
     inner: PackCatalog<PsivExt>,
     unreadable: Vec<Unreadable>,
+    explicit_root_aliases: Vec<String>,
     selection: Selection,
 }
 
@@ -141,6 +142,7 @@ impl ModCatalog {
                 error: reported,
             });
         }
+        let mut explicit_root_aliases = Vec::new();
         // A folder in `mods/` that is no pack is not a candidate;
         // a path the player named must be one and must not alias the installed root.
         if let Selection::Paths(paths) = selection {
@@ -152,6 +154,7 @@ impl ModCatalog {
                 if canon == root_canon {
                     let source = path.display().to_string();
                     let owner = root_id.as_ref().map_or(source.as_str(), PackId::as_str);
+                    explicit_root_aliases.push(source.clone());
                     unreadable.push(Unreadable {
                         source: source.clone(),
                         id: root_id.clone(),
@@ -180,6 +183,7 @@ impl ModCatalog {
         Ok(Self {
             inner,
             unreadable,
+            explicit_root_aliases,
             selection: selection.clone(),
         })
     }
@@ -228,7 +232,22 @@ impl ModCatalog {
     pub fn plan(&self, mods: &ModSettings) -> ResolvedPlan {
         match &self.selection {
             Selection::Folder(_) => self.inner.plan(&*SHIPPED_ROOTS, None, &mods.entries),
-            Selection::Paths(_) => self.inner.plan_in_order(&*SHIPPED_ROOTS),
+            Selection::Paths(_) => {
+                let mut plan = self.inner.plan_in_order(&*SHIPPED_ROOTS);
+                if !self.explicit_root_aliases.is_empty() {
+                    let root = self.fixed_root();
+                    let mut sources = vec![root.label.clone()];
+                    sources.extend(self.explicit_root_aliases.iter().cloned());
+                    plan.errors
+                        .push(kit_pack::resolver::PlanError::DuplicateId {
+                            id: root.pack.manifest.id.clone(),
+                            sources,
+                        });
+                    plan.status = kit_pack::resolver::PlanStatus::Blocked;
+                    plan.load_order.clear();
+                }
+                plan
+            }
         }
     }
 
@@ -238,12 +257,18 @@ impl ModCatalog {
     /// # Errors
     ///
     /// The plan is not ready (a broken order, conflicts, missing
-    /// requirements or errors), or pack composition/validation failed; the
-    /// error names the first problem.
+    /// requirements or errors), an explicit path failed to open or aliased
+    /// the installed root, or pack composition/validation failed; the error
+    /// names the first problem.
     pub fn load_validated(
         mut self,
         plan: &ResolvedPlan,
     ) -> Result<(super::PackOverlay, super::ValidatedPack), ModError> {
+        if matches!(self.selection, Selection::Paths(_))
+            && let Some(bad) = self.unreadable.first()
+        {
+            return Err(bad.error.clone());
+        }
         if let Some(problem) = plan_problem(plan) {
             return Err(problem);
         }

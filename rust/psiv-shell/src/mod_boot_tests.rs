@@ -335,8 +335,9 @@ fn a_mod_scene_that_does_not_compile_names_its_mod_and_file() {
 }
 
 #[test]
-fn installed_total_conversion_root_retains_scenes_when_mods_are_disabled() {
-    let (_scratch, install, tc_root, _mods) = sandbox_with_mods("boot-tc-disabled-mods", &[]);
+fn installed_total_conversion_root_retains_scenes_and_reports_malformed_scenes_across_bypass_modes()
+{
+    let (_scratch, install, tc_root, mods) = sandbox_with_mods("boot-tc-disabled-mods", &[]);
     // Turn the installed root into a total_conversion with its own scene.
     let mut manifest: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(tc_root.join("mod.json")).unwrap()).unwrap();
@@ -354,12 +355,19 @@ fn installed_total_conversion_root_retains_scenes_when_mods_are_disabled() {
     )
     .unwrap();
 
-    for source in [
+    let bypass_modes = [
         ModSourceMode::Unconfigured,
         ModSourceMode::DisabledByEnv {
             raw: "none".to_owned(),
         },
-    ] {
+        ModSourceMode::IgnoredForSession {
+            underlying: IgnoredModSource::Directory {
+                mods_dir: mods.clone(),
+            },
+        },
+    ];
+
+    for source in &bypass_modes {
         let booted = boot_with(&install, &tc_root, source.clone(), &ModSettings::default())
             .unwrap_or_else(|f| panic!("{source:?}: {}", f.error));
         assert!(loaded(&booted).is_empty(), "{source:?}");
@@ -367,6 +375,42 @@ fn installed_total_conversion_root_retains_scenes_when_mods_are_disabled() {
             booted.overlay.mod_scene_source(0x0250),
             Some(("installed-tc", "scenes/tc_intro.script")),
             "{source:?}"
+        );
+    }
+
+    // Adding a malformed scene alongside the valid TC scene must fail boot
+    // loudly across all three bypass modes rather than silently falling back
+    // to unmodified() and dropping TC scenes.
+    fs::write(
+        tc_root.join("scenes/tc_broken.script"),
+        b"not valid scene syntax\n",
+    )
+    .unwrap();
+    for source in &bypass_modes {
+        let failed = boot_with(&install, &tc_root, source.clone(), &ModSettings::default())
+            .expect_err("malformed TC scene must fail boot rather than silently dropping scenes");
+        assert_eq!(failed.error.mod_id, "installed-tc", "{source:?}");
+        assert_eq!(
+            failed.error.file, "scenes/tc_broken.script",
+            "{source:?}: {}",
+            failed.error
+        );
+    }
+
+    // A syntactically valid scene that fails runtime compilation must also fail loudly.
+    fs::write(
+        tc_root.join("scenes/tc_broken.script"),
+        b"scene 0x0251\nname bad_npc\ntarget_map 0x010\nset_npc_dialogue 99 0\nend\n",
+    )
+    .unwrap();
+    for source in &bypass_modes {
+        let failed = boot_with(&install, &tc_root, source.clone(), &ModSettings::default())
+            .expect_err("uncompilable TC scene must fail boot across all bypass modes");
+        assert_eq!(failed.error.mod_id, "installed-tc", "{source:?}");
+        assert_eq!(
+            failed.error.file, "scenes/tc_broken.script",
+            "{source:?}: {}",
+            failed.error
         );
     }
 }

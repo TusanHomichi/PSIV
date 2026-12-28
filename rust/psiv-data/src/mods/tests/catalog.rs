@@ -713,3 +713,41 @@ fn load_validated_rejects_stale_ready_plan_when_rescanned_pack_relations_no_long
         "stale Ready plan must be refused when a rescanned overlay introduces a conflict"
     );
 }
+
+#[test]
+fn direct_catalog_api_rejects_explicit_root_alias_in_plan_and_load_validated() {
+    let (_scratch, base, _mods) = synthetic("catalog-explicit-root-alias");
+    // Build a valid standalone Ready plan first to prove load_validated also
+    // refuses an explicit-root-alias catalog even if handed a Ready plan.
+    let clean = ModCatalog::scan(&base, &Selection::Paths(Vec::new())).unwrap();
+    let ready_plan = clean.plan(&ModSettings::default());
+    assert_eq!(ready_plan.status, PlanStatus::Ready);
+
+    let aliased = ModCatalog::scan(&base, &Selection::Paths(vec![base.clone()])).unwrap();
+    let plan = aliased.plan(&ModSettings::default());
+    assert_eq!(plan.status, PlanStatus::Blocked, "{plan:?}");
+    assert!(
+        plan.errors.iter().any(|err| matches!(
+            err,
+            kit_pack::resolver::PlanError::DuplicateId { id, .. } if id.as_str() == "psiv"
+        )),
+        "expected DuplicateId on root id, got: {plan:?}"
+    );
+    let err = aliased
+        .load_validated(&plan)
+        .expect_err("direct scan -> plan -> load_validated must reject explicit root alias");
+    assert!(
+        err.detail.contains("duplicates the installed root"),
+        "{err}"
+    );
+
+    // Even if a caller passes a Ready plan, load_validated still fails closed.
+    let aliased_again = ModCatalog::scan(&base, &Selection::Paths(vec![base.clone()])).unwrap();
+    let err = aliased_again
+        .load_validated(&ready_plan)
+        .expect_err("load_validated must reject explicit root alias even with a Ready plan");
+    assert!(
+        err.detail.contains("duplicates the installed root"),
+        "{err}"
+    );
+}
