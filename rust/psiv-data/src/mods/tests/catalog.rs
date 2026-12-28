@@ -751,3 +751,24 @@ fn direct_catalog_api_rejects_explicit_root_alias_in_plan_and_load_validated() {
         "{err}"
     );
 }
+
+#[test]
+fn load_validated_rejects_stale_empty_plan_for_explicit_overlay_selection() {
+    let (_scratch, base, mods) = synthetic("catalog-explicit-stale-omission");
+    let alpha = init_mod(&mods, "alpha", &json!({}));
+
+    let empty = ModCatalog::scan(&base, &Selection::Paths(Vec::new())).unwrap();
+    let empty_plan = empty.plan(&ModSettings::default());
+    assert_eq!(empty_plan.status, PlanStatus::Ready);
+    assert_eq!(ids(&empty_plan.load_order), ["psiv"]);
+
+    let with_overlay = ModCatalog::scan(&base, &Selection::Paths(vec![alpha])).unwrap();
+    let err = with_overlay
+        .load_validated(&empty_plan)
+        .expect_err("stale empty explicit plan must not silently omit explicit overlays");
+    assert!(
+        err.detail
+            .contains("does not match the explicit mod selection"),
+        "{err}"
+    );
+}

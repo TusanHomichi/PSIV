@@ -107,21 +107,24 @@ impl PreparedWindowMods {
                 // mount it alone (with zero overlays) so its scenes stay active
                 // when launched without mod flags, while keeping ordinary
                 // `base`/`sandbox` roots on the direct `PackOverlay::base` path.
-                let is_tc_manifest =
-                    fs::read_to_string(base_pack.join(psiv_data::mods::MOD_MANIFEST_FILE))
-                        .ok()
-                        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-                        .is_some_and(|v| {
-                            v.get("kind").and_then(serde_json::Value::as_str)
-                                == Some("total_conversion")
-                        });
-                let catalog = if is_tc_manifest {
-                    Some(
-                        ModCatalog::scan(base_pack, &Selection::Paths(Vec::new()))
-                            .map_err(|e| format!("failed to scan total conversion pack: {e}"))?,
-                    )
-                } else {
-                    None
+                // Inspect `mod.json` without following symlinks so a present
+                // but damaged or symlinked descriptor fails closed rather than
+                // silently falling back to `PackOverlay::base`.
+                let manifest_path = base_pack.join(psiv_data::mods::MOD_MANIFEST_FILE);
+                let catalog = match fs::symlink_metadata(&manifest_path) {
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+                    Err(err) => {
+                        return Err(format!(
+                            "cannot inspect pack descriptor {}: {err}",
+                            manifest_path.display()
+                        ));
+                    }
+                    Ok(_) => {
+                        let cat = ModCatalog::scan(base_pack, &Selection::Paths(Vec::new()))
+                            .map_err(|e| format!("failed to scan pack descriptor: {e}"))?;
+                        (cat.root().kind == psiv_data::mods::PackKind::TotalConversion)
+                            .then_some(cat)
+                    }
                 };
                 Ok(Self {
                     source: ModSourceMode::Unconfigured,
@@ -702,6 +705,35 @@ mod tests {
         assert!(!ordinary_resolved.overlay.has_total_conversion());
         assert!(ordinary_resolved.validated.is_none());
         assert!(ordinary_resolved.active_mod_ids.is_empty());
+
+        // Damaged/malformed mod.json under WindowMods::None must fail closed rather
+        // than silently falling back to PackOverlay::base.
+        let damaged_pack = root.join("damaged-pack");
+        copy_dir_all(&default_sandbox_pack(), &damaged_pack);
+        fs::write(damaged_pack.join("mod.json"), b"{ not valid json").unwrap();
+        let damaged_err = PreparedWindowMods::prepare(&damaged_pack, &WindowMods::None, &scratch)
+            .err()
+            .expect("damaged mod.json under WindowMods::None must fail prepare");
+        assert!(
+            damaged_err.contains("mod.json") || damaged_err.contains("invalid JSON"),
+            "{damaged_err}"
+        );
+
+        #[cfg(unix)]
+        {
+            // Symlinked mod.json under WindowMods::None must also fail closed.
+            let symlinked_pack = root.join("symlinked-pack");
+            copy_dir_all(&default_sandbox_pack(), &symlinked_pack);
+            let outside_manifest = root.join("outside-mod.json");
+            fs::copy(symlinked_pack.join("mod.json"), &outside_manifest).unwrap();
+            fs::remove_file(symlinked_pack.join("mod.json")).unwrap();
+            std::os::unix::fs::symlink(&outside_manifest, symlinked_pack.join("mod.json")).unwrap();
+            let symlink_err =
+                PreparedWindowMods::prepare(&symlinked_pack, &WindowMods::None, &scratch)
+                    .err()
+                    .expect("symlinked mod.json under WindowMods::None must fail prepare");
+            assert!(symlink_err.contains("symlink"), "{symlink_err}");
+        }
 
         fs::remove_dir_all(&root).unwrap();
     }

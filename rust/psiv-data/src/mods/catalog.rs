@@ -264,10 +264,21 @@ impl ModCatalog {
         mut self,
         plan: &ResolvedPlan,
     ) -> Result<(super::PackOverlay, super::ValidatedPack), ModError> {
-        if matches!(self.selection, Selection::Paths(_))
-            && let Some(bad) = self.unreadable.first()
-        {
-            return Err(bad.error.clone());
+        if matches!(self.selection, Selection::Paths(_)) {
+            if let Some(bad) = self.unreadable.first() {
+                return Err(bad.error.clone());
+            }
+            let current = self.plan(&ModSettings::default());
+            if let Some(problem) = plan_problem(&current) {
+                return Err(problem);
+            }
+            if plan.root != current.root || plan.load_order != current.load_order {
+                return Err(ModError::new(
+                    "mods",
+                    super::MOD_MANIFEST_FILE,
+                    "stale load plan does not match the explicit mod selection",
+                ));
+            }
         }
         if let Some(problem) = plan_problem(plan) {
             return Err(problem);
