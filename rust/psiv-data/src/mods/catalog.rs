@@ -123,7 +123,6 @@ impl ModCatalog {
             }
         };
 
-        let named = matches!(selection, Selection::Paths(_));
         let mut unreadable = Vec::new();
         for inv in inner.invalid() {
             let owner = inv.id.as_ref().map_or(inv.source.as_str(), PackId::as_str);
@@ -143,8 +142,29 @@ impl ModCatalog {
             });
         }
         // A folder in `mods/` that is no pack is not a candidate;
-        // a path the player named must be one.
-        if named {
+        // a path the player named must be one and must not alias the installed root.
+        if let Selection::Paths(paths) = selection {
+            let root_canon =
+                std::fs::canonicalize(root_dir).unwrap_or_else(|_| root_dir.to_path_buf());
+            let root_id = inner.default_root(None).map(|r| r.pack.manifest.id.clone());
+            for path in paths {
+                let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+                if canon == root_canon {
+                    let source = path.display().to_string();
+                    let owner = root_id.as_ref().map_or(source.as_str(), PackId::as_str);
+                    unreadable.push(Unreadable {
+                        source: source.clone(),
+                        id: root_id.clone(),
+                        error: ModError::new(
+                            owner,
+                            super::MOD_MANIFEST_FILE,
+                            format!(
+                                "explicit mod path `{source}` duplicates the installed root pack"
+                            ),
+                        ),
+                    });
+                }
+            }
             for ign in inner.ignored() {
                 unreadable.push(Unreadable {
                     source: ign.label.clone(),

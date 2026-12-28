@@ -483,3 +483,66 @@ fn resolve_candidates_all_candidates_and_stack_fingerprint_delegate_to_kit_conte
     let fp2 = overlay2.stack_fingerprint().unwrap().unwrap();
     assert_ne!(fp1.sha256, fp2.sha256);
 }
+
+#[test]
+fn three_layer_deferred_symbolic_middle_layer_matches_numeric_conflict_resolution() {
+    let (_scratch, base, mods) = synthetic("overlay-3layer-deferred");
+    let a = init_mod(&mods, "mod_a", &json!({}));
+    let b = init_mod(&mods, "mod_b", &json!({}));
+    let c = init_mod(&mods, "mod_c", &json!({"load_after": ["mod_b"]}));
+
+    // A supplies immediate numeric scene X (item 125 = Monomate).
+    let scene_x_num = "scene 0x0230\nname shared_x\nadd_item 125\nend\n";
+    // B supplies identical scene X using symbolic item ID (deferred until tables load).
+    let scene_x_sym = "scene 0x0230\nname shared_x\nadd_item Monomate\nend\n";
+    // C supplies scene Y and declares load_after: ["mod_b"].
+    let scene_y = "scene 0x0230\nname final_y\nset_mod_flag mod_c:ran true\nend\n";
+
+    super::super::test_fixtures::write_file(&a, "scenes/x.script", scene_x_num.as_bytes());
+    super::super::test_fixtures::write_file(&b, "scenes/x.script", scene_x_sym.as_bytes());
+    super::super::test_fixtures::write_file(&c, "scenes/y.script", scene_y.as_bytes());
+
+    let (overlay_sym, _) = boot(&base, &mods, &all_on(&["mod_a", "mod_b", "mod_c"]))
+        .expect("symbolic middle layer must classify identically to numeric");
+    assert_eq!(overlay_sym.mod_scenes()[&0x0230].name, "final_y");
+    assert_eq!(
+        overlay_sym.mod_scene_source(0x0230),
+        Some(("mod_c", "scenes/y.script"))
+    );
+
+    // Replace B's symbolic spelling with numeric spelling: must match identically.
+    super::super::test_fixtures::write_file(&b, "scenes/x.script", scene_x_num.as_bytes());
+    let (overlay_num, _) = boot(&base, &mods, &all_on(&["mod_a", "mod_b", "mod_c"]))
+        .expect("numeric middle layer succeeds");
+    assert_eq!(overlay_sym.mod_scenes(), overlay_num.mod_scenes());
+}
+
+#[test]
+fn base_root_scenes_do_not_activate_when_unrelated_cosmetic_overlay_is_enabled() {
+    let (_scratch, base, mods) = synthetic("overlay-base-scenes-isolated");
+    let root_scene = "scene 0x0240\nname hidden_root_scene\nset_mod_flag psiv:s true\nend\n";
+    super::super::test_fixtures::write_file(&base, "scenes/root.script", root_scene.as_bytes());
+
+    let (standalone, _) = boot(&base, &mods, &ModSettings::default()).unwrap();
+    assert!(standalone.mod_scenes().is_empty());
+
+    // Enabling an unrelated cosmetic overlay must NOT suddenly activate base root scenes.
+    let art = init_mod(&mods, "art_only", &json!({}));
+    write_mod_asset(&art, "audio/bgm/0x81.wav", b"cosmetic-wav");
+    let (with_art, _) = boot(&base, &mods, &all_on(&["art_only"])).unwrap();
+    assert!(
+        with_art.mod_scenes().is_empty(),
+        "base root scenes must stay inactive under cosmetic overlays"
+    );
+}
+
+#[test]
+fn load_paths_rejects_explicit_path_aliasing_installed_root() {
+    let (_scratch, base, _mods) = synthetic("overlay-explicit-root-alias");
+    let err = load_paths(&base, std::slice::from_ref(&base))
+        .expect_err("explicitly naming the installed root must fail");
+    assert!(
+        err.detail.contains("duplicates the installed root"),
+        "expected duplicate-root error, got: {err}"
+    );
+}

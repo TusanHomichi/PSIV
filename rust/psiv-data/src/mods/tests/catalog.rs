@@ -671,3 +671,45 @@ fn a_broken_copy_keeps_the_saved_choice_without_claiming_an_active_slot() {
         }
     }
 }
+
+#[test]
+fn load_validated_rejects_stale_ready_plan_when_rescanned_pack_relations_no_longer_hold() {
+    let (_scratch, base, mods) = synthetic("catalog-stale-plan");
+    let alpha = init_mod(&mods, "alpha", &json!({}));
+    let beta = init_mod(&mods, "beta", &json!({}));
+
+    let saved = entries(&[("alpha", true), ("beta", true)]);
+    let initial = ModCatalog::scan(&base, &Selection::Folder(mods.clone())).unwrap();
+    let stale_plan = initial.plan(&saved);
+    assert_eq!(stale_plan.status, PlanStatus::Ready);
+    assert_eq!(ids(&stale_plan.load_order), ["psiv", "alpha", "beta"]);
+
+    // Case 1: rescanned `alpha` now requires an absent dependency.
+    write_json(
+        &alpha,
+        MOD_MANIFEST_FILE,
+        &super::super::test_fixtures::overlay_json("alpha", &json!({"requires": {"absent": "*"}})),
+    );
+    let rescanned_missing = ModCatalog::scan(&base, &Selection::Folder(mods.clone())).unwrap();
+    assert!(
+        rescanned_missing.load_validated(&stale_plan).is_err(),
+        "stale Ready plan must be refused when a rescanned overlay adds an unmet requirement"
+    );
+
+    // Case 2: rescanned `beta` now declares a conflict with `alpha`.
+    write_json(
+        &alpha,
+        MOD_MANIFEST_FILE,
+        &super::super::test_fixtures::overlay_json("alpha", &json!({})),
+    );
+    write_json(
+        &beta,
+        MOD_MANIFEST_FILE,
+        &super::super::test_fixtures::overlay_json("beta", &json!({"conflicts": {"alpha": "*"}})),
+    );
+    let rescanned_conflict = ModCatalog::scan(&base, &Selection::Folder(mods.clone())).unwrap();
+    assert!(
+        rescanned_conflict.load_validated(&stale_plan).is_err(),
+        "stale Ready plan must be refused when a rescanned overlay introduces a conflict"
+    );
+}

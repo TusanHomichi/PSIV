@@ -333,3 +333,40 @@ fn a_mod_scene_that_does_not_compile_names_its_mod_and_file() {
     assert!(failed.error.detail.contains("99"), "{}", failed.error);
     assert!(failed.disable.is_some(), "the player can switch it off");
 }
+
+#[test]
+fn installed_total_conversion_root_retains_scenes_when_mods_are_disabled() {
+    let (_scratch, install, tc_root, _mods) = sandbox_with_mods("boot-tc-disabled-mods", &[]);
+    // Turn the installed root into a total_conversion with its own scene.
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(tc_root.join("mod.json")).unwrap()).unwrap();
+    manifest["id"] = json!("installed-tc");
+    manifest["kind"] = json!("total_conversion");
+    fs::write(
+        tc_root.join("mod.json"),
+        serde_json::to_string_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+    fs::create_dir_all(tc_root.join("scenes")).unwrap();
+    fs::write(
+        tc_root.join("scenes/tc_intro.script"),
+        b"scene 0x0250\nname tc_intro\nset_mod_flag installed-tc:seen true\nend\n",
+    )
+    .unwrap();
+
+    for source in [
+        ModSourceMode::Unconfigured,
+        ModSourceMode::DisabledByEnv {
+            raw: "none".to_owned(),
+        },
+    ] {
+        let booted = boot_with(&install, &tc_root, source.clone(), &ModSettings::default())
+            .unwrap_or_else(|f| panic!("{source:?}: {}", f.error));
+        assert!(loaded(&booted).is_empty(), "{source:?}");
+        assert_eq!(
+            booted.overlay.mod_scene_source(0x0250),
+            Some(("installed-tc", "scenes/tc_intro.script")),
+            "{source:?}"
+        );
+    }
+}

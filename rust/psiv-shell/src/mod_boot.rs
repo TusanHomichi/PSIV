@@ -15,8 +15,8 @@
 
 use std::path::Path;
 
-use kit_pack::PackId;
 use kit_pack::resolver::{ResolvedPlan, RowState};
+use kit_pack::{PackId, PackKind};
 use psiv_data::mods::{
     MigrationScan, ModCatalog, ModError, Selection, effective_entries, entries_to_save,
     plan_problem,
@@ -104,6 +104,24 @@ pub fn boot(
             | ModSourceMode::DisabledByEnv { .. }
             | ModSourceMode::IgnoredForSession { .. }
     ) {
+        // An installed total-conversion root may ship its own `scenes/`; mount
+        // it alone (with zero overlays) so its scenes are preserved even when
+        // mods are disabled, unconfigured, or bypassed for the session.
+        if catalog.root().kind == PackKind::TotalConversion
+            && let Ok(root_only_cat) = ModCatalog::scan(base_pack, &Selection::Paths(Vec::new()))
+        {
+            let tc_plan = root_only_cat.plan(&ModSettings::default());
+            if let Ok((overlay, validated)) = root_only_cat.load_validated(&tc_plan)
+                && compile_scenes(&overlay, &validated).is_ok()
+            {
+                return Ok(ModBoot {
+                    source,
+                    overlay,
+                    validated: Some(validated),
+                    skipped: Vec::new(),
+                });
+            }
+        }
         return Ok(unmodified(source, root));
     }
     let fail = |source, error, plan: Option<&ResolvedPlan>| {

@@ -248,15 +248,25 @@ impl PackOverlay {
         overlay.take_files(content);
         overlay.render(content, sources)?;
         overlay.touched = touched(content, &overlay)?;
-        let layers: Vec<(String, PathBuf)> = overlay
+        let layers: Vec<(String, PathBuf, PackKind)> = overlay
             .all_packs()
-            .map(|p| (p.id.as_str().to_owned(), p.dir.clone()))
+            .map(|p| (p.id.as_str().to_owned(), p.dir.clone(), p.kind))
             .collect();
-        for (layer, (pack_id, dir)) in layers.into_iter().enumerate() {
+        for (layer, (pack_id, dir, kind)) in layers.into_iter().enumerate() {
+            // Only total-conversion roots and overlays supply `scenes/`;
+            // base and sandbox roots keep their native scene handling
+            // regardless of whether unrelated overlays are enabled.
+            if layer == 0 && kind != PackKind::TotalConversion {
+                continue;
+            }
             let files = scene_files(content, layer, &dir)?;
             overlay.scenes.add_pack(layer, &pack_id, files)?;
         }
-        overlay.scenes.resolve(content, sources)?;
+        // Defer classification until pending symbolic scripts compile so all
+        // layers (immediate + deferred) are classified together in one pass.
+        if !overlay.scenes.has_pending() {
+            overlay.scenes.resolve(content, sources)?;
+        }
         Ok(overlay)
     }
 
@@ -554,6 +564,11 @@ impl PackOverlay {
 
     /// Deterministic SHA-256 fingerprint of the mounted pack stack, when this
     /// overlay was composed through `kit-pack`.
+    ///
+    /// Note that uncached pack files (including `scenes/` scripts and assets)
+    /// are read from their [`PackSource`](kit_pack::PackSource) when this
+    /// method is called, so modifying a script on disk after mount can change
+    /// the returned digest relative to already-compiled in-memory scenes.
     ///
     /// # Errors
     ///
