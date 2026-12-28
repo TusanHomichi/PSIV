@@ -173,6 +173,9 @@ impl PsivSessionResource {
         if !pack.mod_scenes().is_empty() {
             start = start.with_mod_scenes(pack.mod_scenes().clone());
         }
+        if !pack.compiled_rules().is_empty() {
+            start = start.with_mod_rules(pack.compiled_rules().clone());
+        }
         start = start
             .with_entry_override(pack.entry_override())
             .with_suppress_retail_triggers(pack.suppress_retail_triggers());

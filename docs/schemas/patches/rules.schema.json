@@ -1,0 +1,1468 @@
+{
+  "$defs": {
+    "any": {
+      "anyOf": [
+        {
+          "type": [
+            "null",
+            "boolean",
+            "string",
+            "integer"
+          ]
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/any"
+          },
+          "type": "array"
+        },
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
+          },
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
+            }
+          },
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "formulas": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    }
+                  },
+                  "properties": {
+                    "$add": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "$delete": {
+                      "items": {
+                        "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "$replace": {
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "$replace"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "hooks": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "cancel": {
+                              "anyOf": [
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "commands": {
+                              "anyOf": [
+                                {
+                                  "items": {
+                                    "$ref": "#/$defs/any"
+                                  },
+                                  "maxItems": 4294967295,
+                                  "type": "array"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "hook": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "override_value": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "phase": {
+                              "enum": [
+                                "after",
+                                "before",
+                                "observe",
+                                "register",
+                                "replace"
+                              ]
+                            },
+                            "priority": {
+                              "anyOf": [
+                                {
+                                  "maximum": 2147483647,
+                                  "minimum": -2147483648,
+                                  "type": "integer"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "when": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "$replace": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "cancel": {
+                                  "type": "boolean"
+                                },
+                                "commands": {
+                                  "items": {
+                                    "$ref": "#/$defs/any"
+                                  },
+                                  "maxItems": 4294967295,
+                                  "type": "array"
+                                },
+                                "hook": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                },
+                                "override_value": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "phase": {
+                                  "enum": [
+                                    "after",
+                                    "before",
+                                    "observe",
+                                    "register",
+                                    "replace"
+                                  ]
+                                },
+                                "priority": {
+                                  "maximum": 2147483647,
+                                  "minimum": -2147483648,
+                                  "type": "integer"
+                                },
+                                "when": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "hook",
+                                "phase"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "$replace"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "properties": {
+                    "$add": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "cancel": {
+                              "type": "boolean"
+                            },
+                            "commands": {
+                              "items": {
+                                "$ref": "#/$defs/any"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            },
+                            "hook": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "override_value": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              ]
+                            },
+                            "phase": {
+                              "enum": [
+                                "after",
+                                "before",
+                                "observe",
+                                "register",
+                                "replace"
+                              ]
+                            },
+                            "priority": {
+                              "maximum": 2147483647,
+                              "minimum": -2147483648,
+                              "type": "integer"
+                            },
+                            "when": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "hook",
+                            "phase"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "$delete": {
+                      "items": {
+                        "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "$replace": {
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "cancel": {
+                              "type": "boolean"
+                            },
+                            "commands": {
+                              "items": {
+                                "$ref": "#/$defs/any"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            },
+                            "hook": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            },
+                            "override_value": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              ]
+                            },
+                            "phase": {
+                              "enum": [
+                                "after",
+                                "before",
+                                "observe",
+                                "register",
+                                "replace"
+                              ]
+                            },
+                            "priority": {
+                              "maximum": 2147483647,
+                              "minimum": -2147483648,
+                              "type": "integer"
+                            },
+                            "when": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "hook",
+                            "phase"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "$replace"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "providers": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "formula": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "rules": {
+                              "anyOf": [
+                                {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "id": {
+                                        "anyOf": [
+                                          {
+                                            "type": "null"
+                                          },
+                                          {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          }
+                                        ]
+                                      },
+                                      "priority": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "value": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "when": {
+                                        "anyOf": [
+                                          {
+                                            "type": "null"
+                                          },
+                                          {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "value"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "maxItems": 4294967295,
+                                  "type": "array"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "slot": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "$replace": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "formula": {
+                                  "anyOf": [
+                                    {
+                                      "type": "null"
+                                    },
+                                    {
+                                      "maxLength": 4294967295,
+                                      "type": "string"
+                                    }
+                                  ]
+                                },
+                                "rules": {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "id": {
+                                        "anyOf": [
+                                          {
+                                            "type": "null"
+                                          },
+                                          {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          }
+                                        ]
+                                      },
+                                      "priority": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "value": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "when": {
+                                        "anyOf": [
+                                          {
+                                            "type": "null"
+                                          },
+                                          {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "value"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "maxItems": 4294967295,
+                                  "type": "array"
+                                },
+                                "slot": {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "slot"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "$replace"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "properties": {
+                    "$add": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "formula": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              ]
+                            },
+                            "rules": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "id": {
+                                    "anyOf": [
+                                      {
+                                        "type": "null"
+                                      },
+                                      {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    ]
+                                  },
+                                  "priority": {
+                                    "maximum": 2147483647,
+                                    "minimum": -2147483648,
+                                    "type": "integer"
+                                  },
+                                  "value": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  },
+                                  "when": {
+                                    "anyOf": [
+                                      {
+                                        "type": "null"
+                                      },
+                                      {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "value"
+                                ],
+                                "type": "object"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            },
+                            "slot": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "slot"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "$delete": {
+                      "items": {
+                        "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "$replace": {
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "formula": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "maxLength": 4294967295,
+                                  "type": "string"
+                                }
+                              ]
+                            },
+                            "rules": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "id": {
+                                    "anyOf": [
+                                      {
+                                        "type": "null"
+                                      },
+                                      {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    ]
+                                  },
+                                  "priority": {
+                                    "maximum": 2147483647,
+                                    "minimum": -2147483648,
+                                    "type": "integer"
+                                  },
+                                  "value": {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  },
+                                  "when": {
+                                    "anyOf": [
+                                      {
+                                        "type": "null"
+                                      },
+                                      {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "value"
+                                ],
+                                "type": "object"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            },
+                            "slot": {
+                              "maxLength": 4294967295,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "slot"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "$replace"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "rule_tables": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "priority": {
+                            "maximum": 2147483647,
+                            "minimum": -2147483648,
+                            "type": "integer"
+                          },
+                          "value": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "when": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "value"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    }
+                  },
+                  "properties": {
+                    "$add": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  }
+                                ]
+                              },
+                              "priority": {
+                                "maximum": 2147483647,
+                                "minimum": -2147483648,
+                                "type": "integer"
+                              },
+                              "value": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "when": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "$delete": {
+                      "items": {
+                        "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "$replace": {
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  }
+                                ]
+                              },
+                              "priority": {
+                                "maximum": 2147483647,
+                                "minimum": -2147483648,
+                                "type": "integer"
+                              },
+                              "value": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "when": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "maxLength": 4294967295,
+                                    "type": "string"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 4294967295,
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "$replace"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "scripts": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "autostart": {
+                              "anyOf": [
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "$unset": {
+                                      "const": true
+                                    }
+                                  },
+                                  "required": [
+                                    "$unset"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "steps": {
+                              "items": {
+                                "$ref": "#/$defs/any"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "$replace": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "autostart": {
+                                  "type": "boolean"
+                                },
+                                "steps": {
+                                  "items": {
+                                    "$ref": "#/$defs/any"
+                                  },
+                                  "maxItems": 4294967295,
+                                  "type": "array"
+                                }
+                              },
+                              "required": [
+                                "steps"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "$replace"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    }
+                  },
+                  "properties": {
+                    "$add": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "autostart": {
+                              "type": "boolean"
+                            },
+                            "steps": {
+                              "items": {
+                                "$ref": "#/$defs/any"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "steps"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "$delete": {
+                      "items": {
+                        "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "$replace": {
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "autostart": {
+                              "type": "boolean"
+                            },
+                            "steps": {
+                              "items": {
+                                "$ref": "#/$defs/any"
+                              },
+                              "maxItems": 4294967295,
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "steps"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "$replace"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "formulas": {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "hooks": {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cancel": {
+                      "type": "boolean"
+                    },
+                    "commands": {
+                      "items": {
+                        "$ref": "#/$defs/any"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    },
+                    "hook": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    },
+                    "override_value": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "phase": {
+                      "enum": [
+                        "after",
+                        "before",
+                        "observe",
+                        "register",
+                        "replace"
+                      ]
+                    },
+                    "priority": {
+                      "maximum": 2147483647,
+                      "minimum": -2147483648,
+                      "type": "integer"
+                    },
+                    "when": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "hook",
+                    "phase"
+                  ],
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
+            "providers": {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "formula": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "rules": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "priority": {
+                            "maximum": 2147483647,
+                            "minimum": -2147483648,
+                            "type": "integer"
+                          },
+                          "value": {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          },
+                          "when": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "value"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    },
+                    "slot": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "slot"
+                  ],
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
+            "rule_tables": {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "priority": {
+                        "maximum": 2147483647,
+                        "minimum": -2147483648,
+                        "type": "integer"
+                      },
+                      "value": {
+                        "maxLength": 4294967295,
+                        "type": "string"
+                      },
+                      "when": {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "maxLength": 4294967295,
+                            "type": "string"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 4294967295,
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "scripts": {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "autostart": {
+                      "type": "boolean"
+                    },
+                    "steps": {
+                      "items": {
+                        "$ref": "#/$defs/any"
+                      },
+                      "maxItems": 4294967295,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "steps"
+                  ],
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "$replace"
+      ],
+      "type": "object"
+    }
+  ],
+  "description": "`patches/rules/*.json` in an overlay: a sparse patch the kit composes over the root's `rules/*.json`.",
+  "title": "PSIV patch: rules/*.json"
+}

@@ -51,6 +51,12 @@ impl Runtime {
         let (battle, events) = prepared.roll(&mut rng2);
         // `GameMode_LoadBattle`'s `VDP_EnableDisplay` (`ps4.asm:10062`).
         self.effects.cram.enable_display();
+        if self.mod_runtime.is_active() {
+            let enemy_count = battle.roster().side(psiv_core::battle::Side::Enemy).count();
+            let party_count = battle.roster().side(psiv_core::battle::Side::Party).count();
+            self.mod_runtime
+                .on_battle_start(index, enemy_count, party_count, true, &mut self.game);
+        }
         self.battle = Some(battle);
         self.scene_battle = Some(index);
         Ok(BattleTimeline {

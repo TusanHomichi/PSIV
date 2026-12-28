@@ -45,6 +45,7 @@ rust/psiv-core/src/battle/engine_enemy.rs
 rust/psiv-core/src/battle/equipment.rs
 rust/psiv-core/src/battle/event.rs
 rust/psiv-core/src/battle/fighters.rs
+rust/psiv-core/src/battle/formula_hooks.rs
 rust/psiv-core/src/battle/item.rs
 rust/psiv-core/src/battle/macro_exec.rs
 rust/psiv-core/src/battle/mod.rs
@@ -227,6 +228,8 @@ rust/psiv-data/src/mods/mod_state.rs
 rust/psiv-data/src/mods/overlay.rs
 rust/psiv-data/src/mods/overlay_validate.rs
 rust/psiv-data/src/mods/patching.rs
+rust/psiv-data/src/mods/rules/compile.rs
+rust/psiv-data/src/mods/rules/mod.rs
 rust/psiv-data/src/mods/saves.rs
 rust/psiv-data/src/mods/scenes.rs
 rust/psiv-data/src/mods/schema_gen.rs
@@ -621,6 +624,11 @@ rust/psiv-runtime/src/loot.rs
 rust/psiv-runtime/src/map_change.rs
 rust/psiv-runtime/src/map_load_adjust.rs
 rust/psiv-runtime/src/map_updates.rs
+rust/psiv-runtime/src/mod_runtime/battle_adapter.rs
+rust/psiv-runtime/src/mod_runtime/commands.rs
+rust/psiv-runtime/src/mod_runtime/hooks.rs
+rust/psiv-runtime/src/mod_runtime/mod.rs
+rust/psiv-runtime/src/mod_runtime/scripts.rs
 rust/psiv-runtime/src/new_game.rs
 rust/psiv-runtime/src/pad.rs
 rust/psiv-runtime/src/progression.rs

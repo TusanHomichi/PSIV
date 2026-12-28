@@ -160,6 +160,22 @@ impl Runtime {
             // Current_Money once, including vehicle battles. Escaping after
             // killing an enemy does not pay its accumulated pool.
             if battle.outcome() == Some(psiv_core::battle::Outcome::Victory) {
+                if self.mod_runtime.is_active() {
+                    let living_count = u16::try_from(
+                        battle
+                            .roster()
+                            .living(psiv_core::battle::Side::Party)
+                            .count(),
+                    )
+                    .unwrap_or(u16::MAX);
+                    self.mod_runtime.on_battle_victory(
+                        battle.pools().experience,
+                        living_count,
+                        battle.pools().meseta,
+                        battle.is_vehicle(),
+                        &mut self.game,
+                    );
+                }
                 self.game.add_money(u32::from(battle.pools().meseta));
                 self.game.set_money(self.game.money().min(9_999_999));
                 // Battle_CheckItemDrop ($3158, ps4.asm:4831): runs after
@@ -322,6 +338,17 @@ impl Runtime {
         let (battle, events) = prepared.roll(&mut rng2);
         // `GameMode_LoadBattle`'s `VDP_EnableDisplay` (`ps4.asm:10062`).
         self.effects.cram.enable_display();
+        if self.mod_runtime.is_active() {
+            let enemy_count = battle.roster().side(psiv_core::battle::Side::Enemy).count();
+            let party_count = battle.roster().side(psiv_core::battle::Side::Party).count();
+            self.mod_runtime.on_battle_start(
+                formation,
+                enemy_count,
+                party_count,
+                false,
+                &mut self.game,
+            );
+        }
         self.battle = Some(battle);
         self.scene_battle = None;
         Ok(events)
@@ -356,8 +383,19 @@ impl Runtime {
             &mut self.seeded_rng,
             true,
         );
-        battle
-            .round_with_inventory(orders, &set.data, self.game.inventory_mut(), &mut rng2)
-            .map_err(|e| BridgeError::Rejected(e.to_string()))
+        let result = if self.mod_runtime.has_battle_overrides() {
+            let mut adapter = self.mod_runtime.battle_adapter();
+            battle.round_with_hooks(
+                orders,
+                &set.data,
+                self.game.inventory_mut(),
+                &mut rng2,
+                Some(&mut adapter),
+            )
+        } else {
+            battle.round_with_inventory(orders, &set.data, self.game.inventory_mut(), &mut rng2)
+        };
+        self.mod_runtime.flush_commands(&mut self.game);
+        result.map_err(|e| BridgeError::Rejected(e.to_string()))
     }
 }

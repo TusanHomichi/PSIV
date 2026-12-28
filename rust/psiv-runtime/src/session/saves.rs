@@ -98,7 +98,8 @@ impl Session {
     pub fn snapshot_live_state(&self) -> Result<LiveSessionSnapshot, String> {
         let sram = self.snapshot_sram_bytes()?;
         let mod_state = self.core().runtime.mod_state().clone();
-        Ok(LiveSessionSnapshot::new(sram, mod_state))
+        let modules = self.core().runtime.mod_runtime().modules().clone();
+        Ok(LiveSessionSnapshot::new(sram, mod_state, modules))
     }
 
     /// Performs the title's destructive ERASE DATA for `slot`: the file's
@@ -257,6 +258,9 @@ impl SessionCore {
             runtime
                 .enable_battles(files)
                 .map_err(|error| error.to_string())?;
+        }
+        if !self.mod_rules.is_empty() {
+            runtime.install_mod_rules(&self.mod_rules)?;
         }
         self.game_cleared_written = runtime.game_cleared();
         self.runtime = runtime;

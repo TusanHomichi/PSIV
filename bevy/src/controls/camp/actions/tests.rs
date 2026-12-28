@@ -175,11 +175,17 @@ fn normal_attacks_reach_the_reward_check_and_save_requires_the_second_slot() {
     assert!(finished && recorded);
     assert_eq!(writes, [1]);
     let save = Runtime::slot_path(paths.save_dir(), 1).unwrap();
+    let lock = Runtime::slot_lock_path(paths.save_dir(), 1).unwrap();
     assert_eq!(
-        fs::read(save).unwrap(),
+        fs::read(&save).unwrap(),
         host.session().runtime().slot_bytes(1).unwrap()
     );
-    assert_eq!(fs::read_dir(paths.save_dir()).unwrap().count(), 1);
+    let entries: Vec<_> = fs::read_dir(paths.save_dir())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert!(entries.contains(&save));
+    assert!(entries.iter().all(|p| p == &save || p == &lock));
     drop(host);
     fs::remove_dir_all(scratch).unwrap();
 }

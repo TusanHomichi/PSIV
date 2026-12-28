@@ -155,6 +155,20 @@ pub(super) fn check_saves(paths: &IsolatedPaths, slots: &[usize]) -> Result<(), 
             return Err(format!("aliased save slot {slot}"));
         }
     }
+    for &slot in slots {
+        let lock = Runtime::slot_lock_path(paths.save_dir(), slot).map_err(|e| e.to_string())?;
+        if let Some(i) = files.iter().position(|p| p == &lock) {
+            files.swap_remove(i);
+            let meta = fs::symlink_metadata(&lock).map_err(|e| e.to_string())?;
+            if !meta.is_file() {
+                return Err(format!("unexpected save entry: {}", lock.display()));
+            }
+            #[cfg(unix)]
+            if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
+                return Err(format!("aliased save lock {slot}"));
+            }
+        }
+    }
     if !files.is_empty() {
         return Err("unexpected file in isolated save directory".into());
     }

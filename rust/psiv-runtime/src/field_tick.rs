@@ -274,6 +274,14 @@ impl Runtime {
             self.run_map_updates();
         }
         self.camera.commit_driver();
+        if self.mod_runtime.is_active()
+            && !self.field_suspended
+            && !map_changed
+            && self.scene.is_none()
+        {
+            self.mod_runtime
+                .tick_field(self.map.id().0, self.frames, &mut self.game);
+        }
         events
     }
 

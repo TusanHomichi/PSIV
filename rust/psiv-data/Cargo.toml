@@ -9,8 +9,10 @@ license.workspace = true
 
 [dependencies]
 kit-diag.workspace = true
+kit-expr.workspace = true
 kit-pack.workspace = true
 kit-settings.workspace = true
+kit-state.workspace = true
 kit-tiled.workspace = true
 schemars.workspace = true
 serde.workspace = true

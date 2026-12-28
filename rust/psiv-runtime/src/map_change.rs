@@ -608,6 +608,9 @@ impl Runtime {
         // The shell discards its scene-created actors on MapChanged.
         self.scene_created_field_objects = false;
         self.talk_facings.clear();
+        if self.mod_runtime.is_active() {
+            self.mod_runtime.on_map_enter(target.0, 0, &mut self.game);
+        }
         Ok(LoadedMap { map: target, music })
     }
 }

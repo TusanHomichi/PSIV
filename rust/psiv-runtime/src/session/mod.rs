@@ -390,6 +390,9 @@ struct SessionCore {
     text_speed: psiv_data::TextSpeed,
     /// Mod-defined scene programs registered on every runtime built or loaded.
     mod_scenes: std::collections::BTreeMap<u16, psiv_data::DataSceneProgram>,
+    /// Compiled mod rules (`kit-expr` formulas/rule tables, hooks, providers,
+    /// scripts) installed on every runtime built or loaded.
+    mod_rules: psiv_data::mods::CompiledRules,
     /// Optional mod `(entry_map, entry_spawn)` override replacing retail START.
     entry_override: Option<(u16, u16)>,
     /// Campaign-mode retail trigger suppression preserved across front-door rebuilds.
@@ -474,6 +477,7 @@ impl SessionCore {
             battle_rng_mode: psiv_core::BattleRngMode::RetailFeel,
             text_speed: psiv_data::TextSpeed::Retail,
             mod_scenes: std::collections::BTreeMap::new(),
+            mod_rules: psiv_data::mods::CompiledRules::default(),
             entry_override: None,
             suppress_retail_triggers: false,
             accept_blocked: false,

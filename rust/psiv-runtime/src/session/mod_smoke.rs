@@ -220,6 +220,7 @@ pub fn run_mod_smoke_test(
         let mut start = Session::start(game_data.clone())
             .with_saves(store.clone())
             .with_mod_scenes(overlay.mod_scenes().clone())
+            .with_mod_rules(overlay.compiled_rules().clone())
             .with_entry_override(entry_override)
             .with_suppress_retail_triggers(overlay.suppress_retail_triggers())
             .with_scene_dialogue_autoclose(true);

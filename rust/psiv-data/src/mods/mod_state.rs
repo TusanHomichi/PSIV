@@ -4,7 +4,8 @@
 //! immutable while story mods persist unlimited `<mod_id>:<name>` flags and
 //! signed 64-bit integer counters without cross-mod collisions.
 
-use schemars::JsonSchema;
+use kit_pack::PackId;
+use kit_state::{ModStateFile, ModuleState, StateError, StateLimits};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -14,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Current schema version for `slot_N.mod_state.json`.
-pub const MOD_SAVE_STATE_SCHEMA_VERSION: u32 = 1;
+pub const MOD_SAVE_STATE_SCHEMA_VERSION: u32 = kit_state::MOD_STATE_SCHEMA_VERSION;
 
 /// Published JSON Schema filename for `slot_N.mod_state.json`.
 pub const MOD_STATE_SCHEMA_FILE: &str = "mod_state.schema.json";
@@ -85,6 +86,8 @@ pub enum ModStateFileError {
     },
     /// Invalid `<mod_id>:<name>` key in `flags` or `vars`.
     InvalidKey(String),
+    /// Payload exceeded `kit-state` resource limits.
+    LimitExceeded(String),
 }
 
 impl fmt::Display for ModStateFileError {
@@ -97,6 +100,25 @@ impl fmt::Display for ModStateFileError {
                 "unsupported mod state sidecar schema_version {found} (expected {expected})"
             ),
             Self::InvalidKey(msg) => write!(f, "mod state sidecar {msg}"),
+            Self::LimitExceeded(msg) => write!(f, "mod state sidecar {msg}"),
+        }
+    }
+}
+
+impl From<StateError> for ModStateFileError {
+    fn from(err: StateError) -> Self {
+        match err {
+            StateError::Io(io) => Self::Io(io),
+            StateError::UnsupportedVersion { found, expected } => {
+                Self::UnsupportedVersion { found, expected }
+            }
+            StateError::InvalidKey { key, reason } => {
+                Self::InvalidKey(format!("invalid mod state key `{key}`: {reason}"))
+            }
+            StateError::LimitExceeded { limit, found, max } => {
+                Self::LimitExceeded(format!("{limit} exceeded ({found} > {max})"))
+            }
+            other => Self::Json(other.to_string()),
         }
     }
 }
@@ -117,11 +139,12 @@ impl From<std::io::Error> for ModStateFileError {
 }
 
 /// On-disk JSON payload for `slot_N.mod_state.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+///
+/// Wire-compatible with [`kit_state::ModStateFile`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModSaveStateFile {
     /// Format version; must equal [`MOD_SAVE_STATE_SCHEMA_VERSION`].
-    #[schemars(extend("const" = MOD_SAVE_STATE_SCHEMA_VERSION))]
     pub schema_version: u32,
     /// Set mod-namespaced boolean flags (`<mod_id>:<name>` -> `bool`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -129,6 +152,9 @@ pub struct ModSaveStateFile {
     /// Nonzero mod-namespaced signed 64-bit integer counters (`<mod_id>:<name>` -> `i64`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub vars: BTreeMap<String, i64>,
+    /// Versioned structured per-module persistent state owned by each [`PackId`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub modules: BTreeMap<PackId, ModuleState>,
 }
 
 impl ModSaveStateFile {
@@ -137,10 +163,20 @@ impl ModSaveStateFile {
         flags: BTreeMap<String, bool>,
         vars: BTreeMap<String, i64>,
     ) -> Result<Self, ModStateFileError> {
+        Self::with_modules(flags, vars, BTreeMap::new())
+    }
+
+    /// Constructs a validated sidecar payload with flags, vars, and per-module state.
+    pub fn with_modules(
+        flags: BTreeMap<String, bool>,
+        vars: BTreeMap<String, i64>,
+        modules: BTreeMap<PackId, ModuleState>,
+    ) -> Result<Self, ModStateFileError> {
         let mut file = Self {
             schema_version: MOD_SAVE_STATE_SCHEMA_VERSION,
             flags,
             vars,
+            modules,
         };
         file.validate()?;
         file.flags.retain(|_, v| *v);
@@ -148,13 +184,41 @@ impl ModSaveStateFile {
         Ok(file)
     }
 
-    /// Whether the sidecar carries no flags and no nonzero variables.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.flags.is_empty() && self.vars.is_empty()
+    /// Converts into a [`kit_state::ModStateFile`] after validating against
+    /// [`StateLimits::default`].
+    pub fn to_kit_state_file(&self) -> Result<ModStateFile, ModStateFileError> {
+        self.validate()?;
+        let mut out = ModStateFile {
+            schema_version: self.schema_version,
+            flags: self.flags.clone(),
+            vars: self.vars.clone(),
+            modules: self.modules.clone(),
+        };
+        out.validate(&StateLimits::default())?;
+        out.canonicalize();
+        Ok(out)
     }
 
-    /// Validates `schema_version` and every `<mod_id>:<name>` key.
+    /// Builds a [`ModSaveStateFile`] from a validated [`kit_state::ModStateFile`].
+    #[must_use]
+    pub fn from_kit_state_file(file: ModStateFile) -> Self {
+        Self {
+            schema_version: file.schema_version,
+            flags: file.flags,
+            vars: file.vars,
+            modules: file.modules,
+        }
+    }
+
+    /// Whether the sidecar carries no flags, no nonzero variables, and no
+    /// per-module state.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.flags.is_empty() && self.vars.is_empty() && self.modules.is_empty()
+    }
+
+    /// Validates `schema_version`, every `<mod_id>:<name>` key, and
+    /// `kit-state` resource limits.
     pub fn validate(&self) -> Result<(), ModStateFileError> {
         if self.schema_version != MOD_SAVE_STATE_SCHEMA_VERSION {
             return Err(ModStateFileError::UnsupportedVersion {
@@ -165,6 +229,13 @@ impl ModSaveStateFile {
         for key in self.flags.keys().chain(self.vars.keys()) {
             validate_mod_state_key(key).map_err(ModStateFileError::InvalidKey)?;
         }
+        let kit_view = ModStateFile {
+            schema_version: self.schema_version,
+            flags: self.flags.clone(),
+            vars: self.vars.clone(),
+            modules: self.modules.clone(),
+        };
+        kit_view.validate(&StateLimits::default())?;
         Ok(())
     }
 }
@@ -175,12 +246,11 @@ pub fn slot_mod_state_path(directory: &Path, slot: usize) -> PathBuf {
     directory.join(format!("slot_{}.mod_state.json", slot + 1))
 }
 
-/// Parses and validates a `slot_N.mod_state.json` string fail-closed.
+/// Parses and validates a `slot_N.mod_state.json` string fail-closed using
+/// `kit-state`'s strict parser and [`StateLimits::default`].
 pub fn parse_mod_state_str(raw: &str) -> Result<ModSaveStateFile, ModStateFileError> {
-    let parsed: ModSaveStateFile =
-        serde_json::from_str(raw).map_err(|err| ModStateFileError::Json(err.to_string()))?;
-    parsed.validate()?;
-    Ok(parsed)
+    let parsed = kit_state::parse_mod_state_str(raw)?;
+    Ok(ModSaveStateFile::from_kit_state_file(parsed))
 }
 
 /// Reads and validates `slot_N.mod_state.json` if present; returns `Ok(None)`

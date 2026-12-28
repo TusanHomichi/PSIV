@@ -9,9 +9,9 @@
 
 use super::ModError;
 use super::ext::PsivExt;
-use super::mod_state::{MOD_STATE_SCHEMA_FILE, ModSaveStateFile};
+use super::mod_state::MOD_STATE_SCHEMA_FILE;
 use super::saves::ModProfile;
-use super::spec::{MAPS, SPRITES, content_spec};
+use super::spec::{MAPS, RULES, SPRITES, content_spec};
 use crate::settings::{PlayerSettings, SETTINGS_SCHEMA_FILE};
 use kit_pack::PackSource as _;
 use kit_pack::schema::{DRAFT_2020_12, manifest_schema};
@@ -57,6 +57,7 @@ fn patch_targets() -> impl Iterator<Item = (String, String, &'static str)> {
             let (rel, glob) = match name.as_str() {
                 MAPS => ("map", "maps/*.json".to_owned()),
                 SPRITES => ("sprite", "sprites/*.json".to_owned()),
+                RULES => ("rules", "rules/*.json".to_owned()),
                 file => (file.strip_suffix(".json").unwrap_or(file), file.to_owned()),
             };
             (format!("{PATCHES}/{rel}.schema.json"), glob, name.as_str())
@@ -146,9 +147,9 @@ fn mod_schema_set() -> kit_pack::schema::SchemaSet {
     set.insert(
         MOD_STATE_SCHEMA_FILE,
         titled(
-            type_schema::<ModSaveStateFile>(),
+            kit_state::mod_state_schema(),
             "PSIV slot_N.mod_state.json",
-            "`saves/mods/<profile>/slot_N.mod_state.json`: per-slot mod-namespaced flags and counters kept beside retail `.sram`.",
+            "`saves/mods/<profile>/slot_N.mod_state.json`: per-slot mod-namespaced flags, counters, and versioned module state kept beside retail `.sram`.",
         ),
     );
     set.insert(

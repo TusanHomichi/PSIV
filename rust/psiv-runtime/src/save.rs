@@ -226,6 +226,7 @@ pub(super) fn construct_runtime(
         scene_overrides: Default::default(),
         fired_custom_triggers: Default::default(),
         suppress_retail_triggers: false,
+        mod_runtime: crate::mod_runtime::PsivModRuntime::empty(),
     };
     runtime.sync_vehicle_selector()?;
     runtime.apply_travel_entry();
@@ -269,18 +270,27 @@ impl From<RuntimeSaveError> for SessionSaveError {
 }
 
 /// An opaque in-memory live runtime snapshot (`SRAM` bytes + mod-namespaced
-/// state) captured by [`Session::snapshot_live_state`] and restored by
-/// [`Start::from_live_snapshot`] across `--dev` hot reloads without exposing
-/// runtime mutators across the S6 boundary.
+/// state + per-module state) captured by [`Session::snapshot_live_state`] and
+/// restored by [`Start::from_live_snapshot`] across `--dev` hot reloads without
+/// exposing runtime mutators across the S6 boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveSessionSnapshot {
     sram: Vec<u8>,
     mod_state: psiv_core::ModState,
+    modules: std::collections::BTreeMap<kit_pack::PackId, kit_state::ModuleState>,
 }
 
 impl LiveSessionSnapshot {
-    pub(crate) fn new(sram: Vec<u8>, mod_state: psiv_core::ModState) -> Self {
-        Self { sram, mod_state }
+    pub(crate) fn new(
+        sram: Vec<u8>,
+        mod_state: psiv_core::ModState,
+        modules: std::collections::BTreeMap<kit_pack::PackId, kit_state::ModuleState>,
+    ) -> Self {
+        Self {
+            sram,
+            mod_state,
+            modules,
+        }
     }
 
     pub(crate) fn sram(&self) -> &[u8] {
@@ -289,6 +299,12 @@ impl LiveSessionSnapshot {
 
     pub(crate) fn mod_state(&self) -> &psiv_core::ModState {
         &self.mod_state
+    }
+
+    pub(crate) fn modules(
+        &self,
+    ) -> &std::collections::BTreeMap<kit_pack::PackId, kit_state::ModuleState> {
+        &self.modules
     }
 }
 
@@ -519,6 +535,12 @@ impl Runtime {
         Ok(directory.join(format!("slot_{}.sram", slot + 1)))
     }
 
+    /// Returns the deterministic advisory lock path (`kit-state`) for a visible save slot.
+    pub fn slot_lock_path(directory: &Path, slot: usize) -> Result<PathBuf, RuntimeSaveError> {
+        validate_slot(slot)?;
+        Ok(directory.join(format!(".slot_{}.lock", slot + 1)))
+    }
+
     /// The exact retail-shaped slot bytes the ordinary writer persists.
     /// Read-only: native replay compares a chapter boundary without performing
     /// a SAVE action or introducing a second encoding path. It marks
@@ -575,12 +597,13 @@ impl Runtime {
                 .as_bytes()
                 .to_vec();
         }
-        let sidecar = if self.game.mod_state().is_empty() {
+        let sidecar = if self.game.mod_state().is_empty() && self.mod_runtime.modules().is_empty() {
             None
         } else {
-            Some(psiv_data::mods::ModSaveStateFile::new(
+            Some(psiv_data::mods::ModSaveStateFile::with_modules(
                 self.game.mod_state().flags().clone(),
                 self.game.mod_state().vars().clone(),
+                self.mod_runtime.modules().clone(),
             )?)
         };
         crate::save_txn::commit_slot_transaction(directory, slot, &bytes, sidecar.as_ref())
@@ -611,6 +634,7 @@ impl Runtime {
             let mod_state = psiv_core::ModState::from_parts(sidecar.flags, sidecar.vars)
                 .map_err(|err| psiv_data::mods::ModStateFileError::InvalidKey(err.to_string()))?;
             *runtime.game.mod_state_mut() = mod_state;
+            runtime.mod_runtime.set_modules(sidecar.modules);
         }
         Ok(runtime)
     }
@@ -665,9 +689,53 @@ impl Runtime {
         self.game.mod_state()
     }
 
+    /// Read-only view of the attached [`crate::PsivModRuntime`].
+    #[must_use]
+    pub fn mod_runtime(&self) -> &crate::mod_runtime::PsivModRuntime {
+        &self.mod_runtime
+    }
+
+    /// Installs compiled mod rules onto this runtime, preserving loaded
+    /// per-module save state, resetting transient runtime state BEFORE map
+    /// entry hooks run, and firing `field.map_enter` for the initial map.
+    pub(crate) fn install_mod_rules(
+        &mut self,
+        rules: &psiv_data::mods::CompiledRules,
+    ) -> Result<(), String> {
+        let preserved_modules = self.mod_runtime.modules().clone();
+        let mut mod_rt = crate::mod_runtime::PsivModRuntime::from_compiled_rules(rules)?;
+        mod_rt.set_modules(preserved_modules);
+        mod_rt.reset_transient_state();
+        mod_rt.flush_commands(&mut self.game);
+        mod_rt.on_map_enter(self.map.id().0, 0, &mut self.game);
+        self.mod_runtime = mod_rt;
+        Ok(())
+    }
+
+    /// Replaces the attached mod runtime (crate-private for tests and custom
+    /// programmatic builders), preserving loaded module state and resetting
+    /// transient state before firing initial map entry.
+    #[cfg(test)]
+    pub(crate) fn install_custom_mod_runtime(
+        &mut self,
+        mut mod_rt: crate::mod_runtime::PsivModRuntime,
+    ) {
+        let preserved_modules = self.mod_runtime.modules().clone();
+        mod_rt.set_modules(preserved_modules);
+        mod_rt.reset_transient_state();
+        mod_rt.flush_commands(&mut self.game);
+        mod_rt.on_map_enter(self.map.id().0, 0, &mut self.game);
+        self.mod_runtime = mod_rt;
+    }
+
     /// Mutable access to mod-namespaced state (crate-private to preserve the S6 boundary).
     pub(crate) fn mod_state_mut(&mut self) -> &mut psiv_core::ModState {
         self.game.mod_state_mut()
+    }
+
+    /// Mutable access to the mod runtime (crate-private to preserve the S6 boundary).
+    pub(crate) fn mod_runtime_mut(&mut self) -> &mut crate::mod_runtime::PsivModRuntime {
+        &mut self.mod_runtime
     }
 
     /// Sets campaign-mode retail trigger suppression (`mod.json`

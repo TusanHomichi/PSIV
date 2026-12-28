@@ -12,13 +12,13 @@ description = "Isolated Bevy 0.20.1 development host for PSIV's psiv-runtime::Se
 [dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["2d", "ui", "bevy_audio"] }
 clap = { version = "4", features = ["derive"] }
-kit-audio = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "19c0aef395d3282b63b9834096ef117376588d16" }
-kit-bevy-host = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "19c0aef395d3282b63b9834096ef117376588d16" }
-kit-bevy-shell = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "19c0aef395d3282b63b9834096ef117376588d16", features = ["audio"] }
-kit-diag = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "19c0aef395d3282b63b9834096ef117376588d16" }
-kit-io = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "19c0aef395d3282b63b9834096ef117376588d16" }
-kit-oracle = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "19c0aef395d3282b63b9834096ef117376588d16" }
-kit-viewport = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "19c0aef395d3282b63b9834096ef117376588d16" }
+kit-audio = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "9cab2d66aa093009ba1ad849e207bdab0025e52a" }
+kit-bevy-host = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "9cab2d66aa093009ba1ad849e207bdab0025e52a" }
+kit-bevy-shell = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "9cab2d66aa093009ba1ad849e207bdab0025e52a", features = ["audio"] }
+kit-diag = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "9cab2d66aa093009ba1ad849e207bdab0025e52a" }
+kit-io = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "9cab2d66aa093009ba1ad849e207bdab0025e52a" }
+kit-oracle = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "9cab2d66aa093009ba1ad849e207bdab0025e52a" }
+kit-viewport = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "9cab2d66aa093009ba1ad849e207bdab0025e52a" }
 psiv-campaign = { path = "../rust/psiv-campaign" }
 psiv-core = { path = "../rust/psiv-core" }
 psiv-data = { path = "../rust/psiv-data" }

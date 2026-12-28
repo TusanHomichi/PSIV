@@ -166,6 +166,8 @@ impl PreparedIsolation {
             let path = item.path();
             let slot = (0..psiv_core::RETAIL_SLOT_COUNT).any(|slot| {
                 psiv_runtime::Runtime::slot_path(self.save.dir(), slot).is_ok_and(|p| p == path)
+                    || psiv_runtime::Runtime::slot_lock_path(self.save.dir(), slot)
+                        .is_ok_and(|p| p == path)
             });
             if !slot || !item.file_type().map_err(inspect_error)?.is_file() {
                 return Err(TapeHostError::Isolation(format!(

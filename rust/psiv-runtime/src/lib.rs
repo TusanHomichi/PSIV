@@ -41,8 +41,15 @@ mod field_tick;
 mod field_triggers;
 mod loot;
 mod map_updates;
+pub mod mod_runtime;
 mod quake;
 pub use map_updates::{MapUpdateView, ScrollWrite, UnsupportedMapUpdate};
+pub use mod_runtime::{
+    AiProviderCallback, DamageProviderCallback, HookCallback, HookContext, HookContextError,
+    HookOutcome, HookPayload, MAX_MOD_DIAGNOSTICS, MAX_PENDING_COMMANDS, PsivBattleAdapter,
+    PsivModCommand, PsivModRuntime, PsivModRuntimeBuilder, PsivProvider, PsivScriptOp,
+    RewardsProviderCallback,
+};
 #[cfg(test)]
 mod loot_tests;
 pub use field_status::FieldNotice;
@@ -307,6 +314,9 @@ pub struct Runtime {
     /// Campaign-mode switch from `mod.json` `game.psiv.suppress_retail_triggers`:
     /// suppresses compiled retail field triggers across all maps.
     suppress_retail_triggers: bool,
+    /// Deterministic mod runtime (`kit-expr`, `kit-runtime`, `kit-script`,
+    /// `kit-state` per-module state). Inert when no mod rules are loaded.
+    mod_runtime: mod_runtime::PsivModRuntime,
 }
 
 /// Scene-scoped state cleared both when a new scene installs

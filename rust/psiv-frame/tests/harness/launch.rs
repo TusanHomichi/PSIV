@@ -502,6 +502,7 @@ fn synthetic_boot_precedence_and_failure_paths_never_silently_fallback() {
     let mod_options = BootOptions {
         store: Some(&store),
         mod_scenes: Some(&mod_scenes),
+        mod_rules: None,
         entry_override: None,
         battle_rng: BattleRngMode::Fair,
         step_frames: StepFrames::default(),

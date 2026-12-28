@@ -5,6 +5,7 @@
 //! kernel takes the constants as arguments rather than naming the sites,
 //! because two of the sites reinterpret the return value entirely.
 
+use super::formula_hooks::BattleFormulaHooks;
 use super::rng::Rolls;
 
 /// The mask on a chance roll: `andi.w #$3F, d0`, so `r` is 0..=63.
@@ -72,7 +73,19 @@ pub fn calculate_chances(
     crit_gt: i16,
     rolls: &mut impl Rolls,
 ) -> Verdict {
-    let roll = (rolls.next_roll() & CHANCE_ROLL_MASK) as i16;
+    let roll = rolls.next_roll() & CHANCE_ROLL_MASK;
+    chances_from_roll(actor, target, scale, miss_le, crit_gt, roll)
+}
+
+pub(super) fn chances_from_roll(
+    actor: i16,
+    target: i16,
+    scale: i16,
+    miss_le: i16,
+    crit_gt: i16,
+    roll: u16,
+) -> Verdict {
+    let roll = roll as i16;
     let margin = actor.wrapping_sub(target);
     let value = roll.wrapping_add(margin).wrapping_mul(scale);
 
@@ -82,6 +95,32 @@ pub fn calculate_chances(
         Verdict::Normal
     } else {
         Verdict::Critical
+    }
+}
+
+/// [`calculate_chances`] with optional mod formula evaluation.
+pub fn calculate_chances_with_hooks<H: BattleFormulaHooks + ?Sized>(
+    actor: i16,
+    target: i16,
+    scale: i16,
+    miss_le: i16,
+    crit_gt: i16,
+    rolls: &mut impl Rolls,
+    hooks: Option<&mut H>,
+) -> Verdict {
+    let roll = rolls.next_roll() & CHANCE_ROLL_MASK;
+    let default_verdict = chances_from_roll(actor, target, scale, miss_le, crit_gt, roll);
+    match hooks {
+        Some(h) => h.hit_chance(
+            actor,
+            target,
+            scale,
+            miss_le,
+            crit_gt,
+            roll,
+            default_verdict,
+        ),
+        None => default_verdict,
     }
 }
 
