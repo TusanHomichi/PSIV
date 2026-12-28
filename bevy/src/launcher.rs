@@ -4,6 +4,7 @@
 //! `ModErrorScreen` recovery, and live single-window transitions into gameplay.
 
 mod hot_reload;
+pub mod mods_cli;
 mod self_check;
 #[cfg(test)]
 mod slice9_tests;
@@ -682,8 +683,10 @@ pub(crate) fn build_launcher_app_with(
         host_outcome.active_pack = Some(ready.paths.pack_paths.read.clone());
         host_outcome.active_mods = ready.active_mods.clone();
         host_outcome.save_dir = Some(ready.save_dir.clone());
+        let pack_for_pres = ready.session.pack().clone();
         app.insert_resource(ready.live_planes);
         app.insert_resource(ready.session);
+        crate::windowed::mod_presentation::apply_pack_presentation(app.world_mut(), &pack_for_pres);
     } else if let Some((paths, problem)) = setup_payload {
         let candidate = scan_first_candidate(&paths.install, config.env.exe_path.as_deref());
         if let Some(ref c) = candidate {

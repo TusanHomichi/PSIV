@@ -146,8 +146,20 @@ fn declarative_provider_ty() -> Result<Ty, Vec<String>> {
     super::derive::derived::<crate::mods::rules::DeclarativeProvider>()
 }
 
+fn wasm_provider_ty() -> Result<Ty, Vec<String>> {
+    super::derive::derived::<crate::mods::rules::WasmProviderSpec>()
+}
+
 fn declarative_script_ty() -> Result<Ty, Vec<String>> {
     super::derive::derived::<crate::mods::rules::DeclarativeScript>()
+}
+
+fn metric_u16_ty() -> Result<Ty, Vec<String>> {
+    super::derive::derived::<u16>()
+}
+
+fn audio_cue_spec_ty() -> Result<Ty, Vec<String>> {
+    super::derive::derived::<crate::mods::presentation::AudioCueSpecWire>()
 }
 
 /// What a derived count reads before it is reconciled, as in a row an
@@ -174,6 +186,10 @@ pub(crate) const MAPS: &str = "maps";
 pub(crate) const SPRITES: &str = "sprites";
 /// Spec name of the declarative rules family (`rules/*.json`).
 pub(crate) const RULES: &str = "rules";
+/// Spec name of the presentation-only theme family (`themes/*.json`).
+pub(crate) const THEMES: &str = "themes";
+/// Spec name of the presentation-only audio-cue family (`audio_cues/*.json`).
+pub(crate) const AUDIO_CUES: &str = "audio_cues";
 
 /// Every shape the serde types leave implicit.
 pub(crate) const ANNOTATIONS: &[Annotation] = &[
@@ -408,7 +424,14 @@ pub(crate) const ANNOTATIONS: &[Annotation] = &[
     typed_map(RULES, &["rule_tables"], rule_entry_list),
     typed_map(RULES, &["hooks"], declarative_hook_ty),
     typed_map(RULES, &["providers"], declarative_provider_ty),
+    typed_map(RULES, &["wasm_providers"], wasm_provider_ty),
     typed_map(RULES, &["scripts"], declarative_script_ty),
+    // Presentation-only UI themes (`themes/*.json`) and audio cues (`audio_cues/*.json`).
+    typed_map(THEMES, &["colors"], rule_str),
+    typed_map(THEMES, &["spacing"], metric_u16_ty),
+    typed_map(THEMES, &["borders"], metric_u16_ty),
+    typed_map(THEMES, &["fonts"], rule_str),
+    typed_map(AUDIO_CUES, &["cues"], audio_cue_spec_ty),
 ];
 
 /// Applies every annotation of `doc` to `root`.

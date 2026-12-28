@@ -115,6 +115,15 @@ pub(super) fn push_diagnostic(diagnostics: &mut Vec<String>, message: String) {
     diagnostics.push(message);
 }
 
+/// Pushes a bounded diagnostic message only if an identical notice is not
+/// already present in `diagnostics`.
+pub(super) fn push_dedup_diagnostic(diagnostics: &mut Vec<String>, message: String) {
+    if diagnostics.iter().any(|existing| existing == &message) {
+        return;
+    }
+    push_diagnostic(diagnostics, message);
+}
+
 /// Validates combined live `(flags, vars, modules)` against
 /// [`StateLimits::default`] before allowing persistent mod state mutations.
 pub(crate) fn validate_combined_mod_state(

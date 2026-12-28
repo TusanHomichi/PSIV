@@ -6,12 +6,19 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use kit_bevy_host::AdapterPolicy;
+use psiv_bevy_preview::launcher::mods_cli::{ModsCliArgs, emit_mods_cli_json_error, run_mods_cli};
 use psiv_bevy_preview::launcher::{
     LauncherConfig, LauncherEnv, LauncherMode, run_launcher, run_self_check_cli,
 };
 use psiv_bevy_preview::windowed::WindowedExitReason;
+
+#[derive(Subcommand)]
+enum LauncherCommand {
+    /// Inspect, validate, or scaffold PSIV mods (with Naga WGSL validation).
+    Mods(ModsCliArgs),
+}
 
 #[derive(Parser)]
 #[command(
@@ -19,6 +26,9 @@ use psiv_bevy_preview::windowed::WindowedExitReason;
     about = "PSIV Bevy desktop runtime and first-run ROM setup launcher"
 )]
 struct Cli {
+    #[command(subcommand)]
+    command: Option<LauncherCommand>,
+
     /// Optional US Genesis ROM file to build immediately if no pack is present.
     #[arg(value_name = "ROM")]
     rom: Option<PathBuf>,
@@ -81,8 +91,123 @@ struct Cli {
     dev: bool,
 }
 
+fn has_launcher_only_flags(cli: &Cli) -> bool {
+    let platform_fallback = {
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            cli.platform_fallback
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
+        {
+            false
+        }
+    };
+    cli.rom.is_some()
+        || cli.pack.is_some()
+        || cli.runtime_pack.is_some()
+        || cli.sandbox
+        || cli.data_dir.is_some()
+        || cli.save_dir.is_some()
+        || cli.settings.is_some()
+        || cli.scale.is_some()
+        || cli.software_vulkan
+        || platform_fallback
+        || cli.max_frames.is_some()
+        || cli.max_steps.is_some()
+        || cli.open_setup
+        || cli.self_check
+        || cli.dev
+}
+
+fn takes_launcher_option_value(arg: &std::ffi::OsStr) -> bool {
+    matches!(
+        arg.to_str(),
+        Some(
+            "--pack"
+                | "--runtime-pack"
+                | "--data-dir"
+                | "--save-dir"
+                | "--settings"
+                | "--scale"
+                | "--max-frames"
+                | "--max-steps"
+        )
+    )
+}
+
+/// Finds `"mods"` ONLY when it appears in actual subcommand position (skipping
+/// launcher flags and their option values like `--pack mods`).
+fn find_mods_subcommand_pos(raw_os_args: &[std::ffi::OsString]) -> Option<usize> {
+    let mut i = 1usize;
+    while i < raw_os_args.len() {
+        let arg = &raw_os_args[i];
+        if arg == std::ffi::OsStr::new("--") {
+            return None;
+        }
+        if takes_launcher_option_value(arg) {
+            i += 2;
+            continue;
+        }
+        if arg.to_str().is_some_and(|s| s.starts_with('-')) {
+            i += 1;
+            continue;
+        }
+        return (arg == std::ffi::OsStr::new("mods")).then_some(i);
+    }
+    None
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let raw_os_args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let mods_pos = find_mods_subcommand_pos(&raw_os_args);
+    let mods_want_json = mods_pos.is_some()
+        && raw_os_args
+            .iter()
+            .skip(mods_pos.unwrap_or(0) + 1)
+            .any(|a| a == std::ffi::OsStr::new("--json"));
+    let mods_sub = mods_pos.and_then(|pos| raw_os_args.get(pos + 1).and_then(|s| s.to_str()));
+
+    if mods_pos.is_some()
+        && let Some(bad) = raw_os_args.iter().find(|a| a.to_str().is_none())
+    {
+        let msg = format!(
+            "non-UTF-8 command-line argument: `{}`",
+            bad.to_string_lossy()
+        );
+        if mods_want_json {
+            let _ = emit_mods_cli_json_error(mods_sub, &msg);
+        } else {
+            eprintln!("error: {msg}");
+        }
+        return ExitCode::from(2);
+    }
+
+    let cli = match Cli::try_parse_from(&raw_os_args) {
+        Ok(cli) => cli,
+        Err(err) => {
+            if mods_want_json
+                && !matches!(
+                    err.kind(),
+                    clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+                )
+            {
+                return emit_mods_cli_json_error(mods_sub, err.to_string().trim());
+            }
+            err.exit();
+        }
+    };
+    let has_launcher_flags = has_launcher_only_flags(&cli);
+    if let Some(LauncherCommand::Mods(mods_args)) = cli.command {
+        if has_launcher_flags {
+            let msg = "launcher flags (--pack, --runtime-pack, --sandbox, etc.) cannot be combined with `psiv-bevy mods`";
+            if mods_want_json {
+                return emit_mods_cli_json_error(mods_sub, msg);
+            }
+            eprintln!("error: {msg}");
+            return ExitCode::from(1);
+        }
+        return run_mods_cli(mods_args);
+    }
     let adapter = if cli.software_vulkan {
         AdapterPolicy::SoftwareVulkan
     } else {

@@ -14,6 +14,7 @@ kit-pack.workspace = true
 kit-runtime.workspace = true
 kit-script.workspace = true
 kit-state.workspace = true
+kit-wasm.workspace = true
 psiv-core.workspace = true
 psiv-data.workspace = true
 serde_json.workspace = true

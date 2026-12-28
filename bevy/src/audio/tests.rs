@@ -588,3 +588,236 @@ fn queued_chimes_use_updated_settings_applied_before_update_players() {
     app.world_mut().run_schedule(Update);
     assert!(app.world().resource::<Output>().ui_voices[UiChime::Move.index()].is_none());
 }
+
+#[test]
+fn audio_cue_table_preserves_volume_pct_pitch_and_looping_sfx_lifecycle() {
+    use bevy::audio::PlaybackMode;
+    use psiv_data::AudioSourceMode;
+    use psiv_data::mods::{init_mod_dir, load_paths};
+    use serde_json::json;
+
+    let root = Scratch::new("cue-table-bevy");
+    let mod_dir = root.0.join("cue-mod");
+    init_mod_dir(
+        &mod_dir,
+        &json!({
+            "schema_version": 1,
+            "id": "cue-mod",
+            "name": "Cue Mod",
+            "version": "1.0.0",
+            "kind": "overlay"
+        }),
+    )
+    .unwrap();
+    fs::create_dir_all(mod_dir.join("patches/audio_cues")).unwrap();
+    fs::create_dir_all(mod_dir.join("assets/audio/custom")).unwrap();
+    fs::write(
+        mod_dir.join("patches/audio_cues/cues.json"),
+        serde_json::to_vec(&json!({
+            "cues": {
+                "sfx.0xB5": {
+                    "bus": "sfx",
+                    "asset_stem": "audio/custom/loop_fx",
+                    "volume_pct": 150,
+                    "pitch_cents": 1200,
+                    "looping": true
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    // Minimal valid mono 16-bit PCM WAV file (4 samples).
+    let mut wav = Vec::new();
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&44u32.to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&22050u32.to_le_bytes());
+    wav.extend_from_slice(&44100u32.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&8u32.to_le_bytes());
+    wav.extend_from_slice(&[0u8; 8]);
+    fs::write(mod_dir.join("assets/audio/custom/loop_fx.wav"), &wav).unwrap();
+
+    let (overlay, _) = load_paths(&default_sandbox_pack(), &[mod_dir]).unwrap();
+    let mut app = sandbox(&root);
+    let world = app.world_mut();
+    world.spawn((
+        Window {
+            focused: true,
+            ..default()
+        },
+        PrimaryWindow,
+    ));
+    let settings = AudioSettings {
+        source_mode: AudioSourceMode::ModThenChip,
+        master_pct: 50,
+        sfx_pct: 80,
+        mute_on_unfocus: true,
+        ..AudioSettings::default()
+    };
+    world
+        .resource_mut::<Output>()
+        .apply_settings(settings.clone(), true);
+
+    send(world, &overlay, 1, &[HostAudio::CampSfx(0xB5)]);
+    let effect_entity = world
+        .resource::<Output>()
+        .external
+        .effect
+        .entity
+        .expect("looping SFX cue should spawn");
+    let ps = world.get::<PlaybackSettings>(effect_entity).unwrap();
+    assert!(matches!(ps.mode, PlaybackMode::Loop));
+    // master 50% * sfx 80% = 40% channel, times cue 150% = 0.60 linear gain!
+    assert!(
+        (ps.volume.to_linear() - 0.60).abs() < 1e-4,
+        "{:?}",
+        ps.volume
+    );
+    // +1200 cents = 2.0x speed!
+    assert!((ps.speed - 2.0).abs() < 1e-4, "speed={}", ps.speed);
+
+    // Focus loss mutes while preserving per-cue volume_pct upon refocus!
+    world
+        .query_filtered::<&mut Window, With<PrimaryWindow>>()
+        .single_mut(world)
+        .unwrap()
+        .focused = false;
+    world.run_schedule(Update);
+    let muted_ps = world.get::<PlaybackSettings>(effect_entity).unwrap();
+    assert_eq!(muted_ps.volume.to_linear(), 0.0);
+
+    world
+        .query_filtered::<&mut Window, With<PrimaryWindow>>()
+        .single_mut(world)
+        .unwrap()
+        .focused = true;
+    world.run_schedule(Update);
+    let restored_ps = world.get::<PlaybackSettings>(effect_entity).unwrap();
+    assert!(
+        (restored_ps.volume.to_linear() - 0.60).abs() < 1e-4,
+        "cue volume_pct must persist across focus changes: {:?}",
+        restored_ps.volume
+    );
+
+    // Retail StopSFX (0xFC) cleanly stops and despawns the looping SFX.
+    send(world, &overlay, 2, &[HostAudio::Play(0xFC)]);
+    assert!(world.resource::<Output>().external.effect.entity.is_none());
+
+    // Starting looping external music + SFX under ModThenChip and switching to
+    // ChipOnly must stop and despawn ALL external voices immediately.
+    send(world, &overlay, 3, &[HostAudio::CampSfx(0xB5)]);
+    assert!(world.resource::<Output>().external.effect.entity.is_some());
+    let mut chip_only = settings;
+    chip_only.source_mode = AudioSourceMode::ChipOnly;
+    world
+        .resource_mut::<Output>()
+        .apply_settings(chip_only, true);
+    world.run_schedule(Update);
+    assert!(
+        world.resource::<Output>().external.effect.entity.is_none(),
+        "switching to ChipOnly must immediately stop active looping external SFX"
+    );
+    assert!(
+        world.resource::<Output>().external.music.entity.is_none(),
+        "switching to ChipOnly must immediately stop active external music"
+    );
+}
+
+#[test]
+fn bounded_music_streams_from_in_memory_bytes_without_short_sfx_decode_cap() {
+    use crate::audio::source::BoundedMusicSource;
+    use psiv_data::AudioSourceMode;
+    use psiv_data::mods::{init_mod_dir, load_paths};
+    use rodio::Source as _;
+    use serde_json::json;
+
+    // 1. Direct BoundedMusicSource streaming check (looped + non-looped) with
+    //    real PCM WAV bytes — never calls File::open or decode_audio_bytes.
+    let wav = wav_bytes(2, 44_100, &[1000, -1000, 2000, -2000]);
+    let mut looped = BoundedMusicSource::from_bytes(wav.clone(), Some("wav"), true).unwrap();
+    assert_eq!(looped.channels().get(), 2);
+    assert_eq!(looped.sample_rate().get(), 44_100);
+    // Reading more samples than one cycle proves internal looped streaming works.
+    let streamed: Vec<f32> = looped.by_ref().take(12).collect();
+    assert_eq!(streamed.len(), 12);
+    assert!(streamed.iter().all(|s| s.is_finite()));
+
+    let mut once = BoundedMusicSource::from_bytes(wav.clone(), Some("wav"), false).unwrap();
+    let finite: Vec<f32> = once.by_ref().collect();
+    assert_eq!(finite.len(), 4);
+
+    // Zero sample rate, corrupt RIFF/WAVE, and truncated WAV headers are rejected cleanly via hound.
+    let mut bad_rate = wav.clone();
+    bad_rate[24..28].copy_from_slice(&0u32.to_le_bytes());
+    assert!(BoundedMusicSource::from_bytes(bad_rate, Some("wav"), true).is_err());
+
+    let corrupt_wav = b"RIFF\x24\x00\x00\x00WAVEjunk\x04\x00\x00\x00\x00\x00\x00\x00".to_vec();
+    assert!(BoundedMusicSource::from_bytes(corrupt_wav, Some("wav"), true).is_err());
+
+    let mut truncated_wav = wav.clone();
+    truncated_wav.pop();
+    assert!(BoundedMusicSource::from_bytes(truncated_wav, Some("wav"), true).is_err());
+
+    // 2. End-to-end music cue routing spawns BoundedMusicAsset cleanly without File::open.
+    let root = Scratch::new("bounded-music-cue");
+    let mod_dir = root.0.join("bgm-mod");
+    init_mod_dir(
+        &mod_dir,
+        &json!({
+            "schema_version": 1,
+            "id": "bgm-mod",
+            "name": "BGM Mod",
+            "version": "1.0.0",
+            "kind": "overlay"
+        }),
+    )
+    .unwrap();
+    fs::create_dir_all(mod_dir.join("patches/audio_cues")).unwrap();
+    fs::create_dir_all(mod_dir.join("assets/audio/bgm")).unwrap();
+    fs::write(mod_dir.join("assets/audio/bgm/theme.wav"), &wav).unwrap();
+    fs::write(
+        mod_dir.join("patches/audio_cues/bgm.json"),
+        serde_json::to_vec(&json!({
+            "cues": {
+                "bgm.0x81": {
+                    "bus": "music",
+                    "asset_stem": "audio/bgm/theme",
+                    "looping": true
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let (overlay, _) = load_paths(&default_sandbox_pack(), &[mod_dir]).unwrap();
+    let mut app = sandbox(&root);
+    let world = app.world_mut();
+    world.resource_mut::<Output>().apply_settings(
+        AudioSettings {
+            source_mode: AudioSourceMode::ModThenChip,
+            ..AudioSettings::default()
+        },
+        true,
+    );
+    send(world, &overlay, 1, &[HostAudio::PlayMapMusic(0x81)]);
+    let music_entity = world
+        .resource::<Output>()
+        .external
+        .music
+        .entity
+        .expect("bounded music cue should spawn");
+    assert!(
+        world
+            .get::<AudioPlayer<BoundedMusicAsset>>(music_entity)
+            .is_some(),
+        "music cue from BoundedPackSource must spawn streaming BoundedMusicAsset"
+    );
+}

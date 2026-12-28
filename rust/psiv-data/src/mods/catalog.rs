@@ -2,34 +2,33 @@
 //! mods folder (or an explicit list) holds, resolved into a load order from
 //! the player's entries in `settings.json`.
 //!
-//! Discovery, catalog management, and resolution are the kit's
-//! ([`kit_pack::PackCatalog::open_with_fixed_root`], [`kit_pack::resolve`],
-//! minimal displacement). A pack whose `mod.json` fails never loads and never
-//! blocks the others; it is reported with its typed error (and the migration
-//! hint for a pre-kit `mod.json`).
-//!
-//! While discovery is incomplete, the kit keeps unmatched entries and
-//! their flags for the next scan. The Mods screen also keeps the exact
-//! saved draft ([`effective_entries`]) and refuses list changes
-//! ([`entries_to_save`]) until it can show every available choice.
+//! Discovery runs in a single pass backed directly by [`BoundedPackSource`] so
+//! every root and mod manifest read obeys strict byte caps and regular-file
+//! symlink confinement, while preserving every unreadable/enumeration error for
+//! incomplete-scan protection. Resolution uses the kit's [`kit_pack::resolve`]
+//! (minimal displacement).
 
+use super::bounded_source::{BoundedPackSource, CapturingBoundedSource};
 use super::ext::PsivExt;
 use super::{ModError, PsivManifest};
 use kit_diag::SourceMap;
-use kit_pack::resolver::ResolvedPlan;
-use kit_pack::{
-    DirectorySource, FoundPack, KitPackErrorKind, ModInfo, OpenPack, PackCatalog, PackId, ScanPath,
-    open_pack,
+use kit_pack::manifest::LEGACY_MANIFEST_FILES;
+use kit_pack::resolver::{
+    Candidate, InvalidPack, ModEntry, PlanStatus, ResolveInput, ResolvedPlan, RowState, Strategy,
+    resolve,
 };
-pub use kit_settings::MigrationScan;
-use kit_settings::ModSettings;
+use kit_pack::source::{SourceError, SourceErrorKind};
+use kit_pack::{KitPackError, KitPackErrorKind, ModInfo, OpenPack, PackId, PackKind, open_pack};
+use kit_settings::{KnownPack, MigrationContext, MigrationInput, ModSettings};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
 /// The resolver reserves every shipped root id, including the other
 /// installation's save profile. Derive them from the builder's descriptors.
 static SHIPPED_ROOTS: LazyLock<[ModInfo; 2]> = LazyLock::new(|| {
-    [super::PackKind::Base, super::PackKind::Sandbox].map(|kind| {
+    [PackKind::Base, PackKind::Sandbox].map(|kind| {
         let m = super::parse_manifest(&super::root_manifest(kind)).expect("built-in descriptor");
         ModInfo {
             id: m.id,
@@ -61,6 +60,69 @@ pub struct Unreadable {
     pub error: ModError,
 }
 
+/// One discovered pack opened through [`BoundedPackSource`], retaining its
+/// exact raw `mod.json` bytes (including any BOM) for TOCTOU verification on
+/// mount.
+#[derive(Debug)]
+pub struct CatalogPack {
+    /// Lossless filesystem path when backed by disk.
+    pub path: Option<PathBuf>,
+    /// Human-readable source label.
+    pub label: String,
+    /// Validated manifest and bounded file source.
+    pub pack: OpenPack<PsivExt>,
+    trusted_root: bool,
+    pub(super) raw_manifest: Vec<u8>,
+}
+
+/// Discovered pack context paired with any incomplete-scan reason, ready to
+/// pass to `kit_settings::Store::open` or `kit_settings::load`.
+#[derive(Debug, Clone, Default)]
+pub struct MigrationScan {
+    context: MigrationContext,
+    gap: Option<String>,
+}
+
+impl MigrationScan {
+    /// Marks the entire scan as unavailable for `reason` (for example when the
+    /// game's root pack could not be opened).
+    #[must_use]
+    pub fn unscanned(reason: impl Into<String>) -> Self {
+        Self {
+            context: MigrationContext::default(),
+            gap: Some(reason.into()),
+        }
+    }
+
+    /// Discovered packs (read-only inspection).
+    #[must_use]
+    pub fn packs(&self) -> &[KnownPack] {
+        &self.context.packs
+    }
+
+    /// Reason the scan is incomplete, if any.
+    #[must_use]
+    pub fn gap(&self) -> Option<&str> {
+        self.gap.as_deref()
+    }
+
+    /// Borrows this scan as a [`MigrationInput`], always preserving any
+    /// incomplete-scan gap.
+    #[must_use]
+    pub fn input(&self) -> MigrationInput<'_> {
+        match &self.gap {
+            Some(reason) => self.context.incomplete(reason.clone()),
+            None => (&self.context).into(),
+        }
+    }
+}
+
+impl<'a> From<&'a MigrationScan> for MigrationInput<'a> {
+    fn from(scan: &'a MigrationScan) -> Self {
+        scan.input()
+    }
+}
+
 /// Opens the pack at `dir` as a run's root (`base`, `sandbox`, or a
 /// total conversion).
 ///
@@ -69,7 +131,7 @@ pub struct Unreadable {
 /// Its `mod.json` is missing or invalid, or it is an overlay.
 pub fn open_root(dir: &Path, sources: &mut SourceMap) -> Result<OpenPack<PsivExt>, ModError> {
     let label = dir.display().to_string();
-    let pack = open_pack::<PsivExt>(Arc::new(DirectorySource::new(dir)), sources)
+    let pack = open_pack::<PsivExt>(Arc::new(BoundedPackSource::new(dir)), sources)
         .map_err(|e| ModError::from_kit(&e, &label, sources))?;
     if !pack.manifest.kind.is_root() {
         return Err(ModError::new(
@@ -95,103 +157,341 @@ pub fn root_manifest_at(dir: &Path) -> Result<PsivManifest, ModError> {
 /// The root and every mod candidate of one run.
 #[derive(Debug)]
 pub struct ModCatalog {
-    inner: PackCatalog<PsivExt>,
+    found: Vec<CatalogPack>,
+    invalid: Vec<InvalidPack>,
     unreadable: Vec<Unreadable>,
     explicit_root_aliases: Vec<String>,
     selection: Selection,
+    fixed_root_id: PackId,
+}
+
+fn canonical_or_owned(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn listing_error(dir: &Path, e: &std::io::Error) -> KitPackError {
+    KitPackErrorKind::Source(SourceError {
+        source_label: dir.display().to_string(),
+        path: None,
+        kind: SourceErrorKind::Io(e.kind()),
+    })
+    .into()
+}
+
+fn absent(path: &Path) -> bool {
+    let path: PathBuf = path.components().collect();
+    for prefix in path.ancestors() {
+        match fs::symlink_metadata(prefix) {
+            Ok(meta) => {
+                return prefix != path
+                    && (meta.is_dir()
+                        || (meta.is_symlink() && fs::metadata(prefix).is_ok_and(|m| m.is_dir())));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
+fn listing(dir: &Path) -> Result<Vec<PathBuf>, KitPackError> {
+    let read = match fs::read_dir(dir) {
+        Ok(read) => read,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && absent(dir) => return Ok(Vec::new()),
+        Err(e) => return Err(listing_error(dir, &e)),
+    };
+    let mut paths = read
+        .map(|entry| entry.map(|e| e.path()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| listing_error(dir, &e))?;
+    paths.retain(|path| {
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        !name.starts_with('.') && !name.starts_with('_')
+    });
+    paths.sort();
+    Ok(paths)
+}
+
+fn has_descriptor(path: &Path) -> std::io::Result<bool> {
+    for name in
+        std::iter::once(super::MOD_MANIFEST_FILE).chain(LEGACY_MANIFEST_FILES.iter().copied())
+    {
+        match fs::symlink_metadata(path.join(name)) {
+            Ok(meta) if !meta.is_dir() => return Ok(true),
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    fs::metadata(path)?;
+    Ok(false)
+}
+
+fn claimed_id_from_bytes(raw: &[u8]) -> Option<PackId> {
+    let trimmed = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw);
+    let value: serde_json::Value = serde_json::from_slice(trimmed).ok()?;
+    let id_str = value.get("id")?.as_str()?;
+    PackId::new(id_str).ok()
+}
+
+type OpenBoundedResult = Result<(OpenPack<PsivExt>, Vec<u8>), (KitPackError, Option<PackId>)>;
+
+fn open_bounded_pack(dir: &Path, sources: &mut SourceMap) -> OpenBoundedResult {
+    let src = Arc::new(CapturingBoundedSource::new(dir));
+    match open_pack::<PsivExt>(Arc::clone(&src) as Arc<dyn kit_pack::PackSource>, sources) {
+        Ok(pack) => {
+            let raw = src.captured_manifest_bytes().unwrap_or_default();
+            Ok((pack, raw))
+        }
+        Err(err) => {
+            let claimed = src
+                .captured_manifest_bytes()
+                .as_deref()
+                .and_then(claimed_id_from_bytes);
+            Err((err, claimed))
+        }
+    }
+}
+
+fn to_unreadable(inv: &InvalidPack, sources: &SourceMap) -> Unreadable {
+    let owner = inv.id.as_ref().map_or(inv.source.as_str(), PackId::as_str);
+    let reported = if inv.is_unreadable() {
+        ModError::new(
+            owner,
+            super::MOD_MANIFEST_FILE,
+            format!("could not be read and was skipped: {}", inv.error),
+        )
+    } else {
+        ModError::from_kit(&inv.error, owner, sources)
+    };
+    Unreadable {
+        source: inv.source.clone(),
+        id: inv.id.clone(),
+        error: reported,
+    }
 }
 
 impl ModCatalog {
-    /// Opens the root at `root_dir` and scans `selection`.
+    /// Opens the root at `root_dir` and scans `selection` in a single pass
+    /// backed directly by [`BoundedPackSource`].
     ///
     /// # Errors
     ///
-    /// The root's `mod.json` is missing or invalid.
+    /// The root's `mod.json` is missing, invalid, oversized, or an overlay.
     pub fn scan(root_dir: &Path, selection: &Selection) -> Result<Self, ModError> {
-        let places: Vec<ScanPath> = match selection {
-            Selection::Folder(dir) => vec![ScanPath::Folder(dir.clone())],
-            Selection::Paths(paths) => paths.iter().cloned().map(ScanPath::Pack).collect(),
-        };
-        let inner = match PackCatalog::<PsivExt>::open_with_fixed_root(root_dir, &places, &[]) {
-            Ok(catalog) => catalog,
-            Err(error) => {
-                // Cold error path: re-open the root with a dedicated SourceMap
-                // so syntax/decode failures keep exact line/column spans and
-                // overlay roots report PSIV's actionable message.
-                open_root(root_dir, &mut SourceMap::new())?;
-                let label = root_dir.display().to_string();
-                return Err(ModError::from_kit(&error, &label, &SourceMap::new()));
-            }
-        };
-
-        let mut unreadable = Vec::new();
-        for inv in inner.invalid() {
-            let owner = inv.id.as_ref().map_or(inv.source.as_str(), PackId::as_str);
-            let reported = if inv.is_unreadable() {
-                ModError::new(
-                    owner,
-                    super::MOD_MANIFEST_FILE,
-                    format!("could not be read and was skipped: {}", inv.error),
-                )
-            } else {
-                ModError::from_kit(&inv.error, owner, inner.sources())
-            };
-            unreadable.push(Unreadable {
-                source: inv.source.clone(),
-                id: inv.id.clone(),
-                error: reported,
-            });
+        let mut sources = SourceMap::new();
+        let root_label = root_dir.display().to_string();
+        let (root_pack, root_raw) = open_bounded_pack(root_dir, &mut sources)
+            .map_err(|(err, _)| ModError::from_kit(&err, &root_label, &sources))?;
+        if !root_pack.manifest.kind.is_root() {
+            return Err(ModError::new(
+                root_pack.manifest.id.as_str(),
+                super::MOD_MANIFEST_FILE,
+                format!(
+                    "`{root_label}` is an overlay; a run starts from a root pack (`base`, `sandbox`, or `total_conversion`)"
+                ),
+            ));
         }
+        let fixed_root_id = root_pack.manifest.id.clone();
+        let root_canon = canonical_or_owned(root_dir);
+        let mut seen_paths = BTreeSet::new();
+        seen_paths.insert(root_canon.clone());
+
+        let mut found = vec![CatalogPack {
+            path: Some(root_dir.to_path_buf()),
+            label: root_label,
+            pack: root_pack,
+            trusted_root: true,
+            raw_manifest: root_raw,
+        }];
+        let mut invalid = Vec::new();
         let mut explicit_root_aliases = Vec::new();
-        // A folder in `mods/` that is no pack is not a candidate;
-        // a path the player named must be one and must not alias the installed root.
-        if let Selection::Paths(paths) = selection {
-            let root_canon =
-                std::fs::canonicalize(root_dir).unwrap_or_else(|_| root_dir.to_path_buf());
-            let root_id = inner.default_root(None).map(|r| r.pack.manifest.id.clone());
-            for path in paths {
-                let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
-                if canon == root_canon {
-                    let source = path.display().to_string();
-                    let owner = root_id.as_ref().map_or(source.as_str(), PackId::as_str);
-                    explicit_root_aliases.push(source.clone());
-                    unreadable.push(Unreadable {
-                        source: source.clone(),
-                        id: root_id.clone(),
-                        error: ModError::new(
-                            owner,
-                            super::MOD_MANIFEST_FILE,
-                            format!(
-                                "explicit mod path `{source}` duplicates the installed root pack"
-                            ),
-                        ),
+        let mut extra_unreadable = Vec::new();
+
+        match selection {
+            Selection::Folder(dir) => match listing(dir) {
+                Err(error) => {
+                    invalid.push(InvalidPack {
+                        source: dir.display().to_string(),
+                        id: None,
+                        error,
                     });
                 }
-            }
-            for ign in inner.ignored() {
-                unreadable.push(Unreadable {
-                    source: ign.label.clone(),
-                    id: None,
-                    error: ModError::new(
-                        &ign.label,
-                        super::MOD_MANIFEST_FILE,
-                        "not a pack: no `mod.json` here",
-                    ),
-                });
+                Ok(entries) => {
+                    for path in entries {
+                        let label = path.display().to_string();
+                        let meta = match fs::metadata(&path) {
+                            Ok(m) => m,
+                            Err(e) => {
+                                invalid.push(InvalidPack {
+                                    source: label,
+                                    id: None,
+                                    error: listing_error(&path, &e),
+                                });
+                                continue;
+                            }
+                        };
+                        if meta.is_dir() {
+                            match has_descriptor(&path) {
+                                Err(e) => {
+                                    invalid.push(InvalidPack {
+                                        source: label,
+                                        id: None,
+                                        error: listing_error(&path, &e),
+                                    });
+                                    continue;
+                                }
+                                Ok(false) => continue,
+                                Ok(true) => {}
+                            }
+                            if !seen_paths.insert(canonical_or_owned(&path)) {
+                                continue;
+                            }
+                            match open_bounded_pack(&path, &mut sources) {
+                                Ok((pack, raw_manifest)) => {
+                                    found.push(CatalogPack {
+                                        path: Some(path),
+                                        label,
+                                        pack,
+                                        trusted_root: false,
+                                        raw_manifest,
+                                    });
+                                }
+                                Err((err, id)) => {
+                                    let error =
+                                        if matches!(*err.kind, KitPackErrorKind::MissingManifest) {
+                                            listing_error(
+                                                &path,
+                                                &std::io::ErrorKind::NotFound.into(),
+                                            )
+                                        } else {
+                                            err
+                                        };
+                                    invalid.push(InvalidPack {
+                                        source: label,
+                                        id,
+                                        error,
+                                    });
+                                }
+                            }
+                        } else if !meta.is_file() {
+                            invalid.push(InvalidPack {
+                                source: label.clone(),
+                                id: None,
+                                error: KitPackErrorKind::Source(SourceError {
+                                    source_label: label,
+                                    path: None,
+                                    kind: SourceErrorKind::NotRegularFile,
+                                })
+                                .into(),
+                            });
+                        }
+                    }
+                }
+            },
+            Selection::Paths(paths) => {
+                for path in paths {
+                    let label = path.display().to_string();
+                    let canon = canonical_or_owned(path);
+                    if canon == root_canon {
+                        explicit_root_aliases.push(label.clone());
+                        extra_unreadable.push(Unreadable {
+                            source: label.clone(),
+                            id: Some(fixed_root_id.clone()),
+                            error: ModError::new(
+                                fixed_root_id.as_str(),
+                                super::MOD_MANIFEST_FILE,
+                                format!(
+                                    "explicit mod path `{label}` duplicates the installed root pack"
+                                ),
+                            ),
+                        });
+                        continue;
+                    }
+                    let meta = match fs::metadata(path) {
+                        Ok(m) => m,
+                        Err(e) => {
+                            invalid.push(InvalidPack {
+                                source: label,
+                                id: None,
+                                error: listing_error(path, &e),
+                            });
+                            continue;
+                        }
+                    };
+                    if meta.is_file() {
+                        extra_unreadable.push(Unreadable {
+                            source: label.clone(),
+                            id: None,
+                            error: ModError::new(
+                                &label,
+                                super::MOD_MANIFEST_FILE,
+                                "not a pack: no `mod.json` here",
+                            ),
+                        });
+                        continue;
+                    }
+                    if !meta.is_dir() {
+                        invalid.push(InvalidPack {
+                            source: label.clone(),
+                            id: None,
+                            error: KitPackErrorKind::Source(SourceError {
+                                source_label: label,
+                                path: None,
+                                kind: SourceErrorKind::NotRegularFile,
+                            })
+                            .into(),
+                        });
+                        continue;
+                    }
+                    if !seen_paths.insert(canon) {
+                        continue;
+                    }
+                    match open_bounded_pack(path, &mut sources) {
+                        Ok((pack, raw_manifest)) => {
+                            found.push(CatalogPack {
+                                path: Some(path.clone()),
+                                label,
+                                pack,
+                                trusted_root: false,
+                                raw_manifest,
+                            });
+                        }
+                        Err((error, id)) => {
+                            invalid.push(InvalidPack {
+                                source: label,
+                                id,
+                                error,
+                            });
+                        }
+                    }
+                }
             }
         }
+
+        let mut unreadable: Vec<Unreadable> = invalid
+            .iter()
+            .map(|inv| to_unreadable(inv, &sources))
+            .collect();
+        unreadable.extend(extra_unreadable);
+
         Ok(Self {
-            inner,
+            found,
+            invalid,
             unreadable,
             explicit_root_aliases,
             selection: selection.clone(),
+            fixed_root_id,
         })
     }
 
-    fn fixed_root(&self) -> &FoundPack<PsivExt> {
-        self.inner
-            .default_root(None)
-            .expect("PackCatalog::open_with_fixed_root always keeps its fixed root")
+    fn fixed_root(&self) -> &CatalogPack {
+        self.found
+            .iter()
+            .find(|f| f.trusted_root && f.pack.manifest.id == self.fixed_root_id)
+            .expect("ModCatalog always keeps its fixed root")
     }
 
     /// The root's descriptor.
@@ -207,8 +507,8 @@ impl ModCatalog {
     }
 
     /// Every mod that opened, in discovery order.
-    pub fn mods(&self) -> impl Iterator<Item = &FoundPack<PsivExt>> {
-        self.inner.found().iter().filter(|f| !f.is_trusted_root())
+    pub fn mods(&self) -> impl Iterator<Item = &CatalogPack> {
+        self.found.iter().filter(|f| !f.trusted_root)
     }
 
     /// Candidates whose `mod.json` failed (never loaded).
@@ -217,13 +517,65 @@ impl ModCatalog {
         &self.unreadable
     }
 
+    fn incomplete_reason(&self) -> Option<String> {
+        let missing: Vec<&str> = self
+            .invalid
+            .iter()
+            .filter(|pack| pack.is_unreadable())
+            .map(|pack| pack.source.as_str())
+            .collect();
+        (!missing.is_empty()).then(|| format!("could not read {}", missing.join(", ")))
+    }
+
     /// What a `settings.json` migration may consult: every pack found here,
-    /// and whether the scan missed one it could not read at all. A malformed
-    /// descriptor is a pack the player sees and fixes, so it leaves the scan
-    /// complete.
+    /// and whether the scan missed one it could not read at all.
     #[must_use]
     pub fn migration_scan(&self) -> MigrationScan {
-        MigrationScan::from_catalog(&self.inner)
+        let packs = self
+            .found
+            .iter()
+            .map(|found| KnownPack {
+                id: found.pack.manifest.id.clone(),
+                kind: found.pack.manifest.kind,
+                path: found
+                    .path
+                    .clone()
+                    .unwrap_or_else(|| PathBuf::from(&found.label)),
+                enabled_by_default: found.pack.manifest.kind != PackKind::TotalConversion,
+            })
+            .collect();
+        MigrationScan {
+            context: MigrationContext { packs },
+            gap: self.incomplete_reason(),
+        }
+    }
+
+    fn resolve_entries(&self, entries: &[ModEntry]) -> ResolvedPlan {
+        let root = self.fixed_root();
+        let mut roots = vec![ModInfo::of(&root.pack)];
+        for reserved in &*SHIPPED_ROOTS {
+            if reserved.id != root.pack.manifest.id {
+                roots.push(reserved.clone());
+            }
+        }
+        let mut candidates: Vec<Candidate> = self
+            .mods()
+            .map(|f| Candidate::Valid(ModInfo::of(&f.pack)))
+            .collect();
+        candidates.extend(self.invalid.iter().map(|i| Candidate::Invalid {
+            source: i.source.clone(),
+            id: i.id.clone(),
+            error: i.error.clone(),
+        }));
+        resolve(
+            &ResolveInput {
+                roots: &roots,
+                default_root: Some(&root.pack.manifest.id),
+                candidates: &candidates,
+                entries,
+            },
+            Strategy::MinimalDisplacement,
+        )
     }
 
     /// The load order for the player's `entries` (or, for an explicit
@@ -231,9 +583,16 @@ impl ModCatalog {
     #[must_use]
     pub fn plan(&self, mods: &ModSettings) -> ResolvedPlan {
         match &self.selection {
-            Selection::Folder(_) => self.inner.plan(&*SHIPPED_ROOTS, None, &mods.entries),
+            Selection::Folder(_) => self.resolve_entries(&mods.entries),
             Selection::Paths(_) => {
-                let mut plan = self.inner.plan_in_order(&*SHIPPED_ROOTS);
+                let entries: Vec<ModEntry> = self
+                    .mods()
+                    .map(|f| ModEntry {
+                        id: f.pack.manifest.id.clone(),
+                        enabled: true,
+                    })
+                    .collect();
+                let mut plan = self.resolve_entries(&entries);
                 if !self.explicit_root_aliases.is_empty() {
                     let root = self.fixed_root();
                     let mut sources = vec![root.label.clone()];
@@ -243,7 +602,7 @@ impl ModCatalog {
                             id: root.pack.manifest.id.clone(),
                             sources,
                         });
-                    plan.status = kit_pack::resolver::PlanStatus::Blocked;
+                    plan.status = PlanStatus::Blocked;
                     plan.load_order.clear();
                 }
                 plan
@@ -261,7 +620,7 @@ impl ModCatalog {
     /// the installed root, or pack composition/validation failed; the error
     /// names the first problem.
     pub fn load_validated(
-        mut self,
+        self,
         plan: &ResolvedPlan,
     ) -> Result<(super::PackOverlay, super::ValidatedPack), ModError> {
         if matches!(self.selection, Selection::Paths(_)) {
@@ -283,19 +642,110 @@ impl ModCatalog {
         if let Some(problem) = plan_problem(plan) {
             return Err(problem);
         }
-        if self.inner.packs_for_plan(plan).is_none() {
+        let Some(ordered) = resolve_packs_for_plan(&self.found, &self.fixed_root_id, plan) else {
             return Err(ModError::new(
                 "mods",
                 super::MOD_MANIFEST_FILE,
                 KitPackErrorKind::BadLoadOrder {
                     index: 0,
-                    kind: super::PackKind::Overlay,
+                    kind: PackKind::Overlay,
                 }
                 .to_string(),
             ));
-        }
-        super::PackOverlay::load_from_catalog(&mut self.inner, plan)
+        };
+        super::PackOverlay::load_from_catalog(&ordered)
     }
+}
+
+fn resolve_packs_for_plan<'a>(
+    found: &'a [CatalogPack],
+    fixed_root_id: &PackId,
+    plan: &ResolvedPlan,
+) -> Option<Vec<&'a CatalogPack>> {
+    if plan.status != PlanStatus::Ready || plan.load_order.is_empty() {
+        return None;
+    }
+    if plan.root.as_ref() != Some(&plan.load_order[0]) {
+        return None;
+    }
+    let mut seen_order = BTreeSet::new();
+    let mut packs = Vec::with_capacity(plan.load_order.len());
+    for (idx, id) in plan.load_order.iter().enumerate() {
+        if !seen_order.insert(id) {
+            return None;
+        }
+        let mut matches = found.iter().filter(|f| f.pack.manifest.id == *id);
+        let entry = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        let kind = entry.pack.manifest.kind;
+        if idx == 0 {
+            if !kind.is_root() {
+                return None;
+            }
+            if matches!(kind, PackKind::Base | PackKind::Sandbox) {
+                if !entry.trusted_root || id != fixed_root_id {
+                    return None;
+                }
+            } else if kind == PackKind::TotalConversion && !entry.trusted_root {
+                let enabled_tc_root = plan.rows.iter().any(|row| {
+                    row.id.as_ref() == Some(id)
+                        && row.kind == Some(PackKind::TotalConversion)
+                        && row.enabled
+                        && row.state == RowState::Root
+                });
+                if !enabled_tc_root {
+                    return None;
+                }
+            }
+        } else if kind.is_root() {
+            return None;
+        }
+        packs.push(entry);
+    }
+
+    // Revalidate every manifest relation across the resolved load order so a
+    // stale ready plan cannot bypass newly introduced dependencies, versions,
+    // ordering constraints, or conflicts.
+    let positions: BTreeMap<&PackId, (usize, &OpenPack<PsivExt>)> = packs
+        .iter()
+        .enumerate()
+        .map(|(idx, entry)| (&entry.pack.manifest.id, (idx, &entry.pack)))
+        .collect();
+    for (idx, entry) in packs.iter().enumerate() {
+        let rel = &entry.pack.manifest.relations;
+        for (dep_id, req) in &rel.requires {
+            let &(dep_idx, dep_pack) = positions.get(dep_id)?;
+            if dep_idx >= idx || !req.matches(&dep_pack.manifest.version) {
+                return None;
+            }
+        }
+        for other_id in &rel.load_after {
+            if let Some(&(other_idx, _)) = positions.get(other_id)
+                && other_idx >= idx
+            {
+                return None;
+            }
+        }
+        for other_id in &rel.load_before {
+            if let Some(&(other_idx, _)) = positions.get(other_id)
+                && idx >= other_idx
+            {
+                return None;
+            }
+        }
+        for (other_id, req) in &rel.conflicts {
+            if let Some(&(_, other_pack)) = positions.get(other_id)
+                && other_id != &entry.pack.manifest.id
+                && req.matches(&other_pack.manifest.version)
+            {
+                return None;
+            }
+        }
+    }
+
+    Some(packs)
 }
 
 /// Whether discovery failed before it could identify every candidate.
@@ -359,7 +809,6 @@ pub fn load_paths(
 /// Why `plan` cannot load, as the error the player sees.
 #[must_use]
 pub fn plan_problem(plan: &ResolvedPlan) -> Option<ModError> {
-    use kit_pack::resolver::PlanStatus;
     let owner = |id: &PackId| id.as_str().to_owned();
     match plan.status {
         PlanStatus::Ready => None,

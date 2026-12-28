@@ -76,7 +76,7 @@ fn external_effect_caches_decoded_pcm_with_independent_cursors() {
         .load(Channel::Effect, &path)
         .expect("load cached effect");
     assert_eq!(external.cache.len(), 1);
-    let (Clip::Effect(first_pcm), Clip::Effect(second_pcm)) = (&first, &second) else {
+    let (ClipKind::Pcm(first_pcm), ClipKind::Pcm(second_pcm)) = (&first.kind, &second.kind) else {
         panic!("expected cached effect clips");
     };
     assert!(Arc::ptr_eq(&first_pcm.pcm, &second_pcm.pcm));
@@ -121,7 +121,10 @@ fn external_effect_cache_caps_at_64_entries_and_evicts_oldest_inserted() {
     for path in &paths[..MAX_EFFECT_CACHE] {
         assert!(matches!(
             external.load(Channel::Effect, path),
-            Some(Clip::Effect(_))
+            Some(Clip {
+                kind: ClipKind::Pcm(_),
+                ..
+            })
         ));
     }
     assert_eq!(external.cache.len(), MAX_EFFECT_CACHE);
@@ -129,13 +132,19 @@ fn external_effect_cache_caps_at_64_entries_and_evicts_oldest_inserted() {
     // A cache hit does not refresh the FIFO eviction order.
     assert!(matches!(
         external.load(Channel::Effect, &paths[0]),
-        Some(Clip::Effect(_))
+        Some(Clip {
+            kind: ClipKind::Pcm(_),
+            ..
+        })
     ));
 
     // Loading past the cap evicts the oldest inserted path and keeps the cache bounded.
     assert!(matches!(
         external.load(Channel::Effect, &paths[MAX_EFFECT_CACHE]),
-        Some(Clip::Effect(_))
+        Some(Clip {
+            kind: ClipKind::Pcm(_),
+            ..
+        })
     ));
     assert_eq!(external.cache.len(), MAX_EFFECT_CACHE);
     assert!(external.cache.get(&paths[0]).is_none());
@@ -146,7 +155,10 @@ fn external_effect_cache_caps_at_64_entries_and_evicts_oldest_inserted() {
     fs::remove_file(&paths[1]).unwrap();
     assert!(matches!(
         external.load(Channel::Effect, &paths[1]),
-        Some(Clip::Effect(_))
+        Some(Clip {
+            kind: ClipKind::Pcm(_),
+            ..
+        })
     ));
 
     // Rewriting the evicted oldest path decodes it again and evicts the next-oldest entry.
@@ -154,7 +166,10 @@ fn external_effect_cache_caps_at_64_entries_and_evicts_oldest_inserted() {
     fs::write(&paths[0], wav_bytes(1, 44_100, &[-8192, 8192])).unwrap();
     assert!(matches!(
         external.load(Channel::Effect, &paths[0]),
-        Some(Clip::Effect(_))
+        Some(Clip {
+            kind: ClipKind::Pcm(_),
+            ..
+        })
     ));
     assert_eq!(external.cache.len(), MAX_EFFECT_CACHE);
     assert!(external.cache.get(&paths[0]).is_some());
@@ -183,7 +198,7 @@ fn external_music_loops_pinned_open_file_after_pathname_replacement() {
         [-0.5_f32, 0.5, -0.25, 0.25]
     };
 
-    let Clip::Music(music_asset) = clip else {
+    let ClipKind::Music(music_asset) = clip.kind else {
         panic!("expected music clip");
     };
     let mut decoder = music_asset.decoder();
@@ -201,7 +216,7 @@ fn external_music_loops_pinned_open_file_after_pathname_replacement() {
         let next_clip = external
             .load(Channel::Music, &path)
             .expect("load replaced music");
-        let Clip::Music(next_asset) = next_clip else {
+        let ClipKind::Music(next_asset) = next_clip.kind else {
             panic!("expected replaced music clip");
         };
         let mut next_decoder = next_asset.decoder();

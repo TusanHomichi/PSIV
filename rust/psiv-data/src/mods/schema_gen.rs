@@ -11,7 +11,7 @@ use super::ModError;
 use super::ext::PsivExt;
 use super::mod_state::MOD_STATE_SCHEMA_FILE;
 use super::saves::ModProfile;
-use super::spec::{MAPS, RULES, SPRITES, content_spec};
+use super::spec::{AUDIO_CUES, MAPS, RULES, SPRITES, THEMES, content_spec};
 use crate::settings::{PlayerSettings, SETTINGS_SCHEMA_FILE};
 use kit_pack::PackSource as _;
 use kit_pack::schema::{DRAFT_2020_12, manifest_schema};
@@ -58,6 +58,8 @@ fn patch_targets() -> impl Iterator<Item = (String, String, &'static str)> {
                 MAPS => ("map", "maps/*.json".to_owned()),
                 SPRITES => ("sprite", "sprites/*.json".to_owned()),
                 RULES => ("rules", "rules/*.json".to_owned()),
+                THEMES => ("themes", "themes/*.json".to_owned()),
+                AUDIO_CUES => ("audio_cues", "audio_cues/*.json".to_owned()),
                 file => (file.strip_suffix(".json").unwrap_or(file), file.to_owned()),
             };
             (format!("{PATCHES}/{rel}.schema.json"), glob, name.as_str())

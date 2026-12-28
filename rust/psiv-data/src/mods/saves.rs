@@ -74,6 +74,14 @@ pub const PRESENTATION: PresentationPolicy = PresentationPolicy {
             dir: "audio",
             extensions: &["ogg", "wav"],
         },
+        AssetPattern {
+            dir: "shaders",
+            extensions: &["wgsl"],
+        },
+        AssetPattern {
+            dir: "fonts",
+            extensions: &["ttf", "otf"],
+        },
     ],
 };
 

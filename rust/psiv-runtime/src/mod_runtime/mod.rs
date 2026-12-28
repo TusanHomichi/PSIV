@@ -9,12 +9,14 @@ mod battle_adapter;
 mod commands;
 mod hooks;
 mod scripts;
+mod wasm;
 
 pub use battle_adapter::PsivBattleAdapter;
 pub(crate) use commands::validate_combined_mod_state;
 pub use commands::{MAX_MOD_DIAGNOSTICS, MAX_PENDING_COMMANDS, PsivModCommand};
 pub use hooks::{HookCallback, HookContext, HookContextError, HookOutcome, HookPayload};
 pub use scripts::PsivScriptOp;
+pub use wasm::ProviderEvalOutcome;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -32,8 +34,9 @@ use kit_script::{
 use kit_state::{ModStateFile, ModuleState, StateError, StateLimits};
 use psiv_core::{GameState, ModState};
 use psiv_data::mods::{
-    CAP_SIM_SCRIPT, CompiledProvider, CompiledRules, HOOK_BATTLE_DAMAGE, HOOK_BATTLE_VICTORY,
-    PROVIDER_BATTLE_AI, PROVIDER_BATTLE_DAMAGE, PROVIDER_BATTLE_REWARDS, host_capabilities_set,
+    CAP_SIM_SCRIPT, CompiledProvider, CompiledRules, CompiledWasmProvider, HOOK_BATTLE_DAMAGE,
+    HOOK_BATTLE_VICTORY, PROVIDER_BATTLE_AI, PROVIDER_BATTLE_DAMAGE, PROVIDER_BATTLE_REWARDS,
+    host_capabilities_set,
 };
 
 use commands::{apply_state_and_world_commands, push_diagnostic};
@@ -55,6 +58,8 @@ pub type AiProviderCallback = Arc<dyn Fn(u8, u8, u16, u8) -> u8 + Send + Sync>;
 pub enum PsivProvider {
     /// Compiled declarative provider from `rules/*.json`.
     Declarative(Box<CompiledProvider>),
+    /// Compiled sandboxed `kit-wasm` provider from `rules/*.json`.
+    Wasm(Box<CompiledWasmProvider>),
     /// Programmatic physical damage provider (`battle.damage`).
     DamageCallback(DamageProviderCallback),
     /// Programmatic victory reward provider (`battle.rewards`).
@@ -67,6 +72,7 @@ impl fmt::Debug for PsivProvider {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Declarative(p) => f.debug_tuple("Declarative").field(&p.provider_id).finish(),
+            Self::Wasm(p) => f.debug_tuple("Wasm").field(&p.provider_id).finish(),
             Self::DamageCallback(_) => f.write_str("DamageCallback(..)"),
             Self::RewardsCallback(_) => f.write_str("RewardsCallback(..)"),
             Self::AiCallback(_) => f.write_str("AiCallback(..)"),
@@ -96,6 +102,7 @@ pub struct PsivModRuntime {
     budget: RuntimeBudget,
     pending_victory_budget: Option<RuntimeBudget>,
     script_budget: SchedulerBudget,
+    poisoned_wasm_providers: BTreeSet<String>,
     diagnostics: Vec<String>,
     modules: BTreeMap<PackId, ModuleState>,
 }
@@ -137,6 +144,7 @@ impl PsivModRuntime {
             budget: RuntimeBudget::default(),
             pending_victory_budget: None,
             script_budget: SchedulerBudget::default(),
+            poisoned_wasm_providers: BTreeSet::new(),
             diagnostics: Vec::new(),
             modules: BTreeMap::new(),
         }
@@ -203,6 +211,15 @@ impl PsivModRuntime {
                 PsivProvider::Declarative(Box::new(prov.clone())),
             );
         }
+        for prov in &rules.wasm_providers {
+            let slot = ProviderSlotId::new(&prov.slot).map_err(|e| e.to_string())?;
+            let source = ProviderSource {
+                layer: prov.layer,
+                pack: prov.pack.clone(),
+                provider_id: prov.provider_id.clone(),
+            };
+            prov_builder.register(slot, source, PsivProvider::Wasm(Box::new(prov.clone())));
+        }
         let providers = prov_builder.build(&order).map_err(|errs| {
             errs.iter()
                 .map(ToString::to_string)
@@ -245,6 +262,7 @@ impl PsivModRuntime {
             budget: RuntimeBudget::default(),
             pending_victory_budget: None,
             script_budget: SchedulerBudget::default(),
+            poisoned_wasm_providers: BTreeSet::new(),
             diagnostics: Vec::new(),
             modules: BTreeMap::new(),
         })
@@ -304,6 +322,21 @@ impl PsivModRuntime {
             }
         }
         false
+    }
+
+    /// Whether any sandboxed WASM provider is registered.
+    #[must_use]
+    pub fn has_wasm_providers(&self) -> bool {
+        self.providers
+            .iter()
+            .any(|(_, reg)| matches!(reg.provider, PsivProvider::Wasm(_)))
+    }
+
+    /// Whether `provider_id` has been poisoned by a runtime trap or fuel
+    /// exhaustion in this session.
+    #[must_use]
+    pub fn is_wasm_provider_poisoned(&self, provider_id: &str) -> bool {
+        self.poisoned_wasm_providers.contains(provider_id)
     }
 
     /// Active pack load-order graph.
@@ -394,6 +427,7 @@ impl PsivModRuntime {
         self.pending_commands.clear();
         self.dispatch = DispatchTracker::new();
         self.pending_victory_budget = None;
+        self.poisoned_wasm_providers.clear();
         self.diagnostics.clear();
 
         dispatch_register_phase(
@@ -513,7 +547,13 @@ impl PsivModRuntime {
 
     /// Returns a [`PsivBattleAdapter`] implementing [`psiv_core::battle::BattleFormulaHooks`].
     pub fn battle_adapter(&mut self) -> PsivBattleAdapter<'_> {
-        PsivBattleAdapter::new(self)
+        PsivBattleAdapter::new(self, None)
+    }
+
+    /// Returns a [`PsivBattleAdapter`] with a read-only [`ModState`] snapshot
+    /// for WASM `"psiv"` host state queries (`read_flag` / `read_var`).
+    pub fn battle_adapter_with_state(&mut self, state: Option<ModState>) -> PsivBattleAdapter<'_> {
+        PsivBattleAdapter::new(self, state)
     }
 
     /// Pre-tick hook dispatch (`field.tick` `Before`). Returns `None` if a
@@ -930,6 +970,7 @@ impl PsivModRuntimeBuilder {
             budget: RuntimeBudget::default(),
             pending_victory_budget: None,
             script_budget: SchedulerBudget::default(),
+            poisoned_wasm_providers: BTreeSet::new(),
             diagnostics: Vec::new(),
             modules: BTreeMap::new(),
         })

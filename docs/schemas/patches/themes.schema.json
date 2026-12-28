@@ -1,0 +1,391 @@
+{
+  "$defs": {
+    "any": {
+      "anyOf": [
+        {
+          "type": [
+            "null",
+            "boolean",
+            "string",
+            "integer"
+          ]
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/any"
+          },
+          "type": "array"
+        },
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/any"
+          },
+          "propertyNames": {
+            "not": {
+              "pattern": "^\\$"
+            }
+          },
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "borders": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "maximum": 65535,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "properties": {
+                    "$add": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "$delete": {
+                      "items": {
+                        "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "$replace": {
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "$replace"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "colors": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    }
+                  },
+                  "properties": {
+                    "$add": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "$delete": {
+                      "items": {
+                        "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "$replace": {
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "$replace"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "fonts": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "maxLength": 4294967295,
+                      "type": "string"
+                    }
+                  },
+                  "properties": {
+                    "$add": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "$delete": {
+                      "items": {
+                        "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "$replace": {
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "maxLength": 4294967295,
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "$replace"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "spacing": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "patternProperties": {
+                    "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                      "maximum": 65535,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "properties": {
+                    "$add": {
+                      "additionalProperties": false,
+                      "minProperties": 1,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "$delete": {
+                      "items": {
+                        "pattern": "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$",
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "$replace": {
+                      "additionalProperties": false,
+                      "patternProperties": {
+                        "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                          "maximum": 65535,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "$replace"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "$unset": {
+                  "const": true
+                }
+              },
+              "required": [
+                "$unset"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "$replace": {
+          "additionalProperties": false,
+          "properties": {
+            "borders": {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "colors": {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "fonts": {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                  "maxLength": 4294967295,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "spacing": {
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[\\x20-\\x23\\x25-\\x7e][\\x20-\\x7e]{0,254}$": {
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "$replace"
+      ],
+      "type": "object"
+    }
+  ],
+  "description": "`patches/themes/*.json` in an overlay: a sparse patch the kit composes over the root's `themes/*.json`.",
+  "title": "PSIV patch: themes/*.json"
+}

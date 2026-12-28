@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::{AudioMix, SoundMachine};
+use kit_ui::AudioBus;
 use psiv_data::{AudioSettings, AudioSourceMode, PackOverlay, SoundFiles};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,12 +54,62 @@ fn candidate_paths(kind: SoundKind, id: u8, symbol: Option<&str>) -> Vec<String>
     out
 }
 
+/// Resolved external audio cue parameters passed to [`ExternalAudio::load_cue`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExternalCueRequest {
+    /// On-disk audio file label resolved from the winning mounted pack layer.
+    pub path: PathBuf,
+    /// Bounded raw audio bytes read directly through `BoundedPackSource`
+    /// (`O_NOFOLLOW` + 16 MiB cap), eliminating direct `File::open` reopens.
+    pub bytes: Option<Vec<u8>>,
+    /// Logical mixing bus from `audio_cues/*.json` (or `Music`/`Sfx` default).
+    pub bus: AudioBus,
+    /// Per-cue gain multiplier percentage (`100` = unity gain, `0..=200`).
+    pub volume_pct: u16,
+    /// Pitch shift in cents (`0` = unmodified, `-1200..=1200`).
+    pub pitch_cents: i16,
+    /// Whether playback loops.
+    pub looping: bool,
+}
+
+impl ExternalCueRequest {
+    /// Converts `pitch_cents` to a linear playback speed multiplier
+    /// (`2^(pitch_cents / 1200)`), clamped to a safe positive range.
+    #[must_use]
+    pub fn playback_speed(&self) -> f32 {
+        2.0_f32.powf(f32::from(self.pitch_cents) / 1200.0)
+    }
+
+    /// Combines a channel percentage (`0..=100`) with this cue's `volume_pct`
+    /// (`0..=200`) as a linear gain multiplier (`1.0` = unity).
+    #[must_use]
+    pub fn linear_gain(&self, channel_pct: u8) -> f32 {
+        (f32::from(channel_pct.min(100)) / 100.0) * (f32::from(self.volume_pct.min(200)) / 100.0)
+    }
+}
+
+/// Candidate logical `audio_cues/*.json` cue IDs for `id`, ordered by specificity.
+fn logical_cue_ids(kind: SoundKind, id: u8, symbol: Option<&str>) -> Vec<String> {
+    let prefix = match kind {
+        SoundKind::Bgm => "bgm",
+        SoundKind::Sfx => "sfx",
+        SoundKind::Control => return Vec::new(),
+    };
+    let mut out = Vec::with_capacity(3);
+    if let Some(sym) = symbol.filter(|s| !s.is_empty()) {
+        out.push(format!("{prefix}.{sym}"));
+        out.push(sym.to_owned());
+    }
+    out.push(format!("{prefix}.0x{id:02X}"));
+    out
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum AudioPlaybackPlan {
     /// Play via native FM/PSG `SoundMachine` (`id` may be BGM, SFX, or control).
     Chip,
     /// Decode the resolved mod file in the host.
-    ExternalFile(PathBuf),
+    ExternalCue(ExternalCueRequest),
 }
 
 /// Decides how a cue (`id`) plays given `settings`, `overlay`, `kind`, and optional `symbol`.
@@ -75,9 +126,39 @@ fn plan_sound_playback(
     match settings.source_mode {
         AudioSourceMode::ChipOnly => AudioPlaybackPlan::Chip,
         AudioSourceMode::ModThenChip => {
+            for cue_id in logical_cue_ids(kind, id, symbol) {
+                if let Some((cue, path, bounded)) = overlay.resolve_audio_cue_bounded(&cue_id) {
+                    let Ok(bytes) = bounded else {
+                        return AudioPlaybackPlan::Chip;
+                    };
+                    return AudioPlaybackPlan::ExternalCue(ExternalCueRequest {
+                        path,
+                        bytes: Some(bytes),
+                        bus: cue.bus,
+                        volume_pct: cue.volume_pct,
+                        pitch_cents: cue.pitch_cents,
+                        looping: cue.looping,
+                    });
+                }
+            }
             let candidates = candidate_paths(kind, id, symbol);
-            if let Some(path) = overlay.resolve_candidates(&candidates) {
-                AudioPlaybackPlan::ExternalFile(path)
+            if let Some((path, bounded)) = overlay.resolve_candidates_bounded(&candidates) {
+                let Ok(bytes) = bounded else {
+                    return AudioPlaybackPlan::Chip;
+                };
+                let (bus, looping) = match kind {
+                    SoundKind::Bgm => (AudioBus::Music, true),
+                    SoundKind::Sfx => (AudioBus::Sfx, false),
+                    SoundKind::Control => unreachable!(),
+                };
+                AudioPlaybackPlan::ExternalCue(ExternalCueRequest {
+                    path,
+                    bytes: Some(bytes),
+                    bus,
+                    volume_pct: 100,
+                    pitch_cents: 0,
+                    looping,
+                })
             } else {
                 AudioPlaybackPlan::Chip
             }
@@ -148,6 +229,11 @@ pub trait ExternalAudio {
     type Stream;
 
     fn load(&mut self, channel: Channel, path: &Path) -> Option<Self::Stream>;
+    /// Loads a resolved external cue carrying bus, volume, pitch, and looping
+    /// metadata. Defaults to [`Self::load`] for simple hosts and test spies.
+    fn load_cue(&mut self, channel: Channel, cue: &ExternalCueRequest) -> Option<Self::Stream> {
+        self.load(channel, &cue.path)
+    }
     fn start(&mut self, channel: Channel, stream: Self::Stream);
     fn stop(&mut self, channel: Channel);
 }
@@ -184,9 +270,15 @@ impl CueRouter {
 
     /// Retire the old bank's overrides before replacing the stream cache.
     pub fn reset(&mut self, files: &SoundFiles, output: &mut impl ExternalAudio) {
+        self.stop_all_external(output);
+        *self = Self::new(files);
+    }
+
+    /// Immediately stops all active external music, ambient, and effect voices
+    /// (for example when switching from `ModThenChip` back to `ChipOnly`).
+    pub fn stop_all_external(&mut self, output: &mut impl ExternalAudio) {
         self.stop_music(output);
         self.stop_effect(output);
-        *self = Self::new(files);
     }
 
     fn stop_music(&mut self, output: &mut impl ExternalAudio) {
@@ -215,12 +307,16 @@ impl CueRouter {
             Some((kind, symbol)) => (*kind, Some(symbol.as_str())),
             None => (unlisted_kind(id), None),
         };
-        if let AudioPlaybackPlan::ExternalFile(path) =
+        if let AudioPlaybackPlan::ExternalCue(req) =
             plan_sound_playback(settings, overlay, id, kind, symbol)
         {
-            match kind {
-                SoundKind::Bgm => {
-                    if let Some(stream) = output.load(Channel::Music, &path) {
+            let target_channel = match req.bus {
+                AudioBus::Music | AudioBus::Ambient => Channel::Music,
+                AudioBus::Sfx | AudioBus::Voice | AudioBus::Ui => Channel::Effect,
+            };
+            match target_channel {
+                Channel::Music => {
+                    if let Some(stream) = output.load_cue(Channel::Music, &req) {
                         machine.stop_all();
                         self.stop_effect(output);
                         output.start(Channel::Music, stream);
@@ -228,14 +324,13 @@ impl CueRouter {
                         return Playback::External;
                     }
                 }
-                SoundKind::Sfx => {
-                    if let Some(stream) = output.load(Channel::Effect, &path) {
+                Channel::Effect => {
+                    if let Some(stream) = output.load_cue(Channel::Effect, &req) {
                         output.start(Channel::Effect, stream);
                         self.effect = Some(id);
                         return Playback::External;
                     }
                 }
-                SoundKind::Control => unreachable!("control bytes never resolve to files"),
             }
         }
         if stops_external_bgm(id, kind) {
@@ -312,7 +407,14 @@ mod tests {
         let plan = plan_sound_playback(&settings, &overlay, 0x81, SoundKind::Bgm, Some("Title"));
         assert_eq!(
             plan,
-            AudioPlaybackPlan::ExternalFile(mod_high.join("assets/audio/bgm/0x81.wav"))
+            AudioPlaybackPlan::ExternalCue(ExternalCueRequest {
+                path: mod_high.join("assets/audio/bgm/0x81.wav"),
+                bytes: Some(b"mod-high".to_vec()),
+                bus: AudioBus::Music,
+                volume_pct: 100,
+                pitch_cents: 0,
+                looping: true,
+            })
         );
 
         // Missing track falls back to Chip in ModThenChip.
@@ -436,6 +538,94 @@ mod tests {
             (0xFF, SoundKind::Control),
         ] {
             assert!(!stops_external_sfx(id, kind, Some(0xF8)));
+        }
+    }
+
+    #[test]
+    fn audio_cue_table_routes_under_mod_then_chip_and_stays_untouched_under_chip_only() {
+        let scratch = psiv_testkit::scratch_dir("audio-cue-table-router");
+        let base = psiv_testkit::sandbox_pack();
+        let mod_dir = scratch.join("cue-mod");
+        std::fs::create_dir_all(mod_dir.join("patches/audio_cues")).unwrap();
+        std::fs::create_dir_all(mod_dir.join("assets/audio/custom")).unwrap();
+        std::fs::write(
+            mod_dir.join("mod.json"),
+            r#"{"schema_version":1,"id":"cue-mod","name":"Cue Mod","version":"1.0.0","kind":"overlay"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            mod_dir.join("patches/audio_cues/cues.json"),
+            r#"{
+                "cues": {
+                    "bgm.Title": {
+                        "bus": "ambient",
+                        "asset_stem": "audio/custom/missing",
+                        "fallback_stem": "audio/custom/title_ambient",
+                        "volume_pct": 140,
+                        "pitch_cents": 200,
+                        "looping": true
+                    },
+                    "sfx.0xB5": {
+                        "bus": "sfx",
+                        "asset_stem": "audio/custom/loop_fx",
+                        "volume_pct": 80,
+                        "pitch_cents": -300,
+                        "looping": true
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        std::fs::write(
+            mod_dir.join("assets/audio/custom/title_ambient.ogg"),
+            b"stub-ogg",
+        )
+        .unwrap();
+        std::fs::write(mod_dir.join("assets/audio/custom/loop_fx.wav"), b"stub-wav").unwrap();
+
+        let (overlay, _) = load_paths(&base, std::slice::from_ref(&mod_dir)).unwrap();
+        let mut settings = AudioSettings {
+            source_mode: AudioSourceMode::ChipOnly,
+            ..Default::default()
+        };
+        assert_eq!(
+            plan_sound_playback(&settings, &overlay, 0x81, SoundKind::Bgm, Some("Title")),
+            AudioPlaybackPlan::Chip
+        );
+        assert_eq!(
+            plan_sound_playback(&settings, &overlay, 0xB5, SoundKind::Sfx, None),
+            AudioPlaybackPlan::Chip
+        );
+
+        settings.source_mode = AudioSourceMode::ModThenChip;
+        let bgm_plan =
+            plan_sound_playback(&settings, &overlay, 0x81, SoundKind::Bgm, Some("Title"));
+        assert_eq!(
+            bgm_plan,
+            AudioPlaybackPlan::ExternalCue(ExternalCueRequest {
+                path: mod_dir.join("assets/audio/custom/title_ambient.ogg"),
+                bytes: Some(b"stub-ogg".to_vec()),
+                bus: AudioBus::Ambient,
+                volume_pct: 140,
+                pitch_cents: 200,
+                looping: true,
+            })
+        );
+        let sfx_plan = plan_sound_playback(&settings, &overlay, 0xB5, SoundKind::Sfx, None);
+        assert_eq!(
+            sfx_plan,
+            AudioPlaybackPlan::ExternalCue(ExternalCueRequest {
+                path: mod_dir.join("assets/audio/custom/loop_fx.wav"),
+                bytes: Some(b"stub-wav".to_vec()),
+                bus: AudioBus::Sfx,
+                volume_pct: 80,
+                pitch_cents: -300,
+                looping: true,
+            })
+        );
+        if let AudioPlaybackPlan::ExternalCue(req) = sfx_plan {
+            assert!((req.linear_gain(50) - 0.4).abs() < 1e-6);
+            assert!(req.playback_speed() < 1.0 && req.playback_speed() > 0.5);
         }
     }
 }

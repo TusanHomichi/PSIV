@@ -324,3 +324,113 @@ fn dev_mode_and_screenshot_dir_launch_cleanly_under_lavapipe() {
 
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn mods_subcommand_enforces_strict_args_json_errors_and_tc_scaffold_roundtrip() {
+    use serde_json::Value;
+
+    let root = unique_temp("mods-cli-strict");
+    fs::create_dir_all(&root).unwrap();
+    let sandbox = root.join("sandbox");
+    psiv_pack::sandbox::build_sandbox_pack(&sandbox).unwrap();
+    let sandbox_s = sandbox.to_str().unwrap();
+
+    // 1. Conflicting launcher-level --pack before `mods validate` is rejected with JSON on stdout.
+    let conflict = Command::new(bin())
+        .args([
+            "--pack", sandbox_s, "mods", "validate", "--root", sandbox_s, "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(conflict.status.code(), Some(1));
+    let conflict_json: Value =
+        serde_json::from_slice(&conflict.stdout).expect("conflict JSON on stdout");
+    assert_eq!(conflict_json["ok"], false);
+
+    // 2. Flag-like value (`--pack --json`) is rejected with JSON on stdout.
+    let bad_flag_val = Command::new(bin())
+        .args(["mods", "validate", "--root", sandbox_s, "--pack", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(bad_flag_val.status.code(), Some(1));
+    let bad_val_json: Value =
+        serde_json::from_slice(&bad_flag_val.stdout).expect("flag-val JSON on stdout");
+    assert_eq!(bad_val_json["ok"], false);
+
+    // 3. `mods scaffold --kind total-conversion` -> `mods validate --root <dir> --strict --json` succeeds.
+    let tc_dir = root.join("bevy-tc");
+    let scaf = Command::new(bin())
+        .args([
+            "mods",
+            "scaffold",
+            tc_dir.to_str().unwrap(),
+            "--id",
+            "bevy-tc",
+            "--kind",
+            "total-conversion",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        scaf.status.success(),
+        "bevy TC scaffold failed: {}",
+        String::from_utf8_lossy(&scaf.stdout)
+    );
+    let val = Command::new(bin())
+        .args([
+            "mods",
+            "validate",
+            "--root",
+            tc_dir.to_str().unwrap(),
+            "--strict",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        val.status.success(),
+        "bevy TC validate failed: {}",
+        String::from_utf8_lossy(&val.stdout)
+    );
+    let val_json: Value = serde_json::from_slice(&val.stdout).expect("valid TC validate JSON");
+    assert_eq!(val_json["ok"], true);
+
+    // 4. Non-UTF-8 OS args to `psiv-bevy mods validate --json` never panic (exit 2 + JSON).
+    #[cfg(unix)]
+    {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt as _;
+
+        let bad_utf8 = OsString::from_vec(vec![0xFF, 0xFE]);
+        let out = Command::new(bin())
+            .arg("mods")
+            .arg("validate")
+            .arg("--json")
+            .arg(&bad_utf8)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "non-UTF-8 arg must exit 2, never panic (101)"
+        );
+        let parsed: Value =
+            serde_json::from_slice(&out.stdout).expect("non-UTF-8 error JSON on stdout");
+        assert_eq!(parsed["ok"], false);
+    }
+
+    // 5. `--pack mods --help` treats `mods` as `--pack`'s option value, NOT the `mods` subcommand!
+    let pack_named_mods = Command::new(bin())
+        .args(["--pack", "mods", "--help"])
+        .output()
+        .unwrap();
+    assert!(
+        pack_named_mods.status.success(),
+        "`psiv-bevy --pack mods --help` must exit 0, got status={:?} stderr={}",
+        pack_named_mods.status,
+        String::from_utf8_lossy(&pack_named_mods.stderr)
+    );
+
+    fs::remove_dir_all(&root).unwrap();
+}

@@ -460,7 +460,9 @@ pub(super) fn install_ready_session(world: &mut World, mut ready: ReadyDesktopSe
         host.session_sandbox
     };
     world.insert_resource(ready.live_planes);
+    let pack_for_pres = ready.session.pack().clone();
     world.insert_resource(ready.session);
+    crate::windowed::mod_presentation::apply_pack_presentation(world, &pack_for_pres);
     update_primary_window_title(world, launcher_title(LauncherMode::Playing, sandbox));
 }
 

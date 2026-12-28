@@ -16,6 +16,7 @@
 //! [`saves`] decides where saves go; [`diff`] and [`schema_gen`] are the
 //! authoring tools.
 
+pub mod bounded_source;
 pub mod catalog;
 mod derived;
 pub mod diff;
@@ -24,6 +25,7 @@ pub mod mod_state;
 mod overlay;
 mod overlay_validate;
 pub mod patching;
+pub mod presentation;
 pub mod rules;
 pub mod saves;
 mod scenes;
@@ -33,7 +35,12 @@ pub mod spec;
 pub(crate) mod test_fixtures;
 #[cfg(test)]
 mod tests;
+pub mod wgsl_interface;
 
+pub use bounded_source::{
+    BoundedPackSource, BoundedReadError, MAX_GENERAL_ASSET_BYTES, MAX_MANIFEST_BYTES,
+    MAX_WASM_BYTES, MAX_WGSL_BYTES, byte_limit_for_path,
+};
 pub use catalog::{
     MigrationScan, ModCatalog, Selection, effective_entries, entries_to_save, has_unreadable_packs,
     load_paths, plan_problem,
@@ -47,17 +54,25 @@ pub use mod_state::{
     stage_slot_mod_state, validate_mod_state_key, write_slot_mod_state_atomic,
 };
 pub use overlay::{ActivePack, PackOverlay, ValidatedPack};
+pub use presentation::{
+    AudioBusWire, AudioCueSpecWire, AudioCuesDocWire, BUILTIN_MOD_OVERLAY_WGSL,
+    CompiledPresentation, SHADER_PATH_BATTLE_OVERLAY, SHADER_PATH_POST_CRT, SLOT_BATTLE_OVERLAY,
+    SLOT_POST_CRT, ThemeDocWire, psiv_default_moddable_theme, psiv_default_shader_registry,
+    psiv_trusted_overlay_theme,
+};
 pub use rules::{
-    CAP_SIM_BATTLE, CAP_SIM_SCRIPT, CAP_SIM_STATE, CAP_SIM_WORLD, CompiledHook, CompiledProvider,
-    CompiledRules, CompiledScript, DeclarativeCommand, DeclarativeHook, DeclarativeProvider,
-    DeclarativeScript, DeclarativeScriptStep, FORMULA_ESCAPE_CHANCE, FORMULA_HEALING,
-    FORMULA_HIT_CHANCE, FORMULA_PHYSICAL_DAMAGE, FORMULA_TECH_DAMAGE, FORMULA_VICTORY_EXP,
-    FORMULA_VICTORY_MESETA, HOOK_BATTLE_DAMAGE, HOOK_BATTLE_START, HOOK_BATTLE_VICTORY,
-    HOOK_FIELD_MAP_ENTER, HOOK_FIELD_TICK, HOST_CAPABILITIES, HookPhaseWire, PROVIDER_BATTLE_AI,
-    PROVIDER_BATTLE_DAMAGE, PROVIDER_BATTLE_REWARDS, RULE_TABLE_DAMAGE_MODIFIERS,
-    RULE_TABLE_REWARD_BONUS, RuleEntryWire, RulesDocument, hook_signature, host_capabilities_set,
-    provider_signature, psiv_formula_catalog, psiv_rule_table_signatures, register_hook_signature,
-    script_eval_var_signature,
+    CAP_SIM_BATTLE, CAP_SIM_SCRIPT, CAP_SIM_STATE, CAP_SIM_WORLD, CAP_WASM_BATTLE, CompiledHook,
+    CompiledProvider, CompiledRules, CompiledScript, CompiledWasmProvider, DEFAULT_WASM_CALL_FUEL,
+    DeclarativeCommand, DeclarativeHook, DeclarativeProvider, DeclarativeScript,
+    DeclarativeScriptStep, FORMULA_ESCAPE_CHANCE, FORMULA_HEALING, FORMULA_HIT_CHANCE,
+    FORMULA_PHYSICAL_DAMAGE, FORMULA_TECH_DAMAGE, FORMULA_VICTORY_EXP, FORMULA_VICTORY_MESETA,
+    HOOK_BATTLE_DAMAGE, HOOK_BATTLE_START, HOOK_BATTLE_VICTORY, HOOK_FIELD_MAP_ENTER,
+    HOOK_FIELD_TICK, HOST_CAPABILITIES, HookPhaseWire, KNOWN_WASM_PROVIDER_SLOTS,
+    MAX_WASM_CALL_FUEL, PROVIDER_BATTLE_AI, PROVIDER_BATTLE_DAMAGE, PROVIDER_BATTLE_REWARDS,
+    PSIV_WASM_IMPORT_MODULE, RULE_TABLE_DAMAGE_MODIFIERS, RULE_TABLE_REWARD_BONUS, RuleEntryWire,
+    RulesDocument, WasmProviderSpec, hook_signature, host_capabilities_set, provider_signature,
+    psiv_formula_catalog, psiv_rule_table_signatures, psiv_wasm_engine, psiv_wasm_policy,
+    register_hook_signature, script_eval_var_signature,
 };
 pub use saves::{
     LEGACY_NOTE_FILE, LegacyProfile, MOD_PROFILE_FILE, MOD_PROFILE_FORMAT_VERSION, ModProfile,
@@ -65,6 +80,9 @@ pub use saves::{
 };
 pub use schema_gen::{
     MOD_SCHEMA_FILE, SCENE_SCHEMA_FILE, check_mod_schemas, generate_mod_schemas, write_mod_schemas,
+};
+pub use wgsl_interface::{
+    ALLOWED_FRAGMENT_BUILTINS, MAX_MESH2D_FRAGMENT_INPUT_LOCATION, validate_psiv_wgsl_interface,
 };
 
 use kit_diag::SourceMap;

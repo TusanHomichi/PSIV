@@ -4,6 +4,8 @@
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use kit_bevy_shell::presentation::ThemePalette;
+use kit_ui::UiTrustZone;
 use psiv_data::settings::PlayerSettings;
 
 pub use psiv_shell::shell_hud::{CornerHudInput, CornerHudSnapshot, FpsTracker};
@@ -217,6 +219,7 @@ struct CornerHudInputs<'w, 's> {
     time: Res<'w, Time>,
     font: Res<'w, ShellFont>,
     shell: Res<'w, ShellState>,
+    palette: Option<Res<'w, ThemePalette>>,
     keys: Option<Res<'w, ButtonInput<KeyCode>>>,
     gamepads: Query<'w, 's, &'static Gamepad>,
     bindings: Option<Res<'w, InputBindings>>,
@@ -225,7 +228,12 @@ struct CornerHudInputs<'w, 's> {
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
 }
 
-type BadgeCardItem<'a> = (&'a BadgeSlot, &'a mut Node, &'a mut BorderColor);
+type BadgeCardItem<'a> = (
+    &'a BadgeSlot,
+    &'a mut Node,
+    &'a mut BackgroundColor,
+    &'a mut BorderColor,
+);
 type BadgeCardFilter = (Without<CornerHudRoot>, Without<Text>);
 type BadgeLabelItem<'a> = (
     &'a BadgeSlot,
@@ -322,13 +330,24 @@ fn sync_corner_hud_system(
     let pad_y = (4.0 * scale).round();
     let bw = scaled_border_width(1, scale);
     let radius = scaled_radius(6.0, scale);
+    let mod_color = |token: &str, fallback: Color| {
+        inputs.palette.as_deref().map_or(fallback, |p| {
+            p.color(UiTrustZone::Moddable, token, fallback)
+        })
+    };
+    let hud_bg = mod_color("hud.bg", GLASS_SURFACE);
+    let hud_border = mod_color("hud.border", BORDER_GLASS);
+    let hud_accent = mod_color("hud.accent", TEXT_CYAN);
+    let hud_text = mod_color("hud.text", TEXT_WHITE);
+    let hud_paused_text = mod_color("hud.paused.text", TEXT_GOLD);
+    let hud_paused_border = mod_color("hud.paused.border", BORDER_FOCUS);
     let dev_color = if snapshot.dev_auto_reload {
-        TEXT_CYAN
+        hud_accent
     } else {
-        TEXT_GOLD
+        hud_paused_text
     };
 
-    for (slot, mut node, mut border) in &mut ui.cards_q {
+    for (slot, mut node, mut bg, mut border) in &mut ui.cards_q {
         let show = match slot {
             BadgeSlot::Turbo => snapshot.show_turbo,
             BadgeSlot::Fps => snapshot.show_fps,
@@ -336,9 +355,13 @@ fn sync_corner_hud_system(
             BadgeSlot::Dev => snapshot.show_dev,
         };
         node.display = if show { Display::Flex } else { Display::None };
-        if matches!(slot, BadgeSlot::Dev) {
-            *border = BorderColor::all(dev_color);
-        }
+        bg.0 = hud_bg;
+        *border = BorderColor::all(match slot {
+            BadgeSlot::Turbo => hud_accent,
+            BadgeSlot::Fps => hud_border,
+            BadgeSlot::Paused => hud_paused_border,
+            BadgeSlot::Dev => dev_color,
+        });
         if rescale {
             node.padding = UiRect::axes(Val::Px(pad_x), Val::Px(pad_y));
             node.border = UiRect::all(Val::Px(bw));
@@ -351,11 +374,20 @@ fn sync_corner_hud_system(
             *text_font = inputs.font.text_font(font_sz);
         }
         match slot {
-            BadgeSlot::Turbo if snapshot.show_turbo && text.0 != snapshot.turbo_text => {
-                text.0 = snapshot.turbo_text.clone();
+            BadgeSlot::Turbo => {
+                text_color.0 = hud_accent;
+                if snapshot.show_turbo && text.0 != snapshot.turbo_text {
+                    text.0 = snapshot.turbo_text.clone();
+                }
             }
-            BadgeSlot::Fps if snapshot.show_fps && text.0 != snapshot.fps_text => {
-                text.0 = snapshot.fps_text.clone();
+            BadgeSlot::Fps => {
+                text_color.0 = hud_text;
+                if snapshot.show_fps && text.0 != snapshot.fps_text {
+                    text.0 = snapshot.fps_text.clone();
+                }
+            }
+            BadgeSlot::Paused => {
+                text_color.0 = hud_paused_text;
             }
             BadgeSlot::Dev if snapshot.show_dev => {
                 if text.0 != snapshot.dev_text {
@@ -363,7 +395,9 @@ fn sync_corner_hud_system(
                 }
                 text_color.0 = dev_color;
             }
-            _ => {}
+            BadgeSlot::Dev => {
+                text_color.0 = dev_color;
+            }
         }
     }
 

@@ -26,7 +26,9 @@ kit-script = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "9cab2d
 kit-settings = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "9cab2d66aa093009ba1ad849e207bdab0025e52a", features = ["schema"] }
 kit-state = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "9cab2d66aa093009ba1ad849e207bdab0025e52a" }
 kit-tiled = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "9cab2d66aa093009ba1ad849e207bdab0025e52a" }
+kit-ui = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "9cab2d66aa093009ba1ad849e207bdab0025e52a" }
 kit-viewport = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "9cab2d66aa093009ba1ad849e207bdab0025e52a" }
+kit-wasm = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "9cab2d66aa093009ba1ad849e207bdab0025e52a" }
 kit-watch-notify = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "9cab2d66aa093009ba1ad849e207bdab0025e52a" }
 notify = "9"
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
@@ -46,6 +48,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"
 sn76489 = "0.2"
+wasmparser = { version = "0.228", default-features = false, features = ["std", "validate", "features"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

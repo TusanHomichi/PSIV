@@ -2,16 +2,22 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use psiv_data::mods::{
-    DiffOptions, ModError, PackId, PackKind, PsivExt, PsivManifest, audit_mod_shareability,
-    check_mod_schemas, diff_packs, load_paths, parse_manifest, write_mod_schemas,
+    DiffOptions, ModError, PackId, PackKind, PsivExt, PsivManifest, Selection,
+    audit_mod_shareability, check_mod_schemas, diff_packs, load_paths, parse_manifest,
+    write_mod_schemas,
 };
 use psiv_data::scaffold::{ModScaffoldOptions, ScaffoldTemplate, scaffold_mod_dir};
 use psiv_data::tiled::{
     TiledMap, export_pack_map_to_tmj, import_tmj_to_patch, write_imported_map_patch,
 };
 use psiv_pack::PackError;
+use psiv_pack::mods_report::{
+    PsivModInspectReport, PsivModValidateReport, PsivScaffoldReport, inspect_stack,
+    scaffold_starter_mod, validate_stack,
+};
 
 pub const MOD_USAGE: &str = "\
 usage:
@@ -19,22 +25,44 @@ usage:
   psiv-pack mod diff <base-pack> <edited-pack> <out-dir> [--id <id>] [--name <name>] [--version <ver>] [--allow-derived]
   psiv-pack mod check <base-pack> <mod-dir>... [--strict]
   psiv-pack mod test <base-pack> <mod-dir>... [--strict]
+  psiv-pack mod inspect --root <base-pack> [--pack <mod-dir>]... [--mods-dir <dir>] [--json]
+  psiv-pack mod validate --root <base-pack> [--pack <mod-dir>]... [--mods-dir <dir>] [--strict] [--json]
+  psiv-pack mod scaffold <out-dir> --id <id> [--name <name>] [--kind <overlay|total_conversion>] [--base <id>] [--schemas <rel-path>] [--json]
   psiv-pack mod map-export <base-pack> <map-id-or-stem> <out.tmj>
   psiv-pack mod map-import <base-pack> <in.tmj> <mod-dir>
   psiv-pack mod schema <out-dir> [--check]";
 
-pub fn run_mod(args: &[String]) -> Result<(), PackError> {
+pub fn run_mod(args: &[String]) -> Result<ExitCode, PackError> {
+    let want_json = args.iter().any(|a| a == "--json");
+    let emit_json_usage = |msg: String| -> Result<ExitCode, PackError> {
+        let payload = serde_json::json!({ "ok": false, "error": msg });
+        let text = serde_json::to_string_pretty(&payload)
+            .map_err(|e| PackError(format!("serialize JSON error: {e}")))?;
+        println!("{text}");
+        Ok(ExitCode::from(2))
+    };
     let Some((sub, rest)) = args.split_first() else {
         return Err(PackError(MOD_USAGE.into()));
     };
     match sub.as_str() {
-        "init" => run_init(rest),
-        "diff" => run_diff(rest),
-        "check" => run_check(rest),
-        "test" => run_test(rest),
-        "map-export" => run_map_export(rest),
-        "map-import" => run_map_import(rest),
-        "schema" => run_schema(rest),
+        "init" => run_init(rest).map(|()| ExitCode::SUCCESS),
+        "diff" => run_diff(rest).map(|()| ExitCode::SUCCESS),
+        "check" => run_check(rest).map(|()| ExitCode::SUCCESS),
+        "test" => run_test(rest).map(|()| ExitCode::SUCCESS),
+        "inspect" => run_inspect(rest),
+        "validate" => run_validate(rest),
+        "scaffold" => run_scaffold(rest),
+        "map-export" => run_map_export(rest).map(|()| ExitCode::SUCCESS),
+        "map-import" => run_map_import(rest).map(|()| ExitCode::SUCCESS),
+        "schema" => run_schema(rest).map(|()| ExitCode::SUCCESS),
+        other if want_json => {
+            let msg = if other == "--json" {
+                "missing `psiv-pack mod` subcommand".to_owned()
+            } else {
+                format!("unknown `psiv-pack mod` subcommand `{other}`")
+            };
+            emit_json_usage(msg)
+        }
         _ => Err(PackError(MOD_USAGE.into())),
     }
 }
@@ -499,4 +527,255 @@ fn run_schema(args: &[String]) -> Result<(), PackError> {
         println!("wrote {} schema file(s) to {out_dir}", written.len());
     }
     Ok(())
+}
+
+struct StackArgs {
+    root: PathBuf,
+    selection: Selection,
+    strict: bool,
+    json: bool,
+}
+
+fn next_flag_value<'a>(
+    args: &'a [String],
+    index: &mut usize,
+    flag: &str,
+) -> Result<&'a str, String> {
+    *index += 1;
+    let Some(val) = args.get(*index) else {
+        return Err(format!("{flag} requires a value"));
+    };
+    if val.is_empty() || val.starts_with('-') {
+        return Err(format!(
+            "{flag} requires a value, got flag-like token `{val}`"
+        ));
+    }
+    Ok(val.as_str())
+}
+
+fn parse_stack_args(args: &[String], allow_strict: bool) -> Result<StackArgs, (String, bool)> {
+    let want_json = args.iter().any(|a| a == "--json");
+    let mut root: Option<PathBuf> = None;
+    let mut packs: Vec<PathBuf> = Vec::new();
+    let mut mods_dir: Option<PathBuf> = None;
+    let mut strict = false;
+    let mut json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--root" => {
+                if root.is_some() {
+                    return Err(("--root may only be specified once".to_owned(), want_json));
+                }
+                let val = next_flag_value(args, &mut i, "--root").map_err(|e| (e, want_json))?;
+                root = Some(PathBuf::from(val));
+            }
+            "--pack" => {
+                let val = next_flag_value(args, &mut i, "--pack").map_err(|e| (e, want_json))?;
+                packs.push(PathBuf::from(val));
+            }
+            "--mods-dir" => {
+                if mods_dir.is_some() {
+                    return Err((
+                        "--mods-dir may only be specified once".to_owned(),
+                        want_json,
+                    ));
+                }
+                let val =
+                    next_flag_value(args, &mut i, "--mods-dir").map_err(|e| (e, want_json))?;
+                mods_dir = Some(PathBuf::from(val));
+            }
+            "--strict" if allow_strict => strict = true,
+            "--json" => json = true,
+            other => {
+                return Err((format!("unknown argument `{other}`"), want_json));
+            }
+        }
+        i += 1;
+    }
+    let Some(root) = root else {
+        return Err(("--root is required".to_owned(), want_json));
+    };
+    if !packs.is_empty() && mods_dir.is_some() {
+        return Err((
+            "--pack and --mods-dir cannot be combined".to_owned(),
+            want_json,
+        ));
+    }
+    let selection = match mods_dir {
+        Some(dir) => Selection::Folder(dir),
+        None => Selection::Paths(packs),
+    };
+    Ok(StackArgs {
+        root,
+        selection,
+        strict,
+        json,
+    })
+}
+
+fn run_inspect(args: &[String]) -> Result<ExitCode, PackError> {
+    let parsed = match parse_stack_args(args, false) {
+        Ok(p) => p,
+        Err((msg, true)) => {
+            let report = PsivModInspectReport::from_error(msg);
+            let text = serde_json::to_string_pretty(&report)
+                .map_err(|e| PackError(format!("JSON encode failed: {e}")))?;
+            println!("{text}");
+            return Ok(ExitCode::from(1));
+        }
+        Err((msg, false)) => return Err(PackError(format!("{msg}\n{MOD_USAGE}"))),
+    };
+    let report = inspect_stack(&parsed.root, &parsed.selection, |_, _| Ok(()));
+    if parsed.json {
+        let text = serde_json::to_string_pretty(&report)
+            .map_err(|e| PackError(format!("JSON encode failed: {e}")))?;
+        println!("{text}");
+    } else {
+        print!("{}", report.format_human());
+    }
+    Ok(if report.is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
+}
+
+fn run_validate(args: &[String]) -> Result<ExitCode, PackError> {
+    let parsed = match parse_stack_args(args, true) {
+        Ok(p) => p,
+        Err((msg, true)) => {
+            let report = PsivModValidateReport::from_error(msg);
+            let text = serde_json::to_string_pretty(&report)
+                .map_err(|e| PackError(format!("JSON encode failed: {e}")))?;
+            println!("{text}");
+            return Ok(ExitCode::from(1));
+        }
+        Err((msg, false)) => return Err(PackError(format!("{msg}\n{MOD_USAGE}"))),
+    };
+    let report = validate_stack(
+        &parsed.root,
+        &parsed.selection,
+        parsed.strict,
+        |_, _| Ok(()),
+    );
+    if parsed.json {
+        let text = serde_json::to_string_pretty(&report)
+            .map_err(|e| PackError(format!("JSON encode failed: {e}")))?;
+        println!("{text}");
+    } else {
+        print!("{}", report.format_human());
+    }
+    Ok(if report.base.ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
+}
+
+fn emit_scaffold_error(msg: String, want_json: bool) -> Result<ExitCode, PackError> {
+    if want_json {
+        let report = PsivScaffoldReport::from_error(msg);
+        let text = serde_json::to_string_pretty(&report)
+            .map_err(|e| PackError(format!("JSON encode failed: {e}")))?;
+        println!("{text}");
+        Ok(ExitCode::from(1))
+    } else {
+        Err(PackError(format!("{msg}\n{MOD_USAGE}")))
+    }
+}
+
+fn run_scaffold(args: &[String]) -> Result<ExitCode, PackError> {
+    let want_json = args.iter().any(|a| a == "--json");
+    let mut out_dir: Option<PathBuf> = None;
+    let mut id: Option<String> = None;
+    let mut name: Option<String> = None;
+    let mut kind = PackKind::Overlay;
+    let mut base_id: Option<String> = None;
+    let mut schemas: Option<String> = None;
+    let mut json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--id" => match next_flag_value(args, &mut i, "--id") {
+                Ok(v) => id = Some(v.to_owned()),
+                Err(msg) => return emit_scaffold_error(msg, want_json),
+            },
+            "--name" => match next_flag_value(args, &mut i, "--name") {
+                Ok(v) => name = Some(v.to_owned()),
+                Err(msg) => return emit_scaffold_error(msg, want_json),
+            },
+            "--kind" => {
+                let raw = match next_flag_value(args, &mut i, "--kind") {
+                    Ok(v) => v,
+                    Err(msg) => return emit_scaffold_error(msg, want_json),
+                };
+                kind = match raw {
+                    "overlay" => PackKind::Overlay,
+                    "total_conversion" | "total-conversion" => PackKind::TotalConversion,
+                    other => {
+                        return emit_scaffold_error(
+                            format!(
+                                "invalid --kind `{other}` (expected `overlay` or `total_conversion`)"
+                            ),
+                            want_json,
+                        );
+                    }
+                };
+            }
+            "--base" => match next_flag_value(args, &mut i, "--base") {
+                Ok(v) => base_id = Some(v.to_owned()),
+                Err(msg) => return emit_scaffold_error(msg, want_json),
+            },
+            "--schemas" => match next_flag_value(args, &mut i, "--schemas") {
+                Ok(v) => schemas = Some(v.to_owned()),
+                Err(msg) => return emit_scaffold_error(msg, want_json),
+            },
+            "--json" => json = true,
+            flag if flag.starts_with('-') => {
+                return emit_scaffold_error(format!("unknown flag `{flag}`"), want_json);
+            }
+            pos if out_dir.is_none() => out_dir = Some(PathBuf::from(pos)),
+            extra => {
+                return emit_scaffold_error(
+                    format!("unexpected positional argument `{extra}`"),
+                    want_json,
+                );
+            }
+        }
+        i += 1;
+    }
+    let Some(out_dir) = out_dir else {
+        return emit_scaffold_error("missing <out-dir>".to_owned(), want_json);
+    };
+    let Some(id) = id else {
+        return emit_scaffold_error("--id is required".to_owned(), want_json);
+    };
+    let report = scaffold_starter_mod(
+        &out_dir,
+        &id,
+        name.as_deref(),
+        kind,
+        base_id.as_deref(),
+        schemas.as_deref(),
+    );
+    if json {
+        let text = serde_json::to_string_pretty(&report)
+            .map_err(|e| PackError(format!("JSON encode failed: {e}")))?;
+        println!("{text}");
+    } else if report.ok {
+        println!(
+            "scaffolded mod `{}` in {} ({} file(s))",
+            report.id,
+            report.path,
+            report.files.len()
+        );
+    } else if let Some(err) = &report.error {
+        eprintln!("error: {err}");
+    }
+    Ok(if report.ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
 }
