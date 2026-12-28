@@ -135,13 +135,26 @@ pub fn validate_wgsl_with_naga(slot_id: &str, wgsl: &str) -> Result<(), String> 
         .validate(&module)
         .map_err(|err| format!("Naga validation error in `{slot_id}`: {err}"))?;
 
-    // Require `@fragment fn fs_main` returning `@location(0) vec4<f32>` and
-    // consuming only Mesh2d-compatible fragment inputs.
-    let ep = module
+    // Require exactly one `@fragment` entry point named `fs_main` returning
+    // `@location(0) vec4<f32>` and consuming only Mesh2d-compatible fragment inputs.
+    let fragment_eps: Vec<&naga::EntryPoint> = module
         .entry_points
         .iter()
-        .find(|e| e.stage == naga::ShaderStage::Fragment && e.name == "fs_main")
-        .ok_or_else(|| format!("slot `{slot_id}` requires `@fragment fn fs_main`"))?;
+        .filter(|e| e.stage == naga::ShaderStage::Fragment)
+        .collect();
+    if fragment_eps.len() != 1 {
+        return Err(format!(
+            "slot `{slot_id}` must declare exactly one `@fragment` entry point (`fs_main`), found {}",
+            fragment_eps.len()
+        ));
+    }
+    let ep = fragment_eps[0];
+    if ep.name != "fs_main" {
+        return Err(format!(
+            "slot `{slot_id}` requires `@fragment fn fs_main` (found `{}`)",
+            ep.name
+        ));
+    }
 
     for arg in &ep.function.arguments {
         validate_naga_fragment_input(slot_id, &module, arg.ty, arg.binding.as_ref())?;
@@ -220,11 +233,17 @@ fn validate_naga_input_binding(
         Some(naga::Binding::Location {
             location,
             interpolation,
+            sampling,
             ..
         }) => {
-            if matches!(interpolation, Some(naga::Interpolation::Flat)) {
+            if !matches!(interpolation, None | Some(naga::Interpolation::Perspective)) {
                 return Err(format!(
-                    "slot `{slot_id}` fragment input `@location({location})` cannot use `@interpolate(flat)` on Rectangle Mesh2d float outputs"
+                    "slot `{slot_id}` fragment input `@location({location})` must use perspective interpolation on Rectangle Mesh2d float outputs (found `{interpolation:?}`)"
+                ));
+            }
+            if !matches!(sampling, None | Some(naga::Sampling::Center)) {
+                return Err(format!(
+                    "slot `{slot_id}` fragment input `@location({location})` must use center sampling on Rectangle Mesh2d float outputs (found `{sampling:?}`)"
                 ));
             }
             match *location {

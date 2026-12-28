@@ -420,5 +420,17 @@ fn mods_subcommand_enforces_strict_args_json_errors_and_tc_scaffold_roundtrip() 
         assert_eq!(parsed["ok"], false);
     }
 
+    // 5. `--pack mods --help` treats `mods` as `--pack`'s option value, NOT the `mods` subcommand!
+    let pack_named_mods = Command::new(bin())
+        .args(["--pack", "mods", "--help"])
+        .output()
+        .unwrap();
+    assert!(
+        pack_named_mods.status.success(),
+        "`psiv-bevy --pack mods --help` must exit 0, got status={:?} stderr={}",
+        pack_named_mods.status,
+        String::from_utf8_lossy(&pack_named_mods.stderr)
+    );
+
     fs::remove_dir_all(&root).unwrap();
 }

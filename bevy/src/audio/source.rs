@@ -274,29 +274,24 @@ fn check_music_format(channels: u16, rate: u32) -> Result<(), AudioError> {
 }
 
 fn guard_wav_header(bytes: &[u8]) -> Result<(), AudioError> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+
     if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Ok(());
     }
-    let mut pos = 12usize;
-    while pos + 8 <= bytes.len() {
-        let id = &bytes[pos..pos + 4];
-        let size = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap()) as usize;
-        let data_start = pos + 8;
-        let Some(data_end) = data_start.checked_add(size) else {
-            return Err(AudioError::Decode("truncated WAV chunk".into()));
-        };
-        if id == b"fmt " {
-            if size < 16 || data_end > bytes.len() {
-                return Err(AudioError::Decode("truncated WAV fmt chunk".into()));
-            }
-            let channels = u16::from_le_bytes([bytes[data_start + 2], bytes[data_start + 3]]);
-            let sample_rate =
-                u32::from_le_bytes(bytes[data_start + 4..data_start + 8].try_into().unwrap());
-            check_music_format(channels, sample_rate)?;
-        } else if id == b"data" && data_end > bytes.len() {
-            return Err(AudioError::Decode("truncated WAV payload".into()));
-        }
-        pos = data_end.saturating_add(size & 1);
+    let mut cursor = Cursor::new(bytes);
+    let wav = hound::WavReader::new(&mut cursor)
+        .map_err(|err| AudioError::Decode(format!("invalid WAV header: {err}")))?;
+    let spec = wav.spec();
+    check_music_format(spec.channels, spec.sample_rate)?;
+    let reader = wav.into_inner();
+    let mut size = [0u8; 4];
+    let offset = reader
+        .seek(SeekFrom::Current(-4))
+        .and_then(|offset| reader.read_exact(&mut size).map(|()| offset + 4))
+        .map_err(|err| AudioError::Decode(err.to_string()))?;
+    if u64::from(u32::from_le_bytes(size)) > (bytes.len() as u64).saturating_sub(offset) {
+        return Err(AudioError::Decode("truncated WAV payload".into()));
     }
     Ok(())
 }

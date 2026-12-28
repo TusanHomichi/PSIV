@@ -12,6 +12,7 @@ description = "Isolated Bevy 0.20.1 development host for PSIV's psiv-runtime::Se
 [dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["2d", "ui", "bevy_audio"] }
 clap = { version = "4", features = ["derive"] }
+hound = "3.5.1"
 kit-audio = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "9cab2d66aa093009ba1ad849e207bdab0025e52a" }
 kit-bevy-host = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "9cab2d66aa093009ba1ad849e207bdab0025e52a" }
 kit-bevy-shell = { git = "https://github.com/TusanHomichi/reborn-kit", rev = "9cab2d66aa093009ba1ad849e207bdab0025e52a", features = ["audio"] }

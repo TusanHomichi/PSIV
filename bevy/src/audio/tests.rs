@@ -753,10 +753,17 @@ fn bounded_music_streams_from_in_memory_bytes_without_short_sfx_decode_cap() {
     let finite: Vec<f32> = once.by_ref().collect();
     assert_eq!(finite.len(), 4);
 
-    // Zero sample rate WAV header is rejected before rodio divides by zero.
+    // Zero sample rate, corrupt RIFF/WAVE, and truncated WAV headers are rejected cleanly via hound.
     let mut bad_rate = wav.clone();
     bad_rate[24..28].copy_from_slice(&0u32.to_le_bytes());
     assert!(BoundedMusicSource::from_bytes(bad_rate, Some("wav"), true).is_err());
+
+    let corrupt_wav = b"RIFF\x24\x00\x00\x00WAVEjunk\x04\x00\x00\x00\x00\x00\x00\x00".to_vec();
+    assert!(BoundedMusicSource::from_bytes(corrupt_wav, Some("wav"), true).is_err());
+
+    let mut truncated_wav = wav.clone();
+    truncated_wav.pop();
+    assert!(BoundedMusicSource::from_bytes(truncated_wav, Some("wav"), true).is_err());
 
     // 2. End-to-end music cue routing spawns BoundedMusicAsset cleanly without File::open.
     let root = Scratch::new("bounded-music-cue");

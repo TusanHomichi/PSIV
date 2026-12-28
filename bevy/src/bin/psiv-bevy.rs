@@ -119,17 +119,53 @@ fn has_launcher_only_flags(cli: &Cli) -> bool {
         || cli.dev
 }
 
+fn takes_launcher_option_value(arg: &std::ffi::OsStr) -> bool {
+    matches!(
+        arg.to_str(),
+        Some(
+            "--pack"
+                | "--runtime-pack"
+                | "--data-dir"
+                | "--save-dir"
+                | "--settings"
+                | "--scale"
+                | "--max-frames"
+                | "--max-steps"
+        )
+    )
+}
+
+/// Finds `"mods"` ONLY when it appears in actual subcommand position (skipping
+/// launcher flags and their option values like `--pack mods`).
+fn find_mods_subcommand_pos(raw_os_args: &[std::ffi::OsString]) -> Option<usize> {
+    let mut i = 1usize;
+    while i < raw_os_args.len() {
+        let arg = &raw_os_args[i];
+        if arg == std::ffi::OsStr::new("--") {
+            return None;
+        }
+        if takes_launcher_option_value(arg) {
+            i += 2;
+            continue;
+        }
+        if arg.to_str().is_some_and(|s| s.starts_with('-')) {
+            i += 1;
+            continue;
+        }
+        return (arg == std::ffi::OsStr::new("mods")).then_some(i);
+    }
+    None
+}
+
 fn main() -> ExitCode {
     let raw_os_args: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    let mods_pos = raw_os_args
-        .iter()
-        .skip(1)
-        .position(|a| a == std::ffi::OsStr::new("mods"));
+    let mods_pos = find_mods_subcommand_pos(&raw_os_args);
     let mods_want_json = mods_pos.is_some()
         && raw_os_args
             .iter()
+            .skip(mods_pos.unwrap_or(0) + 1)
             .any(|a| a == std::ffi::OsStr::new("--json"));
-    let mods_sub = mods_pos.and_then(|pos| raw_os_args.get(pos + 2).and_then(|s| s.to_str()));
+    let mods_sub = mods_pos.and_then(|pos| raw_os_args.get(pos + 1).and_then(|s| s.to_str()));
 
     if mods_pos.is_some()
         && let Some(bad) = raw_os_args.iter().find(|a| a.to_str().is_none())

@@ -194,6 +194,26 @@ impl PackOverlay {
             && matches!(first_root.kind, PackKind::Base | PackKind::Sandbox)
             && !root_has_extra
         {
+            // Verify raw root `mod.json` bytes before taking the direct-read
+            // fast path so a TOCTOU edit between scan and mount fails closed.
+            let manifest_rel =
+                RelPath::parse(super::MOD_MANIFEST_FILE).expect("static manifest RelPath");
+            let current_root_raw = BoundedPackSource::new(&first_root.dir)
+                .read(&manifest_rel)
+                .map_err(|err| {
+                    ModError::new(
+                        first_root.id.as_str(),
+                        super::MOD_MANIFEST_FILE,
+                        err.to_string(),
+                    )
+                })?;
+            if current_root_raw != first_found.raw_manifest {
+                return Err(ModError::new(
+                    first_root.id.as_str(),
+                    super::MOD_MANIFEST_FILE,
+                    "pack manifest changed on disk between discovery and mount; rescan and retry",
+                ));
+            }
             let overlay = Self::root_only_pack(first_root);
             let validated = overlay.validate()?;
             return Ok((overlay, validated));

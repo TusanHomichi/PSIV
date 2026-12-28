@@ -124,6 +124,18 @@ fn fs_main() -> @location(0) vec4<f32> {
             "flat interpolation on uv",
             "@fragment fn fs_main(@location(2) @interpolate(flat) uv: vec2<f32>) -> @location(0) vec4<f32> { return vec4<f32>(uv, 0.0, 1.0); }",
         ),
+        (
+            "linear interpolation on uv",
+            "@fragment fn fs_main(@location(2) @interpolate(linear) uv: vec2<f32>) -> @location(0) vec4<f32> { return vec4<f32>(uv, 0.0, 1.0); }",
+        ),
+        (
+            "centroid sampling on uv",
+            "@fragment fn fs_main(@location(2) @interpolate(perspective, centroid) uv: vec2<f32>) -> @location(0) vec4<f32> { return vec4<f32>(uv, 0.0, 1.0); }",
+        ),
+        (
+            "duplicate fragment entry point",
+            "@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(0.0); }\n@fragment fn fs_other() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }",
+        ),
     ] {
         let err = validate_wgsl_with_naga(SLOT_POST_CRT, wgsl)
             .expect_err(&format!("expected Naga rejection for `{label}`"));

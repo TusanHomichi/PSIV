@@ -189,6 +189,7 @@ fn skip_balanced(tokens: &[Tok<'_>], start: usize, open: Tok<'_>, close: Tok<'_>
 struct Attr<'a> {
     name: &'a str,
     arg: Option<&'a str>,
+    ident_args: Option<Vec<&'a str>>,
 }
 
 fn parse_attrs<'a>(tokens: &[Tok<'a>], mut cur: usize) -> (Vec<Attr<'a>>, usize) {
@@ -200,6 +201,7 @@ fn parse_attrs<'a>(tokens: &[Tok<'a>], mut cur: usize) -> (Vec<Attr<'a>>, usize)
         };
         cur += 1;
         let mut arg = None;
+        let mut ident_args = None;
         if tokens.get(cur) == Some(&Tok::LParen) {
             if let Some(next) = skip_balanced(tokens, cur, Tok::LParen, Tok::RParen) {
                 let inner = &tokens[cur + 1..next - 1];
@@ -211,12 +213,42 @@ fn parse_attrs<'a>(tokens: &[Tok<'a>], mut cur: usize) -> (Vec<Attr<'a>>, usize)
                         _ => None,
                     };
                 }
+                // Also capture comma-separated identifier lists for `@interpolate(...)`.
+                if !inner.is_empty() {
+                    let mut list = Vec::new();
+                    let mut valid = true;
+                    let mut idx = 0usize;
+                    while idx < inner.len() {
+                        if let Tok::Ident(ident) = inner[idx] {
+                            list.push(ident);
+                            idx += 1;
+                            if idx < inner.len() {
+                                if inner[idx] == Tok::Comma {
+                                    idx += 1;
+                                } else {
+                                    valid = false;
+                                    break;
+                                }
+                            }
+                        } else {
+                            valid = false;
+                            break;
+                        }
+                    }
+                    if valid && !list.is_empty() {
+                        ident_args = Some(list);
+                    }
+                }
                 cur = next;
             } else {
                 break;
             }
         }
-        attrs.push(Attr { name, arg });
+        attrs.push(Attr {
+            name,
+            arg,
+            ident_args,
+        });
     }
     (attrs, cur)
 }
@@ -233,27 +265,47 @@ fn parse_u32_lit(raw: &str) -> Option<u32> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WgslTy {
+    Vec4F32,
+    Vec3F32,
+    Vec2F32,
+    Bool,
+    Other,
+}
+
 #[derive(Debug, Clone)]
 struct StructMember<'a> {
     attrs: Vec<Attr<'a>>,
-    is_vec4_f32: bool,
+    ty: WgslTy,
 }
 
-fn parse_type_is_vec4_f32(tokens: &[Tok<'_>], start: usize) -> (bool, usize) {
+fn parse_wgsl_type(tokens: &[Tok<'_>], start: usize) -> (WgslTy, usize) {
     let Some(Tok::Ident(ty)) = tokens.get(start).copied() else {
-        return (false, start);
+        return (WgslTy::Other, start);
     };
     let mut cur = start + 1;
-    let mut is_vec4_f32 = ty == "vec4f";
+    let mut kind = match ty {
+        "vec4f" => WgslTy::Vec4F32,
+        "vec3f" => WgslTy::Vec3F32,
+        "vec2f" => WgslTy::Vec2F32,
+        "bool" => WgslTy::Bool,
+        _ => WgslTy::Other,
+    };
     if tokens.get(cur) == Some(&Tok::LAngle)
         && let Some(after) = skip_balanced(tokens, cur, Tok::LAngle, Tok::RAngle)
     {
-        if ty == "vec4" && after == cur + 3 && tokens.get(cur + 1) == Some(&Tok::Ident("f32")) {
-            is_vec4_f32 = true;
+        if after == cur + 3 && tokens.get(cur + 1) == Some(&Tok::Ident("f32")) {
+            kind = match ty {
+                "vec4" => WgslTy::Vec4F32,
+                "vec3" => WgslTy::Vec3F32,
+                "vec2" => WgslTy::Vec2F32,
+                _ => WgslTy::Other,
+            };
         }
         cur = after;
     }
-    (is_vec4_f32, cur)
+    (kind, cur)
 }
 
 fn parse_structs<'a>(tokens: &[Tok<'a>]) -> BTreeMap<&'a str, Vec<StructMember<'a>>> {
@@ -290,12 +342,12 @@ fn parse_structs<'a>(tokens: &[Tok<'a>]) -> BTreeMap<&'a str, Vec<StructMember<'
                             continue;
                         }
                         m += 1;
-                        let (is_vec4_f32, after_ty) = parse_type_is_vec4_f32(tokens, m);
+                        let (ty, after_ty) = parse_wgsl_type(tokens, m);
                         m = after_ty;
                         if tokens.get(m) == Some(&Tok::Comma) {
                             m += 1;
                         }
-                        members.push(StructMember { attrs, is_vec4_f32 });
+                        members.push(StructMember { attrs, ty });
                     }
                     structs.insert(name, members);
                     i = end;
@@ -362,7 +414,11 @@ fn validate_resource_bindings(slot_id: &str, tokens: &[Tok<'_>]) -> Result<(), S
     Ok(())
 }
 
-fn validate_input_attrs(slot_id: &str, attrs: &[Attr<'_>]) -> Result<(), String> {
+fn validate_input_attrs_and_type(
+    slot_id: &str,
+    attrs: &[Attr<'_>],
+    ty: WgslTy,
+) -> Result<(), String> {
     for attr in attrs {
         match attr.name {
             "builtin" => {
@@ -372,6 +428,19 @@ fn validate_input_attrs(slot_id: &str, attrs: &[Attr<'_>]) -> Result<(), String>
                         "slot `{slot_id}` fragment input uses unsupported `@builtin({builtin})`"
                     ));
                 }
+                match builtin {
+                    "position" if ty != WgslTy::Vec4F32 => {
+                        return Err(format!(
+                            "slot `{slot_id}` fragment input `@builtin(position)` must have type `vec4<f32>`"
+                        ));
+                    }
+                    "front_facing" if ty != WgslTy::Bool => {
+                        return Err(format!(
+                            "slot `{slot_id}` fragment input `@builtin(front_facing)` must have type `bool`"
+                        ));
+                    }
+                    _ => {}
+                }
             }
             "location" => {
                 let Some(loc) = attr.arg.and_then(parse_u32_lit) else {
@@ -379,9 +448,38 @@ fn validate_input_attrs(slot_id: &str, attrs: &[Attr<'_>]) -> Result<(), String>
                         "slot `{slot_id}` fragment input has invalid `@location(...)`"
                     ));
                 };
-                if loc > MAX_MESH2D_FRAGMENT_INPUT_LOCATION {
+                match loc {
+                    0 if ty != WgslTy::Vec4F32 => {
+                        return Err(format!(
+                            "slot `{slot_id}` fragment input `@location(0)` (world_position) must have type `vec4<f32>`"
+                        ));
+                    }
+                    1 if ty != WgslTy::Vec3F32 => {
+                        return Err(format!(
+                            "slot `{slot_id}` fragment input `@location(1)` (world_normal) must have type `vec3<f32>`"
+                        ));
+                    }
+                    2 if ty != WgslTy::Vec2F32 => {
+                        return Err(format!(
+                            "slot `{slot_id}` fragment input `@location(2)` (uv) must have type `vec2<f32>`"
+                        ));
+                    }
+                    0..=MAX_MESH2D_FRAGMENT_INPUT_LOCATION => {}
+                    _ => {
+                        return Err(format!(
+                            "slot `{slot_id}` fragment input `@location({loc})` exceeds Rectangle Mesh2d vertex outputs (0..={MAX_MESH2D_FRAGMENT_INPUT_LOCATION})"
+                        ));
+                    }
+                }
+            }
+            "interpolate" => {
+                let allowed = matches!(
+                    attr.ident_args.as_deref(),
+                    Some(["perspective"]) | Some(["perspective", "center"])
+                );
+                if !allowed {
                     return Err(format!(
-                        "slot `{slot_id}` fragment input `@location({loc})` exceeds Mesh2d vertex outputs (0..={MAX_MESH2D_FRAGMENT_INPUT_LOCATION})"
+                        "slot `{slot_id}` fragment input `@interpolate(...)` must use perspective/center interpolation"
                     ));
                 }
             }
@@ -398,6 +496,8 @@ fn validate_fs_main_signature(
 ) -> Result<(), String> {
     let mut i = 0usize;
     let mut brace_depth = 0usize;
+    let mut fragment_count = 0usize;
+    let mut saw_valid_fs_main = false;
     while i < tokens.len() {
         match tokens[i] {
             Tok::LBrace => {
@@ -419,18 +519,36 @@ fn validate_fs_main_signature(
 
         let (attrs, cur) = parse_attrs(tokens, i);
         let is_fragment = attrs.iter().any(|a| a.name == "fragment");
-        if is_fragment
-            && tokens.get(cur) == Some(&Tok::Ident("fn"))
-            && tokens.get(cur + 1) == Some(&Tok::Ident("fs_main"))
-            && tokens.get(cur + 2) == Some(&Tok::LParen)
-            && let Some(after_params) = skip_balanced(tokens, cur + 2, Tok::LParen, Tok::RParen)
-        {
+        if is_fragment && tokens.get(cur) == Some(&Tok::Ident("fn")) {
+            fragment_count += 1;
+            if fragment_count > 1 {
+                return Err(format!(
+                    "slot `{slot_id}` must declare exactly one `@fragment` entry point (`fs_main`)"
+                ));
+            }
+            let fn_name = match tokens.get(cur + 1).copied() {
+                Some(Tok::Ident(name)) => name,
+                _ => {
+                    return Err(format!("slot `{slot_id}` requires `@fragment fn fs_main`"));
+                }
+            };
+            if fn_name != "fs_main" {
+                return Err(format!(
+                    "slot `{slot_id}` requires `@fragment fn fs_main` (found `{fn_name}`)"
+                ));
+            }
+            if tokens.get(cur + 2) != Some(&Tok::LParen) {
+                return Err(format!("slot `{slot_id}` requires `@fragment fn fs_main`"));
+            }
+            let Some(after_params) = skip_balanced(tokens, cur + 2, Tok::LParen, Tok::RParen)
+            else {
+                return Err(format!("slot `{slot_id}` requires `@fragment fn fs_main`"));
+            };
             // Validate every fragment input parameter (and input struct members).
             let mut p = cur + 3;
             let params_end = after_params - 1;
             while p < params_end {
                 let (p_attrs, after_p_attrs) = parse_attrs(tokens, p);
-                validate_input_attrs(slot_id, &p_attrs)?;
                 p = after_p_attrs;
                 if !matches!(tokens.get(p), Some(Tok::Ident(_))) {
                     p += 1;
@@ -443,11 +561,16 @@ fn validate_fs_main_signature(
                         && let Some(members) = structs.get(ty_name)
                     {
                         for member in members {
-                            validate_input_attrs(slot_id, &member.attrs)?;
+                            validate_input_attrs_and_type(slot_id, &member.attrs, member.ty)?;
                         }
+                        p += 1;
+                    } else {
+                        let (ty, after_ty) = parse_wgsl_type(tokens, p);
+                        validate_input_attrs_and_type(slot_id, &p_attrs, ty)?;
+                        p = after_ty;
                     }
-                    let (_, after_ty) = parse_type_is_vec4_f32(tokens, p);
-                    p = after_ty;
+                } else {
+                    validate_input_attrs_and_type(slot_id, &p_attrs, WgslTy::Other)?;
                 }
                 if tokens.get(p) == Some(&Tok::Comma) {
                     p += 1;
@@ -464,26 +587,32 @@ fn validate_fs_main_signature(
             let direct_loc0 = ret_attrs
                 .iter()
                 .any(|a| a.name == "location" && a.arg.and_then(parse_u32_lit) == Some(0));
-            let (direct_vec4_f32, _) = parse_type_is_vec4_f32(tokens, ret_ty_pos);
-            if direct_loc0 && direct_vec4_f32 {
-                return Ok(());
-            }
-            if let Some(Tok::Ident(ret_struct)) = tokens.get(ret_ty_pos).copied()
-                && let Some(members) = structs.get(ret_struct)
-                && members.iter().any(|m| {
-                    m.is_vec4_f32
-                        && m.attrs.iter().any(|a| {
-                            a.name == "location" && a.arg.and_then(parse_u32_lit) == Some(0)
-                        })
+            let (direct_ty, _) = parse_wgsl_type(tokens, ret_ty_pos);
+            let direct_ok = direct_loc0 && direct_ty == WgslTy::Vec4F32;
+            let struct_ok = matches!(
+                tokens.get(ret_ty_pos).copied(),
+                Some(Tok::Ident(ret_struct))
+                if structs.get(ret_struct).is_some_and(|members| {
+                    members.iter().any(|m| {
+                        m.ty == WgslTy::Vec4F32
+                            && m.attrs.iter().any(|a| {
+                                a.name == "location" && a.arg.and_then(parse_u32_lit) == Some(0)
+                            })
+                    })
                 })
-            {
-                return Ok(());
+            );
+            if !direct_ok && !struct_ok {
+                return Err(format!(
+                    "slot `{slot_id}` `fs_main` must output `@location(0) vec4<f32>`"
+                ));
             }
-            return Err(format!(
-                "slot `{slot_id}` `fs_main` must output `@location(0) vec4<f32>`"
-            ));
+            saw_valid_fs_main = true;
         }
         i = cur.max(i + 1);
     }
-    Err(format!("slot `{slot_id}` requires `@fragment fn fs_main`"))
+    if saw_valid_fs_main {
+        Ok(())
+    } else {
+        Err(format!("slot `{slot_id}` requires `@fragment fn fs_main`"))
+    }
 }

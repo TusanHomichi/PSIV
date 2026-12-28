@@ -4786,6 +4786,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "clap",
+ "hound",
  "kit-audio",
  "kit-bevy-host",
  "kit-bevy-shell",

@@ -133,7 +133,7 @@ fn fs_main(
     @builtin(front_facing) ff: bool,
     @location(0) world_pos: vec4<f32>,
     @location(1) world_norm: vec3<f32>,
-    @location(2) uv: vec2<f32>,
+    @location(2) @interpolate(perspective, center) uv: vec2<f32>,
 ) -> @location(0) vec4<f32> {
     let _p = pos;
     let _f = ff;
@@ -143,4 +143,50 @@ fn fs_main(
 }
 "#;
     assert!(validate_psiv_wgsl_interface(SLOT_POST_CRT, valid_inputs).is_ok());
+
+    // Wrong input type, non-perspective/center interpolation, and duplicate @fragment are rejected.
+    for (label, wgsl) in [
+        (
+            "wrong uv type",
+            "@fragment fn fs_main(@location(2) uv: vec4<f32>) -> @location(0) vec4<f32> { return uv; }",
+        ),
+        (
+            "linear interpolation",
+            "@fragment fn fs_main(@location(2) @interpolate(linear) uv: vec2<f32>) -> @location(0) vec4<f32> { return vec4<f32>(uv, 0.0, 1.0); }",
+        ),
+        (
+            "centroid sampling",
+            "@fragment fn fs_main(@location(2) @interpolate(perspective, centroid) uv: vec2<f32>) -> @location(0) vec4<f32> { return vec4<f32>(uv, 0.0, 1.0); }",
+        ),
+        (
+            "duplicate fragment",
+            "@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(0.0); }\n@fragment fn fs_other() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }",
+        ),
+    ] {
+        assert!(
+            validate_psiv_wgsl_interface(SLOT_POST_CRT, wgsl).is_err(),
+            "portable WGSL interface check must reject `{label}`"
+        );
+    }
+}
+
+#[test]
+fn standalone_root_only_fast_path_rejects_manifest_mutation_between_scan_and_mount() {
+    let (_scratch, base, _mods) = synthetic("round3-root-toctou");
+    let catalog = ModCatalog::scan(&base, &Selection::Paths(Vec::new())).unwrap();
+    let plan = catalog.plan(&ModSettings::default());
+
+    let manifest_path = base.join("mod.json");
+    let mut mutated = fs::read(&manifest_path).unwrap();
+    mutated.push(b'\n');
+    fs::write(&manifest_path, &mutated).unwrap();
+
+    let err = catalog
+        .load_validated(&plan)
+        .expect_err("standalone root-only fast path must reject mutated mod.json");
+    assert!(
+        err.to_string()
+            .contains("changed on disk between discovery and mount"),
+        "{err}"
+    );
 }
