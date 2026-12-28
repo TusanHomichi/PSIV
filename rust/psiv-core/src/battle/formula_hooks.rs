@@ -116,7 +116,13 @@ pub trait BattleFormulaHooks {
     }
 
     /// Evaluates victory meseta payout (`battle.victory_meseta`).
-    fn victory_meseta(&mut self, base_meseta: u16, _living_count: u16, _is_vehicle: bool) -> u16 {
+    fn victory_meseta(
+        &mut self,
+        base_meseta: u16,
+        _total_exp: u16,
+        _living_count: u16,
+        _is_vehicle: bool,
+    ) -> u16 {
         base_meseta
     }
 }

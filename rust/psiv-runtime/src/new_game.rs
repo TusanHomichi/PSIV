@@ -30,6 +30,16 @@ impl Runtime {
         data: impl Into<std::sync::Arc<GameData>>,
         step_frames: StepFrames,
     ) -> Result<Self, BridgeError> {
+        Self::new_game_with_rules(data, step_frames, None)
+    }
+
+    /// Constructs the state handed from retail START to `Event_GameStart`,
+    /// installing compiled mod rules BEFORE map initialization.
+    pub(crate) fn new_game_with_rules(
+        data: impl Into<std::sync::Arc<GameData>>,
+        step_frames: StepFrames,
+        mod_rules: Option<&psiv_data::mods::CompiledRules>,
+    ) -> Result<Self, BridgeError> {
         let data = data.into();
         let init = data.new_game().ok_or_else(|| {
             BridgeError::Rejected("pack has no title initializer (game_start.json)".into())
@@ -62,26 +72,43 @@ impl Runtime {
             0,
         );
         let followers = game.party_len().saturating_sub(1);
-        let mut runtime = save::construct_runtime(data, placement, game, followers)?;
+        let mut runtime = save::construct_runtime_with_mods(
+            data,
+            placement,
+            game,
+            followers,
+            mod_rules,
+            std::collections::BTreeMap::new(),
+        )?;
         // Title_StartOption clears `$ECEC` before Event_GameStart runs.
         runtime.saved_sound_index = 0;
         Ok(runtime)
     }
 
     /// Constructs a new-game runtime jumping directly to a mod-defined
-    /// `(entry_map, entry_spawn)` instead of running `Event_GameStart`.
-    pub(crate) fn new_at_entry(
+    /// `(entry_map, entry_spawn)`, installing compiled mod rules BEFORE map
+    /// initialization and passing `spawn_idx` to `field.map_enter`.
+    pub(crate) fn new_at_entry_with_rules(
         data: impl Into<std::sync::Arc<GameData>>,
         map_id: u16,
         spawn_idx: u16,
         step_frames: StepFrames,
+        mod_rules: Option<&psiv_data::mods::CompiledRules>,
     ) -> Result<Self, BridgeError> {
         let data = data.into();
         let record = data
             .map(psiv_data::MapId(map_id))
             .ok_or(BridgeError::NotPacked(map_id))?;
         let (cell, facing) = resolve_entry_spawn(&data, record, map_id, spawn_idx);
-        let mut runtime = Runtime::new(data, map_id, cell, facing, step_frames)?;
+        let mut runtime = Runtime::new_with_rules(
+            data,
+            map_id,
+            cell,
+            facing,
+            step_frames,
+            spawn_idx,
+            mod_rules,
+        )?;
         if runtime.game.party_len() == 0 {
             let _ = runtime.game.set_party_slot(0, Some(CharId(0)));
         }

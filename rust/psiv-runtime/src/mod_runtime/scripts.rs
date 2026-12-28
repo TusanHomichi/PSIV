@@ -1,12 +1,15 @@
-//! Cooperative `kit-script` coroutine lowering and authoritative per-pack host.
+//! Cooperative `kit-script` coroutine lowering and authoritative per-pack host
+//! with per-coroutine command staging/rollback and namespace-isolated reads.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use kit_runtime::{CapabilitySet, CommandBuffer};
+use kit_runtime::{CapabilitySet, CommandBuffer, CommandEnvelope};
 use kit_script::{
-    ExecContext, HostStep, Instr, ScriptHost, ScriptLimits, ScriptProgram, ScriptVal, YieldKind,
+    CoroutineId, ExecContext, HostStep, Instr, ScriptHost, ScriptLimits, ScriptProgram, ScriptVal,
+    YieldKind,
 };
+use kit_state::StateKey;
 use psiv_core::ModState;
 use psiv_data::mods::{CompiledScript, DeclarativeScriptStep};
 
@@ -106,11 +109,11 @@ pub(super) fn lower_compiled_script(
                 });
                 code.push(Instr::Pop);
             }
-            DeclarativeScriptStep::EmitSignal { signal, value } => {
+            DeclarativeScriptStep::EmitSignal { signal, payload } => {
                 code.push(Instr::HostCall {
                     op: PsivScriptOp::EmitSignal {
                         signal: signal.clone(),
-                        value: i64::from(*value),
+                        value: i64::from(*payload),
                     },
                     arity: 0,
                     step_cost: 2,
@@ -142,14 +145,23 @@ pub(super) fn lower_compiled_script(
     Ok(Arc::new(program))
 }
 
-/// Authoritative [`ScriptHost`] enforcing per-pack capabilities and `<pack_id>:`
-/// state-key ownership using the scheduler-supplied [`ExecContext`].
+/// Authoritative [`ScriptHost`] enforcing per-pack capabilities, `<pack_id>:`
+/// state-key read/write ownership using the scheduler-supplied [`ExecContext`],
+/// and per-coroutine command staging so faulted coroutines roll back cleanly
+/// without affecting healthy siblings.
 pub(super) struct PsivScriptHost<'a> {
     layer_caps: &'a [CapabilitySet],
     base_state: &'a ModState,
-    staged_flags: BTreeMap<String, bool>,
-    staged_vars: BTreeMap<String, i64>,
-    commands: CommandBuffer<PsivModCommand>,
+    max_commands: usize,
+    total_staged: usize,
+    /// Per-coroutine read-through overlay so a coroutine sees its own staged
+    /// writes on the same tick without leaking staged writes to faulted or
+    /// unrelated siblings.
+    staged_flags: BTreeMap<CoroutineId, BTreeMap<String, bool>>,
+    staged_vars: BTreeMap<CoroutineId, BTreeMap<String, i64>>,
+    /// Emission-ordered `(coroutine, envelope)` log; entries from faulted
+    /// coroutines are discarded before commit.
+    staged_commands: Vec<(CoroutineId, CommandEnvelope<PsivModCommand>)>,
 }
 
 impl<'a> PsivScriptHost<'a> {
@@ -161,24 +173,64 @@ impl<'a> PsivScriptHost<'a> {
         Self {
             layer_caps,
             base_state,
+            max_commands,
+            total_staged: 0,
             staged_flags: BTreeMap::new(),
             staged_vars: BTreeMap::new(),
-            commands: CommandBuffer::new(max_commands),
+            staged_commands: Vec::new(),
         }
     }
 
-    pub(super) fn into_commands(mut self) -> Vec<kit_runtime::CommandEnvelope<PsivModCommand>> {
-        self.commands.drain()
+    /// Returns all staged commands from non-faulted coroutines in exact
+    /// emission order, discarding any commands emitted by faulted coroutines.
+    pub(super) fn into_committed_commands(
+        self,
+        faulted: &BTreeSet<CoroutineId>,
+    ) -> Vec<CommandEnvelope<PsivModCommand>> {
+        self.staged_commands
+            .into_iter()
+            .filter_map(|(coro, env)| (!faulted.contains(&coro)).then_some(env))
+            .collect()
     }
 
     fn caps_for(&self, layer: usize) -> CapabilitySet {
         self.layer_caps.get(layer).cloned().unwrap_or_default()
     }
 
-    fn current_var(&self, key: &str) -> i64 {
+    fn check_read_namespace(ctx: &ExecContext<'_>, key: &str) -> Result<(), String> {
+        let parsed = StateKey::parse(key).map_err(|e| e.to_string())?;
+        if parsed.pack_id() != ctx.owner.as_str() {
+            return Err(format!(
+                "pack `{}` cannot read foreign state key `{key}` owned by `{}`",
+                ctx.owner,
+                parsed.pack_id()
+            ));
+        }
+        Ok(())
+    }
+
+    fn push_for_coro(
+        &mut self,
+        ctx: &ExecContext<'_>,
+        command: PsivModCommand,
+    ) -> Result<(), String> {
+        let remaining = self.max_commands.saturating_sub(self.total_staged);
+        let mut check = CommandBuffer::new(remaining);
+        let caps = self.caps_for(ctx.layer);
+        check
+            .push(ctx.layer, ctx.owner, &caps, command)
+            .map_err(|e| e.to_string())?;
+        for env in check.drain() {
+            self.total_staged += 1;
+            self.staged_commands.push((ctx.coroutine, env));
+        }
+        Ok(())
+    }
+
+    fn current_var(&self, coro: CoroutineId, key: &str) -> i64 {
         self.staged_vars
-            .get(key)
-            .copied()
+            .get(&coro)
+            .and_then(|m| m.get(key).copied())
             .unwrap_or_else(|| self.base_state.var(key))
     }
 }
@@ -190,97 +242,80 @@ impl ScriptHost<PsivScriptOp> for PsivScriptHost<'_> {
         op: &PsivScriptOp,
         _args: &[ScriptVal],
     ) -> Result<HostStep, String> {
-        let caps = self.caps_for(ctx.layer);
         match op {
             PsivScriptOp::AddVar { key, delta } => {
-                self.commands
-                    .push(
-                        ctx.layer,
-                        ctx.owner,
-                        &caps,
-                        PsivModCommand::AddVar {
-                            key: key.clone(),
-                            delta: *delta,
-                        },
-                    )
-                    .map_err(|e| e.to_string())?;
-                let next = self.current_var(key).saturating_add(*delta);
-                self.staged_vars.insert(key.clone(), next);
+                self.push_for_coro(
+                    ctx,
+                    PsivModCommand::AddVar {
+                        key: key.clone(),
+                        delta: *delta,
+                    },
+                )?;
+                let next = self.current_var(ctx.coroutine, key).saturating_add(*delta);
+                self.staged_vars
+                    .entry(ctx.coroutine)
+                    .or_default()
+                    .insert(key.clone(), next);
                 Ok(HostStep::Return(ScriptVal::Int(next)))
             }
             PsivScriptOp::GrantMeseta { amount } => {
-                self.commands
-                    .push(
-                        ctx.layer,
-                        ctx.owner,
-                        &caps,
-                        PsivModCommand::GrantMeseta { amount: *amount },
-                    )
-                    .map_err(|e| e.to_string())?;
+                self.push_for_coro(ctx, PsivModCommand::GrantMeseta { amount: *amount })?;
                 Ok(HostStep::Return(ScriptVal::Unit))
             }
             PsivScriptOp::EmitSignal { signal, value } => {
-                self.commands
-                    .push(
-                        ctx.layer,
-                        ctx.owner,
-                        &caps,
-                        PsivModCommand::EmitSignal {
-                            signal: signal.clone(),
-                            value: *value,
-                        },
-                    )
-                    .map_err(|e| e.to_string())?;
+                self.push_for_coro(
+                    ctx,
+                    PsivModCommand::EmitSignal {
+                        signal: signal.clone(),
+                        value: *value,
+                    },
+                )?;
                 Ok(HostStep::Return(ScriptVal::Unit))
             }
         }
     }
 
-    fn read_flag(&mut self, _ctx: &ExecContext<'_>, key: &str) -> Result<bool, String> {
-        kit_state::validate_state_key(key).map_err(|e| e.to_string())?;
+    fn read_flag(&mut self, ctx: &ExecContext<'_>, key: &str) -> Result<bool, String> {
+        Self::check_read_namespace(ctx, key)?;
         Ok(self
             .staged_flags
-            .get(key)
-            .copied()
+            .get(&ctx.coroutine)
+            .and_then(|m| m.get(key).copied())
             .unwrap_or_else(|| self.base_state.flag(key)))
     }
 
     fn write_flag(&mut self, ctx: &ExecContext<'_>, key: &str, value: bool) -> Result<(), String> {
-        let caps = self.caps_for(ctx.layer);
-        self.commands
-            .push(
-                ctx.layer,
-                ctx.owner,
-                &caps,
-                PsivModCommand::SetFlag {
-                    key: key.to_owned(),
-                    value,
-                },
-            )
-            .map_err(|e| e.to_string())?;
-        self.staged_flags.insert(key.to_owned(), value);
+        self.push_for_coro(
+            ctx,
+            PsivModCommand::SetFlag {
+                key: key.to_owned(),
+                value,
+            },
+        )?;
+        self.staged_flags
+            .entry(ctx.coroutine)
+            .or_default()
+            .insert(key.to_owned(), value);
         Ok(())
     }
 
-    fn read_var(&mut self, _ctx: &ExecContext<'_>, key: &str) -> Result<i64, String> {
-        kit_state::validate_state_key(key).map_err(|e| e.to_string())?;
-        Ok(self.current_var(key))
+    fn read_var(&mut self, ctx: &ExecContext<'_>, key: &str) -> Result<i64, String> {
+        Self::check_read_namespace(ctx, key)?;
+        Ok(self.current_var(ctx.coroutine, key))
     }
 
     fn write_var(&mut self, ctx: &ExecContext<'_>, key: &str, value: i64) -> Result<(), String> {
-        let caps = self.caps_for(ctx.layer);
-        self.commands
-            .push(
-                ctx.layer,
-                ctx.owner,
-                &caps,
-                PsivModCommand::SetVar {
-                    key: key.to_owned(),
-                    value,
-                },
-            )
-            .map_err(|e| e.to_string())?;
-        self.staged_vars.insert(key.to_owned(), value);
+        self.push_for_coro(
+            ctx,
+            PsivModCommand::SetVar {
+                key: key.to_owned(),
+                value,
+            },
+        )?;
+        self.staged_vars
+            .entry(ctx.coroutine)
+            .or_default()
+            .insert(key.to_owned(), value);
         Ok(())
     }
 }

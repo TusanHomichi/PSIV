@@ -142,7 +142,7 @@ pub enum HookPhaseWire {
 
 /// Typed, capability-gated command emitted declaratively by a hook.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "op", rename_all = "snake_case")]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeclarativeCommand {
     /// Sets or clears a namespaced mod flag (`sim.state`, own `<pack_id>:` namespace).
     SetFlag {
@@ -176,7 +176,7 @@ pub enum DeclarativeCommand {
         signal: String,
         /// Integer payload pushed to woken coroutines.
         #[serde(default)]
-        value: i32,
+        payload: i32,
     },
     /// Spawns a declared script coroutine by id (`sim.script`).
     SpawnScript {
@@ -226,7 +226,7 @@ pub struct DeclarativeProvider {
 
 /// One sequential step in a declarative `kit-script` coroutine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "op", rename_all = "snake_case")]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeclarativeScriptStep {
     /// Suspends the coroutine for `frames` simulation ticks.
     WaitFrames {
@@ -277,7 +277,7 @@ pub enum DeclarativeScriptStep {
         signal: String,
         /// Integer payload.
         #[serde(default)]
-        value: i32,
+        payload: i32,
     },
 }
 
@@ -587,4 +587,10 @@ pub fn provider_signature(slot: &str) -> Option<Signature> {
 #[must_use]
 pub fn script_eval_var_signature() -> Signature {
     Signature::new(ValTy::Int).param("current", ValTy::Int)
+}
+
+/// Typed 0-argument signature for [`HookPhaseWire::Register`] startup predicates.
+#[must_use]
+pub fn register_hook_signature() -> Signature {
+    Signature::new(ValTy::Bool)
 }

@@ -36,10 +36,33 @@ pub(crate) fn boss_formation_records(
 impl Runtime {
     /// Starts a boss formation requested by a running scene.
     pub(crate) fn start_boss_battle(&mut self, index: u16) -> Result<BattleTimeline, BridgeError> {
-        let prepared = self.take_battle_load(
-            crate::session::BattleStart::EventBattle(index),
-            self.battle_party(),
-        )?;
+        let start = crate::session::BattleStart::EventBattle(index);
+        let party = self.battle_party();
+        if self.mod_runtime.is_active() {
+            let set = self
+                .battles
+                .as_ref()
+                .ok_or_else(|| BridgeError::Rejected("battles not enabled".into()))?;
+            let record = set
+                .formation_for(start)
+                .ok_or_else(|| BridgeError::Rejected(format!("unknown battle {start:?}")))?;
+            if party.is_empty() {
+                return Err(BridgeError::Rejected(
+                    "battle requested with an empty party".into(),
+                ));
+            }
+            if self.mod_runtime.on_battle_start_pre(
+                index,
+                record.enemies.len(),
+                party.len(),
+                true,
+                &mut self.game,
+            ) {
+                self.prepared_battle = None;
+                return Err(BridgeError::Rejected("battle cancelled by mod hook".into()));
+            }
+        }
+        let prepared = self.take_battle_load(start, party)?;
         let mut rng2 = crate::select_battle_rolls(
             self.battle_rng_mode,
             &mut self.rng,
@@ -51,14 +74,19 @@ impl Runtime {
         let (battle, events) = prepared.roll(&mut rng2);
         // `GameMode_LoadBattle`'s `VDP_EnableDisplay` (`ps4.asm:10062`).
         self.effects.cram.enable_display();
-        if self.mod_runtime.is_active() {
-            let enemy_count = battle.roster().side(psiv_core::battle::Side::Enemy).count();
-            let party_count = battle.roster().side(psiv_core::battle::Side::Party).count();
-            self.mod_runtime
-                .on_battle_start(index, enemy_count, party_count, true, &mut self.game);
-        }
+        let enemy_count = battle.roster().side(psiv_core::battle::Side::Enemy).count();
+        let party_count = battle.roster().side(psiv_core::battle::Side::Party).count();
         self.battle = Some(battle);
         self.scene_battle = Some(index);
+        if self.mod_runtime.is_active() {
+            self.mod_runtime.on_battle_start_post(
+                index,
+                enemy_count,
+                party_count,
+                true,
+                &mut self.game,
+            );
+        }
         Ok(BattleTimeline {
             events,
             sounds: Vec::new(),
@@ -96,14 +124,21 @@ impl Runtime {
         outcome: Outcome,
         reward_each: u16,
     ) -> Vec<BattleEvent> {
-        let levels = self.finish_battle_absorbing(reward_each);
+        let (levels, victory_cancelled) = self.finish_battle_absorbing_inner(reward_each);
         if outcome == Outcome::Defeat {
             // Battle_DefeatedMsg returns to Game_Mode_Index zero. Keep the
             // defeated roster until the title creates/loads a fresh runtime;
             // no revive, reward, map reload or post-boss scene can run here.
             self.end_game();
         } else if self.scene_battle.take().is_some() {
-            self.scene_input = SceneInput::BattleFinished { outcome };
+            let scene_outcome = if outcome == Outcome::Victory && victory_cancelled {
+                Outcome::Escaped
+            } else {
+                outcome
+            };
+            self.scene_input = SceneInput::BattleFinished {
+                outcome: scene_outcome,
+            };
         }
         levels
     }

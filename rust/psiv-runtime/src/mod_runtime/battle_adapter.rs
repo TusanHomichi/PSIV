@@ -169,7 +169,7 @@ impl BattleFormulaHooks for PsivBattleAdapter<'_> {
         roll_sum: u16,
         default_damage: i16,
     ) -> DamageDecision {
-        let payload = HookPayload::BattleDamage {
+        let pre_payload = HookPayload::BattleDamage {
             attack,
             defence,
             element_factor,
@@ -177,8 +177,9 @@ impl BattleFormulaHooks for PsivBattleAdapter<'_> {
             roll_sum,
             default_damage,
         };
-        let outcome = self.runtime.dispatch_hook(&payload, true);
-        if outcome.cancelled {
+        let pre = self.runtime.dispatch_pre(&pre_payload);
+        if pre.cancelled {
+            self.runtime.dispatch_post(&pre_payload, true);
             return DamageDecision::Cancelled;
         }
 
@@ -191,8 +192,13 @@ impl BattleFormulaHooks for PsivBattleAdapter<'_> {
             Val::Int(i64::from(default_damage)),
         ];
 
-        let mut damage: i64 = if outcome.replaced {
-            outcome.override_value.unwrap_or(i64::from(default_damage))
+        // If a winning `Replace` handler faulted, fall back directly to
+        // untouched retail damage rather than falling through to another mod's
+        // provider or formula.
+        let mut damage: i64 = if pre.replace_faulted {
+            i64::from(default_damage)
+        } else if pre.replaced {
+            pre.override_value.unwrap_or(i64::from(default_damage))
         } else if let Some(slot) = ProviderSlotId::new(PROVIDER_BATTLE_DAMAGE).ok()
             && let Some(reg) = self.runtime.providers.get(&slot)
         {
@@ -213,7 +219,7 @@ impl BattleFormulaHooks for PsivBattleAdapter<'_> {
                     .unwrap_or(i64::from(default_damage)),
                 _ => i64::from(default_damage),
             }
-        } else if let Some(val) = outcome.override_value {
+        } else if let Some(val) = pre.override_value {
             val
         } else if let Some(val) = self.eval_int_formula(FORMULA_PHYSICAL_DAMAGE, &base_args) {
             val
@@ -221,19 +227,32 @@ impl BattleFormulaHooks for PsivBattleAdapter<'_> {
             i64::from(default_damage)
         };
 
-        let mod_args = [
-            Val::Int(i64::from(attack)),
-            Val::Int(i64::from(defence)),
-            Val::Int(i64::from(element_factor)),
-            Val::Int(i64::from(bonus)),
-            Val::Int(i64::from(roll_sum)),
-            Val::Int(damage),
-        ];
-        if let Some(modified) = self.eval_int_rule_table(RULE_TABLE_DAMAGE_MODIFIERS, &mod_args) {
-            damage = modified;
+        if !pre.replace_faulted {
+            let mod_args = [
+                Val::Int(i64::from(attack)),
+                Val::Int(i64::from(defence)),
+                Val::Int(i64::from(element_factor)),
+                Val::Int(i64::from(bonus)),
+                Val::Int(i64::from(roll_sum)),
+                Val::Int(damage),
+            ];
+            if let Some(modified) = self.eval_int_rule_table(RULE_TABLE_DAMAGE_MODIFIERS, &mod_args)
+            {
+                damage = modified;
+            }
         }
 
-        DamageDecision::Apply(clamp_i16(damage))
+        let resolved = clamp_i16(damage);
+        let post_payload = HookPayload::BattleDamage {
+            attack,
+            defence,
+            element_factor,
+            bonus,
+            roll_sum,
+            default_damage: resolved,
+        };
+        self.runtime.dispatch_post(&post_payload, false);
+        DamageDecision::Apply(resolved)
     }
 
     fn tech_damage(
@@ -362,7 +381,13 @@ impl BattleFormulaHooks for PsivBattleAdapter<'_> {
             .map_or(default_each, clamp_u16)
     }
 
-    fn victory_meseta(&mut self, base_meseta: u16, living_count: u16, is_vehicle: bool) -> u16 {
+    fn victory_meseta(
+        &mut self,
+        base_meseta: u16,
+        total_exp: u16,
+        living_count: u16,
+        is_vehicle: bool,
+    ) -> u16 {
         let args = [
             Val::Int(i64::from(base_meseta)),
             Val::Int(i64::from(living_count)),
@@ -388,7 +413,7 @@ impl BattleFormulaHooks for PsivBattleAdapter<'_> {
         };
 
         let bonus_args = [
-            Val::Int(0),
+            Val::Int(i64::from(total_exp)),
             Val::Int(i64::from(living_count)),
             Val::Int(i64::from(base_meseta)),
             Val::Bool(is_vehicle),

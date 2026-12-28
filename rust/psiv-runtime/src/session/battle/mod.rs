@@ -922,7 +922,12 @@ impl SessionCore {
         })?;
         let timeline = match start {
             BattleStart::Encounter(formation) => match self.start_encounter(formation) {
-                Ok(timeline) => timeline,
+                Ok(timeline) => {
+                    if !self.runtime.battle_active() {
+                        return None;
+                    }
+                    timeline
+                }
                 Err(fault) => {
                     return Some(BattleFrame {
                         view: None,

@@ -85,6 +85,13 @@ impl Runtime {
         // structure".
         if !self.field_suspended {
             self.rng.step();
+            if self.mod_runtime.is_active()
+                && self
+                    .mod_runtime
+                    .on_field_tick_pre(self.map.id().0, self.frames, &mut self.game)
+            {
+                return Vec::new();
+            }
         }
         if self.scene_triggers_pending && !self.field_suspended {
             self.scene_triggers_pending = false;
@@ -280,7 +287,7 @@ impl Runtime {
             && self.scene.is_none()
         {
             self.mod_runtime
-                .tick_field(self.map.id().0, self.frames, &mut self.game);
+                .on_field_tick_post(self.map.id().0, self.frames, &mut self.game);
         }
         events
     }

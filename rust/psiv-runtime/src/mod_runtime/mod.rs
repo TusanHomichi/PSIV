@@ -15,7 +15,7 @@ pub use commands::{MAX_MOD_DIAGNOSTICS, MAX_PENDING_COMMANDS, PsivModCommand};
 pub use hooks::{HookCallback, HookContext, HookContextError, HookOutcome, HookPayload};
 pub use scripts::PsivScriptOp;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -29,14 +29,17 @@ use kit_script::{
     ScriptVal,
 };
 use kit_state::{ModStateFile, ModuleState, StateError, StateLimits};
-use psiv_core::GameState;
+use psiv_core::{GameState, ModState};
 use psiv_data::mods::{
-    CompiledProvider, CompiledRules, HOOK_BATTLE_DAMAGE, PROVIDER_BATTLE_AI,
-    PROVIDER_BATTLE_DAMAGE, PROVIDER_BATTLE_REWARDS, host_capabilities_set,
+    CAP_SIM_BATTLE, CAP_SIM_SCRIPT, CompiledProvider, CompiledRules, HOOK_BATTLE_DAMAGE,
+    PROVIDER_BATTLE_AI, PROVIDER_BATTLE_DAMAGE, PROVIDER_BATTLE_REWARDS, host_capabilities_set,
 };
 
-use commands::push_diagnostic;
-use hooks::{PsivHookHandler, dispatch_event, dispatch_register_phase, phase_from_wire};
+use commands::{apply_state_and_world_commands, push_diagnostic};
+use hooks::{
+    PsivHookHandler, dispatch_post_action, dispatch_pre_action, dispatch_register_phase,
+    phase_from_wire,
+};
 use scripts::{PsivScriptHost, lower_compiled_script};
 
 /// Programmatic battle damage provider callback.
@@ -113,6 +116,53 @@ impl Default for PsivModRuntime {
     }
 }
 
+fn require_layer_cap(
+    order: &PackOrderGraph,
+    layer_caps: &[CapabilitySet],
+    layer: usize,
+    cap: &str,
+    what: &str,
+) -> Result<(), String> {
+    let pack = order.pack_id(layer).map_or("unknown", PackId::as_str);
+    if !layer_caps.get(layer).is_some_and(|c| c.contains(cap)) {
+        return Err(format!("pack `{pack}` {what} requires capability `{cap}`"));
+    }
+    Ok(())
+}
+
+fn validate_registry_capabilities(
+    order: &PackOrderGraph,
+    layer_caps: &[CapabilitySet],
+    hooks: &HookRegistry<PsivHookHandler>,
+    providers: &ProviderRegistry<PsivProvider>,
+) -> Result<(), String> {
+    for hook_id in hooks.hook_ids() {
+        if hook_id.as_str().starts_with("battle.")
+            && let Some(rep) = hooks.replace_for(hook_id)
+        {
+            require_layer_cap(
+                order,
+                layer_caps,
+                rep.meta.layer,
+                CAP_SIM_BATTLE,
+                &format!("`replace` hook on `{hook_id}`"),
+            )?;
+        }
+    }
+    for (slot, reg) in providers.iter() {
+        if slot.as_str().starts_with("battle.") {
+            require_layer_cap(
+                order,
+                layer_caps,
+                reg.source.layer,
+                CAP_SIM_BATTLE,
+                &format!("battle provider on `{slot}`"),
+            )?;
+        }
+    }
+    Ok(())
+}
+
 impl PsivModRuntime {
     /// Inert runtime for unmodified games (zero hooks, formulas, providers, or
     /// scripts).
@@ -141,8 +191,9 @@ impl PsivModRuntime {
     ///
     /// # Errors
     ///
-    /// Returns a formatted error if the pack order graph, hook registry,
-    /// provider registry, or lowered script bytecode fails validation.
+    /// Returns a formatted error if the pack order graph, capability grants,
+    /// hook registry, provider registry, or lowered script bytecode fails
+    /// validation.
     pub fn from_compiled_rules(rules: &CompiledRules) -> Result<Self, String> {
         if rules.is_empty() && rules.layer_packs.is_empty() {
             return Ok(Self::empty());
@@ -156,6 +207,51 @@ impl PsivModRuntime {
             .iter()
             .map(|declared| CapabilitySet::granted(&host_caps, declared))
             .collect();
+
+        // Defense-in-depth: enforce `sim.battle` for battle formulas/tables even
+        // when `CompiledRules` was constructed programmatically outside mount.
+        for (slot, (pack, _)) in &rules.formula_sources {
+            if slot.starts_with("battle.")
+                && let Some(layer) = rules.layer_packs.iter().position(|p| p == pack)
+            {
+                require_layer_cap(
+                    &order,
+                    &layer_caps,
+                    layer,
+                    CAP_SIM_BATTLE,
+                    &format!("battle formula `{slot}`"),
+                )?;
+            }
+        }
+        for (slot, (pack, _)) in &rules.rule_table_sources {
+            if slot.starts_with("battle.")
+                && let Some(layer) = rules.layer_packs.iter().position(|p| p == pack)
+            {
+                require_layer_cap(
+                    &order,
+                    &layer_caps,
+                    layer,
+                    CAP_SIM_BATTLE,
+                    &format!("battle rule table `{slot}`"),
+                )?;
+            }
+        }
+        if rules.formula_sources.is_empty()
+            && !rules.formulas.is_empty()
+            && !layer_caps.iter().any(|c| c.contains(CAP_SIM_BATTLE))
+        {
+            return Err(format!(
+                "battle formula overrides require capability `{CAP_SIM_BATTLE}`"
+            ));
+        }
+        if rules.rule_table_sources.is_empty()
+            && !rules.rule_tables.is_empty()
+            && !layer_caps.iter().any(|c| c.contains(CAP_SIM_BATTLE))
+        {
+            return Err(format!(
+                "battle rule table overrides require capability `{CAP_SIM_BATTLE}`"
+            ));
+        }
 
         let mut hook_builder = HookRegistry::builder();
         for hook in &rules.hooks {
@@ -201,8 +297,16 @@ impl PsivModRuntime {
                 .join("\n")
         })?;
 
+        validate_registry_capabilities(&order, &layer_caps, &hooks, &providers)?;
+
         let mut scripts = BTreeMap::new();
         for (id, script) in &rules.scripts {
+            if order.pack_id(script.layer) != Some(&script.pack) {
+                return Err(format!(
+                    "script `{id}` layer {} does not match pack `{}`",
+                    script.layer, script.pack
+                ));
+            }
             let program = lower_compiled_script(script)?;
             scripts.insert(
                 id.clone(),
@@ -320,32 +424,49 @@ impl PsivModRuntime {
     }
 
     /// Validates and updates one mod's structured persistent state against
-    /// [`StateLimits::default`].
+    /// [`StateLimits::default`] combined with the current `flags`/`vars`.
     ///
     /// # Errors
     ///
     /// Returns [`StateError`] if `schema_version == 0`, JSON depth exceeds
-    /// limits, or module count exceeds limits.
-    pub fn set_module_state(
+    /// limits, module count exceeds limits, or total encoded sidecar bytes
+    /// exceed [`StateLimits::max_file_bytes`].
+    pub fn set_module_state_with_live_state(
         &mut self,
+        live_state: &ModState,
         pack: PackId,
         schema_version: u32,
         state: serde_json::Value,
     ) -> Result<(), StateError> {
         let mut probe = ModStateFile {
             schema_version: kit_state::MOD_STATE_SCHEMA_VERSION,
-            flags: BTreeMap::new(),
-            vars: BTreeMap::new(),
+            flags: live_state.flags().clone(),
+            vars: live_state.vars().clone(),
             modules: self.modules.clone(),
         };
         probe.set_module(pack, schema_version, state, &StateLimits::default())?;
+        probe.validate(&StateLimits::default())?;
         self.modules = probe.modules;
         Ok(())
     }
 
+    /// Validates and updates one mod's structured persistent state standalone.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::set_module_state_with_live_state`].
+    pub fn set_module_state(
+        &mut self,
+        pack: PackId,
+        schema_version: u32,
+        state: serde_json::Value,
+    ) -> Result<(), StateError> {
+        self.set_module_state_with_live_state(&ModState::default(), pack, schema_version, state)
+    }
+
     /// Resets all transient runtime state (active coroutines, queued commands,
     /// dispatch depth tracker, and diagnostics), runs `Register` phase hooks,
-    /// and spawns `autostart` scripts.
+    /// and spawns authorized `autostart` scripts.
     ///
     /// Called BEFORE map/event initialization on New Game, Continue, and save
     /// load so stale coroutines or pending commands from an earlier session
@@ -365,14 +486,32 @@ impl PsivModRuntime {
             &mut self.diagnostics,
         );
 
-        let autostart: Vec<String> = self
+        let autostart: Vec<(String, usize, PackId)> = self
             .scripts
             .iter()
             .filter(|(_, s)| s.autostart)
-            .map(|(id, _)| id.clone())
+            .map(|(id, s)| (id.clone(), s.layer, s.pack.clone()))
             .collect();
-        for id in autostart {
-            let _ = self.spawn_script(&id);
+        for (id, layer, pack) in autostart {
+            let has_cap = self
+                .layer_caps
+                .get(layer)
+                .is_some_and(|c| c.contains(CAP_SIM_SCRIPT));
+            if !has_cap {
+                push_diagnostic(
+                    &mut self.diagnostics,
+                    format!(
+                        "autostart script `{id}` (pack `{pack}`) refused: missing capability `{CAP_SIM_SCRIPT}`"
+                    ),
+                );
+                continue;
+            }
+            if let Err(err) = self.spawn_script(&id) {
+                push_diagnostic(
+                    &mut self.diagnostics,
+                    format!("autostart script `{id}` (pack `{pack}`) failed to spawn: {err}"),
+                );
+            }
         }
     }
 
@@ -404,9 +543,9 @@ impl PsivModRuntime {
         }
     }
 
-    /// Dispatches a hook payload through the 5-phase pipeline.
-    pub fn dispatch_hook(&mut self, payload: &HookPayload, run_after: bool) -> HookOutcome {
-        dispatch_event(
+    /// Dispatches pre-action (`Before` + `Replace`) phases for `payload`.
+    pub fn dispatch_pre(&mut self, payload: &HookPayload) -> HookOutcome {
+        dispatch_pre_action(
             &self.hooks,
             &self.layer_caps,
             &mut self.dispatch,
@@ -414,8 +553,21 @@ impl PsivModRuntime {
             &mut self.pending_commands,
             &mut self.diagnostics,
             payload,
-            run_after,
         )
+    }
+
+    /// Dispatches post-action (`After` if `!cancelled`, then `Observe`).
+    pub fn dispatch_post(&mut self, payload: &HookPayload, cancelled: bool) {
+        dispatch_post_action(
+            &self.hooks,
+            &self.layer_caps,
+            &mut self.dispatch,
+            self.budget,
+            &mut self.pending_commands,
+            &mut self.diagnostics,
+            payload,
+            cancelled,
+        );
     }
 
     /// Returns a [`PsivBattleAdapter`] implementing [`psiv_core::battle::BattleFormulaHooks`].
@@ -423,36 +575,74 @@ impl PsivModRuntime {
         PsivBattleAdapter::new(self)
     }
 
-    /// Runs `field.tick` hooks, steps all cooperative `kit-script` coroutines,
-    /// and commits queued commands atomically to `game`.
-    pub fn tick_field(&mut self, map_id: u16, tick_count: u16, game: &mut GameState) {
+    /// Pre-tick hook dispatch (`field.tick` `Before`/`Replace`). Returns `true`
+    /// if a `Before` handler cancelled this field tick.
+    pub fn on_field_tick_pre(
+        &mut self,
+        map_id: u16,
+        tick_count: u16,
+        game: &mut GameState,
+    ) -> bool {
         if !self.is_active() {
-            return;
+            return false;
         }
         let payload = HookPayload::FieldTick {
             map_id,
             tick_count,
             meseta: game.money(),
         };
-        let _ = self.dispatch_hook(&payload, true);
+        let pre = self.dispatch_pre(&payload);
+        if pre.cancelled {
+            self.dispatch_post(&payload, true);
+            self.flush_commands(game);
+            return true;
+        }
         self.flush_commands(game);
+        false
+    }
 
+    /// Steps cooperative `kit-script` coroutines (rolling back any faulted
+    /// coroutine's commands), runs `field.tick` `After`/`Observe`, and commits
+    /// queued commands atomically to `game`.
+    pub fn on_field_tick_post(&mut self, map_id: u16, tick_count: u16, game: &mut GameState) {
+        if !self.is_active() {
+            return;
+        }
         if self.scheduler.active_count() > 0 {
             let remaining = MAX_PENDING_COMMANDS.saturating_sub(self.pending_commands.len());
             let mut host = PsivScriptHost::new(&self.layer_caps, game.mod_state(), remaining);
             let report = self.scheduler.tick_all(&mut host, self.script_budget);
+            let mut faulted_ids = BTreeSet::new();
             for (id, owner, err) in report.faulted {
+                faulted_ids.insert(id);
                 push_diagnostic(
                     &mut self.diagnostics,
                     format!("script {id} (pack `{owner}`) faulted: {err}"),
                 );
             }
-            self.pending_commands.extend(host.into_commands());
+            self.pending_commands
+                .extend(host.into_committed_commands(&faulted_ids));
             self.flush_commands(game);
+        }
+        let payload = HookPayload::FieldTick {
+            map_id,
+            tick_count,
+            meseta: game.money(),
+        };
+        self.dispatch_post(&payload, false);
+        self.flush_commands(game);
+    }
+
+    /// Convenience combined field tick used by standalone unit tests (runs pre
+    /// hook, scripts unless cancelled, and post hook).
+    pub fn tick_field(&mut self, map_id: u16, tick_count: u16, game: &mut GameState) {
+        if !self.on_field_tick_pre(map_id, tick_count, game) {
+            self.on_field_tick_post(map_id, tick_count, game);
         }
     }
 
-    /// Dispatches `field.map_enter` and commits queued commands.
+    /// Dispatches `field.map_enter` (`Before`/`Replace` -> `After`/`Observe`)
+    /// and commits queued commands.
     pub fn on_map_enter(&mut self, map_id: u16, spawn_index: u16, game: &mut GameState) {
         if !self.is_active() {
             return;
@@ -461,12 +651,43 @@ impl PsivModRuntime {
             map_id,
             spawn_index,
         };
-        let _ = self.dispatch_hook(&payload, true);
+        let pre = self.dispatch_pre(&payload);
+        self.dispatch_post(&payload, pre.cancelled);
         self.flush_commands(game);
     }
 
-    /// Dispatches `battle.start` and commits queued commands.
-    pub fn on_battle_start(
+    /// Dispatches `battle.start` pre-action BEFORE initial battle RNG rolls.
+    /// Returns `true` if a `Before` handler cancelled battle start.
+    pub fn on_battle_start_pre(
+        &mut self,
+        formation_id: u16,
+        enemy_count: usize,
+        party_count: usize,
+        is_boss: bool,
+        game: &mut GameState,
+    ) -> bool {
+        if !self.is_active() {
+            return false;
+        }
+        let payload = HookPayload::BattleStart {
+            formation_id,
+            enemy_count,
+            party_count,
+            is_boss,
+        };
+        let pre = self.dispatch_pre(&payload);
+        if pre.cancelled {
+            self.dispatch_post(&payload, true);
+            self.flush_commands(game);
+            return true;
+        }
+        self.flush_commands(game);
+        false
+    }
+
+    /// Dispatches `battle.start` post-action (`After`/`Observe`) AFTER the
+    /// battle has been rolled and installed.
+    pub fn on_battle_start_post(
         &mut self,
         formation_id: u16,
         enemy_count: usize,
@@ -483,12 +704,42 @@ impl PsivModRuntime {
             party_count,
             is_boss,
         };
-        let _ = self.dispatch_hook(&payload, true);
+        self.dispatch_post(&payload, false);
         self.flush_commands(game);
     }
 
-    /// Dispatches `battle.victory` and commits queued commands.
-    pub fn on_battle_victory(
+    /// Dispatches `battle.victory` pre-action BEFORE granting meseta, drops, or
+    /// EXP. Returns `true` if a `Before` handler cancelled victory rewards.
+    pub fn on_battle_victory_pre(
+        &mut self,
+        total_exp: u16,
+        living_count: u16,
+        base_meseta: u16,
+        is_vehicle: bool,
+        game: &mut GameState,
+    ) -> bool {
+        if !self.is_active() {
+            return false;
+        }
+        let payload = HookPayload::BattleVictory {
+            total_exp,
+            living_count,
+            base_meseta,
+            is_vehicle,
+        };
+        let pre = self.dispatch_pre(&payload);
+        if pre.cancelled {
+            self.dispatch_post(&payload, true);
+            self.flush_commands(game);
+            return true;
+        }
+        self.flush_commands(game);
+        false
+    }
+
+    /// Dispatches `battle.victory` post-action (`After`/`Observe`) AFTER
+    /// victory rewards, drops, and level-ups have settled.
+    pub fn on_battle_victory_post(
         &mut self,
         total_exp: u16,
         living_count: u16,
@@ -505,61 +756,56 @@ impl PsivModRuntime {
             base_meseta,
             is_vehicle,
         };
-        let _ = self.dispatch_hook(&payload, true);
+        self.dispatch_post(&payload, false);
         self.flush_commands(game);
     }
 
     /// Commits all queued, already-authorized commands to `game` and the script
-    /// scheduler in deterministic emission order.
+    /// scheduler in deterministic emission order, validating prospective state
+    /// mutations against combined [`StateLimits::default`] before applying.
     pub fn flush_commands(&mut self, game: &mut GameState) {
         if self.pending_commands.is_empty() {
             return;
         }
         let queued = std::mem::take(&mut self.pending_commands);
-        for env in queued {
-            match env.command {
-                PsivModCommand::SetFlag { key, value } => {
-                    if let Err(err) = game.mod_state_mut().set_flag(&key, value) {
-                        push_diagnostic(
-                            &mut self.diagnostics,
-                            format!("pack `{}` SetFlag `{key}` failed: {err}", env.pack),
-                        );
-                    }
-                }
-                PsivModCommand::SetVar { key, value } => {
-                    if let Err(err) = game.mod_state_mut().set_var(&key, value) {
-                        push_diagnostic(
-                            &mut self.diagnostics,
-                            format!("pack `{}` SetVar `{key}` failed: {err}", env.pack),
-                        );
-                    }
-                }
-                PsivModCommand::AddVar { key, delta } => {
-                    if let Err(err) = game.mod_state_mut().add_var(&key, delta) {
-                        push_diagnostic(
-                            &mut self.diagnostics,
-                            format!("pack `{}` AddVar `{key}` failed: {err}", env.pack),
-                        );
-                    }
-                }
-                PsivModCommand::GrantMeseta { amount } => {
-                    let current = i64::from(game.money());
-                    let next = current
-                        .saturating_add(i64::from(amount))
-                        .clamp(0, 9_999_999) as u32;
-                    game.set_money(next);
-                }
+        let script_commands =
+            apply_state_and_world_commands(queued, &self.modules, game, &mut self.diagnostics);
+        for (pack, cmd) in script_commands {
+            match cmd {
                 PsivModCommand::EmitSignal { signal, value } => {
                     self.deliver_signal(&signal, value);
                 }
-                PsivModCommand::SpawnScript { script } => {
-                    if let Err(err) = self.spawn_script(&script) {
+                PsivModCommand::SpawnScript { script } => match self.scripts.get(&script) {
+                    Some(entry) if entry.pack != pack => {
                         push_diagnostic(
                             &mut self.diagnostics,
-                            format!("pack `{}` SpawnScript `{script}` failed: {err}", env.pack),
+                            format!(
+                                "pack `{pack}` cannot spawn foreign script `{script}` owned by `{}`",
+                                entry.pack
+                            ),
                         );
                     }
-                }
+                    Some(_) => {
+                        if let Err(err) = self.spawn_script(&script) {
+                            push_diagnostic(
+                                &mut self.diagnostics,
+                                format!("pack `{pack}` SpawnScript `{script}` failed: {err}"),
+                            );
+                        }
+                    }
+                    None => {
+                        push_diagnostic(
+                            &mut self.diagnostics,
+                            format!(
+                                "pack `{pack}` SpawnScript `{script}` failed: unknown mod script `{script}`"
+                            ),
+                        );
+                    }
+                },
+                PsivModCommand::SetFlag { .. }
+                | PsivModCommand::SetVar { .. }
+                | PsivModCommand::AddVar { .. }
+                | PsivModCommand::GrantMeseta { .. } => {}
             }
         }
     }
@@ -621,13 +867,13 @@ impl PsivModRuntimeBuilder {
         self
     }
 
-    /// Finalizes and validates all hook and provider registrations against the
-    /// [`PackOrderGraph`].
+    /// Finalizes and validates all hook, provider, script, and capability
+    /// registrations against the [`PackOrderGraph`].
     ///
     /// # Errors
     ///
-    /// Unordered `Replace` hook or exclusive provider conflicts, invalid layers,
-    /// or duplicate registrations.
+    /// Unordered `Replace` hook or exclusive provider conflicts, missing
+    /// `sim.battle` capability, invalid layers/owners, or duplicate registrations.
     pub fn build(self) -> Result<PsivModRuntime, String> {
         let hooks = self.hooks.build(&self.order).map_err(|errs| {
             errs.iter()
@@ -641,6 +887,17 @@ impl PsivModRuntimeBuilder {
                 .collect::<Vec<_>>()
                 .join("\n")
         })?;
+        validate_registry_capabilities(&self.order, &self.layer_caps, &hooks, &providers)?;
+
+        for (id, script) in &self.scripts {
+            if self.order.pack_id(script.layer) != Some(&script.pack) {
+                return Err(format!(
+                    "script `{id}` layer {} does not match pack `{}` in pack order graph",
+                    script.layer, script.pack
+                ));
+            }
+        }
+
         Ok(PsivModRuntime {
             order: self.order,
             layer_caps: self.layer_caps,

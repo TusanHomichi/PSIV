@@ -1,9 +1,16 @@
 //! 5-phase hook dispatch and sealed [`HookContext`].
 //!
-//! [`HookContext`] intentionally keeps the underlying command buffer, dispatch
-//! scope, phase, layer, and pack identity private so neither declarative rules
-//! nor programmatic Rust callbacks can spoof ownership, bypass capability or
+//! [`HookContext`] keeps the underlying command buffer, dispatch scope, phase,
+//! layer, and pack identity private so neither declarative rules nor
+//! programmatic Rust callbacks can spoof ownership, bypass capability or
 //! namespace checks, or mutate state during [`HookPhase::Observe`].
+//!
+//! Event dispatch splits cleanly around the host's default action:
+//! 1. [`dispatch_pre_action`]: `Before` -> (if not cancelled) `Replace`.
+//! 2. Host executes the default action / provider / formula ONLY when neither
+//!    cancelled nor replaced nor replace-faulted.
+//! 3. [`dispatch_post_action`]: (if not cancelled) `After` with the completed
+//!    result -> `Observe` (strictly read-only).
 
 use std::fmt;
 use std::sync::Arc;
@@ -14,7 +21,7 @@ use kit_runtime::{
     CapabilitySet, CommandBuffer, CommandEnvelope, CommandError, DispatchScope, DispatchTracker,
     HookId, HookPhase, HookRegistry, RuntimeBudget,
 };
-use psiv_data::mods::{CompiledHook, HookPhaseWire};
+use psiv_data::mods::{CAP_SIM_BATTLE, CompiledHook, HookPhaseWire};
 
 use super::commands::{MAX_PENDING_COMMANDS, PsivModCommand, push_diagnostic};
 
@@ -33,6 +40,8 @@ pub const fn phase_from_wire(wire: HookPhaseWire) -> HookPhase {
 /// Typed event payload passed to registered hook handlers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HookPayload {
+    /// Startup / session-reset `Register` phase (0-argument signature).
+    Register,
     /// Fired when a battle begins (`battle.start`).
     BattleStart {
         /// Formation or event battle identifier.
@@ -45,6 +54,10 @@ pub enum HookPayload {
         is_boss: bool,
     },
     /// Fired around physical damage calculation (`battle.damage`).
+    ///
+    /// In `Before`/`Replace`, `default_damage` holds the untouched retail damage
+    /// word; in `After`/`Observe`, `default_damage` holds the final resolved
+    /// damage word produced by the default action, provider, or formula.
     BattleDamage {
         /// Attacker attack stat.
         attack: u16,
@@ -56,7 +69,7 @@ pub enum HookPayload {
         bonus: u16,
         /// Sum of retail damage RNG draws.
         roll_sum: u16,
-        /// Untouched retail damage word.
+        /// Retail damage word (pre-action) or resolved damage word (post-action).
         default_damage: i16,
     },
     /// Fired on battle victory reward settlement (`battle.victory`).
@@ -65,7 +78,7 @@ pub enum HookPayload {
         total_exp: u16,
         /// Number of living recipients.
         living_count: u16,
-        /// Base meseta pool.
+        /// Unmodified base meseta pool.
         base_meseta: u16,
         /// Whether the battle used a vehicle.
         is_vehicle: bool,
@@ -74,7 +87,7 @@ pub enum HookPayload {
     FieldMapEnter {
         /// Loaded map identifier.
         map_id: u16,
-        /// Spawn index (`0` for warps/loads without a named spawn).
+        /// Selected entry spawn index (`0` for warps/loads without a named spawn).
         spawn_index: u16,
     },
     /// Fired once per simulation tick in field mode (`field.tick`).
@@ -93,12 +106,22 @@ impl HookPayload {
     #[must_use]
     pub const fn hook_name(&self) -> &'static str {
         match self {
+            Self::Register => "register",
             Self::BattleStart { .. } => psiv_data::mods::HOOK_BATTLE_START,
             Self::BattleDamage { .. } => psiv_data::mods::HOOK_BATTLE_DAMAGE,
             Self::BattleVictory { .. } => psiv_data::mods::HOOK_BATTLE_VICTORY,
             Self::FieldMapEnter { .. } => psiv_data::mods::HOOK_FIELD_MAP_ENTER,
             Self::FieldTick { .. } => psiv_data::mods::HOOK_FIELD_TICK,
         }
+    }
+
+    /// Whether this hook point belongs to the `battle.*` domain.
+    #[must_use]
+    pub const fn is_battle_hook(&self) -> bool {
+        matches!(
+            self,
+            Self::BattleStart { .. } | Self::BattleDamage { .. } | Self::BattleVictory { .. }
+        )
     }
 
     /// Whether `override_value` is supported on this hook point.
@@ -108,10 +131,11 @@ impl HookPayload {
     }
 
     /// Encodes payload fields as positional [`kit_expr::Val`] arguments matching
-    /// [`psiv_data::mods::hook_signature`].
+    /// [`psiv_data::mods::hook_signature`] (or 0 arguments for [`Self::Register`]).
     #[must_use]
     pub fn to_expr_vals(&self) -> Vec<Val> {
         match *self {
+            Self::Register => Vec::new(),
             Self::BattleStart {
                 formation_id,
                 enemy_count,
@@ -179,6 +203,8 @@ pub enum HookContextError {
     /// `override_value` is only supported in `Before` or `Replace` on
     /// overrideable hooks (`battle.damage`).
     OverrideNotPermitted,
+    /// Pack lacked a required host capability (such as `sim.battle`).
+    MissingCapability(&'static str),
     /// Command emission failed capability, namespace, or budget checks.
     Command(CommandError),
 }
@@ -195,6 +221,9 @@ impl fmt::Display for HookContextError {
             Self::OverrideNotPermitted => f.write_str(
                 "`override_value` is only allowed in `before` or `replace` on overrideable hooks",
             ),
+            Self::MissingCapability(cap) => {
+                write!(f, "hook operation requires capability `{cap}`")
+            }
             Self::Command(err) => err.fmt(f),
         }
     }
@@ -214,6 +243,7 @@ pub struct HookContext<'a, 's> {
     cancelled: &'a mut bool,
     override_value: &'a mut Option<i64>,
     can_override: bool,
+    is_battle_hook: bool,
 }
 
 impl<'a, 's> HookContext<'a, 's> {
@@ -258,28 +288,38 @@ impl<'a, 's> HookContext<'a, 's> {
             .map_err(HookContextError::Command)
     }
 
-    /// Cancels the default action (`Before` phase only).
+    /// Cancels the default action (`Before` phase only; requires `sim.battle`
+    /// on `battle.*` hooks).
     ///
     /// # Errors
     ///
-    /// Returns [`HookContextError::CancelOnlyInBefore`] outside `Before`.
+    /// Returns [`HookContextError::CancelOnlyInBefore`] outside `Before`, or
+    /// [`HookContextError::MissingCapability`] if a battle hook lacks
+    /// `sim.battle`.
     pub fn cancel(&mut self) -> Result<(), HookContextError> {
         if self.phase != HookPhase::Before {
             return Err(HookContextError::CancelOnlyInBefore);
+        }
+        if self.is_battle_hook && !self.granted.contains(CAP_SIM_BATTLE) {
+            return Err(HookContextError::MissingCapability(CAP_SIM_BATTLE));
         }
         *self.cancelled = true;
         Ok(())
     }
 
     /// Sets the integer override result (`Before` or `Replace` phase on
-    /// overrideable hooks).
+    /// overrideable hooks; requires `sim.battle` on `battle.*` hooks).
     ///
     /// # Errors
     ///
-    /// Returns [`HookContextError::OverrideNotPermitted`] otherwise.
+    /// Returns [`HookContextError::OverrideNotPermitted`] or
+    /// [`HookContextError::MissingCapability`].
     pub fn set_override_value(&mut self, value: i64) -> Result<(), HookContextError> {
         if !self.can_override || !matches!(self.phase, HookPhase::Before | HookPhase::Replace) {
             return Err(HookContextError::OverrideNotPermitted);
+        }
+        if self.is_battle_hook && !self.granted.contains(CAP_SIM_BATTLE) {
+            return Err(HookContextError::MissingCapability(CAP_SIM_BATTLE));
         }
         *self.override_value = Some(value);
         Ok(())
@@ -308,24 +348,29 @@ impl fmt::Debug for PsivHookHandler {
     }
 }
 
-/// Outcome of dispatching an event across its hook phases.
+/// Outcome of dispatching the pre-action (`Before` + `Replace`) phases.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HookOutcome {
     /// Whether a `Before` handler cancelled the default action.
     pub cancelled: bool,
     /// Optional integer override produced by `Before` or `Replace`.
     pub override_value: Option<i64>,
-    /// Whether a winning `Replace` handler ran.
+    /// Whether a winning `Replace` handler matched and executed cleanly.
     pub replaced: bool,
+    /// Whether a winning `Replace` handler errored/faulted during evaluation
+    /// (caller must fall back to untouched retail rather than another mod's
+    /// provider or formula).
+    pub replace_faulted: bool,
 }
 
-/// Runs `Before`, `Replace`, `After`, and `Observe` phases for `payload` with
-/// per-handler atomic rollback on error.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "internal hook dispatch keeps split borrows over runtime fields"
-)]
-pub(super) fn dispatch_event(
+#[derive(Debug, Clone, Copy, Default)]
+struct PhaseRunReport {
+    ran_any: bool,
+    faulted_any: bool,
+}
+
+/// Runs `Before` and (if not cancelled) `Replace` phases for `payload`.
+pub(super) fn dispatch_pre_action(
     hooks: &HookRegistry<PsivHookHandler>,
     layer_caps: &[CapabilitySet],
     tracker: &mut DispatchTracker,
@@ -333,16 +378,13 @@ pub(super) fn dispatch_event(
     pending_commands: &mut Vec<CommandEnvelope<PsivModCommand>>,
     diagnostics: &mut Vec<String>,
     payload: &HookPayload,
-    run_after: bool,
 ) -> HookOutcome {
     let Ok(hook_id) = HookId::new(payload.hook_name()) else {
         return HookOutcome::default();
     };
-    let has_any = !hooks.handlers(&hook_id, HookPhase::Before).is_empty()
-        || hooks.replace_for(&hook_id).is_some()
-        || (run_after && !hooks.handlers(&hook_id, HookPhase::After).is_empty())
-        || !hooks.handlers(&hook_id, HookPhase::Observe).is_empty();
-    if !has_any {
+    if hooks.handlers(&hook_id, HookPhase::Before).is_empty()
+        && hooks.replace_for(&hook_id).is_none()
+    {
         return HookOutcome::default();
     }
 
@@ -350,7 +392,7 @@ pub(super) fn dispatch_event(
     let mut outcome = HookOutcome::default();
 
     let entered = tracker.enter(budget, |scope| {
-        run_phase(
+        let _ = run_phase(
             hooks,
             &hook_id,
             HookPhase::Before,
@@ -364,66 +406,110 @@ pub(super) fn dispatch_event(
             &mut outcome.override_value,
         );
 
-        if !outcome.cancelled {
-            if hooks.replace_for(&hook_id).is_some() {
-                let ran = run_phase(
-                    hooks,
-                    &hook_id,
-                    HookPhase::Replace,
-                    layer_caps,
-                    scope,
-                    pending_commands,
-                    diagnostics,
-                    payload,
-                    &expr_vals,
-                    &mut outcome.cancelled,
-                    &mut outcome.override_value,
-                );
-                outcome.replaced = ran;
-            }
-            if run_after {
-                run_phase(
-                    hooks,
-                    &hook_id,
-                    HookPhase::After,
-                    layer_caps,
-                    scope,
-                    pending_commands,
-                    diagnostics,
-                    payload,
-                    &expr_vals,
-                    &mut outcome.cancelled,
-                    &mut outcome.override_value,
-                );
-            }
+        if !outcome.cancelled && hooks.replace_for(&hook_id).is_some() {
+            let rep = run_phase(
+                hooks,
+                &hook_id,
+                HookPhase::Replace,
+                layer_caps,
+                scope,
+                pending_commands,
+                diagnostics,
+                payload,
+                &expr_vals,
+                &mut outcome.cancelled,
+                &mut outcome.override_value,
+            );
+            outcome.replaced = rep.ran_any;
+            outcome.replace_faulted = rep.faulted_any;
         }
-
-        run_phase(
-            hooks,
-            &hook_id,
-            HookPhase::Observe,
-            layer_caps,
-            scope,
-            pending_commands,
-            diagnostics,
-            payload,
-            &expr_vals,
-            &mut outcome.cancelled,
-            &mut outcome.override_value,
-        );
     });
 
     if let Err(err) = entered {
         push_diagnostic(
             diagnostics,
-            format!("hook dispatch `{}` refused: {err}", payload.hook_name()),
+            format!("hook pre-dispatch `{}` refused: {err}", payload.hook_name()),
         );
     }
 
     outcome
 }
 
-/// Runs `Register` phase hooks across all registered hook points on session reset.
+/// Runs `After` (when `!cancelled`) and `Observe` (always, read-only) AFTER
+/// the host has executed the default action / provider / formula.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal hook dispatch keeps split borrows over runtime fields"
+)]
+pub(super) fn dispatch_post_action(
+    hooks: &HookRegistry<PsivHookHandler>,
+    layer_caps: &[CapabilitySet],
+    tracker: &mut DispatchTracker,
+    budget: RuntimeBudget,
+    pending_commands: &mut Vec<CommandEnvelope<PsivModCommand>>,
+    diagnostics: &mut Vec<String>,
+    payload: &HookPayload,
+    cancelled: bool,
+) {
+    let Ok(hook_id) = HookId::new(payload.hook_name()) else {
+        return;
+    };
+    let has_after = !cancelled && !hooks.handlers(&hook_id, HookPhase::After).is_empty();
+    let has_observe = !hooks.handlers(&hook_id, HookPhase::Observe).is_empty();
+    if !has_after && !has_observe {
+        return;
+    }
+
+    let expr_vals = payload.to_expr_vals();
+    let mut cancelled_flag = cancelled;
+    let mut override_value = None;
+
+    let entered = tracker.enter(budget, |scope| {
+        if has_after {
+            let _ = run_phase(
+                hooks,
+                &hook_id,
+                HookPhase::After,
+                layer_caps,
+                scope,
+                pending_commands,
+                diagnostics,
+                payload,
+                &expr_vals,
+                &mut cancelled_flag,
+                &mut override_value,
+            );
+        }
+        if has_observe {
+            let _ = run_phase(
+                hooks,
+                &hook_id,
+                HookPhase::Observe,
+                layer_caps,
+                scope,
+                pending_commands,
+                diagnostics,
+                payload,
+                &expr_vals,
+                &mut cancelled_flag,
+                &mut override_value,
+            );
+        }
+    });
+
+    if let Err(err) = entered {
+        push_diagnostic(
+            diagnostics,
+            format!(
+                "hook post-dispatch `{}` refused: {err}",
+                payload.hook_name()
+            ),
+        );
+    }
+}
+
+/// Runs `Register` phase hooks across all registered hook points on session
+/// reset using the dedicated 0-argument [`HookPayload::Register`] payload.
 pub(super) fn dispatch_register_phase(
     hooks: &HookRegistry<PsivHookHandler>,
     layer_caps: &[CapabilitySet],
@@ -432,12 +518,8 @@ pub(super) fn dispatch_register_phase(
     pending_commands: &mut Vec<CommandEnvelope<PsivModCommand>>,
     diagnostics: &mut Vec<String>,
 ) {
-    let dummy_payload = HookPayload::FieldTick {
-        map_id: 0,
-        tick_count: 0,
-        meseta: 0,
-    };
-    let expr_vals = dummy_payload.to_expr_vals();
+    let payload = HookPayload::Register;
+    let expr_vals: [Val; 0] = [];
     let hook_ids: Vec<HookId> = hooks.hook_ids().cloned().collect();
     for hook_id in hook_ids {
         if hooks.handlers(&hook_id, HookPhase::Register).is_empty() {
@@ -446,7 +528,7 @@ pub(super) fn dispatch_register_phase(
         let mut cancelled = false;
         let mut override_value = None;
         let res = tracker.enter(budget, |scope| {
-            run_phase(
+            let _ = run_phase(
                 hooks,
                 &hook_id,
                 HookPhase::Register,
@@ -454,7 +536,7 @@ pub(super) fn dispatch_register_phase(
                 scope,
                 pending_commands,
                 diagnostics,
-                &dummy_payload,
+                &payload,
                 &expr_vals,
                 &mut cancelled,
                 &mut override_value,
@@ -485,8 +567,8 @@ fn run_phase(
     expr_vals: &[Val],
     cancelled: &mut bool,
     override_value: &mut Option<i64>,
-) -> bool {
-    let mut ran_any = false;
+) -> PhaseRunReport {
+    let mut report = PhaseRunReport::default();
     let empty_caps = CapabilitySet::new();
     for reg in hooks.handlers(hook_id, phase) {
         if let Err(err) = scope.record_hook() {
@@ -512,6 +594,7 @@ fn run_phase(
             cancelled,
             override_value,
             can_override: payload.supports_override(),
+            is_battle_hook: payload.is_battle_hook(),
         };
 
         let result = match &reg.handler {
@@ -524,7 +607,7 @@ fn run_phase(
         match result {
             Ok(fired) => {
                 if fired {
-                    ran_any = true;
+                    report.ran_any = true;
                     pending_commands.extend(staging.drain());
                 }
             }
@@ -534,6 +617,7 @@ fn run_phase(
                 staging.clear();
                 *cancelled = prev_cancelled;
                 *override_value = prev_override;
+                report.faulted_any = true;
                 push_diagnostic(
                     diagnostics,
                     format!(
@@ -544,7 +628,7 @@ fn run_phase(
             }
         }
     }
-    ran_any
+    report
 }
 
 fn run_declarative_hook(

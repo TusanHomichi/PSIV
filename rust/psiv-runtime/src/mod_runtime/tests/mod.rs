@@ -8,26 +8,36 @@ use kit_pack::PackId;
 use kit_runtime::{
     CapabilitySet, HookId, HookMeta, HookPhase, PackOrderGraph, ProviderSlotId, ProviderSource,
 };
-use psiv_core::battle::{BattleEvent, Command, DamageDecision, FighterId, RoundOrders, Verdict};
-use psiv_core::{GameState, Input, StepFrames};
+use psiv_core::battle::{
+    BattleEvent, Command, DamageDecision, FighterId, Outcome, RoundOrders, Verdict,
+};
+use psiv_core::{GameState, Input, SceneInput, StepFrames};
 use psiv_data::mods::{
-    CAP_SIM_SCRIPT, CAP_SIM_STATE, CAP_SIM_WORLD, CompiledRules, FORMULA_ESCAPE_CHANCE,
-    FORMULA_HEALING, FORMULA_HIT_CHANCE, FORMULA_PHYSICAL_DAMAGE, FORMULA_TECH_DAMAGE,
-    FORMULA_VICTORY_EXP, FORMULA_VICTORY_MESETA, HOOK_BATTLE_DAMAGE, HOOK_FIELD_TICK, ModCatalog,
-    PROVIDER_BATTLE_AI, PROVIDER_BATTLE_DAMAGE, PROVIDER_BATTLE_REWARDS,
-    RULE_TABLE_DAMAGE_MODIFIERS, RULE_TABLE_REWARD_BONUS, Selection, init_mod_dir,
-    psiv_formula_catalog,
+    CAP_SIM_BATTLE, CAP_SIM_SCRIPT, CAP_SIM_STATE, CAP_SIM_WORLD, CompiledRules,
+    FORMULA_ESCAPE_CHANCE, FORMULA_HEALING, FORMULA_HIT_CHANCE, FORMULA_PHYSICAL_DAMAGE,
+    FORMULA_TECH_DAMAGE, FORMULA_VICTORY_EXP, FORMULA_VICTORY_MESETA, HOOK_BATTLE_DAMAGE,
+    HOOK_BATTLE_START, HOOK_BATTLE_VICTORY, HOOK_FIELD_TICK, ModCatalog, PROVIDER_BATTLE_AI,
+    PROVIDER_BATTLE_DAMAGE, PROVIDER_BATTLE_REWARDS, RULE_TABLE_DAMAGE_MODIFIERS,
+    RULE_TABLE_REWARD_BONUS, Selection, init_mod_dir, psiv_formula_catalog,
 };
 use psiv_data::{BattleFiles, GameData, ModSettings};
 use serde_json::json;
 
-use super::{HookContextError, PsivModCommand, PsivModRuntime, PsivProvider};
-use crate::{Pad, Runtime, SaveStore, Session};
+use super::{HookContextError, HookPayload, PsivModCommand, PsivModRuntime, PsivProvider};
+use crate::{Pad, Runtime, RuntimeEvent, SaveStore, Session};
+
+fn battle_cap_set() -> BTreeSet<String> {
+    BTreeSet::from([CAP_SIM_BATTLE.to_owned()])
+}
 
 fn sandbox_runtime_with_battles() -> (Runtime, u16) {
     let pack = psiv_testkit::sandbox_pack();
     let data = Arc::new(GameData::load(&pack).unwrap());
-    let battles = BattleFiles::load(&pack).unwrap();
+    let mut battles = BattleFiles::load(&pack).unwrap();
+    let mut boss = battles.formations.formations[0].clone();
+    boss.event_battle_index = Some(1);
+    boss.id = None;
+    battles.formations.boss_formations.push(boss);
     let start = data.manifest().game_start.as_ref().unwrap();
     let mut rt = Runtime::new(
         Arc::clone(&data),
@@ -56,10 +66,24 @@ fn vanilla_unmodified_battle_is_bit_identical_with_inert_mod_runtime() {
     assert_eq!(start1, start2);
 
     let orders = RoundOrders::Commands(vec![Command::Attack, Command::Attack]);
+    let seed_before = rt1.rng_seed();
     let ev1 = rt1.battle_round(&orders).unwrap();
     let ev2 = rt2.battle_round(&orders).unwrap();
     assert_eq!(ev1, ev2);
     assert_eq!(rt1.rng_seed(), rt2.rng_seed());
+    // Independent golden expectations so both sides cannot drift silently.
+    assert_eq!(seed_before, 0x9536_365B);
+    assert_eq!(rt1.rng_seed(), 0x52E1_B493);
+    assert_eq!(start1.len(), 1);
+    assert_eq!(ev1.len(), 6);
+    let damages: Vec<(u8, Option<u16>)> = ev1
+        .iter()
+        .filter_map(|e| match e {
+            BattleEvent::Resolved { actor, damage, .. } => Some((actor.get(), *damage)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(damages, vec![(1, Some(18)), (6, Some(1))]);
 }
 
 #[test]
@@ -78,7 +102,7 @@ fn kit_expr_formula_override_and_eval_error_fallback_preserve_rng() {
         .unwrap();
     let rules = CompiledRules {
         layer_packs: vec![PackId::new("base").unwrap()],
-        layer_capabilities: vec![BTreeSet::new()],
+        layer_capabilities: vec![battle_cap_set()],
         formulas,
         ..CompiledRules::default()
     };
@@ -94,7 +118,7 @@ fn kit_expr_formula_override_and_eval_error_fallback_preserve_rng() {
         .unwrap();
     let err_rules = CompiledRules {
         layer_packs: vec![PackId::new("base").unwrap()],
-        layer_capabilities: vec![BTreeSet::new()],
+        layer_capabilities: vec![battle_cap_set()],
         formulas: err_formulas,
         ..CompiledRules::default()
     };
@@ -193,7 +217,7 @@ fn all_formula_slots_and_rule_tables_evaluate_through_battle_adapter() {
 
     let rules = CompiledRules {
         layer_packs: vec![PackId::new("base").unwrap()],
-        layer_capabilities: vec![BTreeSet::new()],
+        layer_capabilities: vec![battle_cap_set()],
         formulas,
         rule_tables,
         ..CompiledRules::default()
@@ -220,7 +244,7 @@ fn all_formula_slots_and_rule_tables_evaluate_through_battle_adapter() {
     assert!(adapter.escape_chance(10, 99, 0, false));
     assert_eq!(adapter.victory_exp(100, 2, false, 50), 150);
     // 100 * 2 + 25 bonus = 225
-    assert_eq!(adapter.victory_meseta(100, 2, false), 225);
+    assert_eq!(adapter.victory_meseta(100, 80, 2, false), 225);
 }
 
 #[test]
@@ -233,6 +257,7 @@ fn five_phase_hooks_sealed_context_cancellation_capabilities_and_atomic_rollback
 
     let mut caps_a = CapabilitySet::new();
     caps_a.insert(CAP_SIM_STATE);
+    caps_a.insert(CAP_SIM_BATTLE);
     let caps_b = CapabilitySet::new(); // No CAP_SIM_STATE!
 
     let log: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -397,9 +422,19 @@ fn provider_registry_replaces_damage_rewards_and_ai_and_rejects_unordered_confli
     let a = PackId::new("pack.a").unwrap();
     let b = PackId::new("pack.b").unwrap();
 
+    let mut battle_caps = CapabilitySet::new();
+    battle_caps.insert(CAP_SIM_BATTLE);
+
     let unordered =
         PackOrderGraph::from_layers(vec![base.clone(), a.clone(), b.clone()], &[]).unwrap();
-    let mut bad = PsivModRuntime::builder(unordered, vec![CapabilitySet::new(); 3]);
+    let mut bad = PsivModRuntime::builder(
+        unordered,
+        vec![
+            CapabilitySet::new(),
+            battle_caps.clone(),
+            battle_caps.clone(),
+        ],
+    );
     let dmg_slot = ProviderSlotId::new(PROVIDER_BATTLE_DAMAGE).unwrap();
     bad.register_provider(
         dmg_slot.clone(),
@@ -422,7 +457,10 @@ fn provider_registry_replaces_damage_rewards_and_ai_and_rejects_unordered_confli
     assert!(bad.build().is_err());
 
     let ordered = PackOrderGraph::from_layers(vec![base, a.clone(), b.clone()], &[(2, 1)]).unwrap();
-    let mut good = PsivModRuntime::builder(ordered, vec![CapabilitySet::new(); 3]);
+    let mut good = PsivModRuntime::builder(
+        ordered,
+        vec![CapabilitySet::new(), battle_caps.clone(), battle_caps],
+    );
     good.register_provider(
         dmg_slot,
         ProviderSource {
@@ -467,7 +505,7 @@ fn provider_registry_replaces_damage_rewards_and_ai_and_rejects_unordered_confli
         adapter.physical_damage(30, 10, 4, 0, 10, 15),
         DamageDecision::Apply(88)
     );
-    assert_eq!(adapter.victory_meseta(100, 2, false), 600);
+    assert_eq!(adapter.victory_meseta(100, 50, 2, false), 600);
     assert_eq!(adapter.enemy_target(0, 3, 1, 0), 2);
 }
 
@@ -488,7 +526,7 @@ fn end_to_end_rules_scripts_paired_save_and_transient_reset_before_map_init() {
             "name": "Quest Mod",
             "version": "1.0.0",
             "kind": "overlay",
-            "capabilities": [CAP_SIM_STATE, CAP_SIM_WORLD, CAP_SIM_SCRIPT]
+            "capabilities": [CAP_SIM_BATTLE, CAP_SIM_STATE, CAP_SIM_WORLD, CAP_SIM_SCRIPT]
         }),
     )
     .unwrap();
@@ -517,7 +555,7 @@ fn end_to_end_rules_scripts_paired_save_and_transient_reset_before_map_init() {
                         { "op": "wait_frames", "frames": 2 },
                         { "op": "eval_set_var", "key": "questmod:counter", "expr": "current * 3 + 1" },
                         { "op": "grant_meseta", "amount": 250 },
-                        { "op": "emit_signal", "signal": "done", "value": 1 }
+                        { "op": "emit_signal", "signal": "done", "payload": 1 }
                     ]
                 },
                 "waiter": {
@@ -597,8 +635,7 @@ fn end_to_end_rules_scripts_paired_save_and_transient_reset_before_map_init() {
         .set_var("questmod:counter", 31)
         .unwrap();
     rt_save
-        .mod_runtime_mut()
-        .set_module_state(
+        .set_mod_module_state(
             PackId::new("questmod").unwrap(),
             2,
             json!({ "stage": "boss_unlocked", "kills": 7 }),
@@ -639,6 +676,7 @@ fn kit_script_mixed_owner_isolation_prevents_cross_pack_state_writes() {
 
     let mut caps_alpha = CapabilitySet::new();
     caps_alpha.insert(CAP_SIM_STATE);
+    caps_alpha.insert(CAP_SIM_SCRIPT);
     let mut caps_beta = CapabilitySet::new();
     caps_beta.insert(CAP_SIM_STATE);
 
@@ -689,6 +727,7 @@ fn runtime_battle_round_applies_mod_rules_and_flushes_battle_hooks() {
             .unwrap();
     let mut caps = CapabilitySet::new();
     caps.insert(CAP_SIM_STATE);
+    caps.insert(CAP_SIM_BATTLE);
     let mut builder = PsivModRuntime::builder(order, vec![CapabilitySet::new(), caps]);
     builder.register_hook(
         HookId::new("battle.start").unwrap(),
@@ -742,3 +781,6 @@ fn runtime_battle_round_applies_mod_rules_and_flushes_battle_hooks() {
         }
     }
 }
+
+mod battle_hooks;
+mod scripts_and_saves;

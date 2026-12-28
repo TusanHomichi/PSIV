@@ -2,11 +2,11 @@
 //! classification, and atomic ownership validation for `rules/*.json`.
 
 use super::{
-    CompiledHook, CompiledProvider, CompiledRules, CompiledScript, DeclarativeCommand,
-    DeclarativeHook, DeclarativeProvider, DeclarativeScript, DeclarativeScriptStep,
-    HOOK_BATTLE_DAMAGE, HookPhaseWire, KNOWN_HOOKS, KNOWN_PROVIDERS, RuleEntryWire, RulesDocument,
-    hook_signature, provider_signature, psiv_formula_catalog, psiv_rule_table_signatures,
-    script_eval_var_signature,
+    CAP_SIM_BATTLE, CAP_SIM_SCRIPT, CompiledHook, CompiledProvider, CompiledRules, CompiledScript,
+    DeclarativeCommand, DeclarativeHook, DeclarativeProvider, DeclarativeScript,
+    DeclarativeScriptStep, HOOK_BATTLE_DAMAGE, HookPhaseWire, KNOWN_HOOKS, KNOWN_PROVIDERS,
+    RuleEntryWire, RulesDocument, hook_signature, provider_signature, psiv_formula_catalog,
+    psiv_rule_table_signatures, register_hook_signature, script_eval_var_signature,
 };
 use crate::mods::ModError;
 use kit_diag::SourceMap;
@@ -17,7 +17,7 @@ use kit_expr::{
 use kit_pack::error::Seg;
 use kit_pack::key::Key;
 use kit_pack::provenance::Ledger;
-use kit_pack::{Content, KitPackError, KitPackErrorKind, PackId, SemanticClaim};
+use kit_pack::{Content, KitPackError, KitPackErrorKind, PackId, PackKind, SemanticClaim};
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_SCRIPT_STEPS: usize = 256;
@@ -122,6 +122,24 @@ pub(in crate::mods) fn compile_mounted_rules(
             layer_order_edges,
             ..CompiledRules::default()
         });
+    }
+
+    // Refuse any executable `rules/*.json` files shipped directly inside a
+    // `PackKind::Base` root so retail/base roots running under
+    // `SaveScope::Vanilla` can never silently execute mod rules.
+    if let Some(root_pack) = content.packs.first()
+        && root_pack.kind == PackKind::Base
+    {
+        for file in &root_pack.files {
+            if file.target.as_str().starts_with("rules/") && file.target.as_str().ends_with(".json")
+            {
+                return Err(ModError::new(
+                    root_pack.id.as_str(),
+                    file.path.as_str(),
+                    "base root packs (`kind: \"base\"`) cannot declare executable rules under `rules/`; move rules into an overlay, sandbox, or total_conversion pack",
+                ));
+            }
+        }
     }
 
     let mut formula_entries: Vec<(String, String, usize, String)> = Vec::new();
@@ -251,20 +269,56 @@ pub(in crate::mods) fn compile_mounted_rules(
     let mut rule_table_sources = BTreeMap::new();
     let mut winning_scripts = BTreeMap::new();
 
+    let require_cap = |layer: usize, doc: &str, cap: &str, what: &str| -> Result<(), ModError> {
+        let has_cap = layer_caps.get(layer).is_some_and(|caps| caps.contains(cap));
+        if !has_cap {
+            return Err(ModError::new(
+                layer_packs[layer].as_str(),
+                doc,
+                format!("{what} requires capability `{cap}` in `mod.json`"),
+            ));
+        }
+        Ok(())
+    };
+
     for winner in resolution.winners.values() {
         match claim_refs[winner.claim_index] {
             ClaimRef::Formula(idx) => {
                 let (slot, expr, layer, doc) = &formula_entries[idx];
+                if slot.starts_with("battle.") {
+                    require_cap(
+                        *layer,
+                        doc,
+                        CAP_SIM_BATTLE,
+                        &format!("battle formula override `{slot}`"),
+                    )?;
+                }
                 winning_formulas.insert(slot.clone(), expr.clone());
                 formula_sources.insert(slot.clone(), (layer_packs[*layer].clone(), doc.clone()));
             }
             ClaimRef::RuleTable(idx) => {
                 let (slot, entries, layer, doc) = &table_entries[idx];
+                if slot.starts_with("battle.") {
+                    require_cap(
+                        *layer,
+                        doc,
+                        CAP_SIM_BATTLE,
+                        &format!("battle rule table `{slot}`"),
+                    )?;
+                }
                 winning_tables.insert(slot.clone(), (entries.clone(), *layer, doc.clone()));
                 rule_table_sources.insert(slot.clone(), (layer_packs[*layer].clone(), doc.clone()));
             }
             ClaimRef::Script(idx) => {
                 let (id, script, layer, doc) = &script_entries[idx];
+                if script.autostart {
+                    require_cap(
+                        *layer,
+                        doc,
+                        CAP_SIM_SCRIPT,
+                        &format!("autostart script `{id}`"),
+                    )?;
+                }
                 winning_scripts.insert(id.clone(), (script.clone(), *layer, doc.clone()));
             }
             ClaimRef::HookDef | ClaimRef::ProviderDef => {}
@@ -321,10 +375,18 @@ pub(in crate::mods) fn compile_mounted_rules(
         rule_tables.insert(slot, compiled);
     }
 
-    let hooks = compile_hooks(content, &layer_packs, raw_hooks, &compile_limits, &hosts)?;
+    let hooks = compile_hooks(
+        content,
+        &layer_packs,
+        &layer_caps,
+        raw_hooks,
+        &compile_limits,
+        &hosts,
+    )?;
     let providers = compile_providers(
         content,
         &layer_packs,
+        &layer_caps,
         raw_providers,
         &compile_limits,
         &table_limits,
@@ -349,6 +411,7 @@ pub(in crate::mods) fn compile_mounted_rules(
 fn compile_hooks(
     content: &Content,
     layer_packs: &[PackId],
+    layer_caps: &[BTreeSet<String>],
     raw_hooks: Vec<(String, DeclarativeHook, usize, String)>,
     limits: &CompileLimits,
     hosts: &HostRegistry,
@@ -365,7 +428,7 @@ fn compile_hooks(
                 format!("hook handler id `{handler_id}` must be 1..=128 bytes"),
             ));
         }
-        let Some(when_sig) = hook_signature(&hook.hook, ValTy::Bool) else {
+        let Some(event_sig) = hook_signature(&hook.hook, ValTy::Bool) else {
             let hint = closest(&hook.hook, KNOWN_HOOKS.iter().copied())
                 .map(|s| format!(" (did you mean `{s}`?)"))
                 .unwrap_or_default();
@@ -378,12 +441,34 @@ fn compile_hooks(
                 ),
             ));
         };
+        let when_sig = if hook.phase == HookPhaseWire::Register {
+            register_hook_signature()
+        } else {
+            event_sig
+        };
         if hook.cancel && hook.phase != HookPhaseWire::Before {
             return Err(ModError::new(
                 pack.as_str(),
                 &doc,
                 format!(
                     "hook `{handler_id}` sets `cancel: true`, which is only permitted in `before` phase"
+                ),
+            ));
+        }
+        if hook.hook.starts_with("battle.")
+            && (hook.cancel
+                || hook.override_value.is_some()
+                || hook.phase == HookPhaseWire::Replace)
+            && !layer_caps
+                .get(layer)
+                .is_some_and(|c| c.contains(CAP_SIM_BATTLE))
+        {
+            return Err(ModError::new(
+                pack.as_str(),
+                &doc,
+                format!(
+                    "battle hook `{handler_id}` overriding or cancelling `{}` requires capability `{CAP_SIM_BATTLE}` in `mod.json`",
+                    hook.hook
                 ),
             ));
         }
@@ -489,6 +574,7 @@ fn compile_hooks(
 fn compile_providers(
     content: &Content,
     layer_packs: &[PackId],
+    layer_caps: &[BTreeSet<String>],
     raw_providers: Vec<(String, DeclarativeProvider, usize, String)>,
     limits: &CompileLimits,
     table_limits: &RuleTableLimits,
@@ -519,6 +605,20 @@ fn compile_providers(
                 ),
             ));
         };
+        if prov.slot.starts_with("battle.")
+            && !layer_caps
+                .get(layer)
+                .is_some_and(|c| c.contains(CAP_SIM_BATTLE))
+        {
+            return Err(ModError::new(
+                pack.as_str(),
+                &doc,
+                format!(
+                    "battle provider `{provider_id}` for slot `{}` requires capability `{CAP_SIM_BATTLE}` in `mod.json`",
+                    prov.slot
+                ),
+            ));
+        }
         if prov.formula.is_none() && prov.rules.is_empty() {
             return Err(ModError::new(
                 pack.as_str(),

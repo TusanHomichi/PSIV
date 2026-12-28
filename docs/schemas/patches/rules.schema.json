@@ -141,7 +141,132 @@
                               "anyOf": [
                                 {
                                   "items": {
-                                    "$ref": "#/$defs/any"
+                                    "anyOf": [
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "delta": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          },
+                                          "key": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "op": {
+                                            "const": "add_var"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "delta",
+                                          "key"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "op": {
+                                            "const": "emit_signal"
+                                          },
+                                          "payload": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          },
+                                          "signal": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "signal"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "amount": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          },
+                                          "op": {
+                                            "const": "grant_meseta"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "amount"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "flag": {
+                                            "type": "boolean"
+                                          },
+                                          "key": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "op": {
+                                            "const": "set_flag"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "flag",
+                                          "key"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "key": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "op": {
+                                            "const": "set_var"
+                                          },
+                                          "value": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "key",
+                                          "value"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "op": {
+                                            "const": "spawn_script"
+                                          },
+                                          "script": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "script"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    ]
                                   },
                                   "maxItems": 4294967295,
                                   "type": "array"
@@ -262,7 +387,132 @@
                                 },
                                 "commands": {
                                   "items": {
-                                    "$ref": "#/$defs/any"
+                                    "anyOf": [
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "delta": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          },
+                                          "key": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "op": {
+                                            "const": "add_var"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "delta",
+                                          "key"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "op": {
+                                            "const": "emit_signal"
+                                          },
+                                          "payload": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          },
+                                          "signal": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "signal"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "amount": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          },
+                                          "op": {
+                                            "const": "grant_meseta"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "amount"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "flag": {
+                                            "type": "boolean"
+                                          },
+                                          "key": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "op": {
+                                            "const": "set_flag"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "flag",
+                                          "key"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "key": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "op": {
+                                            "const": "set_var"
+                                          },
+                                          "value": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "key",
+                                          "value"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "op": {
+                                            "const": "spawn_script"
+                                          },
+                                          "script": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "script"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    ]
                                   },
                                   "maxItems": 4294967295,
                                   "type": "array"
@@ -336,7 +586,132 @@
                             },
                             "commands": {
                               "items": {
-                                "$ref": "#/$defs/any"
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "delta": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "add_var"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "delta",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "op": {
+                                        "const": "emit_signal"
+                                      },
+                                      "payload": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "signal": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "signal"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "amount": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "op": {
+                                        "const": "grant_meseta"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "amount"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "flag": {
+                                        "type": "boolean"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "set_flag"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "flag",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "set_var"
+                                      },
+                                      "value": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "key",
+                                      "value"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "op": {
+                                        "const": "spawn_script"
+                                      },
+                                      "script": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "script"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
                               },
                               "maxItems": 4294967295,
                               "type": "array"
@@ -417,7 +792,132 @@
                             },
                             "commands": {
                               "items": {
-                                "$ref": "#/$defs/any"
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "delta": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "add_var"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "delta",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "op": {
+                                        "const": "emit_signal"
+                                      },
+                                      "payload": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "signal": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "signal"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "amount": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "op": {
+                                        "const": "grant_meseta"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "amount"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "flag": {
+                                        "type": "boolean"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "set_flag"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "flag",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "set_var"
+                                      },
+                                      "value": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "key",
+                                      "value"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "op": {
+                                        "const": "spawn_script"
+                                      },
+                                      "script": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "script"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
                               },
                               "maxItems": 4294967295,
                               "type": "array"
@@ -1091,7 +1591,172 @@
                             },
                             "steps": {
                               "items": {
-                                "$ref": "#/$defs/any"
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "delta": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "add_var"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "delta",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "op": {
+                                        "const": "emit_signal"
+                                      },
+                                      "payload": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "signal": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "signal"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "expr": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "eval_set_var"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "expr",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "amount": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "op": {
+                                        "const": "grant_meseta"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "amount"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "flag": {
+                                        "type": "boolean"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "set_flag"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "flag",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "set_var"
+                                      },
+                                      "value": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "key",
+                                      "value"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "frames": {
+                                        "maximum": 4294967295,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "op": {
+                                        "const": "wait_frames"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "frames"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "op": {
+                                        "const": "wait_signal"
+                                      },
+                                      "signal": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "signal"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
                               },
                               "maxItems": 4294967295,
                               "type": "array"
@@ -1110,7 +1775,172 @@
                                 },
                                 "steps": {
                                   "items": {
-                                    "$ref": "#/$defs/any"
+                                    "anyOf": [
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "delta": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          },
+                                          "key": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "op": {
+                                            "const": "add_var"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "delta",
+                                          "key"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "op": {
+                                            "const": "emit_signal"
+                                          },
+                                          "payload": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          },
+                                          "signal": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "signal"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "expr": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "key": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "op": {
+                                            "const": "eval_set_var"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "expr",
+                                          "key"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "amount": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          },
+                                          "op": {
+                                            "const": "grant_meseta"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "amount"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "flag": {
+                                            "type": "boolean"
+                                          },
+                                          "key": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "op": {
+                                            "const": "set_flag"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "flag",
+                                          "key"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "key": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          },
+                                          "op": {
+                                            "const": "set_var"
+                                          },
+                                          "value": {
+                                            "maximum": 2147483647,
+                                            "minimum": -2147483648,
+                                            "type": "integer"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "key",
+                                          "value"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "frames": {
+                                            "maximum": 4294967295,
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "op": {
+                                            "const": "wait_frames"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "frames"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "op": {
+                                            "const": "wait_signal"
+                                          },
+                                          "signal": {
+                                            "maxLength": 4294967295,
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "op",
+                                          "signal"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    ]
                                   },
                                   "maxItems": 4294967295,
                                   "type": "array"
@@ -1143,7 +1973,172 @@
                             },
                             "steps": {
                               "items": {
-                                "$ref": "#/$defs/any"
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "delta": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "add_var"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "delta",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "op": {
+                                        "const": "emit_signal"
+                                      },
+                                      "payload": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "signal": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "signal"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "expr": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "eval_set_var"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "expr",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "amount": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "op": {
+                                        "const": "grant_meseta"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "amount"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "flag": {
+                                        "type": "boolean"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "set_flag"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "flag",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "set_var"
+                                      },
+                                      "value": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "key",
+                                      "value"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "frames": {
+                                        "maximum": 4294967295,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "op": {
+                                        "const": "wait_frames"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "frames"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "op": {
+                                        "const": "wait_signal"
+                                      },
+                                      "signal": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "signal"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
                               },
                               "maxItems": 4294967295,
                               "type": "array"
@@ -1183,7 +2178,172 @@
                             },
                             "steps": {
                               "items": {
-                                "$ref": "#/$defs/any"
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "delta": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "add_var"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "delta",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "op": {
+                                        "const": "emit_signal"
+                                      },
+                                      "payload": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "signal": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "signal"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "expr": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "eval_set_var"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "expr",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "amount": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      },
+                                      "op": {
+                                        "const": "grant_meseta"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "amount"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "flag": {
+                                        "type": "boolean"
+                                      },
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "set_flag"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "flag",
+                                      "key"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "key": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "const": "set_var"
+                                      },
+                                      "value": {
+                                        "maximum": 2147483647,
+                                        "minimum": -2147483648,
+                                        "type": "integer"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "key",
+                                      "value"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "frames": {
+                                        "maximum": 4294967295,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "op": {
+                                        "const": "wait_frames"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "frames"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "op": {
+                                        "const": "wait_signal"
+                                      },
+                                      "signal": {
+                                        "maxLength": 4294967295,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "op",
+                                      "signal"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
                               },
                               "maxItems": 4294967295,
                               "type": "array"
@@ -1249,7 +2409,132 @@
                     },
                     "commands": {
                       "items": {
-                        "$ref": "#/$defs/any"
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "delta": {
+                                "maximum": 2147483647,
+                                "minimum": -2147483648,
+                                "type": "integer"
+                              },
+                              "key": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "add_var"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "delta",
+                              "key"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "op": {
+                                "const": "emit_signal"
+                              },
+                              "payload": {
+                                "maximum": 2147483647,
+                                "minimum": -2147483648,
+                                "type": "integer"
+                              },
+                              "signal": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "signal"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "amount": {
+                                "maximum": 2147483647,
+                                "minimum": -2147483648,
+                                "type": "integer"
+                              },
+                              "op": {
+                                "const": "grant_meseta"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "amount"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "flag": {
+                                "type": "boolean"
+                              },
+                              "key": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "set_flag"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "flag",
+                              "key"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "key": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "set_var"
+                              },
+                              "value": {
+                                "maximum": 2147483647,
+                                "minimum": -2147483648,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "key",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "op": {
+                                "const": "spawn_script"
+                              },
+                              "script": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "script"
+                            ],
+                            "type": "object"
+                          }
+                        ]
                       },
                       "maxItems": 4294967295,
                       "type": "array"
@@ -1439,7 +2724,172 @@
                     },
                     "steps": {
                       "items": {
-                        "$ref": "#/$defs/any"
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "delta": {
+                                "maximum": 2147483647,
+                                "minimum": -2147483648,
+                                "type": "integer"
+                              },
+                              "key": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "add_var"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "delta",
+                              "key"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "op": {
+                                "const": "emit_signal"
+                              },
+                              "payload": {
+                                "maximum": 2147483647,
+                                "minimum": -2147483648,
+                                "type": "integer"
+                              },
+                              "signal": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "signal"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "expr": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "key": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "eval_set_var"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "expr",
+                              "key"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "amount": {
+                                "maximum": 2147483647,
+                                "minimum": -2147483648,
+                                "type": "integer"
+                              },
+                              "op": {
+                                "const": "grant_meseta"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "amount"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "flag": {
+                                "type": "boolean"
+                              },
+                              "key": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "set_flag"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "flag",
+                              "key"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "key": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              },
+                              "op": {
+                                "const": "set_var"
+                              },
+                              "value": {
+                                "maximum": 2147483647,
+                                "minimum": -2147483648,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "key",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "frames": {
+                                "maximum": 4294967295,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "op": {
+                                "const": "wait_frames"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "frames"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "op": {
+                                "const": "wait_signal"
+                              },
+                              "signal": {
+                                "maxLength": 4294967295,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "op",
+                              "signal"
+                            ],
+                            "type": "object"
+                          }
+                        ]
                       },
                       "maxItems": 4294967295,
                       "type": "array"

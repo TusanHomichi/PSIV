@@ -1,6 +1,11 @@
 //! Capability-gated mod commands and bounded runtime diagnostics.
 
-use kit_runtime::CommandPolicy;
+use std::collections::BTreeMap;
+
+use kit_pack::PackId;
+use kit_runtime::{CommandEnvelope, CommandPolicy};
+use kit_state::{ModStateFile, ModuleState, StateLimits};
+use psiv_core::GameState;
 use psiv_data::mods::{CAP_SIM_SCRIPT, CAP_SIM_STATE, CAP_SIM_WORLD, DeclarativeCommand};
 
 /// Maximum number of runtime mod diagnostics retained per session reset.
@@ -46,7 +51,8 @@ pub enum PsivModCommand {
         /// Integer payload delivered to waiting coroutines.
         value: i64,
     },
-    /// Spawns a declared cooperative `kit-script` coroutine by id (`sim.script`).
+    /// Spawns a declared cooperative `kit-script` coroutine owned by the
+    /// emitting pack (`sim.script`).
     SpawnScript {
         /// Script id defined in `rules/*.json`.
         script: String,
@@ -71,9 +77,9 @@ impl PsivModCommand {
                 delta: i64::from(*delta),
             },
             DeclarativeCommand::GrantMeseta { amount } => Self::GrantMeseta { amount: *amount },
-            DeclarativeCommand::EmitSignal { signal, value } => Self::EmitSignal {
+            DeclarativeCommand::EmitSignal { signal, payload } => Self::EmitSignal {
                 signal: signal.clone(),
-                value: i64::from(*value),
+                value: i64::from(*payload),
             },
             DeclarativeCommand::SpawnScript { script } => Self::SpawnScript {
                 script: script.clone(),
@@ -107,4 +113,143 @@ pub(super) fn push_diagnostic(diagnostics: &mut Vec<String>, message: String) {
         diagnostics.remove(0);
     }
     diagnostics.push(message);
+}
+
+/// Applies queued state/world commands to `game`, validating every prospective
+/// state mutation against combined [`StateLimits::default`] before mutating
+/// live [`psiv_core::ModState`]. Returns any deferred script commands
+/// (`EmitSignal`, `SpawnScript`) in emission order for the runtime scheduler.
+pub(super) fn apply_state_and_world_commands(
+    queued: Vec<CommandEnvelope<PsivModCommand>>,
+    modules: &BTreeMap<PackId, ModuleState>,
+    game: &mut GameState,
+    diagnostics: &mut Vec<String>,
+) -> Vec<(PackId, PsivModCommand)> {
+    let has_state_writes = queued.iter().any(|env| {
+        matches!(
+            env.command,
+            PsivModCommand::SetFlag { .. }
+                | PsivModCommand::SetVar { .. }
+                | PsivModCommand::AddVar { .. }
+        )
+    });
+    let limits = StateLimits::default();
+    let mut staged_file = has_state_writes.then(|| ModStateFile {
+        schema_version: kit_state::MOD_STATE_SCHEMA_VERSION,
+        flags: game.mod_state().flags().clone(),
+        vars: game.mod_state().vars().clone(),
+        modules: modules.clone(),
+    });
+    let mut script_commands = Vec::new();
+
+    for env in queued {
+        match env.command {
+            PsivModCommand::SetFlag { key, value } => {
+                if let Some(file) = staged_file.as_mut() {
+                    let prev = file.flags.get(&key).copied();
+                    if value {
+                        file.flags.insert(key.clone(), true);
+                    } else {
+                        file.flags.remove(&key);
+                    }
+                    if let Err(err) = file.validate(&limits) {
+                        match prev {
+                            Some(v) => {
+                                file.flags.insert(key.clone(), v);
+                            }
+                            None => {
+                                file.flags.remove(&key);
+                            }
+                        }
+                        push_diagnostic(
+                            diagnostics,
+                            format!("pack `{}` SetFlag `{key}` refused: {err}", env.pack),
+                        );
+                        continue;
+                    }
+                }
+                if let Err(err) = game.mod_state_mut().set_flag(&key, value) {
+                    push_diagnostic(
+                        diagnostics,
+                        format!("pack `{}` SetFlag `{key}` failed: {err}", env.pack),
+                    );
+                }
+            }
+            PsivModCommand::SetVar { key, value } => {
+                if let Some(file) = staged_file.as_mut() {
+                    let prev = file.vars.get(&key).copied();
+                    if value == 0 {
+                        file.vars.remove(&key);
+                    } else {
+                        file.vars.insert(key.clone(), value);
+                    }
+                    if let Err(err) = file.validate(&limits) {
+                        match prev {
+                            Some(v) => {
+                                file.vars.insert(key.clone(), v);
+                            }
+                            None => {
+                                file.vars.remove(&key);
+                            }
+                        }
+                        push_diagnostic(
+                            diagnostics,
+                            format!("pack `{}` SetVar `{key}` refused: {err}", env.pack),
+                        );
+                        continue;
+                    }
+                }
+                if let Err(err) = game.mod_state_mut().set_var(&key, value) {
+                    push_diagnostic(
+                        diagnostics,
+                        format!("pack `{}` SetVar `{key}` failed: {err}", env.pack),
+                    );
+                }
+            }
+            PsivModCommand::AddVar { key, delta } => {
+                if let Some(file) = staged_file.as_mut() {
+                    let prev = file.vars.get(&key).copied();
+                    let next = prev.unwrap_or(0).saturating_add(delta);
+                    if next == 0 {
+                        file.vars.remove(&key);
+                    } else {
+                        file.vars.insert(key.clone(), next);
+                    }
+                    if let Err(err) = file.validate(&limits) {
+                        match prev {
+                            Some(v) => {
+                                file.vars.insert(key.clone(), v);
+                            }
+                            None => {
+                                file.vars.remove(&key);
+                            }
+                        }
+                        push_diagnostic(
+                            diagnostics,
+                            format!("pack `{}` AddVar `{key}` refused: {err}", env.pack),
+                        );
+                        continue;
+                    }
+                }
+                if let Err(err) = game.mod_state_mut().add_var(&key, delta) {
+                    push_diagnostic(
+                        diagnostics,
+                        format!("pack `{}` AddVar `{key}` failed: {err}", env.pack),
+                    );
+                }
+            }
+            PsivModCommand::GrantMeseta { amount } => {
+                let current = i64::from(game.money());
+                let next = current
+                    .saturating_add(i64::from(amount))
+                    .clamp(0, 9_999_999) as u32;
+                game.set_money(next);
+            }
+            cmd @ (PsivModCommand::EmitSignal { .. } | PsivModCommand::SpawnScript { .. }) => {
+                script_commands.push((env.pack, cmd));
+            }
+        }
+    }
+
+    script_commands
 }

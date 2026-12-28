@@ -56,7 +56,7 @@ pub use rules::{
     HOOK_FIELD_MAP_ENTER, HOOK_FIELD_TICK, HOST_CAPABILITIES, HookPhaseWire, PROVIDER_BATTLE_AI,
     PROVIDER_BATTLE_DAMAGE, PROVIDER_BATTLE_REWARDS, RULE_TABLE_DAMAGE_MODIFIERS,
     RULE_TABLE_REWARD_BONUS, RuleEntryWire, RulesDocument, hook_signature, host_capabilities_set,
-    provider_signature, psiv_formula_catalog, psiv_rule_table_signatures,
+    provider_signature, psiv_formula_catalog, psiv_rule_table_signatures, register_hook_signature,
     script_eval_var_signature,
 };
 pub use saves::{

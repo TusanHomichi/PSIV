@@ -152,65 +152,79 @@ impl Runtime {
     /// Ends a battle by absorbing the party records back into the roster and
     /// running both award passes — the full cartridge epilogue. The caller
     /// passes the per-member award (the split the battle computed).
+    #[cfg(test)]
     pub(crate) fn finish_battle_absorbing(&mut self, each: u16) -> Vec<BattleEvent> {
+        self.finish_battle_absorbing_inner(each).0
+    }
+
+    /// Shared epilogue returning `(timeline, victory_cancelled)`.
+    pub(crate) fn finish_battle_absorbing_inner(&mut self, each: u16) -> (Vec<BattleEvent>, bool) {
         let mut timeline = Vec::new();
+        let mut victory_cancelled = false;
         if let Some(battle) = self.battle.take() {
             self.battle_field_refresh_pending = true;
+            let is_victory = battle.outcome() == Some(psiv_core::battle::Outcome::Victory);
+            let total_exp = battle.pools().experience;
+            let base_meseta = battle.pools().meseta;
+            let effective_meseta = battle.effective_meseta();
+            let is_vehicle = battle.is_vehicle();
+            let living_count = u16::try_from(
+                battle
+                    .roster()
+                    .living(psiv_core::battle::Side::Party)
+                    .count(),
+            )
+            .unwrap_or(u16::MAX);
             // Battle_VictoryMessage ($30E6): the displayed pool must reach
             // Current_Money once, including vehicle battles. Escaping after
             // killing an enemy does not pay its accumulated pool.
-            if battle.outcome() == Some(psiv_core::battle::Outcome::Victory) {
+            if is_victory {
                 if self.mod_runtime.is_active() {
-                    let living_count = u16::try_from(
-                        battle
-                            .roster()
-                            .living(psiv_core::battle::Side::Party)
-                            .count(),
-                    )
-                    .unwrap_or(u16::MAX);
-                    self.mod_runtime.on_battle_victory(
-                        battle.pools().experience,
+                    victory_cancelled = self.mod_runtime.on_battle_victory_pre(
+                        total_exp,
                         living_count,
-                        battle.pools().meseta,
-                        battle.is_vehicle(),
+                        base_meseta,
+                        is_vehicle,
                         &mut self.game,
                     );
                 }
-                self.game.add_money(u32::from(battle.pools().meseta));
-                self.game.set_money(self.game.money().min(9_999_999));
-                // Battle_CheckItemDrop ($3158, ps4.asm:4831): runs after
-                // victory meseta and before Battle_ResultsMessage level-ups.
-                let mut rng2 = crate::select_battle_rolls(
-                    self.battle_rng_mode,
-                    &mut self.rng,
-                    self.frames,
-                    &mut self.fair_rng,
-                    &mut self.seeded_rng,
-                    false,
-                );
-                if let Some(item) = psiv_core::battle::roll_item_drop(
-                    battle.drop_item(),
-                    battle.drop_rate(),
-                    &mut rng2,
-                ) {
-                    let name = self
-                        .battles
-                        .as_ref()
-                        .and_then(|set| set.loot.get(&item))
-                        .map(|entry| entry.name.clone())
-                        .unwrap_or_else(|| format!("ITEM #{item}"));
-                    let collected = self.game.inventory_mut().add(item).is_ok();
-                    if !collected {
-                        self.queue_battle_drop_loot(item, name.clone());
+                if !victory_cancelled {
+                    self.game.add_money(u32::from(effective_meseta));
+                    self.game.set_money(self.game.money().min(9_999_999));
+                    // Battle_CheckItemDrop ($3158, ps4.asm:4831): runs after
+                    // victory meseta and before Battle_ResultsMessage level-ups.
+                    let mut rng2 = crate::select_battle_rolls(
+                        self.battle_rng_mode,
+                        &mut self.rng,
+                        self.frames,
+                        &mut self.fair_rng,
+                        &mut self.seeded_rng,
+                        false,
+                    );
+                    if let Some(item) = psiv_core::battle::roll_item_drop(
+                        battle.drop_item(),
+                        battle.drop_rate(),
+                        &mut rng2,
+                    ) {
+                        let name = self
+                            .battles
+                            .as_ref()
+                            .and_then(|set| set.loot.get(&item))
+                            .map(|entry| entry.name.clone())
+                            .unwrap_or_else(|| format!("ITEM #{item}"));
+                        let collected = self.game.inventory_mut().add(item).is_ok();
+                        if !collected {
+                            self.queue_battle_drop_loot(item, name.clone());
+                        }
+                        timeline.push(BattleEvent::ItemDropped {
+                            item,
+                            name,
+                            collected,
+                        });
                     }
-                    timeline.push(BattleEvent::ItemDropped {
-                        item,
-                        name,
-                        collected,
-                    });
                 }
             }
-            if battle.is_vehicle() {
+            if is_vehicle {
                 // `Vehicle_Index` 0 is on foot: no saved record is the
                 // machine's, so nothing is written back.
                 let slot = self
@@ -233,55 +247,67 @@ impl Runtime {
                 // battle's copies levels stale numbers.
                 let party = battle.into_party();
                 self.game.roster_mut().absorb(&party);
-                let (paid_party, paid_absent) = self.game.award_experience(each);
-                if let Some(set) = self.battles.as_ref() {
-                    for id in &paid_party {
-                        let Some(stats) = self.game.roster_mut().get_mut(*id) else {
-                            continue;
-                        };
-                        let techniques = stats.techniques;
-                        let skills = stats.skills;
-                        if let Ok(Some(event)) = psiv_core::battle::level_up(id.0, stats, &set.data)
-                        {
-                            timeline.push(event);
-                            for (before, &now) in techniques.iter().zip(&stats.techniques) {
-                                if *before != now
-                                    && now != 0
-                                    && let Some(ability) = set.data.technique(now)
-                                {
-                                    timeline.push(BattleEvent::LearnedAbility {
-                                        character: id.0,
-                                        name: ability.name.clone(),
-                                    });
+                if !victory_cancelled {
+                    let (paid_party, paid_absent) = self.game.award_experience(each);
+                    if let Some(set) = self.battles.as_ref() {
+                        for id in &paid_party {
+                            let Some(stats) = self.game.roster_mut().get_mut(*id) else {
+                                continue;
+                            };
+                            let techniques = stats.techniques;
+                            let skills = stats.skills;
+                            if let Ok(Some(event)) =
+                                psiv_core::battle::level_up(id.0, stats, &set.data)
+                            {
+                                timeline.push(event);
+                                for (before, &now) in techniques.iter().zip(&stats.techniques) {
+                                    if *before != now
+                                        && now != 0
+                                        && let Some(ability) = set.data.technique(now)
+                                    {
+                                        timeline.push(BattleEvent::LearnedAbility {
+                                            character: id.0,
+                                            name: ability.name.clone(),
+                                        });
+                                    }
                                 }
-                            }
-                            for (before, &now) in skills.iter().zip(&stats.skills) {
-                                if *before != now
-                                    && now != 0
-                                    && let Some(ability) = set.data.skill(now)
-                                {
-                                    timeline.push(BattleEvent::LearnedAbility {
-                                        character: id.0,
-                                        name: ability.name.clone(),
-                                    });
+                                for (before, &now) in skills.iter().zip(&stats.skills) {
+                                    if *before != now
+                                        && now != 0
+                                        && let Some(ability) = set.data.skill(now)
+                                    {
+                                        timeline.push(BattleEvent::LearnedAbility {
+                                            character: id.0,
+                                            name: ability.name.clone(),
+                                        });
+                                    }
                                 }
                             }
                         }
-                    }
-                    // The benched roster levels silently and replenishes its
-                    // skill uses, unlike the visible party's results sequence.
-                    for id in &paid_absent {
-                        if let Some(stats) = self.game.roster_mut().get_mut(*id) {
-                            let _ = psiv_core::battle::level_up_absent(id.0, stats, &set.data);
+                        // The benched roster levels silently and replenishes its
+                        // skill uses, unlike the visible party's results sequence.
+                        for id in &paid_absent {
+                            if let Some(stats) = self.game.roster_mut().get_mut(*id) {
+                                let _ = psiv_core::battle::level_up_absent(id.0, stats, &set.data);
+                            }
                         }
                     }
                 }
+            }
+            if is_victory && !victory_cancelled && self.mod_runtime.is_active() {
+                self.mod_runtime.on_battle_victory_post(
+                    total_exp,
+                    living_count,
+                    effective_meseta,
+                    is_vehicle,
+                    &mut self.game,
+                );
             }
         }
         if let Some(set) = self.battles.as_mut() {
             set.clock.reset();
         }
-        timeline
+        (timeline, victory_cancelled)
     }
 
     /// Whether a battle currently owns the frame.
@@ -325,8 +351,32 @@ impl Runtime {
         formation: u16,
         party: Vec<psiv_core::battle::PartyMember>,
     ) -> Result<Vec<BattleEvent>, BridgeError> {
-        let prepared =
-            self.take_battle_load(crate::session::BattleStart::Encounter(formation), party)?;
+        let start = crate::session::BattleStart::Encounter(formation);
+        if self.mod_runtime.is_active() {
+            let set = self
+                .battles
+                .as_ref()
+                .ok_or_else(|| BridgeError::Rejected("battles not enabled".into()))?;
+            let record = set
+                .formation_for(start)
+                .ok_or_else(|| BridgeError::Rejected(format!("unknown battle {start:?}")))?;
+            if party.is_empty() {
+                return Err(BridgeError::Rejected(
+                    "battle requested with an empty party".into(),
+                ));
+            }
+            if self.mod_runtime.on_battle_start_pre(
+                formation,
+                record.enemies.len(),
+                party.len(),
+                false,
+                &mut self.game,
+            ) {
+                self.prepared_battle = None;
+                return Ok(Vec::new());
+            }
+        }
+        let prepared = self.take_battle_load(start, party)?;
         let mut rng2 = crate::select_battle_rolls(
             self.battle_rng_mode,
             &mut self.rng,
@@ -338,10 +388,12 @@ impl Runtime {
         let (battle, events) = prepared.roll(&mut rng2);
         // `GameMode_LoadBattle`'s `VDP_EnableDisplay` (`ps4.asm:10062`).
         self.effects.cram.enable_display();
+        let enemy_count = battle.roster().side(psiv_core::battle::Side::Enemy).count();
+        let party_count = battle.roster().side(psiv_core::battle::Side::Party).count();
+        self.battle = Some(battle);
+        self.scene_battle = None;
         if self.mod_runtime.is_active() {
-            let enemy_count = battle.roster().side(psiv_core::battle::Side::Enemy).count();
-            let party_count = battle.roster().side(psiv_core::battle::Side::Party).count();
-            self.mod_runtime.on_battle_start(
+            self.mod_runtime.on_battle_start_post(
                 formation,
                 enemy_count,
                 party_count,
@@ -349,8 +401,6 @@ impl Runtime {
                 &mut self.game,
             );
         }
-        self.battle = Some(battle);
-        self.scene_battle = None;
         Ok(events)
     }
 

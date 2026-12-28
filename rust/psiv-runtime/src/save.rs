@@ -108,6 +108,7 @@ pub(super) struct RuntimePlacement {
     step_frames: StepFrames,
     world_index: u16,
     map_index_2: u16,
+    spawn_index: u16,
 }
 
 impl RuntimePlacement {
@@ -126,19 +127,43 @@ impl RuntimePlacement {
             step_frames,
             world_index,
             map_index_2,
+            spawn_index: 0,
         }
+    }
+
+    pub(super) const fn with_spawn_index(mut self, spawn_index: u16) -> RuntimePlacement {
+        self.spawn_index = spawn_index;
+        self
     }
 }
 
-pub(super) fn construct_runtime(
+pub(super) fn construct_runtime_with_mods(
     data: Arc<GameData>,
     placement: RuntimePlacement,
     mut game: GameState,
     followers: usize,
+    mod_rules: Option<&psiv_data::mods::CompiledRules>,
+    initial_modules: std::collections::BTreeMap<kit_pack::PackId, kit_state::ModuleState>,
 ) -> Result<Runtime, BridgeError> {
     let record = data
         .map(psiv_data::MapId(placement.map_id))
         .ok_or(BridgeError::NotPacked(placement.map_id))?;
+    let mut mod_runtime = match mod_rules {
+        Some(rules) if !rules.is_empty() => {
+            crate::mod_runtime::PsivModRuntime::from_compiled_rules(rules)
+                .map_err(BridgeError::Rejected)?
+        }
+        _ => crate::mod_runtime::PsivModRuntime::empty(),
+    };
+    mod_runtime.set_modules(initial_modules);
+    // Reset transient runtime state (running `Register` hooks and spawning
+    // authorized `autostart` scripts) BEFORE evaluating map effects or
+    // initializing field objects so `Register` hooks see incoming persistent
+    // save state and their commands take effect before map load.
+    if mod_runtime.is_active() {
+        mod_runtime.reset_transient_state();
+        mod_runtime.flush_commands(&mut game);
+    }
     let saved_sound_index = crate::map_change::adjusted_map_music(
         psiv_core::MapId(placement.map_id),
         record.music.id,
@@ -226,10 +251,17 @@ pub(super) fn construct_runtime(
         scene_overrides: Default::default(),
         fired_custom_triggers: Default::default(),
         suppress_retail_triggers: false,
-        mod_runtime: crate::mod_runtime::PsivModRuntime::empty(),
+        mod_runtime,
     };
     runtime.sync_vehicle_selector()?;
     runtime.apply_travel_entry();
+    if runtime.mod_runtime.is_active() {
+        runtime.mod_runtime.on_map_enter(
+            placement.map_id,
+            placement.spawn_index,
+            &mut runtime.game,
+        );
+    }
     Ok(runtime)
 }
 
@@ -458,14 +490,16 @@ impl SaveStore {
         })
     }
 
-    /// Loads one visible slot: the title's CONTINUE.
-    pub(crate) fn load(
+    /// Loads one visible slot, installing compiled mod rules and incoming
+    /// persistent mod state BEFORE map initialization.
+    pub(crate) fn load_with_rules(
         &self,
         data: Arc<GameData>,
         slot: usize,
         step_frames: StepFrames,
+        mod_rules: Option<&psiv_data::mods::CompiledRules>,
     ) -> Result<Runtime, RuntimeSaveError> {
-        Runtime::load_slot(data, &self.directory, slot, step_frames)
+        Runtime::load_slot_with_rules(data, &self.directory, slot, step_frames, mod_rules)
     }
 
     /// Writes one visible slot: the camp's SAVE.
@@ -627,16 +661,45 @@ impl Runtime {
         slot: usize,
         step_frames: StepFrames,
     ) -> Result<Runtime, RuntimeSaveError> {
+        Self::load_slot_with_rules(data, directory, slot, step_frames, None)
+    }
+
+    /// Loads a slot atomically through `kit-state`'s paired read view after
+    /// journal recovery, installing incoming `ModStateFile` and compiled mod
+    /// rules BEFORE map initialization.
+    pub(crate) fn load_slot_with_rules(
+        data: impl Into<Arc<GameData>>,
+        directory: &Path,
+        slot: usize,
+        step_frames: StepFrames,
+        mod_rules: Option<&psiv_data::mods::CompiledRules>,
+    ) -> Result<Runtime, RuntimeSaveError> {
         let path = Self::slot_path(directory, slot)?;
         crate::save_txn::recover_slot_transaction(directory, slot)?;
-        let mut runtime = slot_runtime(&data.into(), &std::fs::read(path)?, slot, step_frames)?;
-        if let Some(sidecar) = psiv_data::mods::read_slot_mod_state(directory, slot)? {
-            let mod_state = psiv_core::ModState::from_parts(sidecar.flags, sidecar.vars)
-                .map_err(|err| psiv_data::mods::ModStateFileError::InvalidKey(err.to_string()))?;
-            *runtime.game.mod_state_mut() = mod_state;
-            runtime.mod_runtime.set_modules(sidecar.modules);
-        }
-        Ok(runtime)
+        let Some(view) = crate::save_txn::read_slot_view_readonly(directory, slot)? else {
+            return Err(RuntimeSaveError::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("save slot {} not found at {}", slot + 1, path.display()),
+            )));
+        };
+        let (mod_state, modules) = match view.sidecar {
+            Some(sidecar) => {
+                let state = psiv_core::ModState::from_parts(sidecar.flags, sidecar.vars).map_err(
+                    |err| psiv_data::mods::ModStateFileError::InvalidKey(err.to_string()),
+                )?;
+                (Some(state), sidecar.modules)
+            }
+            None => (None, std::collections::BTreeMap::new()),
+        };
+        slot_runtime_with_mods(
+            &data.into(),
+            &view.sram_bytes,
+            slot,
+            step_frames,
+            mod_state,
+            modules,
+            mod_rules,
+        )
     }
 
     /// Performs the retail title's destructive erase for one visible slot.
@@ -698,6 +761,7 @@ impl Runtime {
     /// Installs compiled mod rules onto this runtime, preserving loaded
     /// per-module save state, resetting transient runtime state BEFORE map
     /// entry hooks run, and firing `field.map_enter` for the initial map.
+    #[cfg(test)]
     pub(crate) fn install_mod_rules(
         &mut self,
         rules: &psiv_data::mods::CompiledRules,
@@ -728,14 +792,26 @@ impl Runtime {
         self.mod_runtime = mod_rt;
     }
 
+    /// Validates and updates one mod's structured persistent state against
+    /// combined live `(flags, vars, modules)` [`kit_state::StateLimits::default`].
+    #[cfg(test)]
+    pub(crate) fn set_mod_module_state(
+        &mut self,
+        pack: kit_pack::PackId,
+        schema_version: u32,
+        state: serde_json::Value,
+    ) -> Result<(), kit_state::StateError> {
+        self.mod_runtime.set_module_state_with_live_state(
+            self.game.mod_state(),
+            pack,
+            schema_version,
+            state,
+        )
+    }
+
     /// Mutable access to mod-namespaced state (crate-private to preserve the S6 boundary).
     pub(crate) fn mod_state_mut(&mut self) -> &mut psiv_core::ModState {
         self.game.mod_state_mut()
-    }
-
-    /// Mutable access to the mod runtime (crate-private to preserve the S6 boundary).
-    pub(crate) fn mod_runtime_mut(&mut self) -> &mut crate::mod_runtime::PsivModRuntime {
-        &mut self.mod_runtime
     }
 
     /// Sets campaign-mode retail trigger suppression (`mod.json`
@@ -756,10 +832,33 @@ impl Runtime {
         save: RetailSave,
         step_frames: StepFrames,
     ) -> Result<Runtime, RuntimeSaveError> {
+        Self::from_save_with_mods(
+            data,
+            save,
+            step_frames,
+            None,
+            std::collections::BTreeMap::new(),
+            None,
+        )
+    }
+
+    /// Constructs a runtime from an already decoded retail save, installing
+    /// incoming mod state and compiled mod rules BEFORE map initialization.
+    pub(crate) fn from_save_with_mods(
+        data: impl Into<Arc<GameData>>,
+        save: RetailSave,
+        step_frames: StepFrames,
+        mod_state: Option<psiv_core::ModState>,
+        modules: std::collections::BTreeMap<kit_pack::PackId, kit_state::ModuleState>,
+        mod_rules: Option<&psiv_data::mods::CompiledRules>,
+    ) -> Result<Runtime, RuntimeSaveError> {
         let cell = saved_cell(save.location)?;
-        let game = GameState::from_snapshot(&save.snapshot);
+        let mut game = GameState::from_snapshot(&save.snapshot);
+        if let Some(state) = mod_state {
+            *game.mod_state_mut() = state;
+        }
         let followers = game.party_len().saturating_sub(1);
-        construct_runtime(
+        construct_runtime_with_mods(
             data.into(),
             RuntimePlacement::new(
                 save.location.map_index,
@@ -774,25 +873,33 @@ impl Runtime {
             ),
             game,
             followers,
+            mod_rules,
+            modules,
         )
         .map_err(RuntimeSaveError::Runtime)
     }
 }
 
-/// Builds the runtime a slot's own bytes describe.
-///
-/// One path for both readers of a slot file — the title's CONTINUE, which has a
-/// directory, and `Session::start(...).from_slot_bytes`, which has the bytes —
-/// so a slot a run resumes from and a slot a player continues from are the same
-/// game.
-pub(super) fn slot_runtime(
+/// Builds the runtime a slot's own bytes describe, installing incoming mod
+/// state and compiled mod rules BEFORE map initialization.
+pub(super) fn slot_runtime_with_mods(
     data: &Arc<GameData>,
     bytes: &[u8],
     slot: usize,
     step_frames: StepFrames,
+    mod_state: Option<psiv_core::ModState>,
+    modules: std::collections::BTreeMap<kit_pack::PackId, kit_state::ModuleState>,
+    mod_rules: Option<&psiv_data::mods::CompiledRules>,
 ) -> Result<Runtime, RuntimeSaveError> {
     let encoded = RetailSlot::from_bytes(bytes, slot)?;
-    let mut runtime = Runtime::from_save(Arc::clone(data), encoded.decode()?, step_frames)?;
+    let mut runtime = Runtime::from_save_with_mods(
+        Arc::clone(data),
+        encoded.decode()?,
+        step_frames,
+        mod_state,
+        modules,
+        mod_rules,
+    )?;
     runtime.game_cleared = encoded.game_cleared();
     runtime.saved_party_slots = encoded.saved_party_slots();
     // Positive map bytes and explicit place-entry selectors already

@@ -223,6 +223,9 @@ pub struct Battle {
     /// `EnemyInit_Lashiec` clears the one byte (`ps4.asm:18114`), and no other
     /// record names the arm that reads it.
     ai_flags: super::enemy_ai::AiFlags,
+    /// Optional victory meseta override from mod formulas/providers, keeping
+    /// `self.pools.meseta` as the untouched retail base meseta.
+    reward_meseta_override: Option<u16>,
 }
 
 impl Battle {
@@ -328,6 +331,7 @@ impl Battle {
                 enemy_phase: 0,
                 scripted_latch: scripted,
                 ai_flags: super::enemy_ai::AiFlags::default(),
+                reward_meseta_override: None,
             },
         })
     }
@@ -438,10 +442,20 @@ impl Battle {
         self.pending_priority
     }
 
-    /// The pools the dead have contributed so far.
+    /// The pools the dead have contributed so far (unmodified base rewards).
     #[must_use]
     pub const fn pools(&self) -> Pools {
         self.pools
+    }
+
+    /// Final victory meseta payout (overridden value when a mod modified
+    /// rewards, otherwise [`Self::pools`]'s `meseta`).
+    #[must_use]
+    pub const fn effective_meseta(&self) -> u16 {
+        match self.reward_meseta_override {
+            Some(meseta) => meseta,
+            None => self.pools.meseta,
+        }
     }
 
     /// Whether this battle uses the saved vehicle fighter surface.
@@ -632,8 +646,11 @@ impl Battle {
                 if let Some(h) = hooks {
                     let living = u16::try_from(split.recipients.len()).unwrap_or(u16::MAX);
                     split.each = h.victory_exp(split.total, living, self.vehicle, split.each);
-                    split.meseta = h.victory_meseta(split.meseta, living, self.vehicle);
-                    self.pools.meseta = split.meseta;
+                    let meseta = h.victory_meseta(split.meseta, split.total, living, self.vehicle);
+                    if meseta != split.meseta {
+                        split.meseta = meseta;
+                        self.reward_meseta_override = Some(meseta);
+                    }
                 }
                 events.push(BattleEvent::Rewarded {
                     experience_total: split.total,

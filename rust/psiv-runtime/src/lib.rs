@@ -290,7 +290,7 @@ pub struct Runtime {
     /// Retail's transient `Saved_Char_ID_Mem_1/_5` bridge. It is outside
     /// `GameState` and the SRAM payload: scenes use it between dispatches.
     /// `slot_bytes` carries it in the native header while it is pending and
-    /// `slot_runtime` reads it back, so a CONTINUE between the scenes restores
+    /// `slot_runtime_with_mods` reads it back, so a CONTINUE between the scenes restores
     /// the parked party.
     saved_party_slots: Option<[Option<CharId>; PARTY_SLOTS]>,
     /// An `Event_MoveCamera` pan in flight: target camera position in pixels
@@ -438,6 +438,20 @@ impl Runtime {
         facing: Direction,
         step_frames: StepFrames,
     ) -> Result<Runtime, BridgeError> {
+        Self::new_with_rules(data, map_id, spawn, facing, step_frames, 0, None)
+    }
+
+    /// Starts on `map_id` at `spawn`, facing `facing`, installing compiled mod
+    /// rules and resetting transient runtime state BEFORE map initialization.
+    pub(crate) fn new_with_rules(
+        data: impl Into<std::sync::Arc<GameData>>,
+        map_id: u16,
+        spawn: Cell,
+        facing: Direction,
+        step_frames: StepFrames,
+        spawn_index: u16,
+        mod_rules: Option<&psiv_data::mods::CompiledRules>,
+    ) -> Result<Runtime, BridgeError> {
         let data = data.into();
         // Seed persistent state FIRST: map effects are evaluated against the
         // flag state at load, exactly the cartridge's MapDataManager order.
@@ -474,12 +488,16 @@ impl Runtime {
 
         // MapDataManager's walk is stateful: flag_clear writes land mid-walk
         // so later gates see them. Construction is shared with loaded saves;
-        // the loaded snapshot must reach this point before map effects run.
-        save::construct_runtime(
+        // the loaded snapshot and mod rules must reach this point before map
+        // effects run.
+        save::construct_runtime_with_mods(
             data,
-            save::RuntimePlacement::new(map_id, spawn, facing, step_frames, 0, 0),
+            save::RuntimePlacement::new(map_id, spawn, facing, step_frames, 0, 0)
+                .with_spawn_index(spawn_index),
             game,
             0,
+            mod_rules,
+            std::collections::BTreeMap::new(),
         )
     }
 }

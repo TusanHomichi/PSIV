@@ -443,8 +443,8 @@ pub(super) fn resolve_aimed_attack_with_hooks<H: BattleFormulaHooks + ?Sized>(
             .get(actor)
             .is_some_and(super::vehicle_attack::is_vehicle_fighter)
     {
-        return Ok(super::vehicle_attack::resolve_vehicle_attack(
-            roster, actor, intended, rolls, events,
+        return Ok(super::vehicle_attack::resolve_vehicle_attack_with_hooks(
+            roster, actor, intended, rolls, events, hooks,
         ));
     }
     let reach = match actor.side() {
