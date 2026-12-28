@@ -150,21 +150,24 @@ impl Runtime {
         let Some(trigger) = matched else {
             return;
         };
+        if let Some(key) = trigger.set_mod_flag.as_deref() {
+            let mut probe = self.game.mod_state().clone();
+            if probe.set_flag(key, true).is_err()
+                || crate::mod_runtime::validate_combined_mod_state(
+                    &probe,
+                    self.mod_runtime.modules(),
+                )
+                .is_err()
+            {
+                return;
+            }
+        }
         if self.install_scene(EventIndex(trigger.event_index)) {
             if let Some(flag) = trigger.set_flag {
                 let _ = self.game.set(Flag::event(flag));
             }
             if let Some(key) = trigger.set_mod_flag {
-                let mut probe = self.game.mod_state().clone();
-                if probe.set_flag(&key, true).is_ok()
-                    && crate::mod_runtime::validate_combined_mod_state(
-                        &probe,
-                        self.mod_runtime.modules(),
-                    )
-                    .is_ok()
-                {
-                    let _ = self.game.set_mod_flag(key, true);
-                }
+                let _ = self.game.set_mod_flag(key, true);
             }
             if trigger.once {
                 self.fired_custom_triggers.insert((map_id, trigger.id));

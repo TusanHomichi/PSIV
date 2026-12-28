@@ -813,4 +813,5 @@ fn runtime_battle_round_applies_mod_rules_and_flushes_battle_hooks() {
 }
 
 mod battle_hooks;
+mod round3_regressions;
 mod scripts_and_saves;

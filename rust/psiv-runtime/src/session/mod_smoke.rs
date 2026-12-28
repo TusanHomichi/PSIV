@@ -422,11 +422,32 @@ pub fn run_mod_smoke_test(
             continued.runtime().state().cell()
         ));
     }
-    let has_init_hooks = overlay.compiled_rules().hooks.iter().any(|h| {
-        h.phase == psiv_data::mods::HookPhaseWire::Register
-            || h.hook == psiv_data::mods::HOOK_FIELD_MAP_ENTER
+    let has_state_mutating_init_hooks = overlay.compiled_rules().hooks.iter().any(|h| {
+        let is_init = h.phase == psiv_data::mods::HookPhaseWire::Register
+            || h.hook == psiv_data::mods::HOOK_FIELD_MAP_ENTER;
+        if !is_init || h.phase == psiv_data::mods::HookPhaseWire::Observe {
+            return false;
+        }
+        let has_state_cap = overlay
+            .compiled_rules()
+            .layer_capabilities
+            .get(h.layer)
+            .is_some_and(|caps| caps.contains(psiv_data::mods::CAP_SIM_STATE));
+        let has_script_cap = overlay
+            .compiled_rules()
+            .layer_capabilities
+            .get(h.layer)
+            .is_some_and(|caps| caps.contains(psiv_data::mods::CAP_SIM_SCRIPT));
+        h.commands.iter().any(|cmd| match cmd {
+            psiv_data::mods::DeclarativeCommand::SetFlag { .. }
+            | psiv_data::mods::DeclarativeCommand::SetVar { .. }
+            | psiv_data::mods::DeclarativeCommand::AddVar { .. } => has_state_cap,
+            psiv_data::mods::DeclarativeCommand::SpawnScript { .. }
+            | psiv_data::mods::DeclarativeCommand::EmitSignal { .. } => has_script_cap,
+            psiv_data::mods::DeclarativeCommand::GrantMeseta { .. } => false,
+        })
     });
-    if !has_init_hooks && continued.runtime().mod_state() != &expected_mod_state {
+    if !has_state_mutating_init_hooks && continued.runtime().mod_state() != &expected_mod_state {
         return Err(format!(
             "CONTINUE mod_state mismatch: expected {:?}, got {:?}",
             expected_mod_state,

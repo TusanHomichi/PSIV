@@ -170,7 +170,7 @@ pub(crate) struct BattleMode {
     finish: Option<BattleFinish>,
     reward_each: u16,
     reward_meseta: u16,
-    victory_rewarded: bool,
+    victory_cancelled: bool,
     defeated_name: Option<String>,
     message: String,
     message_kind: MessageKind,
@@ -249,7 +249,7 @@ impl BattleMode {
             finish: None,
             reward_each: 0,
             reward_meseta: 0,
-            victory_rewarded: false,
+            victory_cancelled: false,
             defeated_name: None,
             message: String::new(),
             message_kind: MessageKind::None,
@@ -518,6 +518,9 @@ impl BattleMode {
         self.acted = Some(Vec::new());
         match runtime.battle_round_timeline(orders) {
             Ok(timeline) => {
+                self.victory_cancelled = runtime
+                    .battle()
+                    .is_some_and(|battle| battle.victory_hooks().cancelled);
                 for event in &timeline.events {
                     event.apply_character_roster(runtime.game.roster_mut());
                 }
@@ -791,7 +794,6 @@ impl BattleMode {
         {
             self.reward_meseta = *meseta;
             self.reward_each = *experience_each;
-            self.victory_rewarded = true;
         }
         self.message = narrate.line;
         if narrate.beat == BattleBeat::End(Outcome::Defeat) {
@@ -807,10 +809,10 @@ impl BattleMode {
             BattleBeat::End(Outcome::Escaped) | BattleBeat::Defense(_) => MessageKind::Transient,
             BattleBeat::End(Outcome::Victory) if matches!(&event, BattleEvent::Ended { .. }) => {
                 self.message.clear();
-                if self.victory_rewarded {
-                    MessageKind::VictoryRewards
-                } else {
+                if self.victory_cancelled {
                     MessageKind::None
+                } else {
+                    MessageKind::VictoryRewards
                 }
             }
             BattleBeat::End(_) | BattleBeat::ItemDrop | BattleBeat::LevelUp => MessageKind::Wide,
@@ -853,7 +855,11 @@ impl BattleMode {
             self.command_open = false;
             return;
         }
-        let remaining = if narrate.beat == BattleBeat::End(Outcome::Defeat) {
+        let cancelled_victory =
+            narrate.beat == BattleBeat::End(Outcome::Victory) && self.victory_cancelled;
+        let remaining = if cancelled_victory {
+            1
+        } else if narrate.beat == BattleBeat::End(Outcome::Defeat) {
             DEFEAT_DWELL_FRAMES
         } else if matches!(&event, BattleEvent::Died { fighter } if fighter.side() == Side::Party)
             && self.party_defeated()
@@ -870,7 +876,7 @@ impl BattleMode {
             beat: narrate.beat,
             remaining,
             total: remaining,
-            waits_for_confirm: narration::waits_for_confirm(narrate.beat),
+            waits_for_confirm: !cancelled_victory && narration::waits_for_confirm(narrate.beat),
         });
         self.command_open = false;
     }
@@ -886,11 +892,11 @@ impl BattleMode {
             return;
         };
         self.finish = None;
-        if outcome == Outcome::Victory && self.victory_rewarded {
+        if outcome == Outcome::Victory && !self.victory_cancelled {
             self.sounds.push(SFX_VICTORY);
         }
         let reward = match outcome {
-            Outcome::Victory if self.victory_rewarded => reward_each,
+            Outcome::Victory if !self.victory_cancelled => reward_each,
             _ => 0,
         };
         let levels = runtime.finish_battle_for_outcome(outcome, reward);

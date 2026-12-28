@@ -109,6 +109,9 @@ impl LegacyV1Txn {
         } else {
             return Err(bad("invalid sidecar directive"));
         };
+        if matches!(sram_op, LegacySramOp::Remove) && !remove_sidecar {
+            return Err(bad("sram=remove requires sidecar=remove"));
+        }
         Ok(Some(Self {
             sram_op,
             sidecar_tmp,
@@ -283,7 +286,20 @@ fn recover_legacy_v1(
         .transpose()?;
 
     let sram_tmp_exists = match &sram_tmp {
-        Some(tmp) => tmp.try_exists()?,
+        Some(tmp) => {
+            let exists = tmp.try_exists()?;
+            if exists {
+                let bytes = fs::read(tmp)?;
+                psiv_core::RetailSlot::validate_staged_image(&bytes, slot)
+                    .map_err(RuntimeSaveError::Format)?;
+            } else if !sram_path(directory, slot).try_exists()? {
+                return Err(RuntimeSaveError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "inconsistent legacy v1 journal: staged and live SRAM are both missing",
+                )));
+            }
+            exists
+        }
         None => false,
     };
     let sidecar_tmp_exists = match &sidecar_tmp {
@@ -296,6 +312,11 @@ fn recover_legacy_v1(
                 kit_file
                     .validate(&StateLimits::default())
                     .map_err(map_state_error)?;
+            } else if !slot_mod_state_path(directory, slot).try_exists()? {
+                return Err(RuntimeSaveError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "inconsistent legacy v1 journal: staged and live sidecar are both missing",
+                )));
             }
             exists
         }
@@ -342,10 +363,20 @@ fn read_legacy_v1_readonly(
 
     let sram_bytes = match sram_tmp {
         None => return Ok(None),
-        Some(tmp) if tmp.try_exists()? => fs::read(&tmp)?,
+        Some(tmp) if tmp.try_exists()? => {
+            let bytes = fs::read(&tmp)?;
+            psiv_core::RetailSlot::validate_staged_image(&bytes, slot)
+                .map_err(RuntimeSaveError::Format)?;
+            bytes
+        }
         Some(_) => match fs::read(sram_path(directory, slot)) {
             Ok(b) => b,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Err(RuntimeSaveError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "inconsistent legacy v1 journal: staged and live SRAM are both missing",
+                )));
+            }
             Err(err) => return Err(RuntimeSaveError::Io(err)),
         },
     };
@@ -354,7 +385,14 @@ fn read_legacy_v1_readonly(
             let text = fs::read_to_string(&sidecar_tmp)?;
             Some(parse_mod_state_str(&text)?)
         } else {
-            read_slot_mod_state(directory, slot)?
+            let existing = read_slot_mod_state(directory, slot)?;
+            if existing.is_none() {
+                return Err(RuntimeSaveError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "inconsistent legacy v1 journal: staged and live sidecar are both missing",
+                )));
+            }
+            existing
         }
     } else if txn.remove_sidecar {
         None
@@ -555,17 +593,18 @@ mod tests {
             "empty-state recovery removes stale sidecar"
         );
 
-        // 3. Rollback v1 journal (sidecar=keep) restores old SRAM and preserves sidecar.
+        // 3. Rollback v1 journal (sidecar=keep) restores old valid SRAM and preserves sidecar.
+        let valid_restored = valid_test_sram(0, 777);
         write_slot_mod_state_atomic(&dir, 0, &old_sidecar).unwrap();
         let rb_tmp = dir.join(".slot_1.sram.tmp.99.7");
-        fs::write(&rb_tmp, b"restored-sram").unwrap();
+        fs::write(&rb_tmp, &valid_restored).unwrap();
         fs::write(
             txn_path(&dir, 0),
             "v1\nsram=put:.slot_1.sram.tmp.99.7\nsidecar=keep\n",
         )
         .unwrap();
         recover_slot_transaction(&dir, 0).unwrap();
-        assert_eq!(fs::read(&live_sram).unwrap(), b"restored-sram");
+        assert_eq!(fs::read(&live_sram).unwrap(), valid_restored);
         assert_eq!(read_slot_mod_state(&dir, 0).unwrap(), Some(old_sidecar));
 
         // 4. Spoofed sibling filename targeting slot 2 is rejected BEFORE any mutation.
@@ -620,16 +659,37 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    fn valid_test_sram(slot: usize, money: u32) -> Vec<u8> {
+        let mut game = psiv_core::GameState::new();
+        game.set_money(money);
+        let save = psiv_core::RetailSave {
+            snapshot: game.snapshot(),
+            location: psiv_core::RetailLocation {
+                world_index: 0,
+                map_index_2: 0x0010,
+                map_index: 0x0010,
+                char_x: 0x0080,
+                char_y: 0x0080,
+            },
+        };
+        psiv_core::RetailSlot::encode(&save, slot)
+            .unwrap()
+            .as_bytes()
+            .to_vec()
+    }
+
     #[test]
     fn legacy_v1_corrupt_staged_sidecar_leaves_live_sram_untouched() {
         let dir = psiv_testkit::scratch_dir("save-txn-legacy-v1-corrupt-sidecar");
         fs::create_dir_all(&dir).unwrap();
         let live_sram = sram_path(&dir, 0);
-        fs::write(&live_sram, b"LIVE-GOOD-SRAM").unwrap();
+        let live_bytes = valid_test_sram(0, 100);
+        let staged_bytes = valid_test_sram(0, 200);
+        fs::write(&live_sram, &live_bytes).unwrap();
 
         let sram_tmp = dir.join(".slot_1.sram.tmp.42.1");
         let sidecar_tmp = dir.join(".slot_1.mod_state.tmp.42.1");
-        fs::write(&sram_tmp, b"NEW-UNVALIDATED-SRAM").unwrap();
+        fs::write(&sram_tmp, &staged_bytes).unwrap();
         fs::write(&sidecar_tmp, b"{ not valid json").unwrap();
         fs::write(
             txn_path(&dir, 0),
@@ -640,10 +700,75 @@ mod tests {
         assert!(recover_slot_transaction(&dir, 0).is_err());
         assert_eq!(
             fs::read(&live_sram).unwrap(),
-            b"LIVE-GOOD-SRAM",
+            live_bytes,
             "corrupt staged sidecar must fail before mutating live SRAM"
         );
         assert!(sram_tmp.is_file(), "staged sram must remain unrenamed");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_v1_truncated_staged_sram_and_impossible_journals_leave_live_sram_untouched() {
+        let dir = psiv_testkit::scratch_dir("save-txn-legacy-v1-bad-sram");
+        fs::create_dir_all(&dir).unwrap();
+        let live_sram = sram_path(&dir, 0);
+        let live_bytes = valid_test_sram(0, 500);
+        fs::write(&live_sram, &live_bytes).unwrap();
+
+        let valid_sidecar = ModSaveStateFile::new(
+            BTreeMap::from([("story:ok".to_owned(), true)]),
+            BTreeMap::new(),
+        )
+        .unwrap();
+        let sidecar_tmp = stage_slot_mod_state(&dir, 0, &valid_sidecar).unwrap();
+        let sidecar_tmp_name = sidecar_tmp.file_name().unwrap().to_str().unwrap();
+
+        // 1. Truncated staged SRAM + valid staged sidecar must fail BEFORE mutating live SRAM.
+        let sram_tmp = dir.join(".slot_1.sram.tmp.42.2");
+        fs::write(&sram_tmp, b"truncated-sram").unwrap();
+        fs::write(
+            txn_path(&dir, 0),
+            format!("v1\nsram=put:.slot_1.sram.tmp.42.2\nsidecar=put:{sidecar_tmp_name}\n"),
+        )
+        .unwrap();
+        assert!(recover_slot_transaction(&dir, 0).is_err());
+        assert_eq!(
+            fs::read(&live_sram).unwrap(),
+            live_bytes,
+            "truncated staged SRAM must not overwrite live SRAM"
+        );
+        assert!(
+            !slot_mod_state_path(&dir, 0).exists(),
+            "sidecar must not be promoted when staged SRAM is invalid"
+        );
+
+        // 2. Legitimately erased staged SRAM (valid header + zeroed payload) is accepted.
+        let erased = psiv_core::RetailSlot::erase_physical_payload(&live_bytes, 0).unwrap();
+        fs::write(&sram_tmp, erased.as_bytes()).unwrap();
+        fs::write(
+            txn_path(&dir, 0),
+            "v1\nsram=put:.slot_1.sram.tmp.42.2\nsidecar=remove\n",
+        )
+        .unwrap();
+        recover_slot_transaction(&dir, 0).unwrap();
+        assert_eq!(fs::read(&live_sram).unwrap(), erased.as_bytes());
+
+        // 3. Impossible journal (`sram=remove` + `sidecar=keep`) is rejected.
+        fs::write(&live_sram, &live_bytes).unwrap();
+        fs::write(txn_path(&dir, 0), "v1\nsram=remove\nsidecar=keep\n").unwrap();
+        assert!(recover_slot_transaction(&dir, 0).is_err());
+        assert_eq!(fs::read(&live_sram).unwrap(), live_bytes);
+
+        // 4. Missing both staged and live SRAM is rejected as inconsistent.
+        fs::remove_file(&live_sram).unwrap();
+        fs::write(
+            txn_path(&dir, 0),
+            "v1\nsram=put:.slot_1.sram.tmp.99.9\nsidecar=remove\n",
+        )
+        .unwrap();
+        assert!(recover_slot_transaction(&dir, 0).is_err());
+        assert!(read_slot_view_readonly(&dir, 0).is_err());
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

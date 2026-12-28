@@ -260,6 +260,24 @@ impl RetailSlot {
         Ok(RetailSlot { bytes: owned })
     }
 
+    /// Validates a staged slot image before promoting it during recovery:
+    /// accepts either a valid active slot ([`Self::from_bytes`]) or a
+    /// legitimately erased slot (exact length, valid retail signature header,
+    /// all-zero physical payload).
+    pub fn validate_staged_image(bytes: &[u8], slot: usize) -> Result<(), SaveError> {
+        match Self::from_bytes(bytes, slot) {
+            Ok(_) => Ok(()),
+            Err(SaveError::ChecksumMismatch { .. })
+                if bytes[RETAIL_HEADER_PHYSICAL_BYTES..]
+                    .iter()
+                    .all(|&b| b == 0) =>
+            {
+                Ok(())
+            }
+            Err(err) => Err(err),
+        }
+    }
+
     /// Applies the retail title's per-slot erase operation to a raw slot file.
     ///
     /// `Title_EraseOption` calls `loc_64DC0`, which zeros the selected

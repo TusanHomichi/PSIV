@@ -536,6 +536,7 @@ pub fn hook_signature(hook: &str, ret: ValTy) -> Option<Signature> {
                 .param("total_exp", ValTy::Int)
                 .param("living_count", ValTy::Int)
                 .param("base_meseta", ValTy::Int)
+                .param("resolved_meseta", ValTy::Int)
                 .param("is_vehicle", ValTy::Bool),
         ),
         HOOK_FIELD_MAP_ENTER => Some(

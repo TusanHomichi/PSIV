@@ -433,9 +433,15 @@ impl Runtime {
         previous_map: u16,
         clear_load_flags: u8,
     ) -> Result<LoadedMap, BridgeError> {
-        // The scene's own `bclr`/`bset` writes precede the load call.
-        self.map_load_flags &= !clear_load_flags;
-        self.change_map_kind(target, cell, facing, previous_map, MapLoad::Refresh, None)
+        self.change_map_kind(
+            target,
+            cell,
+            facing,
+            previous_map,
+            MapLoad::Refresh,
+            None,
+            clear_load_flags,
+        )
     }
 
     pub(crate) fn change_map_from(
@@ -445,7 +451,7 @@ impl Runtime {
         facing: Direction,
         previous_map: u16,
     ) -> Result<LoadedMap, BridgeError> {
-        self.change_map_kind(target, cell, facing, previous_map, MapLoad::Field, None)
+        self.change_map_kind(target, cell, facing, previous_map, MapLoad::Field, None, 0)
     }
 
     /// A warp's load: [`Runtime::change_map`], then the followers line up in
@@ -465,9 +471,14 @@ impl Runtime {
             previous_map,
             MapLoad::Field,
             alignment,
+            0,
         )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal map-load entry keeps load-flag clearing atomic with preflight veto"
+    )]
     fn change_map_kind(
         &mut self,
         target: MapId,
@@ -476,6 +487,7 @@ impl Runtime {
         previous_map: u16,
         kind: MapLoad,
         alignment: Option<Direction>,
+        clear_load_flags: u8,
     ) -> Result<LoadedMap, BridgeError> {
         // `GameMode_LoadFieldMap` redirects four maps from the event flags
         // before it reads the record (`ps4.asm:107526-107529`); `RefreshMap`
@@ -505,10 +517,11 @@ impl Runtime {
                 alignment,
             },
         };
+        let effective_load_flags = self.map_load_flags & !clear_load_flags;
         let keep_old_music =
-            matches!(kind, MapLoad::Field) && self.map_load_flags & LOAD_FLAG_AFTER_BATTLE != 0;
+            matches!(kind, MapLoad::Field) && effective_load_flags & LOAD_FLAG_AFTER_BATTLE != 0;
         let keep_refresh_objects = matches!(kind, MapLoad::Refresh)
-            && self.map_load_flags & LOAD_FLAG_REFRESH_KEEP_OBJECTS != 0;
+            && effective_load_flags & LOAD_FLAG_REFRESH_KEEP_OBJECTS != 0;
         // A map the pack lacks refuses the load before it consumes anything:
         // the next load still reads this one's flags.
         let data = std::sync::Arc::clone(&self.data);
@@ -526,6 +539,9 @@ impl Runtime {
         } else {
             None
         };
+        // Commit load-flag clearing only AFTER preflight succeeds so a vetoed
+        // load leaves `self.map_load_flags` untouched.
+        self.map_load_flags = effective_load_flags;
         // The routine's flag test comes first in the cartridge: the object
         // memory and `Vehicle_Index` are cleared — or spared — before a byte
         // of map data is read (`ps4.asm:107507-107521`, `:121769-121780`).

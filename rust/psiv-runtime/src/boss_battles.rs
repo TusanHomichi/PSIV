@@ -58,11 +58,14 @@ impl Runtime {
                 true,
                 &mut self.game,
             ) else {
-                // Abort the blocked boss scene cleanly so post-victory scene
-                // instructions never execute after a hook cancellation.
+                // Abort the blocked boss scene cleanly and restore the clean
+                // saved field palette (reversing any event-battle entry
+                // brightening) so post-victory scene instructions never run.
                 self.prepared_battle = None;
                 self.scene_battle = None;
                 self.scene_input = SceneInput::None;
+                let saved = *self.effects.cram.saved();
+                self.effects.cram.write_slice(0, &saved);
                 self.clear_scene_state();
                 return Err(BridgeError::Rejected("battle cancelled by mod hook".into()));
             };

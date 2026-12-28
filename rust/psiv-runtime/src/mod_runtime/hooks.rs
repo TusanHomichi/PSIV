@@ -178,12 +178,13 @@ impl HookPayload {
                 total_exp,
                 living_count,
                 base_meseta,
-                resolved_meseta: _,
+                resolved_meseta,
                 is_vehicle,
             } => vec![
                 Val::Int(i64::from(total_exp)),
                 Val::Int(i64::from(living_count)),
                 Val::Int(i64::from(base_meseta)),
+                Val::Int(i64::from(resolved_meseta)),
                 Val::Bool(is_vehicle),
             ],
             Self::FieldMapEnter {

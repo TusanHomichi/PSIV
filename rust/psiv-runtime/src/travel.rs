@@ -105,11 +105,18 @@ pub enum CampTravelMenu {
 }
 
 #[derive(Debug, Clone, Copy)]
+enum TravelRefund {
+    Technique(CharId, u16),
+    Item([u8; psiv_core::INVENTORY_SLOTS]),
+}
+
+#[derive(Debug, Clone, Copy)]
 pub(super) struct PendingTravel {
     map: u16,
     previous_map: u16,
     cell: Cell,
     facing: Direction,
+    refund: Option<TravelRefund>,
 }
 
 impl Runtime {
@@ -276,7 +283,7 @@ impl Runtime {
         &mut self,
         payment: TravelPayment,
         name: String,
-        destination: PendingTravel,
+        mut destination: PendingTravel,
     ) -> Result<CampTravelMenu, TravelRefusal> {
         let record = self
             .data
@@ -287,7 +294,7 @@ impl Runtime {
         {
             return Err(TravelRefusal::DestinationOutsideMap);
         }
-        match payment {
+        destination.refund = Some(match payment {
             TravelPayment::Technique(who, cost) => {
                 let caster = self
                     .game
@@ -295,14 +302,17 @@ impl Runtime {
                     .get_mut(who)
                     .ok_or(TravelRefusal::NoPartyMember)?;
                 caster.curr_tp = caster.curr_tp.saturating_sub(cost);
+                TravelRefund::Technique(who, cost)
             }
             TravelPayment::Item(slot) => {
+                let before = *self.game.inventory().slots();
                 self.game
                     .inventory_mut()
                     .remove_in_field(slot)
                     .ok_or(TravelRefusal::ItemSlotEmpty)?;
+                TravelRefund::Item(before)
             }
-        }
+        });
         self.pending_travel = Some(destination);
         Ok(CampTravelMenu::Ready { name })
     }
@@ -345,6 +355,7 @@ impl Runtime {
             previous_map: self.map.id().0,
             cell: start_cell(exit.x, exit.y),
             facing,
+            refund: None,
         })
     }
 
@@ -371,6 +382,7 @@ impl Runtime {
             previous_map: town.previous_map,
             cell: start_cell(town.x, town.y),
             facing: Direction::Down,
+            refund: None,
         })
     }
 
@@ -462,6 +474,14 @@ impl Runtime {
         if elapsed == TELEPORT_FADE_OUT_FRAMES {
             match self.complete_camp_travel() {
                 Ok(loaded) => events = loaded,
+                Err(BridgeError::MapEntryCancelled(_)) => {
+                    self.teleport_tail = None;
+                    self.set_field_suspended(false);
+                    let saved = *self.effects.cram.saved();
+                    self.effects.cram.write_slice(0, &saved);
+                    self.effects.cram.enable_display();
+                    return Vec::new();
+                }
                 Err(error) => {
                     self.teleport_tail = None;
                     self.set_field_suspended(false);
@@ -493,16 +513,37 @@ impl Runtime {
 
     /// The teleport's load: the paid destination, consumed once. Its events
     /// are the ordinary map change for art and music, then the load's rows.
+    /// If `field.map_enter` cancels the destination, TP or the consumed item is
+    /// refunded atomically before returning [`BridgeError::MapEntryCancelled`].
     pub(crate) fn complete_camp_travel(&mut self) -> Result<Vec<RuntimeEvent>, BridgeError> {
         let Some(destination) = self.pending_travel.take() else {
             return Ok(Vec::new());
         };
-        let loaded = self.change_map_from(
+        let loaded = match self.change_map_from(
             MapId(destination.map),
             destination.cell,
             destination.facing,
             destination.previous_map,
-        )?;
+        ) {
+            Ok(loaded) => loaded,
+            Err(err @ BridgeError::MapEntryCancelled(_)) => {
+                if let Some(refund) = destination.refund {
+                    match refund {
+                        TravelRefund::Technique(who, cost) => {
+                            if let Some(caster) = self.game.roster_mut().get_mut(who) {
+                                caster.curr_tp =
+                                    caster.curr_tp.saturating_add(cost).min(caster.max_tp);
+                            }
+                        }
+                        TravelRefund::Item(slots) => {
+                            *self.game.inventory_mut() = psiv_core::Inventory::from_slots(slots);
+                        }
+                    }
+                }
+                return Err(err);
+            }
+            Err(err) => return Err(err),
+        };
         // The load's music branch costs a frame when it writes a new word.
         let music_written = loaded.music_change().is_some();
         let reload_frames = psiv_core::field_reload_rows(loaded.id().0, music_written)
@@ -547,10 +588,49 @@ mod payment_tests {
             previous_map: 0x13,
             cell: at,
             facing: Direction::Down,
+            refund: None,
         };
         let payment = TravelPayment::Technique(CharId(0x30), 4);
         let result = runtime.prepare_travel(payment, "RYUKA".to_owned(), destination);
         assert!(result.is_err(), "no record to pay from");
         assert!(runtime.pending_travel.is_none());
+    }
+}
+
+#[cfg(test)]
+impl Runtime {
+    pub(crate) fn test_prepare_travel_technique(
+        &mut self,
+        who: CharId,
+        cost: u16,
+        target_map: u16,
+    ) -> Result<CampTravelMenu, TravelRefusal> {
+        let dest = PendingTravel {
+            map: target_map,
+            previous_map: self.map.id().0,
+            cell: Cell::new(1, 1),
+            facing: Direction::Down,
+            refund: None,
+        };
+        self.prepare_travel(
+            TravelPayment::Technique(who, cost),
+            "RYUKA".to_owned(),
+            dest,
+        )
+    }
+
+    pub(crate) fn test_prepare_travel_item(
+        &mut self,
+        slot: usize,
+        target_map: u16,
+    ) -> Result<CampTravelMenu, TravelRefusal> {
+        let dest = PendingTravel {
+            map: target_map,
+            previous_map: self.map.id().0,
+            cell: Cell::new(1, 1),
+            facing: Direction::Down,
+            refund: None,
+        };
+        self.prepare_travel(TravelPayment::Item(slot), "TELEPIPE".to_owned(), dest)
     }
 }
