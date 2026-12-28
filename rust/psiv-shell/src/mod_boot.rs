@@ -15,8 +15,8 @@
 
 use std::path::Path;
 
-use kit_pack::PackId;
 use kit_pack::resolver::{ResolvedPlan, RowState};
+use kit_pack::{PackId, PackKind};
 use psiv_data::mods::{
     MigrationScan, ModCatalog, ModError, Selection, effective_entries, entries_to_save,
     plan_problem,
@@ -98,20 +98,49 @@ pub fn boot(
         return Ok(unmodified(source, PackOverlay::base(base_pack)));
     };
     let root = catalog.unmodified();
-    if matches!(
-        source,
-        ModSourceMode::Unconfigured
-            | ModSourceMode::DisabledByEnv { .. }
-            | ModSourceMode::IgnoredForSession { .. }
-    ) {
-        return Ok(unmodified(source, root));
-    }
     let fail = |source, error, plan: Option<&ResolvedPlan>| {
         if StartupPack::load(&root, None).is_err() {
             return Ok(unmodified(source, root.clone()));
         }
         Err(Box::new(failure(source, error, plan, saved)))
     };
+    if matches!(
+        source,
+        ModSourceMode::Unconfigured
+            | ModSourceMode::DisabledByEnv { .. }
+            | ModSourceMode::IgnoredForSession { .. }
+    ) {
+        // An installed total-conversion root may ship its own `scenes/`; mount
+        // it alone (with zero overlays) so its scenes are preserved even when
+        // mods are disabled, unconfigured, or bypassed for the session.
+        if catalog.root().kind == PackKind::TotalConversion {
+            let root_only_cat = match ModCatalog::scan(base_pack, &Selection::Paths(Vec::new())) {
+                Ok(cat) => cat,
+                Err(error) => return fail(source, error, None),
+            };
+            let tc_plan = root_only_cat.plan(&ModSettings::default());
+            if let Some(problem) = plan_problem(&tc_plan) {
+                return fail(source, problem, Some(&tc_plan));
+            }
+            let (overlay, validated) = match root_only_cat.load_validated(&tc_plan) {
+                Ok(loaded) => loaded,
+                Err(error) => return fail(source, error, Some(&tc_plan)),
+            };
+            if validated.command_ui_art.is_none() && StartupPack::load(&root, None).is_err() {
+                return Ok(unmodified(source, root));
+            }
+            if let Err(error) = compile_scenes(&overlay, &validated) {
+                return fail(source, error, Some(&tc_plan));
+            }
+            return Ok(ModBoot {
+                source,
+                overlay,
+                validated: Some(validated),
+                skipped: Vec::new(),
+            });
+        }
+        return Ok(unmodified(source, root));
+    }
     if matches!(source, ModSourceMode::ExplicitPaths { .. })
         && let Some(bad) = catalog.unreadable().first()
     {
@@ -127,9 +156,7 @@ pub fn boot(
         .iter()
         .map(|u| u.error.clone())
         .collect();
-    let loaded = catalog
-        .activate(&plan)
-        .and_then(|(packs, sources)| PackOverlay::load_validated(packs, sources));
+    let loaded = catalog.load_validated(&plan);
     let (overlay, validated) = match loaded {
         Ok(loaded) => loaded,
         Err(error) => return fail(source, error, Some(&plan)),

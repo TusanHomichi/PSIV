@@ -275,7 +275,7 @@ fn entry_override_from_mod_manifest_and_v2_migration_work_read_only() {
     )
     .unwrap();
 
-    // v2 settings migrates in memory using MigrationScan::context(), enabling `one` and disabling `two`.
+    // v2 settings migrates in memory using MigrationScan, enabling `one` and disabling `two`.
     let v2_path = root.join("v2.json");
     let v2_bytes = br#"{"mods": {"enabled": ["one"], "disabled": ["two"]}}"#;
     fs::write(&v2_path, v2_bytes).unwrap();

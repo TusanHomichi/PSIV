@@ -14,7 +14,6 @@
 //!
 //! Nothing is ever written: neither the root nor any pack directory.
 
-use super::catalog::Found;
 use super::derived::{manifest_with_added_maps, reconcile_counts};
 use super::ext::PsivExt;
 use super::saves::PRESENTATION;
@@ -27,13 +26,19 @@ use kit_diag::SourceMap;
 use kit_pack::compose::{DocWire, Provenance};
 use kit_pack::error::Seg;
 use kit_pack::key::Key;
+use kit_pack::resolver::ResolvedPlan;
 use kit_pack::saves::{SavePlan, SaveScope, save_plan};
-use kit_pack::{Content, FileRole, LoadOptions, PackId, PackKind, load};
+use kit_pack::source::SourceError;
+use kit_pack::{
+    AssetFile, Content, FileRole, FoundPack, LoadOptions, PackCatalog, PackId, PackKind, RelPath,
+    StackFingerprint,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Validated pack records loaded alongside a [`PackOverlay`].
 ///
@@ -69,14 +74,18 @@ pub struct ActivePack {
 }
 
 impl ActivePack {
-    fn of(found: &Found) -> Self {
+    fn of(found: &FoundPack<PsivExt>) -> Self {
         let m = &found.pack.manifest;
+        let dir = found
+            .path
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(&found.label));
         Self {
             id: m.id.clone(),
             name: m.name.clone(),
             version: m.version.to_string(),
             kind: m.kind,
-            dir: found.dir.clone(),
+            dir,
             ext: m.game.clone(),
         }
     }
@@ -95,11 +104,12 @@ pub(super) struct Touched {
 }
 
 /// Read-only composed view of a root pack plus zero or more overlays.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct PackOverlay {
     base_pack: PathBuf,
     root: Option<ActivePack>,
     active: Vec<ActivePack>,
+    content: Option<Arc<Content>>,
     rendered: BTreeMap<String, String>,
     files: BTreeMap<String, (PathBuf, usize)>,
     patched_files: Vec<String>,
@@ -110,6 +120,24 @@ pub struct PackOverlay {
     save_plan: SavePlan,
 }
 
+impl PartialEq for PackOverlay {
+    fn eq(&self, other: &Self) -> bool {
+        self.base_pack == other.base_pack
+            && self.root == other.root
+            && self.active == other.active
+            && self.rendered == other.rendered
+            && self.files == other.files
+            && self.patched_files == other.patched_files
+            && self.writers == other.writers
+            && self.added_maps == other.added_maps
+            && self.scenes == other.scenes
+            && self.touched == other.touched
+            && self.save_plan == other.save_plan
+    }
+}
+
+impl Eq for PackOverlay {}
+
 impl PackOverlay {
     /// An unmodified view backed directly by the game's own pack at
     /// `base_pack`.
@@ -119,6 +147,7 @@ impl PackOverlay {
             base_pack: base_pack.into(),
             root: None,
             active: Vec::new(),
+            content: None,
             rendered: BTreeMap::new(),
             files: BTreeMap::new(),
             patched_files: Vec::new(),
@@ -134,9 +163,8 @@ impl PackOverlay {
         }
     }
 
-    /// Composes `packs` (root first, then overlays in load order, as
-    /// [`super::ModCatalog::activate`] returns them), runs every PSIV rule
-    /// over the result and returns it with the loaded records.
+    /// Mounts `plan` from `catalog`, runs every PSIV rule over the result, and
+    /// returns the composed overlay alongside the loaded records.
     ///
     /// The game's own roots (`base`, `sandbox`) alone are read directly;
     /// anything else is composed and checked by the kit first.
@@ -144,83 +172,120 @@ impl PackOverlay {
     /// # Errors
     ///
     /// The first problem, naming the pack, the file and the place.
-    pub fn load_validated(
-        packs: Vec<Found>,
-        mut sources: SourceMap,
+    pub(super) fn load_from_catalog(
+        catalog: &mut PackCatalog<PsivExt>,
+        plan: &ResolvedPlan,
     ) -> Result<(Self, ValidatedPack), ModError> {
-        let mut overlay = Self::compose(&packs, &mut sources)?;
+        let mut ordered = Vec::with_capacity(plan.load_order.len());
+        for id in &plan.load_order {
+            let found = catalog
+                .get(id)
+                .ok_or_else(|| ModError::new("mods", "mod.json", "no root pack to load"))?;
+            ordered.push(ActivePack::of(found));
+        }
+        let mut iter = ordered.into_iter();
+        let Some(root) = iter.next() else {
+            return Err(ModError::new("mods", "mod.json", "no root pack to load"));
+        };
+        let overlays: Vec<ActivePack> = iter.collect();
+        if overlays.is_empty() && matches!(root.kind, PackKind::Base | PackKind::Sandbox) {
+            let overlay = Self::root_only_pack(root);
+            let validated = overlay.validate()?;
+            return Ok((overlay, validated));
+        }
+
+        let options = LoadOptions {
+            provenance: Provenance::On,
+            ..LoadOptions::default()
+        };
+        let mut content = catalog
+            .load_plan(content_spec(), plan, &options)
+            .map_err(|report| {
+                ModError::from_report(&report, root.id.as_str(), catalog.sources())
+            })?;
+        let mut overlay =
+            Self::compose_content(root, overlays, &mut content, catalog.sources_mut())?;
+        overlay.content = Some(Arc::new(content));
         let validated = overlay.validate()?;
         if overlay.scenes.has_pending() {
             overlay
                 .scenes
                 .compile_pending(&validated.game_data, validated.battle_files.as_ref())?;
+            let mounted = overlay
+                .content
+                .as_deref()
+                .expect("pending scenes only come from mounted content");
+            overlay.scenes.resolve(mounted, catalog.sources())?;
             overlay.validate_mod_scenes(&validated.game_data, validated.battle_files.as_ref())?;
         }
         Ok((overlay, validated))
     }
 
     /// Direct reads still need the root's identity and save policy.
-    pub(super) fn root_only(root: &Found) -> Self {
-        let info = ActivePack::of(root);
+    pub(super) fn root_only(root: &FoundPack<PsivExt>) -> Self {
+        Self::root_only_pack(ActivePack::of(root))
+    }
+
+    fn root_only_pack(info: ActivePack) -> Self {
+        let dir = info.dir.clone();
         Self {
             save_plan: root_only_plan(&info),
             root: Some(info),
-            ..Self::base(&root.dir)
+            ..Self::base(dir)
         }
     }
 
-    fn compose(packs: &[Found], sources: &mut SourceMap) -> Result<Self, ModError> {
-        let Some((root, overlays)) = packs.split_first() else {
-            return Err(ModError::new("mods", "mod.json", "no root pack to load"));
-        };
-        let root_info = &root.pack.manifest;
-        if overlays.is_empty() && matches!(root_info.kind, PackKind::Base | PackKind::Sandbox) {
-            return Ok(Self::root_only(root));
-        }
+    fn compose_content(
+        root: ActivePack,
+        overlays: Vec<ActivePack>,
+        content: &mut Content,
+        sources: &mut SourceMap,
+    ) -> Result<Self, ModError> {
         let mut overlay = Self::base(&root.dir);
-        overlay.active = overlays.iter().map(ActivePack::of).collect();
-        overlay.root = Some(ActivePack::of(root));
-        let opened: Vec<&kit_pack::OpenPack<PsivExt>> = packs.iter().map(|f| &f.pack).collect();
-        let options = LoadOptions {
-            provenance: Provenance::On,
-            ..LoadOptions::default()
-        };
-        let mut content = load(content_spec(), &opened, &options, sources)
-            .map_err(|report| ModError::from_report(&report, root_info.id.as_str(), sources))?;
-        overlay.save_plan = save_plan(&content, &PRESENTATION);
-        overlay.take_files(&content, packs);
-        overlay.render(&mut content, sources)?;
-        overlay.touched = touched(&content, &overlay)?;
-        for found in overlays {
-            let files = scene_files(&content, found)?;
-            overlay
-                .scenes
-                .add_pack(found.pack.manifest.id.as_str(), files)?;
+        overlay.active = overlays;
+        overlay.root = Some(root);
+        overlay.save_plan = save_plan(content, &PRESENTATION);
+        overlay.take_files(content);
+        overlay.render(content, sources)?;
+        overlay.touched = touched(content, &overlay)?;
+        let layers: Vec<(String, PathBuf, PackKind)> = overlay
+            .all_packs()
+            .map(|p| (p.id.as_str().to_owned(), p.dir.clone(), p.kind))
+            .collect();
+        for (layer, (pack_id, dir, kind)) in layers.into_iter().enumerate() {
+            // Only total-conversion roots and overlays supply `scenes/`;
+            // base and sandbox roots keep their native scene handling
+            // regardless of whether unrelated overlays are enabled.
+            if layer == 0 && kind != PackKind::TotalConversion {
+                continue;
+            }
+            let files = scene_files(content, layer, &dir)?;
+            overlay.scenes.add_pack(layer, &pack_id, files)?;
+        }
+        // Defer classification until pending symbolic scripts compile so all
+        // layers (immediate + deferred) are classified together in one pass.
+        if !overlay.scenes.has_pending() {
+            overlay.scenes.resolve(content, sources)?;
         }
         Ok(overlay)
     }
 
     /// Records every file an overlay supplied, and who wrote each target.
-    fn take_files(&mut self, content: &Content, packs: &[Found]) {
+    fn take_files(&mut self, content: &Content) {
         let mut docs = BTreeSet::new();
-        for pack in content.packs.iter().filter(|p| !p.kind.is_root()) {
+        for (layer_idx, pack) in content.packs.iter().enumerate().skip(1) {
             let id = pack.id.as_str().to_owned();
-            let Some(layer) = self.active.iter().position(|a| a.id == pack.id) else {
+            let overlay_idx = layer_idx - 1;
+            let Some(active) = self.active.get(overlay_idx) else {
                 continue;
             };
-            let Some(dir) = packs
-                .iter()
-                .find(|f| f.pack.manifest.id == pack.id)
-                .map(|f| &f.dir)
-            else {
-                continue;
-            };
+            let dir = &active.dir;
             for file in &pack.files {
                 let target = file.target.as_str().to_owned();
                 match file.role {
                     FileRole::Asset => {
                         self.files
-                            .insert(target.clone(), (dir.join(file.path.as_str()), layer));
+                            .insert(target.clone(), (dir.join(file.path.as_str()), overlay_idx));
                     }
                     FileRole::Patch | FileRole::Doc => {
                         docs.insert(target.clone());
@@ -429,28 +494,87 @@ impl PackOverlay {
         }
     }
 
-    /// The first existing file among `rel_candidates`, by pack priority
-    /// before candidate order: every candidate in the latest overlay, then
-    /// earlier ones, then the root.
-    #[must_use]
-    pub fn resolve_first_by_mod_priority(&self, rel_candidates: &[String]) -> Option<PathBuf> {
-        let norms: Vec<String> = rel_candidates
-            .iter()
-            .filter_map(|rel| normalize_pack_rel_path(rel))
-            .collect();
-        for layer in (0..self.active.len()).rev() {
-            for norm in &norms {
-                if let Some((path, l)) = self.files.get(norm)
-                    && *l == layer
-                {
-                    return Some(path.clone());
-                }
+    fn layer_dir(&self, layer: usize) -> Option<&Path> {
+        if layer == 0 {
+            Some(&self.base_pack)
+        } else {
+            self.active.get(layer - 1).map(|p| p.dir.as_path())
+        }
+    }
+
+    fn asset_disk_path(&self, asset: &AssetFile<'_>) -> Option<PathBuf> {
+        self.layer_dir(asset.layer)
+            .map(|dir| dir.join(asset.file.as_str()))
+    }
+
+    fn parse_candidate_rel_paths<S: AsRef<str>>(rel_candidates: &[S]) -> Vec<RelPath> {
+        let mut out = Vec::with_capacity(rel_candidates.len());
+        let mut seen = BTreeSet::new();
+        for rel in rel_candidates {
+            if let Some(norm) = normalize_pack_rel_path(rel.as_ref())
+                && let Ok(parsed) = RelPath::parse(&norm)
+                && seen.insert(parsed.clone())
+            {
+                out.push(parsed);
             }
         }
-        norms
-            .iter()
-            .map(|norm| self.base_pack.join(norm))
+        out
+    }
+
+    /// Resolves the winning existing asset file among `rel_candidates` with
+    /// layer-first precedence: highest load-order layer that supplies any
+    /// candidate wins, then candidate order within that layer.
+    ///
+    /// Delegates to [`Content::resolve_candidates`] for composed stacks.
+    #[must_use]
+    pub fn resolve_candidates<S: AsRef<str>>(&self, rel_candidates: &[S]) -> Option<PathBuf> {
+        let rels = Self::parse_candidate_rel_paths(rel_candidates);
+        if let Some(content) = &self.content {
+            let refs: Vec<&RelPath> = rels.iter().collect();
+            return content
+                .resolve_candidates(&refs)
+                .and_then(|asset| self.asset_disk_path(&asset));
+        }
+        rels.iter()
+            .map(|rel| self.base_pack.join(rel.as_str()))
             .find(|path| path.is_file())
+    }
+
+    /// Resolves every existing `(layer, candidate)` asset file across
+    /// `rel_candidates`, ordered highest load-order layer first and then
+    /// candidate preference order within each layer.
+    ///
+    /// Delegates to [`Content::resolve_all_candidates`] for composed stacks.
+    #[must_use]
+    pub fn resolve_all_candidates<S: AsRef<str>>(&self, rel_candidates: &[S]) -> Vec<PathBuf> {
+        let rels = Self::parse_candidate_rel_paths(rel_candidates);
+        if let Some(content) = &self.content {
+            let refs: Vec<&RelPath> = rels.iter().collect();
+            return content
+                .resolve_all_candidates(&refs)
+                .into_iter()
+                .filter_map(|asset| self.asset_disk_path(&asset))
+                .collect();
+        }
+        rels.iter()
+            .map(|rel| self.base_pack.join(rel.as_str()))
+            .filter(|path| path.is_file())
+            .collect()
+    }
+
+    /// Deterministic SHA-256 fingerprint of the mounted pack stack, when this
+    /// overlay was composed through `kit-pack`.
+    ///
+    /// Note that uncached pack files (including `scenes/` scripts and assets)
+    /// are read from their [`PackSource`](kit_pack::PackSource) when this
+    /// method is called, so modifying a script on disk after mount can change
+    /// the returned digest relative to already-compiled in-memory scenes.
+    ///
+    /// # Errors
+    ///
+    /// A pack source read failure while hashing uncached files.
+    pub fn stack_fingerprint(&self) -> Option<Result<StackFingerprint, SourceError>> {
+        self.content.as_deref().map(Content::stack_fingerprint)
     }
 
     /// Whether `rel_path` exists in the composed pack.
@@ -565,22 +689,31 @@ fn root_only_plan(root: &ActivePack) -> SavePlan {
     }
 }
 
-/// `(scenes/<file>, text)` of `found`, sorted.
-fn scene_files(content: &Content, found: &Found) -> Result<Vec<(String, String)>, ModError> {
-    let Some(pack) = content
-        .packs
-        .iter()
-        .find(|p| p.id == found.pack.manifest.id)
-    else {
+/// `(scenes/<file>, text)` of `layer`, sorted.
+///
+/// In an overlay (`layer > 0`), `scenes/` files are mounted as
+/// [`FileRole::Extra`]. In a root pack (`layer == 0`, such as a total
+/// conversion), non-document files under `scenes/` are mounted as
+/// [`FileRole::Asset`] and still participate at layer `0`.
+fn scene_files(
+    content: &Content,
+    layer: usize,
+    dir: &Path,
+) -> Result<Vec<(String, String)>, ModError> {
+    let Some(pack) = content.packs.get(layer) else {
         return Ok(Vec::new());
     };
-    let dir = &found.dir;
     let mut out = Vec::new();
-    for file in pack.files.iter().filter(|f| f.role == FileRole::Extra) {
-        let path = file.path.as_str();
-        if !path.starts_with(MOD_SCENES_DIR) {
+    for file in &pack.files {
+        let is_scene_role = if layer == 0 {
+            file.role == FileRole::Asset
+        } else {
+            file.role == FileRole::Extra
+        };
+        if !is_scene_role || file.path.strip_dir(MOD_SCENES_DIR).is_none() {
             continue;
         }
+        let path = file.path.as_str();
         let raw = fs::read_to_string(dir.join(path)).map_err(|error| {
             ModError::new(
                 pack.id.as_str(),

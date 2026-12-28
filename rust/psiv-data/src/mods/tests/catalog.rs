@@ -260,7 +260,7 @@ fn both_shipped_root_ids_are_reserved_even_when_the_other_root_is_installed() {
                 )),
                 "{plan:?}"
             );
-            assert!(catalog.activate(&plan).is_err());
+            assert!(catalog.load_validated(&plan).is_err());
         }
     }
 }
@@ -413,7 +413,10 @@ fn an_unreadable_mods_folder_keeps_saved_entries_and_refuses_a_new_list() {
     let gap = scan
         .gap()
         .expect("a migration would miss the folder's packs");
-    assert!(gap.contains("could not be read"), "{gap}");
+    assert!(
+        gap.contains("could not read") && gap.contains(&mods.display().to_string()),
+        "{gap}"
+    );
     let plan = catalog.plan(&saved);
     assert!(has_unreadable_packs(&plan));
     assert_eq!(effective_entries(&saved, &plan), saved);
@@ -667,4 +670,105 @@ fn a_broken_copy_keeps_the_saved_choice_without_claiming_an_active_slot() {
             }
         }
     }
+}
+
+#[test]
+fn load_validated_rejects_stale_ready_plan_when_rescanned_pack_relations_no_longer_hold() {
+    let (_scratch, base, mods) = synthetic("catalog-stale-plan");
+    let alpha = init_mod(&mods, "alpha", &json!({}));
+    let beta = init_mod(&mods, "beta", &json!({}));
+
+    let saved = entries(&[("alpha", true), ("beta", true)]);
+    let initial = ModCatalog::scan(&base, &Selection::Folder(mods.clone())).unwrap();
+    let stale_plan = initial.plan(&saved);
+    assert_eq!(stale_plan.status, PlanStatus::Ready);
+    assert_eq!(ids(&stale_plan.load_order), ["psiv", "alpha", "beta"]);
+
+    // Case 1: rescanned `alpha` now requires an absent dependency.
+    write_json(
+        &alpha,
+        MOD_MANIFEST_FILE,
+        &super::super::test_fixtures::overlay_json("alpha", &json!({"requires": {"absent": "*"}})),
+    );
+    let rescanned_missing = ModCatalog::scan(&base, &Selection::Folder(mods.clone())).unwrap();
+    assert!(
+        rescanned_missing.load_validated(&stale_plan).is_err(),
+        "stale Ready plan must be refused when a rescanned overlay adds an unmet requirement"
+    );
+
+    // Case 2: rescanned `beta` now declares a conflict with `alpha`.
+    write_json(
+        &alpha,
+        MOD_MANIFEST_FILE,
+        &super::super::test_fixtures::overlay_json("alpha", &json!({})),
+    );
+    write_json(
+        &beta,
+        MOD_MANIFEST_FILE,
+        &super::super::test_fixtures::overlay_json("beta", &json!({"conflicts": {"alpha": "*"}})),
+    );
+    let rescanned_conflict = ModCatalog::scan(&base, &Selection::Folder(mods.clone())).unwrap();
+    assert!(
+        rescanned_conflict.load_validated(&stale_plan).is_err(),
+        "stale Ready plan must be refused when a rescanned overlay introduces a conflict"
+    );
+}
+
+#[test]
+fn direct_catalog_api_rejects_explicit_root_alias_in_plan_and_load_validated() {
+    let (_scratch, base, _mods) = synthetic("catalog-explicit-root-alias");
+    // Build a valid standalone Ready plan first to prove load_validated also
+    // refuses an explicit-root-alias catalog even if handed a Ready plan.
+    let clean = ModCatalog::scan(&base, &Selection::Paths(Vec::new())).unwrap();
+    let ready_plan = clean.plan(&ModSettings::default());
+    assert_eq!(ready_plan.status, PlanStatus::Ready);
+
+    let aliased = ModCatalog::scan(&base, &Selection::Paths(vec![base.clone()])).unwrap();
+    let plan = aliased.plan(&ModSettings::default());
+    assert_eq!(plan.status, PlanStatus::Blocked, "{plan:?}");
+    assert!(
+        plan.errors.iter().any(|err| matches!(
+            err,
+            kit_pack::resolver::PlanError::DuplicateId { id, .. } if id.as_str() == "psiv"
+        )),
+        "expected DuplicateId on root id, got: {plan:?}"
+    );
+    let err = aliased
+        .load_validated(&plan)
+        .expect_err("direct scan -> plan -> load_validated must reject explicit root alias");
+    assert!(
+        err.detail.contains("duplicates the installed root"),
+        "{err}"
+    );
+
+    // Even if a caller passes a Ready plan, load_validated still fails closed.
+    let aliased_again = ModCatalog::scan(&base, &Selection::Paths(vec![base.clone()])).unwrap();
+    let err = aliased_again
+        .load_validated(&ready_plan)
+        .expect_err("load_validated must reject explicit root alias even with a Ready plan");
+    assert!(
+        err.detail.contains("duplicates the installed root"),
+        "{err}"
+    );
+}
+
+#[test]
+fn load_validated_rejects_stale_empty_plan_for_explicit_overlay_selection() {
+    let (_scratch, base, mods) = synthetic("catalog-explicit-stale-omission");
+    let alpha = init_mod(&mods, "alpha", &json!({}));
+
+    let empty = ModCatalog::scan(&base, &Selection::Paths(Vec::new())).unwrap();
+    let empty_plan = empty.plan(&ModSettings::default());
+    assert_eq!(empty_plan.status, PlanStatus::Ready);
+    assert_eq!(ids(&empty_plan.load_order), ["psiv"]);
+
+    let with_overlay = ModCatalog::scan(&base, &Selection::Paths(vec![alpha])).unwrap();
+    let err = with_overlay
+        .load_validated(&empty_plan)
+        .expect_err("stale empty explicit plan must not silently omit explicit overlays");
+    assert!(
+        err.detail
+            .contains("does not match the explicit mod selection"),
+        "{err}"
+    );
 }

@@ -2,7 +2,7 @@
 //!
 //! Resolves `.ogg` / `.wav` overrides under active mods' `assets/audio/bgm/`
 //! and `assets/audio/sfx/` directories in mod priority order (highest-priority
-//! mod wins, using `PackOverlay::resolve_first_by_mod_priority` so `<symbol>.ogg`
+//! mod wins, using `PackOverlay::resolve_candidates` so `<symbol>.ogg`
 //! beats `0x<id>.wav`, etc., within higher-priority mods before lower-priority
 //! mods). Note: `SoundFiles::load_overlay` treats `sound/` specially and
 //! refuses `sound/` without `sound/index.json`, which is why external mod audio
@@ -76,7 +76,7 @@ fn plan_sound_playback(
         AudioSourceMode::ChipOnly => AudioPlaybackPlan::Chip,
         AudioSourceMode::ModThenChip => {
             let candidates = candidate_paths(kind, id, symbol);
-            if let Some(path) = overlay.resolve_first_by_mod_priority(&candidates) {
+            if let Some(path) = overlay.resolve_candidates(&candidates) {
                 AudioPlaybackPlan::ExternalFile(path)
             } else {
                 AudioPlaybackPlan::Chip
