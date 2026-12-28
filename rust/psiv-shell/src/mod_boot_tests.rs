@@ -413,4 +413,42 @@ fn installed_total_conversion_root_retains_scenes_and_reports_malformed_scenes_a
             failed.error
         );
     }
+
+    // A standalone `base` root shipping executable `rules/*.json` must also
+    // fail closed across bypass modes rather than skipping rule validation.
+    let (_scratch_base, base_install, base_with_rules, _) =
+        sandbox_with_mods("boot-base-rules-rejected", &[]);
+    fs::write(
+        base_with_rules.join("mod.json"),
+        serde_json::to_string_pretty(&serde_json::json!({
+            "schema_version": 1,
+            "id": "psiv-base",
+            "name": "PSIV Base",
+            "version": "1.0.0",
+            "kind": "base"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::create_dir_all(base_with_rules.join("rules")).unwrap();
+    fs::write(
+        base_with_rules.join("rules/bad.json"),
+        serde_json::to_string_pretty(&serde_json::json!({
+            "formulas": { "battle.physical_damage": "default_damage + 1" }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let failed = boot_with(
+        &base_install,
+        &base_with_rules,
+        ModSourceMode::Unconfigured,
+        &ModSettings::default(),
+    )
+    .expect_err("standalone base root with executable rules must fail closed");
+    assert!(
+        failed.error.detail.contains("base root"),
+        "{}",
+        failed.error
+    );
 }

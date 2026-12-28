@@ -11,6 +11,7 @@ mod hooks;
 mod scripts;
 
 pub use battle_adapter::PsivBattleAdapter;
+pub(crate) use commands::validate_combined_mod_state;
 pub use commands::{MAX_MOD_DIAGNOSTICS, MAX_PENDING_COMMANDS, PsivModCommand};
 pub use hooks::{HookCallback, HookContext, HookContextError, HookOutcome, HookPayload};
 pub use scripts::PsivScriptOp;
@@ -31,14 +32,14 @@ use kit_script::{
 use kit_state::{ModStateFile, ModuleState, StateError, StateLimits};
 use psiv_core::{GameState, ModState};
 use psiv_data::mods::{
-    CAP_SIM_BATTLE, CAP_SIM_SCRIPT, CompiledProvider, CompiledRules, HOOK_BATTLE_DAMAGE,
+    CAP_SIM_SCRIPT, CompiledProvider, CompiledRules, HOOK_BATTLE_DAMAGE, HOOK_BATTLE_VICTORY,
     PROVIDER_BATTLE_AI, PROVIDER_BATTLE_DAMAGE, PROVIDER_BATTLE_REWARDS, host_capabilities_set,
 };
 
 use commands::{apply_state_and_world_commands, push_diagnostic};
 use hooks::{
     PsivHookHandler, dispatch_post_action, dispatch_pre_action, dispatch_register_phase,
-    phase_from_wire,
+    phase_from_wire, validate_compiled_rules_capabilities, validate_registry_capabilities,
 };
 use scripts::{PsivScriptHost, lower_compiled_script};
 
@@ -93,6 +94,7 @@ pub struct PsivModRuntime {
     pending_commands: Vec<CommandEnvelope<PsivModCommand>>,
     dispatch: DispatchTracker,
     budget: RuntimeBudget,
+    pending_victory_budget: Option<RuntimeBudget>,
     script_budget: SchedulerBudget,
     diagnostics: Vec<String>,
     modules: BTreeMap<PackId, ModuleState>,
@@ -116,53 +118,6 @@ impl Default for PsivModRuntime {
     }
 }
 
-fn require_layer_cap(
-    order: &PackOrderGraph,
-    layer_caps: &[CapabilitySet],
-    layer: usize,
-    cap: &str,
-    what: &str,
-) -> Result<(), String> {
-    let pack = order.pack_id(layer).map_or("unknown", PackId::as_str);
-    if !layer_caps.get(layer).is_some_and(|c| c.contains(cap)) {
-        return Err(format!("pack `{pack}` {what} requires capability `{cap}`"));
-    }
-    Ok(())
-}
-
-fn validate_registry_capabilities(
-    order: &PackOrderGraph,
-    layer_caps: &[CapabilitySet],
-    hooks: &HookRegistry<PsivHookHandler>,
-    providers: &ProviderRegistry<PsivProvider>,
-) -> Result<(), String> {
-    for hook_id in hooks.hook_ids() {
-        if hook_id.as_str().starts_with("battle.")
-            && let Some(rep) = hooks.replace_for(hook_id)
-        {
-            require_layer_cap(
-                order,
-                layer_caps,
-                rep.meta.layer,
-                CAP_SIM_BATTLE,
-                &format!("`replace` hook on `{hook_id}`"),
-            )?;
-        }
-    }
-    for (slot, reg) in providers.iter() {
-        if slot.as_str().starts_with("battle.") {
-            require_layer_cap(
-                order,
-                layer_caps,
-                reg.source.layer,
-                CAP_SIM_BATTLE,
-                &format!("battle provider on `{slot}`"),
-            )?;
-        }
-    }
-    Ok(())
-}
-
 impl PsivModRuntime {
     /// Inert runtime for unmodified games (zero hooks, formulas, providers, or
     /// scripts).
@@ -180,6 +135,7 @@ impl PsivModRuntime {
             pending_commands: Vec::new(),
             dispatch: DispatchTracker::new(),
             budget: RuntimeBudget::default(),
+            pending_victory_budget: None,
             script_budget: SchedulerBudget::default(),
             diagnostics: Vec::new(),
             modules: BTreeMap::new(),
@@ -208,50 +164,7 @@ impl PsivModRuntime {
             .map(|declared| CapabilitySet::granted(&host_caps, declared))
             .collect();
 
-        // Defense-in-depth: enforce `sim.battle` for battle formulas/tables even
-        // when `CompiledRules` was constructed programmatically outside mount.
-        for (slot, (pack, _)) in &rules.formula_sources {
-            if slot.starts_with("battle.")
-                && let Some(layer) = rules.layer_packs.iter().position(|p| p == pack)
-            {
-                require_layer_cap(
-                    &order,
-                    &layer_caps,
-                    layer,
-                    CAP_SIM_BATTLE,
-                    &format!("battle formula `{slot}`"),
-                )?;
-            }
-        }
-        for (slot, (pack, _)) in &rules.rule_table_sources {
-            if slot.starts_with("battle.")
-                && let Some(layer) = rules.layer_packs.iter().position(|p| p == pack)
-            {
-                require_layer_cap(
-                    &order,
-                    &layer_caps,
-                    layer,
-                    CAP_SIM_BATTLE,
-                    &format!("battle rule table `{slot}`"),
-                )?;
-            }
-        }
-        if rules.formula_sources.is_empty()
-            && !rules.formulas.is_empty()
-            && !layer_caps.iter().any(|c| c.contains(CAP_SIM_BATTLE))
-        {
-            return Err(format!(
-                "battle formula overrides require capability `{CAP_SIM_BATTLE}`"
-            ));
-        }
-        if rules.rule_table_sources.is_empty()
-            && !rules.rule_tables.is_empty()
-            && !layer_caps.iter().any(|c| c.contains(CAP_SIM_BATTLE))
-        {
-            return Err(format!(
-                "battle rule table overrides require capability `{CAP_SIM_BATTLE}`"
-            ));
-        }
+        validate_compiled_rules_capabilities(&order, &layer_caps, rules)?;
 
         let mut hook_builder = HookRegistry::builder();
         for hook in &rules.hooks {
@@ -330,6 +243,7 @@ impl PsivModRuntime {
             pending_commands: Vec::new(),
             dispatch: DispatchTracker::new(),
             budget: RuntimeBudget::default(),
+            pending_victory_budget: None,
             script_budget: SchedulerBudget::default(),
             diagnostics: Vec::new(),
             modules: BTreeMap::new(),
@@ -379,11 +293,15 @@ impl PsivModRuntime {
                 return true;
             }
         }
-        if let Ok(dmg_id) = HookId::new(HOOK_BATTLE_DAMAGE) {
-            return !self.hooks.handlers(&dmg_id, HookPhase::Before).is_empty()
-                || self.hooks.replace_for(&dmg_id).is_some()
-                || !self.hooks.handlers(&dmg_id, HookPhase::After).is_empty()
-                || !self.hooks.handlers(&dmg_id, HookPhase::Observe).is_empty();
+        for hook_name in [HOOK_BATTLE_DAMAGE, HOOK_BATTLE_VICTORY] {
+            if let Ok(id) = HookId::new(hook_name)
+                && (!self.hooks.handlers(&id, HookPhase::Before).is_empty()
+                    || self.hooks.replace_for(&id).is_some()
+                    || !self.hooks.handlers(&id, HookPhase::After).is_empty()
+                    || !self.hooks.handlers(&id, HookPhase::Observe).is_empty())
+            {
+                return true;
+            }
         }
         false
     }
@@ -475,6 +393,7 @@ impl PsivModRuntime {
         self.scheduler = ScriptScheduler::new(SchedulerLimits::default());
         self.pending_commands.clear();
         self.dispatch = DispatchTracker::new();
+        self.pending_victory_budget = None;
         self.diagnostics.clear();
 
         dispatch_register_phase(
@@ -543,8 +462,23 @@ impl PsivModRuntime {
         }
     }
 
+    /// Overrides the per-event [`RuntimeBudget`] (test-only helper for budget
+    /// sharing and exhaustion regression tests).
+    #[cfg(test)]
+    pub fn set_budget(&mut self, budget: RuntimeBudget) {
+        self.budget = budget;
+    }
+
     /// Dispatches pre-action (`Before` + `Replace`) phases for `payload`.
     pub fn dispatch_pre(&mut self, payload: &HookPayload) -> HookOutcome {
+        self.dispatch_pre_with_cancel(payload, true)
+    }
+
+    fn dispatch_pre_with_cancel(
+        &mut self,
+        payload: &HookPayload,
+        allow_cancel: bool,
+    ) -> HookOutcome {
         dispatch_pre_action(
             &self.hooks,
             &self.layer_caps,
@@ -553,16 +487,23 @@ impl PsivModRuntime {
             &mut self.pending_commands,
             &mut self.diagnostics,
             payload,
+            allow_cancel,
         )
     }
 
-    /// Dispatches post-action (`After` if `!cancelled`, then `Observe`).
-    pub fn dispatch_post(&mut self, payload: &HookPayload, cancelled: bool) {
+    /// Dispatches post-action (`After` if `!cancelled`, then `Observe`) using
+    /// the remaining budget returned by [`Self::dispatch_pre`].
+    pub fn dispatch_post(
+        &mut self,
+        payload: &HookPayload,
+        cancelled: bool,
+        remaining_budget: RuntimeBudget,
+    ) {
         dispatch_post_action(
             &self.hooks,
             &self.layer_caps,
             &mut self.dispatch,
-            self.budget,
+            remaining_budget,
             &mut self.pending_commands,
             &mut self.diagnostics,
             payload,
@@ -575,16 +516,17 @@ impl PsivModRuntime {
         PsivBattleAdapter::new(self)
     }
 
-    /// Pre-tick hook dispatch (`field.tick` `Before`/`Replace`). Returns `true`
-    /// if a `Before` handler cancelled this field tick.
+    /// Pre-tick hook dispatch (`field.tick` `Before`). Returns `None` if a
+    /// `Before` handler cancelled this field tick, or `Some(remaining_budget)`
+    /// to pass to [`Self::on_field_tick_post`].
     pub fn on_field_tick_pre(
         &mut self,
         map_id: u16,
         tick_count: u16,
         game: &mut GameState,
-    ) -> bool {
+    ) -> Option<RuntimeBudget> {
         if !self.is_active() {
-            return false;
+            return Some(self.budget);
         }
         let payload = HookPayload::FieldTick {
             map_id,
@@ -593,18 +535,24 @@ impl PsivModRuntime {
         };
         let pre = self.dispatch_pre(&payload);
         if pre.cancelled {
-            self.dispatch_post(&payload, true);
+            self.dispatch_post(&payload, true, pre.remaining_budget);
             self.flush_commands(game);
-            return true;
+            return None;
         }
         self.flush_commands(game);
-        false
+        Some(pre.remaining_budget)
     }
 
     /// Steps cooperative `kit-script` coroutines (rolling back any faulted
-    /// coroutine's commands), runs `field.tick` `After`/`Observe`, and commits
-    /// queued commands atomically to `game`.
-    pub fn on_field_tick_post(&mut self, map_id: u16, tick_count: u16, game: &mut GameState) {
+    /// coroutine's commands), runs `field.tick` `After`/`Observe` under
+    /// `remaining_budget`, and commits queued commands atomically to `game`.
+    pub fn on_field_tick_post(
+        &mut self,
+        map_id: u16,
+        tick_count: u16,
+        remaining_budget: RuntimeBudget,
+        game: &mut GameState,
+    ) {
         if !self.is_active() {
             return;
         }
@@ -629,21 +577,53 @@ impl PsivModRuntime {
             tick_count,
             meseta: game.money(),
         };
-        self.dispatch_post(&payload, false);
+        self.dispatch_post(&payload, false, remaining_budget);
         self.flush_commands(game);
     }
 
     /// Convenience combined field tick used by standalone unit tests (runs pre
     /// hook, scripts unless cancelled, and post hook).
     pub fn tick_field(&mut self, map_id: u16, tick_count: u16, game: &mut GameState) {
-        if !self.on_field_tick_pre(map_id, tick_count, game) {
-            self.on_field_tick_post(map_id, tick_count, game);
+        if let Some(remaining) = self.on_field_tick_pre(map_id, tick_count, game) {
+            self.on_field_tick_post(map_id, tick_count, remaining, game);
         }
     }
 
-    /// Dispatches `field.map_enter` (`Before`/`Replace` -> `After`/`Observe`)
-    /// and commits queued commands.
-    pub fn on_map_enter(&mut self, map_id: u16, spawn_index: u16, game: &mut GameState) {
+    /// Preflight `field.map_enter` (`Before`) BEFORE committing a map transition.
+    /// Returns `None` if cancelled (aborting the map transition before any state
+    /// changes), or `Some(remaining_budget)` to pass into [`Self::on_map_enter_post`].
+    pub fn on_map_enter_pre(
+        &mut self,
+        map_id: u16,
+        spawn_index: u16,
+        game: &mut GameState,
+    ) -> Option<RuntimeBudget> {
+        if !self.is_active() {
+            return Some(self.budget);
+        }
+        let payload = HookPayload::FieldMapEnter {
+            map_id,
+            spawn_index,
+        };
+        let pre = self.dispatch_pre(&payload);
+        if pre.cancelled {
+            self.dispatch_post(&payload, true, pre.remaining_budget);
+            self.flush_commands(game);
+            return None;
+        }
+        self.flush_commands(game);
+        Some(pre.remaining_budget)
+    }
+
+    /// Post-commit `field.map_enter` (`After`/`Observe`) after a map transition
+    /// has committed.
+    pub fn on_map_enter_post(
+        &mut self,
+        map_id: u16,
+        spawn_index: u16,
+        remaining_budget: RuntimeBudget,
+        game: &mut GameState,
+    ) {
         if !self.is_active() {
             return;
         }
@@ -651,13 +631,28 @@ impl PsivModRuntime {
             map_id,
             spawn_index,
         };
-        let pre = self.dispatch_pre(&payload);
-        self.dispatch_post(&payload, pre.cancelled);
+        self.dispatch_post(&payload, false, remaining_budget);
+        self.flush_commands(game);
+    }
+
+    /// Initial runtime boot `field.map_enter` (`Before` with cancellation
+    /// disallowed because there is no prior map, followed by `After`/`Observe`).
+    pub fn on_map_enter_initial(&mut self, map_id: u16, spawn_index: u16, game: &mut GameState) {
+        if !self.is_active() {
+            return;
+        }
+        let payload = HookPayload::FieldMapEnter {
+            map_id,
+            spawn_index,
+        };
+        let pre = self.dispatch_pre_with_cancel(&payload, false);
+        self.dispatch_post(&payload, false, pre.remaining_budget);
         self.flush_commands(game);
     }
 
     /// Dispatches `battle.start` pre-action BEFORE initial battle RNG rolls.
-    /// Returns `true` if a `Before` handler cancelled battle start.
+    /// Returns `None` if cancelled, or `Some(remaining_budget)` to pass to
+    /// [`Self::on_battle_start_post`].
     pub fn on_battle_start_pre(
         &mut self,
         formation_id: u16,
@@ -665,9 +660,9 @@ impl PsivModRuntime {
         party_count: usize,
         is_boss: bool,
         game: &mut GameState,
-    ) -> bool {
+    ) -> Option<RuntimeBudget> {
         if !self.is_active() {
-            return false;
+            return Some(self.budget);
         }
         let payload = HookPayload::BattleStart {
             formation_id,
@@ -677,12 +672,12 @@ impl PsivModRuntime {
         };
         let pre = self.dispatch_pre(&payload);
         if pre.cancelled {
-            self.dispatch_post(&payload, true);
+            self.dispatch_post(&payload, true, pre.remaining_budget);
             self.flush_commands(game);
-            return true;
+            return None;
         }
         self.flush_commands(game);
-        false
+        Some(pre.remaining_budget)
     }
 
     /// Dispatches `battle.start` post-action (`After`/`Observe`) AFTER the
@@ -693,6 +688,7 @@ impl PsivModRuntime {
         enemy_count: usize,
         party_count: usize,
         is_boss: bool,
+        remaining_budget: RuntimeBudget,
         game: &mut GameState,
     ) {
         if !self.is_active() {
@@ -704,12 +700,44 @@ impl PsivModRuntime {
             party_count,
             is_boss,
         };
-        self.dispatch_post(&payload, false);
+        self.dispatch_post(&payload, false, remaining_budget);
         self.flush_commands(game);
     }
 
-    /// Dispatches `battle.victory` pre-action BEFORE granting meseta, drops, or
-    /// EXP. Returns `true` if a `Before` handler cancelled victory rewards.
+    /// Dispatches `battle.victory` pre-action during battle round settlement
+    /// (BEFORE victory reward formulas/providers or `BattleEvent::Rewarded`),
+    /// leaving queued commands buffered for [`Self::flush_commands`] and saving
+    /// the remaining budget for [`Self::on_battle_victory_post`].
+    pub(super) fn on_battle_victory_pre_buffered(
+        &mut self,
+        total_exp: u16,
+        living_count: u16,
+        base_meseta: u16,
+        is_vehicle: bool,
+    ) -> bool {
+        if !self.is_active() {
+            self.pending_victory_budget = Some(self.budget);
+            return false;
+        }
+        let payload = HookPayload::BattleVictory {
+            total_exp,
+            living_count,
+            base_meseta,
+            resolved_meseta: base_meseta,
+            is_vehicle,
+        };
+        let pre = self.dispatch_pre(&payload);
+        if pre.cancelled {
+            self.dispatch_post(&payload, true, pre.remaining_budget);
+            self.pending_victory_budget = None;
+            return true;
+        }
+        self.pending_victory_budget = Some(pre.remaining_budget);
+        false
+    }
+
+    /// Dispatches `battle.victory` pre-action directly (used when victory
+    /// settlement runs without an earlier `round_with_hooks` preflight).
     pub fn on_battle_victory_pre(
         &mut self,
         total_exp: u16,
@@ -718,35 +746,25 @@ impl PsivModRuntime {
         is_vehicle: bool,
         game: &mut GameState,
     ) -> bool {
-        if !self.is_active() {
-            return false;
-        }
-        let payload = HookPayload::BattleVictory {
-            total_exp,
-            living_count,
-            base_meseta,
-            is_vehicle,
-        };
-        let pre = self.dispatch_pre(&payload);
-        if pre.cancelled {
-            self.dispatch_post(&payload, true);
-            self.flush_commands(game);
-            return true;
-        }
+        let cancelled =
+            self.on_battle_victory_pre_buffered(total_exp, living_count, base_meseta, is_vehicle);
         self.flush_commands(game);
-        false
+        cancelled
     }
 
     /// Dispatches `battle.victory` post-action (`After`/`Observe`) AFTER
-    /// victory rewards, drops, and level-ups have settled.
+    /// victory rewards, drops, and level-ups have settled, preserving the
+    /// unmodified `base_meseta` alongside the settled `resolved_meseta`.
     pub fn on_battle_victory_post(
         &mut self,
         total_exp: u16,
         living_count: u16,
         base_meseta: u16,
+        resolved_meseta: u16,
         is_vehicle: bool,
         game: &mut GameState,
     ) {
+        let remaining_budget = self.pending_victory_budget.take().unwrap_or(self.budget);
         if !self.is_active() {
             return;
         }
@@ -754,9 +772,10 @@ impl PsivModRuntime {
             total_exp,
             living_count,
             base_meseta,
+            resolved_meseta,
             is_vehicle,
         };
-        self.dispatch_post(&payload, false);
+        self.dispatch_post(&payload, false, remaining_budget);
         self.flush_commands(game);
     }
 
@@ -909,6 +928,7 @@ impl PsivModRuntimeBuilder {
             pending_commands: Vec::new(),
             dispatch: DispatchTracker::new(),
             budget: RuntimeBudget::default(),
+            pending_victory_budget: None,
             script_budget: SchedulerBudget::default(),
             diagnostics: Vec::new(),
             modules: BTreeMap::new(),

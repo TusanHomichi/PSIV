@@ -115,6 +115,21 @@ pub(super) fn push_diagnostic(diagnostics: &mut Vec<String>, message: String) {
     diagnostics.push(message);
 }
 
+/// Validates combined live `(flags, vars, modules)` against
+/// [`StateLimits::default`] before allowing persistent mod state mutations.
+pub(crate) fn validate_combined_mod_state(
+    state: &psiv_core::ModState,
+    modules: &BTreeMap<PackId, ModuleState>,
+) -> Result<(), kit_state::StateError> {
+    let file = ModStateFile {
+        schema_version: kit_state::MOD_STATE_SCHEMA_VERSION,
+        flags: state.flags().clone(),
+        vars: state.vars().clone(),
+        modules: modules.clone(),
+    };
+    file.validate(&StateLimits::default())
+}
+
 /// Applies queued state/world commands to `game`, validating every prospective
 /// state mutation against combined [`StateLimits::default`] before mutating
 /// live [`psiv_core::ModState`]. Returns any deferred script commands

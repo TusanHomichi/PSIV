@@ -223,9 +223,8 @@ pub struct Battle {
     /// `EnemyInit_Lashiec` clears the one byte (`ps4.asm:18114`), and no other
     /// record names the arm that reads it.
     ai_flags: super::enemy_ai::AiFlags,
-    /// Optional victory meseta override from mod formulas/providers, keeping
-    /// `self.pools.meseta` as the untouched retail base meseta.
-    reward_meseta_override: Option<u16>,
+    /// Victory hook state (override + cancellation), keeping `self.pools.meseta` untouched.
+    victory_hooks: super::formula_hooks::VictoryHookState,
 }
 
 impl Battle {
@@ -331,7 +330,7 @@ impl Battle {
                 enemy_phase: 0,
                 scripted_latch: scripted,
                 ai_flags: super::enemy_ai::AiFlags::default(),
-                reward_meseta_override: None,
+                victory_hooks: super::formula_hooks::VictoryHookState::default(),
             },
         })
     }
@@ -448,14 +447,19 @@ impl Battle {
         self.pools
     }
 
-    /// Final victory meseta payout (overridden value when a mod modified
-    /// rewards, otherwise [`Self::pools`]'s `meseta`).
+    /// Final victory meseta payout (overridden value or untouched `pools.meseta`).
     #[must_use]
     pub const fn effective_meseta(&self) -> u16 {
-        match self.reward_meseta_override {
+        match self.victory_hooks.meseta_override {
             Some(meseta) => meseta,
             None => self.pools.meseta,
         }
+    }
+
+    /// Victory hook state recorded during `round_with_hooks`.
+    #[must_use]
+    pub const fn victory_hooks(&self) -> super::formula_hooks::VictoryHookState {
+        self.victory_hooks
     }
 
     /// Whether this battle uses the saved vehicle fighter surface.
@@ -643,21 +647,14 @@ impl Battle {
                 // the level-up rise that reads what they wrote — see
                 // `rewards`'s module note on where the seam sits.
                 let mut split = split_rewards(&self.roster, self.pools, self.vehicle);
-                if let Some(h) = hooks {
-                    let living = u16::try_from(split.recipients.len()).unwrap_or(u16::MAX);
-                    split.each = h.victory_exp(split.total, living, self.vehicle, split.each);
-                    let meseta = h.victory_meseta(split.meseta, split.total, living, self.vehicle);
-                    if meseta != split.meseta {
-                        split.meseta = meseta;
-                        self.reward_meseta_override = Some(meseta);
-                    }
+                if self.victory_hooks.apply(&mut split, self.vehicle, hooks) {
+                    events.push(BattleEvent::Rewarded {
+                        experience_total: split.total,
+                        experience_each: split.each,
+                        meseta: split.meseta,
+                        recipients: split.recipients,
+                    });
                 }
-                events.push(BattleEvent::Rewarded {
-                    experience_total: split.total,
-                    experience_each: split.each,
-                    meseta: split.meseta,
-                    recipients: split.recipients,
-                });
             }
             events.push(BattleEvent::Ended { outcome });
         }

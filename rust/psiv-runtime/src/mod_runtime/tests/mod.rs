@@ -11,7 +11,7 @@ use kit_runtime::{
 use psiv_core::battle::{
     BattleEvent, Command, DamageDecision, FighterId, Outcome, RoundOrders, Verdict,
 };
-use psiv_core::{GameState, Input, SceneInput, StepFrames};
+use psiv_core::{GameState, Input, StepFrames};
 use psiv_data::mods::{
     CAP_SIM_BATTLE, CAP_SIM_SCRIPT, CAP_SIM_STATE, CAP_SIM_WORLD, CompiledRules,
     FORMULA_ESCAPE_CHANCE, FORMULA_HEALING, FORMULA_HIT_CHANCE, FORMULA_PHYSICAL_DAMAGE,
@@ -28,6 +28,16 @@ use crate::{Pad, Runtime, RuntimeEvent, SaveStore, Session};
 
 fn battle_cap_set() -> BTreeSet<String> {
     BTreeSet::from([CAP_SIM_BATTLE.to_owned()])
+}
+
+fn sources_for<'a>(
+    pack: &PackId,
+    slots: impl IntoIterator<Item = &'a str>,
+) -> BTreeMap<String, (PackId, String)> {
+    slots
+        .into_iter()
+        .map(|s| (s.to_owned(), (pack.clone(), "rules/test.json".to_owned())))
+        .collect()
 }
 
 fn sandbox_runtime_with_battles() -> (Runtime, u16) {
@@ -100,10 +110,12 @@ fn kit_expr_formula_override_and_eval_error_fallback_preserve_rng() {
     let formulas = psiv_formula_catalog()
         .compile_overrides(&overrides, &kit_expr::CompileLimits::default())
         .unwrap();
+    let base_pack = PackId::new("base").unwrap();
     let rules = CompiledRules {
-        layer_packs: vec![PackId::new("base").unwrap()],
+        layer_packs: vec![base_pack.clone()],
         layer_capabilities: vec![battle_cap_set()],
         formulas,
+        formula_sources: sources_for(&base_pack, [FORMULA_PHYSICAL_DAMAGE, FORMULA_HIT_CHANCE]),
         ..CompiledRules::default()
     };
     rt_mod.install_mod_rules(&rules).unwrap();
@@ -117,9 +129,10 @@ fn kit_expr_formula_override_and_eval_error_fallback_preserve_rng() {
         .compile_overrides(&err_overrides, &kit_expr::CompileLimits::default())
         .unwrap();
     let err_rules = CompiledRules {
-        layer_packs: vec![PackId::new("base").unwrap()],
+        layer_packs: vec![base_pack.clone()],
         layer_capabilities: vec![battle_cap_set()],
         formulas: err_formulas,
+        formula_sources: sources_for(&base_pack, [FORMULA_PHYSICAL_DAMAGE]),
         ..CompiledRules::default()
     };
     rt_err.install_mod_rules(&err_rules).unwrap();
@@ -215,9 +228,26 @@ fn all_formula_slots_and_rule_tables_evaluate_through_battle_adapter() {
     rule_tables.insert(RULE_TABLE_DAMAGE_MODIFIERS.to_owned(), dmg_table);
     rule_tables.insert(RULE_TABLE_REWARD_BONUS.to_owned(), reward_table);
 
+    let base_pack = PackId::new("base").unwrap();
     let rules = CompiledRules {
-        layer_packs: vec![PackId::new("base").unwrap()],
+        layer_packs: vec![base_pack.clone()],
         layer_capabilities: vec![battle_cap_set()],
+        formula_sources: sources_for(
+            &base_pack,
+            [
+                FORMULA_PHYSICAL_DAMAGE,
+                FORMULA_TECH_DAMAGE,
+                FORMULA_HEALING,
+                FORMULA_HIT_CHANCE,
+                FORMULA_ESCAPE_CHANCE,
+                FORMULA_VICTORY_EXP,
+                FORMULA_VICTORY_MESETA,
+            ],
+        ),
+        rule_table_sources: sources_for(
+            &base_pack,
+            [RULE_TABLE_DAMAGE_MODIFIERS, RULE_TABLE_REWARD_BONUS],
+        ),
         formulas,
         rule_tables,
         ..CompiledRules::default()

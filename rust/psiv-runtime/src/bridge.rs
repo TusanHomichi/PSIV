@@ -33,6 +33,8 @@ pub enum BridgeError {
     },
     /// The requested map is not in the pack.
     NotPacked(u16),
+    /// A `Before` hook on `field.map_enter` cancelled the map transition.
+    MapEntryCancelled(u16),
 }
 
 impl fmt::Display for BridgeError {
@@ -45,6 +47,9 @@ impl fmt::Display for BridgeError {
                 "map {map:#05x} warp {warp}: facing byte {byte:#04x} is not one of 0/4/8/$C"
             ),
             BridgeError::NotPacked(id) => write!(f, "map {id:#05x} is not in the pack"),
+            BridgeError::MapEntryCancelled(id) => {
+                write!(f, "map {id:#05x} entry cancelled by mod hook")
+            }
         }
     }
 }

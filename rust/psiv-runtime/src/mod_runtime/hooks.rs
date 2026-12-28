@@ -5,12 +5,19 @@
 //! programmatic Rust callbacks can spoof ownership, bypass capability or
 //! namespace checks, or mutate state during [`HookPhase::Observe`].
 //!
-//! Event dispatch splits cleanly around the host's default action:
-//! 1. [`dispatch_pre_action`]: `Before` -> (if not cancelled) `Replace`.
+//! Event dispatch splits cleanly around the host's default action, sharing
+//! one [`RuntimeBudget`] across pre- and post-action phases:
+//! 1. [`dispatch_pre_action`]: `Before` -> (if not cancelled, on `battle.damage`
+//!    only) `Replace`.
 //! 2. Host executes the default action / provider / formula ONLY when neither
 //!    cancelled nor replaced nor replace-faulted.
 //! 3. [`dispatch_post_action`]: (if not cancelled) `After` with the completed
 //!    result -> `Observe` (strictly read-only).
+//!
+//! `HookPhase::Replace` is supported strictly on `battle.damage`; lifecycle
+//! hook points (`field.tick`, `field.map_enter`, `battle.start`,
+//! `battle.victory`) support `Register`, `Before` (cancellation), `After`,
+//! and `Observe`.
 
 use std::fmt;
 use std::sync::Arc;
@@ -19,10 +26,13 @@ use kit_expr::{EvalBudget, Val, eval};
 use kit_pack::PackId;
 use kit_runtime::{
     CapabilitySet, CommandBuffer, CommandEnvelope, CommandError, DispatchScope, DispatchTracker,
-    HookId, HookPhase, HookRegistry, RuntimeBudget,
+    HookId, HookPhase, HookRegistry, PackOrderGraph, ProviderRegistry, RuntimeBudget,
 };
-use psiv_data::mods::{CAP_SIM_BATTLE, CompiledHook, HookPhaseWire};
+use psiv_data::mods::{
+    CAP_SIM_BATTLE, CompiledHook, CompiledRules, HOOK_BATTLE_DAMAGE, HookPhaseWire,
+};
 
+use super::PsivProvider;
 use super::commands::{MAX_PENDING_COMMANDS, PsivModCommand, push_diagnostic};
 
 /// Converts wire phase representation to [`kit_runtime::HookPhase`].
@@ -78,8 +88,10 @@ pub enum HookPayload {
         total_exp: u16,
         /// Number of living recipients.
         living_count: u16,
-        /// Unmodified base meseta pool.
+        /// Unmodified base meseta pool (identical in `Before`, `After`, and `Observe`).
         base_meseta: u16,
+        /// Settled meseta payout (`base_meseta` in `Before`; final payout in `After`/`Observe`).
+        resolved_meseta: u16,
         /// Whether the battle used a vehicle.
         is_vehicle: bool,
     },
@@ -166,6 +178,7 @@ impl HookPayload {
                 total_exp,
                 living_count,
                 base_meseta,
+                resolved_meseta: _,
                 is_vehicle,
             } => vec![
                 Val::Int(i64::from(total_exp)),
@@ -200,6 +213,8 @@ pub enum HookContextError {
     ObserveReadOnly,
     /// Only [`HookPhase::Before`] handlers may cancel default actions.
     CancelOnlyInBefore,
+    /// Cancellation is not permitted on this invocation (e.g. initial runtime boot).
+    CancelNotAllowed,
     /// `override_value` is only supported in `Before` or `Replace` on
     /// overrideable hooks (`battle.damage`).
     OverrideNotPermitted,
@@ -217,6 +232,9 @@ impl fmt::Display for HookContextError {
             }
             Self::CancelOnlyInBefore => {
                 f.write_str("only `before` phase hooks may cancel the default action")
+            }
+            Self::CancelNotAllowed => {
+                f.write_str("cancellation is not permitted on this hook invocation")
             }
             Self::OverrideNotPermitted => f.write_str(
                 "`override_value` is only allowed in `before` or `replace` on overrideable hooks",
@@ -242,6 +260,7 @@ pub struct HookContext<'a, 's> {
     staging: &'a mut CommandBuffer<PsivModCommand>,
     cancelled: &'a mut bool,
     override_value: &'a mut Option<i64>,
+    can_cancel: bool,
     can_override: bool,
     is_battle_hook: bool,
 }
@@ -300,6 +319,9 @@ impl<'a, 's> HookContext<'a, 's> {
         if self.phase != HookPhase::Before {
             return Err(HookContextError::CancelOnlyInBefore);
         }
+        if !self.can_cancel {
+            return Err(HookContextError::CancelNotAllowed);
+        }
         if self.is_battle_hook && !self.granted.contains(CAP_SIM_BATTLE) {
             return Err(HookContextError::MissingCapability(CAP_SIM_BATTLE));
         }
@@ -357,10 +379,13 @@ pub struct HookOutcome {
     pub override_value: Option<i64>,
     /// Whether a winning `Replace` handler matched and executed cleanly.
     pub replaced: bool,
-    /// Whether a winning `Replace` handler errored/faulted during evaluation
-    /// (caller must fall back to untouched retail rather than another mod's
-    /// provider or formula).
+    /// Whether a winning `Replace` handler errored/faulted or hit the event
+    /// budget during evaluation (caller must fall back to untouched retail
+    /// rather than another mod's provider or formula).
     pub replace_faulted: bool,
+    /// Remaining per-event budget to pass into [`dispatch_post_action`] so
+    /// pre- and post-action phases share one handler and command budget.
+    pub remaining_budget: RuntimeBudget,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -369,7 +394,12 @@ struct PhaseRunReport {
     faulted_any: bool,
 }
 
-/// Runs `Before` and (if not cancelled) `Replace` phases for `payload`.
+/// Runs `Before` and (if not cancelled) `Replace` phases for `payload`,
+/// returning the remaining per-event [`RuntimeBudget`] for [`dispatch_post_action`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal hook dispatch keeps split borrows over runtime fields"
+)]
 pub(super) fn dispatch_pre_action(
     hooks: &HookRegistry<PsivHookHandler>,
     layer_caps: &[CapabilitySet],
@@ -378,18 +408,23 @@ pub(super) fn dispatch_pre_action(
     pending_commands: &mut Vec<CommandEnvelope<PsivModCommand>>,
     diagnostics: &mut Vec<String>,
     payload: &HookPayload,
+    allow_cancel: bool,
 ) -> HookOutcome {
+    let mut outcome = HookOutcome {
+        remaining_budget: budget,
+        ..HookOutcome::default()
+    };
     let Ok(hook_id) = HookId::new(payload.hook_name()) else {
-        return HookOutcome::default();
+        return outcome;
     };
     if hooks.handlers(&hook_id, HookPhase::Before).is_empty()
         && hooks.replace_for(&hook_id).is_none()
     {
-        return HookOutcome::default();
+        return outcome;
     }
 
     let expr_vals = payload.to_expr_vals();
-    let mut outcome = HookOutcome::default();
+    let mut remaining_budget = budget;
 
     let entered = tracker.enter(budget, |scope| {
         let _ = run_phase(
@@ -402,6 +437,7 @@ pub(super) fn dispatch_pre_action(
             diagnostics,
             payload,
             &expr_vals,
+            allow_cancel,
             &mut outcome.cancelled,
             &mut outcome.override_value,
         );
@@ -417,12 +453,23 @@ pub(super) fn dispatch_pre_action(
                 diagnostics,
                 payload,
                 &expr_vals,
+                false,
                 &mut outcome.cancelled,
                 &mut outcome.override_value,
             );
             outcome.replaced = rep.ran_any;
             outcome.replace_faulted = rep.faulted_any;
         }
+
+        remaining_budget = RuntimeBudget {
+            max_reentry_depth: budget.max_reentry_depth,
+            max_hooks_per_event: budget
+                .max_hooks_per_event
+                .saturating_sub(scope.hooks_used()),
+            max_commands_per_event: budget
+                .max_commands_per_event
+                .saturating_sub(scope.commands_used()),
+        };
     });
 
     if let Err(err) = entered {
@@ -430,13 +477,23 @@ pub(super) fn dispatch_pre_action(
             diagnostics,
             format!("hook pre-dispatch `{}` refused: {err}", payload.hook_name()),
         );
+        if hooks.replace_for(&hook_id).is_some() {
+            outcome.replace_faulted = true;
+        }
+        remaining_budget = RuntimeBudget {
+            max_reentry_depth: budget.max_reentry_depth,
+            max_hooks_per_event: 0,
+            max_commands_per_event: 0,
+        };
     }
 
+    outcome.remaining_budget = remaining_budget;
     outcome
 }
 
 /// Runs `After` (when `!cancelled`) and `Observe` (always, read-only) AFTER
-/// the host has executed the default action / provider / formula.
+/// the host has executed the default action / provider / formula, sharing
+/// `remaining_budget` from [`dispatch_pre_action`].
 #[expect(
     clippy::too_many_arguments,
     reason = "internal hook dispatch keeps split borrows over runtime fields"
@@ -445,7 +502,7 @@ pub(super) fn dispatch_post_action(
     hooks: &HookRegistry<PsivHookHandler>,
     layer_caps: &[CapabilitySet],
     tracker: &mut DispatchTracker,
-    budget: RuntimeBudget,
+    remaining_budget: RuntimeBudget,
     pending_commands: &mut Vec<CommandEnvelope<PsivModCommand>>,
     diagnostics: &mut Vec<String>,
     payload: &HookPayload,
@@ -464,7 +521,7 @@ pub(super) fn dispatch_post_action(
     let mut cancelled_flag = cancelled;
     let mut override_value = None;
 
-    let entered = tracker.enter(budget, |scope| {
+    let entered = tracker.enter(remaining_budget, |scope| {
         if has_after {
             let _ = run_phase(
                 hooks,
@@ -476,6 +533,7 @@ pub(super) fn dispatch_post_action(
                 diagnostics,
                 payload,
                 &expr_vals,
+                false,
                 &mut cancelled_flag,
                 &mut override_value,
             );
@@ -491,6 +549,7 @@ pub(super) fn dispatch_post_action(
                 diagnostics,
                 payload,
                 &expr_vals,
+                false,
                 &mut cancelled_flag,
                 &mut override_value,
             );
@@ -538,6 +597,7 @@ pub(super) fn dispatch_register_phase(
                 diagnostics,
                 &payload,
                 &expr_vals,
+                false,
                 &mut cancelled,
                 &mut override_value,
             );
@@ -565,6 +625,7 @@ fn run_phase(
     diagnostics: &mut Vec<String>,
     payload: &HookPayload,
     expr_vals: &[Val],
+    allow_cancel: bool,
     cancelled: &mut bool,
     override_value: &mut Option<i64>,
 ) -> PhaseRunReport {
@@ -576,6 +637,7 @@ fn run_phase(
                 diagnostics,
                 format!("hook `{hook_id}` ({phase}) budget exceeded: {err}"),
             );
+            report.faulted_any = true;
             break;
         }
         let granted = layer_caps.get(reg.meta.layer).unwrap_or(&empty_caps);
@@ -593,6 +655,7 @@ fn run_phase(
             staging: &mut staging,
             cancelled,
             override_value,
+            can_cancel: allow_cancel,
             can_override: payload.supports_override(),
             is_battle_hook: payload.is_battle_hook(),
         };
@@ -661,4 +724,118 @@ fn run_declarative_hook(
             .map_err(|e| e.to_string())?;
     }
     Ok(true)
+}
+
+pub(super) fn require_layer_cap(
+    order: &PackOrderGraph,
+    layer_caps: &[CapabilitySet],
+    layer: usize,
+    cap: &str,
+    what: &str,
+) -> Result<(), String> {
+    let pack = order.pack_id(layer).map_or("unknown", PackId::as_str);
+    if !layer_caps.get(layer).is_some_and(|c| c.contains(cap)) {
+        return Err(format!("pack `{pack}` {what} requires capability `{cap}`"));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_registry_capabilities(
+    order: &PackOrderGraph,
+    layer_caps: &[CapabilitySet],
+    hooks: &HookRegistry<PsivHookHandler>,
+    providers: &ProviderRegistry<PsivProvider>,
+) -> Result<(), String> {
+    for hook_id in hooks.hook_ids() {
+        if let Some(rep) = hooks.replace_for(hook_id) {
+            if hook_id.as_str() != HOOK_BATTLE_DAMAGE {
+                return Err(format!(
+                    "pack `{}` registers `replace` hook `{}` on `{hook_id}`, which is only supported on `{HOOK_BATTLE_DAMAGE}`",
+                    rep.meta.pack, rep.meta.handler_id
+                ));
+            }
+            require_layer_cap(
+                order,
+                layer_caps,
+                rep.meta.layer,
+                CAP_SIM_BATTLE,
+                &format!("`replace` hook on `{hook_id}`"),
+            )?;
+        }
+    }
+    for (slot, reg) in providers.iter() {
+        if slot.as_str().starts_with("battle.") {
+            require_layer_cap(
+                order,
+                layer_caps,
+                reg.source.layer,
+                CAP_SIM_BATTLE,
+                &format!("battle provider on `{slot}`"),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_compiled_rules_capabilities(
+    order: &PackOrderGraph,
+    layer_caps: &[CapabilitySet],
+    rules: &CompiledRules,
+) -> Result<(), String> {
+    let mut verified_formulas = 0usize;
+    for slot in psiv_data::mods::psiv_formula_catalog().slots().keys() {
+        if rules.formulas.get(slot).is_none() {
+            continue;
+        }
+        verified_formulas += 1;
+        if !slot.starts_with("battle.") {
+            continue;
+        }
+        let Some((pack, _)) = rules.formula_sources.get(slot) else {
+            return Err(format!(
+                "battle formula `{slot}` is missing owner provenance in compiled rules"
+            ));
+        };
+        let Some(layer) = rules.layer_packs.iter().position(|p| p == pack) else {
+            return Err(format!(
+                "battle formula `{slot}` owner `{pack}` is absent from pack order graph"
+            ));
+        };
+        require_layer_cap(
+            order,
+            layer_caps,
+            layer,
+            CAP_SIM_BATTLE,
+            &format!("battle formula `{slot}`"),
+        )?;
+    }
+    if verified_formulas != rules.formulas.len() {
+        return Err(
+            "compiled rules contain unrecognized formula overrides without capability provenance"
+                .to_owned(),
+        );
+    }
+    for slot in rules.rule_tables.keys() {
+        if !slot.starts_with("battle.") {
+            continue;
+        }
+        let Some((pack, _)) = rules.rule_table_sources.get(slot) else {
+            return Err(format!(
+                "battle rule table `{slot}` is missing owner provenance in compiled rules"
+            ));
+        };
+        let Some(layer) = rules.layer_packs.iter().position(|p| p == pack) else {
+            return Err(format!(
+                "battle rule table `{slot}` owner `{pack}` is absent from pack order graph"
+            ));
+        };
+        require_layer_cap(
+            order,
+            layer_caps,
+            layer,
+            CAP_SIM_BATTLE,
+            &format!("battle rule table `{slot}`"),
+        )?;
+    }
+    Ok(())
 }

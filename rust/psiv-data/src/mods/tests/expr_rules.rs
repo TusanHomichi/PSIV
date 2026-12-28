@@ -489,3 +489,39 @@ fn total_conversion_root_rules_json_compiles_at_layer_zero() {
         Some("tc.root")
     );
 }
+
+#[test]
+fn replace_phase_on_non_damage_hook_points_is_rejected_at_mount() {
+    let (_scratch, base, mods) = synthetic("rules-replace-unsupported");
+    for hook in [
+        "field.tick",
+        "field.map_enter",
+        "battle.start",
+        "battle.victory",
+    ] {
+        let dir = init_mod(
+            &mods,
+            &format!("rep_{}", hook.replace('.', "_")),
+            &json!({ "capabilities": [CAP_SIM_BATTLE, CAP_SIM_STATE] }),
+        );
+        write_mod_patch(
+            &dir,
+            "rules/rep.json",
+            &json!({
+                "hooks": {
+                    "bad_rep": {
+                        "hook": hook,
+                        "phase": "replace"
+                    }
+                }
+            }),
+        );
+        let catalog = ModCatalog::scan(&base, &Selection::Paths(vec![dir])).unwrap();
+        let plan = catalog.plan(&ModSettings::default());
+        let err = catalog.load_validated(&plan).unwrap_err();
+        assert!(
+            err.detail.contains("only supported on `battle.damage`"),
+            "hook `{hook}` should reject replace phase, got: {err}"
+        );
+    }
+}

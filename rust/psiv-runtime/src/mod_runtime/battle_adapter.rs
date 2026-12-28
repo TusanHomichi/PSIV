@@ -179,7 +179,8 @@ impl BattleFormulaHooks for PsivBattleAdapter<'_> {
         };
         let pre = self.runtime.dispatch_pre(&pre_payload);
         if pre.cancelled {
-            self.runtime.dispatch_post(&pre_payload, true);
+            self.runtime
+                .dispatch_post(&pre_payload, true, pre.remaining_budget);
             return DamageDecision::Cancelled;
         }
 
@@ -251,7 +252,8 @@ impl BattleFormulaHooks for PsivBattleAdapter<'_> {
             roll_sum,
             default_damage: resolved,
         };
-        self.runtime.dispatch_post(&post_payload, false);
+        self.runtime
+            .dispatch_post(&post_payload, false, pre.remaining_budget);
         DamageDecision::Apply(resolved)
     }
 
@@ -362,6 +364,21 @@ impl BattleFormulaHooks for PsivBattleAdapter<'_> {
         ];
         self.eval_bool_formula(FORMULA_ESCAPE_CHANCE, &args)
             .unwrap_or(default_escaped)
+    }
+
+    fn allow_victory_rewards(
+        &mut self,
+        total_exp: u16,
+        living_count: u16,
+        base_meseta: u16,
+        is_vehicle: bool,
+    ) -> bool {
+        !self.runtime.on_battle_victory_pre_buffered(
+            total_exp,
+            living_count,
+            base_meseta,
+            is_vehicle,
+        )
     }
 
     fn victory_exp(

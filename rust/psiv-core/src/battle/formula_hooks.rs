@@ -20,6 +20,46 @@ pub enum DamageDecision {
     Cancelled,
 }
 
+/// Victory-hook settlement state recorded on [`super::Battle`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VictoryHookState {
+    /// Overridden victory meseta payout (preserving `Battle::pools().meseta`).
+    pub meseta_override: Option<u16>,
+    /// True once `allow_victory_rewards` ran during victory settlement.
+    pub checked: bool,
+    /// True if `allow_victory_rewards` cancelled victory rewards/presentation.
+    pub cancelled: bool,
+}
+
+impl VictoryHookState {
+    /// Applies optional victory hooks (`allow_victory_rewards`, `victory_exp`,
+    /// `victory_meseta`) and returns whether `BattleEvent::Rewarded` should be
+    /// emitted.
+    pub(crate) fn apply<H: BattleFormulaHooks + ?Sized>(
+        &mut self,
+        split: &mut super::rewards::Split,
+        vehicle: bool,
+        hooks: Option<&mut H>,
+    ) -> bool {
+        let Some(h) = hooks else {
+            return true;
+        };
+        let living = u16::try_from(split.recipients.len()).unwrap_or(u16::MAX);
+        self.checked = true;
+        if !h.allow_victory_rewards(split.total, living, split.meseta, vehicle) {
+            self.cancelled = true;
+            return false;
+        }
+        split.each = h.victory_exp(split.total, living, vehicle, split.each);
+        let meseta = h.victory_meseta(split.meseta, split.total, living, vehicle);
+        if meseta != split.meseta {
+            split.meseta = meseta;
+            self.meseta_override = Some(meseta);
+        }
+        true
+    }
+}
+
 /// Optional mod override callbacks for PSIV's battle math and rewards.
 ///
 /// Every method receives the exact retail inputs and retail default result
@@ -102,6 +142,20 @@ pub trait BattleFormulaHooks {
         default_escaped: bool,
     ) -> bool {
         default_escaped
+    }
+
+    /// Preflight hook called when a battle ends in [`super::Outcome::Victory`],
+    /// BEFORE victory reward formulas/providers or `BattleEvent::Rewarded`
+    /// are emitted. Returning `false` cancels victory rewards and suppresses
+    /// `BattleEvent::Rewarded`.
+    fn allow_victory_rewards(
+        &mut self,
+        _total_exp: u16,
+        _living_count: u16,
+        _base_meseta: u16,
+        _is_vehicle: bool,
+    ) -> bool {
+        true
     }
 
     /// Evaluates per-member victory experience share (`battle.victory_exp`).

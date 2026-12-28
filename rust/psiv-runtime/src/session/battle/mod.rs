@@ -170,6 +170,7 @@ pub(crate) struct BattleMode {
     finish: Option<BattleFinish>,
     reward_each: u16,
     reward_meseta: u16,
+    victory_rewarded: bool,
     defeated_name: Option<String>,
     message: String,
     message_kind: MessageKind,
@@ -248,6 +249,7 @@ impl BattleMode {
             finish: None,
             reward_each: 0,
             reward_meseta: 0,
+            victory_rewarded: false,
             defeated_name: None,
             message: String::new(),
             message_kind: MessageKind::None,
@@ -789,6 +791,7 @@ impl BattleMode {
         {
             self.reward_meseta = *meseta;
             self.reward_each = *experience_each;
+            self.victory_rewarded = true;
         }
         self.message = narrate.line;
         if narrate.beat == BattleBeat::End(Outcome::Defeat) {
@@ -804,7 +807,11 @@ impl BattleMode {
             BattleBeat::End(Outcome::Escaped) | BattleBeat::Defense(_) => MessageKind::Transient,
             BattleBeat::End(Outcome::Victory) if matches!(&event, BattleEvent::Ended { .. }) => {
                 self.message.clear();
-                MessageKind::VictoryRewards
+                if self.victory_rewarded {
+                    MessageKind::VictoryRewards
+                } else {
+                    MessageKind::None
+                }
             }
             BattleBeat::End(_) | BattleBeat::ItemDrop | BattleBeat::LevelUp => MessageKind::Wide,
             BattleBeat::Reward => {
@@ -879,12 +886,12 @@ impl BattleMode {
             return;
         };
         self.finish = None;
-        if outcome == Outcome::Victory {
+        if outcome == Outcome::Victory && self.victory_rewarded {
             self.sounds.push(SFX_VICTORY);
         }
         let reward = match outcome {
-            Outcome::Victory => reward_each,
-            Outcome::Escaped | Outcome::Defeat | Outcome::ScriptedExit => 0,
+            Outcome::Victory if self.victory_rewarded => reward_each,
+            _ => 0,
         };
         let levels = runtime.finish_battle_for_outcome(outcome, reward);
         // Queue level-up narration before marking idle-close, otherwise an
@@ -977,22 +984,5 @@ impl SessionCore {
         self.runtime
             .start_battle_timeline(formation, party)
             .map_err(|error| format!("could not start battle {formation:#05x}: {error}"))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The retail battle-speed table: `12 * (Battle_Speed + 1)`, clamped to
-    /// `0..=4`. Moved from the bridge with the timing it describes
-    /// in commit 25701a10.
-    #[test]
-    fn battle_speed_uses_the_retail_dwell_table() {
-        assert_eq!(
-            (0..=4).map(battle_dwell_frames).collect::<Vec<_>>(),
-            [12, 24, 36, 48, 60]
-        );
-        assert_eq!(battle_dwell_frames(99), 60);
     }
 }

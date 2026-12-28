@@ -494,3 +494,15 @@ fn mounted_battle_skips_priority_roll_and_starts_normal() {
         )));
     }
 }
+
+/// The retail battle-speed table: `12 * (Battle_Speed + 1)`, clamped to
+/// `0..=4`. Moved from the bridge with the timing it describes
+/// in commit 25701a10.
+#[test]
+fn battle_speed_uses_the_retail_dwell_table() {
+    assert_eq!(
+        (0..=4).map(battle_dwell_frames).collect::<Vec<_>>(),
+        [12, 24, 36, 48, 60]
+    );
+    assert_eq!(battle_dwell_frames(99), 60);
+}

@@ -391,6 +391,23 @@ pub fn run_mod_smoke_test(
     }
     drop(save_session);
 
+    // Verify persisted sidecar bytes directly on disk independently of any
+    // legitimate post-load `Register` / `field.map_enter` initialization hooks.
+    let persisted = crate::save_txn::read_slot_view_readonly(temp_saves.path(), 0)
+        .map_err(|err| format!("SAVE round-trip read-only verification failed: {err}"))?
+        .ok_or_else(|| "SAVE round-trip did not produce readable slot 0".to_owned())?;
+    let persisted_sidecar = persisted
+        .sidecar
+        .ok_or_else(|| "SAVE round-trip sidecar missing from paired slot view".to_owned())?;
+    let persisted_state =
+        psiv_core::ModState::from_parts(persisted_sidecar.flags, persisted_sidecar.vars)
+            .map_err(|err| format!("SAVE round-trip persisted sidecar invalid: {err}"))?;
+    if persisted_state != expected_mod_state {
+        return Err(format!(
+            "SAVE persisted sidecar mismatch: expected {expected_mod_state:?}, got {persisted_state:?}"
+        ));
+    }
+
     let continued = make_start(overlay.entry_override())
         .continue_slot(0)
         .map_err(|err| format!("fresh CONTINUE round-trip failed: {err}"))?;
@@ -405,7 +422,11 @@ pub fn run_mod_smoke_test(
             continued.runtime().state().cell()
         ));
     }
-    if continued.runtime().mod_state() != &expected_mod_state {
+    let has_init_hooks = overlay.compiled_rules().hooks.iter().any(|h| {
+        h.phase == psiv_data::mods::HookPhaseWire::Register
+            || h.hook == psiv_data::mods::HOOK_FIELD_MAP_ENTER
+    });
+    if !has_init_hooks && continued.runtime().mod_state() != &expected_mod_state {
         return Err(format!(
             "CONTINUE mod_state mismatch: expected {:?}, got {:?}",
             expected_mod_state,

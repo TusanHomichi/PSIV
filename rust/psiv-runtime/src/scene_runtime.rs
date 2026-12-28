@@ -91,11 +91,28 @@ impl Runtime {
                 runner.release_credits();
             }
         }
+        let prev_mod_state = self
+            .scene
+            .as_ref()
+            .is_some_and(psiv_core::SceneRunner::has_mod_state_ops)
+            .then(|| self.game.mod_state().clone());
         let Some(effects) = self.step_scene(|runner, map, game, probe| {
             runner.tick_with(map, game, scene_input, Some(probe))
         }) else {
             return events;
         };
+        if let Some(prev) = prev_mod_state
+            && self.game.mod_state() != &prev
+            && crate::mod_runtime::validate_combined_mod_state(
+                self.game.mod_state(),
+                self.mod_runtime.modules(),
+            )
+            .is_err()
+        {
+            *self.game.mod_state_mut() = prev;
+            self.fault_scene(psiv_core::SceneFault::BadWrite, &mut events);
+            return events;
+        }
         let mut finished = self.scene.as_ref().is_some_and(|r| r.is_finished());
         for effect in effects {
             self.translate_scene_effect(effect, &mut events);
@@ -172,7 +189,7 @@ impl Runtime {
 
     /// The runner and every piece of scene-only state go, on an ending and on
     /// a fault alike.
-    fn clear_scene_state(&mut self) {
+    pub(crate) fn clear_scene_state(&mut self) {
         self.scene = None;
         self.reset_scene_scope();
         self.scene_panel_sprites = false;

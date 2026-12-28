@@ -194,7 +194,7 @@ impl PackOverlay {
             return Err(ModError::new("mods", "mod.json", "no root pack to load"));
         };
         let overlays: Vec<ActivePack> = iter.collect();
-        let root_has_rules_dir = root.dir.join("rules").exists();
+        let root_has_rules_dir = fs::symlink_metadata(root.dir.join("rules")).is_ok();
         if overlays.is_empty()
             && matches!(root.kind, PackKind::Base | PackKind::Sandbox)
             && !root_has_rules_dir

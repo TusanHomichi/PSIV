@@ -38,7 +38,7 @@ impl Runtime {
     pub(crate) fn start_boss_battle(&mut self, index: u16) -> Result<BattleTimeline, BridgeError> {
         let start = crate::session::BattleStart::EventBattle(index);
         let party = self.battle_party();
-        if self.mod_runtime.is_active() {
+        let start_budget = if self.mod_runtime.is_active() {
             let set = self
                 .battles
                 .as_ref()
@@ -51,17 +51,25 @@ impl Runtime {
                     "battle requested with an empty party".into(),
                 ));
             }
-            if self.mod_runtime.on_battle_start_pre(
+            let Some(remaining) = self.mod_runtime.on_battle_start_pre(
                 index,
                 record.enemies.len(),
                 party.len(),
                 true,
                 &mut self.game,
-            ) {
+            ) else {
+                // Abort the blocked boss scene cleanly so post-victory scene
+                // instructions never execute after a hook cancellation.
                 self.prepared_battle = None;
+                self.scene_battle = None;
+                self.scene_input = SceneInput::None;
+                self.clear_scene_state();
                 return Err(BridgeError::Rejected("battle cancelled by mod hook".into()));
-            }
-        }
+            };
+            Some(remaining)
+        } else {
+            None
+        };
         let prepared = self.take_battle_load(start, party)?;
         let mut rng2 = crate::select_battle_rolls(
             self.battle_rng_mode,
@@ -78,12 +86,13 @@ impl Runtime {
         let party_count = battle.roster().side(psiv_core::battle::Side::Party).count();
         self.battle = Some(battle);
         self.scene_battle = Some(index);
-        if self.mod_runtime.is_active() {
+        if let Some(remaining) = start_budget {
             self.mod_runtime.on_battle_start_post(
                 index,
                 enemy_count,
                 party_count,
                 true,
+                remaining,
                 &mut self.game,
             );
         }
@@ -95,8 +104,9 @@ impl Runtime {
     }
 
     /// Starts the event battle a scene asked for, once its entry has run: the
-    /// battle and its timeline, or the failure, after which the scene resumes
-    /// as if the party escaped so a malformed pack cannot deadlock it.
+    /// battle and its timeline, or the failure, after which a malformed-pack
+    /// failure resumes the scene as escaped while a mod-cancelled battle leaves
+    /// the aborted boss scene cleared so post-victory ops never execute.
     pub(crate) fn start_requested_battle(&mut self, index: u16) -> RuntimeEvent {
         match self.start_boss_battle(index) {
             Ok(initial) => RuntimeEvent::SceneBattleStarted {
@@ -106,9 +116,11 @@ impl Runtime {
                 animations: initial.animations,
             },
             Err(error) => {
-                self.scene_input = SceneInput::BattleFinished {
-                    outcome: Outcome::Escaped,
-                };
+                if self.scene.is_some() {
+                    self.scene_input = SceneInput::BattleFinished {
+                        outcome: Outcome::Escaped,
+                    };
+                }
                 RuntimeEvent::SceneBattleFailed {
                     index,
                     error: error.to_string(),
@@ -118,7 +130,8 @@ impl Runtime {
     }
 
     /// Finishes either kind of battle and, for a scene battle, returns the
-    /// scene's completion edge to the interpreter.
+    /// scene's completion edge to the interpreter (or aborts the boss scene
+    /// cleanly when a `battle.victory` hook cancelled the victory).
     pub(crate) fn finish_battle_for_outcome(
         &mut self,
         outcome: Outcome,
@@ -131,14 +144,15 @@ impl Runtime {
             // no revive, reward, map reload or post-boss scene can run here.
             self.end_game();
         } else if self.scene_battle.take().is_some() {
-            let scene_outcome = if outcome == Outcome::Victory && victory_cancelled {
-                Outcome::Escaped
+            if outcome == Outcome::Victory && victory_cancelled {
+                // `SceneRunner` unblocks `Blocked::Battle` on ANY `BattleFinished`
+                // outcome and executes the post-victory continuation; abort the
+                // active scene cleanly instead so victory ops never run.
+                self.scene_input = SceneInput::None;
+                self.clear_scene_state();
             } else {
-                outcome
-            };
-            self.scene_input = SceneInput::BattleFinished {
-                outcome: scene_outcome,
-            };
+                self.scene_input = SceneInput::BattleFinished { outcome };
+            }
         }
         levels
     }

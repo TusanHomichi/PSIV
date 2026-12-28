@@ -110,10 +110,13 @@ pub fn boot(
             | ModSourceMode::DisabledByEnv { .. }
             | ModSourceMode::IgnoredForSession { .. }
     ) {
-        // An installed total-conversion root may ship its own `scenes/`; mount
-        // it alone (with zero overlays) so its scenes are preserved even when
-        // mods are disabled, unconfigured, or bypassed for the session.
-        if catalog.root().kind == PackKind::TotalConversion {
+        // An installed total-conversion root may ship its own `scenes/` or
+        // `rules/`, and any standalone root shipping `rules/` must also go
+        // through catalog/rule validation so `Base` roots declaring executable
+        // rules fail closed and `Sandbox` roots compile their rules cleanly.
+        if catalog.root().kind == PackKind::TotalConversion
+            || std::fs::symlink_metadata(base_pack.join("rules")).is_ok()
+        {
             let root_only_cat = match ModCatalog::scan(base_pack, &Selection::Paths(Vec::new())) {
                 Ok(cat) => cat,
                 Err(error) => return fail(source, error, None),

@@ -155,7 +155,16 @@ impl Runtime {
                 let _ = self.game.set(Flag::event(flag));
             }
             if let Some(key) = trigger.set_mod_flag {
-                let _ = self.game.set_mod_flag(key, true);
+                let mut probe = self.game.mod_state().clone();
+                if probe.set_flag(&key, true).is_ok()
+                    && crate::mod_runtime::validate_combined_mod_state(
+                        &probe,
+                        self.mod_runtime.modules(),
+                    )
+                    .is_ok()
+                {
+                    let _ = self.game.set_mod_flag(key, true);
+                }
             }
             if trigger.once {
                 self.fired_custom_triggers.insert((map_id, trigger.id));

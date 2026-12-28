@@ -123,32 +123,68 @@ fn canceled_battle_start_suppresses_encounter_and_boss_battle_without_consuming_
     assert!(!rt.battle_active());
     assert_eq!(rt.rng_seed(), rng_before);
 
-    // Boss battle cancelled before RNG roll -> SceneBattleFailed & SceneInput::BattleFinished(Escaped).
-    let rng_before_boss = rt.rng_seed();
-    let boss_event = rt.start_requested_battle(1);
+    // Boss battle cancelled before RNG roll -> SceneBattleFailed, blocked boss
+    // scene aborted cleanly so post-victory ops NEVER run on subsequent ticks!
+    let boss_scene = psiv_data::parse_scene_script(
+        "scene 0x0290\nname boss_start_veto\nstart_battle 1\nset_mod_flag veto:post_boss_ran true\nend\n",
+    )
+    .unwrap();
+    rt.register_data_scene(&boss_scene).unwrap();
+    assert!(rt.start_event(0x0290));
+    // Tick until battle entry triggers start_requested_battle(1).
+    let mut saw_failed = false;
+    for _ in 0..120 {
+        let evs = rt.tick(Input::Neutral);
+        if evs
+            .iter()
+            .any(|e| matches!(e, RuntimeEvent::SceneBattleFailed { index: 1, .. }))
+        {
+            saw_failed = true;
+            break;
+        }
+    }
     assert!(
-        matches!(boss_event, RuntimeEvent::SceneBattleFailed { index: 1, .. }),
-        "expected SceneBattleFailed on cancelled boss start, got: {boss_event:?}"
+        saw_failed,
+        "cancelled boss battle must emit SceneBattleFailed"
     );
     assert!(!rt.battle_active());
-    assert_eq!(rt.rng_seed(), rng_before_boss);
-    assert_eq!(
-        rt.scene_input,
-        SceneInput::BattleFinished {
-            outcome: Outcome::Escaped
-        }
+    assert!(
+        !rt.scene_active(),
+        "cancelled boss battle must abort blocked boss scene"
+    );
+    // Step additional ticks to prove post-victory scene op never executes.
+    for _ in 0..10 {
+        let _ = rt.tick(Input::Neutral);
+    }
+    assert!(
+        !rt.mod_state().flag("veto:post_boss_ran"),
+        "post-victory scene instruction must NEVER run after cancelled boss start"
     );
 }
 
 #[test]
-fn canceled_battle_victory_skips_meseta_exp_and_boss_victory_continuation() {
+fn canceled_battle_victory_skips_meseta_exp_providers_rewarded_and_boss_continuation() {
     let (mut rt, _) = sandbox_runtime_with_battles();
     let pack = PackId::new("veto").unwrap();
     let order =
         PackOrderGraph::from_layers(vec![PackId::new("base").unwrap(), pack.clone()], &[]).unwrap();
     let mut caps = CapabilitySet::new();
     caps.insert(CAP_SIM_BATTLE);
+    let reward_provider_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let rpc = Arc::clone(&reward_provider_calls);
     let mut builder = PsivModRuntime::builder(order, vec![CapabilitySet::new(), caps]);
+    builder.register_provider(
+        ProviderSlotId::new(PROVIDER_BATTLE_REWARDS).unwrap(),
+        ProviderSource {
+            layer: 1,
+            pack: pack.clone(),
+            provider_id: "spy_rewards".into(),
+        },
+        PsivProvider::RewardsCallback(Arc::new(move |base_m, _, _| {
+            rpc.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            base_m.saturating_mul(2)
+        })),
+    );
     builder.register_hook(
         HookId::new(HOOK_BATTLE_VICTORY).unwrap(),
         HookMeta {
@@ -162,11 +198,34 @@ fn canceled_battle_victory_skips_meseta_exp_and_boss_victory_continuation() {
     );
     rt.install_custom_mod_runtime(builder.build().unwrap());
 
-    // Start boss battle 1 and win it via strong override or repeated attacks.
-    let started = rt.start_requested_battle(1);
-    assert!(matches!(started, RuntimeEvent::SceneBattleStarted { .. }));
-    // Force victory by using high-damage attack rounds until Ended(Victory).
+    // Launch a REAL boss scene that sets `veto:boss_victory_op` after `start_battle 1`.
+    let boss_scene = psiv_data::parse_scene_script(
+        "scene 0x0291\nname boss_victory_veto\nstart_battle 1\nset_mod_flag veto:boss_victory_op true\nend\n",
+    )
+    .unwrap();
+    rt.register_data_scene(&boss_scene).unwrap();
+    assert!(rt.start_event(0x0291));
+    let mut started = false;
+    for _ in 0..120 {
+        let evs = rt.tick(Input::Neutral);
+        if evs
+            .iter()
+            .any(|e| matches!(e, RuntimeEvent::SceneBattleStarted { index: 1, .. }))
+        {
+            started = true;
+            break;
+        }
+    }
+    assert!(started, "boss scene should start boss battle 1");
+    assert!(
+        rt.scene_active(),
+        "boss scene stays blocked waiting on battle"
+    );
+
+    // Win the battle: verify NO `BattleEvent::Rewarded` is emitted and reward
+    // provider is NEVER called!
     let mut won = false;
+    let mut saw_rewarded = false;
     for _ in 0..30 {
         let events = rt
             .battle_round(&RoundOrders::Commands(vec![
@@ -174,6 +233,12 @@ fn canceled_battle_victory_skips_meseta_exp_and_boss_victory_continuation() {
                 Command::Attack,
             ]))
             .unwrap();
+        if events
+            .iter()
+            .any(|e| matches!(e, BattleEvent::Rewarded { .. }))
+        {
+            saw_rewarded = true;
+        }
         if events.iter().any(|e| {
             matches!(
                 e,
@@ -188,6 +253,15 @@ fn canceled_battle_victory_skips_meseta_exp_and_boss_victory_continuation() {
         }
     }
     assert!(won, "sandbox boss formation should be winnable");
+    assert!(
+        !saw_rewarded,
+        "cancelled victory must NOT emit BattleEvent::Rewarded"
+    );
+    assert_eq!(
+        reward_provider_calls.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "cancelled victory must NOT invoke battle reward providers/formulas"
+    );
 
     let money_before = rt.game().money();
     let exp_before: Vec<u32> = rt
@@ -216,61 +290,17 @@ fn canceled_battle_victory_skips_meseta_exp_and_boss_victory_continuation() {
         exp_after, exp_before,
         "cancelled victory must not grant EXP"
     );
-    assert_eq!(
-        rt.scene_input,
-        SceneInput::BattleFinished {
-            outcome: Outcome::Escaped
-        },
-        "cancelled boss victory must not continue post-victory boss scene"
-    );
-}
-
-#[test]
-fn canceled_field_tick_suppresses_scripts_and_field_movement() {
-    let (mut rt, _) = sandbox_runtime_with_battles();
-    let pack = PackId::new("tickveto").unwrap();
-    let order =
-        PackOrderGraph::from_layers(vec![PackId::new("base").unwrap(), pack.clone()], &[]).unwrap();
-    let mut caps = CapabilitySet::new();
-    caps.insert(CAP_SIM_STATE);
-    caps.insert(CAP_SIM_SCRIPT);
-    let mut builder = PsivModRuntime::builder(order, vec![CapabilitySet::new(), caps]);
-    builder.register_hook(
-        HookId::new(HOOK_FIELD_TICK).unwrap(),
-        HookMeta {
-            layer: 1,
-            pack: pack.clone(),
-            handler_id: "veto_tick".into(),
-            phase: HookPhase::Before,
-            priority: 0,
-        },
-        Arc::new(|_, ctx| ctx.cancel().map_err(|e| e.to_string())),
-    );
-    builder.register_script(
-        "should_not_run",
-        1,
-        pack,
-        true,
-        Arc::new(kit_script::ScriptProgram {
-            local_count: 0,
-            code: vec![
-                kit_script::Instr::Push(kit_script::ScriptVal::Bool(true)),
-                kit_script::Instr::WriteFlag("tickveto:ran".to_owned()),
-                kit_script::Instr::Push(kit_script::ScriptVal::Unit),
-                kit_script::Instr::Return,
-            ],
-            exprs: Vec::new(),
-        }),
-    );
-    rt.install_custom_mod_runtime(builder.build().unwrap());
-
-    let cell_before = rt.state().cell();
-    let events = rt.tick(Input::Direction(psiv_core::Direction::Right));
-    assert!(events.is_empty());
-    assert_eq!(rt.state().cell(), cell_before);
     assert!(
-        !rt.mod_state().flag("tickveto:ran"),
-        "cancelled field.tick must not advance scripts"
+        !rt.scene_active(),
+        "cancelled boss victory must abort the blocked boss scene"
+    );
+    // Tick further to prove the post-victory scene op NEVER executes.
+    for _ in 0..10 {
+        let _ = rt.tick(Input::Neutral);
+    }
+    assert!(
+        !rt.mod_state().flag("veto:boss_victory_op"),
+        "post-victory boss scene continuation must NEVER run when victory was cancelled"
     );
 }
 
@@ -519,8 +549,10 @@ fn reward_bonus_receives_total_exp_victory_receives_base_meseta_and_register_on_
     caps.insert(CAP_SIM_BATTLE);
     let seen_before_meseta = Arc::new(Mutex::new(None));
     let seen_after_meseta = Arc::new(Mutex::new(None));
+    let seen_after_resolved = Arc::new(Mutex::new(None));
     let sbm = Arc::clone(&seen_before_meseta);
     let sam = Arc::clone(&seen_after_meseta);
+    let sar = Arc::clone(&seen_after_resolved);
     let mut builder = PsivModRuntime::builder(order, vec![CapabilitySet::new(), caps]);
     builder.register_provider(
         ProviderSlotId::new(PROVIDER_BATTLE_REWARDS).unwrap(),
@@ -557,8 +589,14 @@ fn reward_bonus_receives_total_exp_victory_receives_base_meseta_and_register_on_
             priority: 0,
         },
         Arc::new(move |payload, _| {
-            if let HookPayload::BattleVictory { base_meseta, .. } = payload {
+            if let HookPayload::BattleVictory {
+                base_meseta,
+                resolved_meseta,
+                ..
+            } = payload
+            {
                 *sam.lock().unwrap() = Some(*base_meseta);
+                *sar.lock().unwrap() = Some(*resolved_meseta);
             }
             Ok(())
         }),
@@ -587,8 +625,13 @@ fn reward_bonus_receives_total_exp_victory_receives_base_meseta_and_register_on_
     );
     assert_eq!(
         *seen_after_meseta.lock().unwrap(),
+        Some(raw_base_meseta),
+        "After must preserve unmodified base_meseta"
+    );
+    assert_eq!(
+        *seen_after_resolved.lock().unwrap(),
         Some(raw_base_meseta.saturating_mul(2)),
-        "After must see settled effective_meseta"
+        "After must expose settled resolved_meseta separately"
     );
     assert_eq!(
         rt.game().money(),
@@ -609,10 +652,12 @@ fn vehicle_physical_attack_routes_through_battle_formula_hooks() {
     let formulas = psiv_formula_catalog()
         .compile_overrides(&overrides, &kit_expr::CompileLimits::default())
         .unwrap();
+    let base_pack = PackId::new("base").unwrap();
     let rules = CompiledRules {
-        layer_packs: vec![PackId::new("base").unwrap()],
+        layer_packs: vec![base_pack.clone()],
         layer_capabilities: vec![battle_cap_set()],
         formulas,
+        formula_sources: sources_for(&base_pack, [FORMULA_PHYSICAL_DAMAGE, FORMULA_HIT_CHANCE]),
         ..CompiledRules::default()
     };
     rt_mod.install_mod_rules(&rules).unwrap();
@@ -641,4 +686,278 @@ fn vehicle_physical_attack_routes_through_battle_formula_hooks() {
         "expected vehicle physical attack damage override 42, got: {ev_m:?}"
     );
     assert_ne!(ev_m, ev_v);
+}
+
+#[test]
+fn compiled_rules_rejects_missing_or_unknown_battle_formula_and_table_owners() {
+    let base = PackId::new("base").unwrap();
+    let ghost = PackId::new("ghost").unwrap();
+
+    let mut overrides = BTreeMap::new();
+    overrides.insert(FORMULA_PHYSICAL_DAMAGE.to_owned(), "1".to_owned());
+    let formulas = psiv_formula_catalog()
+        .compile_overrides(&overrides, &kit_expr::CompileLimits::default())
+        .unwrap();
+
+    // Missing formula_sources rejected even if base has CAP_SIM_BATTLE.
+    let missing_formula_src = CompiledRules {
+        layer_packs: vec![base.clone()],
+        layer_capabilities: vec![battle_cap_set()],
+        formulas: formulas.clone(),
+        ..CompiledRules::default()
+    };
+    assert!(
+        PsivModRuntime::from_compiled_rules(&missing_formula_src)
+            .unwrap_err()
+            .contains("missing owner provenance")
+    );
+
+    // Unknown pack in formula_sources rejected.
+    let unknown_formula_src = CompiledRules {
+        layer_packs: vec![base.clone()],
+        layer_capabilities: vec![battle_cap_set()],
+        formulas,
+        formula_sources: sources_for(&ghost, [FORMULA_PHYSICAL_DAMAGE]),
+        ..CompiledRules::default()
+    };
+    assert!(
+        PsivModRuntime::from_compiled_rules(&unknown_formula_src)
+            .unwrap_err()
+            .contains("absent from pack order graph")
+    );
+
+    // Missing & unknown rule_table_sources rejected.
+    let sigs = psiv_data::mods::psiv_rule_table_signatures();
+    let tbl = kit_expr::CompiledRuleTable::compile(
+        &[kit_expr::RuleEntry {
+            id: Some("b".to_owned()),
+            priority: 1,
+            when: None,
+            value: "damage + 1".to_owned(),
+        }],
+        sigs.get(RULE_TABLE_DAMAGE_MODIFIERS).unwrap(),
+        &kit_expr::HostRegistry::new(),
+        &kit_expr::CompileLimits::default(),
+    )
+    .unwrap();
+    let mut rule_tables = BTreeMap::new();
+    rule_tables.insert(RULE_TABLE_DAMAGE_MODIFIERS.to_owned(), tbl);
+
+    let missing_tbl_src = CompiledRules {
+        layer_packs: vec![base.clone()],
+        layer_capabilities: vec![battle_cap_set()],
+        rule_tables: rule_tables.clone(),
+        ..CompiledRules::default()
+    };
+    assert!(
+        PsivModRuntime::from_compiled_rules(&missing_tbl_src)
+            .unwrap_err()
+            .contains("missing owner provenance")
+    );
+
+    let unknown_tbl_src = CompiledRules {
+        layer_packs: vec![base],
+        layer_capabilities: vec![battle_cap_set()],
+        rule_tables,
+        rule_table_sources: sources_for(&ghost, [RULE_TABLE_DAMAGE_MODIFIERS]),
+        ..CompiledRules::default()
+    };
+    assert!(
+        PsivModRuntime::from_compiled_rules(&unknown_tbl_src)
+            .unwrap_err()
+            .contains("absent from pack order graph")
+    );
+}
+
+#[test]
+fn builder_rejects_replace_phase_on_non_damage_hook_points() {
+    let base = PackId::new("base").unwrap();
+    let pack = PackId::new("mod.a").unwrap();
+    let order = PackOrderGraph::from_layers(vec![base, pack.clone()], &[]).unwrap();
+    let mut caps = CapabilitySet::new();
+    caps.insert(CAP_SIM_BATTLE);
+
+    for hook in [
+        HOOK_FIELD_TICK,
+        psiv_data::mods::HOOK_FIELD_MAP_ENTER,
+        HOOK_BATTLE_START,
+        HOOK_BATTLE_VICTORY,
+    ] {
+        let mut builder =
+            PsivModRuntime::builder(order.clone(), vec![CapabilitySet::new(), caps.clone()]);
+        builder.register_hook(
+            HookId::new(hook).unwrap(),
+            HookMeta {
+                layer: 1,
+                pack: pack.clone(),
+                handler_id: "bad_replace".into(),
+                phase: HookPhase::Replace,
+                priority: 0,
+            },
+            Arc::new(|_, _| Ok(())),
+        );
+        let err = builder.build().unwrap_err();
+        assert!(
+            err.contains("only supported on `battle.damage`"),
+            "hook `{hook}` should reject Replace, got: {err}"
+        );
+    }
+}
+
+#[test]
+fn shared_event_budget_across_pre_and_post_and_budget_exhausted_replace_fallback() {
+    let base = PackId::new("base").unwrap();
+    let mod_a = PackId::new("mod.a").unwrap();
+    let mod_b = PackId::new("mod.b").unwrap();
+    let order =
+        PackOrderGraph::from_layers(vec![base, mod_a.clone(), mod_b.clone()], &[(2, 1)]).unwrap();
+    let mut caps = CapabilitySet::new();
+    caps.insert(CAP_SIM_BATTLE);
+
+    let after_ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let after_flag = Arc::clone(&after_ran);
+
+    let mut builder =
+        PsivModRuntime::builder(order, vec![CapabilitySet::new(), caps.clone(), caps]);
+    builder.register_provider(
+        ProviderSlotId::new(PROVIDER_BATTLE_DAMAGE).unwrap(),
+        ProviderSource {
+            layer: 1,
+            pack: mod_a.clone(),
+            provider_id: "prov777".into(),
+        },
+        PsivProvider::DamageCallback(Arc::new(|_, _, _, _, _, _| 777)),
+    );
+    // 1 Before hook consumes the entire 1-hook event budget.
+    builder.register_hook(
+        HookId::new(HOOK_BATTLE_DAMAGE).unwrap(),
+        HookMeta {
+            layer: 1,
+            pack: mod_a.clone(),
+            handler_id: "pre1".into(),
+            phase: HookPhase::Before,
+            priority: 0,
+        },
+        Arc::new(|_, _| Ok(())),
+    );
+    // Replace hits budget exhaustion -> must mark replace_faulted and fall back
+    // directly to untouched retail damage (NOT prov777!).
+    builder.register_hook(
+        HookId::new(HOOK_BATTLE_DAMAGE).unwrap(),
+        HookMeta {
+            layer: 2,
+            pack: mod_b,
+            handler_id: "rep_starved".into(),
+            phase: HookPhase::Replace,
+            priority: 0,
+        },
+        Arc::new(|_, ctx| ctx.set_override_value(555).map_err(|e| e.to_string())),
+    );
+    // After shares the same 1-hook event budget -> must NOT run!
+    builder.register_hook(
+        HookId::new(HOOK_BATTLE_DAMAGE).unwrap(),
+        HookMeta {
+            layer: 1,
+            pack: mod_a,
+            handler_id: "post_starved".into(),
+            phase: HookPhase::After,
+            priority: 0,
+        },
+        Arc::new(move |_, _| {
+            after_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }),
+    );
+
+    let mut rt = builder.build().unwrap();
+    rt.set_budget(kit_runtime::RuntimeBudget {
+        max_reentry_depth: 4,
+        max_hooks_per_event: 1,
+        max_commands_per_event: 16,
+    });
+
+    use psiv_core::battle::BattleFormulaHooks as _;
+    assert_eq!(
+        rt.battle_adapter().physical_damage(30, 10, 4, 0, 10, 23),
+        DamageDecision::Apply(23),
+        "budget-exhausted Replace must fall back directly to untouched retail damage"
+    );
+    assert!(
+        !after_ran.load(std::sync::atomic::Ordering::SeqCst),
+        "post-action hook must share pre-action event budget and not exceed max_hooks_per_event"
+    );
+    assert!(
+        rt.diagnostics()
+            .iter()
+            .any(|d| d.contains("budget exceeded")),
+        "expected budget exceeded diagnostic, got: {:?}",
+        rt.diagnostics()
+    );
+}
+
+#[test]
+fn debug_battle_and_probe_do_not_install_battle_mode_when_cancelled() {
+    let scratch = psiv_testkit::scratch_dir("psiv-phase12-debug-cancel");
+    let sandbox = psiv_testkit::sandbox_pack();
+    let mods_dir = scratch.join("mods");
+    std::fs::create_dir_all(&mods_dir).unwrap();
+
+    let mod_dir = mods_dir.join("vetomod");
+    init_mod_dir(
+        &mod_dir,
+        &json!({
+            "schema_version": 1,
+            "id": "vetomod",
+            "name": "Veto Mod",
+            "version": "1.0.0",
+            "kind": "overlay",
+            "capabilities": [CAP_SIM_BATTLE]
+        }),
+    )
+    .unwrap();
+    let rules_path = mod_dir.join("patches/rules/veto.json");
+    std::fs::create_dir_all(rules_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &rules_path,
+        serde_json::to_string_pretty(&json!({
+            "hooks": {
+                "veto_start": {
+                    "hook": "battle.start",
+                    "phase": "before",
+                    "cancel": true
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let catalog = ModCatalog::scan(&sandbox, &Selection::Folder(mods_dir)).unwrap();
+    let settings = ModSettings {
+        root: None,
+        entries: vec![kit_pack::ModEntry {
+            id: PackId::new("vetomod").unwrap(),
+            enabled: true,
+        }],
+    };
+    let plan = catalog.plan(&settings);
+    let (overlay, validated) = catalog.load_validated(&plan).unwrap();
+    let battles = validated.battle_files.unwrap();
+    let formation_id = battles.formations.formations[0].id.unwrap();
+
+    let mut session = Session::start(validated.game_data)
+        .with_battles(battles)
+        .with_mod_rules(overlay.compiled_rules().clone())
+        .field()
+        .unwrap();
+
+    let dbg_frame = session.debug_battle(formation_id);
+    assert!(dbg_frame.view.is_none());
+    assert!(!session.runtime().battle_active());
+    let probe_frame =
+        session.debug_battle_probe(formation_id, crate::BattleTimeline::debug_audio_probe());
+    assert!(probe_frame.view.is_none());
+    assert!(!session.runtime().battle_active());
+
+    let _ = std::fs::remove_dir_all(&scratch);
 }

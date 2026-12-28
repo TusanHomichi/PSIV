@@ -392,7 +392,8 @@ fn continue_installs_incoming_mod_state_before_map_init_and_matches_title_start_
         "incoming saved var must be installed BEFORE Register & map init hooks run"
     );
 
-    // Title START produces the exact same initialization sequence (trace == 11).
+    // Title START produces the exact same initialization sequence (trace == 11)
+    // AFTER actually leaving the title screen into gameplay.
     let mut title = Session::start(validated.game_data)
         .with_battles(validated.battle_files.unwrap())
         .with_saves(store)
@@ -400,12 +401,23 @@ fn continue_installs_incoming_mod_state_before_map_init_and_matches_title_start_
         .with_title_autostart(true)
         .power_on()
         .unwrap();
+    let first = title.frame(Pad::NEUTRAL);
+    assert!(
+        first.title.is_some(),
+        "power_on must begin on the title screen"
+    );
+    let mut left_title = false;
     for _ in 0..300 {
-        let _ = title.frame(Pad::NEUTRAL);
-        if title.runtime().mod_state().var("initmod:trace") == 11 {
+        let frame = title.frame(Pad::NEUTRAL);
+        if frame.title.is_none() {
+            left_title = true;
             break;
         }
     }
+    assert!(
+        left_title,
+        "title autostart must transition from title screen into gameplay"
+    );
     assert_eq!(
         title.runtime().mod_state().var("initmod:trace"),
         11,
@@ -413,4 +425,256 @@ fn continue_installs_incoming_mod_state_before_map_init_and_matches_title_start_
     );
 
     let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[test]
+fn map_enter_cancellation_vetoes_map_change_before_committing() {
+    let (mut rt, _) = sandbox_runtime_with_battles();
+    let pack = PackId::new("mapveto").unwrap();
+    let order =
+        PackOrderGraph::from_layers(vec![PackId::new("base").unwrap(), pack.clone()], &[]).unwrap();
+    let mut builder = PsivModRuntime::builder(order, vec![CapabilitySet::new(); 2]);
+    builder.register_hook(
+        HookId::new(psiv_data::mods::HOOK_FIELD_MAP_ENTER).unwrap(),
+        HookMeta {
+            layer: 1,
+            pack,
+            handler_id: "block_map_change".into(),
+            phase: HookPhase::Before,
+            priority: 0,
+        },
+        Arc::new(|_, ctx| {
+            // Initial boot disallows cancel (CancelNotAllowed); map transitions allow cancel.
+            match ctx.cancel() {
+                Ok(()) | Err(HookContextError::CancelNotAllowed) => Ok(()),
+                Err(e) => Err(e.to_string()),
+            }
+        }),
+    );
+    rt.install_custom_mod_runtime(builder.build().unwrap());
+
+    let orig_map = rt.map_id();
+    let orig_cell = rt.state().cell();
+    let orig_camera = *rt.camera();
+    let other_map = rt
+        .data()
+        .maps()
+        .map(|(m, _)| m)
+        .find(|m| m.0 != orig_map.0)
+        .expect("sandbox pack has at least two maps");
+    let err = rt
+        .change_map(
+            psiv_core::MapId(other_map.0),
+            psiv_core::Cell::new(1, 1),
+            psiv_core::Direction::Down,
+        )
+        .unwrap_err();
+    assert!(
+        matches!(err, crate::BridgeError::MapEntryCancelled(id) if id == other_map.0),
+        "expected MapEntryCancelled({}), got: {err:?}",
+        other_map.0
+    );
+    assert_eq!(rt.map_id(), orig_map);
+    assert_eq!(rt.state().cell(), orig_cell);
+    assert_eq!(rt.camera(), &orig_camera);
+}
+
+#[test]
+fn vehicle_field_tick_advances_scripts_and_post_hooks() {
+    let (mut rt, _) = sandbox_runtime_with_battles();
+    let pack = PackId::new("vehmod").unwrap();
+    let order =
+        PackOrderGraph::from_layers(vec![PackId::new("base").unwrap(), pack.clone()], &[]).unwrap();
+    let mut caps = CapabilitySet::new();
+    caps.insert(CAP_SIM_STATE);
+    caps.insert(CAP_SIM_SCRIPT);
+    let mut builder = PsivModRuntime::builder(order, vec![CapabilitySet::new(), caps]);
+    builder.register_hook(
+        HookId::new(HOOK_FIELD_TICK).unwrap(),
+        HookMeta {
+            layer: 1,
+            pack: pack.clone(),
+            handler_id: "after_veh_tick".into(),
+            phase: HookPhase::After,
+            priority: 0,
+        },
+        Arc::new(|_, ctx| {
+            ctx.emit(PsivModCommand::SetFlag {
+                key: "vehmod:post_ran".into(),
+                value: true,
+            })
+            .map_err(|e| e.to_string())
+        }),
+    );
+    builder.register_script(
+        "veh_script",
+        1,
+        pack,
+        true,
+        Arc::new(kit_script::ScriptProgram {
+            local_count: 0,
+            code: vec![
+                kit_script::Instr::Push(kit_script::ScriptVal::Bool(true)),
+                kit_script::Instr::WriteFlag("vehmod:script_ran".to_owned()),
+                kit_script::Instr::Push(kit_script::ScriptVal::Unit),
+                kit_script::Instr::Return,
+            ],
+            exprs: Vec::new(),
+        }),
+    );
+    rt.install_custom_mod_runtime(builder.build().unwrap());
+    rt.set_vehicle_index(1).unwrap();
+
+    let _ = rt.tick(Input::Neutral);
+    assert!(
+        rt.mod_state().flag("vehmod:script_ran"),
+        "vehicle field tick must advance cooperative scripts"
+    );
+    assert!(
+        rt.mod_state().flag("vehmod:post_ran"),
+        "vehicle field tick must run field.tick After/Observe hooks"
+    );
+}
+
+#[test]
+fn scene_state_writes_enforce_combined_state_limits_atomically() {
+    let (mut rt, _) = sandbox_runtime_with_battles();
+    let max_flags = kit_state::StateLimits::default().max_flags;
+    for i in 0..max_flags {
+        rt.mod_state_mut()
+            .set_flag(format!("scenemod:f{i}"), true)
+            .unwrap();
+    }
+    let scene = psiv_data::parse_scene_script(
+        "scene 0x0295\nname overflow_flag\nset_mod_flag scenemod:overflow true\nend\n",
+    )
+    .unwrap();
+    rt.register_data_scene(&scene).unwrap();
+    assert!(rt.start_event(0x0295));
+    let mut events = Vec::new();
+    for _ in 0..5 {
+        events.extend(rt.tick(Input::Neutral));
+        if !rt.scene_active() {
+            break;
+        }
+    }
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            RuntimeEvent::SceneFaulted {
+                fault: psiv_core::SceneFault::BadWrite
+            }
+        )),
+        "scene exceeding StateLimits must fault with BadWrite, got: {events:?}"
+    );
+    assert!(
+        !rt.mod_state().flag("scenemod:overflow"),
+        "rolled-back scene write must not exceed StateLimits"
+    );
+    assert_eq!(rt.mod_state().flags().len(), max_flags);
+}
+
+#[test]
+fn mod_smoke_succeeds_with_register_counter_hook() {
+    let scratch = psiv_testkit::scratch_dir("psiv-phase12-smoke-reg");
+    let sandbox = psiv_testkit::sandbox_pack();
+    let mods_dir = scratch.join("mods");
+    std::fs::create_dir_all(&mods_dir).unwrap();
+
+    let mod_dir = mods_dir.join("smokereg");
+    init_mod_dir(
+        &mod_dir,
+        &json!({
+            "schema_version": 1,
+            "id": "smokereg",
+            "name": "Smoke Register Counter",
+            "version": "1.0.0",
+            "kind": "overlay",
+            "capabilities": [CAP_SIM_STATE]
+        }),
+    )
+    .unwrap();
+    let rules_path = mod_dir.join("patches/rules/reg.json");
+    std::fs::create_dir_all(rules_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &rules_path,
+        serde_json::to_string_pretty(&json!({
+            "hooks": {
+                "boot_count": {
+                    "hook": "field.map_enter",
+                    "phase": "register",
+                    "commands": [
+                        { "op": "add_var", "key": "smokereg:boots", "delta": 1 }
+                    ]
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let catalog = ModCatalog::scan(&sandbox, &Selection::Folder(mods_dir)).unwrap();
+    let settings = ModSettings {
+        root: None,
+        entries: vec![kit_pack::ModEntry {
+            id: PackId::new("smokereg").unwrap(),
+            enabled: true,
+        }],
+    };
+    let plan = catalog.plan(&settings);
+    let (overlay, validated) = catalog.load_validated(&plan).unwrap();
+    let report = crate::run_mod_smoke_test(&overlay, validated)
+        .expect("mod smoke must pass with Register counter");
+    assert_eq!(report.mods_checked, 1);
+
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[test]
+fn canceled_field_tick_suppresses_scripts_and_field_movement() {
+    let (mut rt, _) = sandbox_runtime_with_battles();
+    let pack = PackId::new("tickveto").unwrap();
+    let order =
+        PackOrderGraph::from_layers(vec![PackId::new("base").unwrap(), pack.clone()], &[]).unwrap();
+    let mut caps = CapabilitySet::new();
+    caps.insert(CAP_SIM_STATE);
+    caps.insert(CAP_SIM_SCRIPT);
+    let mut builder = PsivModRuntime::builder(order, vec![CapabilitySet::new(), caps]);
+    builder.register_hook(
+        HookId::new(HOOK_FIELD_TICK).unwrap(),
+        HookMeta {
+            layer: 1,
+            pack: pack.clone(),
+            handler_id: "veto_tick".into(),
+            phase: HookPhase::Before,
+            priority: 0,
+        },
+        Arc::new(|_, ctx| ctx.cancel().map_err(|e| e.to_string())),
+    );
+    builder.register_script(
+        "should_not_run",
+        1,
+        pack,
+        true,
+        Arc::new(kit_script::ScriptProgram {
+            local_count: 0,
+            code: vec![
+                kit_script::Instr::Push(kit_script::ScriptVal::Bool(true)),
+                kit_script::Instr::WriteFlag("tickveto:ran".to_owned()),
+                kit_script::Instr::Push(kit_script::ScriptVal::Unit),
+                kit_script::Instr::Return,
+            ],
+            exprs: Vec::new(),
+        }),
+    );
+    rt.install_custom_mod_runtime(builder.build().unwrap());
+
+    let cell_before = rt.state().cell();
+    let events = rt.tick(Input::Direction(psiv_core::Direction::Right));
+    assert!(events.is_empty());
+    assert_eq!(rt.state().cell(), cell_before);
+    assert!(
+        !rt.mod_state().flag("tickveto:ran"),
+        "cancelled field.tick must not advance scripts"
+    );
 }

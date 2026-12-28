@@ -256,7 +256,7 @@ pub(super) fn construct_runtime_with_mods(
     runtime.sync_vehicle_selector()?;
     runtime.apply_travel_entry();
     if runtime.mod_runtime.is_active() {
-        runtime.mod_runtime.on_map_enter(
+        runtime.mod_runtime.on_map_enter_initial(
             placement.map_id,
             placement.spawn_index,
             &mut runtime.game,
@@ -771,7 +771,7 @@ impl Runtime {
         mod_rt.set_modules(preserved_modules);
         mod_rt.reset_transient_state();
         mod_rt.flush_commands(&mut self.game);
-        mod_rt.on_map_enter(self.map.id().0, 0, &mut self.game);
+        mod_rt.on_map_enter_initial(self.map.id().0, 0, &mut self.game);
         self.mod_runtime = mod_rt;
         Ok(())
     }
@@ -788,7 +788,7 @@ impl Runtime {
         mod_rt.set_modules(preserved_modules);
         mod_rt.reset_transient_state();
         mod_rt.flush_commands(&mut self.game);
-        mod_rt.on_map_enter(self.map.id().0, 0, &mut self.game);
+        mod_rt.on_map_enter_initial(self.map.id().0, 0, &mut self.game);
         self.mod_runtime = mod_rt;
     }
 

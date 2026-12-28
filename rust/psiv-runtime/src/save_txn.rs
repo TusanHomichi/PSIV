@@ -2,8 +2,10 @@
 //! powered by [`kit_state`], with fail-closed recovery compatibility for legacy
 //! pre-`kit-state` v1 write-ahead journals.
 
-use std::fs;
+use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 use kit_state::{
     CommitOutcome, PairedSlotPaths, StateError, StateLimits, commit_paired, read_paired_readonly,
@@ -176,11 +178,98 @@ fn try_read_legacy_v1_journal(
     Ok(LegacyV1Txn::decode_if_v1(&raw)?)
 }
 
+fn legacy_slot_mutex(lock_path: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: LazyLock<Mutex<BTreeMap<PathBuf, Weak<Mutex<()>>>>> =
+        LazyLock::new(|| Mutex::new(BTreeMap::new()));
+    let key = lock_path
+        .parent()
+        .and_then(|p| fs::canonicalize(p).ok())
+        .map_or_else(
+            || lock_path.to_path_buf(),
+            |p| p.join(lock_path.file_name().unwrap_or_default()),
+        );
+    let mut table = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    if table.len() > 64 {
+        table.retain(|_, weak| weak.strong_count() > 0);
+    }
+    if let Some(existing) = table.get(&key).and_then(Weak::upgrade) {
+        return existing;
+    }
+    let fresh = Arc::new(Mutex::new(()));
+    table.insert(key, Arc::downgrade(&fresh));
+    fresh
+}
+
+fn open_legacy_lock_exclusive(paths: &PairedSlotPaths) -> Result<File, RuntimeSaveError> {
+    let lock_path = paths.lock_path();
+    if let Ok(meta) = fs::symlink_metadata(&lock_path)
+        && !meta.file_type().is_file()
+    {
+        return Err(RuntimeSaveError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "slot lock path is not a regular file",
+        )));
+    }
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let file = opts.open(&lock_path)?;
+    if !file.metadata()?.file_type().is_file() {
+        return Err(RuntimeSaveError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "slot lock path is not a regular file",
+        )));
+    }
+    file.lock()?;
+    Ok(file)
+}
+
+fn with_legacy_exclusive_lock<T>(
+    paths: &PairedSlotPaths,
+    f: impl FnOnce() -> Result<T, RuntimeSaveError>,
+) -> Result<T, RuntimeSaveError> {
+    let mutex = legacy_slot_mutex(&paths.lock_path());
+    let _proc = mutex.lock().unwrap_or_else(|e| e.into_inner());
+    let _file = open_legacy_lock_exclusive(paths)?;
+    f()
+}
+
+fn with_legacy_shared_lock<T>(
+    paths: &PairedSlotPaths,
+    f: impl FnOnce() -> Result<T, RuntimeSaveError>,
+) -> Result<T, RuntimeSaveError> {
+    let mutex = legacy_slot_mutex(&paths.lock_path());
+    let _proc = mutex.lock().unwrap_or_else(|e| e.into_inner());
+    let lock_path = paths.lock_path();
+    let _file = match fs::symlink_metadata(&lock_path) {
+        Ok(meta) if meta.file_type().is_file() => {
+            let file = OpenOptions::new().read(true).open(&lock_path)?;
+            file.lock_shared()?;
+            Some(file)
+        }
+        Ok(_) => {
+            return Err(RuntimeSaveError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "slot lock path is not a regular file",
+            )));
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => return Err(RuntimeSaveError::Io(err)),
+    };
+    f()
+}
+
 fn recover_legacy_v1(
     directory: &Path,
     slot: usize,
     txn: &LegacyV1Txn,
 ) -> Result<bool, RuntimeSaveError> {
+    // Validate the ENTIRE legacy transaction before mutating or renaming any
+    // live file so a corrupt staged sidecar can never leave live SRAM mutated.
     let sram_tmp = match &txn.sram_op {
         LegacySramOp::Put(name) => Some(validate_legacy_staged_sibling(
             directory, slot, "sram", name,
@@ -193,25 +282,41 @@ fn recover_legacy_v1(
         .map(|name| validate_legacy_staged_sibling(directory, slot, "mod_state", name))
         .transpose()?;
 
-    match sram_tmp {
+    let sram_tmp_exists = match &sram_tmp {
+        Some(tmp) => tmp.try_exists()?,
+        None => false,
+    };
+    let sidecar_tmp_exists = match &sidecar_tmp {
         Some(tmp) => {
-            if tmp.try_exists()? {
-                fs::rename(&tmp, sram_path(directory, slot))?;
+            let exists = tmp.try_exists()?;
+            if exists {
+                let text = fs::read_to_string(tmp)?;
+                let parsed = parse_mod_state_str(&text)?;
+                let kit_file = parsed.to_kit_state_file()?;
+                kit_file
+                    .validate(&StateLimits::default())
+                    .map_err(map_state_error)?;
             }
+            exists
         }
-        None => match fs::remove_file(sram_path(directory, slot)) {
+        None => false,
+    };
+
+    // Every staged file and schema check succeeded — now apply renames/removals.
+    match (&sram_tmp, sram_tmp_exists) {
+        (Some(tmp), true) => {
+            fs::rename(tmp, sram_path(directory, slot))?;
+        }
+        (Some(_), false) => {}
+        (None, _) => match fs::remove_file(sram_path(directory, slot)) {
             Ok(()) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => return Err(RuntimeSaveError::Io(err)),
         },
     }
-    if let Some(sidecar_tmp) = sidecar_tmp {
-        if sidecar_tmp.try_exists()? {
-            let text = fs::read_to_string(&sidecar_tmp)?;
-            let _ = parse_mod_state_str(&text)?;
-            fs::rename(&sidecar_tmp, slot_mod_state_path(directory, slot))?;
-        }
-    } else if txn.remove_sidecar {
+    if let (Some(sidecar_tmp), true) = (&sidecar_tmp, sidecar_tmp_exists) {
+        fs::rename(sidecar_tmp, slot_mod_state_path(directory, slot))?;
+    } else if sidecar_tmp.is_none() && txn.remove_sidecar {
         remove_slot_mod_state(directory, slot)?;
     }
     remove_txn_file(directory, slot)?;
@@ -271,10 +376,16 @@ pub(crate) fn recover_slot_transaction(
     if !has_txn_file(directory, slot) {
         return Ok(false);
     }
-    if let Some(legacy) = try_read_legacy_v1_journal(directory, slot)? {
-        return recover_legacy_v1(directory, slot, &legacy);
-    }
     let paths = slot_paths(directory, slot)?;
+    let recovered_legacy = with_legacy_exclusive_lock(&paths, || {
+        if let Some(legacy) = try_read_legacy_v1_journal(directory, slot)? {
+            return recover_legacy_v1(directory, slot, &legacy);
+        }
+        Ok(false)
+    })?;
+    if recovered_legacy {
+        return Ok(true);
+    }
     recover_paired(&paths, &StateLimits::default()).map_err(map_state_error)
 }
 
@@ -291,10 +402,18 @@ pub(crate) fn read_slot_view_readonly(
     directory: &Path,
     slot: usize,
 ) -> Result<Option<SlotView>, RuntimeSaveError> {
-    if let Some(legacy) = try_read_legacy_v1_journal(directory, slot)? {
-        return read_legacy_v1_readonly(directory, slot, &legacy);
-    }
     let paths = slot_paths(directory, slot)?;
+    if has_txn_file(directory, slot) {
+        let legacy_view = with_legacy_shared_lock(&paths, || {
+            if let Some(legacy) = try_read_legacy_v1_journal(directory, slot)? {
+                return Ok(Some(read_legacy_v1_readonly(directory, slot, &legacy)?));
+            }
+            Ok(None)
+        })?;
+        if let Some(view) = legacy_view {
+            return Ok(view);
+        }
+    }
     let Some(view) =
         read_paired_readonly(&paths, &StateLimits::default()).map_err(map_state_error)?
     else {
@@ -316,10 +435,15 @@ pub(crate) fn commit_slot_transaction(
     sram_bytes: &[u8],
     sidecar: Option<&ModSaveStateFile>,
 ) -> Result<PathBuf, RuntimeSaveError> {
-    if let Some(legacy) = try_read_legacy_v1_journal(directory, slot)? {
-        let _ = recover_legacy_v1(directory, slot, &legacy)?;
-    }
     let paths = slot_paths(directory, slot)?;
+    if has_txn_file(directory, slot) {
+        let _ = with_legacy_exclusive_lock(&paths, || {
+            if let Some(legacy) = try_read_legacy_v1_journal(directory, slot)? {
+                return recover_legacy_v1(directory, slot, &legacy);
+            }
+            Ok(false)
+        })?;
+    }
     let kit_sidecar = sidecar
         .map(ModSaveStateFile::to_kit_state_file)
         .transpose()?;
@@ -493,6 +617,33 @@ mod tests {
             err,
             RuntimeSaveError::Io(ref io) if io.kind() == std::io::ErrorKind::InvalidData
         ));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_v1_corrupt_staged_sidecar_leaves_live_sram_untouched() {
+        let dir = psiv_testkit::scratch_dir("save-txn-legacy-v1-corrupt-sidecar");
+        fs::create_dir_all(&dir).unwrap();
+        let live_sram = sram_path(&dir, 0);
+        fs::write(&live_sram, b"LIVE-GOOD-SRAM").unwrap();
+
+        let sram_tmp = dir.join(".slot_1.sram.tmp.42.1");
+        let sidecar_tmp = dir.join(".slot_1.mod_state.tmp.42.1");
+        fs::write(&sram_tmp, b"NEW-UNVALIDATED-SRAM").unwrap();
+        fs::write(&sidecar_tmp, b"{ not valid json").unwrap();
+        fs::write(
+            txn_path(&dir, 0),
+            "v1\nsram=put:.slot_1.sram.tmp.42.1\nsidecar=put:.slot_1.mod_state.tmp.42.1\n",
+        )
+        .unwrap();
+
+        assert!(recover_slot_transaction(&dir, 0).is_err());
+        assert_eq!(
+            fs::read(&live_sram).unwrap(),
+            b"LIVE-GOOD-SRAM",
+            "corrupt staged sidecar must fail before mutating live SRAM"
+        );
+        assert!(sram_tmp.is_file(), "staged sram must remain unrenamed");
         let _ = fs::remove_dir_all(&dir);
     }
 }

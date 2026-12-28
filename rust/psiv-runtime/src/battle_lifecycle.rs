@@ -175,11 +175,14 @@ impl Runtime {
                     .count(),
             )
             .unwrap_or(u16::MAX);
+            let vh = battle.victory_hooks();
             // Battle_VictoryMessage ($30E6): the displayed pool must reach
             // Current_Money once, including vehicle battles. Escaping after
             // killing an enemy does not pay its accumulated pool.
             if is_victory {
-                if self.mod_runtime.is_active() {
+                if vh.checked {
+                    victory_cancelled = vh.cancelled;
+                } else if self.mod_runtime.is_active() {
                     victory_cancelled = self.mod_runtime.on_battle_victory_pre(
                         total_exp,
                         living_count,
@@ -298,6 +301,7 @@ impl Runtime {
                 self.mod_runtime.on_battle_victory_post(
                     total_exp,
                     living_count,
+                    base_meseta,
                     effective_meseta,
                     is_vehicle,
                     &mut self.game,
@@ -352,7 +356,7 @@ impl Runtime {
         party: Vec<psiv_core::battle::PartyMember>,
     ) -> Result<Vec<BattleEvent>, BridgeError> {
         let start = crate::session::BattleStart::Encounter(formation);
-        if self.mod_runtime.is_active() {
+        let start_budget = if self.mod_runtime.is_active() {
             let set = self
                 .battles
                 .as_ref()
@@ -365,17 +369,20 @@ impl Runtime {
                     "battle requested with an empty party".into(),
                 ));
             }
-            if self.mod_runtime.on_battle_start_pre(
+            let Some(remaining) = self.mod_runtime.on_battle_start_pre(
                 formation,
                 record.enemies.len(),
                 party.len(),
                 false,
                 &mut self.game,
-            ) {
+            ) else {
                 self.prepared_battle = None;
                 return Ok(Vec::new());
-            }
-        }
+            };
+            Some(remaining)
+        } else {
+            None
+        };
         let prepared = self.take_battle_load(start, party)?;
         let mut rng2 = crate::select_battle_rolls(
             self.battle_rng_mode,
@@ -392,12 +399,13 @@ impl Runtime {
         let party_count = battle.roster().side(psiv_core::battle::Side::Party).count();
         self.battle = Some(battle);
         self.scene_battle = None;
-        if self.mod_runtime.is_active() {
+        if let Some(remaining) = start_budget {
             self.mod_runtime.on_battle_start_post(
                 formation,
                 enemy_count,
                 party_count,
                 false,
+                remaining,
                 &mut self.game,
             );
         }

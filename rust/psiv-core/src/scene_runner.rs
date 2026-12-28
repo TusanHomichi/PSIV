@@ -692,6 +692,15 @@ impl SceneRunner {
         }
     }
 
+    /// Whether this scene contains any mod-namespaced state ops (`SceneOp::ModState`).
+    #[must_use]
+    pub fn has_mod_state_ops(&self) -> bool {
+        self.scene
+            .as_slice()
+            .iter()
+            .any(|op| matches!(op, SceneOp::ModState(_)))
+    }
+
     /// Releases a block that this tick's input or actor state has satisfied.
     /// A fault is an answer that would resume past the scene's end.
     fn unblock(&mut self, input: SceneInput) -> Option<SceneFault> {

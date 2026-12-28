@@ -455,6 +455,16 @@ fn compile_hooks(
                 ),
             ));
         }
+        if hook.phase == HookPhaseWire::Replace && hook.hook != HOOK_BATTLE_DAMAGE {
+            return Err(ModError::new(
+                pack.as_str(),
+                &doc,
+                format!(
+                    "hook `{handler_id}` uses `replace` phase on `{}`, which is only supported on `{HOOK_BATTLE_DAMAGE}`",
+                    hook.hook
+                ),
+            ));
+        }
         if hook.hook.starts_with("battle.")
             && (hook.cancel
                 || hook.override_value.is_some()
