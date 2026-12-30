@@ -187,6 +187,7 @@ impl Runtime {
         self.garuberk_eye_frames = 0;
         self.quake = None;
         self.dialogue_close = None;
+        self.effects.cram.clear_scene_flash();
         // Control goes back with the display on: the routine the cartridge
         // hands it to fades in itself, and the scenes that end dark are
         // listed in `psiv_core`'s `scenes::dark_display` census (#653).

@@ -155,9 +155,9 @@ scene! {
         @panel(0x190, 20),
         SAVE_PALETTE,
         SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
-                frames: 30,
-                hold: None,
-            }),
+            frames: 30,
+            holds: Cow::Borrowed(&[]),
+        }),
         SceneOp::WaitFrames(30),
         SceneOp::PlaySound(SFX_BARRIER_BROKEN),
         // $078220..$078231: `moveq #$1D, d7` / `jsr loc_58666` / `jsr

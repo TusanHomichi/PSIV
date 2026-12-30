@@ -764,15 +764,16 @@ Corrections this model brought, each checked against the US image:
   and clock limits. [RidingElevator](RIDING_ELEVATOR.md) now supplies its US
   range to the census: Out `$06C346`, In `$06C398`; its five DMA waits stay
   separate from the palette frames (#658).
-- `Event_DeVarsDefeated` and `Event_SaLewsDefeated` recorded a `FadeOut`
-  their bytes do not make: they tone the palette to white and back
-  (`Pal_IncreaseTone`, `loc_58666`; the loops are
-  [#571](https://github.com/TusanHomichi/PSIV/issues/571)) and return the field
-  its palette. Once `FadeOut` reached black on the CRAM it left the field
-  black, so the op is gone. A plain event (below `$8000`) has no cutscene
-  reload after it, so `scenes::plain_event_fades` requires every one that
-  fades out to fade back in, or names the caller that does: the Aiedo inn,
-  which also had not faded its palette back in after its scene.
+- `Event_DeVarsDefeated` and `Event_SaLewsDefeated` once recorded a `FadeOut`
+  their bytes do not make; they now run their retail `SAVE_PALETTE`, two
+  40-frame `Pal_IncreaseTone` brightening loops (first holding lines 0–1 at
+  `*(Map_Palettes_Addr)` and line 2 at `Pal_Init_Line_3`, then holding line 2
+  only), 10-frame `DoMainUpdatesLoop`, and 40-frame `loc_58666` restore back to
+  the field palette ([#574](https://github.com/TusanHomichi/PSIV/issues/574)). A
+  plain event (below `$8000`) has no cutscene reload after it, so
+  `scenes::plain_event_fades` requires every one that fades out to fade back
+  in, or names the caller that does: the Aiedo inn, which also had not faded
+  its palette back in after its scene.
 ### Drawing the CRAM
 
 `PresentationState` tracks `Runtime::cram()` in one shared `CramState`

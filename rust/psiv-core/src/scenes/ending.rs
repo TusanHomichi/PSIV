@@ -2,6 +2,8 @@
 //! panels, the staff roll, the credits renderer and the final Start gate
 //! (`docs/scenes/89_Ending.md`).
 
+use std::borrow::Cow;
+
 use crate::Direction;
 use crate::scene::{DialogueId, DialogueSource, DialogueWindow, SceneOp};
 use crate::scene_presentation::{
@@ -33,9 +35,9 @@ scene! {
         // $078F9C..$078FAD: `moveq #$3B, d7` / `jsr Pal_IncreaseTone` / `jsr
         // VInt_Prepare` / `dbra`: sixty frames, the tone and its frames.
         SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
-                frames: 60,
-                hold: None,
-            }),
+            frames: 60,
+            holds: Cow::Borrowed(&[]),
+        }),
         SceneOp::WaitFrames(60),
         SceneOp::Presentation(PresentationOp::WindowDestroy { render_mode: 2 }),
         SceneOp::Presentation(PresentationOp::ReloadMapChunks),
@@ -406,9 +408,9 @@ scene! {
         SceneOp::PlaySound(SOUND_STOP_ALL),
         // $079BD2..$079BE3: the same sixty-frame loop.
         SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
-                frames: 60,
-                hold: None,
-            }),
+            frames: 60,
+            holds: Cow::Borrowed(&[]),
+        }),
         SceneOp::WaitFrames(60),
         SceneOp::Presentation(PresentationOp::PaletteCopy {
                 source: PaletteSource::Fill(0),
@@ -522,9 +524,9 @@ scene! {
             }),
         // $07A0FA..$07A10B: the same sixty-frame loop.
         SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
-                frames: 60,
-                hold: None,
-            }),
+            frames: 60,
+            holds: Cow::Borrowed(&[]),
+        }),
         SceneOp::WaitFrames(60),
         SceneOp::LoadMap {
             map: 0x07B,

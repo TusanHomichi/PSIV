@@ -317,9 +317,9 @@ pub enum PresentationOp {
         /// Corrected loop count (the `dbra` count plus one): how many frames
         /// the tone steps over, not frames this record spends.
         frames: u16,
-        /// A palette range the loop rewrites from ROM after every tone step,
-        /// before the frame's `VInt_Prepare`, so it never brightens.
-        hold: Option<PaletteHold>,
+        /// Palette ranges the loop rewrites after every tone step, before the
+        /// frame's `VInt_Prepare`, so they never brighten.
+        holds: Cow<'static, [PaletteHold]>,
     },
     /// The `loc_58666` (`$058666`) / `VInt_Prepare` loop that follows a tone
     /// loop: for `frames` VBlanks, on each frame whose `Main_Frame_Count & 3`
@@ -674,16 +674,26 @@ pub struct CounterCycle {
     pub entries: u8,
 }
 
-/// The `trap #1` copy a tone loop makes each frame after `Pal_IncreaseTone`
-/// (`$58608`): `Event_EnterAngerTower`'s `lea Pal_Init_Line_3, a0` / `lea
-/// Palette_Line_3, a1` / `move.w #$F, d7` / `trap #1` (`$07383A..$073849`).
+/// One per-frame `trap #0`/`trap #1` write a
+/// [`PresentationOp::PaletteIncreaseTone`] loop makes after `Pal_IncreaseTone`
+/// (`$058608`) and before `VInt_Prepare` so a palette range never brightens:
+/// - `Pal_Init_Line_3` (`$00296300`) over `Palette_Line_3` (`$FFFFFB40`, 16
+///   words) in `Event_EnterAngerTower` (`$07383A`), `Event_ReFaze`
+///   (`$07169A`/`$0716C0`), `Event_DeVarsDefeated` (`$07178A`/`$0717B0`) and
+///   `Event_SaLewsDefeated` (`$071852`/`$071878`);
+/// - `trap #0` black (`Fill(0)`) over lines 0–1 (`$FFFFFB00`, 32 words) in
+///   `Event_ReFaze` (`$071690`);
+/// - `*(Map_Palettes_Addr)` (`MapLines`) over lines 0–1 (`$FFFFFB00`, 32
+///   words) in `Event_DeVarsDefeated` (`$07177A`) and `Event_SaLewsDefeated`
+///   (`$071842`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PaletteHold {
-    /// The ROM table the words are copied from.
-    pub source_rom_addr: u32,
-    /// The `Palette_Table_Buffer` address they are copied to.
+    /// Where the held words come from (`Rom`, `Fill` or `MapLines`).
+    pub source: PaletteSource,
+    /// The `Palette_Table_Buffer` address they are written to.
     pub destination_ram: u32,
-    /// Words copied (`trap #1` copies `d7 + 1`).
+    /// Words written (`trap #1` copies `d7 + 1`; `trap #0` clears
+    /// `2 * (d7 + 1)` words).
     pub words: u8,
 }
 
@@ -709,7 +719,7 @@ impl PaletteBuffer {
     }
 }
 
-/// Where a [`PresentationOp::PaletteCopy`] reads its words.
+/// Where a [`PresentationOp::PaletteCopy`] or [`PaletteHold`] reads its words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteSource {
     /// The same words of a palette buffer.
@@ -718,6 +728,10 @@ pub enum PaletteSource {
     Rom(u32),
     /// One literal value in every word (`trap #0` writes zero).
     Fill(u16),
+    /// The current map's lines 0–1 (`*(Map_Palettes_Addr)`, up to 32 words,
+    /// matching `loc_53F14` and the leading 32 words of
+    /// `MapRecord::map_update_palette`).
+    MapLines,
 }
 
 /// Plane selected by a credits scroll stage.

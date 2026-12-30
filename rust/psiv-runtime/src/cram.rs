@@ -27,7 +27,7 @@
 //! call ([`PresentationOp::EnableDisplay`]), and in a field or battle load.
 
 use psiv_core::palette::{self, PALETTE_WORDS};
-use psiv_core::{CounterCycle, PaletteBuffer, PaletteHold, PaletteSource, PresentationOp, SceneOp};
+use psiv_core::{CounterCycle, PresentationOp, SceneOp};
 use psiv_data::{MapRecord, ScenePalettes};
 
 /// `Pal_Init` (`$09F2BC`), the 64 words `InitVRAMAndCRAM` loads (`$05A68A`).
@@ -84,10 +84,11 @@ impl Default for CramView {
 /// A scene loop that spends frames.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Program {
-    /// `Pal_IncreaseTone`, then the hold's `trap #1`, every loop frame.
+    /// `Pal_IncreaseTone`, then each hold's `trap #0`/`trap #1`, every loop
+    /// frame.
     Tone {
         left: u16,
-        hold: Option<(usize, Vec<u16>)>,
+        holds: Vec<(usize, Vec<u16>)>,
     },
     /// `loc_58666` every loop frame.
     Restore { left: u16 },
@@ -177,6 +178,11 @@ pub(crate) struct Cram {
     /// counted down at the top of each tick and written when it reaches
     /// zero ([`Cram::tick`]).
     display_change: Option<(u16, bool)>,
+    /// `FieldObj_ReFaze` (`$0501C6`, `loc_50246` `$050246..$050285`): countdown
+    /// `$1C(a4)` starting at `$48` plus the six field words written to
+    /// `Palette_Table_Buffer+$6C` (words 54..60) on `Field_UpdateObjects`
+    /// passes while `counter > $16`.
+    refaze_flash: Option<(u16, [u16; 6])>,
 }
 
 impl Default for Cram {
@@ -188,6 +194,7 @@ impl Default for Cram {
             queued: None,
             unshown: None,
             display_change: None,
+            refaze_flash: None,
         }
     }
 }
@@ -221,6 +228,7 @@ impl Cram {
             queued: None,
             unshown: None,
             display_change: None,
+            refaze_flash: None,
         }
     }
 
@@ -383,7 +391,7 @@ impl Cram {
         self.start(
             Program::Tone {
                 left: frames,
-                hold: None,
+                holds: Vec::new(),
             },
             main_frame_count,
             cycle_index,
@@ -405,6 +413,28 @@ impl Cram {
         }
     }
 
+    /// One `Field_UpdateObjects` pass of `FieldObj_ReFaze` (`$0501C6`,
+    /// `loc_50246` `$050246..$050285`), alternating `Palette_Table_Buffer+$6C`
+    /// (words 54..60) between `$0EEE` and the six field words while `$1C(a4)`
+    /// counts from `$48` through `$17` (50 passes).
+    pub(crate) fn step_refaze_flash(&mut self) {
+        let Some((counter, field_words)) = self.refaze_flash else {
+            return;
+        };
+        if let Some(white) = palette::refaze_flash_white(counter) {
+            self.upload_unshown();
+            let words = if white { [0x0EEE; 6] } else { field_words };
+            self.write_run(54, &words);
+        }
+        let next = counter.saturating_sub(1);
+        self.refaze_flash = (next > 0x16).then_some((next, field_words));
+    }
+
+    /// Clears any scene-owned object flash state when a scene ends or faults.
+    pub(crate) fn clear_scene_flash(&mut self) {
+        self.refaze_flash = None;
+    }
+
     /// One call of `Pal_IncreaseTone` (`$058608`), before its VInt wait.
     /// Shared by scene programs and the event-battle field arm.
     pub(crate) fn increase_tone(&mut self, frame: u16) {
@@ -416,13 +446,13 @@ impl Cram {
     fn step(&mut self, program: Program, frame: u16, cycle_index: &mut u8) -> Option<Program> {
         let phase = palette::tone_phase(frame);
         match program {
-            Program::Tone { left, hold } => {
+            Program::Tone { left, holds } => {
                 if left == 0 {
                     return None;
                 }
                 self.increase_tone(frame);
                 let mut words = self.view.words;
-                if let Some((start, held)) = &hold {
+                for (start, held) in &holds {
                     for (offset, &value) in held.iter().enumerate() {
                         if let Some(word) = words.get_mut(start + offset) {
                             *word = value;
@@ -432,7 +462,7 @@ impl Cram {
                 self.set_live(words);
                 (left > 1).then_some(Program::Tone {
                     left: left - 1,
-                    hold,
+                    holds,
                 })
             }
             Program::Restore { left } => {
@@ -552,56 +582,6 @@ impl Cram {
         }
     }
 
-    fn copy(
-        &mut self,
-        source: PaletteSource,
-        destination: PaletteBuffer,
-        start: usize,
-        count: usize,
-        palettes: &ScenePalettes,
-    ) {
-        let values: Vec<u16> = match source {
-            PaletteSource::Buffer(PaletteBuffer::Live) => self
-                .view
-                .words
-                .iter()
-                .chain(&self.saved)
-                .skip(start)
-                .take(count)
-                .copied()
-                .collect(),
-            PaletteSource::Buffer(PaletteBuffer::Saved) => {
-                self.saved.iter().skip(start).take(count).copied().collect()
-            }
-            PaletteSource::Rom(at) => match self.rom(palettes, at, count) {
-                Some(found) => found.to_vec(),
-                None => return,
-            },
-            PaletteSource::Fill(value) => vec![value; count],
-        };
-        match destination {
-            PaletteBuffer::Live => {
-                self.write_run(start, &values);
-                // The buffers are adjacent in RAM. Boarding's 17-word copy
-                // at word 48 also writes word 0 of Palette_Table_Buffer_2.
-                for (offset, &value) in values.iter().enumerate() {
-                    if let Some(slot) = (start + offset).checked_sub(PALETTE_WORDS)
-                        && let Some(word) = self.saved.get_mut(slot)
-                    {
-                        *word = value;
-                    }
-                }
-            }
-            PaletteBuffer::Saved => {
-                for (offset, value) in values.into_iter().enumerate() {
-                    if let Some(word) = self.saved.get_mut(start + offset) {
-                        *word = value;
-                    }
-                }
-            }
-        }
-    }
-
     /// Applies one scene record on the tick the scene emits it. `map` is the
     /// current map's record, for `ReloadMapPalette`; `cycle_index` is
     /// `$FFFFECF3`. Returns the frames a [`SceneOp::FadeIn`],
@@ -646,7 +626,7 @@ impl Cram {
                     fade_in: matches!(op, SceneOp::FadeIn),
                     mode: 0,
                 };
-                return self.presentation(&fade, main_frame_count, palettes, cycle_index);
+                return self.presentation(&fade, main_frame_count, palettes, map, cycle_index);
             }
             &SceneOp::LoadPalette {
                 rom_addr,
@@ -679,8 +659,25 @@ impl Cram {
                     }
                 }
             }
+            // `FieldObj_ReFaze` (`$0501C6`, object `$2C0` at `$FFFFC340`):
+            // arms the `$1C(a4) = $48` countdown stepped on each
+            // `Field_UpdateObjects` pass (`Cram::step_refaze_flash`).
+            &SceneOp::ObjectAnimation {
+                object_id: 0x02C0, ..
+            } => {
+                let mut field_words = [0u16; 6];
+                if let Some(slice) = map
+                    .and_then(|record| record.map_update_palette.as_deref())
+                    .and_then(|words| words.get(54..60))
+                {
+                    field_words.copy_from_slice(slice);
+                } else {
+                    field_words.copy_from_slice(&self.saved[54..60]);
+                }
+                self.refaze_flash = Some((0x48, field_words));
+            }
             SceneOp::Presentation(op) => {
-                return self.presentation(op, main_frame_count, palettes, cycle_index);
+                return self.presentation(op, main_frame_count, palettes, map, cycle_index);
             }
             _ => {}
         }
@@ -707,292 +704,11 @@ impl Cram {
             entries: cycle.entries,
         })
     }
-
-    fn presentation(
-        &mut self,
-        op: &PresentationOp,
-        frame: u16,
-        palettes: &ScenePalettes,
-        cycle_index: &mut u8,
-    ) -> Option<u16> {
-        match op {
-            &PresentationOp::SetPaletteWords {
-                offset,
-                first,
-                second,
-            } => self.write_run(usize::from(offset), &[first, second]),
-            // `addi.w #add, (Palette_Table_Buffer + 2*offset)`.
-            &PresentationOp::AddPaletteWord { offset, add } => {
-                let slot = usize::from(offset);
-                if let Some(&word) = self.view.words.get(slot) {
-                    self.write(slot, word.wrapping_add(add));
-                }
-            }
-            &PresentationOp::PaletteCopy {
-                source,
-                destination,
-                start,
-                words,
-            } => self.copy(
-                source,
-                destination,
-                usize::from(start),
-                usize::from(words),
-                palettes,
-            ),
-            &PresentationOp::PaletteIncreaseTone { frames, hold } => {
-                let hold = hold.and_then(
-                    |PaletteHold {
-                         source_rom_addr,
-                         destination_ram,
-                         words,
-                     }| {
-                        let start = destination_ram.checked_sub(PALETTE_TABLE_BUFFER)? / 2;
-                        let found = self.rom(palettes, source_rom_addr, usize::from(words))?;
-                        Some((start as usize, found.to_vec()))
-                    },
-                );
-                self.start(Program::Tone { left: frames, hold }, frame, cycle_index);
-            }
-            &PresentationOp::PaletteRestoreTone { frames } => {
-                self.start(Program::Restore { left: frames }, frame, cycle_index);
-            }
-            &PresentationOp::PaletteToneFlash {
-                brighten,
-                words,
-                frames,
-            } => self.start(
-                Program::Flash {
-                    brighten,
-                    words: usize::from(words),
-                    left: frames,
-                },
-                frame,
-                cycle_index,
-            ),
-            // `loc_78296`: nine words a frame, then the frame's `dbf` wait.
-            PresentationOp::RykrosPaletteCycle {
-                source_rom_addr,
-                destination_ram,
-                words_per_frame,
-                delays,
-            } => {
-                let per = usize::from(*words_per_frame);
-                let start = destination_ram.checked_sub(PALETTE_TABLE_BUFFER)?;
-                let table = self.rom(palettes, *source_rom_addr, per * delays.len())?;
-                let mut writes = Vec::with_capacity(delays.len());
-                let mut at = 0u16;
-                for (index, &delay) in delays.iter().enumerate() {
-                    writes.push((at, start as usize / 2, table[index * per..][..per].to_vec()));
-                    at += u16::from(delay);
-                }
-                self.start(Program::Writes { elapsed: 0, writes }, frame, cycle_index);
-            }
-            // `loc_6ED4E`: three words of line `destination_ram`'s words 1-3,
-            // then `frame_delay` frames, `steps` times.
-            &PresentationOp::PaletteRampFromTable {
-                source_rom_addr,
-                destination_ram,
-                steps,
-                frame_delay,
-            } => {
-                let start = destination_ram.checked_sub(PALETTE_TABLE_BUFFER)? as usize / 2 + 1;
-                let table = self.rom(palettes, source_rom_addr, usize::from(steps) + 14)?;
-                let rows = palette::palette_ramp_writes(table, steps)?;
-                let writes = rows
-                    .into_iter()
-                    .enumerate()
-                    .map(|(n, row)| (n as u16 * frame_delay, start, row.to_vec()))
-                    .collect();
-                self.start(Program::Writes { elapsed: 0, writes }, frame, cycle_index);
-            }
-            // `loc_6E842`: two words a pass, then `frame_delay` frames.
-            &PresentationOp::PaletteCycleFromTable {
-                source_rom_addr,
-                offset,
-                second_skip,
-                steps,
-                frame_delay,
-            } => {
-                let Some(pairs) = palettes
-                    .words(source_rom_addr)
-                    .and_then(|table| palette::palette_cycle_writes(table, second_skip, steps))
-                else {
-                    self.record_missing(source_rom_addr);
-                    return None;
-                };
-                let writes = pairs
-                    .into_iter()
-                    .enumerate()
-                    .map(|(n, (first, second))| {
-                        (
-                            n as u16 * frame_delay,
-                            usize::from(offset),
-                            vec![first, second],
-                        )
-                    })
-                    .collect();
-                self.start(Program::Writes { elapsed: 0, writes }, frame, cycle_index);
-            }
-            // The Le Roof colour loops: `loc_70638`, then `VInt_Prepare`.
-            &PresentationOp::CounterPaletteCycle { cycle, frames } => {
-                let cycle = self.cycle(cycle, palettes)?;
-                self.start(
-                    Program::Cycle {
-                        cycle,
-                        left: frames,
-                    },
-                    frame,
-                    cycle_index,
-                );
-            }
-            // `loc_705D6`.
-            &PresentationOp::PaletteGrowIn {
-                source_rom_addr,
-                offset,
-                words,
-                passes,
-                cycle,
-            } => {
-                let table = self
-                    .rom(palettes, source_rom_addr, usize::from(words))?
-                    .to_vec();
-                let cycle = self.cycle(cycle, palettes)?;
-                self.start(
-                    Program::GrowIn {
-                        table,
-                        start: usize::from(offset),
-                        passes,
-                        pass: 0,
-                        cycle,
-                    },
-                    frame,
-                    cycle_index,
-                );
-            }
-            PresentationOp::EnableDisplay => self.enable_display_after_frame(),
-            // `Pal_VariableFadeOut`/`In` (`$05B168`, `$05B1B8`).
-            &PresentationOp::VariablePaletteFade { fade_in, mode } => {
-                // A held map load's words are the buffer the fade-in copies.
-                self.saved = self.unshown.take().unwrap_or(self.view.words);
-                let every = palette::dbf_frames(mode);
-                let (kind, first, count, frames) = if fade_in {
-                    // `trap #0` clears the buffer, `VDP_EnableDisplay` spends
-                    // one frame, then the passes.
-                    self.set_live([0; PALETTE_WORDS]);
-                    let count = palette::variable_fade_in_passes(&self.saved);
-                    let frames = palette::variable_fade_in_frames(&self.saved, mode);
-                    (Pass::VariableIn, 1, count, frames)
-                } else {
-                    let count = palette::variable_fade_out_passes(&self.view.words);
-                    let frames = palette::variable_fade_out_frames(&self.view.words, mode);
-                    (Pass::VariableOut, 0, count, frames)
-                };
-                if fade_in {
-                    self.enable_display_after_frame();
-                } else {
-                    // `jmp ClearSpriteTableBuf` once the last pass's frames
-                    // have passed: the frame after them is the first dark one.
-                    self.display_change = Some((frames, false));
-                }
-                self.start(
-                    Program::Passes {
-                        kind,
-                        elapsed: 0,
-                        first,
-                        every,
-                        count,
-                        words: PALETTE_WORDS,
-                    },
-                    frame,
-                    cycle_index,
-                );
-                return Some(frames);
-            }
-            // `Pal_VariableFadeOut_Lines_1_2` / `Pal_VariableFadeToPal2`
-            // (`$05B222`, `$05B26E`): the same passes over words 0-31.
-            &PresentationOp::TwoLinePaletteFade { fade_in, mode } => {
-                const WORDS: usize = 32;
-                let every = palette::dbf_frames(mode);
-                let (kind, count) = if fade_in {
-                    let count = palette::variable_fade_to_passes(
-                        &self.view.words[..WORDS],
-                        &self.saved[..WORDS],
-                    );
-                    (Pass::VariableIn, count)
-                } else {
-                    self.saved[..WORDS].copy_from_slice(&self.view.words[..WORDS]);
-                    (
-                        Pass::VariableOut,
-                        palette::variable_fade_out_passes(&self.view.words[..WORDS]),
-                    )
-                };
-                self.start(
-                    Program::Passes {
-                        kind,
-                        elapsed: 0,
-                        first: 0,
-                        every,
-                        count,
-                        words: WORDS,
-                    },
-                    frame,
-                    cycle_index,
-                );
-                return Some(passes_frames(0, every, count));
-            }
-            // `Pal_VariableFadeToRed` copies the buffer first; both run eight
-            // stages of `delay + 1` frames.
-            &PresentationOp::FadeToRed { lines } | &PresentationOp::FadeFromRed { lines } => {
-                let to_red = matches!(op, PresentationOp::FadeToRed { .. });
-                if to_red {
-                    self.saved = self.view.words;
-                }
-                self.start(
-                    Program::Passes {
-                        kind: if to_red { Pass::ToRed } else { Pass::FromRed },
-                        elapsed: 0,
-                        first: 0,
-                        every: palette::dbf_frames(lines),
-                        count: palette::RED_FADE_STAGES,
-                        words: PALETTE_WORDS,
-                    },
-                    frame,
-                    cycle_index,
-                );
-            }
-            // `loc_79C8E` / `loc_79CCA`: one word, stepped on every eighth
-            // frame until the step that ends the loop unstored.
-            &PresentationOp::EndingStaffRollFadeOut {
-                palette_offset,
-                step,
-            } => {
-                let slot = usize::from(palette_offset / 2);
-                let word = self.view.words.get(slot).copied().unwrap_or(0);
-                let fade = palette::staff_roll_fade_out(word, frame, step);
-                return Some(self.word_loop(slot, fade, frame, cycle_index));
-            }
-            &PresentationOp::EndingStaffRollFadeIn {
-                palette_offset,
-                step,
-                target_bit,
-            } => {
-                let slot = usize::from(palette_offset / 2);
-                let word = self.view.words.get(slot).copied().unwrap_or(0);
-                let fade = palette::staff_roll_fade_in(word, frame, step, target_bit);
-                return Some(self.word_loop(slot, fade, frame, cycle_index));
-            }
-            PresentationOp::EndingCreditsPaletteRamp { .. } => {
-                return Some(self.credits_ramp(op.clone(), frame, palettes, cycle_index));
-            }
-            _ => {}
-        }
-        None
-    }
 }
 
 mod ending;
 mod flight;
 mod inn;
+mod presentation;
 #[cfg(test)]
 mod tests;

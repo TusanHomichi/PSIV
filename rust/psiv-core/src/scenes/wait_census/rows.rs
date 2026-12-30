@@ -1,7 +1,7 @@
 //! The census's rows: one per retail wait of a censused scene, in scene-file
 //! order (#470). The checks that read them are in the parent module.
 
-use super::Claim::{Merged, Missing, Recorded, Wait, Within};
+use super::Claim::{Merged, Missing, Wait, Within};
 use super::Retail::{Facing, Frames, Main, Map, Step};
 use super::{DEZO, OBJECTS, Row, SHIP, frame, own, row};
 
@@ -185,6 +185,10 @@ pub(super) const ROWS: &[Row] = &[
     row("Event_CourageTowerTop", Main(0x07_1414), Wait(34)),
     // The wait before the pan back to `Character_1`.
     row("Event_CourageTowerTop", Main(0x07_1426), Missing(565)),
+    // Repaired (#574): `DoMainUpdatesLoop` at `$07160C`/`$071652`/`$0716E8`
+    // are explicit `WaitMainUpdates` ops, and the 64-frame restore (`$071636`)
+    // plus the Megid branch's tone/restore loops (`$071688`/`$0716B8`/`$071708`)
+    // are VInt-only `WaitFrames` ops. Facing calls remain #164.
     row("Event_ReFaze", Map(0x07_1584), Wait(1)),
     row("Event_ReFaze", Facing(0x07_1590), Missing(164)),
     row("Event_ReFaze", Map(0x07_1598), Wait(3)),
@@ -192,28 +196,24 @@ pub(super) const ROWS: &[Row] = &[
     row("Event_ReFaze", Map(0x07_15AC), Wait(5)),
     row("Event_ReFaze", Facing(0x07_15C6), Missing(164)),
     row("Event_ReFaze", Map(0x07_15E2), Wait(9)),
-    defect(DEZO, row("Event_ReFaze", Main(0x07_160C), Recorded(10))),
-    row("Event_ReFaze", Map(0x07_162E), Wait(11)),
-    // The 64-frame `loc_58666` restore (no map updates), transcribed after
-    // the FireBreath SFX, where retail's 136-frame wait runs.
-    defect(DEZO, row("Event_ReFaze", own(0x07_1636, false, false), Wait(13))),
-    row("Event_ReFaze", Main(0x07_1652), Missing(DEZO)),
-    // The Megid branch's tone loops and restore.
-    row("Event_ReFaze", own(0x07_1688, false, false), Missing(DEZO)),
-    row("Event_ReFaze", own(0x07_16B8, false, false), Missing(DEZO)),
-    row("Event_ReFaze", Main(0x07_16E8), Missing(DEZO)),
-    row("Event_ReFaze", own(0x07_1708, false, false), Missing(DEZO)),
-    // A `FadeOut` and 40 frames of map updates stand for the first of two
-    // 40-frame `Pal_IncreaseTone` loops; the second, and the restore after
-    // the objects' 10-frame wait, have no ops.
-    defect(DEZO, row("Event_DeVarsDefeated", own(0x07_1772, false, false), Wait(1))),
-    row("Event_DeVarsDefeated", own(0x07_17A8, false, false), Missing(DEZO)),
-    defect(DEZO, row("Event_DeVarsDefeated", Main(0x07_17F8), Recorded(2))),
-    row("Event_DeVarsDefeated", own(0x07_1808, false, false), Missing(DEZO)),
-    defect(DEZO, row("Event_SaLewsDefeated", own(0x07_183A, false, false), Wait(1))),
-    row("Event_SaLewsDefeated", own(0x07_1870, false, false), Missing(DEZO)),
-    defect(DEZO, row("Event_SaLewsDefeated", Main(0x07_18BC), Recorded(2))),
-    row("Event_SaLewsDefeated", own(0x07_18CC, false, false), Missing(DEZO)),
+    row("Event_ReFaze", Main(0x07_160C), Wait(12)),
+    row("Event_ReFaze", Map(0x07_162E), Wait(14)),
+    row("Event_ReFaze", own(0x07_1636, false, false), Within(16)),
+    row("Event_ReFaze", Main(0x07_1652), Wait(18)),
+    row("Event_ReFaze", own(0x07_1688, false, false), Within(25)),
+    row("Event_ReFaze", own(0x07_16B8, false, false), Within(27)),
+    row("Event_ReFaze", Main(0x07_16E8), Wait(28)),
+    row("Event_ReFaze", own(0x07_1708, false, false), Within(32)),
+    // Repaired (#574): both guardians' two 40-frame `Pal_IncreaseTone` loops,
+    // 10-frame `DoMainUpdatesLoop`, and 40-frame `loc_58666` restore.
+    row("Event_DeVarsDefeated", own(0x07_1772, false, false), Within(3)),
+    row("Event_DeVarsDefeated", own(0x07_17A8, false, false), Within(5)),
+    row("Event_DeVarsDefeated", Main(0x07_17F8), Wait(7)),
+    row("Event_DeVarsDefeated", own(0x07_1808, false, false), Within(10)),
+    row("Event_SaLewsDefeated", own(0x07_183A, false, false), Within(3)),
+    row("Event_SaLewsDefeated", own(0x07_1870, false, false), Within(5)),
+    row("Event_SaLewsDefeated", Main(0x07_18BC), Wait(7)),
+    row("Event_SaLewsDefeated", own(0x07_18CC, false, false), Within(10)),
     row("Cutscene_BeforeElsydeonCave", Map(0x07_84FC), Wait(5)),
     row("Cutscene_Reunion", Map(0x07_8AB2), Wait(3)),
     row("Cutscene_Reunion", Map(0x07_8AE4), Wait(10)),

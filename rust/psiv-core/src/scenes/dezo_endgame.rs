@@ -5,11 +5,14 @@
 //! tower flags, the transient party-slot bridge, Elsydeon, Reunion and the
 //! Profound Darkness battle handoff.
 
+use std::borrow::Cow;
+
 use super::{CHAZ, DEMI, GRYZ, HAHN, KYRA, RAJA, retained};
 use crate::geom::Direction;
 use crate::scene::{ActorRef, ObjectOp, SceneOp};
 use crate::scene_presentation::{
-    CameraSubject, PaletteHold, PresentationOp, RESTORE_PALETTE, variable_fade,
+    CameraSubject, PaletteBuffer, PaletteHold, PaletteSource, PresentationOp, RESTORE_PALETTE,
+    SAVE_PALETTE, variable_fade,
 };
 use crate::scenes::{cutscene, face, face_leader, scene, set_event_flag, standard};
 use crate::state::Flag;
@@ -30,6 +33,39 @@ const SFX_BARRIER_BROKEN: u8 = 0xE6;
 const SFX_DOOR_OPENED: u8 = 0xE2;
 const SFX_STAIRS: u8 = 0xDF;
 const SFX_TELEPORT: u8 = 0xDE;
+
+/// `Pal_Init_Line_3` (`$00296300`), copied over `Palette_Line_3` (`$FFFFFB40`,
+/// 16 words) on every frame of the Dezo tower/Anger tone loops so window/HUD
+/// line 2 never brightens.
+const PAL_INIT_LINE_3: u32 = 0x0029_6300;
+const HOLD_LINE_3: PaletteHold = PaletteHold {
+    source: PaletteSource::Rom(PAL_INIT_LINE_3),
+    destination_ram: 0xFFFF_FB40,
+    words: 16,
+};
+/// Second-stage tone hold: `Pal_Init_Line_3` over line 2 only.
+const LINE_3_HOLDS: &[PaletteHold] = &[HOLD_LINE_3];
+/// `Event_ReFaze` first-stage tone holds (`$071688`): `trap #0` black over
+/// lines 0–1 (`$FFFFFB00`, 32 words), then `Pal_Init_Line_3` over line 2.
+const REFAZE_TONE_HOLDS: &[PaletteHold] = &[
+    PaletteHold {
+        source: PaletteSource::Fill(0),
+        destination_ram: 0xFFFF_FB00,
+        words: 32,
+    },
+    HOLD_LINE_3,
+];
+/// `Event_DeVarsDefeated` (`$071772`) and `Event_SaLewsDefeated` (`$07183A`)
+/// first-stage tone holds: `*(Map_Palettes_Addr)` over lines 0–1 (`$FFFFFB00`,
+/// 32 words), then `Pal_Init_Line_3` over line 2.
+const GUARDIAN_TONE_HOLDS: &[PaletteHold] = &[
+    PaletteHold {
+        source: PaletteSource::MapLines,
+        destination_ram: 0xFFFF_FB00,
+        words: 32,
+    },
+    HOLD_LINE_3,
+];
 
 const ITEM_MAHLAY_DAGGER: u8 = 0x71;
 const ITEM_MAHLAY_SHIELD: u8 = 0x88;
@@ -283,42 +319,86 @@ scene! {
         // `$0715DA`: `move.b #5, ($FFFFED52).w` / `jsr
         // Pal_VariableFadeOut_Lines_1_2`.
         SceneOp::Presentation(PresentationOp::TwoLinePaletteFade {
-                fade_in: false,
-                mode: 5,
-            }),
+            fade_in: false,
+            mode: 5,
+        }),
         SceneOp::Wait(60),
+        // `$0715E8..$0715F5`: `trap #1`, all 64 words (`Live` -> `Saved`:
+        // lines 0–1 black, lines 2–3 lit).
+        SAVE_PALETTE,
+        // `$0715F6..$07160C`: temporary object `$2C0` at `$FFFFC340`,
+        // followed by `DoMainUpdatesLoop($3E)` (63 frames).
         SceneOp::ObjectAnimation {
             slot: 1,
             object_id: 0x2C0,
             art_tile: 0,
             frames: 63,
         },
+        SceneOp::WaitMainUpdates(63),
+        // `$071612..$07162B`: three longwords of `$0EEE0EEE` into
+        // `Palette_Table_Buffer+$6C` (6 words starting at word 54).
+        SceneOp::Presentation(PresentationOp::PaletteCopy {
+            source: PaletteSource::Fill(0x0EEE),
+            destination: PaletteBuffer::Live,
+            start: 54,
+            words: 6,
+        }),
         SceneOp::Wait(8),
+        // `$071636..$071645`: `moveq #$3F, d7` / `loc_58666` / `VInt_Prepare`
+        // (64 VInt-only frames), stepping words 54..60 back toward `Saved`
+        // before `SFXID_FireBreath`.
+        SceneOp::Presentation(PresentationOp::PaletteRestoreTone { frames: 64 }),
+        SceneOp::WaitFrames(64),
+        // `$071646`: `SFXID_FireBreath` (`$C2`); `$071652`: `DoMainUpdatesLoop($87)` (136 frames).
         SceneOp::PlaySound(0xC2),
-        SceneOp::Wait(64),
+        SceneOp::WaitMainUpdates(136),
+        // `$071658`: `MusicID_Suspicion` (`$9F`); `$071660`: bare `VInt_Prepare`.
         SceneOp::PlaySound(0x9F),
+        SceneOp::WaitFrames(1),
         SceneOp::RunDialogueResume,
         SceneOp::BranchChoice {
-            if_yes: 17,
-            if_no: 24,
+            if_yes: 23,
+            if_no: 38,
         },
+        // YES branch (`$07167C..$07173B`): Megid, two 40-frame `Pal_IncreaseTone`
+        // loops (`$071688` holds lines 0–1 black and line 2 `Pal_Init_Line_3`,
+        // `$0716B8` holds line 2 only), 10-frame `DoMainUpdatesLoop` (`$0716E8`),
+        // map lines 0–1 into `Saved` (`$0716EE`), `SFXID_BarrierBroken` (`$0716FE`),
+        // 40-frame `loc_58666` restore (`$071708`), Tower music (`$071718`/`$071720`),
+        // `Pal_VariableFadeToPal2` mode 2 (`$07172C`), set `$E1`, return 0.
         SceneOp::LearnTechnique {
             character: 0,
             technique: 0x10,
         },
-        SceneOp::PlaySound(0xC0),
-        SceneOp::SetSavedMusic(MUSIC_TOWER),
+        SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
+            frames: 40,
+            holds: Cow::Borrowed(REFAZE_TONE_HOLDS),
+        }),
+        SceneOp::WaitFrames(40),
+        SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
+            frames: 40,
+            holds: Cow::Borrowed(LINE_3_HOLDS),
+        }),
+        SceneOp::WaitFrames(40),
+        SceneOp::WaitMainUpdates(10),
+        SceneOp::Presentation(PresentationOp::PaletteCopy {
+            source: PaletteSource::MapLines,
+            destination: PaletteBuffer::Saved,
+            start: 0,
+            words: 32,
+        }),
+        SceneOp::PlaySound(SFX_BARRIER_BROKEN),
+        SceneOp::Presentation(PresentationOp::PaletteRestoreTone { frames: 40 }),
+        SceneOp::WaitFrames(40),
         SceneOp::PlaySound(MUSIC_TOWER),
-        // `$07172C`: `move.b #2, ($FFFFED52).w` / `jsr
-        // Pal_VariableFadeToPal2`, up to the words the fade-out copied.
-        // Retail refills `Palette_Table_Buffer_2` twice in between
-        // (`$0715F0`, all 64 words; `$0716EE`, the map's 32): #574.
+        SceneOp::SetSavedMusic(MUSIC_TOWER),
         SceneOp::Presentation(PresentationOp::TwoLinePaletteFade {
-                fade_in: true,
-                mode: 2,
-            }),
+            fade_in: true,
+            mode: 2,
+        }),
         set_event_flag(0xE1),
         SceneOp::Return(0),
+        // NO branch (`$07173C..$071759`): set `$E1`, battle `$19`, return 1.
         set_event_flag(0xE1),
         SceneOp::StartBattle(0x19),
         SceneOp::Return(1),
@@ -328,19 +408,36 @@ scene! {
     /// `$0064`, `Event_DeVarsDefeated`, `$07175A..$071821`.
     DE_VARS_DEFEATED = "Event_DeVarsDefeated", 0x0064, [
         standard(4),
-        // No fixed fade: retail copies the buffer to the second one and runs
-        // 40 frames of `Pal_IncreaseTone` (`$071772`), then 40 more, and after
-        // the barrier sound 40 of `loc_58666` back to the copy, so the field
-        // gets its palette back. Until those loops are ops (#571) this `Wait`
-        // stands for the first and the palette is left as it was.
-        SceneOp::Wait(40),
+        // `$071762..$07176F`: `trap #1`, all 64 words (`Live` -> `Saved`).
+        SAVE_PALETTE,
+        // `$071772..$0717A5`: 40 frames of `Pal_IncreaseTone` holding lines
+        // 0–1 at `*(Map_Palettes_Addr)` and line 2 at `Pal_Init_Line_3`.
+        SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
+            frames: 40,
+            holds: Cow::Borrowed(GUARDIAN_TONE_HOLDS),
+        }),
+        SceneOp::WaitFrames(40),
+        // `$0717A8..$0717CB`: 40 frames of `Pal_IncreaseTone` holding line 2
+        // at `Pal_Init_Line_3` while lines 0–1 brighten to white too.
+        SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
+            frames: 40,
+            holds: Cow::Borrowed(LINE_3_HOLDS),
+        }),
+        SceneOp::WaitFrames(40),
+        // `$0717CC..$0717FD`: guardian clear / chest setup metadata and
+        // `DoMainUpdatesLoop(9)` (10 frames).
         SceneOp::ObjectAnimation {
             slot: 0,
             object_id: 0,
             art_tile: 0,
             frames: 10,
         },
+        SceneOp::WaitMainUpdates(10),
+        // `$0717FE`: `SFXID_BarrierBroken` (`$E6`); `$071808`: 40 frames of
+        // `loc_58666` back toward `Saved`.
         SceneOp::PlaySound(SFX_BARRIER_BROKEN),
+        SceneOp::Presentation(PresentationOp::PaletteRestoreTone { frames: 40 }),
+        SceneOp::WaitFrames(40),
         set_event_flag(0xE5),
 
     ];
@@ -348,19 +445,36 @@ scene! {
     /// `$0065`, `Event_SaLewsDefeated`, `$071822..$0718E5`.
     SA_LEWS_DEFEATED = "Event_SaLewsDefeated", 0x0065, [
         standard(2),
-        // No fixed fade: retail copies the buffer to the second one and runs
-        // 40 frames of `Pal_IncreaseTone` (`$07183A`), then 40 more, and after
-        // the barrier sound 40 of `loc_58666` back to the copy, so the field
-        // gets its palette back. Until those loops are ops (#571) this `Wait`
-        // stands for the first and the palette is left as it was.
-        SceneOp::Wait(40),
+        // `$07182A..$071837`: `trap #1`, all 64 words (`Live` -> `Saved`).
+        SAVE_PALETTE,
+        // `$07183A..$07186D`: 40 frames of `Pal_IncreaseTone` holding lines
+        // 0–1 at `*(Map_Palettes_Addr)` and line 2 at `Pal_Init_Line_3`.
+        SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
+            frames: 40,
+            holds: Cow::Borrowed(GUARDIAN_TONE_HOLDS),
+        }),
+        SceneOp::WaitFrames(40),
+        // `$071870..$071893`: 40 frames of `Pal_IncreaseTone` holding line 2
+        // at `Pal_Init_Line_3` while lines 0–1 brighten to white too.
+        SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
+            frames: 40,
+            holds: Cow::Borrowed(LINE_3_HOLDS),
+        }),
+        SceneOp::WaitFrames(40),
+        // `$071894..$0718C1`: guardian clear / chest setup metadata and
+        // `DoMainUpdatesLoop(9)` (10 frames).
         SceneOp::ObjectAnimation {
             slot: 0,
             object_id: 0,
             art_tile: 0,
             frames: 10,
         },
+        SceneOp::WaitMainUpdates(10),
+        // `$0718C2`: `SFXID_BarrierBroken` (`$E6`); `$0718CC`: 40 frames of
+        // `loc_58666` back toward `Saved`.
         SceneOp::PlaySound(SFX_BARRIER_BROKEN),
+        SceneOp::Presentation(PresentationOp::PaletteRestoreTone { frames: 40 }),
+        SceneOp::WaitFrames(40),
         set_event_flag(0xE6),
 
     ];
@@ -704,13 +818,9 @@ scene! {
         // `Pal_Init_Line_3` (`$296300`) copied over `Palette_Line_3`
         // (`$FFFFFB40`, sixteen words), `VInt_Prepare`.
         SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
-                frames: 40,
-                hold: Some(PaletteHold {
-                    source_rom_addr: 0x0029_6300,
-                    destination_ram: 0xFFFF_FB40,
-                    words: 16,
-                }),
-            }),
+            frames: 40,
+            holds: Cow::Borrowed(LINE_3_HOLDS),
+        }),
         SceneOp::WaitFrames(40),
         // $073856..$073867: `moveq #$27, d7`; per frame `loc_58666` steps all
         // 64 words back toward `Palette_Table_Buffer_2`, then `VInt_Prepare`.
