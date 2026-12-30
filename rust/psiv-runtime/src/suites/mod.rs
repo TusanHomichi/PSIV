@@ -53,6 +53,7 @@ mod opening;
 mod palette;
 mod player_abilities;
 mod presentation_order;
+mod profound_darkness;
 mod progression;
 mod retail_boundaries;
 mod retained_window;

@@ -340,6 +340,8 @@ struct SceneScope {
     choice_pending: bool,
     /// `Cutscene_Ending`'s credits planes, scroll state and command runner.
     credits: Option<credits::EndingCredits>,
+    /// `Cutscene_ProfoundDarkness`'s 600-pass `loc_78ECE` flash/scroll loop.
+    profound_darkness: Option<map_updates::ProfoundDarknessLoop>,
 }
 
 /// An `Event_MoveCamera` pan in flight (`camera.rs`): twelve-bit targets,

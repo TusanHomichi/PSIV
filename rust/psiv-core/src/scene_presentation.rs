@@ -485,6 +485,22 @@ pub enum PresentationOp {
         /// The cycle each pass runs after its writes.
         cycle: CounterCycle,
     },
+    /// `loc_78ECE` (`$078ECE..$078F3D`, US `revision > 0`) in
+    /// `Cutscene_ProfoundDarkness`: `passes` (`move.w #$257, d7`: 600) passes
+    /// of `MapUpdate_TheEdgePart2_PalLine2` (`$055CDA`), `loc_55D78`
+    /// (`$055D78`, vertical per-2-cell sine scroll into VSRAM and
+    /// `Camera_Y_Pos_FG`), the `d6` countdown/flash body (`$078EE8..$078F31`:
+    /// unmasked `addi.w #$222` on word 0, masked `addi.l #$02220222` on
+    /// `Palette_Line_2` words 16..32, `SFXID_Tandle` on `d6 == 7`, and
+    /// `UpdateRNGSeed2` reload `(roll & $7F) + 9` on `d6 == 0`), and
+    /// `VInt_Prepare`, with neither `RunMapUpdates` nor `Field_UpdateObjects`.
+    /// The op blocks for every pass.
+    ProfoundDarknessFlashLoop {
+        /// `dbf` passes, already corrected (`move.w #$257, d7`: 600).
+        passes: u16,
+        /// Initial `d6` countdown (`moveq #$10, d6`: 16).
+        initial_countdown: u16,
+    },
     /// A map object's whole-pixel position after one frame of
     /// `SceneOp::DriftNpcs` (`FieldObj_UpdatePosition`, `$04501C`). The
     /// runtime writes it to the field map so occupancy, collision and the
@@ -652,7 +668,9 @@ impl PresentationOp {
                 Some(delays.iter().map(|&delay| u16::from(delay)).sum())
             }
             Self::CounterPaletteCycle { frames, .. } => Some(*frames),
-            Self::PaletteGrowIn { passes, .. } => Some(*passes),
+            Self::PaletteGrowIn { passes, .. } | Self::ProfoundDarknessFlashLoop { passes, .. } => {
+                Some(*passes)
+            }
             _ => None,
         }
     }

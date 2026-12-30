@@ -61,6 +61,7 @@ impl Runtime {
             self.tick_barrier_beams(false);
         }
         self.tick_quake(&mut events);
+        self.tick_profound_darkness_loop(&mut events);
         if self.garuberk_eye_frames > 0 {
             if self.frames & 1 == 0 {
                 let updates = &mut self.effects.updates;
@@ -181,6 +182,10 @@ impl Runtime {
     /// The runner and every piece of scene-only state go, on an ending and on
     /// a fault alike.
     pub(crate) fn clear_scene_state(&mut self) {
+        if self.scene_scope.profound_darkness.is_some() {
+            self.effects.updates.vertical_scroll = false;
+            self.effects.updates.scroll_writes.clear();
+        }
         self.scene = None;
         self.reset_scene_scope();
         self.scene_panel_sprites = false;
@@ -230,9 +235,10 @@ impl Runtime {
         let Some(driver) = self.scene_leader_driver() else {
             return;
         };
-        if self.camera_glide.is_some() {
-            // The pan owns the camera; keep the follow driver on the leader so
-            // the hand-back does not replay movement made meanwhile.
+        if self.camera_glide.is_some() || self.scene_scope.profound_darkness.is_some() {
+            // The pan (or `loc_55D78` vertical scroll) owns the camera; keep
+            // the follow driver on the leader so hand-back does not replay
+            // movement or clamp signed VSRAM camera writes.
             self.camera.reseat(driver);
             return;
         }
@@ -805,6 +811,19 @@ impl Runtime {
                         frames,
                         opening,
                     }) => self.quake = Some(crate::quake::Quake::new(frames, opening)),
+                    &SceneOp::Presentation(
+                        psiv_core::PresentationOp::ProfoundDarknessFlashLoop {
+                            passes,
+                            initial_countdown,
+                        },
+                    ) => {
+                        events.push(RuntimeEvent::ScenePresentation {
+                            panel_dialogue_mode: self.panel_dialogue_mode(),
+                            op,
+                        });
+                        self.start_profound_darkness_loop(passes, initial_countdown, events);
+                        return;
+                    }
                     &SceneOp::Presentation(psiv_core::PresentationOp::GaruberkEyeArtCycle {
                         frames,
                     }) => self.garuberk_eye_frames = frames,

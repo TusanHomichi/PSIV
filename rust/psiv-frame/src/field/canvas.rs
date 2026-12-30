@@ -93,10 +93,10 @@ impl FieldViewport {
         }
     }
 
-    /// The native `320x224` viewport anchored at `session`'s current camera.
+    /// The native `320x224` viewport anchored at `session`'s current sprite camera.
     #[must_use]
     pub fn for_session(session: &Session) -> Self {
-        Self::native(session.runtime().camera().position())
+        Self::native(session.runtime().sprite_camera().position())
     }
 
     /// Integer map-pixel coordinate of canvas pixel `(0, 0)`.
@@ -572,10 +572,8 @@ impl FieldCanvas {
                     edges,
                 )
             } else {
-                let edges = runtime
-                    .camera()
-                    .bounds_on(runtime.camera().active_plane())
-                    .edges;
+                let camera = runtime.sprite_camera();
+                let edges = camera.bounds_on(camera.active_plane()).edges;
                 (None, (0, 0), None, None, None, edges)
             };
 

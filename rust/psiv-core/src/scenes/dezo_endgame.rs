@@ -902,8 +902,21 @@ scene! {
         SceneOp::PlaySound(SFX_TELEPORT),
         variable_fade(true, 7),
         SceneOp::PlaySound(SOUND_STOP_ALL),
-        SceneOp::Wait(600),
+        // `$078E72` -> `loc_78ECE` (`$078ECE..$078F3D`, US `revision > 0`):
+        // 600 `VInt_Prepare`-only passes (`move.w #$257, d7`, `moveq #$10, d6`)
+        // of `MapUpdate_TheEdgePart2_PalLine2`, `loc_55D78`, `$0222` flashes
+        // on word 0 + line 2, `SFXID_Tandle` on `d6 == 7`, and `UpdateRNGSeed2`
+        // reloads on `d6 == 0`.
+        SceneOp::Presentation(PresentationOp::ProfoundDarknessFlashLoop {
+            passes: 600,
+            initial_countdown: 16,
+        }),
+        // `$078E76..$078E8B`: `move.w #$8B00, (a6)` and zero all four
+        // FG/BG camera position words.
+        SceneOp::SetCameraPos { x: 0, y: 0 },
         SceneOp::PlaySound(MUSIC_BLACK_BLOOD),
+        // `$078E94`: bare `jsr VInt_Prepare`.
+        SceneOp::WaitFrames(1),
         retained(3),
         set_event_flag(0xE8),
         SceneOp::SetSavedMusic(SOUND_STOP_ALL),

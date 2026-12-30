@@ -281,14 +281,27 @@ agility and dexterity, and enemy paralysis clearing each turn.
   plus map-effect/flag gating on `$E5`/`$E6`). `Event_ReFaze`'s three
   `Event_UpdateObjFacing` one-frame waits (`$071590`, `$0715A4`, `$0715C6`)
   remain under [#164](https://github.com/TusanHomichi/PSIV/issues/164).
-- **`ClearPlaneABuf` hides the whole map (#610).** `Cutscene_ProfoundDarkness`
-  clears only plane A's buffer (`$078D44`), draws the `$1DE03A` picture into
-  `$FFFF8198` (`(96, 24)`, CRAM line 3) and places the party at five fixed
-  positions (`($A0,$A0)..($C0,$C0)`, facing Up). The port now extracts and
-  draws the `$1DE03A` picture and places the party formation, while
-  `PresentationOp::ClearPlanes` still hides the field map (plane B included)
-  and `loc_78ECE`'s wavy VSRAM distortion / random `Tandle` flashes remain
-  the 600-tick wait
+- **`ClearPlaneABuf` and `loc_78ECE` presentation boundaries (#610, #575).**
+  `Cutscene_ProfoundDarkness` clears only plane A's buffer (`$078D44`), draws
+  the `$1DE03A` picture into `$FFFF8198` (`(96, 24)`, CRAM line 3), places
+  the party at five fixed positions (`($A0,$A0)..($C0,$C0)`, facing Up), and
+  runs `loc_78ECE` (`$078ECE..$078F3D`, US `revision > 0`): 600
+  `VInt_Prepare`-only passes of `MapUpdate_TheEdgePart2_PalLine2` (`$055CDA`),
+  `loc_55D78` (`$055D78`), `$0222` flashes on word 0 + `Palette_Line_2`,
+  `SFXID_Tandle` (`$CE`) on `d6 == 7`, and `UpdateRNGSeed2` countdown reloads
+  on `d6 == 0`, followed by camera reset (`$078E7A..$078E8B`), Black Blood
+  music, and one `VInt_Prepare` (`$078E94`). The port now models `loc_78ECE`
+  via `PresentationOp::ProfoundDarknessFlashLoop` without running
+  `RunMapUpdates` (`MapUpdate_TheEdgePalLine1` stays idle) and surfaces
+  `loc_55D78`'s 20-column VSRAM writes and `Camera_Y_Pos_FG` on `MapUpdateView`
+  and `Camera` while freezing the sprite camera (`Runtime::sprite_camera`) at
+  the pre-loop coordinates because `loc_78ECE` never rebuilds the VDP sprite
+  table, while three renderer/hardware details remain deliberate
+  omissions: `PresentationOp::ClearPlanes` hides both field planes rather than
+  only plane A (`$078D44`), the pre-`DMAPlanes_VInt` `Field_UpdateObjects`
+  call at `$078E38` is not stepped separately, and raw VDP register 11
+  per-2-cell VSRAM DMA distortion (`$078E44`, `$078E76`, `$055DC0..$055E21`)
+  is not raster-warped onto the rendered canvas
   ([87_ProfoundDarkness.md](../scenes/87_ProfoundDarkness.md)).
 - **Battle entry and its measured loading profiles (#663, #679).** A scene that sets `Routine_Exit_Flags` bit 3 returns through
   `RunEventBattle` (`ps4.asm:120803`) into `FieldRoutine_Battle2`, whose event

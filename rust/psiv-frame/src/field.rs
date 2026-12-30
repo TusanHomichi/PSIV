@@ -463,7 +463,7 @@ pub(super) fn sprites_in_viewport_with_gate(
     if let Some(what) = object_refusal(runtime, animation, scene.map(|ctx| ctx.visuals)) {
         return Err(Unsupported::Sprite(what));
     }
-    let camera = runtime.camera();
+    let camera = runtime.sprite_camera();
     let camera_error = match mode {
         RenderMode::Strict => camera_refusal(camera),
         RenderMode::Presentation => active_camera_geometry_refusal(camera),

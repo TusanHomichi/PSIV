@@ -435,6 +435,25 @@ impl Cram {
         self.refaze_flash = None;
     }
 
+    /// One pass of `Cutscene_ProfoundDarkness`'s `loc_78ECE` flash body
+    /// (`$078EE8..$078F31`, US `revision > 0`): delegates exact arithmetic,
+    /// `SFXID_Tandle` signaling, and `UpdateRNGSeed2` countdown reloads to
+    /// [`palette::profound_darkness_flash_step`] while keeping [`Cram`] the
+    /// sole writer of `Palette_Table_Buffer`.
+    pub(crate) fn apply_profound_darkness_flash(
+        &mut self,
+        countdown: &mut u16,
+        rolls: &mut impl psiv_core::battle::Rolls,
+    ) -> palette::ProfoundDarknessStep {
+        self.upload_unshown();
+        let mut words = self.view.words;
+        let step = palette::profound_darkness_flash_step(countdown, &mut words, rolls);
+        if step.flashed {
+            self.set_live(words);
+        }
+        step
+    }
+
     /// One call of `Pal_IncreaseTone` (`$058608`), before its VInt wait.
     /// Shared by scene programs and the event-battle field arm.
     pub(crate) fn increase_tone(&mut self, frame: u16) {

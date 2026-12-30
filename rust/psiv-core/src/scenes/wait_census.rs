@@ -372,9 +372,10 @@ fn within_ticks(op: &SceneOp) -> Option<u32> {
         SceneOp::Presentation(crate::PresentationOp::CounterPaletteCycle { frames, .. }) => {
             Some(u32::from(*frames))
         }
-        SceneOp::Presentation(crate::PresentationOp::PaletteGrowIn { passes, .. }) => {
-            Some(u32::from(*passes))
-        }
+        SceneOp::Presentation(
+            crate::PresentationOp::PaletteGrowIn { passes, .. }
+            | crate::PresentationOp::ProfoundDarknessFlashLoop { passes, .. },
+        ) => Some(u32::from(*passes)),
         _ => None,
     }
 }
@@ -388,6 +389,7 @@ fn vint_only(op: &SceneOp) -> bool {
             | SceneOp::Presentation(
                 crate::PresentationOp::CounterPaletteCycle { .. }
                     | crate::PresentationOp::PaletteGrowIn { .. }
+                    | crate::PresentationOp::ProfoundDarknessFlashLoop { .. }
             )
     )
 }
@@ -671,15 +673,22 @@ fn loop_end(rom: &[u8], at: usize) -> Option<usize> {
 }
 
 /// The passes of the scene's own loop from `at` to the `dbf` at `end`: the
-/// `moveq #n,dN` or `move.w #n,dN` ending at `at` that loads the `dbf`'s
-/// register, as the `dbf` runs it (n + 1). `None` when the loop ends on a
-/// `bcc` or its count is loaded elsewhere.
+/// `moveq #n,dN` or `move.w #n,dN` ending at `at` (optionally followed by one
+/// `moveq #imm,dM` into a different data register, as `loc_78ECE` loads `d6`
+/// after `move.w #$257, d7`) that loads the `dbf`'s register, as the `dbf` runs
+/// it (n + 1). `None` when the loop ends on a `bcc` or its count is loaded
+/// elsewhere.
 fn own_ticks(rom: &[u8], at: usize, end: usize) -> Option<u32> {
     let word = u16::from_be_bytes([rom[end], rom[end + 1]]);
     if word & 0xFFF8 != 0x51C8 {
         return None;
     }
     let register = word & 7;
+    let at = if rom[at - 2] & 0xF1 == 0x70 && u16::from((rom[at - 2] >> 1) & 7) != register {
+        at - 2
+    } else {
+        at
+    };
     if u16::from(rom[at - 2]) == 0x70 | register << 1 {
         return Some(u32::from(rom[at - 1]) + 1);
     }

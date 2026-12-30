@@ -112,6 +112,116 @@ fn writes(cram: &mut crate::cram::Cram, writes: &[PaletteWrite]) {
     }
 }
 
+/// `MapUpdate_TheEdgePart2_PalLine2` (`$055CDA`) / `EdgeLine` step: on frames
+/// with `Main_Frame_Count & 3 == 0`, writes the active frame's backdrop and
+/// line-2 entries and advances `$FFFFECF3` (`counters[1]`), wrapping to 0.
+fn step_edge_line(
+    cram: &mut crate::cram::Cram,
+    view: &mut MapUpdateView,
+    frames: u16,
+    table: &[Vec<PaletteWrite>],
+) {
+    if table.is_empty() {
+        return;
+    }
+    if frames & 3 == 0 {
+        // The counter is shared with other programs and kept across loads:
+        // one a longer table left restarts here.
+        if usize::from(view.counters[1]) >= table.len() {
+            view.counters[1] = 0;
+        }
+        writes(cram, &table[usize::from(view.counters[1])]);
+        view.counters[1] = view.counters[1].wrapping_add(1);
+        if usize::from(view.counters[1]) >= table.len() {
+            view.counters[1] = 0;
+        }
+    }
+}
+
+/// Retail wave-scroll step (`loc_55D1E` / `loc_55D78` / unsigned scroll):
+/// advances its counter (`$FFFFECF2` for unsigned, `$FFFFECFF` for signed and
+/// vertical), populates `scroll_writes`, and for `ScrollMode::Vertical`
+/// writes `scroll_writes[0].word` into `Camera_Y_Pos_FG`.
+fn step_scroll(
+    camera: &mut psiv_core::Camera,
+    view: &mut MapUpdateView,
+    mode: ScrollMode,
+    samples: &[u8],
+) {
+    let counter = if mode == ScrollMode::Unsigned { 0 } else { 2 };
+    view.counters[counter] = view.counters[counter].wrapping_add(1);
+    let phase = view.counters[counter];
+    let (fg_x, _) = camera.position_on(CameraPlane::Foreground);
+    let (_, bg_y) = camera.position_on(CameraPlane::Background);
+    view.vertical_scroll = mode == ScrollMode::Vertical;
+    let count = if view.vertical_scroll { 20 } else { 256 };
+    for row in 0..count {
+        let stride = match mode {
+            ScrollMode::Unsigned => 0x60,
+            ScrollMode::Signed => 4,
+            ScrollMode::Vertical => 0x2C,
+        };
+        let sample = samples[usize::from(phase.wrapping_add((row * stride) as u8))];
+        let displacement = match mode {
+            ScrollMode::Unsigned => i16::from(sample >> 3),
+            ScrollMode::Signed => (i16::from(sample as i8) >> 4) - 16,
+            ScrollMode::Vertical => i16::from(sample as i8) >> 5,
+        };
+        if view.vertical_scroll {
+            view.scroll(row * 4, displacement as u16);
+            view.scroll(row * 4 + 2, bg_y as u16);
+        } else {
+            view.scroll(row * 4, (fg_x as i16).wrapping_neg() as u16);
+            view.scroll(row * 4 + 2, displacement as u16);
+        }
+    }
+    if view.vertical_scroll {
+        camera.write_y_word(CameraPlane::Foreground, view.scroll_writes[0].word);
+    }
+}
+
+/// Live state for `Cutscene_ProfoundDarkness`'s 600-pass `loc_78ECE` loop
+/// (`$078ECE..$078F3D`, US `revision > 0`).
+pub(crate) struct ProfoundDarknessLoop {
+    /// Remaining `loc_78ED4` passes; stays `Some` with `left == 0` through
+    /// the final pass's frame so the vertical scroll and `Camera_Y_Pos_FG`
+    /// remain observable until the release tick clears them (`$078E76`).
+    left: u16,
+    /// Retail `d6` countdown (`moveq #$10, d6`, reloaded from `UpdateRNGSeed2`).
+    countdown: u16,
+    /// Extracted 256-byte `loc_423B4` wave table used by `loc_55D78`, located
+    /// once from the loaded pack when the loop starts.
+    scroll_samples: Option<Vec<u8>>,
+    /// Pre-loop camera frozen for sprite placement and viewport framing:
+    /// `loc_78ECE` rewrites `Camera_Y_Pos_FG` via `loc_55D78` without calling
+    /// `Field_UpdateObjects` or rebuilding the VDP sprite table, so party
+    /// sprites stay stationary at their pre-loop screen coordinates.
+    sprite_camera: psiv_core::Camera,
+}
+
+impl ProfoundDarknessLoop {
+    pub(crate) const fn sprite_camera(&self) -> &psiv_core::Camera {
+        &self.sprite_camera
+    }
+}
+
+fn find_scroll_samples(data: &psiv_data::GameData, current: psiv_data::MapId) -> Option<Vec<u8>> {
+    let from = |record: &MapRecord| -> Option<Vec<u8>> {
+        record.map_updates.as_deref()?.iter().find_map(|entry| {
+            if let UpdateProgram::Scroll { samples, .. } = &entry.program
+                && samples.len() == 256
+            {
+                Some(samples.clone())
+            } else {
+                None
+            }
+        })
+    };
+    data.map(current)
+        .and_then(from)
+        .or_else(|| data.maps().find_map(|(_, record)| from(record)))
+}
+
 /// Retail `loc_55864` / `loc_6F91E` / `loc_6F9BC`: ping-pong `$FFFFECF2`
 /// (`counters[0]`) across `0..frame_count` using `$FFFFECF3` (`counters[1]`)
 /// as direction (`0` = up, `1` = down), holding each endpoint for one step on
@@ -257,37 +367,7 @@ impl Runtime {
                     self.camera.shift_x_step(CameraPlane::Background, 2);
                 }
                 UpdateProgram::Scroll { mode, samples } => {
-                    let counter = if *mode == ScrollMode::Unsigned { 0 } else { 2 };
-                    view.counters[counter] = view.counters[counter].wrapping_add(1);
-                    let phase = view.counters[counter];
-                    let (fg_x, _) = self.camera.position_on(CameraPlane::Foreground);
-                    let (_, bg_y) = self.camera.position_on(CameraPlane::Background);
-                    view.vertical_scroll = *mode == ScrollMode::Vertical;
-                    let count = if view.vertical_scroll { 20 } else { 256 };
-                    for row in 0..count {
-                        let stride = match mode {
-                            ScrollMode::Unsigned => 0x60,
-                            ScrollMode::Signed => 4,
-                            ScrollMode::Vertical => 0x2C,
-                        };
-                        let sample = samples[usize::from(phase.wrapping_add((row * stride) as u8))];
-                        let displacement = match mode {
-                            ScrollMode::Unsigned => i16::from(sample >> 3),
-                            ScrollMode::Signed => (i16::from(sample as i8) >> 4) - 16,
-                            ScrollMode::Vertical => i16::from(sample as i8) >> 5,
-                        };
-                        if view.vertical_scroll {
-                            view.scroll(row * 4, displacement as u16);
-                            view.scroll(row * 4 + 2, bg_y as u16);
-                        } else {
-                            view.scroll(row * 4, (fg_x as i16).wrapping_neg() as u16);
-                            view.scroll(row * 4 + 2, displacement as u16);
-                        }
-                    }
-                    if view.vertical_scroll {
-                        self.camera
-                            .write_y_word(CameraPlane::Foreground, view.scroll_writes[0].word);
-                    }
+                    step_scroll(&mut self.camera, view, *mode, samples);
                 }
                 UpdateProgram::Crystals { colors, rest } => {
                     view.counters[0] = view.counters[0].wrapping_sub(1);
@@ -323,21 +403,7 @@ impl Runtime {
                     }
                 }
                 UpdateProgram::EdgeLine { frames, .. } => {
-                    if frames.is_empty() {
-                        continue;
-                    }
-                    if self.frames & 3 == 0 {
-                        // The counter is shared with other programs and kept
-                        // across loads: one a longer table left restarts here.
-                        if usize::from(view.counters[1]) >= frames.len() {
-                            view.counters[1] = 0;
-                        }
-                        writes(cram, &frames[usize::from(view.counters[1])]);
-                        view.counters[1] = view.counters[1].wrapping_add(1);
-                        if usize::from(view.counters[1]) >= frames.len() {
-                            view.counters[1] = 0;
-                        }
-                    }
+                    step_edge_line(cram, view, self.frames, frames);
                 }
                 UpdateProgram::Music {
                     secondary_map,
@@ -403,6 +469,97 @@ impl Runtime {
                 }
             }
         }
+    }
+
+    /// Installs `Cutscene_ProfoundDarkness`'s `loc_78ECE` loop (`$078ECE..$078F3D`)
+    /// and executes pass 0 on the op's tick (before its first `VInt_Prepare`).
+    pub(crate) fn start_profound_darkness_loop(
+        &mut self,
+        passes: u16,
+        initial_countdown: u16,
+        events: &mut Vec<crate::RuntimeEvent>,
+    ) {
+        if passes == 0 {
+            return;
+        }
+        let scroll_samples = find_scroll_samples(&self.data, psiv_data::MapId(self.map.id().0));
+        self.scene_scope.profound_darkness = Some(ProfoundDarknessLoop {
+            left: passes,
+            countdown: initial_countdown,
+            scroll_samples,
+            sprite_camera: self.camera,
+        });
+        self.step_profound_darkness_pass(events);
+    }
+
+    /// Advances an active `loc_78ECE` loop on subsequent scene ticks, or clears
+    /// its vertical-scroll staging state (`$078E76`: `move.w #$8B00, (a6)`) on
+    /// the tick the loop releases.
+    pub(crate) fn tick_profound_darkness_loop(&mut self, events: &mut Vec<crate::RuntimeEvent>) {
+        let Some(left) = self
+            .scene_scope
+            .profound_darkness
+            .as_ref()
+            .map(|loop_state| loop_state.left)
+        else {
+            return;
+        };
+        if left == 0 {
+            self.scene_scope.profound_darkness = None;
+            self.effects.updates.vertical_scroll = false;
+            self.effects.updates.scroll_writes.clear();
+            return;
+        }
+        self.step_profound_darkness_pass(events);
+    }
+
+    /// One pass of `loc_78ED4`: `MapUpdate_TheEdgePart2_PalLine2` (`$055CDA`),
+    /// `loc_55D78` (`$055D78`), and the US `revision > 0` countdown/flash body
+    /// (`$078EE8..$078F31`), without calling `RunMapUpdates`.
+    fn step_profound_darkness_pass(&mut self, events: &mut Vec<crate::RuntimeEvent>) {
+        let Some(mut state) = self.scene_scope.profound_darkness.take() else {
+            return;
+        };
+        if let Some(frames) = self
+            .data
+            .map(psiv_data::MapId(self.map.id().0))
+            .and_then(|record| record.map_updates.as_deref())
+            .and_then(|updates| {
+                updates.iter().find_map(|entry| match &entry.program {
+                    UpdateProgram::EdgeLine {
+                        sliding: true,
+                        frames,
+                    } => Some(frames.as_slice()),
+                    _ => None,
+                })
+            })
+        {
+            let crate::EffectOutcome {
+                updates: view,
+                cram,
+                ..
+            } = &mut self.effects;
+            step_edge_line(cram, view, self.frames, frames);
+        }
+        if let Some(samples) = state.scroll_samples.as_deref() {
+            let view = &mut self.effects.updates;
+            view.scroll_writes.clear();
+            step_scroll(&mut self.camera, view, ScrollMode::Vertical, samples);
+        }
+        let step = {
+            let mut rng2 = Rng2::with_surrogate(&mut self.rng, self.frames);
+            self.effects
+                .cram
+                .apply_profound_darkness_flash(&mut state.countdown, &mut rng2)
+        };
+        if step.play_tandle {
+            events.push(crate::RuntimeEvent::ScenePresentation {
+                panel_dialogue_mode: self.panel_dialogue_mode(),
+                op: psiv_core::SceneOp::PlaySound(psiv_core::palette::SFX_TANDLE),
+            });
+        }
+        state.left = state.left.saturating_sub(1);
+        self.scene_scope.profound_darkness = Some(state);
     }
 }
 
