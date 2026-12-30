@@ -1,0 +1,121 @@
+{
+  "conary": "note v1",
+  "change": "5yecyt34m9wfhrp3qxvcn5s7bf",
+  "repo": {
+    "owner": "TusanHomichi",
+    "name": "PSIV"
+  },
+  "pr": 1121,
+  "url": "https://github.com/TusanHomichi/PSIV/pull/1121",
+  "summary": "scenes: repair Re-Faze and guardian palette-loop timing",
+  "task": "tusanhomichi/psiv#574",
+  "author": {
+    "kind": "agent",
+    "login": "TusanHomichi",
+    "id": 41281403,
+    "session": "t3:c48d3629-6dd3-401b-97a1-881438660815"
+  },
+  "landing": {
+    "revision": "49322d8be5cd9bbf0731015139d5915909e7f518655904bd536294a535126525",
+    "before": "a1f2cac26e894c729f5164f3e22c65a8a8ee3a50",
+    "after": "8878aaf65d0a43b2b11266a5da015a6b56c5c000",
+    "by": {
+      "kind": "merge",
+      "login": "TusanHomichi",
+      "id": 41281403
+    },
+    "at": 1798656248000
+  },
+  "evidence": [
+    {
+      "kind": "ci",
+      "check": "changes",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52809564374/job/163467513737"
+    },
+    {
+      "kind": "ci",
+      "check": "house",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52809563707/job/163467510442"
+    },
+    {
+      "kind": "ci",
+      "check": "house/title (#1121)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52809563707"
+    },
+    {
+      "kind": "ci",
+      "check": "house/file-size (#1121)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52809563707"
+    },
+    {
+      "kind": "ci",
+      "check": "house/branch (#1121)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52809563707"
+    },
+    {
+      "kind": "ci",
+      "check": "house/mention (#1121)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52809563707"
+    },
+    {
+      "kind": "ci",
+      "check": "attest / attest",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52809564374/job/163474304903"
+    },
+    {
+      "kind": "ci",
+      "check": "bevy",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52809564374/job/163467641002"
+    },
+    {
+      "kind": "ci",
+      "check": "rust",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52809564374/job/163467640896"
+    },
+    {
+      "kind": "ci",
+      "check": "build (linux, ubuntu-22.04)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52809563721/job/163467512527"
+    },
+    {
+      "kind": "ci",
+      "check": "bevy (macos-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52809563747/job/163467511735"
+    },
+    {
+      "kind": "ci",
+      "check": "rust (macos-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52809563716/job/163467511401"
+    },
+    {
+      "kind": "ci",
+      "check": "bevy (windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52809563747/job/163467511251"
+    },
+    {
+      "kind": "ci",
+      "check": "rust (windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52809563716/job/163467510809"
+    },
+    {
+      "kind": "ci",
+      "check": "build (windows, windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52809563721/job/163467512474"
+    }
+  ]
+}
