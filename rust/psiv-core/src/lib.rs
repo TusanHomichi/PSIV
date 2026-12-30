@@ -159,7 +159,7 @@ pub use scene_presentation::{
     PresentationAsset, PresentationOp,
 };
 pub use scene_runner::drift::{CoordCmp, NpcDrift};
-pub use scene_runner::{Scene, SceneRunner, runner_for};
+pub use scene_runner::{Scene, SceneRunner, SceneUpdatePolicy, runner_for};
 pub use scene_types::{
     GetOffOp, GuildOp, ItemOp, JobBoardStep, ObjectOp, RideOp, RockyOp, SystemLine,
 };

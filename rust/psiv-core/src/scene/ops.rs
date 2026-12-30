@@ -660,19 +660,27 @@ pub enum SceneOp {
     /// rendering. The original text terminator clears it.
     SetRenderSpritesInCutscene(bool),
     /// Wait without running a map update — `VInt_PrepareLoop` (`$5A7AC`),
-    /// which is a *different* wait from [`SceneOp::Wait`].
+    /// which is a *different* wait from [`SceneOp::Wait`] and
+    /// [`SceneOp::WaitMainUpdates`].
     WaitFrames(u16),
-    /// Block for a fixed number of ticks, running map updates
-    /// (`DoMapUpdateLoop`, `$5A71E`).
+    /// Block for a fixed number of ticks, running map updates without
+    /// `Field_UpdateObjects` (`DoMapUpdateLoop`, `$5A71E`).
     ///
     /// The retail loop is a `dbra`, so a scene's literal `d0` runs `d0 + 1`
     /// times; transcriptions record the **already-corrected** tick count.
     ///
-    /// Retail scenes also block in `DoMainUpdatesLoop` (`$5A73C`, which
-    /// updates field objects first) and in loops of their own, and both are
-    /// transcribed as this op today. `scenes/wait_census.rs` records which
-    /// retail wait each `Wait` of a censused scene stands for (#470).
+    /// Unmigrated `DoMainUpdatesLoop` (`$5A73C`) sites still use this op until
+    /// their census repairs land; scenes with explicit main-update timing use
+    /// [`SceneOp::WaitMainUpdates`]. `scenes/wait_census.rs` records which
+    /// retail wait each wait of a censused scene stands for (#470).
     Wait(u16),
+    /// Block for a fixed number of ticks, running `Field_UpdateObjects`
+    /// (`$0447D8`) and `RunMapUpdates` (`$054938`) before `VInt_Prepare`
+    /// (`DoMainUpdatesLoop`, `$05A73C`, `ps4.asm:120971`).
+    ///
+    /// As with [`SceneOp::Wait`], transcriptions record the already-corrected
+    /// `d0 + 1` pass count.
+    WaitMainUpdates(u16),
     /// Block until `actor` finishes walking.
     WaitForActor {
         /// Who to wait for.

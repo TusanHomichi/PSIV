@@ -50,9 +50,10 @@ fn the_next_arc_claims_reject_an_omission_and_a_misclaim() {
     });
     assert_eq!(
         claim_problems(&as_wait),
-        [format!(
-            "{RIKA} op 59: a Wait for a loop with no map updates, without a defect"
-        )]
+        [
+            format!("{RIKA} op 61: update loop claimed Within VInt-only op Some(WaitFrames(60))"),
+            format!("{RIKA} op 59: a Wait for a loop with no map updates, without a defect"),
+        ]
     );
 
     // Each of the girls' frames after `Field_BuildSprites` is its own

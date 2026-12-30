@@ -126,6 +126,7 @@ impl SceneRefs {
             | SceneOp::SetRenderSpritesInCutscene(_)
             | SceneOp::WaitFrames(_)
             | SceneOp::Wait(_)
+            | SceneOp::WaitMainUpdates(_)
             | SceneOp::WaitForActor { .. }
             | SceneOp::WaitForStart
             | SceneOp::BranchFlag { .. }

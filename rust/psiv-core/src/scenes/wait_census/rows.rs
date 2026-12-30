@@ -140,48 +140,48 @@ pub(super) const ROWS: &[Row] = &[
     row("Cutscene_DarkForce1Defeated", Map(0x07_71FE), Wait(6)),
     row("Cutscene_DarkForce1Defeated", Map(0x07_720E), Wait(8)),
     // dezo_endgame.rs
-    // Seventeen `DoMainUpdatesLoop` calls and two `Event_StepObject` calls
-    // against five `Wait`s. Each `$2AC` spawn follows a 15-frame wait its
-    // `ObjectAnimation` records without blocking.
+    // Repaired (#573): all fifteen `DoMainUpdatesLoop` calls are explicit
+    // `WaitMainUpdates` ops and both `Event_StepObject` calls are eight-pass
+    // `StepFieldObject` ops (map updates without `Field_UpdateObjects`). The
+    // closing pan back to `Character_1` after `$0710DE` remains #565.
     row("Event_StrengthTowerTop", Main(0x07_0E60), Wait(1)),
-    defect(DEZO, row("Event_StrengthTowerTop", Main(0x07_0E7C), Recorded(2))),
-    defect(DEZO, row("Event_StrengthTowerTop", Main(0x07_0E9E), Recorded(3))),
-    defect(DEZO, row("Event_StrengthTowerTop", Main(0x07_0EC0), Recorded(4))),
-    defect(DEZO, row("Event_StrengthTowerTop", Main(0x07_0EE2), Recorded(5))),
-    row("Event_StrengthTowerTop", Main(0x07_0F04), Wait(6)),
-    row("Event_StrengthTowerTop", Main(0x07_0F16), Missing(DEZO)),
-    row("Event_StrengthTowerTop", Main(0x07_0F28), Missing(DEZO)),
-    row("Event_StrengthTowerTop", Main(0x07_0F30), Missing(DEZO)),
-    row("Event_StrengthTowerTop", Step(0x07_0F44), Missing(DEZO)),
-    row("Event_StrengthTowerTop", Step(0x07_0F58), Missing(DEZO)),
-    row("Event_StrengthTowerTop", Main(0x07_0F60), Missing(DEZO)),
-    row("Event_StrengthTowerTop", Main(0x07_0FB4), Wait(8)),
-    row("Event_StrengthTowerTop", Main(0x07_100C), Missing(DEZO)),
-    row("Event_StrengthTowerTop", Main(0x07_104C), Wait(10)),
-    row("Event_StrengthTowerTop", Main(0x07_10B2), Missing(DEZO)),
-    // Retail runs it after the speed-8 pan (`$071074`) and the 30-frame
-    // wait; the transcription runs it before the pan. The pan back after it
-    // is #565's.
-    defect(DEZO, row("Event_StrengthTowerTop", Main(0x07_10DE), Wait(12))),
-    // Each `$2BC` spawn is followed by a 2-frame wait its `ObjectAnimation`
-    // records; the second round of four spawns has no ops.
+    row("Event_StrengthTowerTop", Main(0x07_0E7C), Wait(2)),
+    row("Event_StrengthTowerTop", Main(0x07_0E9E), Wait(4)),
+    row("Event_StrengthTowerTop", Main(0x07_0EC0), Wait(6)),
+    row("Event_StrengthTowerTop", Main(0x07_0EE2), Wait(8)),
+    row("Event_StrengthTowerTop", Main(0x07_0F04), Wait(10)),
+    row("Event_StrengthTowerTop", Main(0x07_0F16), Wait(11)),
+    row("Event_StrengthTowerTop", Main(0x07_0F28), Wait(12)),
+    row("Event_StrengthTowerTop", Main(0x07_0F30), Wait(13)),
+    row("Event_StrengthTowerTop", Step(0x07_0F44), Within(14)),
+    row("Event_StrengthTowerTop", Step(0x07_0F58), Within(15)),
+    row("Event_StrengthTowerTop", Main(0x07_0F60), Wait(16)),
+    row("Event_StrengthTowerTop", Main(0x07_0FB4), Wait(18)),
+    row("Event_StrengthTowerTop", Main(0x07_100C), Wait(19)),
+    row("Event_StrengthTowerTop", Main(0x07_104C), Wait(21)),
+    row("Event_StrengthTowerTop", Main(0x07_10B2), Wait(24)),
+    row("Event_StrengthTowerTop", Main(0x07_10DE), Wait(25)),
+    // Repaired (#573): all sixteen assigned `DoMainUpdatesLoop` calls across
+    // both `$2BC` rounds and the `$2B4`/climax beats are explicit
+    // `WaitMainUpdates` ops. Facing frame `$07110A` remains #164; the final
+    // `$071426` 30-frame wait and closing pan back remain #565.
     row("Event_CourageTowerTop", Facing(0x07_110A), Missing(164)),
     row("Event_CourageTowerTop", Main(0x07_1122), Wait(2)),
-    defect(DEZO, row("Event_CourageTowerTop", Main(0x07_1152), Recorded(3))),
-    defect(DEZO, row("Event_CourageTowerTop", Main(0x07_118A), Recorded(4))),
-    defect(DEZO, row("Event_CourageTowerTop", Main(0x07_11BA), Recorded(5))),
-    defect(DEZO, row("Event_CourageTowerTop", Main(0x07_11F2), Recorded(6))),
-    row("Event_CourageTowerTop", Main(0x07_11FA), Wait(8)),
-    row("Event_CourageTowerTop", Main(0x07_122A), Missing(DEZO)),
-    row("Event_CourageTowerTop", Main(0x07_1262), Missing(DEZO)),
-    row("Event_CourageTowerTop", Main(0x07_1292), Missing(DEZO)),
-    row("Event_CourageTowerTop", Main(0x07_12CA), Missing(DEZO)),
-    row("Event_CourageTowerTop", Main(0x07_12D2), Missing(DEZO)),
-    row("Event_CourageTowerTop", Main(0x07_1332), Wait(12)),
-    row("Event_CourageTowerTop", Main(0x07_139E), Missing(DEZO)),
-    row("Event_CourageTowerTop", Main(0x07_13CA), Wait(14)),
-    row("Event_CourageTowerTop", Main(0x07_13F0), Missing(DEZO)),
-    row("Event_CourageTowerTop", Main(0x07_1414), Wait(16)),
+    row("Event_CourageTowerTop", Main(0x07_1152), Wait(4)),
+    row("Event_CourageTowerTop", Main(0x07_118A), Wait(7)),
+    row("Event_CourageTowerTop", Main(0x07_11BA), Wait(9)),
+    row("Event_CourageTowerTop", Main(0x07_11F2), Wait(12)),
+    row("Event_CourageTowerTop", Main(0x07_11FA), Wait(13)),
+    row("Event_CourageTowerTop", Main(0x07_122A), Wait(15)),
+    row("Event_CourageTowerTop", Main(0x07_1262), Wait(18)),
+    row("Event_CourageTowerTop", Main(0x07_1292), Wait(20)),
+    row("Event_CourageTowerTop", Main(0x07_12CA), Wait(23)),
+    row("Event_CourageTowerTop", Main(0x07_12D2), Wait(24)),
+    row("Event_CourageTowerTop", Main(0x07_1332), Wait(28)),
+    row("Event_CourageTowerTop", Main(0x07_139E), Wait(30)),
+    row("Event_CourageTowerTop", Main(0x07_13CA), Wait(31)),
+    row("Event_CourageTowerTop", Main(0x07_13F0), Wait(32)),
+    row("Event_CourageTowerTop", Main(0x07_1414), Wait(34)),
     // The wait before the pan back to `Character_1`.
     row("Event_CourageTowerTop", Main(0x07_1426), Missing(565)),
     row("Event_ReFaze", Map(0x07_1584), Wait(1)),

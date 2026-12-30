@@ -278,6 +278,7 @@ fn counted(row: &Row) -> bool {
 }
 
 mod campaign_tests;
+mod dezo_tests;
 mod next_arc_tests;
 mod rows;
 pub(super) mod shared_code;
@@ -327,12 +328,22 @@ fn same_kind(a: Retail, b: Retail) -> bool {
 }
 
 /// Whether a pass of the retail wait runs `RunMapUpdates`, as a native
-/// `Wait` does.
+/// `Wait` or `WaitMainUpdates` does.
 fn runs_map_updates(retail: Retail) -> bool {
     match retail {
         Map(_) | Main(_) | Step(_) => true,
         Retail::Own { map_updates, .. } => map_updates,
         Facing(_) | Retail::Frame { .. } | Frames(_) => false,
+    }
+}
+
+/// Whether a pass of the retail wait runs `Field_UpdateObjects`, as
+/// `WaitMainUpdates` does.
+fn runs_field_object_updates(retail: Retail) -> bool {
+    match retail {
+        Main(_) => true,
+        Retail::Own { objects, .. } | Retail::Frame { objects, .. } => objects,
+        Map(_) | Step(_) | Facing(_) | Frames(_) => false,
     }
 }
 
@@ -356,7 +367,9 @@ fn within_ticks(op: &SceneOp) -> Option<u32> {
         SceneOp::Presentation(crate::PresentationOp::BarrierBeamUpdates { frames, .. }) => {
             Some(u32::from(*frames))
         }
-        SceneOp::StepObjectAlongFacing { frames, .. } => Some(u32::from(*frames)),
+        SceneOp::StepFieldObject { frames, .. } | SceneOp::StepObjectAlongFacing { frames, .. } => {
+            Some(u32::from(*frames))
+        }
         SceneOp::WaitFrames(frames) => Some(u32::from(*frames)),
         SceneOp::Presentation(crate::PresentationOp::CounterPaletteCycle { frames, .. }) => {
             Some(u32::from(*frames))
@@ -394,7 +407,7 @@ fn claimed_ticks(row: &Row) -> Option<u32> {
     let op = |index: usize| scene(row.scene).ops.get(index);
     match row.claim {
         Wait(index) | Merged(index) => match op(index) {
-            Some(SceneOp::Wait(ticks)) => Some(u32::from(*ticks)),
+            Some(SceneOp::Wait(ticks) | SceneOp::WaitMainUpdates(ticks)) => Some(u32::from(*ticks)),
             _ => None,
         },
         Within(index) => op(index).and_then(within_ticks),
@@ -414,7 +427,7 @@ fn claim_problems(rows: &[Row]) -> Vec<String> {
                 .iter()
                 .filter(|row| row.scene == name && row.claim == Wait(index))
                 .count();
-            if matches!(op, SceneOp::Wait(_)) && claims != 1 {
+            if matches!(op, SceneOp::Wait(_) | SceneOp::WaitMainUpdates(_)) && claims != 1 {
                 problems.push(format!("{name} op {index}: a Wait with {claims} claims"));
             }
         }
@@ -440,14 +453,26 @@ fn claim_problems(rows: &[Row]) -> Vec<String> {
         let ops = censused_ops(row.scene);
         match row.claim {
             Wait(index) => {
-                if !matches!(ops.get(index), Some(SceneOp::Wait(_))) {
-                    problems.push(format!(
-                        "{} op {index}: claimed as a Wait, is {:?}",
-                        row.scene,
-                        ops.get(index)
-                    ));
+                match ops.get(index) {
+                    Some(SceneOp::Wait(_)) => {}
+                    Some(SceneOp::WaitMainUpdates(_)) => {
+                        if !(runs_map_updates(row.retail) && runs_field_object_updates(row.retail))
+                            && row.defect.is_none()
+                        {
+                            problems.push(format!(
+                                "{} op {index}: WaitMainUpdates for a loop without object and map updates",
+                                row.scene
+                            ));
+                        }
+                    }
+                    other => {
+                        problems.push(format!(
+                            "{} op {index}: claimed as a Wait, is {other:?}",
+                            row.scene
+                        ));
+                    }
                 }
-                // A native `Wait` runs map updates on every tick.
+                // A native `Wait` or `WaitMainUpdates` runs map updates on every tick.
                 if !runs_map_updates(row.retail) && row.defect.is_none() {
                     problems.push(format!(
                         "{} op {index}: a Wait for a loop with no map updates, without a defect",
@@ -462,11 +487,36 @@ fn claim_problems(rows: &[Row]) -> Vec<String> {
                 }
             }
             Within(index) => {
-                if ops.get(index).and_then(within_ticks).is_none() {
+                let op = ops.get(index);
+                if op.and_then(within_ticks).is_none() {
                     problems.push(format!(
-                        "{} op {index}: Within names an op that waits no loop, {:?}",
+                        "{} op {index}: Within names an op that waits no loop, {op:?}",
                         row.scene,
-                        ops.get(index)
+                    ));
+                }
+                if matches!(row.retail, Step(_))
+                    && !matches!(
+                        op,
+                        Some(
+                            SceneOp::StepFieldObject { .. } | SceneOp::StepObjectAlongFacing { .. }
+                        )
+                    )
+                {
+                    problems.push(format!(
+                        "{} op {index}: Step claimed Within non-step op {op:?}",
+                        row.scene
+                    ));
+                }
+                if matches!(row.retail, Frames(_)) && !op.is_some_and(vint_only) {
+                    problems.push(format!(
+                        "{} op {index}: Frames claimed Within non-VInt op {op:?}",
+                        row.scene
+                    ));
+                }
+                if matches!(row.retail, Map(_) | Main(_)) && op.is_some_and(vint_only) {
+                    problems.push(format!(
+                        "{} op {index}: update loop claimed Within VInt-only op {op:?}",
+                        row.scene
                     ));
                 }
                 // An own loop or bare frame with no updates may be waited
@@ -484,7 +534,7 @@ fn claim_problems(rows: &[Row]) -> Vec<String> {
                     } | Retail::Frame { objects: false, .. }
                 ) || matches!(row.retail, Retail::Frame { objects: true, .. })
                     && row.defect.is_some())
-                    && ops.get(index).is_some_and(vint_only);
+                    && op.is_some_and(vint_only);
                 if !matches!(row.retail, Map(_) | Main(_) | Step(_) | Frames(_)) && !bare {
                     problems.push(format!("{} op {index}: Within an own loop", row.scene));
                 }
@@ -505,7 +555,10 @@ fn claim_problems(rows: &[Row]) -> Vec<String> {
                 }
             }
             Merged(index) => {
-                if !matches!(ops.get(index), Some(SceneOp::Wait(_))) {
+                if !matches!(
+                    ops.get(index),
+                    Some(SceneOp::Wait(_) | SceneOp::WaitMainUpdates(_))
+                ) {
                     problems.push(format!(
                         "{} op {index}: merged into a Wait, is {:?}",
                         row.scene,
@@ -848,110 +901,4 @@ fn every_library_loop_call_in_a_censused_scene_has_a_row() {
     };
     let problems = coverage_problems(rom, ROWS);
     assert!(problems.is_empty(), "{problems:#?}");
-}
-
-/// The two fixed-frame helpers are what [`Retail::Step`] and
-/// [`Retail::Facing`] say, read from the US bytes: `Event_StepObject`'s
-/// loop (from past its two step stores) runs map updates and no object
-/// update; `Event_UpdateObjFacing` reaches its `rts` through one
-/// `VInt_Prepare` and neither update.
-#[test]
-fn the_shared_helpers_wait_as_their_rows_say() {
-    let Some(rom) = rom() else {
-        return;
-    };
-    let step = STEP_OBJECT as usize + 8;
-    let end = loop_end(rom, step).expect("Event_StepObject's dbf");
-    assert!(calls_in(rom, step, end, RUN_MAP_UPDATES));
-    assert!(!calls_in(rom, step, end, UPDATE_OBJECTS));
-    assert_eq!(calls(rom, step, end, VINT_PREPARE), 1);
-    assert_eq!(rom[end..end + 2], [0x51, 0xCA], "dbf d2");
-
-    let facing = UPDATE_OBJ_FACING as usize;
-    let rts = (facing..facing + 0x100)
-        .step_by(2)
-        .find(|&p| rom[p..p + 2] == [0x4E, 0x75])
-        .expect("Event_UpdateObjFacing's rts");
-    assert_eq!(calls(rom, facing, rts, VINT_PREPARE), 1);
-    assert!(!calls_in(rom, facing, rts, RUN_MAP_UPDATES));
-    assert!(!calls_in(rom, facing, rts, UPDATE_OBJECTS));
-    assert_eq!(loop_end(rom, facing), None, "no loop");
-
-    let frames = VINT_LOOP as usize;
-    let end = loop_end(rom, frames).expect("VInt_PrepareLoop's dbf");
-    assert_eq!(calls(rom, frames, end, VINT_PREPARE), 1);
-    assert!(!calls_in(rom, frames, end, RUN_MAP_UPDATES));
-    assert!(!calls_in(rom, frames, end, UPDATE_OBJECTS));
-    assert_eq!(rom[end..end + 2], [0x51, 0xC8], "dbf d0");
-    assert_eq!(rom[end + 4..end + 6], [0x4E, 0x75], "rts");
-}
-
-/// The checks reject what they exist to catch: an omitted claim or call, a
-/// wrong retail count, a recorded count without its defect.
-#[test]
-fn the_checks_reject_an_omission_and_a_wrong_count() {
-    let without = |keep: &dyn Fn(&Row) -> bool| -> Vec<Row> {
-        ROWS.iter().copied().filter(|row| keep(row)).collect()
-    };
-    let strength = "Event_StrengthTowerTop";
-
-    let omitted = without(&|row| !(row.scene == strength && row.claim == Wait(1)));
-    assert_eq!(
-        claim_problems(&omitted),
-        [format!("{strength} op 1: a Wait with 0 claims")]
-    );
-
-    let mut unflagged = ROWS.to_vec();
-    for row in &mut unflagged {
-        if row.scene == strength && row.claim == Recorded(2) {
-            row.defect = None;
-        }
-    }
-    assert_eq!(
-        claim_problems(&unflagged),
-        [format!(
-            "{strength} op 2: Recorded without the defect that adds the wait"
-        )]
-    );
-
-    let Some(rom) = rom() else {
-        return;
-    };
-    // `Wait(1)` (60 frames) moved to the 15-frame call after it, and
-    // `Recorded(2)` (15) to the 39-frame one.
-    let mut miscounted = ROWS.to_vec();
-    for row in &mut miscounted {
-        if row.scene == strength && row.claim == Wait(1) {
-            row.retail = Main(0x07_0E7C);
-        }
-        if row.scene == strength && row.claim == Recorded(2) {
-            row.retail = Main(0x07_0F04);
-        }
-        if row.scene == "Event_AngerTowerAlys" && row.claim == Within(2) {
-            row.retail = Step(0x07_1502);
-        }
-    }
-    assert_eq!(
-        retail_problems(rom, &miscounted),
-        [
-            format!("{strength} $070E7C: claims 60 frames, the loop runs 15"),
-            format!("{strength} $070F04: records 15 frames, the loop runs 39"),
-            "Event_AngerTowerAlys $071502: claims 8 frames, the loop runs 16".to_owned(),
-        ]
-    );
-
-    for (scene, retail) in [
-        (strength, Main(0x07_0F16)),
-        (strength, Step(0x07_0F44)),
-        ("Event_ReFaze", Facing(0x07_1590)),
-    ] {
-        let omitted = without(&|row| !(row.scene == scene && row.retail == retail));
-        assert_eq!(
-            coverage_problems(rom, &omitted),
-            [format!(
-                "{scene} ${:06X}: {retail:?} has no row",
-                retail_at(retail)
-            )]
-        );
-    }
 }
