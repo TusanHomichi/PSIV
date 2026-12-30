@@ -528,22 +528,27 @@ scene! {
 
     /// `$801F`, `Cutscene_Reunion`, `$078A7C..$078D2F`.
     REUNION = "Cutscene_Reunion", 0x801F, [
+        // `$078A7C..$078A8D`: `Event_MoveCharacter` on `Character_1` to `($1E0,$1C0)`.
         SceneOp::MoveActorTo {
             actor: LEADER,
             x: 0x1E0,
             y: 0x1C0,
             wait: true,
         },
-        SceneOp::Presentation(PresentationOp::SetObjectDestination {
-                slot: 0,
-                x: 0x1E0,
-                y: 0x1B0,
-            }),
-        SceneOp::Presentation(PresentationOp::SetObjectDestination {
-                slot: 1,
-                x: 0x1F0,
-                y: 0x1B0,
-            }),
+        // `$078A8E..$078A9D`: non-blocking destination write on `Field_Obj_Secondary`
+        // (`$FFFFC300`, map NPC slot 0 `NPCKyraSpaceport`) to `($1E0,$1B0)`.
+        SceneOp::SetActorDest {
+            actor: ActorRef::Npc(0),
+            x: 0x1E0,
+            y: 0x1B0,
+        },
+        // `$078A9E..$078AAF`: `Event_MoveObjectStatic` (`$05AA46`, call `$078AAA`)
+        // on `$FFFFC340` (map NPC slot 1 `NPCRajaSpaceport`) to `($1F0,$1B0)`.
+        SceneOp::MoveObjectStatic {
+            actor: ActorRef::Npc(1),
+            x: 0x1F0,
+            y: 0x1B0,
+        },
         SceneOp::Wait(40),
         SceneOp::InitVramAndCram,
         SceneOp::FadeIn,

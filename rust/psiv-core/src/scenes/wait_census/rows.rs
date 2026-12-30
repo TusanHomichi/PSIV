@@ -2,7 +2,7 @@
 //! order (#470). The checks that read them are in the parent module.
 
 use super::Claim::{Merged, Missing, Wait, Within};
-use super::Retail::{Facing, Frames, Main, Map, Step};
+use super::Retail::{Facing, Frames, Main, Map, MoveStatic, Step};
 use super::{OBJECTS, Row, SHIP, frame, own, row};
 
 /// A row whose count is the retail one, with the issue that fixes its
@@ -207,6 +207,11 @@ pub(super) const ROWS: &[Row] = &[
     row("Event_SaLewsDefeated", Main(0x07_18BC), Wait(7)),
     row("Event_SaLewsDefeated", own(0x07_18CC, false, false), Within(10)),
     row("Cutscene_BeforeElsydeonCave", Map(0x07_84FC), Wait(5)),
+    // Repaired (#576): `Event_MoveObjectStatic` (`$05AA46`, call `$078AAA`)
+    // blocks until `$FFFFC340` (`NPCRajaSpaceport`, slot 1) reaches `($1F0,$1B0)`
+    // while running `Field_UpdateObjects` and `RunMapUpdates` without moving
+    // the camera.
+    row("Cutscene_Reunion", MoveStatic(0x07_8AAA), Within(2)),
     row("Cutscene_Reunion", Map(0x07_8AB2), Wait(3)),
     row("Cutscene_Reunion", Map(0x07_8AE4), Wait(10)),
     row("Cutscene_Reunion", Map(0x07_8AF4), Wait(12)),

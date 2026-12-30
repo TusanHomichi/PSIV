@@ -98,14 +98,11 @@ impl Runtime {
             return events;
         };
         let mut finished = self.scene.as_ref().is_some_and(|r| r.is_finished());
-        for effect in effects {
-            self.translate_scene_effect(effect, &mut events);
-            if self.scene.is_none() {
-                return events;
-            }
+        let mut arrived_npcs = Vec::new();
+        if !self.apply_scene_effects(effects, &mut events, &mut arrived_npcs) {
+            return events;
         }
-        // A pan with no distance to go costs the cartridge no frame: the scene
-        // runs on within this one. Every other camera wait starts a glide.
+        // Empty pans cost no frame; any other camera wait starts a glide.
         while self.camera_glide.is_none()
             && self
                 .scene
@@ -120,13 +117,11 @@ impl Runtime {
                 return events;
             };
             finished = self.scene.as_ref().is_some_and(|r| r.is_finished());
-            for effect in effects {
-                self.translate_scene_effect(effect, &mut events);
-                if self.scene.is_none() {
-                    return events;
-                }
+            if !self.apply_scene_effects(effects, &mut events, &mut arrived_npcs) {
+                return events;
             }
         }
+        self.sync_static_object_npcs(&arrived_npcs);
         self.tick_scene_camera();
         if finished {
             self.resume_party_from_scene(&mut events);
@@ -235,10 +230,14 @@ impl Runtime {
         let Some(driver) = self.scene_leader_driver() else {
             return;
         };
-        if self.camera_glide.is_some() || self.scene_scope.profound_darkness.is_some() {
-            // The pan (or `loc_55D78` vertical scroll) owns the camera; keep
-            // the follow driver on the leader so hand-back does not replay
-            // movement or clamp signed VSRAM camera writes.
+        if self.camera_glide.is_some()
+            || self.scene_scope.profound_darkness.is_some()
+            || self
+                .scene
+                .as_ref()
+                .is_some_and(psiv_core::SceneRunner::holds_static_camera)
+        {
+            // Pan, `loc_55D78`, or `Event_MoveObjectStatic` holds the camera.
             self.camera.reseat(driver);
             return;
         }

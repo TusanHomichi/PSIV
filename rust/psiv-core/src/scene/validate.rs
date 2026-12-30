@@ -447,6 +447,7 @@ pub fn validate_scene_ops(ops: &[SceneOp]) -> Result<(), SceneValidationError> {
             SceneOp::MoveActor { actor, .. }
             | SceneOp::PlaceActor { actor, .. }
             | SceneOp::SetActorDest { actor, .. }
+            | SceneOp::MoveObjectStatic { actor, .. }
             | SceneOp::Face { actor, .. }
             | SceneOp::MoveActorTo { actor, .. }
             | SceneOp::MoveActorOffset { actor, .. }

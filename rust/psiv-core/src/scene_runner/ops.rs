@@ -334,6 +334,14 @@ impl SceneRunner {
                     effects,
                 ));
             }
+            SceneOp::MoveObjectStatic { actor, x, y } => {
+                return Self::check_ok(self.start_static_object_move(
+                    map,
+                    actor,
+                    pixel_cell(x, y),
+                    effects,
+                ));
+            }
             SceneOp::RestoreMapChunks { ref chunks } => {
                 let chunks = chunks.clone();
                 effects.push(SceneEffect::MapChunksRestored { chunks });
