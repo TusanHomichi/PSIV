@@ -154,9 +154,9 @@ fn every_scene_matches_its_docs_op_count() {
         ("Event_CourageTowerTop", 36),
         ("Event_DeVars", 4),
         ("Event_SaLews", 4),
-        ("Event_ReFaze", 27),
-        ("Event_DeVarsDefeated", 5),
-        ("Event_SaLewsDefeated", 5),
+        ("Event_ReFaze", 41),
+        ("Event_DeVarsDefeated", 12),
+        ("Event_SaLewsDefeated", 12),
         ("Cutscene_BeforeElsydeonCave", 17),
         ("Cutscene_Elsydeon", 118),
         ("Cutscene_Reunion", 38),
@@ -536,7 +536,7 @@ fn a_tone_loop_without_its_frames_is_reported() {
     let tone = || {
         SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
             frames: 60,
-            hold: None,
+            holds: std::borrow::Cow::Borrowed(&[]),
         })
     };
     assert_eq!(tone_loops_without_their_frames(&[tone()]), vec![0]);
@@ -650,13 +650,13 @@ fn palette_record_fault(op: &PresentationOp) -> Option<&'static str> {
     let buffer = |ram: u32, words: u32| {
         (0xFFFF_FB00..0xFFFF_FB80).contains(&ram) && ram + 2 * words <= 0xFFFF_FB80
     };
-    match *op {
-        PresentationOp::LoadSceneAsset {
+    match op {
+        &PresentationOp::LoadSceneAsset {
             destination_ram, ..
         } if (0xFFFF_FB00..0xFFFF_FC00).contains(&destination_ram) => {
             Some("palette load without a word count")
         }
-        PresentationOp::SetPaletteWords {
+        &PresentationOp::SetPaletteWords {
             offset,
             first,
             second,
@@ -669,10 +669,10 @@ fn palette_record_fault(op: &PresentationOp) -> Option<&'static str> {
                 None
             }
         }
-        PresentationOp::AddPaletteWord { offset, .. } => {
+        &PresentationOp::AddPaletteWord { offset, .. } => {
             (offset > 63).then_some("offset past the buffer")
         }
-        PresentationOp::PaletteCopy {
+        &PresentationOp::PaletteCopy {
             start,
             words,
             source,
@@ -689,28 +689,50 @@ fn palette_record_fault(op: &PresentationOp) -> Option<&'static str> {
                 Some("copy past the buffer")
             } else if matches!(source, crate::PaletteSource::Fill(v) if v & !CRAM != 0) {
                 Some("not a CRAM word")
+            } else if matches!(source, crate::PaletteSource::MapLines) && words > 32 {
+                Some("map lines copy past line 1")
             } else {
                 None
             }
         }
-        PresentationOp::PaletteIncreaseTone {
-            hold: Some(hold), ..
-        } => (!buffer(hold.destination_ram, u32::from(hold.words))).then_some("hold outside"),
+        PresentationOp::PaletteIncreaseTone { holds, .. } => {
+            for hold in holds.iter() {
+                if !buffer(hold.destination_ram, u32::from(hold.words)) {
+                    return Some("hold outside");
+                }
+                if !(hold.destination_ram - 0xFFFF_FB00).is_multiple_of(2) {
+                    return Some("hold unaligned");
+                }
+                match hold.source {
+                    crate::PaletteSource::Fill(v) if v & !CRAM != 0 => {
+                        return Some("not a CRAM word");
+                    }
+                    crate::PaletteSource::MapLines if hold.words > 32 => {
+                        return Some("map lines hold past line 1");
+                    }
+                    crate::PaletteSource::Buffer(_) => {
+                        return Some("buffer hold unsupported");
+                    }
+                    _ => {}
+                }
+            }
+            None
+        }
         PresentationOp::RykrosPaletteCycle {
             destination_ram,
             words_per_frame,
             ..
-        } => (!buffer(destination_ram, u32::from(words_per_frame))).then_some("cycle outside"),
-        PresentationOp::PaletteRampFromTable {
+        } => (!buffer(*destination_ram, u32::from(*words_per_frame))).then_some("cycle outside"),
+        &PresentationOp::PaletteRampFromTable {
             destination_ram, ..
         } => (!buffer(destination_ram + 2, 3)).then_some("ramp outside"),
-        PresentationOp::PaletteCycleFromTable { offset, .. } => {
+        &PresentationOp::PaletteCycleFromTable { offset, .. } => {
             (offset > 62).then_some("offset past the buffer")
         }
-        PresentationOp::CounterPaletteCycle { cycle, .. } => {
+        &PresentationOp::CounterPaletteCycle { cycle, .. } => {
             (cycle.offset > 62).then_some("cycle past the buffer")
         }
-        PresentationOp::PaletteGrowIn {
+        &PresentationOp::PaletteGrowIn {
             offset,
             words,
             cycle,
@@ -781,15 +803,68 @@ fn a_palette_record_that_cannot_fit_is_reported() {
         Some("copy past the buffer")
     );
     assert_eq!(
+        palette_record_fault(&PresentationOp::PaletteCopy {
+            source: crate::PaletteSource::MapLines,
+            destination: crate::PaletteBuffer::Saved,
+            start: 0,
+            words: 33,
+        }),
+        Some("map lines copy past line 1")
+    );
+    assert_eq!(
         palette_record_fault(&PresentationOp::PaletteIncreaseTone {
             frames: 1,
-            hold: Some(crate::PaletteHold {
-                source_rom_addr: 0,
+            holds: std::borrow::Cow::Borrowed(&[crate::PaletteHold {
+                source: crate::PaletteSource::Rom(0),
                 destination_ram: 0xFFFF_FB78,
                 words: 16,
-            }),
+            }]),
         }),
         Some("hold outside")
+    );
+    assert_eq!(
+        palette_record_fault(&PresentationOp::PaletteIncreaseTone {
+            frames: 1,
+            holds: std::borrow::Cow::Borrowed(&[crate::PaletteHold {
+                source: crate::PaletteSource::Rom(0),
+                destination_ram: 0xFFFF_FB01,
+                words: 1,
+            }]),
+        }),
+        Some("hold unaligned")
+    );
+    assert_eq!(
+        palette_record_fault(&PresentationOp::PaletteIncreaseTone {
+            frames: 1,
+            holds: std::borrow::Cow::Borrowed(&[crate::PaletteHold {
+                source: crate::PaletteSource::Fill(0x1000),
+                destination_ram: 0xFFFF_FB00,
+                words: 32,
+            }]),
+        }),
+        Some("not a CRAM word")
+    );
+    assert_eq!(
+        palette_record_fault(&PresentationOp::PaletteIncreaseTone {
+            frames: 1,
+            holds: std::borrow::Cow::Borrowed(&[crate::PaletteHold {
+                source: crate::PaletteSource::MapLines,
+                destination_ram: 0xFFFF_FB00,
+                words: 33,
+            }]),
+        }),
+        Some("map lines hold past line 1")
+    );
+    assert_eq!(
+        palette_record_fault(&PresentationOp::PaletteIncreaseTone {
+            frames: 1,
+            holds: std::borrow::Cow::Borrowed(&[crate::PaletteHold {
+                source: crate::PaletteSource::Buffer(crate::PaletteBuffer::Live),
+                destination_ram: 0xFFFF_FB00,
+                words: 16,
+            }]),
+        }),
+        Some("buffer hold unsupported")
     );
 }
 

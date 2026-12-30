@@ -10,6 +10,7 @@ use psiv_data::{PanelPalette, ScenePalettes};
 
 use super::{Cram, CramView};
 
+mod dezo_tone_loops;
 mod display;
 mod ending_loops;
 mod flight;
@@ -29,6 +30,7 @@ fn cram(live: [u16; 64], saved: [u16; 64]) -> Cram {
         queued: None,
         unshown: None,
         display_change: None,
+        refaze_flash: None,
     }
 }
 
@@ -73,7 +75,13 @@ fn changes(before: [u16; 64], trace: &[[u16; 64]]) -> Vec<usize> {
 }
 
 fn tone(frames: u16, hold: Option<PaletteHold>) -> SceneOp {
-    op(PresentationOp::PaletteIncreaseTone { frames, hold })
+    op(PresentationOp::PaletteIncreaseTone {
+        frames,
+        holds: match hold {
+            Some(hold) => std::borrow::Cow::Owned(vec![hold]),
+            None => std::borrow::Cow::Borrowed(&[]),
+        },
+    })
 }
 
 /// Acceptance: a 30-frame tone loop steps on every frame whose
@@ -156,7 +164,7 @@ fn hold_palettes() -> ScenePalettes {
 }
 
 const HOLD: PaletteHold = PaletteHold {
-    source_rom_addr: 0x0029_6300,
+    source: PaletteSource::Rom(0x0029_6300),
     destination_ram: 0xFFFF_FB40,
     words: 16,
 };

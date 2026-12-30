@@ -353,6 +353,22 @@ pub fn grow_in_words(table: &[u16], lit: usize) -> Option<Vec<u16>> {
     Some(words)
 }
 
+/// `FieldObj_ReFaze` (`$0501C6`, `loc_50246` `$050246..$050285`): starting
+/// from `$1C(a4) = $48` (72) and decrementing once per `Field_UpdateObjects`
+/// pass, while `counter > $16` (22) and `counter <= $48` (72) (`cmpi.w #$16` /
+/// `bls`, `cmpi.w #$48` / `bhi`), `loc_50246` writes white (`$0EEE`) to
+/// `Palette_Table_Buffer+$6C` (words 54..60) when `btst #1, $1D(a4)` is zero
+/// (`counter & 2 == 0`), and the six field words when bit 1 is set. Passes
+/// outside `($16, $48]` leave CRAM untouched (`None`).
+#[must_use]
+pub const fn refaze_flash_white(counter: u16) -> Option<bool> {
+    if counter > 0x16 && counter <= 0x48 {
+        Some(counter & 2 == 0)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -597,5 +613,22 @@ mod tests {
         assert_eq!(grow_in_words(&table, 2), Some(vec![2, 3, 0]));
         assert_eq!(grow_in_words(&table, 3), Some(vec![1, 2, 3]));
         assert_eq!(grow_in_words(&table, 4), None);
+    }
+
+    #[test]
+    fn refaze_flash_follows_the_object_countdown_bit_one() {
+        // `$48` down to `$17` (50 passes): bit 1 clear -> white, bit 1 set -> field.
+        assert_eq!(refaze_flash_white(0x48), Some(true));
+        assert_eq!(refaze_flash_white(0x47), Some(false));
+        assert_eq!(refaze_flash_white(0x46), Some(false));
+        assert_eq!(refaze_flash_white(0x45), Some(true));
+        assert_eq!(refaze_flash_white(0x44), Some(true));
+        assert_eq!(refaze_flash_white(0x18), Some(true));
+        assert_eq!(refaze_flash_white(0x17), Some(false));
+        // Outside `($16, $48]`: untouched.
+        assert_eq!(refaze_flash_white(0x16), None);
+        assert_eq!(refaze_flash_white(0x00), None);
+        assert_eq!(refaze_flash_white(0x49), None);
+        assert_eq!(refaze_flash_white(0x0FFF), None);
     }
 }

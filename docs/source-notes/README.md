@@ -246,7 +246,8 @@ agility and dexterity, and enemy paralysis clearing each turn.
   its sixty-frame hold and `Pal_FadeIn`'s display wait.
   Retail does not: `Event_GirlsSneakingOut` fades out and hands
   `FieldRoutine_Shop` the dark display (`ps4.asm:146993-147044`). The guardian
-  events keep the display lit while their tone loops remain unmodeled (#571).
+  events (`Event_DeVarsDefeated`, `Event_SaLewsDefeated`) keep the display lit
+  across their two-stage `Pal_IncreaseTone` / `loc_58666` loops (#574).
   `scenes::dark_display` lists every scene
   that ends dark and fails on a window drawn dark. A field load sets the bit
   at the load, where `Pal_FadeIn` sets it after its first frame; the shell's
@@ -264,6 +265,22 @@ agility and dexterity, and enemy paralysis clearing each turn.
   native window takes input from its first frame where the cartridge's
   `RunText` waits for the fade. The ordinary night's own fade-out and fade-in
   are not modelled at all.
+- **`Event_ReFaze` and defeated-guardian object-slot writes (#574).**
+  `Event_ReFaze` (`$07157A..$071759`), `Event_DeVarsDefeated`
+  (`$07175A..$071821`) and `Event_SaLewsDefeated` (`$071822..$0718E5`) now run
+  their exact US `DoMapUpdateLoop`, `DoMainUpdatesLoop`, `Pal_IncreaseTone`
+  (with per-frame lines 0–1 and `Pal_Init_Line_3` holds), `loc_58666`,
+  `Pal_VariableFadeOut_Lines_1_2` and `Pal_VariableFadeToPal2` sequences.
+  Three direct field-object RAM writes inside those scenes stay omitted in
+  favor of existing runtime mechanisms: `Event_ReFaze`'s `$0716DC` (YES arm)
+  and `$07173C` (NO arm) clear of temporary slot `$FFFFC340` (object `$2C0` is
+  a timed `ObjectAnimation` record in `psiv-frame` rather than a map NPC), and
+  `Event_DeVarsDefeated` `$0717CC..$0717F5` / `Event_SaLewsDefeated`
+  `$071894..$0718B9` clears of `$FFFFC300..$FFFFC400` and `$00A0` chest-slot
+  writes at `$FFFFC4C0..$FFFFC540` (represented by `ObjectAnimation` metadata
+  plus map-effect/flag gating on `$E5`/`$E6`). `Event_ReFaze`'s three
+  `Event_UpdateObjFacing` one-frame waits (`$071590`, `$0715A4`, `$0715C6`)
+  remain under [#164](https://github.com/TusanHomichi/PSIV/issues/164).
 - **`ClearPlaneABuf` hides the whole map (#610).** `Cutscene_ProfoundDarkness`
   clears only plane A's buffer (`$078D44`), draws the `$1DE03A` picture into
   `$FFFF8198` (`(96, 24)`, CRAM line 3) and places the party at five fixed

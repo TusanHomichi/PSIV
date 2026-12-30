@@ -144,6 +144,7 @@ impl Runtime {
 
     pub(crate) fn tick_field_objects(&mut self) {
         self.tick_eclipse_torch();
+        self.effects.cram.step_refaze_flash();
         if self.wander.is_empty() && self.bespoke.is_empty() {
             return;
         }

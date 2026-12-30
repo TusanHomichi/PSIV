@@ -80,10 +80,22 @@ pub(super) fn trace(runtime: &mut Runtime, event: u16) -> ([u16; 64], Vec<Frame>
     trace_running(runtime)
 }
 
-/// Trace an already installed negative-control scene with the same driver.
+/// Trace an already installed scene with the standard YES choice until it ends.
 pub(super) fn trace_running(runtime: &mut Runtime) -> ([u16; 64], Vec<Frame>) {
+    let (base, frames, _) = trace_running_with(runtime, true, false);
+    (base, frames)
+}
+
+/// Trace an already installed scene, answering choices with `choice_yes` and
+/// optionally stopping as soon as an event battle starts.
+pub(super) fn trace_running_with(
+    runtime: &mut Runtime,
+    choice_yes: bool,
+    stop_on_battle: bool,
+) -> ([u16; 64], Vec<Frame>, Option<u16>) {
     let base = runtime.cram().words;
     let mut frames = Vec::new();
+    let mut battle = None;
     for _ in 0..50_000 {
         let events = runtime.tick(Input::Neutral);
         for item in &events {
@@ -91,14 +103,21 @@ pub(super) fn trace_running(runtime: &mut Runtime) -> ([u16; 64], Vec<Frame>) {
                 !matches!(item, RuntimeEvent::SceneFaulted { .. }),
                 "{item:?}"
             );
+            assert!(
+                !stop_on_battle || !matches!(item, RuntimeEvent::SceneBattleFailed { .. }),
+                "{item:?}"
+            );
             if matches!(item, RuntimeEvent::SceneChoiceRequested) {
-                runtime.dialogue_choice(true);
+                runtime.dialogue_choice(choice_yes);
             }
             if matches!(
                 item,
                 RuntimeEvent::SceneDialogue { .. } | RuntimeEvent::SceneDialogueResume
             ) {
                 runtime.dialogue_closed();
+            }
+            if let RuntimeEvent::SceneBattleStarted { index, .. } = item {
+                battle = Some(*index);
             }
         }
         frames.push(Frame {
@@ -111,13 +130,18 @@ pub(super) fn trace_running(runtime: &mut Runtime) -> ([u16; 64], Vec<Frame>) {
                 .filter_map(|actor| actor.beam_draw())
                 .collect(),
         });
-        if !runtime.scene_active() {
+        let done = if stop_on_battle {
+            battle.is_some()
+        } else {
+            !runtime.scene_active()
+        };
+        if done {
             assert!(
                 runtime.cram().missing.is_empty(),
                 "{:x?}",
                 runtime.cram().missing
             );
-            return (base, frames);
+            return (base, frames, battle);
         }
     }
     panic!("scene did not finish");
@@ -277,7 +301,7 @@ fn the_anger_tower_check_catches_a_dropped_hold() {
     let mut frames = Vec::new();
     let op = SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
         frames: 40,
-        hold: None,
+        holds: std::borrow::Cow::Borrowed(&[]),
     });
     let palettes = runtime.data().scene_palettes().clone();
     let first = runtime.frames;

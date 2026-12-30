@@ -2,6 +2,8 @@
 //! transcribed from the US bytes with every palette loop, white fill and
 //! inline page (`docs/scenes/83_Elsydeon.md`).
 
+use std::borrow::Cow;
+
 use super::{CHAZ, cutscene3};
 use crate::geom::Direction;
 use crate::scene::SceneOp;
@@ -21,7 +23,7 @@ const WHITE: u16 = 0x0EEE;
 const fn tone() -> SceneOp {
     SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
         frames: 40,
-        hold: None,
+        holds: Cow::Borrowed(&[]),
     })
 }
 

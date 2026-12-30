@@ -58,16 +58,29 @@ fn the_checks_reject_an_omission_and_a_wrong_count() {
         [format!("{strength} op 1: a Wait with 0 claims")]
     );
 
+    // A synthetic `Recorded` row on `Event_ReFaze` op 11 (`ObjectAnimation`,
+    // 63 frames) without a defect must be rejected.
     let mut unflagged = ROWS.to_vec();
-    for row in &mut unflagged {
-        if row.scene == refaze && row.claim == Recorded(10) {
-            row.defect = None;
-        }
-    }
+    unflagged.push(row(refaze, Main(0x07_160C), Recorded(11)));
     assert_eq!(
         claim_problems(&unflagged),
         [format!(
-            "{refaze} op 10: Recorded without the defect that adds the wait"
+            "{refaze} op 11: Recorded without the defect that adds the wait"
+        )]
+    );
+
+    // A VInt-only palette loop (`loc_71636`) claimed by a map-updating `Wait`
+    // without a defect must be rejected.
+    let mut vint_as_wait = ROWS.to_vec();
+    for row in &mut vint_as_wait {
+        if row.scene == refaze && row.claim == Wait(14) {
+            row.retail = own(0x07_1636, false, false);
+        }
+    }
+    assert_eq!(
+        claim_problems(&vint_as_wait),
+        [format!(
+            "{refaze} op 14: a Wait for a loop with no map updates, without a defect"
         )]
     );
 
@@ -106,7 +119,7 @@ fn the_checks_reject_an_omission_and_a_wrong_count() {
         return;
     };
     // `Wait(1)` (60 frames) moved to the 15-frame call after it,
-    // `Event_ReFaze`'s `Recorded(10)` (63) moved to the 39-frame call, and
+    // a synthetic `Recorded(11)` (63) pointed at the 39-frame call, and
     // `Step(0x07_0F44)` (8) moved to `Event_AngerTowerAlys`'s 16-frame step.
     let mut miscounted = ROWS.to_vec();
     for row in &mut miscounted {
@@ -116,20 +129,21 @@ fn the_checks_reject_an_omission_and_a_wrong_count() {
         if row.scene == strength && row.claim == Within(18) {
             row.retail = Step(0x07_1502);
         }
-        if row.scene == refaze && row.claim == Recorded(10) {
-            row.retail = Main(0x07_0F04);
-        }
         if row.scene == "Event_AngerTowerAlys" && row.claim == Within(2) {
             row.retail = Step(0x07_1502);
         }
     }
+    miscounted.push(Row {
+        defect: Some(DEZO),
+        ..row(refaze, Main(0x07_0F04), Recorded(11))
+    });
     assert_eq!(
         retail_problems(rom, &miscounted),
         [
             format!("{strength} $070E7C: claims 60 frames, the loop runs 15"),
             format!("{strength} $071502: claims 8 frames, the loop runs 16"),
-            format!("{refaze} $070F04: records 63 frames, the loop runs 39"),
             "Event_AngerTowerAlys $071502: claims 8 frames, the loop runs 16".to_owned(),
+            format!("{refaze} $070F04: records 63 frames, the loop runs 39"),
         ]
     );
 

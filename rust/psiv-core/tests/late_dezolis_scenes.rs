@@ -587,7 +587,7 @@ fn without_elsydeon_the_barrier_sends_the_party_back_to_rykros() {
 /// `$E0`.
 #[test]
 fn with_elsydeon_the_barrier_breaks_and_sets_e0() {
-    use psiv_core::{PaletteHold, PresentationOp, SceneOp};
+    use psiv_core::{PaletteHold, PaletteSource, PresentationOp, SceneOp};
     let mut state = GameState::new();
     state.set(Flag::event(0xD9)).unwrap();
     let (log, ticks) = play_enter_anger_tower(&mut state);
@@ -610,11 +610,11 @@ fn with_elsydeon_the_barrier_breaks_and_sets_e0() {
             SceneOp::PlaySound(0xE6),
             SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
                 frames: 40,
-                hold: Some(PaletteHold {
-                    source_rom_addr: 0x0029_6300,
+                holds: std::borrow::Cow::Borrowed(&[PaletteHold {
+                    source: PaletteSource::Rom(0x0029_6300),
                     destination_ram: 0xFFFF_FB40,
                     words: 16,
-                }),
+                }]),
             }),
             SceneOp::WaitFrames(40),
             SceneOp::Presentation(PresentationOp::PaletteRestoreTone { frames: 40 }),

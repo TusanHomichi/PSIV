@@ -252,7 +252,7 @@ fn the_staff_roll_runs_its_loops_waits_and_music_in_retail_order() {
             }),
             SceneOp::Presentation(PresentationOp::PaletteIncreaseTone {
                 frames: 60,
-                hold: None,
+                holds: std::borrow::Cow::Borrowed(&[]),
             }),
             SceneOp::WaitFrames(60),
         ]
