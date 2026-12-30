@@ -412,19 +412,22 @@ scene! {
         torch_object(7, 0xBC0, 0x80, crate::EclipseTorchSequence::Slow),
         torch_object(8, 0xBE0, 0x80, crate::EclipseTorchSequence::Slow),
         // `$07041E..$070441`: copy 16 words from `$FFFF6100` (chunk `$08`) to
-        // `$FFFF6960` (chunk `$4B`), `Field_UpdateObjects`, `RefreshPlaneBG`
-        // (`$070436`), and `DMAPlane_B_VInt`'s one frame (`$07043C`).
+        // `$FFFF6960` (chunk `$4B`), standalone `Field_UpdateObjects` (`$070430`,
+        // object pass 1 before the DMA frame), `RefreshPlaneBG` (`$070436`), and
+        // `DMAPlane_B_VInt`'s one frame (`$07043C`).
         SceneOp::CopyChunkDefinition {
             source_addr: 0xFFFF_6100,
             dest_addr: 0xFFFF_6960,
             words: 16,
         },
+        SceneOp::Presentation(PresentationOp::UpdateFieldObjects),
         SceneOp::Presentation(PresentationOp::ReloadMapChunks),
         SceneOp::WaitFrames(1),
         // `$070442`: `SFXID_EnemyKilled`.
         SceneOp::PlaySound(SFX_ENEMY_KILLED),
-        // `$07044C`: `DoMainUpdatesLoop($4F)`.
-        SceneOp::Wait(80),
+        // `$07044C`: `DoMainUpdatesLoop($4F)` (80 passes: object passes 2..=81
+        // and 80 `RunMapUpdates` calls).
+        SceneOp::WaitMainUpdates(80),
         SceneOp::SetDialogueTree(TREE_37),
         standard(0x2A),
         // `$070466`: repeat the 16-word `$FFFF6100 -> $FFFF6960` chunk copy

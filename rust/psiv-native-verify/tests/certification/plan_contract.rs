@@ -236,14 +236,14 @@ fn synthetic_negative_tests_reject_bad_selection_tasks_and_env_keys() {
 #[test]
 fn full_serialized_plan_and_bridge_exchange_are_deterministic_and_checked() {
     let plan = CertificationPlan::full().unwrap();
-    assert_eq!(plan.pairs.len(), 62);
+    assert_eq!(plan.pairs.len(), 72);
     assert_eq!(plan.groups.len(), 24);
     assert_eq!(plan.worker_count(None, 4).unwrap(), 3);
     assert_eq!(plan.worker_count(Some(4), 4).unwrap(), 4);
     assert!(plan.worker_count(Some(5), 4).is_err());
 
     let serialized = plan.to_json().unwrap();
-    assert_eq!(serialized["pairs"].as_array().unwrap().len(), 62);
+    assert_eq!(serialized["pairs"].as_array().unwrap().len(), 72);
     assert_eq!(serialized["groups"].as_array().unwrap().len(), 24);
     assert_eq!(serialized["quit_margin"], 30);
     assert_eq!(serialized["timeout_base_s"], 120);

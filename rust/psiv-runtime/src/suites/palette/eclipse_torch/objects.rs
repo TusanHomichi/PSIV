@@ -1,7 +1,10 @@
-//! Isolated object-pass proof. Scene main-update policy remains #470/#573.
+//! Isolated object-pass proof for the nine `$338` Eclipse Torch spawns (#675, #698):
+//! verifies pre-pass-1 invisibility, every mapping transition, exact 32/48/64
+//! clearing passes, and that neither `WaitFrames` (`VIntOnly`) nor `Wait`
+//! (`MapOnly`) advances them without a `Field_UpdateObjects` pass.
 use super::*;
 use psiv_core::{
-    EclipseTorchObject, EclipseTorchSequence, EclipseTorchSpawn, Scene, SceneRunner, StepFrames,
+    EclipseTorchObject, EclipseTorchSequence, EclipseTorchSpawn, SceneRunner, StepFrames,
 };
 
 type Snapshot = Vec<(EclipseTorchSpawn, Option<u8>, u8)>;
@@ -12,38 +15,40 @@ fn snapshot(rt: &Runtime) -> Snapshot {
         .collect()
 }
 
-fn spawned() -> Runtime {
+fn spawned_with_park(park_ops: &'static [SceneOp]) -> Runtime {
     let mut rt = runtime_at(
         0x001,
         (0xBA0, 0xD0),
         [Some(CharId(0)), Some(CharId(1)), None, None, None],
         &[Flag::event(0x9B)],
     );
-    assert!(rt.start_event(0x0047));
-    for _ in 0..1000 {
-        let events = rt.tick(Input::Neutral);
-        assert!(
-            !events
-                .iter()
-                .any(|e| matches!(e, RuntimeEvent::SceneFaulted { .. }))
-        );
-        if rt.eclipse_torch_objects().count() == 9 {
-            // VInt-only fixture, independent of the missing scene-main policy.
-            const PARK: Scene = Scene {
-                name: "torch VInt isolation",
-                event: psiv_core::EventIndex(0x47),
-                ops: &[SceneOp::WaitFrames(1000), SceneOp::Return(1)],
-            };
-            rt.scene = Some(SceneRunner::new(
-                PARK.ops,
-                Vec::new(),
-                StepFrames::default(),
-            ));
-            rt.scene_warmup = false;
-            return rt;
-        }
-    }
-    panic!("nine torch spawns not reached");
+    let mut ops: Vec<SceneOp> = psiv_core::SCENES
+        .iter()
+        .find(|s| s.name == "Event_EclipseTorchUsed")
+        .unwrap()
+        .ops
+        .iter()
+        .filter(|op| matches!(op, SceneOp::CreateEclipseTorch(_)))
+        .cloned()
+        .collect();
+    assert_eq!(ops.len(), 9);
+    ops.extend_from_slice(park_ops);
+    let leaked: &'static [SceneOp] = Box::leak(ops.into_boxed_slice());
+    rt.scene = Some(SceneRunner::new(leaked, Vec::new(), StepFrames::default()));
+    rt.scene_warmup = false;
+    let events = rt.tick(Input::Neutral);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, RuntimeEvent::SceneFaulted { .. }))
+    );
+    assert_eq!(rt.eclipse_torch_objects().count(), 9);
+    rt
+}
+
+fn spawned() -> Runtime {
+    const VINT_PARK: &[SceneOp] = &[SceneOp::WaitFrames(1000), SceneOp::Return(1)];
+    spawned_with_park(VINT_PARK)
 }
 
 fn trace(rt: &mut Runtime) -> Vec<Snapshot> {
@@ -152,6 +157,34 @@ fn eclipse_torch_vint_frames_do_not_advance_and_control_detects_an_object_pass()
         assert_eq!(rt.frames, frames + 3);
         assert_eq!(rt.map_updates().calls, maps, "VInt only");
         assert_eq!(snapshot(&rt), before, "no object pass at {pass}");
+        rt.tick_field_objects();
+        if pass < 64 {
+            assert_ne!(snapshot(&rt), before, "control: a pass changes state");
+        }
+    }
+}
+
+#[test]
+fn eclipse_torch_map_only_wait_does_not_advance_without_object_pass() {
+    if !pack_present() {
+        return;
+    }
+    const MAP_PARK: &[SceneOp] = &[SceneOp::Wait(1000), SceneOp::Return(1)];
+    let mut rt = spawned_with_park(MAP_PARK);
+    for pass in 0..65 {
+        let before = snapshot(&rt);
+        let frames = rt.frames;
+        let maps = rt.map_updates().calls;
+        for _ in 0..3 {
+            rt.tick(Input::Neutral);
+        }
+        assert_eq!(rt.frames, frames + 3);
+        assert_eq!(rt.map_updates().calls, maps + 3, "MapOnly runs map updates");
+        assert_eq!(
+            snapshot(&rt),
+            before,
+            "MapOnly must not advance $338 objects without Field_UpdateObjects at {pass}"
+        );
         rt.tick_field_objects();
         if pass < 64 {
             assert_ne!(snapshot(&rt), before, "control: a pass changes state");

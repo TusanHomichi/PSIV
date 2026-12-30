@@ -215,7 +215,17 @@ fn the_eclipse_torch_flashes_twice_and_restores_the_cram() {
         })
         .count();
     assert_eq!(created, 9, "nine creations on one tick");
-    // `DMAPlane_B_VInt`'s frame, then the sound and eighty frames.
+    // `$070430` standalone `Field_UpdateObjects` (object pass 1) runs before
+    // `$070436` `RefreshPlaneBG` and `$07043C` `DMAPlane_B_VInt` (`WaitFrames(1)`),
+    // so all 9 flames already display mapping 0 on the DMA frame without
+    // advancing `RunMapUpdates`, matching US retail frame 7447.
+    assert!(
+        ticks[objects].emits(|op| matches!(
+            op,
+            SceneOp::Presentation(psiv_core::PresentationOp::UpdateFieldObjects)
+        )),
+        "$070430 standalone Field_UpdateObjects must fire before DMAPlane_B_VInt"
+    );
     assert!(
         ticks[objects].emits(|op| matches!(
             op,
@@ -225,36 +235,163 @@ fn the_eclipse_torch_flashes_twice_and_restores_the_cram() {
     );
     assert_eq!(ticks[objects].calls, ticks[objects - 1].calls);
     assert_eq!(
-        ticks[objects].torch.len(),
-        9,
-        "all 9 flames exist un-advanced on the VInt-only frame"
+        ticks[objects].torch,
+        (0..9).map(|slot| (slot, Some(0))).collect::<Vec<_>>(),
+        "pass 1 ($070430) initializes all 9 flames to mapping 0 on the DMA frame"
     );
-    assert!(ticks[objects].torch.iter().all(|(_, m)| m.is_none()));
     assert!(ticks[objects + 1].emits(|op| matches!(op, SceneOp::PlaySound(0xB9))));
-    assert_eq!(
-        ticks[objects + 1].torch.len(),
-        9,
-        "first DoMainUpdatesLoop frame draws mapping 0 for all 9 flames"
-    );
-    assert!(ticks[objects + 1].torch.iter().all(|(_, m)| *m == Some(0)));
-    assert_eq!(ticks[objects + 31].torch.len(), 9);
-    assert_eq!(
-        ticks[objects + 32].torch.len(),
-        8,
-        "fast slot 0 clears on pass 32"
-    );
-    assert_eq!(ticks[objects + 47].torch.len(), 8);
-    assert_eq!(
-        ticks[objects + 48].torch.len(),
-        5,
-        "medium slots 1..=3 clear on pass 48"
-    );
-    assert_eq!(ticks[objects + 63].torch.len(), 5);
-    assert_eq!(
-        ticks[objects + 64].torch.len(),
-        0,
-        "slow slots 4..=8 clear on pass 64"
-    );
+    // `DoMainUpdatesLoop($4F)` (`$07044C`, `WaitMainUpdates(80)`) runs object
+    // passes 2..=81 alongside 80 `RunMapUpdates` calls: check every group's
+    // mapping transitions and exact clearing boundaries against US retail.
+    for (offset, expected) in [
+        // Pass 2 (loop frame 1, retail 7448): all 9 at mapping 0.
+        (
+            1usize,
+            vec![
+                (0, 0u8),
+                (1, 0),
+                (2, 0),
+                (3, 0),
+                (4, 0),
+                (5, 0),
+                (6, 0),
+                (7, 0),
+                (8, 0),
+            ],
+        ),
+        // Pass 8 (loop frame 7, retail 7454): fast slot 0 -> mapping 1.
+        (
+            7,
+            vec![
+                (0, 1),
+                (1, 0),
+                (2, 0),
+                (3, 0),
+                (4, 0),
+                (5, 0),
+                (6, 0),
+                (7, 0),
+                (8, 0),
+            ],
+        ),
+        // Pass 12 (loop frame 11, retail 7458): medium slots 1..=3 -> mapping 1.
+        (
+            11,
+            vec![
+                (0, 1),
+                (1, 1),
+                (2, 1),
+                (3, 1),
+                (4, 0),
+                (5, 0),
+                (6, 0),
+                (7, 0),
+                (8, 0),
+            ],
+        ),
+        // Pass 16 (loop frame 15, retail 7462): fast -> 2, slow 4..=8 -> 1.
+        (
+            15,
+            vec![
+                (0, 2),
+                (1, 1),
+                (2, 1),
+                (3, 1),
+                (4, 1),
+                (5, 1),
+                (6, 1),
+                (7, 1),
+                (8, 1),
+            ],
+        ),
+        // Pass 24 (loop frame 23, retail 7470): fast -> 3, medium -> 2.
+        (
+            23,
+            vec![
+                (0, 3),
+                (1, 2),
+                (2, 2),
+                (3, 2),
+                (4, 1),
+                (5, 1),
+                (6, 1),
+                (7, 1),
+                (8, 1),
+            ],
+        ),
+        // Pass 31 (loop frame 30, retail 7477): last visible frame for fast slot 0.
+        (
+            30,
+            vec![
+                (0, 3),
+                (1, 2),
+                (2, 2),
+                (3, 2),
+                (4, 1),
+                (5, 1),
+                (6, 1),
+                (7, 1),
+                (8, 1),
+            ],
+        ),
+        // Pass 32 (loop frame 31, retail 7478): fast slot 0 clears, slow -> 2.
+        (
+            31,
+            vec![
+                (1, 2),
+                (2, 2),
+                (3, 2),
+                (4, 2),
+                (5, 2),
+                (6, 2),
+                (7, 2),
+                (8, 2),
+            ],
+        ),
+        // Pass 36 (loop frame 35, retail 7482): medium -> 3.
+        (
+            35,
+            vec![
+                (1, 3),
+                (2, 3),
+                (3, 3),
+                (4, 2),
+                (5, 2),
+                (6, 2),
+                (7, 2),
+                (8, 2),
+            ],
+        ),
+        // Pass 47 (loop frame 46, retail 7493): last visible frame for medium slots 1..=3.
+        (
+            46,
+            vec![
+                (1, 3),
+                (2, 3),
+                (3, 3),
+                (4, 2),
+                (5, 2),
+                (6, 2),
+                (7, 2),
+                (8, 2),
+            ],
+        ),
+        // Pass 48 (loop frame 47, retail 7494): medium slots 1..=3 clear, slow -> 3.
+        (47, vec![(4, 3), (5, 3), (6, 3), (7, 3), (8, 3)]),
+        // Pass 63 (loop frame 62, retail 7509): last visible frame for slow slots 4..=8.
+        (62, vec![(4, 3), (5, 3), (6, 3), (7, 3), (8, 3)]),
+        // Pass 64 (loop frame 63, retail 7510): slow slots 4..=8 clear.
+        (63, vec![]),
+    ] {
+        let want: Vec<(usize, Option<u8>)> =
+            expected.into_iter().map(|(s, m)| (s, Some(m))).collect();
+        assert_eq!(
+            ticks[objects + offset].torch,
+            want,
+            "pass {} (DMA + {offset})",
+            offset + 1
+        );
+    }
     assert_eq!(ticks[objects + 80].calls - ticks[objects].calls, 80);
     assert!(ticks[objects + 80].torch.is_empty());
     assert!(

@@ -328,20 +328,20 @@ fn the_retained_window_pair_certifies_its_box_from_its_event_fixture() {
 }
 
 #[test]
-fn eclipse_torch_pairs_certify_both_white_flashes_from_one_fixture() {
+fn eclipse_torch_pairs_certify_flashes_and_object_sequence_from_one_fixture() {
     let root = psiv_testkit::repo_root();
-    let flashes: Vec<_> = PAIRS
+    let torch: Vec<_> = PAIRS
         .iter()
         .filter(|pair| ECLIPSE_TORCH.contains(&pair.name))
         .collect();
     assert_eq!(
-        flashes.iter().map(|pair| pair.name).collect::<Vec<_>>(),
+        torch.iter().map(|pair| pair.name).collect::<Vec<_>>(),
         ECLIPSE_TORCH
     );
     let mut expected_env = env_of(SCENE_ENV);
     expected_env.insert("PSIV_DEBUG_EVENT".into(), "0x47".into());
     expected_env.insert("PSIV_DEBUG_EVENT_FRAME".into(), "35".into());
-    for pair in &flashes {
+    for pair in &torch {
         assert_eq!(pair.env_map().unwrap(), expected_env, "{}", pair.name);
         let recipe = pair.recipe.expect("eclipse torch recipe");
         assert_eq!(recipe, &TAPE_46);
@@ -359,11 +359,23 @@ fn eclipse_torch_pairs_certify_both_white_flashes_from_one_fixture() {
     );
     assert_eq!(TAPE_46.region, None);
     assert_eq!(
-        flashes.iter().map(|pair| pair.tick).collect::<Vec<_>>(),
-        [159, 200]
+        torch.iter().map(|pair| pair.tick).collect::<Vec<_>>(),
+        [159, 200, 243, 250, 254, 258, 273, 274, 289, 290, 305, 306]
     );
-    assert_eq!(TAPE_46.frames, [7355, 7396]);
-    assert_eq!(flashes[0].oracle_sha256, flashes[1].oracle_sha256);
+    assert_eq!(
+        TAPE_46.frames,
+        [
+            7355, 7396, 7447, 7454, 7458, 7462, 7477, 7478, 7493, 7494, 7509, 7510
+        ]
+    );
+    assert_eq!(torch[0].oracle_sha256, torch[1].oracle_sha256);
+    let object_digests: std::collections::BTreeSet<&str> =
+        torch[2..].iter().map(|pair| pair.oracle_sha256).collect();
+    assert_eq!(
+        object_digests.len(),
+        10,
+        "every Eclipse Torch transition and clearing boundary must be visually distinct"
+    );
 }
 
 #[test]

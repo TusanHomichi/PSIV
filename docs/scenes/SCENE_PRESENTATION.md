@@ -213,29 +213,40 @@ Each battle pair names a `Session` fixture (`PSIV_DEBUG_BATTLE_WINDOW`,
 `rust/psiv-runtime/src/session/battle/fixture.rs`).
 
 `Event_EclipseTorchUsed`'s two white flashes joined them with
-[#593](https://github.com/TusanHomichi/PSIV/issues/593), against tape 46's
-Dezolis fixture (`TAPE_46`), both over the full frame.
+[#593](https://github.com/TusanHomichi/PSIV/issues/593), and its `$338/$3AF`
+object sequence and live `$08 -> $4B` plane-B chunk copy joined with
+[#698](https://github.com/TusanHomichi/PSIV/issues/698)
+([#674](https://github.com/TusanHomichi/PSIV/issues/674)/[#675](https://github.com/TusanHomichi/PSIV/issues/675)),
+against tape 46's Dezolis fixture (`TAPE_46`), all over the full frame.
 
 | pair | rmse | pairing |
 |---|---:|---|
 | `eclipse-torch-white` | **0.000000** | clone t159 (`PSIV_DEBUG_EVENT=0x47 PSIV_DEBUG_EVENT_FRAME=35`) ↔ tape-46 frame 7355: the first fill, shown 7354-7356 |
 | `eclipse-torch-white-2` | **0.000000** | clone t200 ↔ tape-46 frame 7396: the first visible frame of the second fill |
+| `eclipse-torch-pass1` | **0.000000** | clone t243 ↔ tape-46 frame 7447: pass 1 (`$070430`) + live `$08 -> $4B` snow swap + all 9 `$338/$3AF` sprites at mapping 0 |
+| `eclipse-torch-fast-m1` | **0.000000** | clone t250 ↔ tape-46 frame 7454: pass 8, fast slot 0 -> mapping 1 |
+| `eclipse-torch-med-m1` | **0.000000** | clone t254 ↔ tape-46 frame 7458: pass 12, medium slots 1..=3 -> mapping 1 |
+| `eclipse-torch-slow-m1` | **0.000000** | clone t258 ↔ tape-46 frame 7462: pass 16, fast -> mapping 2 and slow slots 4..=8 -> mapping 1 |
+| `eclipse-torch-fast-last` | **0.000000** | clone t273 ↔ tape-46 frame 7477: pass 31, fast slot 0 last visible frame (mapping 3) |
+| `eclipse-torch-fast-clear` | **0.000000** | clone t274 ↔ tape-46 frame 7478: pass 32, fast slot 0 cleared and slow -> mapping 2 |
+| `eclipse-torch-med-last` | **0.000000** | clone t289 ↔ tape-46 frame 7493: pass 47, medium slots 1..=3 last visible frame (mapping 3) |
+| `eclipse-torch-med-clear` | **0.000000** | clone t290 ↔ tape-46 frame 7494: pass 48, medium slots 1..=3 cleared and slow -> mapping 3 |
+| `eclipse-torch-slow-last` | **0.000000** | clone t305 ↔ tape-46 frame 7509: pass 63, slow slots 4..=8 last visible frame (mapping 3) |
+| `eclipse-torch-all-clear` | **0.000000** | clone t306 ↔ tape-46 frame 7510: pass 64, slow slots 4..=8 cleared (open snow path) |
 
-The restore frames between them don't certify. On the cartridge, panel
-`$10D` replaces plane A, hides the sprites and loads line 3, but the pack
-does not decode the panel
-([#413](https://github.com/TusanHomichi/PSIV/issues/413)), so the native
-frames keep the field's foreground, Chaz and line 3. The fixture starts
+The restore frames between the flashes while panel `$10D` is up remain
+uncertified. The fixture starts
 its event at tick 35: five ordinary idle frames after the default setup put
 the snowstorm writes in the tape's phase after the explicit panel DMA frame.
 The first sample is the second white frame, and the second sample the first
 white frame, before its snowstorm write. Each capture records the native
 `Main_Frame_Count` in its state JSON; the runtime clock is never rewritten.
-These pairs certify the white flashes, not the missing panel or the restore.
 From the object art's load on, the cartridge's six decompression lag frames
 ([#681](https://github.com/TusanHomichi/PSIV/issues/681)) and the following
-background refresh's two ([#674](https://github.com/TusanHomichi/PSIV/issues/674))
-leave the native eight frames early. The
+background refresh's two ([#546](https://github.com/TusanHomichi/PSIV/issues/546))
+leave the native eight wall frames earlier (`t243` ↔ frame 7447), while
+`Main_Frame_Count` holds during those CPU-bound frames so the snowstorm
+palette phase remains aligned through every object-sequence frame. The
 [instruction trace](../../oracle/CAPTURE.md#scene-load-measurements) separates
 those routine boundaries rather than charging all eight to Nemesis.
 

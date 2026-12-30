@@ -12,9 +12,9 @@ use psiv_runtime::{Pad, scene_fixture};
 use crate::compose_verify::{
     ComposeHost, FULL, PairPin, VerifyReport, load_retail_pack, verify_pair,
 };
+use crate::eclipse_torch::{TORCH_PAIRS, verify_eclipse_torch};
 use crate::{
-    SceneRun, distinct_rgb_count, frame_is_solid, rect_has_non_color, run_scene_pairs,
-    run_scene_pairs_with, white_rgb,
+    SceneRun, distinct_rgb_count, frame_is_solid, rect_has_non_color, run_scene_pairs, white_rgb,
 };
 
 pub const RIKA_PAIRS: &[PairPin] = &[PairPin {
@@ -163,27 +163,6 @@ pub const ZIO_PAIRS: &[PairPin] = &[PairPin {
     rgb_sha: None,
     rect: FULL,
 }];
-
-pub const TORCH_PAIRS: &[PairPin] = &[
-    PairPin {
-        name: "eclipse-torch-white",
-        tick: 159,
-        frame: 7355,
-        path: "build/certify/oracle/eclipse-torch-white/frame_7355.png",
-        sha: "779f77ad9bb3403f7714ccd9996486fa80fa41c4165bce2d6596afc57844f94d",
-        rgb_sha: None,
-        rect: FULL,
-    },
-    PairPin {
-        name: "eclipse-torch-white-2",
-        tick: 200,
-        frame: 7396,
-        path: "build/certify/oracle/eclipse-torch-white/frame_7396.png",
-        sha: "779f77ad9bb3403f7714ccd9996486fa80fa41c4165bce2d6596afc57844f94d",
-        rgb_sha: None,
-        rect: FULL,
-    },
-];
 
 #[test]
 fn meeting_rika_and_rykros_panel_cutscene_pairs_match_oracle() {
@@ -510,71 +489,7 @@ fn active_field_scene_pairs_match_oracle() {
         ZIO_PAIRS,
     ));
 
-    // Eclipse Torch (`$47`) produces two white flashes via live CRAM fills at
-    // ticks 159 and 200. Verify pre-flash non-white controls at ticks 157 and
-    // 199 (proving the restore between flashes) and that both white frames come
-    // from live CRAM (`0x0EEE`), not a stuck transition cover.
-    let mut saw_pre_157 = false;
-    let mut saw_pre_199 = false;
-    let mut saw_white_159 = false;
-    let mut saw_white_200 = false;
-    report.merge(run_scene_pairs_with(
-        "eclipse-torch-white",
-        &data,
-        &overlay,
-        &renderer,
-        SceneRun {
-            event: 0x47,
-            event_frame: 35,
-            use_retail_pace: true,
-            enable_battles: false,
-        },
-        TORCH_PAIRS,
-        |tick, host| match tick {
-            157 | 199 => {
-                let pre = host.compose_checked(
-                    &renderer,
-                    &overlay,
-                    RenderOptions::default(),
-                    "eclipse-torch-pre-flash",
-                );
-                assert!(
-                    rect_has_non_color(&pre, FULL, white_rgb()),
-                    "eclipse-torch tick {tick} before flash must be non-white"
-                );
-                assert!(
-                    host.state.cram().words().iter().any(|&w| w != 0x0EEE),
-                    "eclipse-torch tick {tick} CRAM must not be all-white before fill"
-                );
-                if tick == 157 {
-                    saw_pre_157 = true;
-                } else {
-                    saw_pre_199 = true;
-                }
-            }
-            159 | 200 => {
-                assert!(
-                    host.state.cram().live(),
-                    "eclipse-torch tick {tick} white must come from live CRAM"
-                );
-                assert!(
-                    host.state.cram().words().iter().all(|&w| w == 0x0EEE),
-                    "eclipse-torch tick {tick} must fill all 64 CRAM words with 0x0EEE"
-                );
-                assert!(
-                    host.state.display().transition().is_none(),
-                    "eclipse-torch tick {tick} must not come from a stuck transition cover"
-                );
-                if tick == 159 {
-                    saw_white_159 = true;
-                } else {
-                    saw_white_200 = true;
-                }
-            }
-            _ => {}
-        },
-    ));
-    assert!(saw_pre_157 && saw_pre_199 && saw_white_159 && saw_white_200);
+    report.merge(verify_eclipse_torch(&data, &overlay, &renderer));
     report.finish(ANGER_PAIRS.len() + RECOVERY_PAIRS.len() + ZIO_PAIRS.len() + TORCH_PAIRS.len());
 }
 

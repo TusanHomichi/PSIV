@@ -1,7 +1,7 @@
-//! `Event_EclipseTorchUsed` after its dismount, frame by frame (#593): the
+//! `Event_EclipseTorchUsed` after its dismount, frame by frame (#593, #698): the
 //! panel's DMA frame and 120 map-update frames, two white flashes, the nine `$338`
-//! creations and the 80 main-update frames, then dialogue `$2A`, the `$9C`
-//! flag and the return.
+//! creations, standalone `$070430` `Field_UpdateObjects`, and the 80 main-update
+//! frames (`$07044C`), then dialogue `$2A`, the `$9C` flag and the return.
 //!
 //! The US bytes, `$070226..$070481` (`ps4.asm:149579-149717`, `revision=1`):
 //!
@@ -19,9 +19,10 @@
 //!   80 frames of object and map updates.
 //! - `$070452..$07045E`: `DialogueTree37`, dialogue `$2A`, then `$9C`.
 //!
-//! A native `Wait` runs map updates and no field-object pass (#470): the
-//! main-update frames' object pass is a deviation recorded in
-//! `docs/source-notes/README.md` ("Eclipse Torch").
+//! Op 37 (`PresentationOp::UpdateFieldObjects`) runs `$070430`'s standalone
+//! `Field_UpdateObjects` (object pass 1 before `DMAPlane_B_VInt`), and op 41
+//! (`SceneOp::WaitMainUpdates(80)`) runs `$07044C`'s 80 `DoMainUpdatesLoop`
+//! frames (object passes 2..=81 and 80 `RunMapUpdates` calls).
 
 mod common;
 
@@ -97,6 +98,8 @@ fn frame_line(effects: &[SceneEffect], runner: &SceneRunner) -> String {
     }
     let end = if runner.is_finished() {
         "end"
+    } else if runner.runs_field_object_updates() {
+        "main"
     } else if runner.runs_map_updates() {
         "map"
     } else {
@@ -185,15 +188,18 @@ fn expected() -> Vec<(String, usize)> {
     .map(|(slot, x, y)| format!("338/3AF {slot}@{x:X},{y:X}"))
     .join(", ");
     // `$0702C2`: the panel destroy's DMA, then the nine creations + chunk copy
-    // `$6100 -> $6960` + `RefreshPlaneBG` on `DMAPlane_B_VInt`'s frame; the
-    // sound with the first of eighty; repeat chunk copy before flag `$9C`.
+    // `$6100 -> $6960` + `$070430` `Field_UpdateObjects` + `RefreshPlaneBG` on
+    // `DMAPlane_B_VInt`'s frame; `SFXID_EnemyKilled` with the first of 80
+    // `DoMainUpdatesLoop` (`main`) frames; repeat chunk copy before flag `$9C`.
     lines.push(("unpanel, frame".to_owned(), 1));
     lines.push((
-        format!("{objects}, chunk_copy FFFF6100->FFFF6960x16, ReloadMapChunks, frame"),
+        format!(
+            "{objects}, chunk_copy FFFF6100->FFFF6960x16, UpdateFieldObjects, ReloadMapChunks, frame"
+        ),
         1,
     ));
-    lines.push(("sound B9, map".to_owned(), 1));
-    lines.push(("map".to_owned(), 79));
+    lines.push(("sound B9, main".to_owned(), 1));
+    lines.push(("main".to_owned(), 79));
     lines.push(("dialogue 2A, frame".to_owned(), 1));
     lines.push((
         "chunk_copy FFFF6100->FFFF6960x16, flag 9C, end".to_owned(),
@@ -239,8 +245,14 @@ fn the_eclipse_torch_flashes_twice_then_runs_eighty_main_update_frames() {
 fn control_the_old_flash_and_spawn_timing_fail_the_frame_check() {
     let torch = &torch()[9..];
     let at = |pick: &dyn Fn(&SceneOp) -> bool| torch.iter().position(pick).unwrap();
-    let main_loop = at(&|op| matches!(op, SceneOp::Wait(80)));
+    let main_loop = at(&|op| matches!(op, SceneOp::WaitMainUpdates(80)));
     let objects = at(&|op| matches!(op, SceneOp::CreateEclipseTorch(_)));
+    let standalone_pass = at(&|op| {
+        matches!(
+            op,
+            SceneOp::Presentation(PresentationOp::UpdateFieldObjects)
+        )
+    });
     let leak = |ops: Vec<SceneOp>| -> &'static [SceneOp] { Box::leak(ops.into_boxed_slice()) };
 
     // Main's ops before #593: the panel, 120 ticks, Deban, 40 ticks, the
@@ -304,6 +316,23 @@ fn control_the_old_flash_and_spawn_timing_fail_the_frame_check() {
     let err = check(leak(bare_loop)).unwrap_err();
     assert!(
         err.starts_with("run 12: ") && err.contains("sound B9, frame"),
+        "{err}"
+    );
+    // Downgrading `WaitMainUpdates(80)` to map-only `Wait(80)` or dropping
+    // `$070430`'s standalone `UpdateFieldObjects` fails.
+    let mut map_only_loop = torch.to_vec();
+    map_only_loop[main_loop] = SceneOp::Wait(80);
+    let err = check(leak(map_only_loop)).unwrap_err();
+    assert!(
+        err.starts_with("run 12: ") && err.contains("sound B9, map"),
+        "{err}"
+    );
+    let mut no_standalone = torch.to_vec();
+    no_standalone.remove(standalone_pass);
+    let err = check(leak(no_standalone)).unwrap_err();
+    assert!(
+        err.starts_with("run 11: ")
+            && err.contains("chunk_copy FFFF6100->FFFF6960x16, ReloadMapChunks, frame"),
         "{err}"
     );
 }

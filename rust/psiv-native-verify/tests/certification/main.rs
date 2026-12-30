@@ -96,7 +96,20 @@ pub(crate) const ENCOUNTER_ENTRY: [&str; 4] = [
     "encounter-fade-second",
 ];
 
-pub(crate) const ECLIPSE_TORCH: [&str; 2] = ["eclipse-torch-white", "eclipse-torch-white-2"];
+pub(crate) const ECLIPSE_TORCH: [&str; 12] = [
+    "eclipse-torch-white",
+    "eclipse-torch-white-2",
+    "eclipse-torch-pass1",
+    "eclipse-torch-fast-m1",
+    "eclipse-torch-med-m1",
+    "eclipse-torch-slow-m1",
+    "eclipse-torch-fast-last",
+    "eclipse-torch-fast-clear",
+    "eclipse-torch-med-last",
+    "eclipse-torch-med-clear",
+    "eclipse-torch-slow-last",
+    "eclipse-torch-all-clear",
+];
 
 pub(crate) const PREEMPTIVE: [&str; 8] = [
     "preemptive-first",
@@ -110,7 +123,7 @@ pub(crate) const PREEMPTIVE: [&str; 8] = [
 ];
 
 pub(crate) fn expected_names() -> Vec<&'static str> {
-    let mut names = Vec::with_capacity(62);
+    let mut names = Vec::with_capacity(72);
     names.extend_from_slice(&SIX[..6]);
     names.extend_from_slice(&ENDING_LOOP);
     names.extend_from_slice(&SIX[6..]);

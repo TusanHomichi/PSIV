@@ -334,7 +334,7 @@ paths.
 Bevy is the default certified presentation backend. On Linux with the
 [Bevy development host](../DEVELOPMENT.md#bevy-development-host) dependencies
 installed, `psiv-native-verify certify` builds `psiv-bevy-capture` and runs the
-whole 62-pair plan itself; for a direct verifier run with prebuilt binaries:
+whole 72-pair plan itself; for a direct verifier run with prebuilt binaries:
 
 ```bash
 rust/target/debug/psiv-native-verify certify --no-oracle-regen
