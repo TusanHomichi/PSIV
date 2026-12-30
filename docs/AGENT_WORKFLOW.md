@@ -49,11 +49,19 @@ checkout.
 
 ## Reproduce without damaging a save
 
-- Copy the source save to a separate run directory and set `PSIV_SAVE_DIR` to
-  it (the extension refuses `--script` runs without `PSIV_SAVE_DIR` so drivers
-  cannot touch `saves/`). Isolate user preferences with `PSIV_SETTINGS` (scripted
-  `--script` and capture runs stay automatically verification-neutral unless
-  `PSIV_SETTINGS` is explicitly set). Use a separate output directory under `build/`.
+- Keep saves and settings isolated per host (see
+  [Bevy development host](DEVELOPMENT.md#bevy-development-host)):
+  - `psiv-bevy`: copy any source save into a separate run directory and pass
+    `PSIV_SAVE_DIR` or `--save-dir`, and isolate preferences with
+    `PSIV_SETTINGS` or `--settings`.
+  - `psiv-bevy-window`: ignores `PSIV_SAVE_DIR` and `PSIV_SETTINGS`; requires
+    a fresh `--scratch` directory (with optional `--seed-slot-0` and
+    `--settings`).
+  - Automated headless hosts: `psiv-bevy-capture` and `psiv-bevy-tape` require
+    an empty private `PSIV_SAVE_DIR` and reject `PSIV_SETTINGS`;
+    `psiv-bevy-preview` requires a fresh non-existent `--scratch` directory
+    outside `--pack` and has no settings flag. Use a separate output directory
+    under `build/`.
 - Inspect a driver's config and stop conditions before launch and note any
   fixture injection explicitly.
 - Build and run the Bevy host from its own binary copy under a run root when

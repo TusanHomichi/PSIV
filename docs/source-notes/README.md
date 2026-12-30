@@ -350,7 +350,7 @@ agility and dexterity, and enemy paralysis clearing each turn.
   ability chosen (`EnemyAttack_ProtectBit`, `ps4.asm:23637`, and
   `BattleObj_ProtectBitAtk`, `ps4.asm:30592`), which a static render does not
   reproduce. All 16 bodies therefore stay `deferred` in
-  `battle/art/enemy_attacks.json` with no frames, and Godot keeps its
+  `battle/art/enemy_attacks.json` with no frames, and the native renderer keeps its
   body-flash fallback for them. Affected enemy ids: 4, 7, 14-16, 27-29, 56-58,
   78, 79, 91, 92, 96-101, 114-119, 121, 127, 128, 132, 151. The receipts and
   PNGs stay as oracle evidence only. `battle/enemy_animations.json` is
@@ -436,7 +436,7 @@ agility and dexterity, and enemy paralysis clearing each turn.
   (`$0735F6`, `ps4.asm:153259-153328`, [record](../scenes/161_PenguinFeedStolen.md)) writes
   field-object slot 2 (`$FFFFC380`) with routine `$368` (`loc_4B30C`) and art tile `$342`, then
   runs `Field_LoadSprites` and `Field_BuildSprites`. The pack extracts the `($368, $342)` sheet
-  from `ZosaItemShop` (`$12A`) and Godot draws `ObjectOp::Spawn` actors following the scene cast's
+  from `ZosaItemShop` (`$12A`) and the native renderer draws `ObjectOp::Spawn` actors following the scene cast's
   live pixel position and facing until despawn or map load. The thief's walk speed, eight frames a
   cell, is the cast's step rate and is not measured against `loc_4B30C`.
 - `Event_MonsenEarthquake`'s facing frames (`$2C`, `ps4.asm:147499-147814`,
@@ -469,7 +469,7 @@ agility and dexterity, and enemy paralysis clearing each turn.
     one frame behind.
   - **The faint animation is not oracle-captured.** `$24` gives the priest routine `$180`
     (`FieldObj_FaintedPriest`) and holds 46 frames for its script. The pack extracts the
-    `($180, $3FB)` sheet from `KadaryChurch` (`$069`) and Godot swaps the rewritten NPC onto its
+    `($180, $3FB)` sheet from `KadaryChurch` (`$069`) and the native renderer swaps the rewritten NPC onto its
     play-once `walk_down` faint animation (holding the final collapsed pose until map reload);
     native vs. oracle capture verification remains unpinned.
   - **The writhing believer takes a cell, not 8-pixel-rounded pixels.** `$31` copies object 4's
@@ -576,7 +576,7 @@ agility and dexterity, and enemy paralysis clearing each turn.
     The core routine follows US `loc_4FAE0` and `FieldObj_Animate2`: mappings
     0/1/2/3 change after 8/12/16 passes per mapping, and the pre-animation
     index-3/duration-0 test clears on pass 32/48/64. Before the first pass
-    no sprite has been built. Runtime snapshots supply Godot's mapping and
+    no sprite has been built. Runtime snapshots supply the renderer's mapping and
     position, without a renderer timer. The pack extracts the `$338`/`$3AF`
     sheet from the US Nemesis upload at `$1D712C` on Dezolis map `$001`:
     mappings `$5132A/$51332/$5133A/$51342`, selected through `$502C2` and

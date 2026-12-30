@@ -41,7 +41,7 @@ first try.
    - **With your own US retail ROM:** Follow
      [Build from source](README.md#build-from-source) to build `runtime-pack/`
      and build the Bevy host (`bevy/`), then run the pack-backed
-     battle/field/runtime tests and launch the game with `cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy-preview`.
+     battle/field/runtime tests and launch the game with `cargo run --manifest-path bevy/Cargo.toml --bin psiv-bevy -- --pack "$PWD/runtime-pack"`.
    - **External fork PRs vs. maintainer machine:** Some sections of
      [AGENTS.md](AGENTS.md) and [docs/AGENT_WORKFLOW.md](docs/AGENT_WORKFLOW.md)
      refer to the maintainer's internal pipeline (`steward`, `burrow`, `gate`,
@@ -53,7 +53,7 @@ first try.
      trailing period, no `feat:`/`fix:` prefix (e.g.
      `battle: fix Giwat targeting on dead slot`, `docs: add reporting guide`).
    - **PR body:** Fill in [`.github/pull_request_template.md`](.github/pull_request_template.md)
-     (`## What and why`, `## Evidence`, `## Checks run`, `## Correction-ladder rung`).
+     (`## What and why`, `## Evidence`, `## Checks run`).
    - **Language & file size:** New lasting code starts in Rust; keep code files
      under 1,000 lines (`psiv-check size`).
    - **No private/ROM content or host paths:** Never commit ROM bytes, `runtime-pack/`,
@@ -107,7 +107,7 @@ These are the labels:
 | `enhancement` | A new feature or request |
 | `documentation` | Improvements or additions to documentation |
 | `tooling` | Tests, oracle, gate, CI, route runner, workflow |
-| `guard` | Make a recurring mistake unrepresentable or statically caught (correction-ladder rung 1 or 2) |
+| `guard` | Make a recurring mistake unrepresentable or statically caught |
 | `v1.0-blocker` | Must close before the 1.0 release |
 | `post-release` | After 1.0: options, mods, nice-to-haves |
 | `good first issue` | Small and self-contained, with the files and the check named in the issue |

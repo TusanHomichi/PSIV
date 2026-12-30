@@ -137,11 +137,13 @@ audio mixer, Turbo speed, HUD badges, selectable Battle RNG, and live
 key/controller remapping), an MIT zero-ROM
 Sandbox pack (**Play Sandbox (No ROM)** / `psiv-pack sandbox`), shareable mod
 folders with an in-game Mods manager (`M`), `.script`/`.json` mod scenes,
-`.ogg`/`.wav` mod audio, mod requirements and load-order rules, total
-conversions with entry overrides (`"kind": "total_conversion"`, `entry_map` /
-`entry_spawn`), `"$add"`/`"$delete"` table records, published JSON Schemas, and
-automatic save isolation
-([modding guide](docs/MODDING.md)).
+mod-namespaced save state (`slot_N.mod_state.json`), declarative rules &
+sandboxed WASM providers (`rules/*.json`), presentation-only themes, audio cues,
+and WGSL shaders, `.ogg`/`.wav` mod audio, mod requirements and load-order
+rules, total conversions (`"kind": "total_conversion"`, `entry_map` /
+`entry_spawn`, `suppress_retail_triggers`), `"$add"`/`"$delete"` table records,
+published JSON Schemas, unified `psiv-pack mod` CLI tooling, and automatic save
+isolation ([modding guide](docs/MODDING.md)).
 Ongoing post-1.0 fidelity work and the **story & campaign modding roadmap**
 ([#814](https://github.com/TusanHomichi/PSIV/issues/814)) are tracked on the
 [roadmap](docs/ROADMAP.md) and in open issues.

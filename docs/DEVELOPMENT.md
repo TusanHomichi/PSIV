@@ -342,11 +342,12 @@ ignore checks live in `rust/psiv-gate/tests/local_inputs/gitignore_inputs.rs`.
 
 ### Gate and coverage
 
-Hosted CI (`.github/workflows/ci.yml`) runs native parallel Rust, Bevy, and
-Python checks on every pull request and push to `main` from the tracked tree
-alone (`psiv-check`, `cargo fmt`, strict Clippy, non-pack Rust tests,
-gate/fixture/host/platform Python tests, and Bevy software Vulkan/Xvfb
-checks). On pull requests, once reviews are clean, the steward runs
+Hosted CI (`.github/workflows/ci.yml`) runs path-filtered native parallel Rust,
+Bevy, and gate-helper Python checks on every pull request (docs-only PRs run
+only `psiv-check docs`) and full pushes to `main` from the tracked tree alone
+(`psiv-check`, `cargo fmt`, strict Clippy, `cargo deny`, non-pack Rust tests,
+`tests/test_gate_binary.py` and `tests/test_gate_pr_worktree.py`, and Bevy
+software Vulkan/Xvfb checks). On pull requests, once reviews are clean, the steward runs
 `tools/pr_gate.py` (`rust/target/debug/psiv-gate gate --wait`) on the machine with the
 local inputs and publishes the `gate` status.
 

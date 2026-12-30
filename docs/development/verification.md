@@ -40,11 +40,14 @@ with empty intermediate directories so a retained dependency with a newer
 timestamp cannot supply stale code under the current digests. The built
 verifier must pass the same identity check before the gate returns its path.
 
-## Python suite inputs and Linux pack input audit
+## Local inputs and Linux pack input audit
 
-The complete Python suite reads the ROM from a fixed place: put the supported
-image at the repository root as `Phantasy Star IV (USA).md` (a copy or a
-symbolic link; Git ignores it), and prepare the disassembly and the full pack.
+Full local Rust and oracle checks read the ROM from a fixed place: put the
+supported image at the repository root as `Phantasy Star IV (USA).md` (a copy
+or a symbolic link; Git ignores it), and prepare the disassembly and the full
+pack. The remaining Python suite under `tests/` covers `tools/pr_gate.py`,
+`tools/gate_binary.py`, `tools/py_suite.py`, `tools/repo_files.py`, scratch Git
+helpers, and warning-free compilation of tracked Python files.
 The ignored indexed PNGs under `oracle/fixtures/battle_animation_art/` (184,
 rendered from the captures `oracle/fixtures/battle_animation_remainder.json`
 names) are oracle evidence only: no pack input reads them, and the one test that
@@ -191,11 +194,9 @@ checks plus lavapipe/Xvfb GPU and window tests, and
 (certification pair table tests now run inside `cargo test -p psiv-native-verify`
 under `rust/psiv-native-verify/tests/certification/`).
 The Rust build fetches no third-party C: the YM2612 uses the pinned
-[`opn2`](https://github.com/TusanHomichi/opn2) crate. The rest of the Python
-suite, much of which reads the ROM, the disassembly, and the pack, does not run
-there, so a test in it cannot show it fails on a PR's base (the negative check);
-no ROM or derived asset reaches the runner. When the pack builder changes,
-hosted CI also runs its portability tests (the atomic swap and the text-file
+[`opn2`](https://github.com/TusanHomichi/opn2) crate. The remaining local-only
+`pr_gate.py` / `py_suite.py` / `repo_files.py` Python tests run in the local
+gate; no ROM or derived asset reaches hosted CI runners. When the pack builder changes, hosted CI also runs its portability tests (the atomic swap and the text-file
 census) on Windows and macOS (`.github/workflows/platforms.yml`), since players
 build the pack there. Changes to the Bevy preview or its local dependencies
 run the preview workspace's ROM-free tests on those two systems
@@ -331,9 +332,10 @@ file each for the whole repository, under the main checkout's `build/`
 
 The gate's last step is presentation certification,
 `cargo run --locked --quiet --manifest-path rust/Cargo.toml -p psiv-native-verify -- certify [--jobs N]`, which defaults to the Bevy live-planes capture
-host over software Vulkan (Lavapipe) and requires the local oracle frames; the
-Bevy build/runtime libraries and ICD come from the dev shell, which is why the
-step enters it. Pairs and doctrine are in
+host over software Vulkan (Lavapipe) and requires the local oracle frames plus
+the Linux Bevy/Vulkan runtime libraries and Lavapipe ICD (`VK_DRIVER_FILES` /
+`VK_ICD_FILENAMES` when the host does not select Lavapipe by default). Pairs
+and doctrine are in
 [scene presentation](../scenes/SCENE_PRESENTATION.md).
 The gate runs it with four capture workers (`--jobs 4`, `PSIV_CAPTURE_SLOTS=4`)
 because it holds the machine exclusively. Every pull request's gate runs every
@@ -344,8 +346,8 @@ from the gate.
 
 For a prebuilt run on Linux,
 [build the verifier under the build lock](../DEVELOPMENT.md#memory-verdict-prerequisite)
-and run `rust/target/debug/psiv-native-verify certify --jobs 4` in the
-dev shell with `PSIV_CAPTURE_SLOTS=4`. By default it resolves and, unless
+and run `PSIV_CAPTURE_SLOTS=4 rust/target/debug/psiv-native-verify certify --jobs 4`
+with the Vulkan loader and Lavapipe ICD available. By default it resolves and, unless
 `--no-build` is passed, builds `bevy/Cargo.toml`'s `psiv-bevy-capture` (under
 `PSIV_BEVY_TARGET_DIR`, `CARGO_TARGET_DIR`, or `<root>/bevy/target`) before
 handing off to the capture-slot lock; `--bevy-host` or `PSIV_BEVY_HOST`
@@ -572,10 +574,12 @@ failure fails.
 
 `psiv-native-verify` drives ordinary input through the headless Bevy capture
 binaries (`psiv-bevy-capture`, `psiv-bevy-preview`, `psiv-bevy-tape`) and reads
-runtime observations ([native drivers](../campaign/NATIVE_DRIVERS.md)). Automated
-runs must name a private save directory with `PSIV_SAVE_DIR`.
-`PSIV_SAVE_DIR`
-([repository instructions](../../AGENTS.md#protect-local-inputs-and-evidence)).
+runtime observations ([native drivers](../campaign/NATIVE_DRIVERS.md)).
+`psiv-bevy-capture` and `psiv-bevy-tape` require an empty private `PSIV_SAVE_DIR`
+(and reject `PSIV_SETTINGS`), while `psiv-bevy-preview` requires a fresh
+non-existent `--scratch` directory outside `--pack`
+([repository instructions](../../AGENTS.md#protect-local-inputs-and-evidence),
+[Bevy development host](../DEVELOPMENT.md#bevy-development-host)).
 Cartridge comparisons are described in the [oracle guide](../../oracle/README.md).
 
 Output under `build/` holds local logs, captures, and saves; it is not part of

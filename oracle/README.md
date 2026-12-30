@@ -12,19 +12,18 @@ For the comparison between two emulators see
 That lane ends when either machine reads the beam counter. The battle
 captures described below continue to use Genesis Plus GX.
 
-## Python surface status
+## Tooling status
 
-`oracle/**/*.py` is an offline Genesis emulator research and forensic
-verification harness — tape authoring, RAM-log analysis, forced-battle sweeps,
-and replay-fixture extraction against the pinned Genesis Plus GX libretro core.
+`oracle/` is an offline Genesis emulator research and forensic verification
+harness — tape authoring, RAM-log analysis, forced-battle sweeps, and
+replay-fixture extraction against the pinned Genesis Plus GX libretro core.
 None of `oracle/` is part of the shipped Rust/Bevy runtime, player setup, or
 release pack.
 
-Durable player, pack-building, repository-check, and release-packaging tooling
-lives in Rust under `rust/` (`psiv-pack`, `psiv-check`, `psiv-compare`,
-`psiv-native-verify`, `psiv-release`). Python remains in
-`oracle/` specifically for emulator-side research scripts and offline cartridge
-verification.
+The former Python research and verification tools moved to `psiv-oracle`
+(`rust/psiv-oracle/`), alongside the retained C hosts (`oracle/host/`,
+`oracle/force/`) and shell entry points (`oracle/build_core.sh`,
+`oracle/verify.sh`); no Python remains under `oracle/`.
 
 ## What this runs on, and why it is not BizHawk
 
@@ -72,7 +71,6 @@ oracle/
 ├── build_core.sh           fetches + builds the pinned emulation core
 ├── patches/*.patch         our patches to that checkout, applied in order
 ├── force/pilot_host.c      pilot host source used by `psiv-oracle force`
-├── checks.py               shared helpers for verify.sh's two lanes
 ├── core/…_libretro.so      built core (not committed)
 ├── gpgx-src/               core source checkout (not committed)
 ├── ram_map.json            RAM map, source of truth, with disassembly cites
