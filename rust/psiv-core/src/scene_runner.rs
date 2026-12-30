@@ -88,12 +88,32 @@ impl SceneUpdatePolicy {
     }
 }
 
+/// Phase of an active [`SceneOp::MoveObjectStatic`] (`Event_MoveObjectStatic`,
+/// `$05AA46`) loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StaticMoveStage {
+    /// An earlier actor walk already advanced on this frame (e.g.
+    /// `Event_MoveCharacter`'s arrival frame); preserve that frame and begin
+    /// `Event_MoveObjectStatic` pass 1 on the next tick.
+    Pending,
+    /// Running `Field_UpdateObjects`, `RunMapUpdates`, and `VInt_Prepare` with
+    /// a static camera while the target actor moves toward its destination.
+    Moving,
+    /// Final pass where `curr == dest` became true; holds that frame's
+    /// `VInt_Prepare` before the next op executes on the following tick.
+    Arrived,
+}
+
 /// What the runner is waiting for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Blocked {
     No,
     Ticks(u16),
     Actor(ActorRef),
+    StaticObject {
+        actor: ActorRef,
+        stage: StaticMoveStage,
+    },
     Dialogue,
     EndingContinue,
     Choice,
@@ -214,6 +234,9 @@ pub struct SceneRunner {
     /// The current `InitVramAndCram`'s `PalFadeOut_ClrSpriteTbl` has run:
     /// the op's remainder is next.
     init_faded_out: bool,
+    /// Whether any actor stepped in the top loop of the current `tick_with`,
+    /// so `MoveObjectStatic` keeps that arrival frame separate from pass 1.
+    actor_ticked_this_frame: bool,
 }
 
 impl SceneRunner {
@@ -282,6 +305,7 @@ impl SceneRunner {
             belt: None,
             rng: None,
             init_faded_out: false,
+            actor_ticked_this_frame: false,
         }
     }
 
@@ -321,6 +345,31 @@ impl SceneRunner {
     #[must_use]
     pub fn is_waiting_for_camera(&self) -> bool {
         self.blocked == Blocked::Camera
+    }
+
+    /// Whether this tick belongs to `Event_MoveObjectStatic` (`$05AA46`),
+    /// which runs `Field_UpdateObjects` and `RunMapUpdates` without calling
+    /// the field camera-update helpers.
+    #[must_use]
+    pub fn holds_static_camera(&self) -> bool {
+        matches!(
+            self.blocked,
+            Blocked::StaticObject {
+                stage: StaticMoveStage::Moving | StaticMoveStage::Arrived,
+                ..
+            }
+        )
+    }
+
+    /// The actor currently gated by an active [`SceneOp::MoveObjectStatic`]
+    /// (`Pending`, `Moving`, or `Arrived`), so the runtime keeps live `FieldMap`
+    /// NPC positions synchronized with the stepped scene cast.
+    #[must_use]
+    pub fn static_object_actor(&self) -> Option<ActorRef> {
+        match self.blocked {
+            Blocked::StaticObject { actor, .. } => Some(actor),
+            _ => None,
+        }
     }
 
     /// Whether `Cutscene_Ending` waits at its final Start gate: `WaitForStart`
@@ -384,6 +433,11 @@ impl SceneRunner {
                 ) => SceneUpdatePolicy::MapOnly,
                 _ => SceneUpdatePolicy::VIntOnly,
             },
+            Blocked::StaticObject {
+                stage: StaticMoveStage::Pending,
+                ..
+            } => SceneUpdatePolicy::MapOnly,
+            Blocked::StaticObject { .. } => SceneUpdatePolicy::MainUpdates,
             Blocked::Actor(_) | Blocked::Camera | Blocked::JobBoardHold | Blocked::PartyAtRest => {
                 SceneUpdatePolicy::MapOnly
             }
@@ -654,6 +708,7 @@ impl SceneRunner {
             return effects;
         }
 
+        self.actor_ticked_this_frame = false;
         self.party_slots = state.party();
         self.map_id = map.id().0;
         self.dismount_clear = self
@@ -663,6 +718,9 @@ impl SceneRunner {
         for index in 0..self.actors.len() {
             if self.actor_index(self.actors[index].actor) != Some(index) {
                 continue;
+            }
+            if self.actors[index].is_walking() {
+                self.actor_ticked_this_frame = true;
             }
             if let Some(at) = self.actors[index].tick(map, self.step_frames, self.y_first) {
                 effects.push(SceneEffect::ActorArrived {
@@ -750,6 +808,23 @@ impl SceneRunner {
             Blocked::Actor(actor) => match self.actor(actor) {
                 Some(a) if a.is_walking() => Blocked::Actor(actor),
                 _ => Blocked::No,
+            },
+            Blocked::StaticObject {
+                stage: StaticMoveStage::Arrived,
+                ..
+            } => Blocked::No,
+            Blocked::StaticObject {
+                actor,
+                stage: StaticMoveStage::Pending | StaticMoveStage::Moving,
+            } => match self.actor(actor) {
+                Some(a) if a.is_walking() => Blocked::StaticObject {
+                    actor,
+                    stage: StaticMoveStage::Moving,
+                },
+                _ => Blocked::StaticObject {
+                    actor,
+                    stage: StaticMoveStage::Arrived,
+                },
             },
             Blocked::Dialogue
                 if matches!(

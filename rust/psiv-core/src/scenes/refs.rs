@@ -60,6 +60,7 @@ impl SceneRefs {
             | SceneOp::FaceOppositeOf { .. }
             | SceneOp::PlaceActor { .. }
             | SceneOp::SetActorDest { .. }
+            | SceneOp::MoveObjectStatic { .. }
             | SceneOp::SwapCharSlots { .. }
             | SceneOp::ReloadMapPalette
             | SceneOp::RestoreMapChunks { .. }

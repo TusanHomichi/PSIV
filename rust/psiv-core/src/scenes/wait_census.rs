@@ -58,6 +58,9 @@ const STEP_OBJECT: u32 = 0x05_A99E;
 const UPDATE_OBJ_FACING: u32 = 0x05_A936;
 /// `VInt_PrepareLoop`: `d0 + 1` frames, no updates.
 const VINT_LOOP: u32 = 0x05_A7AC;
+/// `Event_MoveObjectStatic`: do-while motion loop running `Field_UpdateObjects`,
+/// `RunMapUpdates`, and `VInt_Prepare` without camera updates until `curr == dest`.
+const MOVE_OBJECT_STATIC: u32 = 0x05_AA46;
 
 /// The retail wait a row describes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +87,10 @@ enum Retail {
     Frame { at: u32, objects: bool },
     /// `jsr VInt_PrepareLoop` at the address: `d0 + 1` frames, no updates.
     Frames(u32),
+    /// `jsr Event_MoveObjectStatic` at the address: do-while motion loop
+    /// running `Field_UpdateObjects`, `RunMapUpdates`, and `VInt_Prepare`
+    /// without moving the camera until `curr == dest`.
+    MoveStatic(u32),
 }
 
 /// What transcribes it.
@@ -270,7 +277,7 @@ const CAMPAIGN: u32 = 589;
 const OBJECTS: u32 = 470;
 
 use Claim::{Merged, Missing, Recorded, Wait, Within};
-use Retail::{Facing, Frames, Main, Map, Step};
+use Retail::{Facing, Frames, Main, Map, MoveStatic, Step};
 
 /// Whether the row's count must equal the retail one.
 fn counted(row: &Row) -> bool {
@@ -331,17 +338,17 @@ fn same_kind(a: Retail, b: Retail) -> bool {
 /// `Wait` or `WaitMainUpdates` does.
 fn runs_map_updates(retail: Retail) -> bool {
     match retail {
-        Map(_) | Main(_) | Step(_) => true,
+        Map(_) | Main(_) | Step(_) | MoveStatic(_) => true,
         Retail::Own { map_updates, .. } => map_updates,
         Facing(_) | Retail::Frame { .. } | Frames(_) => false,
     }
 }
 
 /// Whether a pass of the retail wait runs `Field_UpdateObjects`, as
-/// `WaitMainUpdates` does.
+/// `WaitMainUpdates` or `MoveObjectStatic` does.
 fn runs_field_object_updates(retail: Retail) -> bool {
     match retail {
-        Main(_) => true,
+        Main(_) | MoveStatic(_) => true,
         Retail::Own { objects, .. } | Retail::Frame { objects, .. } => objects,
         Map(_) | Step(_) | Facing(_) | Frames(_) => false,
     }
@@ -350,7 +357,7 @@ fn runs_field_object_updates(retail: Retail) -> bool {
 /// The address a row's retail call or loop starts at.
 fn retail_at(retail: Retail) -> u32 {
     match retail {
-        Map(at) | Main(at) | Step(at) | Facing(at) | Frames(at) => at,
+        Map(at) | Main(at) | Step(at) | Facing(at) | Frames(at) | MoveStatic(at) => at,
         Retail::Own { at, .. } | Retail::Frame { at, .. } => at,
     }
 }
@@ -436,7 +443,9 @@ fn claim_problems(rows: &[Row]) -> Vec<String> {
         if !CENSUSED.contains(&row.scene) {
             problems.push(format!("{}: a row for a scene not censused", row.scene));
         }
-        if matches!(row.retail, Step(_) | Facing(_)) && !HELPER_CENSUSED.contains(&row.scene) {
+        if matches!(row.retail, Step(_) | Facing(_) | MoveStatic(_))
+            && !HELPER_CENSUSED.contains(&row.scene)
+        {
             problems.push(format!(
                 "{}: a helper row for a scene not censused for helpers",
                 row.scene
@@ -488,6 +497,15 @@ fn claim_problems(rows: &[Row]) -> Vec<String> {
             }
             Within(index) => {
                 let op = ops.get(index);
+                if matches!(row.retail, MoveStatic(_)) {
+                    if !matches!(op, Some(SceneOp::MoveObjectStatic { .. })) {
+                        problems.push(format!(
+                            "{} op {index}: MoveStatic claimed Within non-static-move op {op:?}",
+                            row.scene
+                        ));
+                    }
+                    continue;
+                }
                 if op.and_then(within_ticks).is_none() {
                     problems.push(format!(
                         "{} op {index}: Within names an op that waits no loop, {op:?}",
@@ -748,6 +766,10 @@ fn retail_problems(rom: &[u8], rows: &[Row]) -> Vec<String> {
                 call(at, VINT_LOOP, &mut problems);
                 Some((at, loop_ticks(rom, at as usize)))
             }
+            MoveStatic(at) => {
+                call(at, MOVE_OBJECT_STATIC, &mut problems);
+                None
+            }
             Retail::Own {
                 at,
                 objects,
@@ -843,6 +865,7 @@ fn needs_row(rom: &[u8], rows: &[Row], name: &str, at: usize) -> Option<Retail> 
         MAIN_LOOP => Some(Main(at32)),
         STEP_OBJECT if HELPER_CENSUSED.contains(&name) => Some(Step(at32)),
         UPDATE_OBJ_FACING if HELPER_CENSUSED.contains(&name) => Some(Facing(at32)),
+        MOVE_OBJECT_STATIC if HELPER_CENSUSED.contains(&name) => Some(MoveStatic(at32)),
         VINT_LOOP if frames => Some(Frames(at32)),
         VINT_PREPARE if frames => {
             let in_own_loop = rows.iter().any(|row| match row.retail {

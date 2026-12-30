@@ -57,6 +57,7 @@ mod profound_darkness;
 mod progression;
 mod retail_boundaries;
 mod retained_window;
+mod reunion;
 pub(crate) mod save;
 mod scene_harness;
 mod scene_load_fade;

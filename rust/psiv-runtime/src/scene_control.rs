@@ -262,6 +262,68 @@ impl Runtime {
         self.party.leader().step_frames()
     }
 
+    /// Translates `effects`, recording arrived map NPCs for static-object sync.
+    /// Returns `false` if translating an effect ended or faulted the scene.
+    pub(crate) fn apply_scene_effects(
+        &mut self,
+        effects: Vec<psiv_core::SceneEffect>,
+        events: &mut Vec<crate::RuntimeEvent>,
+        arrived_npcs: &mut Vec<usize>,
+    ) -> bool {
+        for effect in effects {
+            if let psiv_core::SceneEffect::ActorArrived {
+                actor: ActorRef::Npc(index),
+                ..
+            } = effect
+            {
+                arrived_npcs.push(index);
+            }
+            self.translate_scene_effect(effect, events);
+            if self.scene.is_none() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Synchronizes live `FieldMap` NPC pixel positions and facings with the
+    /// scene cast while `Event_MoveObjectStatic` (`$05AA46`) is active so map
+    /// reads match rendered positions instead of jumping to the destination on
+    /// `ActorMoveStarted`, while leaving non-scene wanderers untouched.
+    pub(crate) fn sync_static_object_npcs(&mut self, arrived_npcs: &[usize]) {
+        let Some(static_target) = self
+            .scene
+            .as_ref()
+            .and_then(SceneRunner::static_object_actor)
+        else {
+            return;
+        };
+        let frames = self.step_frames();
+        let updates: Vec<(usize, i32, i32, psiv_core::Direction)> = self
+            .scene_actors()
+            .iter()
+            .filter_map(|actor| {
+                let ActorRef::Npc(index) = actor.actor else {
+                    return None;
+                };
+                if !actor.is_walking()
+                    && actor.actor != static_target
+                    && !arrived_npcs.contains(&index)
+                {
+                    return None;
+                }
+                let origin = psiv_core::PixelPos::from_cell(actor.cell);
+                let (dx, dy) = actor.render_offset_16ths(frames);
+                Some((index, origin.x + dx, origin.y + dy, actor.facing))
+            })
+            .collect();
+        for (index, x, y, facing) in updates {
+            let _ = self.map.set_npc_pixel_position(index, x, y);
+            let _ = self.map.set_npc_facing(index, facing);
+            self.invalidate_object_motion(index);
+        }
+    }
+
     /// The live object behind a party slot, also used by Character(id) ops.
     #[must_use]
     pub fn scene_party_actor(&self, slot: usize) -> Option<&ScriptedActor> {

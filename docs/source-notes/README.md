@@ -281,6 +281,23 @@ agility and dexterity, and enemy paralysis clearing each turn.
   plus map-effect/flag gating on `$E5`/`$E6`). `Event_ReFaze`'s three
   `Event_UpdateObjFacing` one-frame waits (`$071590`, `$0715A4`, `$0715C6`)
   remain under [#164](https://github.com/TusanHomichi/PSIV/issues/164).
+- **`Cutscene_Reunion` static-object wait and omitted Mota Spaceport writes (#576).**
+  `Cutscene_Reunion` (`$801F`, `$078A7C..$078D2F`,
+  [84_Reunion.md](../scenes/84_Reunion.md)) now preserves the distinct
+  non-blocking destination write to `$FFFFC300` (`NPCKyraSpaceport`, slot 0,
+  `$078A8E..$078A9D`, `SceneOp::SetActorDest`) and blocks on
+  `Event_MoveObjectStatic` (`$05AA46`, call `$078AAA`) for `$FFFFC340`
+  (`NPCRajaSpaceport`, slot 1, `SceneOp::MoveObjectStatic`), running
+  `Field_UpdateObjects` and `RunMapUpdates` (`SceneUpdatePolicy::MainUpdates`)
+  with a static camera until the object reaches `($1F0,$1B0)` (including the
+  do-while single pass when already at destination). Three surrounding writes
+  in `Cutscene_Reunion` remain deliberate omissions outside #576's motion-loop
+  clause: the `$078B00..$078B09` `Field_Objects_Memory` clear (`trap #0`,
+  superseded by `LoadMap` recasting on Mota Spaceport `$00BF`), the
+  `$078B10..$078B15` `loc_64C1E` world-state helper before `RefreshMap`, and
+  the five non-blocking Mota Spaceport NPC destination writes at
+  `$078B5A..$078BA9` (`$FFFFC300..$FFFFC400`) preceding `Event_MoveCharacter`
+  at `$078BB6` (none of which gate progression, flags, or equipment).
 - **`ClearPlaneABuf` and `loc_78ECE` presentation boundaries (#610, #575).**
   `Cutscene_ProfoundDarkness` clears only plane A's buffer (`$078D44`), draws
   the `$1DE03A` picture into `$FFFF8198` (`(96, 24)`, CRAM line 3), places

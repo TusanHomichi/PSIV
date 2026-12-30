@@ -2,7 +2,7 @@
 //! wait census (#470, #573).
 
 use super::Claim::{Recorded, Wait, Within};
-use super::Retail::{Facing, Main, Map, Step};
+use super::Retail::{Facing, Main, Map, MoveStatic, Step};
 use super::*;
 
 /// The two fixed-frame helpers are what [`Retail::Step`] and
@@ -39,6 +39,52 @@ fn the_shared_helpers_wait_as_their_rows_say() {
     assert!(!calls_in(rom, frames, end, UPDATE_OBJECTS));
     assert_eq!(rom[end..end + 2], [0x51, 0xC8], "dbf d0");
     assert_eq!(rom[end + 4..end + 6], [0x4E, 0x75], "rts");
+
+    // `Event_MoveObjectStatic` (`$05AA46`): writes `dest_x_pos`/`dest_y_pos`
+    // (`$38`/`$3A`), runs a do-while loop calling `Field_UpdateObjects`,
+    // `RunMapUpdates`, and `VInt_Prepare` until `curr_x_pos`/`curr_y_pos`
+    // (`$30`/`$34`) match (conditional `bne.s`, not a fixed `dbf`), then clears
+    // `x_step_constant`/`y_step_constant` (`$20`/`$24`) before `rts`.
+    let word_at = |at: usize| u16::from_be_bytes([rom[at], rom[at + 1]]);
+    let mv = MOVE_OBJECT_STATIC as usize;
+    assert_eq!(word_at(mv) & 0xFFF8, 0x3940, "move.w dN,disp(a4)");
+    assert_eq!(word_at(mv + 2), 0x0038, "dest_x_pos");
+    assert_eq!(word_at(mv + 4) & 0xFFF8, 0x3940, "move.w dN,disp(a4)");
+    assert_eq!(word_at(mv + 6), 0x003A, "dest_y_pos");
+    let body = mv + 8;
+    let end = loop_end(rom, body).expect("Event_MoveObjectStatic's bne.s");
+    assert_eq!(own_ticks(rom, body, end), None, "arrival-gated, not a dbf");
+    assert_eq!(calls(rom, body, end, UPDATE_OBJECTS), 1);
+    assert_eq!(calls(rom, body, end, RUN_MAP_UPDATES), 1);
+    assert_eq!(calls(rom, body, end, VINT_PREPARE), 1);
+    for (at, field_offset) in [(end - 10, 0x0030u16), (end - 4, 0x0034u16)] {
+        assert_eq!(word_at(at) & 0xF1FF, 0xB06C, "cmp.w disp(a4),dN");
+        assert_eq!(word_at(at + 2), field_offset);
+        assert_eq!(rom[at + 4], 0x66, "bne.s");
+        let branch_target = (at + 4) as isize + 2 + (rom[at + 5] as i8) as isize;
+        assert_eq!(branch_target, body as isize, "bne.s loops back to body");
+    }
+    let rts = (end + 2..end + 0x20)
+        .step_by(2)
+        .find(|&p| word_at(p) == 0x4E75)
+        .expect("Event_MoveObjectStatic's rts");
+    assert_eq!(
+        word_at(end + 2),
+        0x7000,
+        "moveq #0,d0 before clearing steps"
+    );
+    assert!(
+        (end + 4..rts)
+            .step_by(2)
+            .any(|p| word_at(p) == 0x2940 && word_at(p + 2) == 0x0020),
+        "clears x_step_constant ($20)"
+    );
+    assert!(
+        (end + 4..rts)
+            .step_by(2)
+            .any(|p| word_at(p) == 0x2940 && word_at(p + 2) == 0x0024),
+        "clears y_step_constant ($24)"
+    );
 }
 
 /// The checks reject what they exist to catch: an omitted claim or call, a
@@ -115,6 +161,22 @@ fn the_checks_reject_an_omission_and_a_wrong_count() {
         ]
     );
 
+    // A `MoveStatic` row claimed `Within` a non-static-move op (e.g. `SetActorDest`
+    // or a fixed `Wait`) fails.
+    let reunion = "Cutscene_Reunion";
+    let mut non_static = ROWS.to_vec();
+    for row in &mut non_static {
+        if row.scene == reunion && row.retail == MoveStatic(0x07_8AAA) {
+            row.claim = Within(1);
+        }
+    }
+    assert_eq!(
+        claim_problems(&non_static),
+        [format!(
+            "{reunion} op 1: MoveStatic claimed Within non-static-move op Some(SetActorDest {{ actor: Npc(0), x: 480, y: 432 }})"
+        )]
+    );
+
     let Some(rom) = rom() else {
         return;
     };
@@ -152,6 +214,7 @@ fn the_checks_reject_an_omission_and_a_wrong_count() {
         (strength, Step(0x07_0F44)),
         ("Event_CourageTowerTop", Main(0x07_122A)),
         (refaze, Facing(0x07_1590)),
+        (reunion, MoveStatic(0x07_8AAA)),
     ] {
         let omitted = without(&|row| !(row.scene == scene && row.retail == retail));
         assert_eq!(
@@ -162,6 +225,18 @@ fn the_checks_reject_an_omission_and_a_wrong_count() {
             )]
         );
     }
+
+    // A `MoveStatic` row pointing at a non-`Event_MoveObjectStatic` call fails.
+    let mut wrong_static_call = ROWS.to_vec();
+    for row in &mut wrong_static_call {
+        if row.scene == reunion && row.retail == MoveStatic(0x07_8AAA) {
+            row.retail = MoveStatic(0x07_8AB2);
+        }
+    }
+    assert_eq!(
+        retail_problems(rom, &wrong_static_call),
+        [format!("{reunion} $078AB2: not a jsr to $05AA46")]
+    );
 
     // `Cutscene_ProfoundDarkness` `loc_78ECE` (`$078ED4`): `own_ticks` skips
     // `moveq #$10, d6` to verify `move.w #$257, d7` == 600 passes directly

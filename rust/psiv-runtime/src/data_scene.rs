@@ -757,6 +757,7 @@ fn validate_op_in_context(
         | SceneOp::MoveActorCommand { actor, .. }
         | SceneOp::PlaceActor { actor, .. }
         | SceneOp::SetActorDest { actor, .. }
+        | SceneOp::MoveObjectStatic { actor, .. }
         | SceneOp::Face { actor, .. }
         | SceneOp::SetActorAnimation { actor, .. }
         | SceneOp::WaitForActor { actor }

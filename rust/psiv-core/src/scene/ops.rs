@@ -71,6 +71,17 @@ pub enum SceneOp {
         /// Y in pixels.
         y: i32,
     },
+    /// `Event_MoveObjectStatic` (`$05AA46`, `ps4.asm:121330`): write `dest_x`/`dest_y`
+    /// and loop `Field_UpdateObjects`, `RunMapUpdates`, and `VInt_Prepare` (do-while,
+    /// without moving the field camera) until `actor` reaches `(x, y)`.
+    MoveObjectStatic {
+        /// The field object whose arrival terminates the loop (`a4`).
+        actor: ActorRef,
+        /// Destination X in pixels (`d0` -> `dest_x_pos`).
+        x: i32,
+        /// Destination Y in pixels (`d1` -> `dest_y_pos`).
+        y: i32,
+    },
     /// Exchange two character objects wholesale — the three-way `trap #1`
     /// through the `$E200` scratch buffer that `Event_GameStart` uses to put Alys in front.
     SwapCharSlots {
