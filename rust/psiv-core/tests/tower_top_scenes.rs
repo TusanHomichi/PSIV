@@ -77,6 +77,8 @@ struct Trace {
     ticks: usize,
     flag_set_tick: Option<(u16, usize)>,
     guard_pixels: (Option<PixelPos>, Option<PixelPos>),
+    guard5_history: Vec<PixelPos>,
+    guard6_history: Vec<PixelPos>,
 }
 
 /// Builds a map with the seven Strength Tower F4 object slots (`0..=6`),
@@ -101,10 +103,11 @@ fn tower_map() -> (FieldMap, Vec<ScriptedActor>) {
         Direction::Up,
     )];
     for (slot, npc) in map.npcs().iter().enumerate() {
-        cast.push(ScriptedActor::new(
+        cast.push(ScriptedActor::with_offset(
             ActorRef::Npc(slot),
             npc.cell,
             npc.facing,
+            npc.offset,
         ));
     }
     (map, cast)
@@ -121,6 +124,8 @@ fn run_scene(ops: &'static [SceneOp], expected_flag: u16) -> Trace {
     let mut runs: Vec<(String, usize)> = Vec::new();
     let mut ticks = 0usize;
     let mut flag_set_tick = None;
+    let mut guard5_history = vec![runner.actor(ActorRef::Npc(5)).unwrap().pixel_pos()];
+    let mut guard6_history = vec![runner.actor(ActorRef::Npc(6)).unwrap().pixel_pos()];
 
     for _ in 0..2_000 {
         if runner.is_finished() {
@@ -129,6 +134,8 @@ fn run_scene(ops: &'static [SceneOp], expected_flag: u16) -> Trace {
         ticks += 1;
         let was_set = state.is_set(Flag::event(expected_flag));
         let effects = runner.tick(&map, &mut state, input);
+        guard5_history.push(runner.actor(ActorRef::Npc(5)).unwrap().pixel_pos());
+        guard6_history.push(runner.actor(ActorRef::Npc(6)).unwrap().pixel_pos());
         if !was_set && state.is_set(Flag::event(expected_flag)) {
             flag_set_tick = Some((expected_flag, ticks));
         }
@@ -153,6 +160,8 @@ fn run_scene(ops: &'static [SceneOp], expected_flag: u16) -> Trace {
         ticks,
         flag_set_tick,
         guard_pixels,
+        guard5_history,
+        guard6_history,
     }
 }
 
@@ -291,6 +300,24 @@ fn strength_tower_top_runs_retail_waits_steps_and_final_flag_boundary() {
             Some(PixelPos { x: 512, y: 488 }),
         )
     );
+    // Pre-step scripted actor positions preserve guard 5's 8-pixel sub-cell
+    // offset `(480, 488)` and advance 1 px/pass with no jump on step 1.
+    assert!(
+        trace
+            .guard5_history
+            .windows(2)
+            .all(|w| w[1].x == 480 && (w[1].y == w[0].y || w[1].y == w[0].y + 1)),
+        "guard 5 moves at most +1 px/tick from (480, 488)"
+    );
+    assert_eq!(trace.guard5_history[0], PixelPos { x: 480, y: 488 });
+    assert!(
+        trace
+            .guard6_history
+            .windows(2)
+            .all(|w| w[1].x == 512 && (w[1].y == w[0].y || w[1].y == w[0].y + 1)),
+        "guard 6 moves at most +1 px/tick from (512, 480)"
+    );
+    assert_eq!(trace.guard6_history[0], PixelPos { x: 512, y: 480 });
 }
 
 #[test]

@@ -192,7 +192,12 @@ impl Runtime {
             ));
         }
         for (i, npc) in self.map.npcs().iter().enumerate() {
-            cast.push(ScriptedActor::new(ActorRef::Npc(i), npc.cell, npc.facing));
+            cast.push(ScriptedActor::with_offset(
+                ActorRef::Npc(i),
+                npc.cell,
+                npc.facing,
+                npc.offset,
+            ));
         }
         self.party.seed_scripted(&mut cast);
         cast

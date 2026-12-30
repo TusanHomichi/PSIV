@@ -255,10 +255,31 @@ fn tower_top_scenes_execute_retail_order_waits_and_flags_on_runtime() {
         PixelPos { x: 512, y: 480 }
     );
     assert!(strength.start_event(0x005E));
+    // Pre-step scripted actors preserve retail sub-cell offsets (guard 5 at
+    // `(480, 488)`, guard 6 at `(512, 480)`) so the renderer does not snap
+    // guard 5 to `480` before step 1.
+    let actor_pos = |rt: &Runtime, slot: usize| -> PixelPos {
+        let actor = rt
+            .scene_actors()
+            .iter()
+            .find(|a| a.actor == ActorRef::Npc(slot))
+            .expect("guard in scene cast");
+        let origin = PixelPos::from_cell(actor.cell);
+        let (dx, dy) = actor.render_offset_16ths(rt.step_frames());
+        PixelPos {
+            x: origin.x + dx,
+            y: origin.y + dy,
+        }
+    };
+    assert_eq!(actor_pos(&strength, 5), PixelPos { x: 480, y: 488 });
+    assert_eq!(actor_pos(&strength, 6), PixelPos { x: 512, y: 480 });
+
     let mut s_sounds = Vec::new();
     let mut s_anims = Vec::new();
     let mut guard5_steps = Vec::new();
     let mut guard6_steps = Vec::new();
+    let mut guard5_cast_steps = Vec::new();
+    let mut guard6_cast_steps = Vec::new();
     let mut speed8_pan_tick = None;
     let mut enemy_killed_tick = None;
     let mut s_ticks = 0usize;
@@ -271,6 +292,16 @@ fn tower_top_scenes_execute_retail_order_waits_and_flags_on_runtime() {
         );
         let prev5 = strength.map().npcs()[5].pixel_pos();
         let prev6 = strength.map().npcs()[6].pixel_pos();
+        let prev_cast5 = actor_pos(&strength, 5);
+        let prev_cast6 = actor_pos(&strength, 6);
+        assert_eq!(
+            prev_cast5, prev5,
+            "guard 5 cast matches map on tick {s_ticks}"
+        );
+        assert_eq!(
+            prev_cast6, prev6,
+            "guard 6 cast matches map on tick {s_ticks}"
+        );
         let events = strength.tick(Input::Neutral);
         s_ticks += 1;
         let now5 = strength.map().npcs()[5].pixel_pos();
@@ -280,6 +311,24 @@ fn tower_top_scenes_execute_retail_order_waits_and_flags_on_runtime() {
         }
         if now6 != prev6 {
             guard6_steps.push((s_ticks, now6));
+        }
+        if strength.scene_active() {
+            let now_cast5 = actor_pos(&strength, 5);
+            let now_cast6 = actor_pos(&strength, 6);
+            assert_eq!(
+                now_cast5, now5,
+                "guard 5 rendered anchor matches map on tick {s_ticks}"
+            );
+            assert_eq!(
+                now_cast6, now6,
+                "guard 6 rendered anchor matches map on tick {s_ticks}"
+            );
+            if now_cast5 != prev_cast5 {
+                guard5_cast_steps.push((s_ticks, now_cast5));
+            }
+            if now_cast6 != prev_cast6 {
+                guard6_cast_steps.push((s_ticks, now_cast6));
+            }
         }
         for event in &events {
             assert!(
@@ -318,6 +367,8 @@ fn tower_top_scenes_execute_retail_order_waits_and_flags_on_runtime() {
     );
     // Guard 5 (`$FFFFC440`) steps 1 px/pass down from `(480, 488)` to `(480, 496)`,
     // followed immediately by guard 6 (`$FFFFC480`) from `(512, 480)` to `(512, 488)`.
+    assert_eq!(guard5_cast_steps, guard5_steps);
+    assert_eq!(guard6_cast_steps, guard6_steps);
     let g5_pos: Vec<PixelPos> = guard5_steps.iter().map(|&(_, p)| p).collect();
     let g6_pos: Vec<PixelPos> = guard6_steps.iter().map(|&(_, p)| p).collect();
     assert_eq!(
