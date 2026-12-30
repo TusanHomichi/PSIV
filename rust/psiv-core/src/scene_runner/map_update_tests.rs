@@ -1,6 +1,83 @@
 use super::*;
 
 #[test]
+fn update_policy_distinguishes_main_map_only_and_vint_only_waits() {
+    use crate::Direction;
+
+    let map = FieldMap::new(
+        crate::MapId(3),
+        crate::CollisionGrid::filled(3, 3, 0).unwrap(),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let mut state = GameState::new();
+    let actor = ActorRef::PartyMember(0);
+    static OPS: &[SceneOp] = &[
+        SceneOp::WaitMainUpdates(0),
+        SceneOp::ObjectAnimation {
+            slot: 10,
+            object_id: 0x2AC,
+            art_tile: 0,
+            frames: 15,
+        },
+        SceneOp::WaitMainUpdates(2),
+        SceneOp::Wait(2),
+        SceneOp::StepFieldObject {
+            slot: 5,
+            step_x: 0,
+            step_y: 0x10000,
+            frames: 2,
+        },
+        SceneOp::StepObjectAlongFacing {
+            actor: ActorRef::PartyMember(0),
+            backwards: false,
+            frames: 2,
+        },
+        SceneOp::WaitFrames(2),
+        SceneOp::End,
+    ];
+    let mut runner = SceneRunner::new(
+        OPS,
+        vec![ScriptedActor::new(actor, Cell::new(1, 1), Direction::Down)],
+        StepFrames::default(),
+    );
+    let expected = [
+        SceneUpdatePolicy::MainUpdates,
+        SceneUpdatePolicy::MainUpdates,
+        SceneUpdatePolicy::MapOnly,
+        SceneUpdatePolicy::MapOnly,
+        // `StepFieldObject` keeps its existing `VIntOnly` policy so
+        // `Cutscene_Alshline` (`next_arc.rs`) is unaffected by #573.
+        SceneUpdatePolicy::VIntOnly,
+        SceneUpdatePolicy::VIntOnly,
+        SceneUpdatePolicy::MapOnly,
+        SceneUpdatePolicy::MapOnly,
+        SceneUpdatePolicy::VIntOnly,
+        SceneUpdatePolicy::VIntOnly,
+    ];
+    for (tick, want) in expected.into_iter().enumerate() {
+        let effects = runner.tick(&map, &mut state, SceneInput::None);
+        if tick == 0 {
+            // Zero-tick `WaitMainUpdates` and `ObjectAnimation` do not block.
+            assert!(
+                effects.contains(&SceneEffect::Presentation { op: OPS[1].clone() }),
+                "ObjectAnimation emits on the first tick without blocking"
+            );
+        }
+        assert_eq!(runner.update_policy(), want, "tick {tick}");
+        assert_eq!(runner.runs_map_updates(), want.runs_map_updates());
+        assert_eq!(
+            runner.runs_field_object_updates(),
+            want.runs_field_object_updates()
+        );
+    }
+    runner.tick(&map, &mut state, SceneInput::None);
+    assert!(runner.is_finished());
+    assert_eq!(runner.update_policy(), SceneUpdatePolicy::VIntOnly);
+}
+
+#[test]
 fn retail_waits_dispatch_updates_but_vint_and_ending_start_waits_do_not() {
     let map = FieldMap::new(
         crate::MapId(3),

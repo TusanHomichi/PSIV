@@ -604,7 +604,7 @@ impl SceneRunner {
                 });
                 self.pc += 1;
             }
-            SceneOp::Wait(ticks) => {
+            SceneOp::Wait(ticks) | SceneOp::WaitMainUpdates(ticks) => {
                 self.pc += 1;
                 if ticks > 0 {
                     self.blocked = Blocked::Ticks(ticks);

@@ -51,48 +51,92 @@ const ITEM_LACO_CROWN: u8 = 0x69;
 scene! {
     /// `$005E`, `Event_StrengthTowerTop`, `$070E4E..$071101`.
     STRENGTH_TOWER_TOP = "Event_StrengthTowerTop", 0x005E, [
-        // `ps4.asm:150374-150377`: literal `($1F0,$1C8)`, speed 1.
+        // `$070E4E..$070E5D` (`ps4.asm:150374-150377`): literal `($1F0,$1C8)`, speed 1.
         SceneOp::PanCamera {
             subject: CameraSubject::At { x: 0x1F0, y: 0x1C8 },
             speed: 1,
         },
-        SceneOp::Wait(60),
+        // `$070E60`: `DoMainUpdatesLoop($3B)` (60 frames).
+        SceneOp::WaitMainUpdates(60),
+        // `$070E66..$070E79`: raw facing writes (`move.w #4, $6(a4)`) on guards
+        // `$FFFFC440` (slot 5) and `$FFFFC480` (slot 6) — zero frames.
+        face(ActorRef::Npc(5), Direction::Up),
+        face(ActorRef::Npc(6), Direction::Up),
+        // `$070E7C..$070F01`: each `$2AC` spawn (`$C580/$C5C0/$C600/$C640`,
+        // slots 10..=13 off `Field_Obj_Secondary`) follows a 15-frame
+        // `DoMainUpdatesLoop($E)` wait (`$070E7C/$070E9E/$070EC0/$070EE2`).
+        SceneOp::WaitMainUpdates(15),
         SceneOp::ObjectAnimation {
-            slot: 5,
+            slot: 10,
             object_id: 0x2AC,
             art_tile: 0,
             frames: 15,
         },
+        SceneOp::WaitMainUpdates(15),
         SceneOp::ObjectAnimation {
-            slot: 6,
+            slot: 11,
             object_id: 0x2AC,
             art_tile: 0,
             frames: 15,
         },
+        SceneOp::WaitMainUpdates(15),
         SceneOp::ObjectAnimation {
-            slot: 7,
+            slot: 12,
             object_id: 0x2AC,
             art_tile: 0,
             frames: 15,
         },
+        SceneOp::WaitMainUpdates(15),
         SceneOp::ObjectAnimation {
-            slot: 8,
+            slot: 13,
             object_id: 0x2AC,
             art_tile: 0,
             frames: 15,
         },
-        SceneOp::Wait(39),
+        // `$070F04`: `DoMainUpdatesLoop($26)` (39 frames).
+        SceneOp::WaitMainUpdates(39),
+        // `$070F0A..$070F35`: raw facing writes (`move.w #0, $6(a4)`, Down) on
+        // guards `$FFFFC440` (slot 5) and `$FFFFC480` (slot 6) with 4, 60, and
+        // 30-frame `DoMainUpdatesLoop` waits (`$070F16/$070F28/$070F30`).
+        face(ActorRef::Npc(5), Direction::Down),
+        SceneOp::WaitMainUpdates(4),
+        face(ActorRef::Npc(6), Direction::Down),
+        SceneOp::WaitMainUpdates(60),
+        SceneOp::WaitMainUpdates(30),
+        // `$070F36..$070F5D`: `Event_StepObject` (`$070F44/$070F58`) on guards
+        // `$FFFFC440` (slot 5) and `$FFFFC480` (slot 6), `d0=0, d1=$10000, d2=7`
+        // (8 passes down at 1 px/pass, map updates without `Field_UpdateObjects`).
+        SceneOp::StepObjectAlongFacing {
+            actor: ActorRef::Npc(5),
+            backwards: false,
+            frames: 8,
+        },
+        SceneOp::StepObjectAlongFacing {
+            actor: ActorRef::Npc(6),
+            backwards: false,
+            frames: 8,
+        },
+        // `$070F60`: `DoMainUpdatesLoop($13)` (20 frames).
+        SceneOp::WaitMainUpdates(20),
+        // `$070FA8`: `SFXID_FireBreath`; `$070FB4`: `DoMainUpdatesLoop($2F)` (48).
         SceneOp::PlaySound(0xC2),
-        SceneOp::Wait(48),
+        SceneOp::WaitMainUpdates(48),
+        // `$07100C`: `DoMainUpdatesLoop(5)` (6 frames).
+        SceneOp::WaitMainUpdates(6),
+        // `$071042`: `SFXID_Efess`; `$07104C`: `DoMainUpdatesLoop(7)` (8).
         SceneOp::PlaySound(0xC3),
-        SceneOp::Wait(8),
-        SceneOp::PlaySound(0xB9),
-        SceneOp::Wait(60),
-        // `ps4.asm:150482-150485`: literal `($1F0,$270)`, speed 8.
+        SceneOp::WaitMainUpdates(8),
+        // `$07106A..$071079` (`ps4.asm:150482-150485`): literal `($1F0,$270)`, speed 8.
         SceneOp::PanCamera {
             subject: CameraSubject::At { x: 0x1F0, y: 0x270 },
             speed: 8,
         },
+        // `$0710A8`: `SFXID_EnemyKilled`; `$0710B2`: `DoMainUpdatesLoop($1D)` (30).
+        SceneOp::PlaySound(0xB9),
+        SceneOp::WaitMainUpdates(30),
+        // `$0710DE`: `DoMainUpdatesLoop($3B)` (60 frames). The closing pan back
+        // to `Character_1` at `$0710E4` remains #565.
+        SceneOp::WaitMainUpdates(60),
         set_event_flag(0xE2),
 
     ];
@@ -100,56 +144,110 @@ scene! {
     /// `$005F`, `Event_CourageTowerTop`, `$071102..$071449`.
     COURAGE_TOWER_TOP = "Event_CourageTowerTop", 0x005F, [
         face(LEADER, Direction::Up),
-        // `ps4.asm:150523-150526`: literal `($1F0,$1C0)`, speed 1.
+        // `$071110..$07111F` (`ps4.asm:150523-150526`): literal `($1F0,$1C0)`, speed 1.
         SceneOp::PanCamera {
             subject: CameraSubject::At { x: 0x1F0, y: 0x1C0 },
             speed: 1,
         },
-        SceneOp::Wait(60),
+        // `$071122`: `DoMainUpdatesLoop($3B)` (60 frames).
+        SceneOp::WaitMainUpdates(60),
+        // Round 1 (`$071128..$0711FF`): four `$2BC` spawns (`$C540..$C600`,
+        // slots 9..=12), each followed by `DoMainUpdatesLoop(1)` (2 frames),
+        // with `SFXID_Foi` (`$BE`) before the 2nd and 4th waits (`$071182`,
+        // `$0711EA`), then `DoMainUpdatesLoop($E)` (15 frames, `$0711FA`).
         SceneOp::ObjectAnimation {
-            slot: 5,
+            slot: 9,
             object_id: 0x2BC,
             art_tile: 0,
             frames: 2,
         },
+        SceneOp::WaitMainUpdates(2),
         SceneOp::ObjectAnimation {
-            slot: 6,
-            object_id: 0x2BC,
-            art_tile: 0,
-            frames: 2,
-        },
-        SceneOp::ObjectAnimation {
-            slot: 7,
-            object_id: 0x2BC,
-            art_tile: 0,
-            frames: 2,
-        },
-        SceneOp::ObjectAnimation {
-            slot: 8,
+            slot: 10,
             object_id: 0x2BC,
             art_tile: 0,
             frames: 2,
         },
         SceneOp::PlaySound(0xBE),
-        SceneOp::Wait(15),
+        SceneOp::WaitMainUpdates(2),
         SceneOp::ObjectAnimation {
-            slot: 5,
+            slot: 11,
+            object_id: 0x2BC,
+            art_tile: 0,
+            frames: 2,
+        },
+        SceneOp::WaitMainUpdates(2),
+        SceneOp::ObjectAnimation {
+            slot: 12,
+            object_id: 0x2BC,
+            art_tile: 0,
+            frames: 2,
+        },
+        SceneOp::PlaySound(0xBE),
+        SceneOp::WaitMainUpdates(2),
+        SceneOp::WaitMainUpdates(15),
+        // Round 2 (`$071200..$0712D7`): four `$2BC` spawns (`$C540..$C600`,
+        // slots 9..=12), `SFXID_Foi` (`$BE`) at `$07125A`/`$0712C2`, four
+        // 2-frame waits (`$07122A/$071262/$071292/$0712CA`), then
+        // `DoMainUpdatesLoop(9)` (10 frames, `$0712D2`).
+        SceneOp::ObjectAnimation {
+            slot: 9,
+            object_id: 0x2BC,
+            art_tile: 0,
+            frames: 2,
+        },
+        SceneOp::WaitMainUpdates(2),
+        SceneOp::ObjectAnimation {
+            slot: 10,
+            object_id: 0x2BC,
+            art_tile: 0,
+            frames: 2,
+        },
+        SceneOp::PlaySound(0xBE),
+        SceneOp::WaitMainUpdates(2),
+        SceneOp::ObjectAnimation {
+            slot: 11,
+            object_id: 0x2BC,
+            art_tile: 0,
+            frames: 2,
+        },
+        SceneOp::WaitMainUpdates(2),
+        SceneOp::ObjectAnimation {
+            slot: 12,
+            object_id: 0x2BC,
+            art_tile: 0,
+            frames: 2,
+        },
+        SceneOp::PlaySound(0xBE),
+        SceneOp::WaitMainUpdates(2),
+        SceneOp::WaitMainUpdates(10),
+        // `$0712D8..$071337`: two `$2B4` spawns (`$C540/$C580`, slots 9..=10),
+        // `SFXID_Recovery` (`$CD`), `DoMainUpdatesLoop($27)` (40 frames, `$071332`).
+        SceneOp::ObjectAnimation {
+            slot: 9,
             object_id: 0x2B4,
             art_tile: 0,
             frames: 40,
         },
         SceneOp::ObjectAnimation {
-            slot: 6,
+            slot: 10,
             object_id: 0x2B4,
             art_tile: 0,
             frames: 40,
         },
         SceneOp::PlaySound(0xCD),
-        SceneOp::Wait(40),
+        SceneOp::WaitMainUpdates(40),
+        // `$071396`: `SFXID_LaserAttack` (`$C5`); `$07139E/$0713CA/$0713F0`:
+        // `DoMainUpdatesLoop` 2, 8, 20 frames.
         SceneOp::PlaySound(0xC5),
-        SceneOp::Wait(8),
+        SceneOp::WaitMainUpdates(2),
+        SceneOp::WaitMainUpdates(8),
+        SceneOp::WaitMainUpdates(20),
+        // `$07140A`: `SFXID_EnemyKilled` (`$B9`); `$071414`: `DoMainUpdatesLoop($1D)` (30).
+        // The final `$071426` 30-frame wait and `$07143C` closing pan back to
+        // `Character_1` remain #565.
         SceneOp::PlaySound(0xB9),
-        SceneOp::Wait(30),
+        SceneOp::WaitMainUpdates(30),
         set_event_flag(0xE3),
 
     ];

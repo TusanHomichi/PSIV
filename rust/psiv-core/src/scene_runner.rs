@@ -61,6 +61,33 @@ fn pixel_cell(x: i32, y: i32) -> Cell {
     Cell::new(cx as u16, cy as u16)
 }
 
+/// Which retail per-frame update calls a blocked scene frame runs (#470, #573).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SceneUpdatePolicy {
+    /// `VInt_Prepare` / `VInt_PrepareLoop`: neither `Field_UpdateObjects` nor
+    /// `RunMapUpdates`.
+    VIntOnly,
+    /// `DoMapUpdateLoop` / `Event_StepObject`: `RunMapUpdates`, without
+    /// `Field_UpdateObjects`.
+    MapOnly,
+    /// `DoMainUpdatesLoop`: `Field_UpdateObjects` followed by `RunMapUpdates`.
+    MainUpdates,
+}
+
+impl SceneUpdatePolicy {
+    /// Whether this policy calls `RunMapUpdates` (`$054938`).
+    #[must_use]
+    pub const fn runs_map_updates(self) -> bool {
+        matches!(self, Self::MapOnly | Self::MainUpdates)
+    }
+
+    /// Whether this policy calls `Field_UpdateObjects` (`$0447D8`).
+    #[must_use]
+    pub const fn runs_field_object_updates(self) -> bool {
+        matches!(self, Self::MainUpdates)
+    }
+}
+
 /// What the runner is waiting for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Blocked {
@@ -329,38 +356,51 @@ impl SceneRunner {
                     }))
     }
 
-    /// Whether the post-tick block runs the retail map-update loop.
+    /// Which retail update loop the post-tick block runs on this frame.
+    ///
     /// Drift frames are captured before the tick by `completes_map_update_loop`,
-    /// so installing a drift does not add a map update before its first object update.
-    /// DoMapUpdateLoop/actor and camera loops call RunMapUpdates; dialogue,
-    /// VInt_PrepareLoop, map loads and panel-only waits do not
-    /// (ps4.asm:120957-121055,121117-121130,121484-121501).
+    /// so installing a drift does not add a map update before its first object
+    /// update. `DoMainUpdatesLoop` (`WaitMainUpdates`) runs both
+    /// `Field_UpdateObjects` and `RunMapUpdates`; `DoMapUpdateLoop` (`Wait`),
+    /// `Event_StepObject` (`StepObjectAlongFacing`), and actor/camera/platform
+    /// loops run `RunMapUpdates` without `Field_UpdateObjects` here; dialogue,
+    /// `VInt_PrepareLoop` (`WaitFrames`), map loads, and panel-only waits run
+    /// neither (`ps4.asm:120957-121055,121117-121130,121203-121238,121484-121501`).
     #[must_use]
-    pub fn runs_map_updates(&self) -> bool {
+    pub fn update_policy(&self) -> SceneUpdatePolicy {
         match self.blocked {
             // `InitVRAMAndCRAM`'s fade and frame, with the op still current.
-            Blocked::Ticks(_) if self.init_faded_out => false,
-            Blocked::Ticks(_) => {
-                self.pc
-                    .checked_sub(1)
-                    .and_then(|pc| self.scene.get(pc))
-                    .is_some_and(|op| {
-                        matches!(
-                            op,
-                            SceneOp::Wait(_)
-                                | SceneOp::Presentation(
-                                    crate::PresentationOp::BarrierBeamUpdates { reveal: false, .. }
-                                )
-                                | SceneOp::StepObjectAlongFacing { .. }
-                                | SceneOp::Ride(RideOp::Platform { .. })
-                        )
+            Blocked::Ticks(_) if self.init_faded_out => SceneUpdatePolicy::VIntOnly,
+            Blocked::Ticks(_) => match self.pc.checked_sub(1).and_then(|pc| self.scene.get(pc)) {
+                Some(SceneOp::WaitMainUpdates(_)) => SceneUpdatePolicy::MainUpdates,
+                Some(
+                    SceneOp::Wait(_)
+                    | SceneOp::Presentation(crate::PresentationOp::BarrierBeamUpdates {
+                        reveal: false,
+                        ..
                     })
-            }
+                    | SceneOp::StepObjectAlongFacing { .. }
+                    | SceneOp::Ride(RideOp::Platform { .. }),
+                ) => SceneUpdatePolicy::MapOnly,
+                _ => SceneUpdatePolicy::VIntOnly,
+            },
             Blocked::Actor(_) | Blocked::Camera | Blocked::JobBoardHold | Blocked::PartyAtRest => {
-                true
+                SceneUpdatePolicy::MapOnly
             }
-            _ => false,
+            _ => SceneUpdatePolicy::VIntOnly,
         }
+    }
+
+    /// Whether the post-tick block runs `RunMapUpdates` (`$054938`).
+    #[must_use]
+    pub fn runs_map_updates(&self) -> bool {
+        self.update_policy().runs_map_updates()
+    }
+
+    /// Whether the post-tick block runs `Field_UpdateObjects` (`$0447D8`).
+    #[must_use]
+    pub fn runs_field_object_updates(&self) -> bool {
+        self.update_policy().runs_field_object_updates()
     }
 
     /// Lends the field's RNG stream for a tick, so a

@@ -199,7 +199,10 @@ impl SceneRunner {
     /// Starts a [`SceneOp::StepObjectAlongFacing`] and runs its first frame:
     /// the step is read from the actor's facing as the op starts
     /// (`move.w $6(a4), d2` before the loop), and the loop's first iteration
-    /// is the scene's first blocked frame.
+    /// is the scene's first blocked frame. For a stationary map NPC, seeds the
+    /// actor's pixel position from `npc_pixels` so sub-cell map offsets
+    /// (e.g. Strength Tower's guard at `(480, 488)`) are preserved across the
+    /// step, matching [`Self::start_drift`].
     pub(super) fn start_step(
         &mut self,
         actor: ActorRef,
@@ -207,6 +210,13 @@ impl SceneRunner {
         frames: u16,
         effects: &mut Vec<SceneEffect>,
     ) {
+        if let ActorRef::Npc(npc) = actor
+            && let Some(&at) = self.npc_pixels.get(npc)
+            && let Some(stepped) = self.actor_mut(actor)
+            && !stepped.is_walking()
+        {
+            stepped.place_at_pixel(at);
+        }
         let Some(facing) = self.actor(actor).map(|found| found.facing) else {
             return;
         };

@@ -62,3 +62,4 @@ mod scene_load_fade;
 mod talk_repro;
 mod variable_fades;
 mod visibility;
+mod wait_policy;

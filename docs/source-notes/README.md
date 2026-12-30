@@ -563,14 +563,15 @@ agility and dexterity, and enemy paralysis clearing each turn.
   their forty `loc_58666` restore frames (`$070270`, `$0702B2`) as the US
   bytes do, through the runtime's CRAM model. Three parts of the object
   sequence differ:
-  - The 80 frames of `DoMainUpdatesLoop($4F)` (`$07044C`) are a `Wait` whose
-    map-update frames now also step the active `$338` Eclipse Torch objects
+  - The 80 frames of `DoMainUpdatesLoop($4F)` (`$07044C`) are still a `Wait`
+    whose map-update frames step the active `$338` Eclipse Torch objects
     (`Runtime::tick_eclipse_torch`), animating all nine flames through mappings
     0/1/2/3 and clearing them on passes 32/48/64 before dialogue `$2A` opens,
-    while VInt-only frames (`WaitFrames`) never advance them. General scene
-    `Field_UpdateObjects` policy for other field objects remains
-    ([#470](https://github.com/TusanHomichi/PSIV/issues/470); explicit
-    per-wait policy is [#573](https://github.com/TusanHomichi/PSIV/issues/573)).
+    while VInt-only frames (`WaitFrames`) never advance them. Explicit per-wait
+    policy (`SceneOp::WaitMainUpdates` / `SceneUpdatePolicy`) now exists
+    ([#573](https://github.com/TusanHomichi/PSIV/issues/573)); migrating
+    `Event_EclipseTorchUsed` and the remaining scenes belongs to
+    [#470](https://github.com/TusanHomichi/PSIV/issues/470)/[#698](https://github.com/TusanHomichi/PSIV/issues/698).
   - The nine `$338` objects (`$0702E4..$07041D`) carry their literal
     positions, `$6` sequences (0/4/8) and initial `$11` delays (7/11/15).
     The core routine follows US `loc_4FAE0` and `FieldObj_Animate2`: mappings
@@ -584,7 +585,7 @@ agility and dexterity, and enemy paralysis clearing each turn.
     the live `Event_EclipseTorchUsed` run verify all nine slots, mapping
     transitions, clearing passes, and VInt-only non-advancement; the single
     pre-DMA `Field_UpdateObjects` call at `$070430` remains under
-    [#470](https://github.com/TusanHomichi/PSIV/issues/470)/[#573](https://github.com/TusanHomichi/PSIV/issues/573).
+    [#470](https://github.com/TusanHomichi/PSIV/issues/470)/[#698](https://github.com/TusanHomichi/PSIV/issues/698).
     Matching native/retail captures remain
     [#698](https://github.com/TusanHomichi/PSIV/issues/698).
   - `$07041E..$07043B` and `$070466`, the 16-word copy of the chunk definition

@@ -1,0 +1,151 @@
+//! Helper-loop byte proofs and negative controls for `dezo_endgame.rs`'s
+//! wait census (#470, #573).
+
+use super::Claim::{Recorded, Wait, Within};
+use super::Retail::{Facing, Main, Map, Step};
+use super::*;
+
+/// The two fixed-frame helpers are what [`Retail::Step`] and
+/// [`Retail::Facing`] say, read from the US bytes: `Event_StepObject`'s
+/// loop (from past its two step stores) runs map updates and no object
+/// update; `Event_UpdateObjFacing` reaches its `rts` through one
+/// `VInt_Prepare` and neither update.
+#[test]
+fn the_shared_helpers_wait_as_their_rows_say() {
+    let Some(rom) = rom() else {
+        return;
+    };
+    let step = STEP_OBJECT as usize + 8;
+    let end = loop_end(rom, step).expect("Event_StepObject's dbf");
+    assert!(calls_in(rom, step, end, RUN_MAP_UPDATES));
+    assert!(!calls_in(rom, step, end, UPDATE_OBJECTS));
+    assert_eq!(calls(rom, step, end, VINT_PREPARE), 1);
+    assert_eq!(rom[end..end + 2], [0x51, 0xCA], "dbf d2");
+
+    let facing = UPDATE_OBJ_FACING as usize;
+    let rts = (facing..facing + 0x100)
+        .step_by(2)
+        .find(|&p| rom[p..p + 2] == [0x4E, 0x75])
+        .expect("Event_UpdateObjFacing's rts");
+    assert_eq!(calls(rom, facing, rts, VINT_PREPARE), 1);
+    assert!(!calls_in(rom, facing, rts, RUN_MAP_UPDATES));
+    assert!(!calls_in(rom, facing, rts, UPDATE_OBJECTS));
+    assert_eq!(loop_end(rom, facing), None, "no loop");
+
+    let frames = VINT_LOOP as usize;
+    let end = loop_end(rom, frames).expect("VInt_PrepareLoop's dbf");
+    assert_eq!(calls(rom, frames, end, VINT_PREPARE), 1);
+    assert!(!calls_in(rom, frames, end, RUN_MAP_UPDATES));
+    assert!(!calls_in(rom, frames, end, UPDATE_OBJECTS));
+    assert_eq!(rom[end..end + 2], [0x51, 0xC8], "dbf d0");
+    assert_eq!(rom[end + 4..end + 6], [0x4E, 0x75], "rts");
+}
+
+/// The checks reject what they exist to catch: an omitted claim or call, a
+/// wrong retail count, a recorded count without its defect, and policy
+/// mismatches on `WaitMainUpdates` or `StepFieldObject`.
+#[test]
+fn the_checks_reject_an_omission_and_a_wrong_count() {
+    let without = |keep: &dyn Fn(&Row) -> bool| -> Vec<Row> {
+        ROWS.iter().copied().filter(|row| keep(row)).collect()
+    };
+    let strength = "Event_StrengthTowerTop";
+    let refaze = "Event_ReFaze";
+
+    let omitted = without(&|row| !(row.scene == strength && row.claim == Wait(1)));
+    assert_eq!(
+        claim_problems(&omitted),
+        [format!("{strength} op 1: a Wait with 0 claims")]
+    );
+
+    let mut unflagged = ROWS.to_vec();
+    for row in &mut unflagged {
+        if row.scene == refaze && row.claim == Recorded(10) {
+            row.defect = None;
+        }
+    }
+    assert_eq!(
+        claim_problems(&unflagged),
+        [format!(
+            "{refaze} op 10: Recorded without the defect that adds the wait"
+        )]
+    );
+
+    // `WaitMainUpdates` may not claim a `DoMapUpdateLoop` wait without a defect.
+    let mut wrong_policy = ROWS.to_vec();
+    for row in &mut wrong_policy {
+        if row.scene == strength && row.claim == Wait(1) {
+            row.retail = Map(0x07_0E60);
+        }
+    }
+    assert_eq!(
+        claim_problems(&wrong_policy),
+        [format!(
+            "{strength} op 1: WaitMainUpdates for a loop without object and map updates"
+        )]
+    );
+
+    // A `Step` row claimed `Within` a non-step op (e.g. `WaitMainUpdates`) fails.
+    let mut non_step = ROWS.to_vec();
+    for row in &mut non_step {
+        if row.scene == strength && row.claim == Within(18) {
+            row.claim = Within(20);
+        }
+    }
+    assert_eq!(
+        claim_problems(&non_step),
+        [
+            format!(
+                "{strength} op 20: Within names an op that waits no loop, Some(WaitMainUpdates(20))"
+            ),
+            format!("{strength} op 20: Step claimed Within non-step op Some(WaitMainUpdates(20))"),
+        ]
+    );
+
+    let Some(rom) = rom() else {
+        return;
+    };
+    // `Wait(1)` (60 frames) moved to the 15-frame call after it,
+    // `Event_ReFaze`'s `Recorded(10)` (63) moved to the 39-frame call, and
+    // `Step(0x07_0F44)` (8) moved to `Event_AngerTowerAlys`'s 16-frame step.
+    let mut miscounted = ROWS.to_vec();
+    for row in &mut miscounted {
+        if row.scene == strength && row.claim == Wait(1) {
+            row.retail = Main(0x07_0E7C);
+        }
+        if row.scene == strength && row.claim == Within(18) {
+            row.retail = Step(0x07_1502);
+        }
+        if row.scene == refaze && row.claim == Recorded(10) {
+            row.retail = Main(0x07_0F04);
+        }
+        if row.scene == "Event_AngerTowerAlys" && row.claim == Within(2) {
+            row.retail = Step(0x07_1502);
+        }
+    }
+    assert_eq!(
+        retail_problems(rom, &miscounted),
+        [
+            format!("{strength} $070E7C: claims 60 frames, the loop runs 15"),
+            format!("{strength} $071502: claims 8 frames, the loop runs 16"),
+            format!("{refaze} $070F04: records 63 frames, the loop runs 39"),
+            "Event_AngerTowerAlys $071502: claims 8 frames, the loop runs 16".to_owned(),
+        ]
+    );
+
+    for (scene, retail) in [
+        (strength, Main(0x07_0F16)),
+        (strength, Step(0x07_0F44)),
+        ("Event_CourageTowerTop", Main(0x07_122A)),
+        (refaze, Facing(0x07_1590)),
+    ] {
+        let omitted = without(&|row| !(row.scene == scene && row.retail == retail));
+        assert_eq!(
+            coverage_problems(rom, &omitted),
+            [format!(
+                "{scene} ${:06X}: {retail:?} has no row",
+                retail_at(retail)
+            )]
+        );
+    }
+}

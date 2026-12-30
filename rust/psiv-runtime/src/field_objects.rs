@@ -70,6 +70,22 @@ impl Runtime {
         self.offscreen.get(index).copied().unwrap_or(true)
     }
 
+    /// The party leader's pixel position for `Field_UpdateObjects`, reading
+    /// scripted `Character_1` during an active scene.
+    fn leader_driver_pixels(&self) -> (i32, i32) {
+        self.scene_party_actor(0).map_or_else(
+            || {
+                let driver = driver_of(self.party.leader());
+                (driver.x >> 16, driver.y >> 16)
+            },
+            |actor| {
+                let (ox, oy) = actor.render_offset_16ths(self.party.leader().step_frames());
+                let at = psiv_core::PixelPos::from_cell(actor.cell);
+                (at.x + ox, at.y + oy)
+            },
+        )
+    }
+
     /// One frame of a scene's `RunObjectRoutine` loop: only object `npc`
     /// runs. Its routine's `FieldObj_OnScreenTest` comes first, on the
     /// position the last frame left; off screen, a departing routine clears
@@ -101,10 +117,9 @@ impl Runtime {
         }
         let (cells, count) = self.party_cells();
         let party_cells = &cells[..count];
-        let driver = driver_of(self.party.leader());
         let context = BespokeContext {
             frame: self.frames,
-            driver_pixels: (driver.x >> 16, driver.y >> 16),
+            driver_pixels: self.leader_driver_pixels(),
             party: party_cells,
             flags: BespokeFlags::from_state(&self.game),
         };
@@ -134,10 +149,9 @@ impl Runtime {
         }
         let (cells, count) = self.party_cells();
         let party_cells = &cells[..count];
-        let driver = driver_of(self.party.leader());
         let context = BespokeContext {
             frame: self.frames,
-            driver_pixels: (driver.x >> 16, driver.y >> 16),
+            driver_pixels: self.leader_driver_pixels(),
             party: party_cells,
             flags: BespokeFlags::from_state(&self.game),
         };
@@ -206,14 +220,20 @@ impl Runtime {
     }
 
     /// The party's cells, leader first, without a per-frame allocation: a
-    /// party never exceeds [`MAX_PARTY_MEMBERS`].
+    /// party never exceeds [`MAX_PARTY_MEMBERS`]. During a scene, reads the
+    /// scripted party actors' live cells (`Character_1..5`).
     fn party_cells(&self) -> ([Cell; MAX_PARTY_MEMBERS], usize) {
         let mut cells = [Cell::default(); MAX_PARTY_MEMBERS];
-        let members = (0..self.party.len()).filter_map(|index| self.party.member(index));
         let mut count = 0;
-        for (slot, member) in cells.iter_mut().zip(members) {
-            *slot = member.cell;
-            count += 1;
+        for index in 0..self.party.len().min(MAX_PARTY_MEMBERS) {
+            let cell = self
+                .scene_party_actor(index)
+                .map(|actor| actor.cell)
+                .or_else(|| self.party.member(index).map(|member| member.cell));
+            if let Some(cell) = cell {
+                cells[count] = cell;
+                count += 1;
+            }
         }
         (cells, count)
     }

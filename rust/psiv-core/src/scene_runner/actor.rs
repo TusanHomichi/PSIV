@@ -77,6 +77,23 @@ impl ScriptedActor {
     /// A stationary actor.
     #[must_use]
     pub const fn new(actor: ActorRef, cell: Cell, facing: Direction) -> ScriptedActor {
+        Self::with_offset(
+            actor,
+            cell,
+            facing,
+            crate::map::SubCellOffset { x: 0, y: 0 },
+        )
+    }
+
+    /// A stationary actor at `cell` with sub-cell pixel offset `offset` (for
+    /// map NPCs whose retail coordinates carry an 8-pixel half-cell offset).
+    #[must_use]
+    pub const fn with_offset(
+        actor: ActorRef,
+        cell: Cell,
+        facing: Direction,
+        offset: crate::map::SubCellOffset,
+    ) -> ScriptedActor {
         ScriptedActor {
             actor,
             cell,
@@ -85,7 +102,7 @@ impl ScriptedActor {
             target: None,
             step: None,
             pace: None,
-            slide: (0, 0),
+            slide: (offset.x as i32, offset.y as i32),
         }
     }
 

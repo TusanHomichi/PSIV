@@ -65,15 +65,32 @@ impl Runtime {
                 .is_some_and(psiv_core::SceneRunner::completes_map_update_loop);
             let mut events = dialogue_events;
             events.extend(self.scene_tick(input));
-            if (motion_frame
-                || self
-                    .scene
-                    .as_ref()
-                    .is_some_and(psiv_core::SceneRunner::runs_map_updates))
-                && !self.field_suspended
-            {
-                self.run_map_updates();
-                self.tick_eclipse_torch();
+            if !self.field_suspended {
+                let policy = self.scene.as_ref().map_or(
+                    psiv_core::SceneUpdatePolicy::VIntOnly,
+                    psiv_core::SceneRunner::update_policy,
+                );
+                match policy {
+                    psiv_core::SceneUpdatePolicy::MainUpdates => {
+                        // Retail `DoMainUpdatesLoop` (`$05A73C`): `Field_UpdateObjects`
+                        // before `RunMapUpdates` (`ps4.asm:120971-120982`).
+                        self.update_visibility();
+                        self.tick_field_objects();
+                        self.run_map_updates();
+                    }
+                    psiv_core::SceneUpdatePolicy::MapOnly => {
+                        self.run_map_updates();
+                        // Unmigrated `Event_EclipseTorchUsed` (`$07044C`) still uses
+                        // `SceneOp::Wait(80)` until `#698`/`#470`; keep stepping active
+                        // `$338` objects without running general `Field_UpdateObjects`.
+                        self.tick_eclipse_torch();
+                    }
+                    psiv_core::SceneUpdatePolicy::VIntOnly if motion_frame => {
+                        self.run_map_updates();
+                        self.tick_eclipse_torch();
+                    }
+                    psiv_core::SceneUpdatePolicy::VIntOnly => {}
+                }
             }
             return events;
         }

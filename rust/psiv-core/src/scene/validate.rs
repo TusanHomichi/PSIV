@@ -624,6 +624,7 @@ pub fn validate_scene_ops(ops: &[SceneOp]) -> Result<(), SceneValidationError> {
             | SceneOp::SetRenderSpritesInCutscene(_)
             | SceneOp::WaitFrames(_)
             | SceneOp::Wait(_)
+            | SceneOp::WaitMainUpdates(_)
             | SceneOp::WaitForStart
             | SceneOp::SetVehicleIndex { .. }
             | SceneOp::PanelCreate(_)
