@@ -1,0 +1,73 @@
+{
+  "conary": "note v1",
+  "change": "614t8nemknthxkxny41t6pf3fe",
+  "repo": {
+    "owner": "TusanHomichi",
+    "name": "PSIV"
+  },
+  "pr": 1118,
+  "url": "https://github.com/TusanHomichi/PSIV/pull/1118",
+  "summary": "docs: refresh public and agent docs for Bevy runtime and reborn-kit modding",
+  "task": "tusanhomichi/psiv#885",
+  "author": {
+    "kind": "agent",
+    "login": "TusanHomichi",
+    "id": 41281403,
+    "session": "t3:c48d3629-6dd3-401b-97a1-881438660815"
+  },
+  "landing": {
+    "revision": "3d37c887076094646ef19b5417b5b3c4c41fb74fe1e54b336692b2956585f08d",
+    "before": "d0e4baae9da9dcd1c34a5eae5ee2cbc5afcdf051",
+    "after": "1d6882f4f7a1ea1204c06160ac21a5c60065ff71",
+    "by": {
+      "kind": "merge",
+      "login": "TusanHomichi",
+      "id": 41281403
+    },
+    "at": 1798639869000
+  },
+  "evidence": [
+    {
+      "kind": "ci",
+      "check": "docs",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52766501489/job/163320276995"
+    },
+    {
+      "kind": "ci",
+      "check": "changes",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52766501489/job/163320128832"
+    },
+    {
+      "kind": "ci",
+      "check": "house",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52766500849/job/163320123782"
+    },
+    {
+      "kind": "ci",
+      "check": "house/title (#1118)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52766500849"
+    },
+    {
+      "kind": "ci",
+      "check": "house/file-size (#1118)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52766500849"
+    },
+    {
+      "kind": "ci",
+      "check": "house/branch (#1118)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52766500849"
+    },
+    {
+      "kind": "ci",
+      "check": "house/mention (#1118)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52766500849"
+    }
+  ]
+}
