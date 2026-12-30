@@ -124,7 +124,7 @@ fn tracked_code_files(root: &Path) -> Vec<String> {
             .map(str::to_owned)
             .collect();
     }
-    // Nix `cleanSource` sandbox strips `.git` and contains only tracked files.
+    // A source archive contains tracked files without Git metadata.
     let mut files = Vec::new();
     for top in ["oracle", "tools", "tests"] {
         collect_clean_tree_code_files(root, &root.join(top), &mut files);

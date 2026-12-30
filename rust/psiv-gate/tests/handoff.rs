@@ -1,6 +1,6 @@
 //! Live cross-process Rust tests for `psiv_gate::handoff`.
 //!
-//! Runs completely standalone without Python, Nix, or repository locks by
+//! Runs completely standalone without Python or repository locks by
 //! self-spawning this test binary as the lock-acquiring child process.
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]

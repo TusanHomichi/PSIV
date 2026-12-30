@@ -82,10 +82,9 @@ pub fn repo_root_from(start: &Path) -> Option<PathBuf> {
     None
 }
 
-/// The repository root: walks up from the current working directory first (so
-/// a packaged Nix or prebuilt binary invoked inside any checkout resolves that
-/// checkout rather than its build sandbox), falling back to the compile-time
-/// `CARGO_MANIFEST_DIR` ancestor.
+/// Walk up from the current working directory so a prebuilt helper finds
+/// the checkout where it is being run. Fall back to the compile-time
+/// `CARGO_MANIFEST_DIR` ancestor outside a checkout.
 #[must_use]
 pub fn repo_root() -> PathBuf {
     if let Ok(cwd) = std::env::current_dir()

@@ -1,5 +1,5 @@
 //! Exercise the real `psiv-gate gate` executor in throwaway roots. No real
-//! Cargo, Python, Nix, or game inputs are used by its lanes.
+//! Cargo, Python, or game inputs are used by its lanes.
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
