@@ -19,10 +19,12 @@ issues, not documents.
 
 ## Mod and contribute
 
-- [Modding guide](MODDING.md): shareable mod folders, `dependencies`,
-  total-conversion entry overrides, `.script` scenes, external `.ogg`/`.wav`
-  audio, `"$add"`/`"$delete"`, version compatibility policy, published
-  [JSON Schemas](schemas/), and worked edits.
+- [Modding guide](MODDING.md): shareable mod folders, `requires`/`load_after`/`load_before`,
+  total conversions (`entry_map`/`entry_spawn`, `suppress_retail_triggers`),
+  `.script`/`.json` scenes, mod-namespaced save state (`slot_N.mod_state.json`),
+  declarative rules & WASM providers (`rules/*.json`), presentation themes/audio
+  cues/WGSL shaders, external `.ogg`/`.wav` audio, `"$add"`/`"$delete"`,
+  published [JSON Schemas](schemas/), and worked edits.
 - [Contributing](../CONTRIBUTING.md): issues, labels, pull requests and
   where questions go.
 - [Build, run and verify](DEVELOPMENT.md): developer setup, the checks and

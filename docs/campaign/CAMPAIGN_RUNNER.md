@@ -291,7 +291,7 @@ as a substitute for counted Rust bytes. The Rust verifier judges each available
 counter and selects the verdict. The launcher checks the local executable's
 embedded build inputs and acquires a build reservation if it needs to
 rebuild. See the [development guide](../DEVELOPMENT.md#memory-verdict-prerequisite)
-before running inside an inherited Godot or Python reservation.
+before running inside an inherited `capture` or `python` reservation.
 
 `cargo run --locked --manifest-path rust/Cargo.toml -p psiv-native-verify -- tape`
 opens one

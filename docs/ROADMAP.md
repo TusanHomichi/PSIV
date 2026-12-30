@@ -44,7 +44,8 @@ The open items are the
 - [x] **Hosted CI** for the checks that need no ROM
   ([#15](https://github.com/TusanHomichi/PSIV/issues/15)).
 - [x] **The latest Godot and gdext**, one pinned engine version
-  ([#133](https://github.com/TusanHomichi/PSIV/issues/133)).
+  ([#133](https://github.com/TusanHomichi/PSIV/issues/133)) *(1.0 runtime;
+  retired after `v1.1.1` in favor of the native Bevy runtime)*.
 - [x] **Windows and macOS builds**, built and started by CI on each system
   ([#117](https://github.com/TusanHomichi/PSIV/issues/117)).
 - [x] **A pack builder that needs no Python**: `psiv-pack`, in Rust, ships in
@@ -60,20 +61,34 @@ The open items are the
 
 ## After 1.0
 
+- **Native Bevy runtime & clean-room sound (shipped on `main`, post-`v1.1.1`):**
+  retired `psiv-godot` and the Nix flake in favor of the native Bevy desktop
+  host (`bevy/`), engine-free software frame compositor (`psiv-frame`),
+  standalone crates.io `opn2` / `sn76489` chip crates with golden retail PCM
+  digest checks, native parallel CI, and cross-platform Bevy release packaging
+  (`psiv-release`).
 - **Built-in `--self-check` CLI smoke mode** (shipped) & reference comparison
   follow-up ([#134](https://github.com/TusanHomichi/PSIV/issues/134)):
   `--self-check` verifies pack load (with `packs/sandbox` fallback), a
   deterministic 60-frame simulation digest, settings round-trip, save-directory
   writability, and audio init (`0`/`1` exit code); comparing player builds
   against full reference checkpoints remains tracked under `#134`.
-- **Mod support (shipped through [`v1.1.0`](https://github.com/TusanHomichi/PSIV/releases/tag/v1.1.0), [#118](https://github.com/TusanHomichi/PSIV/issues/118), plus engine upgrades):**
+- **Shared `reborn-kit` platform & modding engine (shipped through Phases 0–4,
+  [#118](https://github.com/TusanHomichi/PSIV/issues/118),
+  [#885](https://github.com/TusanHomichi/PSIV/issues/885)):**
   shareable mod overlay folders resolved in memory (`PackOverlay`), automatic
   modded save isolation, settings-backed in-game Mods manager (`settings.json`
   toggles and load-order overrides, `[TOTAL CONVERSION]` and `Requires:` badges)
-  and error screens, published JSON Schemas (`docs/schemas/`), `psiv-pack mod`
-  (`init`/`check`/`diff`/`schema`), sparse map cell patches, `"$add"` and
-  `"$delete"` record edits, `requires` / `load_after` / `load_before`, total
-  conversions + `entry_map` / `entry_spawn`, public `.script` / `.json` mod scenes (`scenes/*.script`), and
+  and error screens, published JSON Schemas (`docs/schemas/`), unified
+  `psiv-pack mod` CLI (`init`/`check`/`test`/`inspect`/`validate`/`scaffold`/`diff`/`map-export`/`map-import`/`schema`),
+  sparse map cell patches, `"$add"` and `"$delete"` record edits, `requires` /
+  `load_after` / `load_before` / `conflicts`, total conversions + `entry_map` /
+  `entry_spawn` / `suppress_retail_triggers`, public `.script` / `.json` mod
+  scenes (`scenes/*.script`), mod-namespaced persistent save state
+  (`slot_N.mod_state.json`), declarative rules (`rules/*.json`: `kit-expr`
+  formulas & rule tables, 5-phase hooks, declarative & sandboxed `kit-wasm`
+  providers, cooperative scripts), presentation-only themes/audio cues/WGSL
+  shaders (`themes/*.json`, `audio_cues/*.json`, `shaders/*.wgsl`), and
   external `.ogg`/`.wav` mod audio (`assets/audio/{bgm,sfx}/`)
   ([modding guide](MODDING.md)).
 - **Player options & zero-ROM sandbox:**
@@ -83,19 +98,27 @@ The open items are the
   [`docs/schemas/settings.schema.json`](schemas/settings.schema.json), and the MIT
   zero-ROM starter pack (`psiv-pack sandbox` / `packs/sandbox/`, **Play Sandbox (No ROM)**).
 - **Story & campaign modding roadmap** ([#814](https://github.com/TusanHomichi/PSIV/issues/814)):
-  public label-based `.script` mod scenes ([#815](https://github.com/TusanHomichi/PSIV/issues/815))
-  and external custom audio/total-conversion entry overrides have landed;
-  remaining incremental milestones are data-driven map triggers, dialogue hooks,
-  and new dialogue trees/portraits ([#816](https://github.com/TusanHomichi/PSIV/issues/816)),
-  public manga cutscene panels and additive sprites/battle art ([#817](https://github.com/TusanHomichi/PSIV/issues/817)),
-  brand-new maps, additive RPG tables, and campaign mode ([#818](https://github.com/TusanHomichi/PSIV/issues/818)),
-  and mod-namespaced save state, symbolic references, roster expansion, and story
-  test tooling ([#819](https://github.com/TusanHomichi/PSIV/issues/819)).
+  public label-based `.script`/`.json` mod scenes ([#815](https://github.com/TusanHomichi/PSIV/issues/815),
+  including `panel_create`), data-driven map triggers, retail trigger
+  suppression, additive dialogue trees and portraits
+  ([#816](https://github.com/TusanHomichi/PSIV/issues/816)), additive panel
+  records (`presentation/panels.json`), additive sprite sheets
+  (`sprites/*.json`), brand-new maps (`patches/maps/`), external custom audio,
+  mod-namespaced save state (`slot_N.mod_state.json`), story starter template,
+  and headless `psiv-pack mod test`
+  ([#819](https://github.com/TusanHomichi/PSIV/issues/819)) have landed;
+  remaining milestones are high-level PNG manga-panel scene ops and additive
+  battle art ([#817](https://github.com/TusanHomichi/PSIV/issues/817)),
+  campaign title branding and custom ending/credits flows
+  ([#818](https://github.com/TusanHomichi/PSIV/issues/818)), and optional
+  >11-character custom roster expansion
+  ([#819](https://github.com/TusanHomichi/PSIV/issues/819)).
 - Presentation fidelity: whole-scene staging, ability animations, audio timing
   ([`presentation` issues](https://github.com/TusanHomichi/PSIV/issues?q=is%3Aissue+is%3Aopen+label%3Apresentation)).
 - **Selectable battle RNG modes** ([#6](https://github.com/TusanHomichi/PSIV/issues/6)):
   `RetailFeel` (cartridge LCG default), `Fair` (`FairRng`), and `Seeded(u32)` (`SeededRng`),
-  live-switchable from **Options (`F1`) → Gameplay**.
+  live-switchable from **Options (`F1`) → Gameplay** (oracle-derived
+  distribution histogram verification remains open under `#6`).
 - Everything else labeled
   [`post-release`](https://github.com/TusanHomichi/PSIV/issues?q=is%3Aissue+is%3Aopen+label%3Apost-release).
 

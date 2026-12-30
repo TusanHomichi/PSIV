@@ -15,9 +15,14 @@ folder.
 > **Looking to build a brand-new story or campaign?** Today's mod system covers
 > data tables, dialogue edits/additions/deletions, map patches,
 > NPCs/chests/warps, formations, custom scene scripts (`scenes/*.script` /
-> `.json`), custom BGM/SFX audio (`assets/audio/{bgm,sfx}/`), total conversions
-> (`"kind": "total_conversion"` + custom `entry_map`/`entry_spawn`), mod
-> requirements and load-order rules, and custom art ([roadmap](https://github.com/TusanHomichi/PSIV/issues/814)).
+> `.json`), mod-namespaced persistent save state (`slot_N.mod_state.json`),
+> declarative rules and sandboxed WASM providers (`rules/*.json`),
+> presentation-only UI themes, audio cues, and WGSL shaders (`themes/*.json`,
+> `audio_cues/*.json`, `shaders/*.wgsl`), custom BGM/SFX audio
+> (`assets/audio/{bgm,sfx}/`), total conversions (`"kind": "total_conversion"` +
+> custom `entry_map`/`entry_spawn`/`suppress_retail_triggers`), mod
+> requirements and load-order rules, and custom art
+> ([roadmap](https://github.com/TusanHomichi/PSIV/issues/814)).
 
 ## Quick start: shareable mod folders
 
@@ -76,13 +81,15 @@ modifying `runtime-pack/` or `saves/`. Rebuilding the base pack from your ROM ne
 
 > **Automatic save isolation:** Mods that can change the game never touch your
 > vanilla `saves/slot_1..3.sram`. When an active mod patches a table, adds a
-> scene or map, or sets `entry_map`, or the game runs on a root other than the
-> retail pack (such as the zero-ROM sandbox, which saves in
-> `saves/mods/sandbox/`), and `PSIV_SAVE_DIR` is not set, the game saves into
+> scene or map, sets `entry_map` or `suppress_retail_triggers`, or defines
+> executable rules, or when the game runs on a root other than the retail pack
+> (such as the zero-ROM sandbox, which saves in `saves/mods/sandbox/`, or a
+> total conversion), and `PSIV_SAVE_DIR` is not set, the game saves into
 > `saves/mods/<profile>/`. `<profile>` is derived from those mods' IDs in load
 > order (not their version numbers, so updating a mod keeps your progress).
-> Mods that only replace art or audio cannot change game state, so they share
-> your vanilla saves. A small `mod_profile.json` sidecar is written beside the
+> On a retail base root, mods that only touch presentation (art, audio, themes,
+> audio cues, or shaders) cannot change game state, so they share your vanilla
+> saves. A small `mod_profile.json` sidecar is written beside the
 > modded slots without altering `.sram` bytes — so you can still copy a vanilla
 > `slot_1.sram` into a mod's save folder to test a mod mid-campaign, or set
 > `PSIV_SAVE_DIR` to point anywhere you want. When active mods differ from the
@@ -157,6 +164,10 @@ release folder) to create a mod:
 - `load_after` / `load_before`: mods this one must follow or precede when
   both are enabled, without requiring them.
 - `conflicts`: mods (and version ranges) this one cannot run with.
+- `capabilities`: optional list of host capabilities requested by rule-mutating
+  or WASM features (`sim.battle`, `sim.world`, `sim.state`, `sim.script`,
+  `wasm_battle`). Pure data/scene/asset mods and read-only `observe` hooks
+  require no capabilities.
 - `game.psiv.entry_map` and `game.psiv.entry_spawn`: optional starting map ID
   (`u16`) and spawn/entrance index (`u16`, defaults to `0` when omitted;
   requires `entry_map`) to open New Game directly onto that map instead of
@@ -198,6 +209,11 @@ source checkout, replace `psiv-pack` with
 | `psiv-pack mod init <out-dir> --id <id> [--name <name>] [--version <ver>] [--author <author>]... [--description <desc>] [--requires <id>]... [--load-after <id>]... [--total-conversion] [--entry-map <u16>] [--entry-spawn <u16>] [--suppress-retail-triggers] [--template <empty\|example\|story>]` | Scaffolds a mod folder (`mod.json`, `patches/`, `assets/`, `scenes/`). `--template story` generates a complete multi-scene symbolic story mod using a custom dialogue tree and mod-namespaced save state that passes `mod check` and `mod test` out of the box. `--requires` adds `"<id>": "*"` to `requires`; edit the range by hand to pin a version. |
 | `psiv-pack mod check <base-pack> <mod-dir>... [--strict]` | Layers one or more mods over `<base-pack>` in the order given, runs full schema and `scenes/*.script`/`.json` compilation validation (including pack cross-references), and reports shareability notes/warnings (without failing original hand-drawn assets or private local mods; `--strict` fails on a warning). |
 | `psiv-pack mod test <base-pack> <mod-dir>... [--strict]` | Runs `mod check` plus a headless `psiv-runtime` smoke test: boots New Game, exercises every mod scene and map `custom_triggers` target, and verifies an atomic `SAVE -> CONTINUE -> ERASE` round-trip in an isolated temporary save directory (checking both untouched retail `.sram` bytes and `slot_N.mod_state.json`). |
+| `psiv-pack mod inspect --root <base-pack> [--pack <mod-dir> [--pack <mod-dir>]... \| --mods-dir <dir>] [--json]` | Inspects either explicit repeatable `--pack` overlays or a `--mods-dir` directory (mutually exclusive) over `<base-pack>` through the unified `kit-ui` catalog report: load order, save scope, stack fingerprint, compiled WASM providers, active shader overrides, theme token count, audio cues, and warnings. |
+| `psiv-pack mod validate --root <base-pack> [--pack <mod-dir> [--pack <mod-dir>]... \| --mods-dir <dir>] [--strict] [--json]` | Runs bounded discovery, mount, rules, WASM ABI/fuel, static WGSL interface, and scene validation with optional `--json` diagnostics (`--strict` promotes warnings to errors). Use `psiv-bevy mods validate` (same selection flags) to additionally run full Naga WGSL shader validation. |
+| `psiv-pack mod scaffold <out-dir> --id <id> [--name <name>] [--kind <overlay\|total_conversion>] [--base <id>] [--schemas <rel-path>] [--json]` | Generates a starter mod directory using the shared `kit-ui` scaffold layout; pass `--schemas <rel-path>` to also emit editor JSON Schema mappings. |
+| `psiv-pack mod map-export <base-pack> <map-id-or-stem> <out.tmj>` | Exports a map from `<base-pack>` to a Tiled `.tmj` document for visual editing. |
+| `psiv-pack mod map-import <base-pack> <in.tmj> <mod-dir>` | Imports an edited Tiled `.tmj` map back into sparse map patches inside `<mod-dir>`. |
 | `psiv-pack mod diff <base-pack> <edited-pack> <out-dir> [--id <id>] [--name <name>] [--version <ver>] [--allow-derived]` | Diffs an edited pack copy against `<base-pack>` into sparse JSON patches and brand-new assets; refuses whole unkeyed base arrays and modified base-path binary assets unless `--allow-derived` is passed. |
 | `psiv-pack mod schema <out-dir> [--check]` | Generates Draft 2020-12 JSON Schema files from `psiv-data` into `<out-dir>` (or with `--check`, verifies `<out-dir>` is byte-for-byte in sync with `psiv-data`). |
 
@@ -265,6 +281,8 @@ in sync by unit tests and `psiv-pack mod schema docs/schemas --check`). Under
 | Travel, title, ship menu, panels | `travel.json`, `title/sound_test.json`, `title/palette_cycle.json`, `ship_menu/ship_menu.json`, `presentation/panels.json` | `towns` → `town_flag`, `dungeons` → `index`, `world_maps` → `name`, `tracks` → `index`, `frames` → frame number, `windows` / `place_windows` → `id`, `panels` → `id` | [`travel.schema.json`](schemas/patches/travel.schema.json), [`sound_test.schema.json`](schemas/patches/title/sound_test.schema.json), [`palette_cycle.schema.json`](schemas/patches/title/palette_cycle.schema.json), [`ship_menu.schema.json`](schemas/patches/ship_menu/ship_menu.schema.json), [`panels.schema.json`](schemas/patches/presentation/panels.schema.json) |
 | New-game starting state | `game_start.json` | sparse field edits | [`game_start.schema.json`](schemas/patches/game_start.schema.json) |
 | Sprites, battle art & sound | `sprites/`, `battle/art/`, `sound/` | `sheets` → `id`, `backgrounds` / `frames` → `index`, `tiles` → `vram_tile`, music/sfx `records` → `id` (`tracks` → `track_id`, `voices` → `index`), plus original assets in `assets/` | [`sprite.schema.json`](schemas/patches/sprite.schema.json), [`sound/`](schemas/patches/sound/) |
+| Declarative rules, hooks, scripts & WASM providers | `rules/*.json` | `formulas`, `rule_tables`, `hooks`, `providers`, `wasm_providers`, `scripts` → string slot/key maps | [`rules.schema.json`](schemas/patches/rules.schema.json) |
+| Presentation-only UI themes & audio cues | `themes/*.json`, `audio_cues/*.json` | `colors`, `spacing`, `borders`, `fonts`, `cues` → string token/cue maps (preserve underlying save scope) | [`themes.schema.json`](schemas/patches/themes.schema.json), [`audio_cues.schema.json`](schemas/patches/audio_cues.schema.json) |
 
 ## Example 1: change an enemy's stats
 
@@ -462,6 +480,64 @@ Place original `.ogg` or `.wav` tracks under `assets/audio/bgm/` or
 mods override earlier mods regardless of `.ogg`/`.wav` extension, and the
 player can switch between **Mod Then Chip** and **Chip Only** in the `F1` Audio
 tab.
+
+## Declarative rules, hooks, and WASM providers (`rules/*.json`)
+
+Mods can customize battle math, victory rewards, event hooks, and cooperative
+scripts without recompiling Rust by placing strictly typed documents under
+`patches/rules/*.json` (or `rules/*.json` in a sandbox/total-conversion root),
+validated against [`rules.schema.json`](schemas/patches/rules.schema.json).
+Base retail packs cannot ship executable rules, and unmodified runs bypass rule
+hooks with zero retail math or RNG drift.
+
+- **Capabilities (`mod.json` `capabilities`):** required per operation —
+  read-only hooks that emit no commands and do not override or cancel run
+  without declared capabilities; battle `formulas`, `rule_tables`, declarative
+  battle `providers`, and battle-overriding/cancelling hooks require
+  `sim.battle`; field/meseta commands require `sim.world`; writing own
+  `<mod_id>:` mod flags/variables requires `sim.state`; cooperative `scripts`
+  (and script spawn/signal commands) require `sim.script`; sandboxed
+  `wasm_providers` require **both** `sim.battle` and `wasm_battle`.
+- **`formulas` & `rule_tables` (`kit-expr`):** typed integer and Boolean
+  expressions for `battle.physical_damage`, `battle.tech_damage`,
+  `battle.healing`, `battle.hit_chance`, `battle.escape_chance` (returns
+  `Bool`), `battle.victory_exp`, and `battle.victory_meseta`, plus prioritized
+  rule tables (`battle.damage_modifiers`, `battle.reward_bonus`).
+- **`hooks`, `providers`, & `scripts` (`kit-runtime` / `kit-script`):** 5-phase
+  hooks (`observe`, `before`, `replace`, `after`, `register`) on
+  `battle.start`, `battle.damage`, `battle.victory`, `field.map_enter`, and
+  `field.tick` (`replace` is accepted only on `battle.damage`; `register` runs
+  at session initialization/reset); replaceable declarative providers
+  (`battle.damage`, `battle.rewards`, `battle.ai`); and bounded cooperative mod
+  scripts.
+- **`wasm_providers` (`kit-wasm`):** sandboxed `.wasm` modules owned by the
+  pack (up to 2 MiB) bound to `battle.damage` or `battle.rewards` with exported
+  ABI `(i32, i32, i32, i32) -> i32`, deterministic per-call fuel limits
+  (`1..=200_000`, default `50_000`), and mount-time ABI verification via
+  `psiv-pack mod validate` / `psiv-bevy mods validate`.
+
+## Presentation-only themes, audio cues, and shaders
+
+Presentation-only overlays preserve the underlying pack's save scope — over a
+retail base root with no data/rule/scene mods active, they share vanilla saves
+(`saves/slot_1..3.sram`); sandbox and total-conversion roots still isolate
+saves:
+
+- **UI themes (`patches/themes/*.json`):** accepts and validates named
+  `#RRGGBB` / `#RRGGBBAA` `colors`, logical-pixel `spacing` and `borders`, and
+  `fonts` ([`themes.schema.json`](schemas/patches/themes.schema.json)). The
+  Bevy corner HUD currently consumes six color tokens (`hud.bg`, `hud.border`,
+  `hud.accent`, `hud.text`, `hud.paused.text`, `hud.paused.border`); `spacing`,
+  `borders`, and `fonts` are validated at mount time and reserved for future
+  HUD styling consumers.
+- **Audio cues (`patches/audio_cues/*.json`):** logical cue-to-asset bindings
+  across the five buses (`music`, `sfx`, `voice`, `ambient`, `ui`)
+  ([`audio_cues.schema.json`](schemas/patches/audio_cues.schema.json)).
+- **Custom WGSL shaders (`assets/shaders/`):** optional fragment overrides for
+  `shaders/post.crt.wgsl` (`post.crt`) and `shaders/battle.overlay.wgsl`
+  (`battle.overlay`), size-capped at 64 KiB, interface-checked by
+  `psiv-pack mod validate` and Naga-validated by `psiv-bevy` /
+  `psiv-bevy mods validate` with safe built-in fallback on shader errors.
 
 ## Replacing map and sprite art
 

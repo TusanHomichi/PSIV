@@ -12,10 +12,10 @@ these crates:
 
 | Component | Role |
 | --- | --- |
-| [psiv-data](../rust/psiv-data/) | Serde types, `PlayerSettings` & schema ([settings.rs](../rust/psiv-data/src/settings.rs)), pack loading and validation, in-memory mod overlays on [reborn-kit](https://github.com/TusanHomichi/reborn-kit) (`ModCatalog` load order, `PackOverlay` with requirements, total conversions, `$add`/`$delete`; [mods/](../rust/psiv-data/src/mods/)), `.script` scene DSL ([scene_script/](../rust/psiv-data/src/scene_script/)), [Tiled import and export](../rust/psiv-data/src/tiled/) with shared `kit-tiled` property lookup and tile decoding, JSON Schema generation (`docs/schemas/`), and internal data-driven scene DTOs ([modding](MODDING.md)) |
-| [psiv-pack](../rust/psiv-pack/) | The sole runtime pack builder (`psiv-pack <rom> <pack>`), MIT zero-ROM starter pack generator (`psiv-pack sandbox <out-dir>`, [sandbox/](../rust/psiv-pack/src/sandbox/)), and mod CLI (`psiv-pack mod init/check/diff/schema`): the setup screen, release packages, and repository tools all run it |
+| [psiv-data](../rust/psiv-data/) | Serde types, `PlayerSettings` & schema ([settings.rs](../rust/psiv-data/src/settings.rs)), pack loading and validation, in-memory mod overlays on [reborn-kit](https://github.com/TusanHomichi/reborn-kit) (`ModCatalog` load order, `PackOverlay` with requirements, total conversions, `$add`/`$delete`, `kit-expr` rules, `kit-runtime` hooks/providers, `kit-state` sidecar schemas, `kit-wasm` providers, and `kit-ui` themes/audio cues/WGSL shaders; [mods/](../rust/psiv-data/src/mods/)), `.script` scene DSL ([scene_script/](../rust/psiv-data/src/scene_script/)), [Tiled import and export](../rust/psiv-data/src/tiled/) with shared `kit-tiled` property lookup and tile decoding, JSON Schema generation (`docs/schemas/`), and data-driven scene DTOs ([modding](MODDING.md)) |
+| [psiv-pack](../rust/psiv-pack/) | The sole runtime pack builder (`psiv-pack <rom> <pack>`), MIT zero-ROM starter pack generator (`psiv-pack sandbox <out-dir>`, [sandbox/](../rust/psiv-pack/src/sandbox/)), and unified mod CLI (`psiv-pack mod init/check/test/inspect/validate/scaffold/diff/map-export/map-import/schema`): the setup screen, release packages, and repository tools all run it |
 | [psiv-core](../rust/psiv-core/) | Deterministic field, battle (`BattleRngMode`), event, party and save rules; no dependencies or engine types |
-| [psiv-runtime](../rust/psiv-runtime/) | Pack-to-core conversion, game orchestration, persistence integration and presentation snapshots |
+| [psiv-runtime](../rust/psiv-runtime/) | Pack-to-core conversion, game orchestration, cooperative `kit-script` mod coroutine execution ([mod_runtime/](../rust/psiv-runtime/src/mod_runtime/)), persistence integration and presentation snapshots |
 | [psiv-sound](../rust/psiv-sound/) | Live PSIV driver, FM/PSG/DAC playback, chip and mod cue routing (`playback.rs`), `AudioMix` gain/balance/mute/mono mix controls, and register traces |
 | [opn2](https://github.com/TusanHomichi/opn2) | Standalone MIT YM2612/YM3438 FM synthesizer. `psiv-sound` uses its discrete YM2612 mode from crates.io in [Cargo.toml](../rust/Cargo.toml). |
 | [sn76489](https://github.com/TusanHomichi/sn76489) | Standalone MIT SN76489/Sega VDP PSG synthesizer. `psiv-sound` uses its Sega VDP mode from crates.io in [Cargo.toml](../rust/Cargo.toml). |
@@ -25,7 +25,7 @@ these crates:
 | [psiv-compare](../rust/psiv-compare/) | Presentation comparison (`presentation-rmse`) and cartridge scene-load work/registry analysis (`psiv-scene-loads`) |
 | [psiv-oracle](../rust/psiv-oracle/) | Development-only [paired cartridge diagnostics](#paired-cartridge-diagnostics). The game defines the clock, memory layout and stop condition. The shared kit advances each emulator independently. |
 | [psiv-frame](../rust/psiv-frame/) | Engine-free rendering from a `Session` and the pack ([#886](https://github.com/TusanHomichi/PSIV/issues/886)). The [software frame](scenes/SOFTWARE_FRAME.md) draws the title and [composes an observed field](scenes/SOFTWARE_FRAME.md#the-observed-field) with covers, dialogue and the camp menu. The separate [map layer](scenes/SOFTWARE_FRAME.md#the-map-layer) samples the current layout, tile animation and conveyor blits at the camera (clamped or wrapping), and the [field layer](scenes/SOFTWARE_FRAME.md#the-field-layer) draws the field sprites the session determines between its base and priority overlay, using the placement rules the Bevy host shares. Their coverage applies only to what each layer drew, since windows and other actors can obscure it. The [battle plane](scenes/SOFTWARE_FRAME.md#the-battle-plane) supplies ordered window, damage and cursor draws to the Bevy host. The battle art module also draws dynamic enemy tiles and selects both attack priorities from the runtime age. The [ending credits compositor](scenes/89_Ending.md#credits-renderer-079d0c) supplies RGBA8 pixels to the Bevy host. |
-| [psiv-check](../rust/psiv-check/) | Repository checks (`docs`, `size`, and source-level `float` guard scanning Rust tokens and CommonMark Rustdoc examples across `psiv-core`, `psiv-data` and `psiv-runtime`) |
+| [psiv-check](../rust/psiv-check/) | Repository checks (`docs`, `paths`, `feature-map`, `event-census`, `citations`, `rom-tables`, `size`, `issues`, `candidate`, and source-level `float` guard scanning Rust tokens and CommonMark Rustdoc examples across `psiv-core`, `psiv-data` and `psiv-runtime`) |
 | [psiv-gate](../rust/psiv-gate/) | [Gate execution and receipts](development/verification.md#hosted-ci-steward-gate-and-candidate-verification), kept-worktree preparation (`psiv-gate worktree`), and process-tree measurement (`psiv-gate tree-rss`, sampling `/proc` `VmRSS`, CPU clocks, and load average; [#887](https://github.com/TusanHomichi/PSIV/issues/887)) |
 | [psiv-native-verify](../rust/psiv-native-verify/) | Native observation contracts, standalone presentation verifiers (`alarm`, `order`, `zema`), recorded state validation, file identity checks, native RSS and release memory verdicts, and Bevy capture orchestration (`certify`, `ending`, `flash-attack`, `route`, `tape`) |
 | [psiv-testkit](../rust/psiv-testkit/) | Scratch directories for the workspace's tests and the campaign runner's replay save store: the one sanctioned `temp_dir()` call ([development](DEVELOPMENT.md#run-checks)); `EvidenceDir`, the pack input audit's run directory, kept when the run fails and removed when it passes, and `mirror_files`, the content mirror that audit builds in ([verification](development/verification.md)) |
@@ -71,9 +71,9 @@ draw.
 Keep presentation timing tied to the session. For instance, field sprite
 animation depends on which frames run field objects, and a cutscene can
 hide or replace those objects. Drawing twice must not advance either clock.
-Keep the
-[native drivers](campaign/NATIVE_DRIVERS.md) until their replacements
-also exercise client input, rendering and persistence.
+Client input, rendering, and persistence proofs run through the Bevy
+verification hosts (`psiv-bevy-capture`, `psiv-bevy-tape`, `psiv-bevy-preview`)
+and `psiv-native-verify` ([native drivers](campaign/NATIVE_DRIVERS.md)).
 
 The [Bevy development host](DEVELOPMENT.md#bevy-development-host) uses
 `kit-bevy-host` for keyboard edges, texture uploads and GPU readback.
@@ -100,7 +100,9 @@ presentation, the frame carries the views a shell draws (`Frame::battle`,
 | `with_step_frames(frames)` | a harness that walks at a different pace |
 | `with_battle_rng(mode)` | selects `BattleRngMode` (`RetailFeel`, `Fair`, or `Seeded`); updatable live via `Session::set_battle_rng` |
 | `with_mod_scenes(scenes)` | registers compiled mod scene overrides (`scenes/*.script` / `.json`) into the built runtime |
+| `with_mod_rules(rules)` | installs compiled declarative/WASM mod rules (`rules/*.json`) into the built runtime |
 | `with_entry_override(entry)` | starts `new_game()` on an alternate `(map_id, spawn_idx)` instead of the retail opening event |
+| `with_suppress_retail_triggers(suppress)` | suppresses compiled retail field triggers for campaign/total-conversion mods |
 | `power_on()` | retail's boot: the pack's own first control, at the title |
 | `field()` | the same boot with no front door (the debug selectors) |
 | `new_game()` | the title's START: the initializer, battles armed, the opening fired |
@@ -257,9 +259,9 @@ There is no separate `$F156` flag bank. Earlier disassembly-label readings were
 wrong; the correction and measured evidence remain in
 [docs/source-notes/README.md](source-notes/README.md).
 
-Triggers select retail scene transcriptions (or runtime scene overrides in the
-internal data-driven scenes prototype,
-[data-driven scenes spike](scenes/DATA_DRIVEN_SCENES_SPIKE.md)). The core's
+Triggers select retail scene transcriptions (or mod-authored scene overrides
+loaded from `scenes/*.script` / `.json`; see [modding](MODDING.md) and the
+[data-driven scenes design](scenes/DATA_DRIVEN_SCENES_SPIKE.md)). The core's
 `SceneOp` interpreter accepts both zero-allocation compiled retail scenes and
 owned data scenes, updating state and emitting effects; the runtime owns the
 dialogue continuation —
@@ -318,8 +320,10 @@ See [camera](field/CAMERA.md), [color pipeline](field/COLOR_PIPELINE.md),
 
 The original-game oracle is a headless Genesis Plus GX libretro host in
 [oracle/](../oracle/README.md). It is implemented and used for development;
-it is not a runtime dependency. Native drivers in `tools/` provide separate
-input and SAVE/CONTINUE checks.
+it is not a runtime dependency. Native verification binaries in `bevy/`
+(`psiv-bevy-capture`, `psiv-bevy-tape`, `psiv-bevy-preview`) and
+`rust/psiv-native-verify/` provide separate input, presentation, and
+SAVE/CONTINUE checks.
 
 Use [DEVELOPMENT.md](DEVELOPMENT.md) for commands; what each kind of evidence
 establishes is owned by [AGENTS.md](../AGENTS.md#verify-the-claim-you-intend-to-make).

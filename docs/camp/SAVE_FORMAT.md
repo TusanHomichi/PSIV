@@ -284,9 +284,12 @@ divergence is the disk representation:
 
 * The disk uses three per-slot files instead of one shared SRAM device. Files
   are `saves/slot_1.sram` through `saves/slot_3.sram` under the host's
-  [per-user data folder](../PLAYING.md#where-your-pack-and-saves-live). `PSIV_SAVE_DIR` overrides that directory for a run or test,
-  and a scripted run (`--script`, every native driver) refuses to touch saves
-  without it (`rust/psiv-shell/src/save_dir.rs`).
+  [per-user data folder](../PLAYING.md#where-your-pack-and-saves-live). `PSIV_SAVE_DIR` overrides that directory for a run or test
+  (`rust/psiv-shell/src/save_dir.rs` rejects scripted/probe launches without it);
+  among the headless Bevy hosts, `psiv-bevy-capture` and `psiv-bevy-tape`
+  require an empty private `PSIV_SAVE_DIR` (and reject `PSIV_SETTINGS`), while
+  `psiv-bevy-preview` requires a fresh non-existent `--scratch` directory
+  outside `--pack` ([Bevy development host](../DEVELOPMENT.md#bevy-development-host)).
 
 The following are runtime-surface notes, not save-payload divergences: the
 current runtime has one active map namespace and therefore consumes the
