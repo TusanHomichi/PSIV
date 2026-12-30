@@ -68,7 +68,7 @@ pub fn find_on_path(program: &str, path_var: Option<&OsStr>) -> Option<PathBuf> 
 }
 
 /// Environment override naming the `psiv-gate` executable (shared with
-/// `tools/gate_binary.py` and `psiv-gate gate`).
+/// `psiv-gate gate`).
 pub const GATE_BINARY_ENV: &str = "PSIV_GATE_BINARY";
 
 /// Environment override naming the headless oracle host executable.

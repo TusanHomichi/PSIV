@@ -198,10 +198,6 @@ pub const EXEMPT: &[Exempt] = &[
     ),
     // These build throwaway repositories and name the files they write there.
     (
-        "tests/test_python_compiles_clean.py",
-        Some(&["tools/example.py"]),
-    ),
-    (
         "rust/psiv-check/tests/desktop_workflows.rs",
         Some(&[
             ".godot-version",
@@ -215,7 +211,6 @@ pub const EXEMPT: &[Exempt] = &[
     ("rust/psiv-check/tests/paths.rs", None),
     ("rust/psiv-check/tests/repo_files.rs", None),
     ("rust/psiv-check/tests/size.rs", None),
-    ("tests/test_repo_files.py", None),
     // Output checks reject the former host staging prefix as well as the
     // kit prefix. Isolation tests also pass deliberate traversal attempts.
     ("bevy/src/isolation.rs", Some(&["../escape"])),
@@ -272,29 +267,16 @@ pub const EXEMPT: &[Exempt] = &[
         "rust/psiv-check/tests/patch_bytes.rs",
         Some(&["oracle/patches/probe.patch"]),
     ),
+    // Scratch output filenames written by `psiv-gate pr-gate` unit and integration tests.
+    ("rust/psiv-gate/src/pr_gate/tests.rs", Some(&["out.md"])),
     (
-        "tests/pr_gate_support.py",
-        Some(&[
-            "fake_gate.py",
-            "summary.md",
-            "pr_gate-main.py",
-            "local_inputs.py",
-        ]),
-    ),
-    ("tests/test_gate_binary.py", Some(&["heavy_lock.py"])),
-    ("tests/test_gate_pr_worktree.py", Some(&["local_inputs.py"])),
-    (
-        "tests/test_pr_gate_verdict.py",
-        Some(&["tools/local_inputs.py"]),
+        "rust/psiv-gate/tests/pr_gate/steps.rs",
+        Some(&["second.md"]),
     ),
     (
-        "tests/test_pr_gate_steps.py",
-        Some(&["second.md", "leave.py", "argv.py"]),
+        "rust/psiv-gate/tests/pr_gate/support.rs",
+        Some(&["summary.md"]),
     ),
-    ("tests/test_pr_gate_scope.py", Some(&["caller.py"])),
-    // Python package-detection helpers and tests name `__init__.py` directly.
-    ("tools/py_suite.py", Some(&["__init__.py"])),
-    ("tests/test_py_suite.py", Some(&["__init__.py"])),
     // Capture-runner negative controls name a rejected path, a throwaway
     // duplicate driver, and the removed drivers whose absence they enforce.
     (

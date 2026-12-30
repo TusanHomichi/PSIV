@@ -79,7 +79,7 @@ fn complete_receipt_has_every_log_count_and_measurement_in_gate_order_even_on_fa
         assert_eq!(r["dirty_paths"], json!(["?? scratch"]));
         assert!(r.get("git_error").is_none());
         assert_eq!(r["tier"], "full");
-        assert_eq!(r["lanes"], json!([[3, 4], [0, 1], [2, 5]]));
+        assert_eq!(r["lanes"], json!([[2, 3], [0], [1, 4]]));
         let cpu_count = r["cpu_count"].as_u64().unwrap();
         assert!(cpu_count >= 1);
         let expected_jobs = cpu_count.clamp(1, 8);
@@ -87,25 +87,24 @@ fn complete_receipt_has_every_log_count_and_measurement_in_gate_order_even_on_fa
         assert_eq!(r["rust_test_threads"], expected_jobs);
         assert_eq!(r["heavy_lock_class"], "exclusive");
         let records = r["commands"].as_array().unwrap();
-        assert_eq!(records.len(), 6);
+        assert_eq!(records.len(), 5);
         let logs = [
             "out/01-cargo-run.log",
-            "out/02-python3-tools-py_suite.py.log",
-            "out/03-cargo-fmt.log",
-            "out/04-cargo-test.log",
-            "out/05-cargo-clippy.log",
-            "out/06-cargo-run.log",
+            "out/02-cargo-fmt.log",
+            "out/03-cargo-test.log",
+            "out/04-cargo-clippy.log",
+            "out/05-cargo-run.log",
         ];
         let inventory: Value = serde_json::from_str(include_str!("../commands.json")).unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(stdout.contains("gate: 6 commands in 3 lane(s) -> out"));
+        assert!(stdout.contains("gate: 5 commands in 3 lane(s) -> out"));
         let expected_env_line =
             format!("jobs={expected_jobs} threads={expected_jobs} class=exclusive");
         for (i, record) in records.iter().enumerate() {
             let n = i + 1;
             let name = inventory["full"][i].as_str().unwrap();
             assert_eq!(record["command"], inventory["commands"][name]);
-            assert_eq!(record["lane"], [1, 1, 2, 0, 0, 2][i]);
+            assert_eq!(record["lane"], [1, 2, 0, 0, 2][i]);
             assert_eq!(record["log"], logs[i]);
             assert_eq!(record["lock_class"], "exclusive");
             assert!(record["duration_s"].as_f64().unwrap() >= 0.);
@@ -126,27 +125,22 @@ fn complete_receipt_has_every_log_count_and_measurement_in_gate_order_even_on_fa
             if status != 0 {
                 assert!(log.contains("failed on purpose"));
             }
-            assert!(stdout.contains(&format!("[{n}/6] exit {status} in ")));
+            assert!(stdout.contains(&format!("[{n}/5] exit {status} in ")));
         }
         assert_eq!(
-            records[1]["counts"],
-            json!({"tests_run":2,"failures":0,"errors":0,"skipped":1,"status":"OK"})
-        );
-        assert_eq!(
-            records[3]["counts"],
+            records[2]["counts"],
             json!({"passed":2,"failed":0,"ignored":1,"suites":1})
         );
         let summary = r["summary"].as_str().unwrap();
-        assert!(summary.contains("Ran 2 tests, failures=0, errors=0, skipped=1"));
         assert!(summary.contains("passed=2, failed=0, ignored=1 over 1 suites"));
         if fail.is_empty() {
-            assert!(summary.starts_with("gate OK: 6/6"));
+            assert!(summary.starts_with("gate OK: 5/5"));
         } else {
-            assert!(summary.starts_with("gate FAILED: 1/6"));
-            assert!(summary.contains("(04-cargo-test exit=4)"));
+            assert!(summary.starts_with("gate FAILED: 1/5"));
+            assert!(summary.contains("(03-cargo-test exit=4)"));
         }
         let order = fs::read_to_string(dir.join("order")).unwrap();
-        for (a, b) in [("test", "clippy"), ("run", "suite"), ("fmt", "certify")] {
+        for (a, b) in [("test", "clippy"), ("fmt", "certify")] {
             assert!(order.find(a).unwrap() < order.find(b).unwrap());
         }
         assert_unlocked(&dir.join("build/gate/.lock"));
@@ -179,14 +173,14 @@ fn fast_runs_in_one_lane_even_after_failure_and_handles_missing_git_and_dangling
     );
     assert!(r["candidate_sha"].is_null() && r["dirty"].is_null());
     assert_eq!(r["dirty_paths"], json!([]));
-    assert_eq!(r["lanes"], json!([[0, 1, 2, 3, 4]]));
+    assert_eq!(r["lanes"], json!([[0, 1, 2, 3]]));
     assert_eq!(
         fs::read_to_string(dir.join("order")).unwrap(),
-        "run\nfmt\nclippy\nsuite\ntest\n"
+        "run\nfmt\nclippy\ntest\n"
     );
     assert_eq!(r["missing_inputs"], json!(["runtime-pack"]));
     let summary = r["summary"].as_str().unwrap();
-    assert!(summary.starts_with("fast tier FAILED: 1/5"));
+    assert!(summary.starts_with("fast tier FAILED: 1/4"));
     assert!(summary.contains("; partial: runtime-pack missing;"));
 
     fs::create_dir(dir.join("absent")).unwrap();
@@ -198,7 +192,7 @@ fn fast_runs_in_one_lane_even_after_failure_and_handles_missing_git_and_dangling
     let r = receipt(&dir, &ok, 0);
     assert_eq!(r["missing_inputs"], json!([]));
     let summary = r["summary"].as_str().unwrap();
-    assert!(!summary.contains("partial") && summary.starts_with("fast tier OK: 5/5"));
+    assert!(!summary.contains("partial") && summary.starts_with("fast tier OK: 4/4"));
     assert_unlocked(&dir.join("build/gate/.lock"));
     assert_unlocked(&dir.join("build/continuation-heavy.lock"));
 }
@@ -266,7 +260,7 @@ if test "$1" = fmt; then kill -TERM $$; fi
         .unwrap();
     let r = receipt(&dir, &out, 1);
     assert_eq!(r["commands"][1]["exit_code"], -15);
-    assert_eq!(r["commands"][4]["exit_code"], 0);
+    assert_eq!(r["commands"][3]["exit_code"], 0);
 }
 
 #[test]
@@ -337,7 +331,7 @@ test)
         PSIV_GATE_TEST_CHILD="$way" "$TEST_EXE" --exact child --nocapture &
     done
     wait;;
-run)
+fmt)
     for i in $(seq 1 1500); do test -f release && exit 0; sleep .02; done; exit 3;;
 clippy)
     touch after;;
@@ -436,8 +430,8 @@ fn lane_io_error_aborts_every_other_lane_before_next_command() {
     let (dir, bin) = fixture_with_bin("gate-io-err");
     init_git_repo(&dir);
     let (child, pids) = escaping_gate(&dir, &bin, false);
-    // The checks command is waiting. Its next log cannot open as a file.
-    fs::create_dir(dir.join("out/02-python3-tools-py_suite.py.log")).unwrap();
+    // The fmt command is waiting in lane 2. Its next command's log cannot open as a file.
+    fs::create_dir(dir.join("out/05-cargo-run.log")).unwrap();
     fs::write(dir.join("release"), "").unwrap();
     let result = assert_stopped(&dir, child, pids, 1);
     assert!(String::from_utf8_lossy(&result.stderr).contains("Is a directory"));
@@ -465,7 +459,7 @@ if test "$1" = test; then sleep 30; else touch after; fi
     assert!(started.elapsed() < TIMEOUT);
     assert_eq!(output.status.code(), Some(1));
     let out = String::from_utf8_lossy(&output.stdout);
-    assert!(out.contains("[4/6] cargo test") && out.contains("[1/6] cargo run"));
+    assert!(out.contains("[3/5] cargo test") && out.contains("[1/5] cargo run"));
     assert!(!dir.join(RECEIPT).exists() && !dir.join("after").exists());
     assert_unlocked(&dir.join("build/gate/.lock"));
     assert_unlocked(&dir.join("build/continuation-heavy.lock"));
@@ -508,7 +502,7 @@ fi
             0,
             "missing final step"
         );
-        if line.starts_with("[5/5] cargo test") {
+        if line.starts_with("[4/4] cargo test") {
             break;
         }
     }
@@ -533,7 +527,7 @@ fi
     let mut tail = Vec::new();
     reader.read_to_end(&mut tail).unwrap();
     let result = child.wait_with_output().unwrap();
-    assert!(tail.starts_with(b"[5/5] exit"), "unexpected tail {tail:?}");
+    assert!(tail.starts_with(b"[4/4] exit"), "unexpected tail {tail:?}");
     assert_eq!(result.status.code(), Some(143), "{result:?}");
     assert!(!dir.join(RECEIPT).exists());
     assert!(!pending.exists());

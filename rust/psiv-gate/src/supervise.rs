@@ -228,6 +228,18 @@ pub fn wait_supervised_child(
     }
 }
 
+/// Wait for `child` to exit or return `Err(ErrorKind::Interrupted)` as soon as
+/// any installed stop signal arrives, without killing `child` or reaping other
+/// descendants. Callers that supervise an external scope (such as
+/// `psiv-gate pr-gate`) use this to run their own scope teardown before
+/// checking [`stopped`].
+pub fn wait_child_interruptible(child: &mut process::Child) -> io::Result<process::ExitStatus> {
+    let Some(stops) = STOPS.get() else {
+        return child.wait();
+    };
+    wait_probe(child, stops)
+}
+
 fn wait_probe(child: &mut process::Child, stops: &Stops) -> io::Result<process::ExitStatus> {
     let mut event = [EpollEvent::empty()];
     loop {

@@ -269,19 +269,6 @@ pub fn fixture_with_bin(prefix: &str) -> (TempDir, PathBuf) {
     fs::create_dir(&bin).unwrap();
     script(
         &bin,
-        "python3",
-        r#"
-if test "$1" = --version; then
-    exit 0
-fi
-echo suite >> order
-test "$PYTHONPATH" = . || exit 99
-echo "Ran 2 tests in 0.000s" >&2
-echo "OK (skipped=1)" >&2
-"#,
-    );
-    script(
-        &bin,
         "cargo",
         r#"
 subcmd="$1"

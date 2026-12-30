@@ -33,7 +33,7 @@ const GATE_INPUTS: [&str; 3] = [
 ];
 // Test and Clippy share Cargo's debug lock. Certify can wait on that lane,
 // which never waits back. Repository checks build into their own target.
-const GATE_LANES: [[&str; 2]; 3] = [["test", "clippy"], ["checks", "suite"], ["fmt", "certify"]];
+const GATE_LANES: &[&[&str]] = &[&["test", "clippy"], &["checks"], &["fmt", "certify"]];
 
 #[derive(Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -91,18 +91,18 @@ impl Inventory {
         }
         let lanes = match tier {
             Tier::Fast => vec![(0..steps.len()).collect()],
-            Tier::Full => lanes_for(names, &GATE_LANES)?,
+            Tier::Full => lanes_for(names, GATE_LANES)?,
         };
         Ok(Plan { steps, lanes })
     }
 }
 
-fn lanes_for(names: &[String], lanes: &[[&str; 2]]) -> io::Result<Vec<Vec<usize>>> {
+fn lanes_for(names: &[String], lanes: &[&[&str]]) -> io::Result<Vec<Vec<usize>>> {
     let mut result = Vec::new();
     let mut seen = HashSet::new();
     for lane in lanes {
         let mut indices = Vec::new();
-        for name in lane {
+        for &name in *lane {
             let index = names
                 .iter()
                 .position(|v| v == name)

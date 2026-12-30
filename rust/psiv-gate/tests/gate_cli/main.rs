@@ -55,7 +55,7 @@ fn list_and_help_and_bad_args_have_no_side_effects() {
             .collect::<Vec<_>>()
     };
 
-    // Works with empty PATH (no python3, cargo, or git) and creates nothing.
+    // Works with empty PATH (no cargo or git) and creates nothing.
     for (args, tier) in [(vec!["--list"], "full"), (vec!["--fast", "--list"], "fast")] {
         let out = Command::new(EXE)
             .current_dir(&dir)
@@ -102,7 +102,7 @@ fn missing_toolchain_exits_126_without_running_or_locking() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     for needle in [
         "nothing was run",
-        "no python3, cargo, rustfmt, clippy",
+        "no cargo, rustfmt, clippy",
         "Current environment",
     ] {
         assert!(stderr.contains(needle), "{stderr}");
@@ -223,7 +223,7 @@ exit 0
     assert_eq!(receipt["exit_code"], 0);
     assert_eq!(receipt["receipt_dir"], format!("build/gate/{name}"));
     let log =
-        fs::read_to_string(dir.join("build/gate").join(&name).join("04-cargo-test.log")).unwrap();
+        fs::read_to_string(dir.join("build/gate").join(&name).join("03-cargo-test.log")).unwrap();
     let jobs = receipt["cpu_count"].as_u64().unwrap().clamp(1, 8);
     assert_eq!(receipt["cargo_build_jobs"], jobs);
     assert_eq!(receipt["rust_test_threads"], jobs);

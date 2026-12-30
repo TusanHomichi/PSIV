@@ -34,9 +34,9 @@ first try.
    - **Without a ROM:** You can run `cargo fmt --check`, `cargo clippy`,
      non-pack `cargo test` suites (plus the MIT zero-ROM starter pack tests
      `psiv-pack --test sandbox` and `psiv-runtime --test sandbox_pack`, or launch
-     **Play Sandbox (No ROM)** / `PSIV_RUNTIME_PACK="$PWD/packs/sandbox"`), the
-     repository checks (`cargo run --manifest-path rust/Cargo.toml -p psiv-check -- all`),
-     and pure-logic Python tests. That is plenty for docs, tooling, options/setup/UI
+     **Play Sandbox (No ROM)** / `PSIV_RUNTIME_PACK="$PWD/packs/sandbox"`), and the
+     repository checks (`cargo run --manifest-path rust/Cargo.toml -p psiv-check -- all`).
+     That is plenty for docs, tooling, options/setup/UI
      polish, packaging, and core refactors.
    - **With your own US retail ROM:** Follow
      [Build from source](README.md#build-from-source) to build `runtime-pack/`
