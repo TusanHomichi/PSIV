@@ -1,0 +1,103 @@
+{
+  "conary": "note v1",
+  "change": "5xw2x0h8qaa71ddz7yjwtf3f05",
+  "repo": {
+    "owner": "TusanHomichi",
+    "name": "PSIV"
+  },
+  "pr": 1119,
+  "url": "https://github.com/TusanHomichi/PSIV/pull/1119",
+  "summary": "gate: port pr-gate to Rust and retire remaining Python scripts",
+  "task": "tusanhomichi/psiv#887",
+  "author": {
+    "kind": "agent",
+    "login": "TusanHomichi",
+    "id": 41281403,
+    "session": "t3:c48d3629-6dd3-401b-97a1-881438660815"
+  },
+  "landing": {
+    "revision": "9ffa8ebc5d7d33f9ca4ccf889cdf5de12fedd398747f7e8e93cbc5feb7dbade1",
+    "before": "1d6882f4f7a1ea1204c06160ac21a5c60065ff71",
+    "after": "e7cf1c88bd2364ca33a63b9ebc841906960ee3b0",
+    "by": {
+      "kind": "merge",
+      "login": "TusanHomichi",
+      "id": 41281403
+    },
+    "at": 1798644961000
+  },
+  "evidence": [
+    {
+      "kind": "ci",
+      "check": "changes",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52773982124/job/163345659439"
+    },
+    {
+      "kind": "ci",
+      "check": "house",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52773981052/job/163345656394"
+    },
+    {
+      "kind": "ci",
+      "check": "house/title (#1119)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52773981052"
+    },
+    {
+      "kind": "ci",
+      "check": "house/file-size (#1119)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52773981052"
+    },
+    {
+      "kind": "ci",
+      "check": "house/branch (#1119)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52773981052"
+    },
+    {
+      "kind": "ci",
+      "check": "house/mention (#1119)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52773981052"
+    },
+    {
+      "kind": "ci",
+      "check": "rust (windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52773981053/job/163356227103"
+    },
+    {
+      "kind": "ci",
+      "check": "bevy",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52773982124/job/163345944656"
+    },
+    {
+      "kind": "ci",
+      "check": "rust",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52773982124/job/163345944403"
+    },
+    {
+      "kind": "ci",
+      "check": "rust (macos-latest)",
+      "result": "error",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52773981053/job/163345657604"
+    },
+    {
+      "kind": "ci",
+      "check": "rust (windows-latest)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52773981053/job/163345657295"
+    },
+    {
+      "kind": "ci",
+      "check": "rust (macos-latest)",
+      "result": "error",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52773981053/job/163356224705"
+    }
+  ]
+}
