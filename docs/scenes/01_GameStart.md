@@ -438,8 +438,9 @@ SetFollowMode{set bit 2};  MoveActorTo{Character_1, ($3B0, $370)}
 SetFollowMode{clear bit 2};  FadeOut{}
 ; phase 4 -- prologue (x2, entries $3A-$3D then $3E-$41)
 LoadPalette{$1D2A3C, 64 words};  SetCameraPos{0, 0}
+ClearPlanes{};  DmaPlanes
 LoadTitleImage{art: $1CF1F2, map: $1D25BE, 40x16 at plane $9280}
-FadeIn{};  WaitFrames{60};  SetTextColour{$666}
+DmaPlanes;  FadeIn{};  WaitFrames{60};  SetTextColour{$666}
 [ DrawTextToPlane{entry, plane, vram} x4
   DmaPlanes
   IntroTextFadeUp{} x20 ; WaitFrames{900} ; IntroTextFadeDown{} x20
@@ -454,7 +455,7 @@ FadeIn{}
 SetFlag{EventFlag_PiataFirstTime}
 ```
 
-**~82 ops** (72 structural + the two prologue pages expanded).
+**~85 ops** (75 structural + the two prologue pages expanded).
 
 ## Where the act's opening state comes from
 

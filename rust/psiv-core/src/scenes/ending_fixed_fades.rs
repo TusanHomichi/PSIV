@@ -82,18 +82,20 @@ fn problems(ops: &[SceneOp]) -> Vec<&'static str> {
         .position(|op| matches!(op, Presentation(PresentationOp::EndingCreditsAssets { .. })));
     if !credits.is_some_and(|i| {
         matches!(
-            ops.get(i.saturating_sub(3)..i + 3),
+            ops.get(i.saturating_sub(3)..i + 4),
             Some([
                 Presentation(PresentationOp::PaletteRestoreTone { frames: 60 }),
                 WaitFrames(60),
                 InitVramAndCram,
                 Presentation(PresentationOp::EndingCreditsAssets { .. }),
+                DmaPlanes,
                 FadeIn,
                 Presentation(PresentationOp::EndingCreditsStage { stage: 1, .. }),
             ])
         )
     }) {
-        problems.push("credits Init after restore, fade-in after assets and before stage 1");
+        problems
+            .push("credits Init after restore, DMA and fade-in after assets and before stage 1");
     }
     problems
 }
@@ -116,19 +118,19 @@ fn reverted_or_misplaced_credits_fades_fail_the_boundary_check() {
         })
         .unwrap();
     let mut reverted = ENDING.ops.to_vec();
-    reverted.remove(assets + 1); // the credits fade-in
+    reverted.remove(assets + 2); // the credits fade-in
     reverted.remove(assets - 1); // its Init
     assert_eq!(
         problems(&reverted),
-        ["credits Init after restore, fade-in after assets and before stage 1"]
+        ["credits Init after restore, DMA and fade-in after assets and before stage 1"]
     );
     // Moving either fade preserves the census but violates the boundary.
-    for at in [assets - 1, assets + 1] {
+    for (a, b) in [(assets - 1, assets), (assets + 1, assets + 2)] {
         let mut moved = ENDING.ops.to_vec();
-        moved.swap(at, at + 1);
+        moved.swap(a, b);
         assert_eq!(
             problems(&moved),
-            ["credits Init after restore, fade-in after assets and before stage 1"]
+            ["credits Init after restore, DMA and fade-in after assets and before stage 1"]
         );
     }
 }

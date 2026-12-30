@@ -9,9 +9,10 @@
 //! bytes, or the difference is a [`ROWS`] entry saying why. More ops than
 //! calls would add frames retail does not spend, unless a call runs in a
 //! loop the ops unroll; fewer leave a call's frame to another op, a
-//! mechanic, or nothing, which #599 classifies. A call that is the only
-//! frame of a mechanic's loop is that mechanic's tick, once per pass, and its
-//! row says which mechanic and loop.
+//! mechanic, or a tracked #546 refresh gap. Every row is classified and
+//! checked against the US image (#599). A call that is the only frame of a
+//! mechanic's loop is that mechanic's tick, once per pass, and its row says
+//! which mechanic and loop.
 //!
 //! The image check skips without the local US image.
 
@@ -21,6 +22,7 @@ use crate::{RideOp, SceneOp};
 
 mod doors;
 mod layout_animation;
+mod windows_and_credits;
 
 /// `DMAPlanes_VInt`, `DMAPlane_A_VInt`, `DMAPlane_B_VInt`.
 const DMA_HELPERS: [u32; 3] = [0x04_1678, 0x04_1682, 0x04_16A6];
@@ -60,9 +62,9 @@ enum Why {
     /// Animation waits own explicit DMA frames; missing refresh boundaries
     /// belong to #546. Each call is checked by `layout_animation`.
     LayoutAnimationFrames,
-    /// Calls whose frames another op or a runtime mechanic may spend, or
-    /// nothing does: the issue that classifies them.
-    Unclassified(u32),
+    /// Inline dialogue windows, interactive menus, credits stages, and
+    /// table-driven cutscenes verified by `windows_and_credits` (#599).
+    WindowOrCreditsFrames,
 }
 
 /// One scene whose `DmaPlanes` ops and helper calls differ.
@@ -72,15 +74,6 @@ struct Row {
     ops: usize,
     calls: usize,
     why: Why,
-}
-
-const fn open(scene: &'static str, ops: usize, calls: usize) -> Row {
-    Row {
-        scene,
-        ops,
-        calls,
-        why: Why::Unclassified(599),
-    }
 }
 
 /// A conveyor belt: its one call ends each pass of the carry loop at `head`.
@@ -102,15 +95,13 @@ const ROWS: &[Row] = &[
         calls: 13,
         why: Why::Unrolled(0x07_4302),
     },
-    // `$073D1E/$073DD2`: transfer each four-entry RunText2 page.
-    open("Event_GameStart", 2, 4),
     layout_animation::row("Event_RuneFlaeli", 0, 1),
-    open("Cutscene_AlysWounded", 1, 3),
+    windows_and_credits::row("Cutscene_AlysWounded", 1, 3),
     layout_animation::row("Event_MachineCenterAppearing", 0, 1),
-    open("Cutscene_PsycoWand", 18, 27),
-    open("Cutscene_ZioDefeated", 5, 9),
-    open("Cutscene_SpaceshipSabotage", 4, 9),
-    open("Cutscene_CrashLaanding", 4, 7),
+    windows_and_credits::row("Cutscene_PsycoWand", 18, 27),
+    windows_and_credits::row("Cutscene_ZioDefeated", 5, 9),
+    windows_and_credits::row("Cutscene_SpaceshipSabotage", 7, 9),
+    windows_and_credits::row("Cutscene_CrashLaanding", 4, 7),
     layout_animation::row("Event_TylerGraveOpening", 0, 1),
     // The carry loops: `Field_UpdateObjects` moves the leader one pixel
     // (`FieldObj_Step_Offset` 0), then the camera, then `DMAPlane_A_VInt`
@@ -130,13 +121,14 @@ const ROWS: &[Row] = &[
     // stands for.
     layout_animation::row("Event_MeetingLeRoof", 1, 2),
     layout_animation::row("Event_EclipseTorchUsed", 2, 3),
-    open("Cutscene_Elsydeon", 19, 23),
+    windows_and_credits::row("Cutscene_Elsydeon", 19, 23),
     doors::row("Event_SilenceTmDoorOpening", 1),
-    // The intro DMA and all four staff-entry transfers are explicit.
-    open("Cutscene_Ending", 87, 95),
-    open("Event_HuntersGuild", 0, 3),
+    // The intro DMA, staff-entry transfers, credits-assets DMA, and finale DMA
+    // are explicit; the 6 remaining calls are the 3 credits stages' branches.
+    windows_and_credits::row("Cutscene_Ending", 89, 95),
+    windows_and_credits::row("Event_HuntersGuild", 0, 3),
     layout_animation::row("Event_WreckageEngine", 0, 1),
-    open("Event_GettingOffVehicle", 0, 1),
+    windows_and_credits::row("Event_GettingOffVehicle", 0, 1),
 ];
 
 /// The `jsr (abs).l` target at `at`. The helpers sit at `$041xxx`, out of a
@@ -232,15 +224,20 @@ fn problems(rom: &[u8], counted: &[(String, usize, usize)], rows: &[Row]) -> Vec
                 let ops = SCENES.iter().find(|s| s.name == row.scene).unwrap().ops;
                 problems.extend(doors::problems(rom, row.scene, ops));
             }
+            Why::LayoutAnimationFrames | Why::WindowOrCreditsFrames if row.ops > row.calls => {
+                problems.push(format!(
+                    "{}: {} DmaPlanes for {} calls spend frames retail does not",
+                    row.scene, row.ops, row.calls
+                ));
+            }
             Why::LayoutAnimationFrames => {
                 let ops = SCENES.iter().find(|s| s.name == row.scene).unwrap().ops;
                 problems.extend(layout_animation::problems(rom, row.scene, ops));
             }
-            Why::Unclassified(_) if row.ops > row.calls => problems.push(format!(
-                "{}: {} DmaPlanes for {} calls spend frames retail does not",
-                row.scene, row.ops, row.calls
-            )),
-            Why::Unclassified(_) => {}
+            Why::WindowOrCreditsFrames => {
+                let ops = SCENES.iter().find(|s| s.name == row.scene).unwrap().ops;
+                problems.extend(windows_and_credits::problems(rom, row.scene, ops));
+            }
         }
     }
     problems
@@ -332,18 +329,22 @@ fn the_dma_census_rejects_an_extra_op_and_a_stale_row() {
         .collect();
     assert_eq!(
         problems(rom, &counted, &dropped),
-        ["Cutscene_Ending: 87 DmaPlanes for 95 helper calls, with no row"]
+        ["Cutscene_Ending: 89 DmaPlanes for 95 helper calls, with no row"]
     );
 
     let mut stale = ROWS.to_vec();
-    stale[1].calls += 1;
+    let alys = stale
+        .iter()
+        .position(|row| row.scene == "Cutscene_AlysWounded")
+        .unwrap();
+    stale[alys].calls += 1;
     assert_eq!(
         problems(rom, &counted, &stale),
-        ["Event_GameStart: the row says 2 for 5, the scene has 2 for 4"]
+        ["Cutscene_AlysWounded: the row says 1 for 4, the scene has 1 for 3"]
     );
 
     let mut extra = ROWS.to_vec();
-    extra[0].why = Why::Unclassified(599);
+    extra[0].why = Why::WindowOrCreditsFrames;
     assert_eq!(
         problems(rom, &counted, &extra),
         ["Cutscene_Alshline: 14 DmaPlanes for 13 calls spend frames retail does not"]
@@ -405,17 +406,17 @@ fn the_dma_census_rejects_a_lost_or_doubled_platform_frame_and_a_wrong_loop() {
         ["Event_ConveyorBeltDown: $06CFFE is no loop of the scene's"]
     );
 
-    let start = ROWS
+    let alys = ROWS
         .iter()
-        .position(|row| row.scene == "Event_GameStart")
+        .position(|row| row.scene == "Cutscene_AlysWounded")
         .unwrap();
     let mut no_carry = ROWS.to_vec();
-    no_carry[start].why = Why::Mechanic(Mechanic::ConveyorRide, 0x06_CEB6);
+    no_carry[alys].why = Why::Mechanic(Mechanic::ConveyorRide, 0x06_CEB6);
     assert_eq!(
         problems(rom, &counted, &no_carry),
         [
-            "Event_GameStart: runs no ConveyorRide",
-            "Event_GameStart: $06CEB6 is no loop of the scene's",
+            "Cutscene_AlysWounded: runs no ConveyorRide",
+            "Cutscene_AlysWounded: $06CEB6 is no loop of the scene's",
         ]
     );
 

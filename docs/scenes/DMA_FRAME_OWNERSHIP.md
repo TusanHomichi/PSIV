@@ -47,3 +47,21 @@ write every fourth frame and Juza's write every seventh frame. Negative
 controls remove/add delay frames, insert a duplicate DMA, change update
 policy, restore the old Juza collapse and alter a retail loop. These are
 instruction and state checks, not a native-input or visual comparison.
+
+## Window, dialogue, credits, and remaining cutscene callers (#599)
+
+`rust/psiv-core/src/scenes/dma_census/windows_and_credits.rs` classifies the
+remaining callers and deletes the `Unclassified` census escape hatch:
+
+| Caller | Uncovered DMA call(s) | Native consumer / ownership |
+| --- | --- | --- |
+| `Event_GameStart` | None (row removed) | Restored `$073C42` (`ClearPlanes` + `DmaPlanes`) and `$073C88` (`DmaPlanes` before `FadeIn`): 4 ops for 4 calls. |
+| `Cutscene_AlysWounded` | A at `$074BB0`, `$074BC0` | Inline `RunText` + `Joypad_Pressed` loop owned by `RunDialogue(0x43, Inline)`. |
+| `Cutscene_PsycoWand` | A at 4 inline `RunText`/`Joypad_Pressed` pairs (`$0753E0/$0753F0`, `$0754AE/$0754BE`, `$075668/$075678`, `$075730/$075740`); Both at `$075834` | Four `RunDialogueResume` ops own the eight inline calls; `$075834` after Krup `RefreshPlaneFG`/`RefreshPlaneBG` (`$075828`/`$07582E`) is an immediate `WriteMapChunks`+`ReloadMapChunks` refresh gap owned by [#546](https://github.com/TusanHomichi/PSIV/issues/546). |
+| `Cutscene_ZioDefeated` | A at `$075AA6`, `$075AB6`; A in `loc_75EE0` (`$075F26`) and `loc_75F54` (`$075F9A`) | `RunDialogue(0, Inline)` owns `$075AA6/$075AB6`; ten `WriteMapChunks`+`Wait(8)` and ten `WriteMapChunks`+`Wait(6)` rows spend all 80 + 60 Nurvus door DMA frames (`RefreshPlaneFG` CPU lag at `$075F0E`/`$075F82` remains #546). |
+| `Cutscene_SpaceshipSabotage` | A at `$076122`, `$0761EE` | Restored three `PanelDestroyLast`+`DmaPlanes` pairs (`$076448`/`$076454`/`$076460`); `DestinationMenu` owns the two menu-window DMAs. |
+| `Cutscene_CrashLaanding` | A at `$07664C`, `$07665C`; B in `loc_76E16` (`$076E4A`) | `RunDialogue(3, Inline)` owns `$07664C/$07665C`; five `WriteMapChunks`+`Wait(6)` rows spend all 30 Raja Temple roof DMA frames (`RefreshPlaneBG` CPU lag at `$076E32` remains #546). |
+| `Cutscene_Elsydeon` | A at `$078772/$078782`, `$07895C/$07896C` | Both inline `RunDialogueResume` ops own all four calls. |
+| `Cutscene_Ending` | A/B in `CreditsStage1`–`3` (`$079EF6/$079F06`, `$079FB6/$079FC6`, `$07A06E/$07A07E`) | Restored `$079E6A` (`EndingCreditsAssets` + `DmaPlanes`) and `$07A210` (`EndingFinale` + `DmaPlanes`); `EndingCreditsStage(1..=3)` owns all six stage-loop `FadeControl` DMA branches. |
+| `Event_HuntersGuild` | A at `$071A56`, `$071B8A`, `$071D32` | `WaitFrames(1)` op 23 spends `$071A56` without tripping cutscene plane-dirty state; `JobBoard(Choose)` and `JobBoard(Linger)` own the two `Win_UpdateCursorUpDown` loops. |
+| `Event_GettingOffVehicle` | A at `$06C006` | `RunDialogue(CannotGetOff, Standard)` owns the `Joypad_Pressed` notice loop. |
