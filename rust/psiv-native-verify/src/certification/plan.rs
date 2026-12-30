@@ -592,10 +592,15 @@ pub const PAIRS: &[Pair<'static>] = &[
         oracle_sha256: "b41153eced26db30461f1db7f8b027e4559f91c4ad5c70334d1c4935661d9a72",
         recipe: Some(&TAPE_07_ENTRY),
     },
-    // The Eclipse Torch's two white flashes (TAPE_46): the native fills on
-    // ticks 157 and 199 with the event entered at 35. This matches the tape's
-    // Main_Frame_Count phase modulo 32: captures 159 and 200 sample the second
-    // and first white frames respectively, before the snow write reaches them.
+    // The Eclipse Torch's two white flashes and `$338/$3AF` object sequence
+    // (TAPE_46, #593, #674, #675, #698): with the event entered at tick 35,
+    // `Main_Frame_Count % 32` stays in lockstep with retail even across the
+    // cartridge's 8 CPU-bound load/refresh frames (7439..7446, where
+    // `Main_Frame_Count` holds at 6962). Ticks 159/200 sample the white
+    // flashes; tick 243 samples object pass 1 (`$070430` + live `$08->$4B`
+    // plane-B chunk copy); ticks 250..306 sample every group's mapping
+    // transitions and exact 32/48/64 disappearance boundaries (each with its
+    // preceding last-visible pass).
     Pair {
         name: "eclipse-torch-white",
         env: ECLIPSE_TORCH_ENV,
@@ -610,6 +615,86 @@ pub const PAIRS: &[Pair<'static>] = &[
         tick: 200,
         oracle_frame: "build/certify/oracle/eclipse-torch-white/frame_7396.png",
         oracle_sha256: "779f77ad9bb3403f7714ccd9996486fa80fa41c4165bce2d6596afc57844f94d",
+        recipe: Some(&TAPE_46),
+    },
+    Pair {
+        name: "eclipse-torch-pass1",
+        env: ECLIPSE_TORCH_ENV,
+        tick: 243,
+        oracle_frame: "build/certify/oracle/eclipse-torch-white/frame_7447.png",
+        oracle_sha256: "30c674861913f249c374156af212ffa05a58fc23f7268e55beac34052b8e387f",
+        recipe: Some(&TAPE_46),
+    },
+    Pair {
+        name: "eclipse-torch-fast-m1",
+        env: ECLIPSE_TORCH_ENV,
+        tick: 250,
+        oracle_frame: "build/certify/oracle/eclipse-torch-white/frame_7454.png",
+        oracle_sha256: "180703abba493dc68906e46fbd641677698912315051c25e0bc408fb5f2772ce",
+        recipe: Some(&TAPE_46),
+    },
+    Pair {
+        name: "eclipse-torch-med-m1",
+        env: ECLIPSE_TORCH_ENV,
+        tick: 254,
+        oracle_frame: "build/certify/oracle/eclipse-torch-white/frame_7458.png",
+        oracle_sha256: "7b63edc33d07547582bcd47a8c4da89d0979c912ca3cceaeb7e8a58419b0970d",
+        recipe: Some(&TAPE_46),
+    },
+    Pair {
+        name: "eclipse-torch-slow-m1",
+        env: ECLIPSE_TORCH_ENV,
+        tick: 258,
+        oracle_frame: "build/certify/oracle/eclipse-torch-white/frame_7462.png",
+        oracle_sha256: "3255933b806adc73871dc89a3ae04dd297bb82f05817b40a646c1a8a3dc11d11",
+        recipe: Some(&TAPE_46),
+    },
+    Pair {
+        name: "eclipse-torch-fast-last",
+        env: ECLIPSE_TORCH_ENV,
+        tick: 273,
+        oracle_frame: "build/certify/oracle/eclipse-torch-white/frame_7477.png",
+        oracle_sha256: "a421278d7d5bcfdb7313d4ea834c96589a4d369b3b82b285779c575149644cee",
+        recipe: Some(&TAPE_46),
+    },
+    Pair {
+        name: "eclipse-torch-fast-clear",
+        env: ECLIPSE_TORCH_ENV,
+        tick: 274,
+        oracle_frame: "build/certify/oracle/eclipse-torch-white/frame_7478.png",
+        oracle_sha256: "76396a9f9b3c5605aded84d8603f78198227859fa64264e1b158f6ea65fed754",
+        recipe: Some(&TAPE_46),
+    },
+    Pair {
+        name: "eclipse-torch-med-last",
+        env: ECLIPSE_TORCH_ENV,
+        tick: 289,
+        oracle_frame: "build/certify/oracle/eclipse-torch-white/frame_7493.png",
+        oracle_sha256: "f561270ade3deea34b016152762bfed67d58a47cf9ad8f0a3d786a7e7941c675",
+        recipe: Some(&TAPE_46),
+    },
+    Pair {
+        name: "eclipse-torch-med-clear",
+        env: ECLIPSE_TORCH_ENV,
+        tick: 290,
+        oracle_frame: "build/certify/oracle/eclipse-torch-white/frame_7494.png",
+        oracle_sha256: "146cf0d7960a8bd15d984180b5f89cffb61ef6b2c94dc0fd963f0b763b31634b",
+        recipe: Some(&TAPE_46),
+    },
+    Pair {
+        name: "eclipse-torch-slow-last",
+        env: ECLIPSE_TORCH_ENV,
+        tick: 305,
+        oracle_frame: "build/certify/oracle/eclipse-torch-white/frame_7509.png",
+        oracle_sha256: "e19807d21b2e519835487a732ed59e2a1117a68ad9618c87fb13a20279b451d5",
+        recipe: Some(&TAPE_46),
+    },
+    Pair {
+        name: "eclipse-torch-all-clear",
+        env: ECLIPSE_TORCH_ENV,
+        tick: 306,
+        oracle_frame: "build/certify/oracle/eclipse-torch-white/frame_7510.png",
+        oracle_sha256: "4989ffaaaa074057c9799097df13f1919b0b40991b53252d1447542f11c3e8d4",
         recipe: Some(&TAPE_46),
     },
     Pair {

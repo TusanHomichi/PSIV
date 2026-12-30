@@ -158,7 +158,7 @@ fn list_mode_matches_certified_pairs_without_requiring_tools() {
         .map(|pair| list_line(pair).expect("format pair"))
         .collect();
     assert_eq!(lines, expected);
-    assert_eq!(lines.len(), 62);
+    assert_eq!(lines.len(), 72);
 }
 
 #[test]

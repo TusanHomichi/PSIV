@@ -604,58 +604,44 @@ agility and dexterity, and enemy paralysis clearing each turn.
   machine, [VEHICLES.md](../field/VEHICLES.md)). The wait census keeps each
   frame as a row with defect #470 (`scenes/wait_census/rows.rs`).
 
-- **Eclipse Torch: what the flashes and creations leave out.**
+- **Eclipse Torch: remaining presentation/timing differences.**
   `Event_EclipseTorchUsed` (`docs/scenes/56_EclipseTorchUsed.md`) runs both
-  white flashes, their two map-update frames (`$070266`, `$0702A8`) and
-  their forty `loc_58666` restore frames (`$070270`, `$0702B2`) as the US
-  bytes do, through the runtime's CRAM model. Three parts of the object
-  sequence differ:
-  - The 80 frames of `DoMainUpdatesLoop($4F)` (`$07044C`) are still a `Wait`
-    whose map-update frames step the active `$338` Eclipse Torch objects
-    (`Runtime::tick_eclipse_torch`), animating all nine flames through mappings
-    0/1/2/3 and clearing them on passes 32/48/64 before dialogue `$2A` opens,
-    while VInt-only frames (`WaitFrames`) never advance them. Explicit per-wait
-    policy (`SceneOp::WaitMainUpdates` / `SceneUpdatePolicy`) now exists
-    ([#573](https://github.com/TusanHomichi/PSIV/issues/573)); migrating
-    `Event_EclipseTorchUsed` and the remaining scenes belongs to
-    [#470](https://github.com/TusanHomichi/PSIV/issues/470)/[#698](https://github.com/TusanHomichi/PSIV/issues/698).
-  - The nine `$338` objects (`$0702E4..$07041D`) carry their literal
-    positions, `$6` sequences (0/4/8) and initial `$11` delays (7/11/15).
-    The core routine follows US `loc_4FAE0` and `FieldObj_Animate2`: mappings
-    0/1/2/3 change after 8/12/16 passes per mapping, and the pre-animation
-    index-3/duration-0 test clears on pass 32/48/64. Before the first pass
-    no sprite has been built. Runtime snapshots supply the renderer's mapping and
-    position, without a renderer timer. The pack extracts the `$338`/`$3AF`
-    sheet from the US Nemesis upload at `$1D712C` on Dezolis map `$001`:
-    mappings `$5132A/$51332/$5133A/$51342`, selected through `$502C2` and
-    sequences `$50396/$503A8/$503BA`. Both the isolated object-API suite and
-    the live `Event_EclipseTorchUsed` run verify all nine slots, mapping
-    transitions, clearing passes, and VInt-only non-advancement; the single
-    pre-DMA `Field_UpdateObjects` call at `$070430` remains under
-    [#470](https://github.com/TusanHomichi/PSIV/issues/470)/[#698](https://github.com/TusanHomichi/PSIV/issues/698).
-    Matching native/retail captures remain
-    [#698](https://github.com/TusanHomichi/PSIV/issues/698).
-  - `$07041E..$07043B` and `$070466`, the 16-word copy of the chunk definition
-    at `$FFFF6100` (`$08`) over `$FFFF6960` (`$4B`, `move.w #$F, d7` / `trap #1`),
-    `RefreshPlaneBG` (`$070436`) and `MapDataMan_Dezolis`'s `loc_525AC`
-    flagged load (`$0525AC`) now run through one shared chunk-definition copy
-    path (`CopyChunkDefinition` + `ReloadMapChunks` / `ChunkDefCopy`,
-    [#676](https://github.com/TusanHomichi/PSIV/issues/676)), updating every
-    occurrence of chunk `$4B` on Dezolis live before dialogue `$2A` and on
-    flagged map loads. `Field_UpdateObjects` at `$070430` remains under
-    [#470](https://github.com/TusanHomichi/PSIV/issues/470), and
-    `DMAPlane_B_VInt`'s frame (`$07043C`) stays a bare `WaitFrames` under
-    [#546](https://github.com/TusanHomichi/PSIV/issues/546).
-  - Against tape 46 (`docs/scenes/SCENE_PRESENTATION.md`), two more
-    differences, neither this scene's alone: panel `$10D` is not decoded
-    ([#413](https://github.com/TusanHomichi/PSIV/issues/413)), so the native
-    keeps the field's foreground, the party and palette line 3 where the
-    cartridge shows the panel. And the cartridge spends eight lag frames on
-    the panel's load and six on the `$1D712C` art's (`$0702DE`), which the
-    port does not ([#681](https://github.com/TusanHomichi/PSIV/issues/681)).
-    The following `RefreshPlaneBG` (`$070436`, also missing under #674)
-    spends two more held frames. The [instruction-boundary measurement](../../oracle/CAPTURE.md#scene-load-measurements)
-    separates those from decompression: Nemesis returns during 7444,
+  white flashes, their two map-update frames (`$070266`, `$0702A8`), their
+  forty `loc_58666` restore frames (`$070270`, `$0702B2`), the nine `$338`
+  objects (`$0702E4..$07041D`), the `$08 -> $4B` chunk-definition copy
+  (`$07041E`, `$070466`, and `MapDataMan_Dezolis` `$0525AC`,
+  [#676](https://github.com/TusanHomichi/PSIV/issues/676)), the standalone
+  `Field_UpdateObjects` pass (`$070430`, `PresentationOp::UpdateFieldObjects`,
+  pass 1), `RefreshPlaneBG` (`$070436`, `ReloadMapChunks`), and the 80
+  `DoMainUpdatesLoop($4F)` frames (`$07044C`, `SceneOp::WaitMainUpdates(80)`,
+  passes 2..=81 alongside 80 `RunMapUpdates` calls). The `$338`/`$3AF` sheet
+  comes from the US Nemesis upload at `$1D712C` on Dezolis (`$001`), animated
+  solely on genuine `Field_UpdateObjects` passes via `loc_4FAE0` and
+  `FieldObj_Animate2` sequences `$50396`/`$503A8`/`$503BA` (mappings 0/1/2/3,
+  clearing on passes 32/48/64; never advanced by `WaitFrames` or map-only
+  `Wait`). Both white flashes, pass 1 (`$070430`) with the live `$08 -> $4B`
+  plane-B snow swap, all nine object positions, every group's mapping
+  transitions, and the exact 32/48/64 clearing boundaries certify at
+  `0.000000` full-frame RMSE against US retail tape 46
+  (`docs/scenes/SCENE_PRESENTATION.md`,
+  [#674](https://github.com/TusanHomichi/PSIV/issues/674),
+  [#675](https://github.com/TusanHomichi/PSIV/issues/675),
+  [#698](https://github.com/TusanHomichi/PSIV/issues/698)); passes 65..=81,
+  dialogue `$2A`, the second `$08 -> $4B` copy (`$070466`), flag `$9C`, and
+  flagged `MapDataMan_Dezolis` loads/CONTINUE are verified by state/runtime
+  tests. Remaining shared differences:
+  - `DMAPlane_B_VInt`'s frame (`$07043C`) stays a bare `WaitFrames(1)` and
+    `RefreshPlaneBG`'s (`$070436`) two held CPU frames belong to
+    [#546](https://github.com/TusanHomichi/PSIV/issues/546) (the mounted
+    dismount frame `$070220` is covered in the bullet above under
+    [#470](https://github.com/TusanHomichi/PSIV/issues/470)).
+  - The restore frames between the flashes while panel `$10D` is up remain
+    uncertified against tape 46.
+  - The cartridge spends eight lag frames on panel `$10D`'s load and six on
+    the `$1D712C` art's Nemesis decompression (`$0702DE`), which the port
+    does not ([#681](https://github.com/TusanHomichi/PSIV/issues/681)). The
+    [instruction-boundary measurement](../../oracle/CAPTURE.md#scene-load-measurements)
+    separates those from `RefreshPlaneBG`: Nemesis returns during 7444,
     background refresh returns during 7446, and the next counted frame is 7447.
 
 - **Garuberk arrival-door refresh** (`$06F612`, `$06F792`): each existing

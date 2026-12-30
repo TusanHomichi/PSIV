@@ -746,6 +746,10 @@ impl Runtime {
                             self.set_world_index(world);
                         }
                     }
+                    SceneOp::Presentation(psiv_core::PresentationOp::UpdateFieldObjects) => {
+                        self.update_visibility();
+                        self.tick_field_objects();
+                    }
                     // The window and portrait a scene's text left up
                     // (`Runtime::open_scene_dialogue`) go with it.
                     SceneOp::Presentation(psiv_core::PresentationOp::WindowDestroy { .. }) => {

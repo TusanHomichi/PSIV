@@ -738,9 +738,9 @@ cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test software_compose
 PSIV_REQUIRE_ORACLE=1 cargo test --manifest-path rust/Cargo.toml -p psiv-frame --test oracle_compose -- --nocapture
 ```
 
-The strict run requires the retail pack and all 62 certified comparisons.
-It checks 51 full frames and 11 designated regions, including both regions
-that use the same retained-window capture. All 62 check the PNG digest and
+The strict run requires the retail pack and all 72 certified comparisons.
+It checks 61 full frames and 11 designated regions, including both regions
+that use the same retained-window capture. All 72 check the PNG digest and
 pixel equality. The 31 cases with an independent RGB24 receipt check that
 digest too. Flipping one bit at each of three positions must identify the
 exact changed pixel. Source-only runs without `PSIV_REQUIRE_ORACLE` report

@@ -2,7 +2,7 @@
 //! [`psiv_frame::software::Renderer::compose_frame`] over
 //! [`psiv_frame::presenter::PresentationState`] and [`RenderCaches`] (#886).
 //!
-//! Shared by all 62 certification pairs, including the 17 battle fixtures.
+//! Shared by all 72 certification pairs, including the 17 battle fixtures.
 //!
 //! Local ROM-derived packs (`PSIV_RUNTIME_PACK`) and pinned oracle frames
 //! (`PSIV_ORACLE_ROOT`) are optional by default so source-only checkouts and

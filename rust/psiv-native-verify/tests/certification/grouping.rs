@@ -73,7 +73,7 @@ fn worker_count_caps_by_launches_and_held_slots_and_checks_projects() {
 #[test]
 fn the_table_is_24_launches_holding_every_pair_once() {
     let groups = group_pairs(PAIRS).unwrap();
-    assert_eq!((PAIRS.len(), groups.len()), (62, 24));
+    assert_eq!((PAIRS.len(), groups.len()), (72, 24));
 
     let mut launched: Vec<&str> = groups
         .iter()
@@ -206,9 +206,9 @@ fn selection_preserves_table_order_and_groups_shared_envs() {
 }
 
 #[test]
-fn all_62_pairs_and_24_launches_build_schedules_and_compare_parity_args() {
-    let plan = CertificationPlan::full().expect("build full 62-pair plan");
-    assert_eq!(plan.pairs.len(), 62);
+fn all_72_pairs_and_24_launches_build_schedules_and_compare_parity_args() {
+    let plan = CertificationPlan::full().expect("build full 72-pair plan");
+    assert_eq!(plan.pairs.len(), 72);
     assert_eq!(plan.groups.len(), 24);
 
     let receipt = Path::new("/tmp/receipt");
@@ -228,7 +228,7 @@ fn all_62_pairs_and_24_launches_build_schedules_and_compare_parity_args() {
             );
         }
     }
-    assert_eq!(scheduled_pairs.len(), 62);
+    assert_eq!(scheduled_pairs.len(), 72);
 
     let mut without_recipe = Vec::new();
     for pair in &plan.pairs {

@@ -97,6 +97,11 @@ pub enum PresentationOp {
     },
     /// `Map_LoadChunks` after an in-place map update.
     ReloadMapChunks,
+    /// Standalone `jsr Field_UpdateObjects` (`$0447D8`), e.g.
+    /// `Event_EclipseTorchUsed` `$070430` before `RefreshPlaneBG` /
+    /// `DMAPlane_B_VInt`, advancing field and effect objects by one pass
+    /// without running `RunMapUpdates` or spending a frame wait.
+    UpdateFieldObjects,
     /// Decompress a scene-owned field asset into the retail RAM scratch area.
     /// The field core does not own that scratch area, but retaining the source
     /// and destination makes the cartridge write auditable for a renderer.

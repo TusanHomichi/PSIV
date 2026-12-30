@@ -163,9 +163,10 @@ pub(super) fn problems(rom: &[u8], name: &str, ops: &[SceneOp]) -> Vec<String> {
         }
         "Event_EclipseTorchUsed" => {
             check(
-                jsr_target(rom, 0x07_043C) == Some(DMA_HELPERS[2])
-                    && jsr_target(rom, 0x07_0436) == Some(0x05_40FA),
-                "Eclipse Torch refresh/DMA changed",
+                jsr_target(rom, 0x07_0430) == Some(0x04_47D8)
+                    && jsr_target(rom, 0x07_0436) == Some(0x05_40FA)
+                    && jsr_target(rom, 0x07_043C) == Some(DMA_HELPERS[2]),
+                "Eclipse Torch object-pass/refresh/DMA changed",
             );
             check(
                 matches!(
@@ -177,19 +178,22 @@ pub(super) fn problems(rom: &[u8], name: &str, ops: &[SceneOp]) -> Vec<String> {
                     })
                 ) && matches!(
                     ops.get(37),
+                    Some(SceneOp::Presentation(PresentationOp::UpdateFieldObjects))
+                ) && matches!(
+                    ops.get(38),
                     Some(SceneOp::Presentation(PresentationOp::ReloadMapChunks))
                 ) && matches!(
-                    ops.get(43),
+                    ops.get(44),
                     Some(SceneOp::CopyChunkDefinition {
                         source_addr: 0xFFFF_6100,
                         dest_addr: 0xFFFF_6960,
                         words: 16,
                     })
                 ),
-                "Eclipse Torch chunk copy / RefreshPlaneBG ops changed",
+                "Eclipse Torch chunk copy / UpdateFieldObjects / RefreshPlaneBG ops changed",
             );
             check(
-                waits(ops, 38..40) == [(38, 1, false)],
+                waits(ops, 39..41) == [(39, 1, false)],
                 "Eclipse Torch's WaitFrames(1) already spends the DMA frame",
             );
         }

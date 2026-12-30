@@ -458,14 +458,18 @@ pub const TAPE_07_ENTRY: Recipe<'static> = Recipe {
     region: None,
 };
 
-/// Tape 46: `Event_EclipseTorchUsed` (`$47`) on foot on Dezolis (#593). Frame 7000
-/// reloads Dezolis ($001, `World_Index` 1) with Chaz at ($BA0, $F0), below the
-/// trigger, `EventFlag_Snowstorm` ($80) and `EventFlag_Lashiec` ($9B) set; 7224 sets
-/// `Event_Index`. The flashes fill the buffer white in frames 7353 and 7395 (shown
-/// 7354-7356 and 7396; in the second, a snowstorm map update rewrites words
-/// 19-22 before the restore). Clone ticks 152 and 194-196 show the native
-/// fills. Only the white frames certify: the restore frames' plane A, sprites
-/// and line 3 are panel `$10D`'s, which the pack does not decode (#413).
+/// Tape 46: `Event_EclipseTorchUsed` (`$47`) on foot on Dezolis (#593, #674,
+/// #675, #698). Frame 7000 reloads Dezolis ($001, `World_Index` 1) with Chaz
+/// at ($BA0, $F0), below the trigger, `EventFlag_Snowstorm` ($80) and
+/// `EventFlag_Lashiec` ($9B) set; 7224 sets `Event_Index`. The flashes fill
+/// the buffer white in frames 7353 and 7395 (shown 7354-7356 and 7396; in the
+/// second, a snowstorm map update rewrites words 19-22 before the restore).
+/// Restore frames while panel `$10D` is up remain uncertified. After
+/// `Panel_Destroy` and `$07041E..$07043C` (chunk copy `$08->$4B`, `$070430`
+/// standalone `Field_UpdateObjects` pass 1, `RefreshPlaneBG`,
+/// `DMAPlane_B_VInt`), frames 7447-7510 certify the live plane-B snow swap
+/// and all nine `$338/$3AF` objects across their mapping transitions and
+/// exact 32/48/64 clearing boundaries.
 pub const TAPE_46: Recipe<'static> = Recipe {
     name: "TAPE_46",
     tape: "oracle/tapes/46_eclipse_torch_flash.tape",
@@ -482,7 +486,9 @@ pub const TAPE_46: Recipe<'static> = Recipe {
         "7224:FFFFECA8:0047",
         "7224:FFFFEC20:000C",
     ],
-    frames: &[7355, 7396],
+    frames: &[
+        7355, 7396, 7447, 7454, 7458, 7462, 7477, 7478, 7493, 7494, 7509, 7510,
+    ],
     region: None,
 };
 

@@ -2,7 +2,7 @@
 //! [`PresentationState`], [`RenderCaches`] and [`Renderer::compose_frame`]
 //! without Godot or a display (#886).
 //!
-//! Runs all 62 certification pairs through the same observer and compositor.
+//! Runs all 72 certification pairs through the same observer and compositor.
 //! The staff roll and scrolling credits also have lifecycle checks.
 //!
 //! Local ROM-derived packs (`PSIV_RUNTIME_PACK`) and pinned oracle frames
@@ -30,6 +30,8 @@ mod battle_entry_and_menus;
 mod boot_and_camp;
 #[path = "oracle_compose/cutscenes_and_field.rs"]
 mod cutscenes_and_field;
+#[path = "oracle_compose/eclipse_torch.rs"]
+mod eclipse_torch;
 
 use std::collections::BTreeSet;
 
@@ -181,7 +183,7 @@ where
 
 /// Check the pair census even on a checkout without local captures.
 #[test]
-fn all_62_certification_pairs_are_unique_and_pinned() {
+fn all_72_certification_pairs_are_unique_and_pinned() {
     let groups: &[&[PairPin]] = &[
         std::slice::from_ref(&battle::BATTLE_0X88),
         battle::STATUS,
@@ -198,7 +200,7 @@ fn all_62_certification_pairs_are_unique_and_pinned() {
         cutscenes_and_field::ANGER_PAIRS,
         cutscenes_and_field::RECOVERY_PAIRS,
         cutscenes_and_field::ZIO_PAIRS,
-        cutscenes_and_field::TORCH_PAIRS,
+        eclipse_torch::TORCH_PAIRS,
         battle_entry_and_menus::EVENT_7D_PAIRS,
         battle_entry_and_menus::ENCOUNTER_8A_PAIRS,
         battle_entry_and_menus::SHIP_MENU_PAIRS,
@@ -228,7 +230,7 @@ fn all_62_certification_pairs_are_unique_and_pinned() {
             }
         }
     }
-    assert_eq!(names.len(), 62, "all 62 certified pairs");
+    assert_eq!(names.len(), 72, "all 72 certified pairs");
     assert_eq!(
         rgb_pinned, 31,
         "all 31 previously committed RGB24 digest pins must be checked"

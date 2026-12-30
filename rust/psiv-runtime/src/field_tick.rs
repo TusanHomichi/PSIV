@@ -80,14 +80,9 @@ impl Runtime {
                     }
                     psiv_core::SceneUpdatePolicy::MapOnly => {
                         self.run_map_updates();
-                        // Unmigrated `Event_EclipseTorchUsed` (`$07044C`) still uses
-                        // `SceneOp::Wait(80)` until `#698`/`#470`; keep stepping active
-                        // `$338` objects without running general `Field_UpdateObjects`.
-                        self.tick_eclipse_torch();
                     }
                     psiv_core::SceneUpdatePolicy::VIntOnly if motion_frame => {
                         self.run_map_updates();
-                        self.tick_eclipse_torch();
                     }
                     psiv_core::SceneUpdatePolicy::VIntOnly => {}
                 }

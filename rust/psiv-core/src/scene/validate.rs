@@ -182,6 +182,7 @@ fn check_presentation(op_index: usize, op: &PresentationOp) -> Result<(), SceneV
         | PresentationOp::FadeToRed { .. }
         | PresentationOp::FadeFromRed { .. }
         | PresentationOp::ReloadMapChunks
+        | PresentationOp::UpdateFieldObjects
         | PresentationOp::LoadSceneAsset { .. }
         | PresentationOp::RebuildSprites
         | PresentationOp::Quake { .. }
