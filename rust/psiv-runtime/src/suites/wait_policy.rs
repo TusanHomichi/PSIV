@@ -3,8 +3,8 @@
 //! tower scene timing (#573).
 
 use psiv_core::{
-    CameraSubject, Cell, Direction, EventIndex, Flag, Input, Leash, Scene, SceneOp, StepFrames,
-    WanderAnimation, WanderState,
+    ActorRef, CameraSubject, Cell, Direction, EventIndex, Flag, Input, Leash, PixelPos, Scene,
+    SceneOp, StepFrames, WanderAnimation, WanderState,
 };
 use psiv_data::GameData;
 use serde_json::{Value, json};
@@ -12,9 +12,10 @@ use serde_json::{Value, json};
 use crate::{Runtime, RuntimeEvent};
 
 /// Builds a scratch copy of the zero-ROM sandbox pack where `SandboxTown`
-/// (`0x10`) has both a live `NPCType2` wanderer (slot 0) and a `map_updates`
-/// entry so `Field_UpdateObjects` and `RunMapUpdates` are independently
-/// observable on every frame.
+/// (`0x10`) has a live `NPCType2` wanderer (slot 0), a stationary NPC (slot 1)
+/// for `Event_StepObject`, and a `map_updates` entry so `Field_UpdateObjects`,
+/// map-NPC stepping, and `RunMapUpdates` are independently observable on every
+/// frame.
 fn sandbox_with_wanderer_and_map_update(label: &str) -> psiv_testkit::TempDir {
     let dir = psiv_testkit::scratch_dir(label);
     psiv_testkit::editable_copy(&psiv_testkit::sandbox_pack(), dir.path());
@@ -36,8 +37,8 @@ fn sandbox_with_wanderer_and_map_update(label: &str) -> psiv_testkit::TempDir {
     dir
 }
 
-/// One frame's observed update behavior: `(field_objects_advanced, map_updated)`.
-type FrameObservation = (bool, bool);
+/// One frame's observed update behavior: `(field_objects_advanced, map_updated, stepped_npc_moved)`.
+type FrameObservation = (bool, bool, bool);
 
 fn observe_scene(data: GameData, ops: &'static [SceneOp]) -> (Vec<FrameObservation>, bool, usize) {
     let mut rt = Runtime::new(
@@ -80,13 +81,16 @@ fn observe_scene(data: GameData, ops: &'static [SceneOp]) -> (Vec<FrameObservati
         let before_progress = rt.wander.get(0).unwrap().progress();
         let before_anim = rt.wander.get(0).unwrap().animation();
         let before_calls = rt.map_updates().calls;
+        let before_npc1 = rt.map().npcs()[1].pixel_pos();
         let events = rt.tick(Input::Neutral);
         let after_progress = rt.wander.get(0).unwrap().progress();
         let after_anim = rt.wander.get(0).unwrap().animation();
         let after_calls = rt.map_updates().calls;
+        let after_npc1 = rt.map().npcs()[1].pixel_pos();
 
         let objects_advanced = after_progress != before_progress || after_anim != before_anim;
         let map_updated = after_calls == before_calls + 1;
+        let stepped_moved = after_npc1.y == before_npc1.y + 1 && after_npc1.x == before_npc1.x;
         assert!(
             after_calls == before_calls || after_calls == before_calls + 1,
             "at most one RunMapUpdates call per tick"
@@ -108,7 +112,7 @@ fn observe_scene(data: GameData, ops: &'static [SceneOp]) -> (Vec<FrameObservati
         {
             saw_anim_on_end_tick = true;
         }
-        observations.push((objects_advanced, map_updated));
+        observations.push((objects_advanced, map_updated, stepped_moved));
         ticks += 1;
     }
     assert!(!rt.scene_active(), "probe scene finished");
@@ -118,17 +122,18 @@ fn observe_scene(data: GameData, ops: &'static [SceneOp]) -> (Vec<FrameObservati
 fn expected_probe_observations() -> Vec<FrameObservation> {
     let mut want = Vec::new();
     // Tick 0: scene warmup frame (neither objects nor map updates).
-    want.push((false, false));
+    want.push((false, false, false));
     // `WaitFrames(4)`: VInt-only (neither objects nor map updates).
-    want.extend([(false, false); 4]);
+    want.extend([(false, false, false); 4]);
     // `Wait(4)`: map updates without `Field_UpdateObjects`.
-    want.extend([(false, true); 4]);
-    // `StepFieldObject { frames: 4 }`: map updates without `Field_UpdateObjects`.
-    want.extend([(false, true); 4]);
+    want.extend([(false, true, false); 4]);
+    // `StepObjectAlongFacing` (4 passes): NPC 1 advances 1 px/pass with map
+    // updates and without `Field_UpdateObjects`.
+    want.extend([(false, true, true); 4]);
     // `WaitMainUpdates(4)`: both `Field_UpdateObjects` and `RunMapUpdates`.
-    want.extend([(true, true); 4]);
+    want.extend([(true, true, false); 4]);
     // Final tick: `ObjectAnimation` (non-blocking) + `End`.
-    want.push((false, false));
+    want.push((false, false, false));
     want
 }
 
@@ -139,10 +144,13 @@ fn scene_wait_policies_control_field_objects_and_map_updates() {
     static PROBE: &[SceneOp] = &[
         SceneOp::WaitFrames(4),
         SceneOp::Wait(4),
-        SceneOp::StepFieldObject {
-            slot: 5,
-            step_x: 0,
-            step_y: 0x10000,
+        SceneOp::Face {
+            actor: ActorRef::Npc(1),
+            facing: Direction::Down,
+        },
+        SceneOp::StepObjectAlongFacing {
+            actor: ActorRef::Npc(1),
+            backwards: false,
             frames: 4,
         },
         SceneOp::WaitMainUpdates(4),
@@ -174,10 +182,13 @@ fn controls_reject_wrong_runtime_wait_policies() {
     let base = vec![
         SceneOp::WaitFrames(4),
         SceneOp::Wait(4),
-        SceneOp::StepFieldObject {
-            slot: 5,
-            step_x: 0,
-            step_y: 0x10000,
+        SceneOp::Face {
+            actor: ActorRef::Npc(1),
+            facing: Direction::Down,
+        },
+        SceneOp::StepObjectAlongFacing {
+            actor: ActorRef::Npc(1),
+            backwards: false,
             frames: 4,
         },
         SceneOp::WaitMainUpdates(4),
@@ -193,20 +204,25 @@ fn controls_reject_wrong_runtime_wait_policies() {
     // Pre-#573 defect: `WaitMainUpdates` downgraded to map-only `Wait` fails
     // because `Field_UpdateObjects` stays idle.
     let mut main_as_map = base.clone();
-    main_as_map[3] = SceneOp::Wait(4);
+    main_as_map[4] = SceneOp::Wait(4);
     assert_ne!(observe_scene(data.clone(), leak(main_as_map)).0, want);
 
-    // `StepFieldObject` upgraded to `WaitMainUpdates` fails because
-    // `Event_StepObject` must not run `Field_UpdateObjects`.
+    // `StepObjectAlongFacing` replaced with `WaitMainUpdates` fails because
+    // `Event_StepObject` must move the NPC without running `Field_UpdateObjects`.
     let mut step_as_main = base.clone();
-    step_as_main[2] = SceneOp::WaitMainUpdates(4);
+    step_as_main[3] = SceneOp::WaitMainUpdates(4);
     assert_ne!(observe_scene(data.clone(), leak(step_as_main)).0, want);
 
-    // `StepFieldObject` downgraded to `WaitFrames` fails because
-    // `Event_StepObject` must run `RunMapUpdates`.
-    let mut step_as_vint = base.clone();
-    step_as_vint[2] = SceneOp::WaitFrames(4);
-    assert_ne!(observe_scene(data.clone(), leak(step_as_vint)).0, want);
+    // `StepObjectAlongFacing` replaced with `StepFieldObject` fails because
+    // `StepFieldObject` neither moves map NPCs nor runs `RunMapUpdates`.
+    let mut step_as_meta = base.clone();
+    step_as_meta[3] = SceneOp::StepFieldObject {
+        slot: 1,
+        step_x: 0,
+        step_y: 0x10000,
+        frames: 4,
+    };
+    assert_ne!(observe_scene(data.clone(), leak(step_as_meta)).0, want);
 
     // `WaitFrames` promoted to `Wait` fails because VInt-only waits must not
     // run `RunMapUpdates`.
@@ -230,10 +246,19 @@ fn tower_top_scenes_execute_retail_order_waits_and_flags_on_runtime() {
         StepFrames::DEFAULT,
     )
     .expect("StrengthTower_F4 runtime");
+    assert_eq!(
+        strength.map().npcs()[5].pixel_pos(),
+        PixelPos { x: 480, y: 488 }
+    );
+    assert_eq!(
+        strength.map().npcs()[6].pixel_pos(),
+        PixelPos { x: 512, y: 480 }
+    );
     assert!(strength.start_event(0x005E));
     let mut s_sounds = Vec::new();
     let mut s_anims = Vec::new();
-    let mut s_steps = Vec::new();
+    let mut guard5_steps = Vec::new();
+    let mut guard6_steps = Vec::new();
     let mut speed8_pan_tick = None;
     let mut enemy_killed_tick = None;
     let mut s_ticks = 0usize;
@@ -244,8 +269,18 @@ fn tower_top_scenes_execute_retail_order_waits_and_flags_on_runtime() {
             strength.game().is_clear(Flag::event(0xE2)),
             "flag $E2 stays clear before completion (tick {s_ticks})"
         );
+        let prev5 = strength.map().npcs()[5].pixel_pos();
+        let prev6 = strength.map().npcs()[6].pixel_pos();
         let events = strength.tick(Input::Neutral);
         s_ticks += 1;
+        let now5 = strength.map().npcs()[5].pixel_pos();
+        let now6 = strength.map().npcs()[6].pixel_pos();
+        if now5 != prev5 {
+            guard5_steps.push((s_ticks, now5));
+        }
+        if now6 != prev6 {
+            guard6_steps.push((s_ticks, now6));
+        }
         for event in &events {
             assert!(
                 !matches!(event, RuntimeEvent::SceneFaulted { .. }),
@@ -262,12 +297,6 @@ fn tower_top_scenes_execute_retail_order_waits_and_flags_on_runtime() {
                     SceneOp::ObjectAnimation {
                         slot, object_id, ..
                     } => s_anims.push((*slot, *object_id)),
-                    SceneOp::StepFieldObject {
-                        slot,
-                        step_x,
-                        step_y,
-                        frames,
-                    } => s_steps.push((*slot, *step_x, *step_y, *frames)),
                     SceneOp::PanCamera {
                         subject: CameraSubject::At { x: 0x1F0, y: 0x270 },
                         speed: 8,
@@ -287,7 +316,29 @@ fn tower_top_scenes_execute_retail_order_waits_and_flags_on_runtime() {
         s_anims,
         [(10, 0x2AC), (11, 0x2AC), (12, 0x2AC), (13, 0x2AC)]
     );
-    assert_eq!(s_steps, [(5, 0, 0x10000, 8), (6, 0, 0x10000, 8)]);
+    // Guard 5 (`$FFFFC440`) steps 1 px/pass down from `(480, 488)` to `(480, 496)`,
+    // followed immediately by guard 6 (`$FFFFC480`) from `(512, 480)` to `(512, 488)`.
+    let g5_pos: Vec<PixelPos> = guard5_steps.iter().map(|&(_, p)| p).collect();
+    let g6_pos: Vec<PixelPos> = guard6_steps.iter().map(|&(_, p)| p).collect();
+    assert_eq!(
+        g5_pos,
+        (489..=496)
+            .map(|y| PixelPos { x: 480, y })
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        g6_pos,
+        (481..=488)
+            .map(|y| PixelPos { x: 512, y })
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        guard6_steps[0].0,
+        guard5_steps[7].0 + 1,
+        "guard 6 steps on the tick immediately after guard 5's 8th pass"
+    );
+    assert!(guard5_steps.windows(2).all(|w| w[1].0 == w[0].0 + 1));
+    assert!(guard6_steps.windows(2).all(|w| w[1].0 == w[0].0 + 1));
     let pan_tick = speed8_pan_tick.expect("speed-8 pan emitted");
     let killed_tick = enemy_killed_tick.expect("EnemyKilled emitted");
     assert!(

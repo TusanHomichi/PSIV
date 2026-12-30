@@ -362,11 +362,10 @@ impl SceneRunner {
     /// so installing a drift does not add a map update before its first object
     /// update. `DoMainUpdatesLoop` (`WaitMainUpdates`) runs both
     /// `Field_UpdateObjects` and `RunMapUpdates`; `DoMapUpdateLoop` (`Wait`),
-    /// `Event_StepObject` (`StepFieldObject`, `StepObjectAlongFacing`), and
-    /// actor/camera/platform loops run `RunMapUpdates` without
-    /// `Field_UpdateObjects` here; dialogue, `VInt_PrepareLoop` (`WaitFrames`),
-    /// map loads, and panel-only waits run neither
-    /// (`ps4.asm:120957-121055,121117-121130,121203-121238,121484-121501`).
+    /// `Event_StepObject` (`StepObjectAlongFacing`), and actor/camera/platform
+    /// loops run `RunMapUpdates` without `Field_UpdateObjects` here; dialogue,
+    /// `VInt_PrepareLoop` (`WaitFrames`), map loads, and panel-only waits run
+    /// neither (`ps4.asm:120957-121055,121117-121130,121203-121238,121484-121501`).
     #[must_use]
     pub fn update_policy(&self) -> SceneUpdatePolicy {
         match self.blocked {
@@ -380,7 +379,6 @@ impl SceneRunner {
                         reveal: false,
                         ..
                     })
-                    | SceneOp::StepFieldObject { .. }
                     | SceneOp::StepObjectAlongFacing { .. }
                     | SceneOp::Ride(RideOp::Platform { .. }),
                 ) => SceneUpdatePolicy::MapOnly,

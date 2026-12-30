@@ -5,20 +5,19 @@
 //! Both scenes live in `rust/psiv-core/src/scenes/dezo_endgame.rs`. Every
 //! retail `DoMainUpdatesLoop` (`$05A73C`) wait runs `Field_UpdateObjects` and
 //! `RunMapUpdates` (`SceneUpdatePolicy::MainUpdates`), while both 8-pass
-//! `Event_StepObject` (`$05A99E`) loops in Strength Tower run `RunMapUpdates`
-//! without `Field_UpdateObjects` (`SceneUpdatePolicy::MapOnly`).
-//! `ObjectAnimation` carries presentation metadata only and never blocks.
+//! `Event_StepObject` (`$05A99E`) loops in Strength Tower step guards 5 and 6
+//! (`$FFFFC440`/`$FFFFC480`) down 1 pixel per pass with `RunMapUpdates` and no
+//! `Field_UpdateObjects` (`SceneUpdatePolicy::MapOnly`). `ObjectAnimation`
+//! carries presentation metadata only and never blocks.
 //!
 //! Deferred to `#565`: Strength's closing pan back to `Character_1` (`$0710E4`)
 //! and Courage's final `$071426` 30-frame wait + closing pan (`$07143C`).
 //! Deferred to `#164`: Courage's `Event_UpdateObjFacing` frame (`$07110A`).
 
-mod common;
-
-use common::map_with;
 use psiv_core::{
-    ActorRef, CameraSubject, Cell, CharId, Direction, Flag, GameState, SceneEffect, SceneInput,
-    SceneOp, SceneRunner, SceneUpdatePolicy, ScriptedActor, StepFrames,
+    ActorRef, CameraSubject, Cell, CharId, CollisionGrid, Direction, FieldMap, Flag, GameState,
+    MapId, Npc, NpcId, PixelPos, PresentationOp, SceneEffect, SceneInput, SceneOp, SceneRunner,
+    SceneUpdatePolicy, ScriptedActor, StepFrames, SubCellOffset,
 };
 
 fn scene_ops(name: &str) -> &'static [SceneOp] {
@@ -44,16 +43,16 @@ fn frame_line(effects: &[SceneEffect], runner: &SceneRunner) -> String {
                     frames,
                     ..
                 } => format!("anim {object_id:X}@{slot}({frames})"),
-                SceneOp::StepFieldObject {
-                    slot,
-                    step_x,
-                    step_y,
-                    frames,
-                } => format!("step {slot}({step_x:X},{step_y:X})x{frames}"),
+                SceneOp::Presentation(PresentationOp::NpcPixelPosition { npc, x, y }) => {
+                    format!("npc{npc}@{x},{y}")
+                }
                 SceneOp::PlaySound(id) => format!("sound {id:02X}"),
                 other => format!("{other:?}"),
             },
-            SceneEffect::ActorFaced { facing, .. } => format!("face {facing:?}"),
+            SceneEffect::ActorFaced { actor, facing } => match actor {
+                ActorRef::Npc(slot) => format!("face npc{slot} {facing:?}"),
+                _ => format!("face {facing:?}"),
+            },
             SceneEffect::FlagChanged { flag, value } => format!("flag {:02X}={value}", flag.id),
             SceneEffect::Faulted(fault) => format!("fault {fault:?}"),
             _ => continue,
@@ -77,19 +76,46 @@ struct Trace {
     runs: Vec<(String, usize)>,
     ticks: usize,
     flag_set_tick: Option<(u16, usize)>,
+    guard_pixels: (Option<PixelPos>, Option<PixelPos>),
+}
+
+/// Builds a map with the seven Strength Tower F4 object slots (`0..=6`),
+/// seeding guards 5 and 6 at their retail US pixel coordinates:
+/// slot 5 (`$FFFFC440`) at `(480, 488)` (`cell (30, 31) + sub-cell (0, 8)`),
+/// slot 6 (`$FFFFC480`) at `(512, 480)` (`cell (32, 31)`).
+fn tower_map() -> (FieldMap, Vec<ScriptedActor>) {
+    let mut npcs: Vec<Npc> = (0..5)
+        .map(|i| Npc::new(NpcId(0x74), Cell::new(30 + i, 29), Direction::Down))
+        .collect();
+    let mut guard5 = Npc::new(NpcId(0x2A8), Cell::new(30, 31), Direction::Down);
+    guard5.offset = SubCellOffset { x: 0, y: 8 };
+    let guard6 = Npc::new(NpcId(0x2A8), Cell::new(32, 31), Direction::Down);
+    npcs.push(guard5);
+    npcs.push(guard6);
+
+    let grid = CollisionGrid::filled(40, 40, 0).expect("40x40 grid");
+    let map = FieldMap::new(MapId(0x0F6), grid, vec![], npcs).expect("tower map");
+    let mut cast = vec![ScriptedActor::new(
+        ActorRef::PartyMember(0),
+        Cell::new(30, 38),
+        Direction::Up,
+    )];
+    for (slot, npc) in map.npcs().iter().enumerate() {
+        cast.push(ScriptedActor::new(
+            ActorRef::Npc(slot),
+            npc.cell,
+            npc.facing,
+        ));
+    }
+    (map, cast)
 }
 
 /// Drives `ops` frame by frame, answering each `PanCamera` on the following
 /// tick, and records run-length encoded frame lines plus completion boundary.
 fn run_scene(ops: &'static [SceneOp], expected_flag: u16) -> Trace {
-    let map = map_with(&["....", "....", "...."], vec![], vec![]);
+    let (map, cast) = tower_map();
     let mut state = GameState::new();
     state.set_party([Some(CharId(0)), None, None, None, None]);
-    let cast = vec![ScriptedActor::new(
-        ActorRef::PartyMember(0),
-        Cell::new(1, 1),
-        Direction::Down,
-    )];
     let mut runner = SceneRunner::new(ops, cast, StepFrames::new(8).unwrap());
     let mut input = SceneInput::None;
     let mut runs: Vec<(String, usize)> = Vec::new();
@@ -118,19 +144,27 @@ fn run_scene(ops: &'static [SceneOp], expected_flag: u16) -> Trace {
         }
     }
     assert!(runner.is_finished(), "scene finished within 2000 ticks");
+    let guard_pixels = (
+        runner.actor(ActorRef::Npc(5)).map(ScriptedActor::pixel_pos),
+        runner.actor(ActorRef::Npc(6)).map(ScriptedActor::pixel_pos),
+    );
     Trace {
         runs,
         ticks,
         flag_set_tick,
+        guard_pixels,
     }
 }
 
 fn expected_strength_runs() -> Vec<(String, usize)> {
-    vec![
+    let mut runs = vec![
         // `$070E4E`: camera pan `($1F0,$1C8)` speed 1 (1 tick in core test).
         ("pan 1F0,1C8@1, map".to_owned(), 1),
-        // `$070E60` (60) + `$070E7C` (15) before the first `$2AC` spawn.
-        ("main".to_owned(), 75),
+        // `$070E60`: 60 main-update frames.
+        ("main".to_owned(), 60),
+        // `$070E66..$070E7C`: guards 5 & 6 face Up, then 15 main-update frames before spawn 1.
+        ("face npc5 Up, face npc6 Up, main".to_owned(), 1),
+        ("main".to_owned(), 14),
         // `$070E82..$070E9E`: spawn slot 10, 15 main-update frames.
         ("anim 2AC@10(15), main".to_owned(), 1),
         ("main".to_owned(), 14),
@@ -140,15 +174,25 @@ fn expected_strength_runs() -> Vec<(String, usize)> {
         // `$070EC6..$070EE2`: spawn slot 12, 15 main-update frames.
         ("anim 2AC@12(15), main".to_owned(), 1),
         ("main".to_owned(), 14),
-        // `$070EE8..$070F35`: spawn slot 13, then 39 + 4 + 60 + 30 = 133 main-update frames.
+        // `$070EE8..$070F09`: spawn slot 13, 39 main-update frames.
         ("anim 2AC@13(15), main".to_owned(), 1),
-        ("main".to_owned(), 132),
-        // `$070F44`: 8-pass `Event_StepObject` on `$C440` (slot 5), map-only.
-        ("step 5(0,10000)x8, map".to_owned(), 1),
-        ("map".to_owned(), 7),
-        // `$070F58`: 8-pass `Event_StepObject` on `$C480` (slot 6), map-only.
-        ("step 6(0,10000)x8, map".to_owned(), 1),
-        ("map".to_owned(), 7),
+        ("main".to_owned(), 38),
+        // `$070F0A..$070F1B`: guard 5 faces Down, 4 main-update frames.
+        ("face npc5 Down, main".to_owned(), 1),
+        ("main".to_owned(), 3),
+        // `$070F1C..$070F35`: guard 6 faces Down, 60 + 30 = 90 main-update frames.
+        ("face npc6 Down, main".to_owned(), 1),
+        ("main".to_owned(), 89),
+    ];
+    // `$070F44`: 8-pass `Event_StepObject` on guard 5 (`$C440`, `(480, 488)` -> `(480, 496)`), map-only.
+    for y in 489..=496 {
+        runs.push((format!("npc5@480,{y}, map"), 1));
+    }
+    // `$070F58`: 8-pass `Event_StepObject` on guard 6 (`$C480`, `(512, 480)` -> `(512, 488)`), map-only.
+    for y in 481..=488 {
+        runs.push((format!("npc6@512,{y}, map"), 1));
+    }
+    runs.extend([
         // `$070F60`: 20 main-update frames.
         ("main".to_owned(), 20),
         // `$070FA8/$070FB4/$07100C`: FireBreath (`$C2`), 48 + 6 = 54 main-update frames.
@@ -164,7 +208,8 @@ fn expected_strength_runs() -> Vec<(String, usize)> {
         ("main".to_owned(), 89),
         // `$0710FA`: flag `$E2` set on the completion tick.
         ("flag E2=true, end".to_owned(), 1),
-    ]
+    ]);
+    runs
 }
 
 fn expected_courage_runs() -> Vec<(String, usize)> {
@@ -239,6 +284,13 @@ fn strength_tower_top_runs_retail_waits_steps_and_final_flag_boundary() {
     // 2 pan ticks + 425 main-update wait ticks + 16 step ticks + 1 completion tick.
     assert_eq!(trace.ticks, 444);
     assert_eq!(trace.flag_set_tick, Some((0xE2, 444)));
+    assert_eq!(
+        trace.guard_pixels,
+        (
+            Some(PixelPos { x: 480, y: 496 }),
+            Some(PixelPos { x: 512, y: 488 }),
+        )
+    );
 }
 
 #[test]
@@ -308,7 +360,7 @@ fn controls_reject_original_strength_defects_and_policy_regressions() {
 
     // Dropping the 15-frame wait before spawn 1 proves `ObjectAnimation` does not block.
     let mut no_first_15 = ops.to_vec();
-    no_first_15.remove(2);
+    no_first_15.remove(4);
     assert!(check_runs(leak(no_first_15), 0xE2, &want).is_err());
 
     // Replacing a `WaitMainUpdates` with map-only `Wait` fails the update-policy check.
@@ -316,19 +368,29 @@ fn controls_reject_original_strength_defects_and_policy_regressions() {
     map_only_wait[1] = SceneOp::Wait(60);
     assert!(check_runs(leak(map_only_wait), 0xE2, &want).is_err());
 
-    // Turning an 8-pass `StepFieldObject` into `WaitMainUpdates(8)` or `WaitFrames(8)` fails.
+    // Replacing an 8-pass NPC step with non-moving `StepFieldObject`, `WaitMainUpdates`,
+    // or `WaitFrames` fails because the guard does not move or uses the wrong policy.
+    let mut step_as_meta = ops.to_vec();
+    step_as_meta[18] = SceneOp::StepFieldObject {
+        slot: 5,
+        step_x: 0,
+        step_y: 0x10000,
+        frames: 8,
+    };
+    assert!(check_runs(leak(step_as_meta), 0xE2, &want).is_err());
+
     let mut step_as_main = ops.to_vec();
-    step_as_main[14] = SceneOp::WaitMainUpdates(8);
+    step_as_main[18] = SceneOp::WaitMainUpdates(8);
     assert!(check_runs(leak(step_as_main), 0xE2, &want).is_err());
 
     let mut step_as_vint = ops.to_vec();
-    step_as_vint[15] = SceneOp::WaitFrames(8);
+    step_as_vint[19] = SceneOp::WaitFrames(8);
     assert!(check_runs(leak(step_as_vint), 0xE2, &want).is_err());
 
     // Moving `$0710DE`'s 60-frame wait before the speed-8 pan fails.
     let mut misplaced_60 = ops.to_vec();
-    let wait_60 = misplaced_60.remove(25);
-    misplaced_60.insert(22, wait_60);
+    let wait_60 = misplaced_60.remove(29);
+    misplaced_60.insert(26, wait_60);
     assert!(check_runs(leak(misplaced_60), 0xE2, &want).is_err());
 }
 

@@ -142,25 +142,26 @@ pub(super) const ROWS: &[Row] = &[
     // dezo_endgame.rs
     // Repaired (#573): all fifteen `DoMainUpdatesLoop` calls are explicit
     // `WaitMainUpdates` ops and both `Event_StepObject` calls are eight-pass
-    // `StepFieldObject` ops (map updates without `Field_UpdateObjects`). The
-    // closing pan back to `Character_1` after `$0710DE` remains #565.
+    // `StepObjectAlongFacing` ops on guards 5 and 6 (map updates without
+    // `Field_UpdateObjects`). The closing pan back to `Character_1` after
+    // `$0710DE` remains #565.
     row("Event_StrengthTowerTop", Main(0x07_0E60), Wait(1)),
-    row("Event_StrengthTowerTop", Main(0x07_0E7C), Wait(2)),
-    row("Event_StrengthTowerTop", Main(0x07_0E9E), Wait(4)),
-    row("Event_StrengthTowerTop", Main(0x07_0EC0), Wait(6)),
-    row("Event_StrengthTowerTop", Main(0x07_0EE2), Wait(8)),
-    row("Event_StrengthTowerTop", Main(0x07_0F04), Wait(10)),
-    row("Event_StrengthTowerTop", Main(0x07_0F16), Wait(11)),
-    row("Event_StrengthTowerTop", Main(0x07_0F28), Wait(12)),
-    row("Event_StrengthTowerTop", Main(0x07_0F30), Wait(13)),
-    row("Event_StrengthTowerTop", Step(0x07_0F44), Within(14)),
-    row("Event_StrengthTowerTop", Step(0x07_0F58), Within(15)),
-    row("Event_StrengthTowerTop", Main(0x07_0F60), Wait(16)),
-    row("Event_StrengthTowerTop", Main(0x07_0FB4), Wait(18)),
-    row("Event_StrengthTowerTop", Main(0x07_100C), Wait(19)),
-    row("Event_StrengthTowerTop", Main(0x07_104C), Wait(21)),
-    row("Event_StrengthTowerTop", Main(0x07_10B2), Wait(24)),
-    row("Event_StrengthTowerTop", Main(0x07_10DE), Wait(25)),
+    row("Event_StrengthTowerTop", Main(0x07_0E7C), Wait(4)),
+    row("Event_StrengthTowerTop", Main(0x07_0E9E), Wait(6)),
+    row("Event_StrengthTowerTop", Main(0x07_0EC0), Wait(8)),
+    row("Event_StrengthTowerTop", Main(0x07_0EE2), Wait(10)),
+    row("Event_StrengthTowerTop", Main(0x07_0F04), Wait(12)),
+    row("Event_StrengthTowerTop", Main(0x07_0F16), Wait(14)),
+    row("Event_StrengthTowerTop", Main(0x07_0F28), Wait(16)),
+    row("Event_StrengthTowerTop", Main(0x07_0F30), Wait(17)),
+    row("Event_StrengthTowerTop", Step(0x07_0F44), Within(18)),
+    row("Event_StrengthTowerTop", Step(0x07_0F58), Within(19)),
+    row("Event_StrengthTowerTop", Main(0x07_0F60), Wait(20)),
+    row("Event_StrengthTowerTop", Main(0x07_0FB4), Wait(22)),
+    row("Event_StrengthTowerTop", Main(0x07_100C), Wait(23)),
+    row("Event_StrengthTowerTop", Main(0x07_104C), Wait(25)),
+    row("Event_StrengthTowerTop", Main(0x07_10B2), Wait(28)),
+    row("Event_StrengthTowerTop", Main(0x07_10DE), Wait(29)),
     // Repaired (#573): all sixteen assigned `DoMainUpdatesLoop` calls across
     // both `$2BC` rounds and the `$2B4`/climax beats are explicit
     // `WaitMainUpdates` ops. Facing frame `$07110A` remains #164; the final

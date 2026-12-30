@@ -88,17 +88,17 @@ fn the_checks_reject_an_omission_and_a_wrong_count() {
     // A `Step` row claimed `Within` a non-step op (e.g. `WaitMainUpdates`) fails.
     let mut non_step = ROWS.to_vec();
     for row in &mut non_step {
-        if row.scene == strength && row.claim == Within(14) {
-            row.claim = Within(16);
+        if row.scene == strength && row.claim == Within(18) {
+            row.claim = Within(20);
         }
     }
     assert_eq!(
         claim_problems(&non_step),
         [
             format!(
-                "{strength} op 16: Within names an op that waits no loop, Some(WaitMainUpdates(20))"
+                "{strength} op 20: Within names an op that waits no loop, Some(WaitMainUpdates(20))"
             ),
-            format!("{strength} op 16: Step claimed Within non-step op Some(WaitMainUpdates(20))"),
+            format!("{strength} op 20: Step claimed Within non-step op Some(WaitMainUpdates(20))"),
         ]
     );
 
@@ -113,7 +113,7 @@ fn the_checks_reject_an_omission_and_a_wrong_count() {
         if row.scene == strength && row.claim == Wait(1) {
             row.retail = Main(0x07_0E7C);
         }
-        if row.scene == strength && row.claim == Within(14) {
+        if row.scene == strength && row.claim == Within(18) {
             row.retail = Step(0x07_1502);
         }
         if row.scene == refaze && row.claim == Recorded(10) {

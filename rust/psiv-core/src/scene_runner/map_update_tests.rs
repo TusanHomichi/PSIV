@@ -47,8 +47,10 @@ fn update_policy_distinguishes_main_map_only_and_vint_only_waits() {
         SceneUpdatePolicy::MainUpdates,
         SceneUpdatePolicy::MapOnly,
         SceneUpdatePolicy::MapOnly,
-        SceneUpdatePolicy::MapOnly,
-        SceneUpdatePolicy::MapOnly,
+        // `StepFieldObject` keeps its existing `VIntOnly` policy so
+        // `Cutscene_Alshline` (`next_arc.rs`) is unaffected by #573.
+        SceneUpdatePolicy::VIntOnly,
+        SceneUpdatePolicy::VIntOnly,
         SceneUpdatePolicy::MapOnly,
         SceneUpdatePolicy::MapOnly,
         SceneUpdatePolicy::VIntOnly,

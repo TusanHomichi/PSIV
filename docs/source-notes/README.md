@@ -585,7 +585,7 @@ agility and dexterity, and enemy paralysis clearing each turn.
     the live `Event_EclipseTorchUsed` run verify all nine slots, mapping
     transitions, clearing passes, and VInt-only non-advancement; the single
     pre-DMA `Field_UpdateObjects` call at `$070430` remains under
-    [#470](https://github.com/TusanHomichi/PSIV/issues/470)/[#573](https://github.com/TusanHomichi/PSIV/issues/573).
+    [#470](https://github.com/TusanHomichi/PSIV/issues/470)/[#698](https://github.com/TusanHomichi/PSIV/issues/698).
     Matching native/retail captures remain
     [#698](https://github.com/TusanHomichi/PSIV/issues/698).
   - `$07041E..$07043B` and `$070466`, the 16-word copy of the chunk definition

@@ -367,9 +367,7 @@ fn within_ticks(op: &SceneOp) -> Option<u32> {
         SceneOp::Presentation(crate::PresentationOp::BarrierBeamUpdates { frames, .. }) => {
             Some(u32::from(*frames))
         }
-        SceneOp::StepFieldObject { frames, .. } | SceneOp::StepObjectAlongFacing { frames, .. } => {
-            Some(u32::from(*frames))
-        }
+        SceneOp::StepObjectAlongFacing { frames, .. } => Some(u32::from(*frames)),
         SceneOp::WaitFrames(frames) => Some(u32::from(*frames)),
         SceneOp::Presentation(crate::PresentationOp::CounterPaletteCycle { frames, .. }) => {
             Some(u32::from(*frames))
@@ -495,12 +493,7 @@ fn claim_problems(rows: &[Row]) -> Vec<String> {
                     ));
                 }
                 if matches!(row.retail, Step(_))
-                    && !matches!(
-                        op,
-                        Some(
-                            SceneOp::StepFieldObject { .. } | SceneOp::StepObjectAlongFacing { .. }
-                        )
-                    )
+                    && !matches!(op, Some(SceneOp::StepObjectAlongFacing { .. }))
                 {
                     problems.push(format!(
                         "{} op {index}: Step claimed Within non-step op {op:?}",

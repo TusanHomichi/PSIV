@@ -58,6 +58,10 @@ scene! {
         },
         // `$070E60`: `DoMainUpdatesLoop($3B)` (60 frames).
         SceneOp::WaitMainUpdates(60),
+        // `$070E66..$070E79`: raw facing writes (`move.w #4, $6(a4)`) on guards
+        // `$FFFFC440` (slot 5) and `$FFFFC480` (slot 6) — zero frames.
+        face(ActorRef::Npc(5), Direction::Up),
+        face(ActorRef::Npc(6), Direction::Up),
         // `$070E7C..$070F01`: each `$2AC` spawn (`$C580/$C5C0/$C600/$C640`,
         // slots 10..=13 off `Field_Obj_Secondary`) follows a 15-frame
         // `DoMainUpdatesLoop($E)` wait (`$070E7C/$070E9E/$070EC0/$070EE2`).
@@ -89,24 +93,27 @@ scene! {
             art_tile: 0,
             frames: 15,
         },
-        // `$070F04/$070F16/$070F28/$070F30`: `DoMainUpdatesLoop` 39, 4, 60, 30.
+        // `$070F04`: `DoMainUpdatesLoop($26)` (39 frames).
         SceneOp::WaitMainUpdates(39),
+        // `$070F0A..$070F35`: raw facing writes (`move.w #0, $6(a4)`, Down) on
+        // guards `$FFFFC440` (slot 5) and `$FFFFC480` (slot 6) with 4, 60, and
+        // 30-frame `DoMainUpdatesLoop` waits (`$070F16/$070F28/$070F30`).
+        face(ActorRef::Npc(5), Direction::Down),
         SceneOp::WaitMainUpdates(4),
+        face(ActorRef::Npc(6), Direction::Down),
         SceneOp::WaitMainUpdates(60),
         SceneOp::WaitMainUpdates(30),
         // `$070F36..$070F5D`: `Event_StepObject` (`$070F44/$070F58`) on guards
         // `$FFFFC440` (slot 5) and `$FFFFC480` (slot 6), `d0=0, d1=$10000, d2=7`
-        // (8 passes of map updates without `Field_UpdateObjects`).
-        SceneOp::StepFieldObject {
-            slot: 5,
-            step_x: 0,
-            step_y: 0x10000,
+        // (8 passes down at 1 px/pass, map updates without `Field_UpdateObjects`).
+        SceneOp::StepObjectAlongFacing {
+            actor: ActorRef::Npc(5),
+            backwards: false,
             frames: 8,
         },
-        SceneOp::StepFieldObject {
-            slot: 6,
-            step_x: 0,
-            step_y: 0x10000,
+        SceneOp::StepObjectAlongFacing {
+            actor: ActorRef::Npc(6),
+            backwards: false,
             frames: 8,
         },
         // `$070F60`: `DoMainUpdatesLoop($13)` (20 frames).

@@ -150,7 +150,7 @@ fn every_scene_matches_its_docs_op_count() {
         ("Event_LashiecAppearance", 12),
         ("Cutscene_LashiecDefeated", 40),
         ("Cutscene_GumbiousBishop", 18),
-        ("Event_StrengthTowerTop", 27),
+        ("Event_StrengthTowerTop", 31),
         ("Event_CourageTowerTop", 36),
         ("Event_DeVars", 4),
         ("Event_SaLews", 4),
