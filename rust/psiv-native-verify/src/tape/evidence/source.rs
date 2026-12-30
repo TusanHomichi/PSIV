@@ -129,8 +129,8 @@ fn ensure_git_worktree_root(root: &Path) -> Result<(), EvidenceError> {
 /// `git ls-files -z --cached --others --exclude-standard [-- patterns]`,
 /// dropping tracked files deleted from disk while keeping dangling symlinks.
 ///
-/// Mirrors `tools/repo_files.py::repo_files` and `psiv-check`'s `repo_files`,
-/// failing closed on non-worktree roots, non-UTF-8 paths, or unreadable entries.
+/// Mirrors `psiv-check`'s `repo_files`, failing closed on non-worktree
+/// roots, non-UTF-8 paths, or unreadable entries.
 pub fn repo_files(root: &Path, patterns: &[&str]) -> Result<Vec<String>, EvidenceError> {
     ensure_git_worktree_root(root)?;
     repo_files_checked(root, patterns)

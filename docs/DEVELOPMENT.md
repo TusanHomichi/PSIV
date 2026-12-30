@@ -17,20 +17,20 @@ the shipped and verification runtime across Linux x86-64, Windows x86-64, and
 macOS universal. The Steam Deck build is the same Linux target
 ([Steam Deck build](development/toolchains.md#a-build-for-the-steam-deck)).
 Presentation certification captures use the headless Bevy live-planes host
-(`psiv-bevy-capture`) over software Vulkan. Python 3.10 or newer. Rust is the
+(`psiv-bevy-capture`) over software Vulkan. Rust is the
 toolchain [`rust-toolchain.toml`](../rust-toolchain.toml) pins, with edition
 2024; rustup reads that file and installs the toolchain on first use. Each file
 is the version's one owner, so a version bump is a one-line change there.
 Supported platforms are a [roadmap](ROADMAP.md) decision.
 
-The remaining Python scripts use only Python's standard library. The
-repository's own checks are the Rust binary `psiv-check`
-([Run checks](#run-checks)). The Linux input audit uses `strace`.
+The repository's own checks are the Rust binary `psiv-check`
+([Run checks](#run-checks)), and the gate and worktree tools live in `psiv-gate`.
+The Linux input audit uses `strace`.
 The float source guard is built into `psiv-check` (`psiv-check float`), using
 the Rust lexer and `pulldown-cmark` for CommonMark Rustdoc code blocks.
 Windowed Bevy checks on Linux use Xvfb and Mesa's Lavapipe Vulkan ICD.
 
-On x86-64 Linux, install the pinned Rust toolchain via rustup, Python 3,
+On x86-64 Linux, install the pinned Rust toolchain via rustup,
 `cargo-deny`, `shellcheck`, `strace`, `pkg-config`, Xvfb with
 Mesa llvmpipe/Lavapipe, and the Bevy Linux build/runtime libraries (see
 `.github/workflows/ci.yml` for the exact apt package list). For Steam Deck
@@ -287,7 +287,6 @@ The full gate commands, from the repository root:
 
 ```bash
 cargo run --locked --quiet --manifest-path rust/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-rust/target}/psiv-check" -p psiv-check -- all
-PYTHONPATH=. python3 tools/py_suite.py
 cargo fmt --manifest-path rust/Cargo.toml --all --check
 cargo test --manifest-path rust/Cargo.toml --workspace --no-fail-fast
 cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
@@ -307,12 +306,11 @@ in order, with the same receipt format (`tier: "fast"`, directory suffix
 cargo run --locked --quiet --manifest-path rust/Cargo.toml --target-dir "${CARGO_TARGET_DIR:-rust/target}/psiv-check" -p psiv-check -- all
 cargo fmt --manifest-path rust/Cargo.toml --all --check
 cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
-PYTHONPATH=. python3 tools/py_suite.py --fast
 cargo test --manifest-path rust/Cargo.toml --workspace --no-fail-fast
 ```
 
 For Rust helper provisioning (`psiv-gate helpers`), the Linux `strace` pack
-input audit (`rust/psiv-pack/tests/inputs.rs`), `py_suite.py` workers,
+input audit (`rust/psiv-pack/tests/inputs.rs`),
 `CARGO_BUILD_JOBS`/`RUST_TEST_THREADS` caps, `psiv_testkit::scratch_dir`, and
 test/dev build profiles, see
 [verification and gate coverage](development/verification.md).
@@ -342,16 +340,16 @@ ignore checks live in `rust/psiv-gate/tests/local_inputs/gitignore_inputs.rs`.
 
 ### Gate and coverage
 
-Hosted CI (`.github/workflows/ci.yml`) runs path-filtered native parallel Rust,
-Bevy, and gate-helper Python checks on every pull request (docs-only PRs run
+Hosted CI (`.github/workflows/ci.yml`) runs path-filtered native parallel Rust
+and Bevy checks on every pull request (docs-only PRs run
 only `psiv-check docs`) and full pushes to `main` from the tracked tree alone
-(`psiv-check`, `cargo fmt`, strict Clippy, `cargo deny`, non-pack Rust tests,
-`tests/test_gate_binary.py` and `tests/test_gate_pr_worktree.py`, and Bevy
+(`psiv-check`, `cargo fmt`, strict Clippy, `cargo deny`, non-pack Rust tests
+including the `psiv-gate` unit and `pr_gate` integration suites, and Bevy
 software Vulkan/Xvfb checks). On pull requests, once reviews are clean, the steward runs
-`tools/pr_gate.py` (`rust/target/debug/psiv-gate gate --wait`) on the machine with the
+`psiv-gate pr-gate` (`rust/target/debug/psiv-gate gate --wait`) on the machine with the
 local inputs and publishes the `gate` status.
 
-`psiv-gate gate` runs the six full-gate commands across three concurrent
+`psiv-gate gate` runs the five full-gate commands across three concurrent
 lanes (`GATE_LANES`) under the gate lock (`build/gate/.lock`) and exclusive
 [heavy-run lock](#heavy-run-lock) (`build/continuation-heavy.lock`), writing
 logs and `receipt.json` under `build/gate/<UTC stamp>-<short sha>/`. Report a
@@ -406,14 +404,14 @@ Measured peaks that size each class (one run each on the 8-core 13.5 GB host;
 | the same, `--test-threads=1`, #157, 2.5 GHz | 133 s | 305 MB | - | reads | `exclusive` |
 | the Python suite (`unittest discover -s tests`, 1,648 tests) | 229 s | 815 MB | 813 MB | reads | `python` |
 | the same, 1,822 tests, one process, #166, 2.5 GHz, load 1.6 | 270 s | 926 MB | - | reads | `python` |
-| `tools/py_suite.py`, 2 workers, #166, 2.7 GHz, load 2.2 | 151 s | 1,115 MB | - | reads | `exclusive` (the gate) |
+| the retired Python suite (`py_suite`, 2 workers), #166, 2.7 GHz, load 2.2 | 151 s | 1,115 MB | - | reads | `exclusive` (the gate) |
 | the same, 3 workers, #166, 2.8 GHz, load 4.9 | 117 s | 1,188 MB | - | reads | `exclusive` |
 | the same, 4 workers (the gate's), #166, 2.9 GHz, load 4.2 | 91 s | 1,256 MB | - | reads | `exclusive` |
 | the same, 5 workers, #166, 2.8 GHz, load 4.6 | 92 s | 1,347 MB | - | reads | `exclusive` |
 | the same, 6 workers, #166, 2.7 GHz, load 5.8 | 93 s | 1,450 MB | - | reads | `exclusive` |
 | the same, 8 workers, #166, 2.6 GHz, load 8.5 | 100 s | 1,639 MB | - | reads | `exclusive` |
 | the fast tier's Python step before the runner (`build/py-par/base-tools/gate.py --quick-unittest`, 1,593 tests), #166, 2.5 GHz | 154 s | 883 MB | - | reads | `exclusive` (the gate) |
-| `py_suite.py --fast`, 4 workers, #166, 2.9 GHz, load 2.9 | 56 s | 1,197 MB | - | reads | `exclusive` (the gate) |
+| the retired fast Python suite (`py_suite --fast`, 4 workers), #166, 2.9 GHz, load 2.9 | 56 s | 1,197 MB | - | reads | `exclusive` (the gate) |
 | a full pack build (`psiv-pack`, release), #216, 4.0 GHz, load 15 | 3.2 s | 320 MB | - | writes | `pack` |
 | one certify pair (`--only battle-0x88 --jobs 1`, Godot and Xvfb) | 8 s | 418 MB | 340 MB | reads | `capture` |
 | one headless `psiv-campaign run` chapter (`academy`) | 0.4 s | - | 28 MB | reads | none |
@@ -425,10 +423,9 @@ cargo invocation's memory (`build`, or `extension` when it historically compiled
 
 ### Flaky tests
 
-A pull request's full gate runs under burrow's flaky step (`FLAKY_EXPIRED` and
-`FLAKY_REPORT`): failed Python tests get one retry on a fresh pool, and a pass
-on retry quarantines the test on its `flaky: TEST` issue (expiring after two
-days). Rust tests are never retried. See
+A pull request's full gate can run under burrow's flaky step (`FLAKY_EXPIRED`
+and `FLAKY_REPORT`). Rust tests are never retried; the retired Python suite that
+used retry quarantine is no longer in the gate. See
 [flaky tests](development/verification.md#flaky-tests) for the full policy.
 
 ### File size
@@ -443,7 +440,7 @@ which owns the rule; this document names the same globs.
 its first 8 KiB) and fails on a non-exempt file over the limit. The change is
 what a commit made with `git add -A` would contain - a new unstaged file
 included - as `rust/psiv-check/src/repo_files.rs` lists it for every check of
-`psiv-check` (`tools/repo_files.py` gives the same answer to the Python tools).
+`psiv-check`.
 The gate's first step (`psiv-check all`) and
 hosted CI's `size` check run the rule, so the limit is a gate check rather than
 a reviewer's memory.
@@ -455,7 +452,7 @@ file the rule should pass.
 
 ### Memory-verdict prerequisite
 
-A Python or capture reservation cannot compile the verifier. Build it first
+A capture reservation cannot compile the verifier. Build it first
 when running the launcher checks or replaying a tape under an inherited
 reservation.
 

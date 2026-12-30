@@ -10,7 +10,6 @@ behind the classes.
 
 For `lock run`, that process holds the reservation and supervises the child
 until it exits. Nested commands verify the inherited reservation.
-Python callers do not receive lock descriptors.
 
 The Rust grant protocol uses a private Unix `SOCK_SEQPACKET` pair.
 `SCM_RIGHTS` transfers the locked descriptors alongside the grant
@@ -38,7 +37,7 @@ The units, under a budget:
 | `build` | 7 units | a cargo build, test or clippy invocation that does not take `extension`: `psiv-check candidate`'s release build and `psiv-gate lock run --class build -- cargo ...` |
 | `extension` | 12 units | a dev cargo invocation building capture/host binaries (certify, ending, flash-attack, route, tape auto-builds) and `psiv-gate lock run --class extension -- cargo ...` |
 | `capture` | 1 unit and one of `PSIV_CAPTURE_SLOTS` slots (default 3) per run | capture-worker slot class: `psiv-native-verify certify` (one slot per `--jobs` worker), `psiv-native-verify tape`, `psiv-native-verify route`, `psiv-native-verify ending staff`, `psiv-native-verify ending credits`, `psiv-native-verify flash-attack`, and `psiv-gate lock run --class capture -- <command>` |
-| `python` | 3 units | the Python suite or part of it: `psiv-gate lock run --class python -- python3 -m unittest ...` |
+| `python` | 3 units | legacy compatibility class (the repository's Python test suite is retired) |
 | `pack` | 1 unit | a pack build with a built `psiv-pack`: `psiv-gate lock run --class pack -- rust/target/release/psiv-pack ...` (`cargo run`, which may compile it, is `build`) |
 
 The caller declares the class, and the lock trusts it. Under the host's budget,

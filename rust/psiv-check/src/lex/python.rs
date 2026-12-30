@@ -17,7 +17,7 @@
 use super::{Class, Span, opens_line, split_lines};
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Kind {
+enum Kind {
     Name(String),
     Op(String),
     /// A string literal; `plain` when it has no `b`, `f` or `t` prefix.
@@ -30,9 +30,9 @@ pub(crate) enum Kind {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Token {
-    pub(crate) kind: Kind,
-    pub(crate) line: usize,
+struct Token {
+    kind: Kind,
+    line: usize,
     end_line: usize,
 }
 
@@ -400,12 +400,12 @@ impl Lexer {
     }
 }
 
-pub(crate) fn is_op(token: &Token, op: &str) -> bool {
+fn is_op(token: &Token, op: &str) -> bool {
     matches!(&token.kind, Kind::Op(found) if found == op)
 }
 
 /// The statements of a run of tokens, split at `;` outside brackets.
-pub(crate) fn statements(tokens: &[Token]) -> Vec<&[Token]> {
+fn statements(tokens: &[Token]) -> Vec<&[Token]> {
     let mut out = Vec::new();
     let (mut depth, mut start) = (0usize, 0);
     for (index, token) in tokens.iter().enumerate() {
@@ -590,7 +590,8 @@ fn docstrings(lines: &[Logical]) -> Vec<(usize, usize, usize)> {
 /// Code tokens grouped by logical line, so a call can span physical
 /// lines and comments. Each formatted replacement expression and format-spec
 /// literal is a separate token stream. String spellings exclude the surrounding quotes.
-pub(crate) fn token_lines(text: &str) -> Result<impl Iterator<Item = Vec<Token>>, String> {
+#[cfg(test)]
+fn token_lines(text: &str) -> Result<impl Iterator<Item = Vec<Token>>, String> {
     let mut lexer = lexer(text);
     let lines = lexer
         .logical_lines()
@@ -699,7 +700,7 @@ mod tests {
 
     #[test]
     fn strings_come_out_whole_and_fields_inside_them_once() {
-        let text = "x = f\"docs/{name['k']}.md\"  # see tools/py_suite.py\ny = '''one\ntwo'''\n";
+        let text = "x = f\"docs/{name['k']}.md\"  # see rust/psiv-gate/commands.json\ny = '''one\ntwo'''\n";
         let found: Vec<(usize, Class, &str)> = spans(text)
             .unwrap_or_else(|error| panic!("{error}"))
             .into_iter()
@@ -709,7 +710,7 @@ mod tests {
             found,
             [
                 (1, Class::Str, "docs/{name['k']}.md"),
-                (1, Class::Comment, " see tools/py_suite.py"),
+                (1, Class::Comment, " see rust/psiv-gate/commands.json"),
                 (2, Class::Str, "one"),
                 (3, Class::Str, "two"),
             ]

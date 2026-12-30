@@ -86,7 +86,7 @@ mod tests {
 
     #[test]
     fn string_values_with_their_lines() {
-        let source = "{\n  \"note\": \"see docs/DEVELOPMENT.md \\\"Current environment\\\"\",\n  \"n\": [1, \"tools/py_suite.py\"]\n}\n";
+        let source = "{\n  \"note\": \"see docs/DEVELOPMENT.md \\\"Current environment\\\"\",\n  \"n\": [1, \"rust/psiv-gate/commands.json\"]\n}\n";
         let found: Vec<(usize, &str)> = spans(source)
             .unwrap_or_else(|error| panic!("{error}"))
             .into_iter()
@@ -96,7 +96,7 @@ mod tests {
             found,
             [
                 (2, "see docs/DEVELOPMENT.md \\\"Current environment\\\""),
-                (3, "tools/py_suite.py")
+                (3, "rust/psiv-gate/commands.json")
             ]
         );
         assert!(spans("{\"open\": ").is_err());

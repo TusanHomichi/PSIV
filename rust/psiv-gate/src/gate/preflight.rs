@@ -32,9 +32,8 @@ pub(super) const RECEIPT_ENV: &str = "PSIV_GATE_RECEIPT";
 /// Executable override exported to lane commands so nested helpers reuse this binary.
 pub(super) const GATE_BINARY_ENV: &str = "PSIV_GATE_BINARY";
 
-/// Toolchain commands probed in order (catches missing interpreters and rustup shims without components).
-pub(super) const GATE_TOOLCHAIN_PROBES: [(&str, &[&str]); 4] = [
-    ("python3", &["python3", "--version"]),
+/// Toolchain commands probed in order (catches missing binaries and rustup shims without components).
+pub(super) const GATE_TOOLCHAIN_PROBES: [(&str, &[&str]); 3] = [
     ("cargo", &["cargo", "--version"]),
     ("rustfmt", &["cargo", "fmt", "--version"]),
     ("clippy", &["cargo", "clippy", "--version"]),

@@ -6,6 +6,8 @@
 mod gate;
 #[cfg(target_os = "linux")]
 mod lock_cli;
+#[cfg(target_os = "linux")]
+mod pr_gate;
 
 use std::env;
 use std::ffi::OsString;
@@ -17,7 +19,7 @@ fn usage(program: &str) -> String {
         "usage: {program} <command> [options]\n\
          commands: tree-rss, worktree{}",
         if cfg!(target_os = "linux") {
-            ", gate, helpers, lock, local-inputs"
+            ", gate, helpers, lock, local-inputs, pr-gate"
         } else {
             ""
         }
@@ -49,6 +51,8 @@ fn main() -> ExitCode {
         }
         #[cfg(target_os = "linux")]
         "gate" => gate::run_cli(&args[2..]),
+        #[cfg(target_os = "linux")]
+        "pr-gate" => pr_gate::run_cli(&args[2..]),
         #[cfg(target_os = "linux")]
         "local-inputs" => supervised("local inputs", &args[2..], psiv_gate::local_inputs::run_cli),
         #[cfg(target_os = "linux")]

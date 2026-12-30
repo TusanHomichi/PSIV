@@ -118,20 +118,13 @@ jobs:
         run: |
           mapfile -t skip_args < <(awk '!/^[[:space:]]*(#|$)/ { print "--skip"; print $1 }' rust/psiv-check/pack-tests.txt)
           cargo test --manifest-path rust/Cargo.toml --workspace --locked --no-fail-fast -- --exact "${skip_args[@]}"
-      - name: Run psiv-check and asset-free Python tests
+      - name: Run psiv-check
         run: |
-          cargo build --manifest-path rust/Cargo.toml --locked \
-            -p psiv-native-verify -p psiv-check -p psiv-gate -p psiv-oracle
+          cargo build --manifest-path rust/Cargo.toml --locked -p psiv-check
           BIN_DIR="$PWD/rust/target/debug"
-          export PSIV_GATE_BINARY="$BIN_DIR/psiv-gate"
-          export PSIV_NATIVE_VERIFY_BINARY="$BIN_DIR/psiv-native-verify"
-          export PSIV_ORACLE_BINARY="$BIN_DIR/psiv-oracle"
           "$BIN_DIR/psiv-check" docs
           "$BIN_DIR/psiv-check" size
           "$BIN_DIR/psiv-check" float
-          export HOME=$(mktemp -d)
-          shopt -s nullglob
-          python3 -m unittest tests/test_gate_binary.py tests/test_gate_pr_worktree.py
 
   bevy:
     needs: changes

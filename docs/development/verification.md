@@ -9,21 +9,19 @@ and native comparison rules referenced from
 
 ## Rust helper provisioning
 
-Before either gate tier starts Python workers, the suite resolves
-`psiv-gate` and asks its [helpers command](../../rust/psiv-gate/src/helpers.rs)
-for `psiv-native-verify`, `psiv-scene-loads` and `psiv-oracle` together.
-Every worker receives the same three paths. An explicit executable in
+`psiv-gate`'s [helpers command](../../rust/psiv-gate/src/helpers.rs) provisions
+`psiv-native-verify`, `psiv-scene-loads` and `psiv-oracle` together when a
+caller requests prebuilt helper paths. An explicit executable in
 `PSIV_NATIVE_VERIFY_BINARY`, `PSIV_SCENE_LOADS_BINARY` or `PSIV_ORACLE_BINARY`
 supplies that product. An empty or unusable override is an error. When all
 requested helpers are supplied, `psiv-gate helpers` validates them directly
-without compiling. The suite still needs the gate itself for its other
-commands.
+without compiling.
 
 The verifier reports SHA-256 digests of the production files in
 [its manifest](../../rust/psiv-native-verify/build-inputs.txt), including linked
 workspace modules and embedded inputs. The gate audits that list against the
 Cargo dependency and Rust module graphs. A matching local verifier can be
-used inside a Python or capture reservation. Read-only validation uses
+used inside a capture reservation. Read-only validation uses
 `helpers --check` and requires an explicit `PSIV_GATE_BINARY` or the current
 gate prepared in the same process. It never bootstraps Cargo or takes a
 build reservation.
@@ -45,9 +43,10 @@ verifier must pass the same identity check before the gate returns its path.
 Full local Rust and oracle checks read the ROM from a fixed place: put the
 supported image at the repository root as `Phantasy Star IV (USA).md` (a copy
 or a symbolic link; Git ignores it), and prepare the disassembly and the full
-pack. The remaining Python suite under `tests/` covers `tools/pr_gate.py`,
-`tools/gate_binary.py`, `tools/py_suite.py`, `tools/repo_files.py`, scratch Git
-helpers, and warning-free compilation of tracked Python files.
+pack. All repository tooling and test suites live in Rust (`psiv-gate`,
+`psiv-check`, `psiv-native-verify`, `psiv-oracle`, `psiv-pack`, and the core
+workspace crates); tracked Python scripts and tests are retired and rejected by
+`psiv-check docs`.
 The ignored indexed PNGs under `oracle/fixtures/battle_animation_art/` (184,
 rendered from the captures `oracle/fixtures/battle_animation_remainder.json`
 names) are oracle evidence only: no pack input reads them, and the one test that
@@ -117,18 +116,6 @@ files named explicitly with `--rom` or `--disasm`. The gate builds it in a
 target directory of its own, so it never waits on the workspace build. The
 battle replay tests read their records from the same pack and skip without it.
 
-`tools/py_suite.py` runs the Python suite: the modules
-`python3 -m unittest discover -s tests` finds, one module per task, on
-min(cores, 4) fresh worker processes (`PYTHON_MEASURED_WORKERS`), slowest first,
-and it prints unittest's own report summed over every module: each failure's
-block, `Ran N tests`, and `OK` or `FAILED (...)`. A failure, a module that
-cannot be imported, and a worker that dies each fail the step; a dead worker's
-unfinished modules are named. A worker reuses one-time research fixtures within
-its process. The worker cap is the measured configuration in
-[the table](../DEVELOPMENT.md#heavy-run-lock); the full suite runs all remaining
-research and repository-tool modules. A test that fails only beside another
-module is a defect to fix, as in the Rust suites.
-
 The gate runs every command with `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS` set
 to the cores available, capped at 8 (`GATE_MEASURED_PARALLELISM` in
 `rust/psiv-gate/src/gate/preflight.rs`), and its receipt records both. Eight is the configuration
@@ -159,31 +146,20 @@ After touching `psiv-core`, the two cargo steps took 76 s together against 182 s
 at one job and one thread. Tests requiring local assets may fail or explicitly
 skip when their fixtures are absent; report that distinction with the result.
 
-`py_suite.py --fast` is the full gate's Python suite minus the modules in
-`SLOW_PYTHON_MODULES` (`tools/py_suite.py`), which lists each one with its
-measured seconds. A new test module joins the fast tier unless it is added
-there. The fast tier is a commit check, not a gate result: integration still
-needs the full gate. It took 160 s on a warm target and 189 s after touching
-`psiv-core`, against 254 s and 291 s at one job and one thread (2026-10-18,
-receipts `20261018T090024Z` and `20261018T085042Z`). Its Python step then took
-154 s in one process and takes 56 s on 4 workers, with the same tests (the
-gate's own step on 2026-10-20 ran 1,593 in 80.954 s at 2,420 MHz and load 7.67;
-the merged head after #175/#176 ran 1,645 in 72.1 s at 2,649 MHz; 56 s is the
-isolated warm measurement).
+The fast tier (`psiv-gate gate --fast`) is a commit check, not a gate result:
+integration still needs the full gate.
 
 ## Hosted CI, steward gate, and candidate verification
 
-Hosted CI (`.github/workflows/ci.yml`) runs native Rust, Bevy, and Python checks
+Hosted CI (`.github/workflows/ci.yml`) runs native Rust and Bevy checks
 on every pull request and push to `main` (path-filtered on pull requests, so
 docs-only changes only run `psiv-check docs`): the part of the gate that needs
 no local input, from the tracked tree alone. That is `psiv-check docs`
 (citations, the table comparison and the event census's coverage skipped),
 `psiv-check size`, `psiv-check float`, `cargo fmt --check`, strict Clippy, the
 Rust workspace tests except those that load `runtime-pack` (listed by name in
-`rust/psiv-check/pack-tests.txt`), the remaining gate helper/worktree tests
-(`tests/test_gate_binary.py` and
-`tests/test_gate_pr_worktree.py`; native gate and lock tests run inside
-`cargo test -p psiv-gate`), the
+`rust/psiv-check/pack-tests.txt`), the native gate, lock, worktree, and
+`pr-gate` suites (inside `cargo test -p psiv-gate`), the
 native platform tests, the battle fixture extractor's Rust tests
 (`rust/psiv-oracle/tests/battle_fixture*.rs` and `fixture_*.rs`) plus the
 remaining `rust/psiv-oracle/tests/sweep_event_bosses.rs`, the
@@ -194,9 +170,8 @@ checks plus lavapipe/Xvfb GPU and window tests, and
 (certification pair table tests now run inside `cargo test -p psiv-native-verify`
 under `rust/psiv-native-verify/tests/certification/`).
 The Rust build fetches no third-party C: the YM2612 uses the pinned
-[`opn2`](https://github.com/TusanHomichi/opn2) crate. The remaining local-only
-`pr_gate.py` / `py_suite.py` / `repo_files.py` Python tests run in the local
-gate; no ROM or derived asset reaches hosted CI runners. When the pack builder changes, hosted CI also runs its portability tests (the atomic swap and the text-file
+[`opn2`](https://github.com/TusanHomichi/opn2) crate. No ROM or derived asset
+reaches hosted CI runners. When the pack builder changes, hosted CI also runs its portability tests (the atomic swap and the text-file
 census) on Windows and macOS (`.github/workflows/platforms.yml`), since players
 build the pack there. Changes to the Bevy preview or its local dependencies
 run the preview workspace's ROM-free tests on those two systems
@@ -212,7 +187,7 @@ each pull request to the house rules a machine can read, its title and body
 included (`.github/workflows/house.yml`).
 
 On a pull request, the `gate` commit status adds the rest: once the review bots
-are clean on a head, the steward runs main's `tools/pr_gate.py` on the machine
+are clean on a head, the steward runs main's `psiv-gate pr-gate` on the machine
 that holds the local inputs, which runs the full gate,
 `cargo run --locked --quiet --manifest-path rust/Cargo.toml -p psiv-gate -- gate --wait`, on that commit, and judges the receipt it wrote.
 A head that doesn't have main yet is first merged with main there, in a merge
@@ -251,12 +226,6 @@ On Linux, `cargo run --locked --quiet --manifest-path rust/Cargo.toml -p psiv-ga
 runs the gate from the plan compiled from `rust/psiv-gate/commands.json`. To inspect
 the command list, use `--list` or `--fast --list`.
 
-For Python helpers that invoke `psiv-gate`, `tools/gate_binary.py` uses an explicit
-`PSIV_GATE_BINARY` override when set (as in CI). Otherwise it asks Cargo to check or
-build just `psiv-gate` with `--locked -j1` in the worktree's `rust/target/psiv-gate`,
-independent of the caller's target directory. An unavailable Cargo or a failed build
-with a missing compiler exits 126. A stopped bootstrap reaps detached compiler processes.
-
 `rust/psiv-gate/src/gate.rs` validates the plan, probes the toolchain
 (exit 126 if missing), then takes the [locks](heavy-lock.md) in order,
 gate first and exclusive heavy second. Refusal exits 2. A nested run
@@ -279,27 +248,29 @@ before releasing the locks. A stopped run exits 128 plus the first signal
 without a receipt. The runner stages the receipt privately and publishes it
 after the final progress write and cleanup both finish.
 
-`tests/test_gate_binary.py` exercises the Python bootstrap and cold start.
 The Rust suites
 `rust/psiv-gate/tests/lock_cli/` and `rust/psiv-gate/tests/lock_grants/`
 exercise the queue, reservations and descriptor transfer across processes.
 `rust/psiv-gate/tests/gate_cli/` covers preflight, admission, signals and
-Git identity. The Rust unit tests cover lane validation, sampling and counts.
+Git identity. `rust/psiv-gate/tests/pr_gate/` covers kept-worktree `pr-gate`
+verdicts, ODB pinned-main bootstrap, user systemd scopes, lock contention,
+signal/orphan teardown, and leak-free Markdown summaries. The Rust unit tests
+cover lane validation, sampling, counts, and `pr-gate` helpers.
 `rust/psiv-gate/tests/gate.rs` runs the gate against stand-in commands for
 concurrent execution, receipt and log contents, failures and descendant
 lifetimes.
 
-The full gate (`psiv-gate gate`) runs its six commands in three lanes
+The full gate (`psiv-gate gate`) runs its five commands in three lanes
 side by side (`GATE_LANES`), each running its commands one at a time in order:
-cargo test and clippy in one, the Python checks and the repository checks in
-another, and cargo fmt followed by certify in the third. Certify builds the
+cargo test and clippy in one, the repository checks in another, and cargo fmt
+followed by certify in the third. Certify builds the
 Bevy `psiv-bevy-capture` host in its own target directory under the extension lock class; the
 test lane never waits back, so the lanes cannot deadlock and the run takes its
-longest lane rather than the sum of all six. The fast tier is one lane.
+longest lane rather than the sum of all five. The fast tier is one lane.
 
 It writes one log per command plus `receipt.json` under
 `build/gate/<UTC stamp>-<short sha>/` (or the directory `PSIV_GATE_RECEIPT`
-names, which is how `tools/pr_gate.py` reads its own run's receipt and no
+names, which is how `psiv-gate pr-gate` reads its own run's receipt and no
 other): the candidate SHA, whether the tree was dirty and its
 `git status --porcelain` paths, which inputs were missing (`missing_inputs`, of
 the ROM, the disassembly, and the pack: `GATE_INPUTS` in `rust/psiv-gate/src/gate.rs`), the
@@ -321,7 +292,7 @@ cargo run --manifest-path rust/Cargo.toml -p psiv-release -- prune-receipts --dr
 A shell without the toolchain the commands need
 ([current environment](../DEVELOPMENT.md#current-environment)) gets exit 126,
 nothing run, naming what is missing: the machine failing, not the commit, which
-`tools/pr_gate.py` passes through for its runner to try again. The gate refuses
+`psiv-gate pr-gate` passes through for its runner to try again. The gate refuses
 to start (exit 2, nothing run) while another gate holds the gate lock; `--wait`
 waits for the running gate instead of refusing, naming its holder once, and
 `--list` prints the commands without running them. The gate takes the gate lock
@@ -548,27 +519,17 @@ merge commits, each verified on the same process.
 
 ## Flaky tests
 
-A pull request's full gate runs under
+A pull request's full gate can run under
 [burrow's flaky step](https://github.com/FieldmouseWorks/burrow/blob/main/docs/flaky-tests.md):
 the steward's agent runs
 `flaky run TusanHomichi/PSIV -- rust/target/debug/psiv-gate gate --wait`. That reads the
 quarantine (the open issues titled `flaky: TEST`, labelled `flaky`), writes the
 tests whose quarantine has run out to the file `FLAKY_EXPIRED` names, and files
-what the gate appended to `FLAKY_REPORT`. Under it the Python suite
-(`tools/py_suite.py`) settles each failed test:
+anything appended to `FLAKY_REPORT`.
 
-- It runs once more, on a fresh pool. If it passes, it's flaky: its failure
-  fails nothing, and it's noted on its issue, or opens one, which quarantines
-  it. An automated job looks for the cause, and the fix's pull request says
-  `Closes #N`, which lifts the quarantine when it merges.
-- A test that fails both times fails the step, quarantined or not.
-- Two days after its issue opened, a quarantine runs out: until the issue
-  closes, the test gets no second try, and its failure fails the step.
-
-The report names each test and nothing else: a test's output can quote the
-cartridge. The Rust tests aren't covered: a `cargo test` failure fails the step,
-as before. Without the step's two variables (a lane's own runs, `--fast`), every
-failure fails.
+The Rust tests are never retried: a `cargo test` failure fails the step. The
+retired Python suite that previously used retry quarantine is no longer part of
+the gate.
 
 ## Native and original-game comparisons
 

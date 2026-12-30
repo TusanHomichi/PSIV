@@ -14,7 +14,7 @@ fn counts(name: &str, data: &[u8]) -> Counts {
 fn plans_preserve_document_order_and_the_one_way_cargo_wait() {
     let inventory: Inventory = serde_json::from_str(include_str!("../../commands.json")).unwrap();
     let full = inventory.plan(&Tier::Full).unwrap();
-    assert_eq!(full.lanes, [vec![3, 4], vec![0, 1], vec![2, 5]]);
+    assert_eq!(full.lanes, [vec![2, 3], vec![0], vec![1, 4]]);
     let lane_commands = |i: usize| {
         full.lanes[i]
             .iter()
@@ -23,7 +23,7 @@ fn plans_preserve_document_order_and_the_one_way_cargo_wait() {
     };
     assert!(lane_commands(0)[0].starts_with("cargo test "));
     assert!(lane_commands(0)[1].starts_with("cargo clippy "));
-    assert!(lane_commands(1)[1].contains("tools/py_suite.py"));
+    assert!(lane_commands(1)[0].contains("-p psiv-check -- all"));
     assert!(lane_commands(2)[0].starts_with("cargo fmt "));
     assert!(lane_commands(2)[1].contains("-p psiv-native-verify -- certify --jobs 4"));
     let targets: Vec<_> = full
@@ -39,22 +39,22 @@ fn plans_preserve_document_order_and_the_one_way_cargo_wait() {
             .contains(r#" --target-dir "${CARGO_TARGET_DIR:-rust/target}/psiv-check" "#)
     );
     let fast = inventory.plan(&Tier::Fast).unwrap();
-    assert_eq!(fast.lanes, [vec![0, 1, 2, 3, 4]]);
+    assert_eq!(fast.lanes, [vec![0, 1, 2, 3]]);
 }
 
 #[test]
 fn lanes_cannot_reorder_drop_repeat_or_introduce_a_command() {
     let names = ["a", "b", "c", "d"].map(String::from);
     for invalid in [
-        [["b", "a"], ["c", "d"]],
-        [["a", "b"], ["c", "e"]],
-        [["a", "b"], ["b", "d"]],
+        [&["b", "a"][..], &["c", "d"][..]],
+        [&["a", "b"][..], &["c", "e"][..]],
+        [&["a", "b"][..], &["b", "d"][..]],
     ] {
         assert!(lanes_for(&names, &invalid).is_err());
     }
-    assert!(lanes_for(&names, &[["a", "b"]]).is_err());
+    assert!(lanes_for(&names, &[&["a", "b"]]).is_err());
     assert_eq!(
-        lanes_for(&names, &[["a", "c"], ["b", "d"]]).unwrap(),
+        lanes_for(&names, &[&["a", "c"], &["b", "d"]]).unwrap(),
         [vec![0, 2], vec![1, 3]]
     );
     let mut inventory: Inventory =
@@ -63,38 +63,6 @@ fn lanes_cannot_reorder_drop_repeat_or_introduce_a_command() {
         .commands
         .insert("fmt".into(), inventory.commands["test"].clone());
     assert!(inventory.plan(&Tier::Full).is_err());
-}
-
-#[test]
-fn closing_python_report_in_both_tiers_and_only_the_python_step() {
-    let pass = b".s.\nRan 3 tests in 0.000s\n\nOK (skipped=1)\n";
-    let fail = b"EF.\nRan 3 tests in 0.001s\n\nFAILED (failures=1, errors=1)\n";
-    for key in ["suite", "quick"] {
-        assert_eq!(
-            json!(counts(key, pass)),
-            json!({"tests_run":3,"skipped":1,"failures":0,"errors":0,"status":"OK"})
-        );
-        assert_eq!(
-            json!(counts(key, &[pass.as_slice(), fail].concat())),
-            json!({"tests_run":3,"skipped":0,"failures":1,"errors":1,"status":"FAILED"})
-        );
-        assert_eq!(
-            json!(counts(
-                key,
-                b"Ran 1 test in 1s\r\nOK (expected failures=2)\r\n"
-            ))["failures"],
-            0
-        );
-        assert_eq!(
-            json!(counts(key, b"crashed")),
-            json!({"tests_run":null,"skipped":null,"failures":null,"errors":null,"status":null})
-        );
-        assert_eq!(
-            counts(key, b"Ran 3 tests in 1s").to_string(),
-            "Ran 3 tests, no OK/FAILED line"
-        );
-    }
-    assert_eq!(json!(counts("fmt", pass)), json!({}));
 }
 
 #[test]
@@ -328,16 +296,6 @@ fn toolchain_missing_body() {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     };
     let env = preflight::gate_environment([("PATH", bin.as_os_str())], 4);
-    // Exercise the argv and stdout protocol without a host Python in rust-test.
-    // LauncherToolchainCase checks the probe with the real interpreter.
-    let put_python = || {
-        put(
-            "python3",
-            br#"#!/bin/sh
-[ "$1" = --version ] || exit 1
-"#,
-        );
-    };
     let put_cargo = |failing: &[&str]| {
         let cases: String = failing
             .iter()
@@ -349,42 +307,34 @@ fn toolchain_missing_body() {
         );
     };
 
-    // Absent python3 and absent cargo.
+    // Absent cargo reports all three Rust probes missing.
     assert_eq!(
         preflight::toolchain_missing_with(&env, &dir, &preflight::GATE_TOOLCHAIN_PROBES).unwrap(),
-        vec!["python3", "cargo", "rustfmt", "clippy"]
+        vec!["cargo", "rustfmt", "clippy"]
     );
 
-    // Unstartable python3 variants (bad shebang, garbage ELF, no shebang, non-exec).
-    put_cargo(&[]);
+    // Unstartable cargo variants (bad shebang, garbage ELF, no shebang, non-exec).
     for broken in [
         b"#!/no/such/interpreter\n".as_slice(),
         b"\x7fELF\x02\x01\x01garbage".as_slice(),
-        b"print('no shebang')\n".as_slice(),
+        b"echo 'no shebang'\n".as_slice(),
     ] {
-        put("python3", broken);
+        put("cargo", broken);
         assert_eq!(
             preflight::toolchain_missing_with(&env, &dir, &preflight::GATE_TOOLCHAIN_PROBES)
                 .unwrap(),
-            vec!["python3"]
+            vec!["cargo", "rustfmt", "clippy"]
         );
     }
-    put_python();
-    fs::set_permissions(bin.join("python3"), fs::Permissions::from_mode(0o644)).unwrap();
+    put_cargo(&[]);
+    fs::set_permissions(bin.join("cargo"), fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(
         preflight::toolchain_missing_with(&env, &dir, &preflight::GATE_TOOLCHAIN_PROBES).unwrap(),
-        vec!["python3"]
-    );
-
-    // Failing/crashing python3 --version reports python3 missing.
-    put("python3", b"#!/bin/sh\nexit 2\n");
-    assert_eq!(
-        preflight::toolchain_missing_with(&env, &dir, &preflight::GATE_TOOLCHAIN_PROBES).unwrap(),
-        vec!["python3"]
+        vec!["cargo", "rustfmt", "clippy"]
     );
 
     // Full toolchain present -> nothing missing.
-    put_python();
+    put_cargo(&[]);
     assert!(
         preflight::toolchain_missing_with(&env, &dir, &preflight::GATE_TOOLCHAIN_PROBES)
             .unwrap()
