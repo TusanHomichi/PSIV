@@ -217,6 +217,7 @@ fn check_presentation(op_index: usize, op: &PresentationOp) -> Result<(), SceneV
         | PresentationOp::PaletteCycleFromTable { .. }
         | PresentationOp::CounterPaletteCycle { .. }
         | PresentationOp::PaletteGrowIn { .. }
+        | PresentationOp::ProfoundDarknessFlashLoop { .. }
         | PresentationOp::NpcPixelPosition { .. }
         | PresentationOp::RajaSickTemporaryObject { .. }
         | PresentationOp::EndingCreditsAssets { .. }

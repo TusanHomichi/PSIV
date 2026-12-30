@@ -577,3 +577,221 @@ fn active_field_scene_pairs_match_oracle() {
     assert!(saw_pre_157 && saw_pre_199 && saw_white_159 && saw_white_200);
     report.finish(ANGER_PAIRS.len() + RECOVERY_PAIRS.len() + ZIO_PAIRS.len() + TORCH_PAIRS.len());
 }
+
+/// `Cutscene_ProfoundDarkness` (`$8020`) on map `$108` (`TheEdge_Part9`, whose
+/// active sprite plane is FG): `loc_55D78` rewrites `Camera_Y_Pos_FG` with
+/// positive and negative wave displacements while `loc_78ECE` never rebuilds
+/// the VDP sprite table. Strict whole-frame composition and live presentation
+/// must keep all five party sprites stationary and never reject the split
+/// FG/BG camera (#575).
+#[test]
+fn profound_darkness_flash_loop_keeps_party_sprites_stationary_across_wave_samples() {
+    let Some(pack) = load_retail_pack(PRESENTATION_FILE, "profound-darkness-wave") else {
+        return;
+    };
+    let overlay = PackOverlay::base(&pack);
+    let data = GameData::load(&pack).unwrap();
+    let renderer = Renderer::load(&data, &overlay).unwrap();
+
+    let initial = psiv_runtime::Session::start(data.clone())
+        .field()
+        .expect("pack boots");
+    let mut game = psiv_core::GameState::from_snapshot(&initial.runtime().game().snapshot());
+    game.set_party([
+        Some(psiv_core::CharId(0)),
+        Some(psiv_core::CharId(3)),
+        Some(psiv_core::CharId(5)),
+        Some(psiv_core::CharId(8)),
+        Some(psiv_core::CharId(9)),
+    ]);
+    let save = psiv_core::RetailSave {
+        snapshot: game.snapshot(),
+        location: psiv_core::RetailLocation {
+            world_index: 0,
+            map_index_2: 0,
+            map_index: 0x0108,
+            char_x: 0x0100,
+            char_y: 0x0160,
+        },
+    };
+    let session = psiv_runtime::Session::start(data.clone())
+        .with_step_frames(StepFrames::default())
+        .from_save(save)
+        .expect("map 0x108 save loads");
+    assert_eq!(
+        session.runtime().camera().active_plane(),
+        psiv_core::CameraPlane::Foreground,
+        "map $108 selects FG as its active sprite plane"
+    );
+
+    let mut host = ComposeHost::new(session, &data, &overlay, false);
+    assert!(host.session.debug_start_event(0x8020));
+    let _ = host.state.start_debug_scene(&host.session, 0x8020);
+
+    // Record every `(x, y, rgb)` pixel inside `rect` that differs from the
+    // pre-loop black backdrop (opaque non-black party sprite pixels on CRAM
+    // line 2, which `loc_78ECE` never modifies, so they stay identical at the
+    // exact same screen coordinates across quiet and flashing passes alike).
+    let sprite_pixels = |frame: &psiv_frame::Frame,
+                         rect: Rect,
+                         backdrop: [u8; 3]|
+     -> Vec<(usize, usize, [u8; 3])> {
+        let mut pixels = Vec::new();
+        for y in rect.y..rect.y + rect.height {
+            for x in rect.x..rect.x + rect.width {
+                let pixel = frame.pixel(x as usize, y as usize).unwrap_or(backdrop);
+                if pixel != backdrop {
+                    pixels.push((x as usize, y as usize, pixel));
+                }
+            }
+        }
+        pixels
+    };
+
+    // Advance until right before `ProfoundDarknessFlashLoop` (after V-formation
+    // placement, DMA, and fade-in finish) and capture the stationary baseline.
+    let mut live_canvas = psiv_frame::field::FieldCanvas::new();
+    let mut baseline_sprites = None;
+    let mut baseline_pixels = None;
+    for _ in 0..300 {
+        let effects = host.step(Pad::NEUTRAL, &overlay);
+        if host.session.runtime().map_updates().vertical_scroll {
+            break;
+        }
+        let cram = host.session.runtime().cram();
+        if host.state.picture().visible() == Some(0x001D_E03A)
+            && cram.display
+            && cram.words[32..48].iter().any(|&w| w & 0x0EEE != 0)
+        {
+            let composed = host.compose_checked(
+                &renderer,
+                &overlay,
+                RenderOptions::default(),
+                "profound-darkness-pre-loop",
+            );
+            let field = host
+                .state
+                .animated_field(&host.session)
+                .expect("animated field available");
+            let viewport = psiv_frame::field::FieldViewport::for_session(&host.session);
+            live_canvas
+                .render_presentation(&field, host.state.visuals(), &overlay, viewport)
+                .expect("pre-loop live presentation renders");
+            let sprites: Vec<_> = live_canvas
+                .sprites()
+                .iter()
+                .map(|sprite| (sprite.object, sprite.rect))
+                .collect();
+            if sprites.len() == 5 {
+                assert_eq!(
+                    effects.camera_target,
+                    psiv_frame::presenter::CameraTarget::Field(0, 0)
+                );
+                let backdrop = psiv_data::color::cram_rgb(host.session.runtime().cram().words[0]);
+                let pixels: Vec<_> = sprites
+                    .iter()
+                    .map(|&(_, rect)| sprite_pixels(&composed, rect, backdrop))
+                    .collect();
+                baseline_sprites = Some(sprites);
+                baseline_pixels = Some(pixels);
+            }
+        }
+    }
+    let baseline = baseline_sprites.expect("captured 5-party baseline before loc_78ECE");
+    let baseline_pixels = baseline_pixels.expect("captured 5-party strict pixels");
+    assert!(
+        baseline_pixels.iter().all(|pixels| !pixels.is_empty()),
+        "all five party sprites draw visible pixels on the final pre-loop frame"
+    );
+    assert!(
+        host.session.runtime().map_updates().vertical_scroll,
+        "entered loc_78ECE vertical scroll loop"
+    );
+
+    // Step across enough passes to cover both positive and negative `loc_55D78`
+    // wave displacements (`fg_y > 0` and `fg_y < 0`), verifying strict
+    // whole-frame rendering, live presentation canvas, and camera target keep
+    // all five party sprites at their exact pre-loop screen coordinates.
+    let mut saw_positive = false;
+    let mut saw_negative = false;
+    for pass in 0..200 {
+        if pass > 0 {
+            let effects = host.step(Pad::NEUTRAL, &overlay);
+            assert_eq!(
+                effects.camera_target,
+                psiv_frame::presenter::CameraTarget::Field(0, 0),
+                "pass {pass}: presenter camera target must stay at (0, 0)"
+            );
+        }
+        let runtime = host.session.runtime();
+        let updates = runtime.map_updates();
+        assert!(
+            updates.vertical_scroll,
+            "pass {pass}: vertical scroll active"
+        );
+        let fg_y = runtime
+            .camera()
+            .position_on(psiv_core::CameraPlane::Foreground)
+            .1;
+        assert_eq!(
+            fg_y,
+            i32::from(updates.scroll_writes[0].word as i16),
+            "pass {pass}: FG camera Y exposes loc_55D78 write"
+        );
+        assert_eq!(
+            runtime.sprite_camera().position(),
+            (0, 0),
+            "pass {pass}: sprite camera stays frozen at (0, 0)"
+        );
+        if fg_y > 0 {
+            saw_positive = true;
+        } else if fg_y < 0 {
+            saw_negative = true;
+        }
+
+        // Strict whole-frame compose must succeed even when FG != BG, and every
+        // party sprite's non-black pixels must stay pinned at their exact
+        // baseline screen coordinates and CRAM line-2 colours.
+        let composed = host.compose_checked(
+            &renderer,
+            &overlay,
+            RenderOptions::default(),
+            "profound-darkness-loop-pass",
+        );
+        for (slot, expected_pixels) in baseline_pixels.iter().enumerate() {
+            for &(x, y, expected_rgb) in expected_pixels {
+                assert_eq!(
+                    composed.pixel(x, y),
+                    Some(expected_rgb),
+                    "pass {pass} (fg_y={fg_y}): strict composed sprite slot {slot} shifted at ({x}, {y})"
+                );
+            }
+        }
+
+        // Live presentation canvas must also place the exact same stationary sprites.
+        let field = host
+            .state
+            .animated_field(&host.session)
+            .expect("animated field available");
+        let viewport = psiv_frame::field::FieldViewport::for_session(&host.session);
+        assert_eq!(viewport.origin(), (0, 0), "pass {pass}: viewport origin");
+        live_canvas
+            .render_presentation(&field, host.state.visuals(), &overlay, viewport)
+            .unwrap_or_else(|err| panic!("pass {pass}: live presentation failed: {err}"));
+        let live_sprites: Vec<_> = live_canvas
+            .sprites()
+            .iter()
+            .map(|sprite| (sprite.object, sprite.rect))
+            .collect();
+        assert_eq!(
+            live_sprites, baseline,
+            "pass {pass} (fg_y={fg_y}): live party sprites moved"
+        );
+
+        if saw_positive && saw_negative {
+            break;
+        }
+    }
+    assert!(saw_positive, "observed positive loc_55D78 FG wave sample");
+    assert!(saw_negative, "observed negative loc_55D78 FG wave sample");
+}

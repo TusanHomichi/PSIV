@@ -3,15 +3,7 @@
 
 use super::Claim::{Merged, Missing, Wait, Within};
 use super::Retail::{Facing, Frames, Main, Map, Step};
-use super::{DEZO, OBJECTS, Row, SHIP, frame, own, row};
-
-/// A [`Row`] whose claim is approximate, with the issue that fixes it.
-const fn defect(issue: u32, row: Row) -> Row {
-    Row {
-        defect: Some(issue),
-        ..row
-    }
-}
+use super::{OBJECTS, Row, SHIP, frame, own, row};
 
 /// A row whose count is the retail one, with the issue that fixes its
 /// updates: a `Wait` for a frame or loop that runs no map updates, or a
@@ -224,9 +216,11 @@ pub(super) const ROWS: &[Row] = &[
     row("Event_AngerTowerAlys", Step(0x07_14D0), Within(2)),
     row("Event_AngerTowerAlys", Step(0x07_1502), Within(3)),
     row("Event_AngerTowerAlys", Step(0x07_1530), Within(4)),
-    // `loc_78ECE`'s 600 passes: the edge's palette updates and the random
-    // white flashes with `SFXID_Tandle`, no `RunMapUpdates`.
-    defect(DEZO, row("Cutscene_ProfoundDarkness", own(0x07_8ED4, false, false), Wait(12))),
+    // Repaired (#575): `loc_78ECE`'s 600-pass `VInt_Prepare`-only loop runs
+    // `MapUpdate_TheEdgePart2_PalLine2`, `loc_55D78`, US `$0222` flashes on
+    // word 0 + line 2, `SFXID_Tandle` on `d6 == 7`, and `UpdateRNGSeed2`
+    // reloads on `d6 == 0`, without `RunMapUpdates`.
+    row("Cutscene_ProfoundDarkness", own(0x07_8ED4, false, false), Within(12)),
     // dezo_campaign.rs
     // The `loc_70638` colour-cycle loops run no map updates; `bsr loc_705D6`
     // between the first two adds 71 passes of fade-in with no op.

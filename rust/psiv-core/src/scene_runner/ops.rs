@@ -782,7 +782,8 @@ impl SceneRunner {
                 | crate::PresentationOp::PaletteCycleFromTable { .. }
                 | crate::PresentationOp::RykrosPaletteCycle { .. }
                 | crate::PresentationOp::CounterPaletteCycle { .. }
-                | crate::PresentationOp::PaletteGrowIn { .. }),
+                | crate::PresentationOp::PaletteGrowIn { .. }
+                | crate::PresentationOp::ProfoundDarknessFlashLoop { .. }),
             ) => {
                 let frames = palette.palette_loop_frames().unwrap_or(0);
                 effects.push(SceneEffect::Presentation {

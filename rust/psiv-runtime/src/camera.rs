@@ -22,6 +22,19 @@ impl Runtime {
         &self.camera
     }
 
+    /// Camera used for sprite placement and viewport framing: normally
+    /// [`Runtime::camera`], except during `Cutscene_ProfoundDarkness`'s
+    /// `loc_78ECE` loop (`$078ECE..$078F3D`), where `loc_55D78` rewrites
+    /// `Camera_Y_Pos_FG` without running `Field_UpdateObjects` or rebuilding
+    /// the VDP sprite table.
+    #[must_use]
+    pub fn sprite_camera(&self) -> &Camera {
+        self.scene_scope.profound_darkness.as_ref().map_or(
+            &self.camera,
+            crate::map_updates::ProfoundDarknessLoop::sprite_camera,
+        )
+    }
+
     /// Parks the camera at an absolute position.
     ///
     /// Scenes do this (`SceneOp::SetCameraPos`), and so does a replay whose

@@ -23,6 +23,63 @@ pub const PALETTE_WORDS: usize = 64;
 /// The word `Pal_IncreaseTone` leaves alone (`cmpi.w #$EEE, d1`).
 const WHITE: u16 = 0x0EEE;
 
+/// `SFXID_Tandle` (`$078F16` in `Cutscene_ProfoundDarkness`'s `loc_78ECE`).
+pub const SFX_TANDLE: u8 = 0xCE;
+
+/// Outcome of one pass of `Cutscene_ProfoundDarkness`'s `loc_78ECE` flash loop
+/// (`$078EE8..$078F31`, US `revision > 0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProfoundDarknessStep {
+    /// Whether `d6 < 8` after `subq.w #1, d6`, applying the `$0222` flash to
+    /// word 0 and `Palette_Line_2` (words 16..32).
+    pub flashed: bool,
+    /// Whether `d6 == 7` on this pass (`$078F12..$078F1D`), requesting
+    /// [`SFX_TANDLE`].
+    pub play_tandle: bool,
+}
+
+/// One pass of `Cutscene_ProfoundDarkness`'s `loc_78ECE` countdown/flash body
+/// (`$078EE8..$078F31`, US `revision > 0`):
+///
+/// 1. `subq.w #1, d6`; if `d6 >= 8` (`cmpi.w #8, d6` / `bcc.s`), returns with
+///    no palette write, sound, or RNG draw.
+/// 2. Otherwise (`d6` in `0..=7`), adds `$0222` (unmasked 16-bit wrapping
+///    `addi.w #$222, (Palette_Table_Buffer).w`) to word 0 and adds
+///    `$0222_0222` masked with `$0EEE_0EEE` to each of the eight longwords of
+///    `Palette_Line_2` (`words[16..32]`), leaving words `1..16` and `32..64`
+///    untouched.
+/// 3. Requests [`SFX_TANDLE`] when `d6 == 7`.
+/// 4. When `d6 == 0`, draws once from `rolls` (`UpdateRNGSeed2`, `$04239E`)
+///    and reloads `d6 = (roll & 0x7F) + 9` (`9..=136`).
+pub fn profound_darkness_flash_step(
+    countdown: &mut u16,
+    words: &mut [u16; PALETTE_WORDS],
+    rolls: &mut impl crate::battle::Rolls,
+) -> ProfoundDarknessStep {
+    *countdown = countdown.wrapping_sub(1);
+    if *countdown >= 8 {
+        return ProfoundDarknessStep {
+            flashed: false,
+            play_tandle: false,
+        };
+    }
+    words[0] = words[0].wrapping_add(0x0222);
+    for pair in words[16..32].as_chunks_mut::<2>().0 {
+        let long = ((u32::from(pair[0]) << 16) | u32::from(pair[1])).wrapping_add(0x0222_0222)
+            & 0x0EEE_0EEE;
+        pair[0] = (long >> 16) as u16;
+        pair[1] = long as u16;
+    }
+    let play_tandle = *countdown == 7;
+    if *countdown == 0 {
+        *countdown = (rolls.next_roll() & 0x007F).wrapping_add(9);
+    }
+    ProfoundDarknessStep {
+        flashed: true,
+        play_tandle,
+    }
+}
+
 /// Whether a palette step that reads `Main_Frame_Count` runs this frame:
 /// `move.w (Main_Frame_Count).w, d0` / `andi.w #3, d0` / `bne` in
 /// `Pal_IncreaseTone` (`$058608`), `loc_58666` and both recovery flashes
@@ -630,5 +687,105 @@ mod tests {
         assert_eq!(refaze_flash_white(0x00), None);
         assert_eq!(refaze_flash_white(0x49), None);
         assert_eq!(refaze_flash_white(0x0FFF), None);
+    }
+
+    #[test]
+    fn profound_darkness_flash_matches_us_word_and_longword_arithmetic() {
+        let mut words = [0x0468u16; PALETTE_WORDS];
+        words[0] = 0x0EEE;
+        // Pair 0: both white -> wrap and mask to 0x0110.
+        words[16] = 0x0EEE;
+        words[17] = 0x0EEE;
+        // Pair 1: low word carries out of 16 bits into high word's bit 0.
+        words[18] = 0x0001;
+        words[19] = 0xFEEE;
+        let baseline = words;
+        let mut countdown = 16u16;
+        let mut rolls = crate::battle::SliceRolls::new(&[0x0000, 0xFF7F, 0x0080]);
+
+        // Passes 0..8: countdown runs 15 down to 8, no flash, sound, or draw.
+        for expected_d6 in (8..=15).rev() {
+            let step = profound_darkness_flash_step(&mut countdown, &mut words, &mut rolls);
+            assert_eq!(
+                step,
+                ProfoundDarknessStep {
+                    flashed: false,
+                    play_tandle: false
+                }
+            );
+            assert_eq!(countdown, expected_d6);
+            assert_eq!(words, baseline);
+            assert_eq!(rolls.drawn(), 0);
+        }
+
+        // Pass 8: countdown becomes 7 -> flashes and requests SFXID_Tandle.
+        let step = profound_darkness_flash_step(&mut countdown, &mut words, &mut rolls);
+        assert_eq!(
+            step,
+            ProfoundDarknessStep {
+                flashed: true,
+                play_tandle: true
+            }
+        );
+        assert_eq!(countdown, 7);
+        assert_eq!(rolls.drawn(), 0);
+        // Word 0 uses unmasked 16-bit `addi.w #$222`: $0EEE + $0222 = $1110.
+        assert_eq!(words[0], 0x1110);
+        // Line 1 words 1..16 and lines 2..3 (words 32..64) stay untouched.
+        assert_eq!(words[1..16], baseline[1..16]);
+        assert_eq!(words[32..64], baseline[32..64]);
+        // Line 2 longwords use `addi.l #$02220222` then `andi.l #$0EEE0EEE`:
+        // `$0EEE + $0222 = $1110`, masked by `$0EEE` -> `$0000`.
+        assert_eq!(words[16], 0x0000);
+        assert_eq!(words[17], 0x0000);
+        // 0x0001_FEEE + 0x0222_0222 = 0x0224_0110, masked by 0x0EEE_0EEE -> 0x0224, 0x0000
+        // (proving 32-bit cross-word carry from low word bit 15 into high word bit 0 -> bit 1).
+        assert_eq!(words[18], 0x0224);
+        assert_eq!(words[19], 0x0000);
+        for &w in &words[20..32] {
+            assert_eq!(w, 0x068A);
+        }
+
+        // Passes 9..15: countdown 6..=1 -> flash without Tandle or RNG draw.
+        for expected_d6 in (1..=6).rev() {
+            let step = profound_darkness_flash_step(&mut countdown, &mut words, &mut rolls);
+            assert_eq!(
+                step,
+                ProfoundDarknessStep {
+                    flashed: true,
+                    play_tandle: false
+                }
+            );
+            assert_eq!(countdown, expected_d6);
+            assert_eq!(rolls.drawn(), 0);
+        }
+
+        // Pass 15: countdown hits 0 -> flashes, draws 0x0000 -> reloads 9.
+        let step = profound_darkness_flash_step(&mut countdown, &mut words, &mut rolls);
+        assert_eq!(
+            step,
+            ProfoundDarknessStep {
+                flashed: true,
+                play_tandle: false
+            }
+        );
+        assert_eq!(rolls.drawn(), 1);
+        assert_eq!(countdown, 9);
+
+        // Next burst with roll 0xFF7F -> (0xFF7F & 0x7F) + 9 = 136.
+        let step = profound_darkness_flash_step(&mut countdown, &mut words, &mut rolls);
+        assert!(!step.flashed && !step.play_tandle);
+        assert_eq!(countdown, 8);
+        for i in 0..8 {
+            let step = profound_darkness_flash_step(&mut countdown, &mut words, &mut rolls);
+            assert!(step.flashed);
+            assert_eq!(step.play_tandle, i == 0);
+        }
+        assert_eq!(rolls.drawn(), 2);
+        assert_eq!(countdown, 136);
+
+        // Words outside word 0 and line 2 remained untouched across all passes.
+        assert_eq!(words[1..16], baseline[1..16]);
+        assert_eq!(words[32..64], baseline[32..64]);
     }
 }

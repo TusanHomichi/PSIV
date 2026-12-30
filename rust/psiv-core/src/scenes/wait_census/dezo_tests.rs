@@ -162,4 +162,21 @@ fn the_checks_reject_an_omission_and_a_wrong_count() {
             )]
         );
     }
+
+    // `Cutscene_ProfoundDarkness` `loc_78ECE` (`$078ED4`): `own_ticks` skips
+    // `moveq #$10, d6` to verify `move.w #$257, d7` == 600 passes directly
+    // against the US ROM, and rejects a mismatched loop length.
+    let pd = "Cutscene_ProfoundDarkness";
+    let pd_end = loop_end(rom, 0x07_8ED4).expect("loc_78ECE dbf");
+    assert_eq!(own_ticks(rom, 0x07_8ED4, pd_end), Some(600));
+    let mut wrong_pd = ROWS.to_vec();
+    for row in &mut wrong_pd {
+        if row.scene == pd && row.claim == Within(12) {
+            row.retail = own(0x07_1636, false, false);
+        }
+    }
+    assert_eq!(
+        retail_problems(rom, &wrong_pd),
+        [format!("{pd} $071636: claims 600 frames, the loop runs 64")]
+    );
 }

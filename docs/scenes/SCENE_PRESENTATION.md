@@ -507,7 +507,7 @@ border at `(37,2)`.
 | `WaitFrames` | Implemented | Runtime owns the blocking count; the host records the op and does not create a second timer. |
 | `PresentationOp::RebuildSprites` / `ReloadMapChunks` | Implemented | Rebuilds map visuals at the ordered event. |
 | `ReplaceMapLayout` | Implemented through `MapRefreshed` | The runtime installs the pack's layout variant decoded from the two ROM sources and emits `MapRefreshed`; the Bevy host's existing handler redraws the map from the runtime view, which names the variant's PNG. `Event_GaruberkTwEyeAction1` ([104](104_GaruberkTowerEyes.md)). |
-| Palette records: `PaletteIncreaseTone`, `PaletteRestoreTone`, `PaletteToneFlash`, `PaletteCopy`, `SetPaletteWords`, `AddPaletteWord`, `RykrosPaletteCycle`, `PaletteRampFromTable`, `PaletteCycleFromTable`, `CounterPaletteCycle`, `PaletteGrowIn`, `VariablePaletteFade`, `TwoLinePaletteFade`, `FadeToRed`/`FadeFromRed`, `LoadPalette`, `ReloadMapPalette`, `InitVramAndCram`, panel palettes | Implemented, drawn per line | The runtime's CRAM model applies every one frame by frame ([CRAM state](#cram-state)), and the map, field sprites, scene panels and native windows draw from it ([Drawing the CRAM](#drawing-the-cram)). Native captures of these scenes against oracle frames are [#162](https://github.com/TusanHomichi/PSIV/issues/162) and [#68](https://github.com/TusanHomichi/PSIV/issues/68). |
+| Palette records: `PaletteIncreaseTone`, `PaletteRestoreTone`, `PaletteToneFlash`, `PaletteCopy`, `SetPaletteWords`, `AddPaletteWord`, `RykrosPaletteCycle`, `PaletteRampFromTable`, `PaletteCycleFromTable`, `CounterPaletteCycle`, `PaletteGrowIn`, `ProfoundDarknessFlashLoop`, `VariablePaletteFade`, `TwoLinePaletteFade`, `FadeToRed`/`FadeFromRed`, `LoadPalette`, `ReloadMapPalette`, `InitVramAndCram`, panel palettes | Implemented, drawn per line | The runtime's CRAM model applies every one frame by frame ([CRAM state](#cram-state)), and the map, field sprites, scene panels and native windows draw from it ([Drawing the CRAM](#drawing-the-cram)). Native captures of these scenes against oracle frames are [#162](https://github.com/TusanHomichi/PSIV/issues/162) and [#68](https://github.com/TusanHomichi/PSIV/issues/68). |
 | `GaruberkEyeArtCycle`, `ShadowHighlight` | Logged only | The presenter logs the Garuberk eyes' art cycle and the VDP register 12 writes in `Event_ZioNurvus` (`rust/psiv-frame/src/presenter/events.rs`). Scene waits supply their timing. |
 | palette-word/red-fade/window/portrait records | Implemented for the decoded generic set | Generic `WindowDestroy/Create`, `LoadWindowTiles`, `LoadPortrait`, and `DrawPortrait` drive the [generic scene window](SOFTWARE_FRAME.md#the-generic-scene-window). The Meseta window roles come from `dialogue/set.window.png`; `shopkeeper_2` is emitted as a 48x48, 36-tile portrait from art `$29DE1E`, mapping `$2A2B36`, destination tile `$55C`. |
 
@@ -733,8 +733,12 @@ Corrections this model brought, each checked against the US image:
   `Cutscene_ProfoundDarkness` (`$078D3E` out 1, `$078E64` in 7) and
   `Cutscene_LeRoofAgain` (`$078460`, out 5). `Cutscene_ProfoundDarkness`
   also gains the `Palette_Table_Buffer_2` copy and the teleport sound before
-  its fade-in, and records `ClearPlaneABuf` as `ClearPlanes` instead of an
-  `InitVRAMAndCRAM`, whose fade overwrote the copy (#610).
+  its fade-in, records `ClearPlaneABuf` as `ClearPlanes` instead of an
+  `InitVRAMAndCRAM`, whose fade overwrote the copy (#610), and models
+  `loc_78ECE`'s 600-pass `VInt_Prepare`-only loop (`$078ECE..$078F3D`) as
+  `ProfoundDarknessFlashLoop` (`MapUpdate_TheEdgePart2_PalLine2`, `loc_55D78`,
+  US `$0222` flashes on word 0 + `Palette_Line_2`, `SFXID_Tandle`, and
+  `UpdateRNGSeed2` reloads without `RunMapUpdates`, #575).
 - `Pal_FadeIn`, `PalFadeOut_ClrSpriteTbl` and `InitVRAMAndCRAM`'s fade spent
   no scene frames and only made their copy, while the shell's cover drew a
   ramp over the old words: the ending reached `Pal_Init` about 23 frames

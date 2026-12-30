@@ -890,7 +890,7 @@ impl PresentationState {
         } else if self.stage.active() {
             CameraTarget::BattleOrigin
         } else {
-            let (x, y) = session.runtime().camera().position();
+            let (x, y) = session.runtime().sprite_camera().position();
             CameraTarget::Field(x, y)
         }
     }
