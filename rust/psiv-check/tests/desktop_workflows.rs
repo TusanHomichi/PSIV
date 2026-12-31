@@ -214,6 +214,37 @@ fn release_workflow_scopes_rust_triggers_and_caches_non_tag_builds() {
         );
     }
 
+    let expected_matrix = [
+        ("linux", "ubuntu-22.04"),
+        ("windows", "windows-latest"),
+        ("macos", "macos-15"),
+    ];
+    for job_name in ["build", "package"] {
+        let include = workflow["jobs"][job_name]["strategy"]["matrix"]["include"]
+            .as_vec()
+            .unwrap_or_else(|| {
+                panic!("{RELEASE_WORKFLOW} job `{job_name}`: missing matrix.include")
+            });
+        let actual: Vec<_> = include
+            .iter()
+            .map(|row| {
+                (
+                    row["platform"].as_str().expect("matrix platform string"),
+                    row["os"].as_str().expect("matrix os string"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            actual, expected_matrix,
+            "{RELEASE_WORKFLOW} job `{job_name}` must keep build/package runners aligned and pin macos-15"
+        );
+    }
+    assert_eq!(
+        workflow["jobs"]["notices"]["runs-on"].as_str(),
+        Some("ubuntu-22.04"),
+        "{RELEASE_WORKFLOW} job `notices` must match the Linux build runner"
+    );
+
     let build_cache = find_step(
         &workflow["jobs"]["build"],
         "actions/cache@",
@@ -221,7 +252,7 @@ fn release_workflow_scopes_rust_triggers_and_caches_non_tag_builds() {
     );
     assert_eq!(build_cache["if"].as_str(), Some("github.ref_type != 'tag'"));
     let build_key = build_cache["with"]["key"].as_str().unwrap_or("");
-    let expected_build_key = "release-build-${{ matrix.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bevy/Cargo.lock', 'rust/Cargo.lock', 'rust-toolchain.toml') }}";
+    let expected_build_key = "release-build-${{ matrix.platform }}-${{ matrix.os }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bevy/Cargo.lock', 'rust/Cargo.lock', 'rust-toolchain.toml') }}";
     assert_eq!(build_key, expected_build_key);
     let build_path = build_cache["with"]["path"].as_str().unwrap_or("");
     assert!(
@@ -234,7 +265,9 @@ fn release_workflow_scopes_rust_triggers_and_caches_non_tag_builds() {
     for (job_name, expected_key) in [
         (
             "notices",
-            build_key.replace("${{ matrix.platform }}", "linux"),
+            build_key
+                .replace("${{ matrix.platform }}", "linux")
+                .replace("${{ matrix.os }}", "ubuntu-22.04"),
         ),
         ("package", build_key.to_owned()),
     ] {
@@ -293,6 +326,15 @@ fn desktop_platform_workflows_cancel_superseded_runs_and_cache_builds() {
         );
 
         let job = &workflow["jobs"][job_name];
+        let runners = string_set(&job["strategy"]["matrix"]["os"], path);
+        assert!(
+            runners.contains("macos-15") && runners.contains("windows-latest"),
+            "{path}: job `{job_name}` must run on macos-15 and windows-latest, got {runners:?}"
+        );
+        assert!(
+            !runners.contains("macos-latest"),
+            "{path}: job `{job_name}` must pin macos-15 instead of macos-latest"
+        );
         let timeout = job["timeout-minutes"]
             .as_i64()
             .unwrap_or_else(|| panic!("{path}: job `{job_name}` must set timeout-minutes"));
@@ -305,7 +347,7 @@ fn desktop_platform_workflows_cancel_superseded_runs_and_cache_builds() {
 
         let cache = find_step(job, "actions/cache@", path);
         let expected_key = format!(
-            "{prefix}-${{{{ runner.os }}}}-${{{{ runner.arch }}}}-${{{{ hashFiles('{lockfile}', 'PSIV (portabilité)/rust-toolchain.toml') }}}}"
+            "{prefix}-${{{{ matrix.os }}}}-${{{{ runner.os }}}}-${{{{ runner.arch }}}}-${{{{ hashFiles('{lockfile}', 'PSIV (portabilité)/rust-toolchain.toml') }}}}"
         );
         assert_eq!(
             cache["with"]["key"].as_str(),

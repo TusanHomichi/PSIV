@@ -48,7 +48,7 @@ fn native_bevy_checks_run_on_both_desktops_for_every_local_package() {
     };
     let job = &workflow["jobs"]["bevy"];
     let platforms = strings(&job["strategy"]["matrix"]["os"]);
-    for runner in ["macos-latest", "windows-latest"] {
+    for runner in ["macos-15", "windows-latest"] {
         assert!(platforms.contains(runner), "missing {runner}");
     }
     assert_eq!(job["runs-on"].as_str(), Some("${{ matrix.os }}"));

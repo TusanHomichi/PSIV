@@ -50,7 +50,7 @@ jobs:
           # The oldest Linux runner, for the oldest glibc the binaries need.
           - {platform: linux, os: ubuntu-22.04}
           - {platform: windows, os: windows-latest}
-          - {platform: macos, os: macos-latest}
+          - {platform: macos, os: macos-15}
     runs-on: ${{ matrix.os }}
     env:
       CARGO_INCREMENTAL: "0"
@@ -76,7 +76,7 @@ jobs:
             ~/.cargo/git/db
             bevy/target
             rust/target
-          key: release-build-${{ matrix.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bevy/Cargo.lock', 'rust/Cargo.lock', 'rust-toolchain.toml') }}
+          key: release-build-${{ matrix.platform }}-${{ matrix.os }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bevy/Cargo.lock', 'rust/Cargo.lock', 'rust-toolchain.toml') }}
       - name: Add both macOS targets
         if: matrix.platform == 'macos'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -109,7 +109,7 @@ jobs:
             ~/.cargo/git/db
             bevy/target
             rust/target
-          key: release-build-linux-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bevy/Cargo.lock', 'rust/Cargo.lock', 'rust-toolchain.toml') }}
+          key: release-build-linux-ubuntu-22.04-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bevy/Cargo.lock', 'rust/Cargo.lock', 'rust-toolchain.toml') }}
       - name: Write the third-party notices
         run: cargo run --locked -q --manifest-path rust/Cargo.toml -p psiv-release -- notices --out build/release/notices
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -128,7 +128,7 @@ jobs:
         include:
           - {platform: linux, os: ubuntu-22.04}
           - {platform: windows, os: windows-latest}
-          - {platform: macos, os: macos-latest}
+          - {platform: macos, os: macos-15}
     runs-on: ${{ matrix.os }}
     env:
       CARGO_INCREMENTAL: "0"
@@ -154,7 +154,7 @@ jobs:
             ~/.cargo/git/db
             bevy/target
             rust/target
-          key: release-build-${{ matrix.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bevy/Cargo.lock', 'rust/Cargo.lock', 'rust-toolchain.toml') }}
+          key: release-build-${{ matrix.platform }}-${{ matrix.os }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bevy/Cargo.lock', 'rust/Cargo.lock', 'rust-toolchain.toml') }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build-${{ matrix.platform }}
