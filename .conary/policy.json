@@ -1,0 +1,19 @@
+{
+  "r2": [
+    "^\\.gitignore$",
+    "^rust-toolchain\\.toml$",
+    "^(rust|bevy)/deny\\.toml$",
+    "^rust/psiv-release/",
+    "^rust/psiv-gate/",
+    "^docs/source-notes/"
+  ],
+  "docs": [
+    "^docs/",
+    "\\.md$",
+    "^LICENSE$"
+  ],
+  "notDocs": [
+    "^docs/source-notes/"
+  ],
+  "live": false
+}
