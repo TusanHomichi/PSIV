@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
     env:
       CARGO_INCREMENTAL: "0"
@@ -47,6 +47,6 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             PSIV (portabilité)/rust/target
-          key: platforms-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('PSIV (portabilité)/rust/Cargo.lock', 'PSIV (portabilité)/rust-toolchain.toml') }}
+          key: platforms-${{ matrix.os }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('PSIV (portabilité)/rust/Cargo.lock', 'PSIV (portabilité)/rust-toolchain.toml') }}
       - name: ROM-free Rust tests
         run: cargo test --locked --manifest-path rust/Cargo.toml --workspace
