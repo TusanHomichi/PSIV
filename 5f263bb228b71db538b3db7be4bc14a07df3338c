@@ -1,0 +1,85 @@
+{
+  "conary": "note v1",
+  "change": "1ve7mwhfgg5y30y9smj8zqtsyb",
+  "repo": {
+    "owner": "TusanHomichi",
+    "name": "PSIV"
+  },
+  "pr": 1127,
+  "url": "https://github.com/TusanHomichi/PSIV/pull/1127",
+  "summary": "ci: upgrade Conary to v0.4.3 with policy and advisory gate",
+  "task": null,
+  "author": {
+    "kind": "agent",
+    "login": "TusanHomichi",
+    "id": 41281403,
+    "session": "t3:14736dab-0df0-4902-ab84-2278ceb5dc1d"
+  },
+  "landing": {
+    "revision": "312f279c8e7d120804b336c0b66a1f695ee0da29daa85557cbf4043a6f8c95a1",
+    "before": "1855bf0664a6b30c2254d3056cdcebe232df5272",
+    "after": "5f263bb228b71db538b3db7be4bc14a07df3338c",
+    "by": {
+      "kind": "merge",
+      "login": "TusanHomichi",
+      "id": 41281403
+    },
+    "at": 1798679096000
+  },
+  "evidence": [
+    {
+      "kind": "ci",
+      "check": "bevy",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52873708922/job/163685440894"
+    },
+    {
+      "kind": "ci",
+      "check": "changes",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52873708922/job/163685226780"
+    },
+    {
+      "kind": "ci",
+      "check": "gate-trigger / signal",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52873708171/job/163685223896"
+    },
+    {
+      "kind": "ci",
+      "check": "house",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52873708082/job/163685223352"
+    },
+    {
+      "kind": "ci",
+      "check": "house/title (#1127)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52873708082"
+    },
+    {
+      "kind": "ci",
+      "check": "house/file-size (#1127)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52873708082"
+    },
+    {
+      "kind": "ci",
+      "check": "house/branch (#1127)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52873708082"
+    },
+    {
+      "kind": "ci",
+      "check": "house/mention (#1127)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52873708082"
+    },
+    {
+      "kind": "ci",
+      "check": "rust",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/52873708922/job/163685440909"
+    }
+  ]
+}
