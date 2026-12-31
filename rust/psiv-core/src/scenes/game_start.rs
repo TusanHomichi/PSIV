@@ -1,4 +1,4 @@
-//! `Event_GameStart` — retail `$073946..$073ECD`, 1416 bytes, 82 ops.
+//! `Event_GameStart` — retail `$073946..$073ECD`, 1416 bytes, 85 ops.
 //!
 //! The intro: Alys wakes Chaz at his house, they walk out through Aiedo, cross
 //! the Motavia overworld, the AW 2284 prologue crawls over a title image, and
@@ -32,6 +32,7 @@ use super::opening::EventIndexes;
 use super::{ALYS, CHAZ};
 use crate::geom::Direction;
 use crate::scene::{ActorRef, SceneOp};
+use crate::scene_presentation::PresentationOp;
 use crate::scenes::{face, scene, set_event_flag, standard};
 
 const LEADER: ActorRef = ActorRef::PartyMember(0);
@@ -241,6 +242,9 @@ scene! {
             start: 0,
         },
         SceneOp::SetCameraPos { x: 0, y: 0 },
+        // `$073C3C` `ClearPlanes_A_B_Buf`, `$073C42` `DMAPlanes_VInt`.
+        SceneOp::Presentation(PresentationOp::ClearPlanes),
+        SceneOp::DmaPlanes,
         SceneOp::LoadTitleImage {
             art: 0x001C_F1F2,
             mapping: 0x001D_25BE,
@@ -248,6 +252,8 @@ scene! {
             height: 16,
             vram: 0x0000_9280,
         },
+        // `$073C88` `DMAPlane_B_VInt` before `$073C8E` `Pal_FadeIn`.
+        SceneOp::DmaPlanes,
         SceneOp::FadeIn,
         SceneOp::WaitFrames(60),
         SceneOp::SetTextColour { colour: 0x0666 },

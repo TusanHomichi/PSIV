@@ -491,7 +491,11 @@ fn the_staff_roll_and_credits_ramp_reach_the_third_loop() {
         61,
         "sixty restore frames, then one black Out pass"
     );
-    assert_eq!(credits_in - credits_init, 1, "Init spends its DMA frame");
+    assert_eq!(
+        credits_in - credits_init,
+        2,
+        "Init DMA + $079E6A credits plane-B DMA before Pal_FadeIn"
+    );
     let data = crate::test_pack::game_data();
     let credits_assets = data
         .ending_credits()

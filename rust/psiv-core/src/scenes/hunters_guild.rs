@@ -333,7 +333,7 @@ static OPS: &[SceneOp] = &[
     SceneOp::PlaySound(SFX_SELECTION),
     board(JobBoardStep::Begin),
     line(0x0F),
-    // `jsr DMAPlane_A_VInt`, this leg's alone: a frame with no update.
+    // `$071A56`: `jsr DMAPlane_A_VInt`, this leg's alone: a frame with no update.
     SceneOp::WaitFrames(1),
     HOLD,
     board(JobBoardStep::ShowList),

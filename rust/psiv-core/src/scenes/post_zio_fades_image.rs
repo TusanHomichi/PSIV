@@ -156,6 +156,7 @@ enum Boundary {
     Fade(Fixed),
     Menu,
     Destroy,
+    DestroyLast,
     Chunks,
     Commit,
     Planet,
@@ -249,6 +250,7 @@ fn trace_scene(ops: &'static [SceneOp], cancel: bool) -> (Vec<Boundary>, GameSta
                     SceneOp::FadeOut => Some(Boundary::Fade(Out)),
                     SceneOp::PanelCreate(id) => Some(Boundary::Panel(id)),
                     SceneOp::PanelDestroyAll => Some(Boundary::Destroy),
+                    SceneOp::PanelDestroyLast => Some(Boundary::DestroyLast),
                     SceneOp::Presentation(crate::PresentationOp::ReloadMapChunks) => {
                         Some(Boundary::Chunks)
                     }
@@ -304,7 +306,9 @@ fn sabotage_selection_and_cancel_fade_at_their_own_boundaries() {
             Fade(In),
             Panel(0x7A),
             Panel(0x7C),
-            Destroy,
+            DestroyLast,
+            DestroyLast,
+            DestroyLast,
             Panel(0x7D),
             Panel(0x7E),
             Battle(8),

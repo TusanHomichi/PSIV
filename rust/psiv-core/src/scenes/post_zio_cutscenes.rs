@@ -86,7 +86,7 @@ scene! {
 
 /// Ops between the sabotage menu and its cancel leg: everything after the menu
 /// up to and including the final `Return { value: 1 }`.
-const SABOTAGE_CANCEL_SKIP: u16 = 35;
+const SABOTAGE_CANCEL_SKIP: u16 = 40;
 
 scene! {
     /// `$800E`, `Cutscene_SpaceshipSabotage`, retail `$07607E..$076589`.
@@ -140,7 +140,14 @@ scene! {
             // `$07643C`: `jsr Event_GetAndRunDialogue3`.
             window: DialogueWindow::Cutscene3,
         },
-        SceneOp::PanelDestroyAll,
+        // `$076442..$076465`: three sequential `Panel_Destroy` + `DMAPlanes_VInt`
+        // calls (`$076448`, `$076454`, `$076460`) before `VInt_PrepareLoop($13)`.
+        SceneOp::PanelDestroyLast,
+        SceneOp::DmaPlanes,
+        SceneOp::PanelDestroyLast,
+        SceneOp::DmaPlanes,
+        SceneOp::PanelDestroyLast,
+        SceneOp::DmaPlanes,
         SceneOp::WaitFrames(20),
         @panel(0x7D, 60),
         SceneOp::PlaySound(0xA9),

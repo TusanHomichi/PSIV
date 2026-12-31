@@ -482,6 +482,8 @@ scene! {
                 credit_font_rom_addr: 0x002A_3350,
                 credit_font_tile: 0x07C0,
             }),
+        // `$079E6A`: `DMAPlanes_VInt` after `PlaneMapToRAM`, before `$079E70` `Pal_FadeIn`.
+        SceneOp::DmaPlanes,
         // `$079E70`: after the credits assets/initial plane upload, before
         // the stage-1 counters and scrolling loop.
         SceneOp::FadeIn,
@@ -564,6 +566,8 @@ scene! {
                 palette_words: 16,
                 lightning_frames: 40,
             }),
+        // `$07A210`: `DMAPlanes_VInt` after copying `Palette_2_Line_3`.
+        SceneOp::DmaPlanes,
         SceneOp::WaitForStart,
         SceneOp::MarkGameCleared,
         SceneOp::Presentation(PresentationOp::VariablePaletteFade {
