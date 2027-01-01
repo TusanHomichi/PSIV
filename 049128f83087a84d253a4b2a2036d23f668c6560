@@ -1,0 +1,91 @@
+{
+  "conary": "note v1",
+  "change": "4f4vjqr7w88n71k8c5e03g016f",
+  "repo": {
+    "owner": "TusanHomichi",
+    "name": "PSIV"
+  },
+  "pr": 1129,
+  "url": "https://github.com/TusanHomichi/PSIV/pull/1129",
+  "summary": "ci: remove Conary gate and attestation workflows",
+  "task": null,
+  "author": {
+    "kind": "person",
+    "login": "TusanHomichi",
+    "id": 41281403,
+    "session": null
+  },
+  "landing": {
+    "revision": "2b49d63aed8a88948510511e5f9516bf3c1bf15f11e24037fafab89830bf2572",
+    "before": "e1a2a9d5a8a097c67a22ff22af739a46c23790f8",
+    "after": "049128f83087a84d253a4b2a2036d23f668c6560",
+    "by": {
+      "kind": "merge",
+      "login": "TusanHomichi",
+      "id": 41281403
+    },
+    "at": 1798767519000
+  },
+  "evidence": [
+    {
+      "kind": "ci",
+      "check": "bevy",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/53069176620/job/164332452299"
+    },
+    {
+      "kind": "ci",
+      "check": "rust",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/53069176620/job/164332452275"
+    },
+    {
+      "kind": "ci",
+      "check": "changes",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/53069176620/job/164332394765"
+    },
+    {
+      "kind": "ci",
+      "check": "house",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/53069176618/job/164332394607"
+    },
+    {
+      "kind": "ci",
+      "check": "house/title (#1129)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/53069176618"
+    },
+    {
+      "kind": "ci",
+      "check": "house/file-size (#1129)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/53069176618"
+    },
+    {
+      "kind": "ci",
+      "check": "house/branch (#1129)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/53069176618"
+    },
+    {
+      "kind": "ci",
+      "check": "house/mention (#1129)",
+      "result": "pass",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/53069176618"
+    },
+    {
+      "kind": "ci",
+      "check": "conary/gate",
+      "result": "fail",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/53069238726"
+    },
+    {
+      "kind": "ci",
+      "check": "conary/gate",
+      "result": "fail",
+      "source": "https://github.com/TusanHomichi/PSIV/actions/runs/53070259117"
+    }
+  ]
+}
