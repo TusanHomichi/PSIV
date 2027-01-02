@@ -110,7 +110,7 @@ fn psiv_gate_local_inputs_inputs_json_matches_declared_lists_and_gitignore() {
 
     // Verify the repository's `.gitignore` ignores every linked input and glob
     // even as a non-directory (symlink). Copy `.gitignore` into a throwaway Git
-    // repository so this works both locally and in the Nix sandbox (no `.git`).
+    // repository so this works in source archives without `.git` too.
     init_scratch_git(dir.path());
     fs::copy(
         repo_root().join(".gitignore"),

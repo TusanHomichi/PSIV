@@ -527,6 +527,7 @@ fn diagnostic_runtime_env_records_only_known_graphics_keys() {
     );
     env.insert("GH_TOKEN".to_owned(), "super-secret".to_owned());
     env.insert("HOME".to_owned(), "/home/dev".to_owned());
+    env.insert("NIX_LD".to_owned(), "/host/private/loader".to_owned());
 
     let snapshot = diagnostic_runtime_env(&env);
     let obj = snapshot.as_object().expect("JSON object");
@@ -545,7 +546,7 @@ fn diagnostic_runtime_env_records_only_known_graphics_keys() {
         "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
     );
     assert!(obj["LD_LIBRARY_PATH"].is_null());
-    assert!(obj["NIX_LD"].is_null());
+    assert!(!obj.contains_key("NIX_LD"));
     assert!(!obj.contains_key("GH_TOKEN"));
     assert!(!obj.contains_key("HOME"));
 }

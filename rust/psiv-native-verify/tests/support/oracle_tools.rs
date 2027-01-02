@@ -17,7 +17,7 @@ pub(super) fn populate_synthetic_host_sources(repo_root: &Path) -> PathBuf {
     host_dir
 }
 
-/// Keep the test environment's Git and shell utilities (including in Nix).
+/// Keep the test environment's Git and shell utilities.
 /// Intercept both Python names, Cargo and the retired subprocess route.
 pub(super) fn install_forbidden_tool_traps(dir: &Path) -> (PathBuf, PathBuf) {
     let bin = dir.join("trap-bin");

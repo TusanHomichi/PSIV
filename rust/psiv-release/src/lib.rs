@@ -46,7 +46,7 @@ pub const DOWNLOAD_TIMEOUT_SECS: u64 = 120;
 pub const GLIBC_MAX: (u32, u32) = (2, 41);
 
 /// Runtime environment keys recorded in smoke `failure.json` diagnostics.
-pub const DIAGNOSTIC_ENV_KEYS: [&str; 10] = [
+pub const DIAGNOSTIC_ENV_KEYS: [&str; 9] = [
     "DISPLAY",
     "LD_LIBRARY_PATH",
     "LIBGL_DRIVERS_PATH",
@@ -56,7 +56,6 @@ pub const DIAGNOSTIC_ENV_KEYS: [&str; 10] = [
     "__GLX_VENDOR_LIBRARY_NAME",
     "__EGL_VENDOR_LIBRARY_DIRS",
     "__EGL_VENDOR_LIBRARY_FILENAMES",
-    "NIX_LD",
 ];
 
 /// Safe loader and graphics driver env snapshot for smoke failure reports.

@@ -1,5 +1,5 @@
 //! Verdict tests for `psiv-oracle rpc` JSON transport and CWD repository root
-//! discovery (for packaged Nix and prebuilt helper invocations).
+//! discovery when invoking a prebuilt helper.
 #![forbid(unsafe_code)]
 
 use std::fs;

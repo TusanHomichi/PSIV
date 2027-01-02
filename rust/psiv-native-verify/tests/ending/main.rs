@@ -170,7 +170,7 @@ pub(crate) fn lock_run_lines(gate_log: &Path) -> Vec<String> {
         .collect()
 }
 
-// The shell fixtures launch coreutils, including in an isolated Nix build.
+// The shell fixtures need the caller’s PATH to launch coreutils.
 fn fixture_env() -> std::collections::BTreeMap<String, String> {
     std::collections::BTreeMap::from([("PATH".to_owned(), std::env::var("PATH").unwrap())])
 }

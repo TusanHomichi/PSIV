@@ -10,9 +10,8 @@
 //! a non-existent path treats it as a non-directory, matching the symlink case.
 //!
 //! Every test copies the repository's `.gitignore` into a throwaway scratch Git
-//! repository with isolated Git configuration so it runs hermetically both
-//! locally and in the Nix sandbox (where `.git` is absent) and never touches
-//! private local inputs.
+//! repository with isolated Git configuration. This also works in a source
+//! archive without `.git` and never touches private local inputs.
 
 use std::fs;
 use std::os::unix::fs::symlink;
